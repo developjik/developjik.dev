@@ -1,0 +1,317 @@
+---
+title: 'damon-agent-core 구축기 — 9개 코딩 에이전트를 한 데몬·한 와이어로 묶고, 승인·메모리·샌드박스를 데몬이 소유하기'
+date: '2026-12-19'
+description: '코딩 에이전트 CLI 9종을 각자의 네이티브 프로토콜로 구동하는 Rust 상주 데몬, damon-agent-core. 19개 ACP 카탈로그를 버리고 3개에서 출발해 9개·3개 프로토콜 패밀리로 늘린 구조, 114개 JSON-RPC 메서드와 seq 커서·턴 원장·CAS 계획 승인, 4단계 퍼지 패치 엔진과 bwrap 샌드박스, 테스트 635개(실측 634 통과·1 환경 실패), 단일 크레이트 54,966줄 + 테스트 16,418줄의 기록입니다.'
+tags: ['AI', '에이전트', 'Rust', '아키텍처', 'JSON-RPC']
+series: 'build-logs'
+seriesPart: 13
+---
+
+# damon-agent-core 구축기 — 9개 코딩 에이전트를 한 데몬·한 와이어로 묶고, 승인·메모리·샌드박스를 데몬이 소유하기
+
+Claude Code, Codex CLI, Oh My Pi, Pi, Qwen Code, Droid, OpenCode, MiMo, ZCode — 요즘 AI 코딩 도구는 하나의 표준 프로토콜을 말하지 않습니다. 각자 다른 CLI, 다른 와이어, 다른 승인 방식, 다른 세션 파일을 가집니다. 그리고 각자 자기 구독 로그인과 도구와 컨텍스트를 쥐고 있습니다.
+
+**damon-agent-core**(`developjik/damon-agent-core`)는 이 9개 CLI를 **각자의 네이티브 양방향 프로토콜 그대로** 구동하는 로컬 상주 데몬입니다. 모델·도구·인증·컨텍스트 관리는 전부 에이전트 몫이고, 데몬은 세션, 권한 릴레이, 검색 가능한 히스토리, 채팅 채널, 원격 접근을 소유합니다. CLI, 텔레그램/디스코드/슬랙 봇, 웹 UI, 데스크톱 앱은 전부 같은 `/ws` JSON-RPC v2에 붙는 얇은 클라이언트입니다. 이름은 *daemon*의 말장난이자 말 그대로의 아키텍처입니다.
+
+- 코드: [github.com/developjik/damon-agent-core](https://github.com/developjik/damon-agent-core) (MIT OR Apache-2.0)
+- 문서: [ARCHITECTURE.md](https://github.com/developjik/damon-agent-core/blob/main/ARCHITECTURE.md) · [docs/protocol-v2.md](https://github.com/developjik/damon-agent-core/blob/main/docs/protocol-v2.md) · [docs/adr/](https://github.com/developjik/damon-agent-core/tree/main/docs/adr) (ADR 5편)
+- 라이브: [developjik.github.io/damon-agent-core](https://developjik.github.io/damon-agent-core/)
+- 웹 데스크 편: [damon-chat-desk 구축기](/posts/damon-chat-desk-build-log) — 이 데몬의 `/ws` 위에 얹은 정적 SPA 이야기
+
+| 항목 | 값 (2026-12-19 실측) |
+| --- | --- |
+| 스택 | Rust 2024 edition · MSRV 1.95(`rust-toolchain.toml` 1.95.0) · 단일 크레이트 `damon-core`(워크스페이스 없음) · 잠금 패키지 318개 |
+| 소스 | `src/` 71파일 54,966줄 + `tests/` 18파일 16,418줄 — backend 11,214 · skills_hub 4,650 · rpc.rs+rpc/ 6,731 · patch 2,841 · bin 2,826 · sandbox 1,654 · memory 527 |
+| 와이어 | WebSocket `/ws` JSON-RPC v2 · 스키마 115항목(호출 가능 114 + push 전용 `worktree.progress` 1) · 타입 오류 코드 17개 · 바이너리 6개(`damond`, `damon`, `damon-relay`, `damon-telegram/discord/slack`) |
+| 테스트 | 635개 = 라이브러리 365 + 통합 270(17파일) — rpc 79 · store 43 · channels 32 · patch_engine 31 · mission 21 · service 14 · api 8 · client 7 · worktree 7 · cli 5 · mcp_probe 5 · relay 5 · sandbox_bwrap 5 · state_boundary 3 · history_scan 2 · session_state 2 · boot 1 |
+| 배포 | npm `damon-agent` 0.9.0 · crates.io `damon-core` 0.9.0(다운로드 99) · GitHub 릴리스 7개(v0.1.0→v0.9.0) · Homebrew tap `developjik/tap/damon` |
+| 이력 | 공개 `main` 85커밋(머지 23) · PR 52(머지 37, 닫힘 11, 열림 4) · 이슈 22(닫힘 4, 열림 18) · 작성자 5(developjik 32, dependabot 21, 정인권 7, Devin 1, github-actions 1 — 비병합 기준) |
+
+이 글은 명령어 목록이 아니라, "에이전트 하나를 데몬이 직접 구동하고 여러 표면에 같은 계약으로 내보낸다"는 목표가 내린 판단들입니다. ① LLM 직결→ACP→네이티브 어댑터로 두 번 꺾은 방향, ② 9개 백엔드가 3개 프로토콜 패밀리로 접히는 구조, ③ 한 턴의 데이터 흐름, ④ 조용히 이벤트를 잃지 않는 프로토콜 계약, ⑤ loopback 개방·원격 fail-closed 인증, ⑥ 승인·계획 CAS·중단, ⑦ SQLite+FTS5 영속 계층, ⑧ 메모리 쓰기 게이트 체인, ⑨ 4단계 퍼지 패치 엔진, ⑩ bwrap OS 샌드박스, ⑪ 나머지 서브시스템, ⑫ 테스트·CI·배포, ⑬ 직접 돌려 본 검증, ⑭ 확인한 문서-코드 어긋남입니다.
+
+## 1. 왜 데몬인가 — LLM 직결에서 ACP를 거쳐 네이티브 어댑터로
+
+이 리포의 히스토리에는 **두 번의 방향 전환**이 기록돼 있습니다(`docs/adr/0002-central-daemon.md`, `docs/redesign.md`).
+
+1. **LLM provider 직결기** — 데몬이 API 키를 쥐고 openai/anthropic/gemini/…와 직접 말하는 설계.
+2. **ACP(Agent Client Protocol) 전제** — "모든 에이전트가 하나의 표준 프로토콜을 말한다"는 가정. 카탈로그에는 19개 에이전트가 올랐습니다.
+3. **v2 리디자인(2026-09-24)** — ACP를 삭제하고, 토큰 스트리밍·턴 도중 권한 요청·인터럽트까지 **양방향으로 완전히 구동할 수 있는 CLI만** 남긴 고정 카탈로그로 전환. 그 기준에서 19개 중 3개(claude, codex, omp)만 살아남았습니다.
+
+ADR-0004의 문장은 이 프로젝트의 핵심입니다: *"the catalog only admits fully-drivable CLIs … the registry is a fixed set, not an open catalog."* `[backends.X]` 설정은 구동 라인만 오버라이드할 수 있고 프로토콜을 추가하지 못합니다. 그리고 **에이전트가 자기 인증·도구·모델·컨텍스트를 계속 소유**합니다. 데몬은 프로토콜 번역기이자 세션·승인·히스토리의 소유자일 뿐, API 키 대행자가 아닙니다. README의 표현 그대로 "Damon holds no secrets — agents manage their own auth. The Damon config is a port and maybe a token."
+
+```
+[CLI] [Telegram] [Discord] [Slack] [web /ui] [desktop app] [your code]
+                        │  한 API: JSON-RPC v2 over WebSocket (/ws)
+                        ▼
+        damond (상주 데몬 · Rust · 127.0.0.1:9470)
+         ├─ backend registry — 설치된 CLI 감지·스폰·재시작
+         ├─ session manager — 수명주기·권한 요청 라우팅·승인 대기·idle reap
+         ├─ store — SQLite + FTS5 전문 검색
+         └─ channel bridges / E2E relay
+                        │  각 CLI의 네이티브 양방향 프로토콜
+                        ▼
+   claude · codex · omp · pi · qwen · droid · opencode · mimo · zcode
+        (모델·도구·구독 인증·컨텍스트는 전부 에이전트 소유)
+```
+
+## 2. 9개 백엔드, 7개 생성자, 3개 프로토콜 패밀리
+
+`src/backend/registry.rs`의 `BACKENDS` 상수에 등록된 id는 **9개**입니다 — `claude, codex, omp, pi, qwen, droid, opencode, mimo, zcode`(테스트 `catalog_lists_supported_backends`가 개수와 목록을 단언). 그런데 이 9개는 9개의 구현이 아닙니다. `client_for()`의 매핑을 읽어 보면 **3개 프로토콜 패밀리**로 접힙니다.
+
+| 패밀리 | 공용 기계 | 등록 백엔드 | 클라이언트 생성 |
+| --- | --- | --- | --- |
+| stream-json (stdio NDJSON) | `backend/streamjson.rs` — `StreamJsonClient` + `StreamJsonDialect`/`ClaudeQuirks` | `claude`, `qwen` | `StreamJsonClient::new(.., ClaudeDialect / QwenDialect)` |
+| NDJSON app-server (stdio JSON-RPC/typed frames) | `backend/transport.rs` — `NdjsonTransport`(스폰·라인 캡·stderr drain·pending map·프로세스 그룹 킬) | `codex`, `droid`, `zcode`, `omp`, `pi` | `CodexClient` / `DroidClient` / `ZcodeClient` / `OmpClient` / `OmpClient::with_profile(&omp::PI)` |
+| HTTP+SSE (`serve` 채택 또는 스폰) | `backend/opencode_server.rs` — `OpencodeServer`(probe→adopt→spawn) | `opencode`, `mimo` | `OpencodeClient::new(resolved, "opencode" / "mimo")` |
+
+- `pi`는 파일 하나 없이 omp의 프로파일로 등록됐고(둘이 같은 rpc 와이어), `mimo`는 `OpencodeClient`를 이름만 바꿔 재사용합니다. 새 백엔드 추가 비용이 패밀리만큼 접히는 것이 실물로 증명된 셈입니다 — 새 패밀리만 새 파일 + 트레이트 구현 + 카탈로그 한 줄.
+- 상위 트레이트는 2단입니다: 브랜드 수준 `AgentClient`(`is_available`, `fetch_catalog`, `create_session`, `resume_session`, `list_importable_sessions`)와 대화 하나 `AgentSession`(`subscribe`, `start_turn`, `steer`, `interrupt`, `respond_to_permission`, `persistence_handle`).
+- 데몬 전체가 보는 백엔드 표현은 `backend/types.rs`의 정규화 모델 하나뿐입니다: `StreamEvent`(12종: `ThreadStarted`, `TurnStarted`, `TurnCompleted`, `TurnFailed`, `TurnCanceled`, `ModeChanged`, `ModelChanged`, `Timeline`, `PermissionRequested`, `PermissionResolved`, `AttentionRequired`, `Subagent`), `TimelineItem`(번역 실패 시 원본을 보존하는 `Unknown{raw}` 포함), `Capabilities` 불린 10개, `PermissionRequest`, `PersistenceHandle`.
+- 지원하지 않는 기능(모델/모드 전환, 미드턴 steer 등)은 기본 구현이 타입 있는 오류 **`-32002`**를 돌려줍니다. 클라이언트는 메시지를 파싱하지 않고도 해당 어포던스를 숨길 수 있습니다.
+- `PersistenceHandle`은 "에이전트의 세션 파일이 진실의 원천, Damon DB는 북마크 + 검색 인덱스"라는 원칙을 담습니다. 그래서 `session.rescan`(네이티브 세션 스캐너)이 있으면 데몬 밖에서 만든 세션까지 목록에 들어옵니다.
+
+## 3. 한 턴의 데이터 흐름 — 정규화 모델 하나로
+
+```
+agent CLI subprocess (stream-json / NDJSON / HTTP+SSE)
+  → backend/transport.rs 또는 backend/opencode_server.rs   (raw frame)
+  → backend/<brand>.rs                                     (정규화 모델로 번역)
+  → tokio broadcast<StreamEvent>                           (AgentSession::subscribe)
+  → session.rs ManagedSession + EventJournal               (replay, cap 2048)
+  → rpc.rs run_turn / drive_turn                           (session.event push, seq 부여)
+  → WebSocket 클라이언트                                    (api.rs /ws 라우트)
+```
+
+이 흐름에서 눈에 띄는 판단들은 이렇습니다.
+
+- **이벤트 저널이 곧 팬아웃이다.** `EventJournal`(`src/session.rs`)은 세션당 엄격히 증가하는 `seq` 커서를 모든 이벤트에 붙이고, `JOURNAL_CAP = 2048`을 넘으면 오래된 접두부를 버립니다. 접두부가 버려진 세션에 늦게 붙은 구독자는 **부분 턴을 전체 답으로 보여 주는 대신** `session.snapshot_required` 프레임 하나를 받고 `session.messages`로 다시 읽습니다. 클라이언트 송신 큐가 넘치면 다음 수신 프레임 *직전에* `session.gap {dropped, cursor}`를 보냅니다.
+- **한 소켓이 모든 세션을 다중화한다.** 각 요청은 별도 태스크로 디스패치되므로 긴 `turn.start`가 `turn.steer`, `turn.cancel`, `permission.respond`를 막지 않습니다.
+- **detached 턴은 소켓보다 오래 산다.** `turn.start {detach: true}`는 `{turnId, detached: true}`를 즉시 반환하고 연결에 속하지 않는 태스크에서 돌다가, 재접속 시 replay로 따라잡힙니다(폰 화면이 잠긴 경우).
+- **취소는 이미 도착한 것을 지우지 않는다.** `turn.cancel` 뒤에도 부분 응답은 트랜스크립트에 남고 카드만 canceled로 닫힙니다.
+- **프로세스 트리 킬.** `NdjsonTransport::spawn`은 Unix에서 자식에게 전용 프로세스 그룹을 주고(`cmd.process_group(0)`), `kill_tree`는 `kill(-pid, SIGKILL)` 한 방으로 에이전트가 스폰한 툴 서브프로세스까지 정리합니다(Windows는 `taskkill /T /F`). 백엔드가 직접이든 간접이든 띄운 자식이 승인 없이 살아남지 않게 하려는 것입니다.
+- **stderr는 절대 프로토콜 I/O를 막지 않는다.** 전용 태스크가 줄 단위로 데몬 로그에 흘리고, 백엔드가 종료되면 드레인도 멈춥니다. 예전에는 자손 프로세스가 파이프를 쥐고 있으면 EOF가 오지 않아 읽기 루프가 멈추는 버그가 있었는데(`POST_EXIT_DRAIN`), 회귀 테스트 `read_loop_aborts_when_grandchild_holds_the_pipe`가 이를 고정합니다.
+
+## 4. 프로토콜 v2 — 조용히 잃어버리지 않는 계약 (PR #49)
+
+`docs/protocol-v2.md`는 하위 호환을 지키면서 **"거짓말하지 않는 전달"**을 추가한 계약을 적고 있습니다. 2026-11-20 PR #49(`feat(protocol): honest delivery, Keyed retries, version negotiation, turn ledger`)가 세운 규칙입니다.
+
+### 4.1 seq 커서와 replay
+
+- 모든 `session.event` 프레임은 세션 범위의 단조 증가 `seq`를 싣습니다. replay 프레임과 라이브 프레임이 같은 번호를 씁니다.
+- `session.create` / `session.resume` / `session.watch` / `session.restart`는 응답에 `cursor`를 돌려줍니다.
+- 접속 시 밀린 것은 두 단계로 재생됩니다: 저장소에서 최근 **200행**(`REPLAY_HISTORY = 200`)을 `"replay": true`로, 이어서 진행 중인 턴의 저널(최대 2,048)을 같은 태그로. 저널이 접두부를 버렸으면 앞서 말한 `session.snapshot_required`가 대신 갑니다.
+- 재생과 라이브의 순서가 뒤섞이지 않도록, 구독 등록은 저장소 읽기 동안 subscriptions 락을 잡은 채 직렬화됩니다.
+
+### 4.2 Keyed 재시도 — `idempotencyKey`
+
+응답이 유실된 뒤 클라이언트가 재시도하면 턴이 **두 번 실행**될 수 있습니다(토큰 소모, 툴 부작용 중복). `src/idempotency.rs`는 ACP v2의 요청 분류(Idempotent / **Keyed** / Duplicating / Not retried)에서 턴을 Keyed로 취급합니다.
+
+- `turn.start` / `turn.steer`가 선택 `idempotencyKey`를 받습니다. 범위는 세션+메서드, TTL 24시간(`DEFAULT_TTL`), 최대 4,096개(`MAX_ENTRIES`, 오래된 것부터 제거).
+- 첫 시도가 진행 중이면 `{duplicate: true, inProgress: true}`로 답하고 그 연결을 해당 턴의 스트림에 구독시킵니다.
+- 정착한 뒤 재시도하면 첫 결과를 `duplicate: true`로 재생합니다.
+- **실패·취소된 시도는 키를 해제**합니다. 실패를 캐시하면 정직한 재시도가 가려지기 때문입니다.
+- 키가 없으면 0.8.0과 바이트 단위로 같은 동작입니다.
+
+### 4.3 턴 원장과 재시작 수렴
+
+프롬프트는 원래도 먼저 저장됐지만 **턴 자체**에는 행이 없었습니다. PR #49는 `turns` 테이블(스키마 `user_version = 11`, `PRIMARY KEY (session_id, turn_id)`)을 추가했습니다.
+
+- 백엔드가 프롬프트를 받아들이면 `run_turn`이 행을 열고, `drive_turn`이 `completed` / `failed` / `canceled` / `timeout` / `closed`로 정착시킵니다.
+- 데몬이 죽어 열린 채 남은 행은 부트 복구가 `interrupted`로 수렴시키고 트랜스크립트에 `error` 마커를 덧붙입니다. `finish_turn`은 열린 행만 정착시키므로 늦게 도착한 쓰기가 `interrupted` 판정을 덮지 못합니다.
+- 세션 삭제·보존 스윕은 원장 행도 함께 지웁니다. 이미 없는 트랜스크립트에 복구가 쓰는 일을 막으려는 것입니다.
+- 같은 원칙이 세션 상태(`src/state.rs`, `sessions.state.json` 체크포인트, `SNAPSHOT_VERSION = 1`)와 미션 런에도 적용됩니다. `state.rs`는 프로세스·파일·소켓·런타임 핸들을 전혀 모르는 순수 데이터 모듈이고, `tests/state_boundary.rs`는 **`src/state.rs` 소스를 읽어 런타임 import가 생기면 빌드 게이트를 실패시킵니다**.
+
+### 4.4 버전 협상과 capability
+
+- `hello`가 `{protocolVersion, client}`를 받습니다. 지원 범위(`minProtocol..=protocol`, 현재 2) 밖이면 타입 있는 **`-32012`**와 `error.data.{requested, supported[]}`로 거절합니다.
+- `hello` 응답과 접속 시 푸시는 `minProtocol`, `supported[]`, `capabilities`를 싣습니다: `eventSeq`, `snapshotRequired`, `connGap`, `idempotentTurns`, `turnLedger`, `versionNegotiation`(0.9.0에서 `sessionPhase` 추가). 클라이언트는 데몬 버전 문자열을 파싱하지 않고 기능을 감지합니다.
+- 파라미터 없는 `hello`(지금까지 모든 클라이언트가 보내는 모양)는 예전 그대로 동작합니다. 그래서 프로토콜 번호는 2에 머물렀습니다 — **추가형 변경은 마이너로, 깨지는 변경만 번호를 올린다**는 규칙입니다.
+
+### 4.5 타입 있는 params와 드리프트 테스트
+
+`dispatch`는 원래 `params["sessionId"].as_str()`처럼 `serde_json::Value`를 직접 읽었습니다. 키 이름 오타는 조용한 `None`이 되고, 핸들러가 읽는 필드를 스키마가 모르는 일도 가능했습니다.
+
+- `src/rpc/params.rs`가 공용 기계(`Field` 테이블 + `Params::parse`)를 들고, `rpc/session.rs`(1,221줄) · `rpc/turn.rs` · `rpc/permission.rs` · `rpc/plan.rs`가 메서드별 요청 구조체를 선언합니다. 이번 라운드에서 타입화된 것은 호출 가능 114개 중 28개(`session.*` 22 + `turn.*` 3 + `permission.respond` + `plan.*` 2)이고, 나머지 패밀리는 같은 모양으로 이어 붙일 수 있게 남겨 두었습니다.
+- 와이어 호환은 의도적으로 유지합니다. 필수 필드 누락·타입 오류는 예전과 **같은 `-32602` 코드와 같은 메시지**("sessionId required" 등)로 답합니다.
+- 그리고 이 계약을 테스트가 고정합니다: `rpc_surface_stays_in_sync_with_dispatch`가 (1) `dispatch`의 매치 암과 `RPC_METHODS` 목록, (2) 손으로 쓴 스키마 `rpc_methods()`(=`damond --print-rpc-schema`)에서 push 전용 항목(`worktree.progress`)을 뺀 집합을 서로 맞춰 봅니다. 필드 단위로는 각 패밀리의 `catalog_declares_exactly_the_fields_the_structs_read`가 `Field` 테이블과 스키마를 양방향 대조합니다. 어느 한쪽만 고치면 빌드가 깨집니다.
+
+현재 스키마는 115항목, 호출 가능 114개(`hello` 포함)입니다. 오류 코드는 JSON-RPC 예약 범위 4개(`-32700`, `-32600`, `-32601`, `-32602`)와 데몬 자체 범위 13개(`-32000`..`-32012`)로 총 17개입니다 — 세션 미존재, capability 없음, 세션 상한, 1MiB 프레임 초과, 턴 진행 중, worktree 실패, 대기 중이 아닌 ask, 계획 리비전 충돌, MCP CAS 충돌, 메모리 게이트 거절, 미지원 프로토콜이 각각 타입 코드를 가집니다.
+
+## 5. 인증 경계 — loopback 개방, 원격은 fail-closed와 1회용 티켓
+
+기본 바인드는 `127.0.0.1:9470`입니다. 동시에 relay로 외부에 열리거나 사용자가 non-loopback으로 바인드할 수 있습니다. ADR-0005는 세 가지 실제 위협(URL 토큰 유출, fail-open 부팅, 릴레이 도청)을 다룹니다.
+
+| 경로 | 규칙 | 코드 |
+| --- | --- | --- |
+| loopback + `auth_token` 미설정 | 개방 | `src/api.rs` |
+| loopback + 토큰 설정 | `Authorization: Bearer` 또는 티켓 | `require_token` |
+| non-loopback | 해석 가능한 `auth_token` 없으면 **부팅 거부**(fail-closed) | `SecretRef`(`env:`/`keychain:`/`!cmd`), 60초 TTL 캐시 |
+| 브라우저 WebSocket | `POST /v1/ws_ticket` → 60초 단일 사용 티켓 → `/ws?ticket=` | `WS_TICKET_TTL = 60s`, 첫 시도에서 성공·실패와 무관하게 소비 |
+| 쿼리스트링의 원시 토큰 | 거부(로그·프록시에 남음) | `WsQuery` |
+| 웹 디바이스 | pairing 승인 → 디바이스별 256비트 `deviceToken`(폐기 가능)으로 티켓 발급 | `web_pairing`/`web_devices` |
+| 디바이스 폐기 | 행과 토큰 해시 삭제 + 살아 있는 `/ws` 소켓 즉시 절단(`socketsCut`) + 미사용 티켓 purge | `device.revoke` |
+| rate limit | IP별 토큰 버킷 분당 60회, 버스트 20 | `RATE_LIMIT_PER_MIN = 60.0`, `RATE_LIMIT_BURST = 20.0` |
+| `/health` | non-loopback 응답은 `{"status":"ok"}`만, 에이전트 목록·버전은 loopback에만 | `health()` |
+| 릴레이 E2E | X25519 임시 키 + 클라이언트 먼저 증명 `sha256(token‖client_pub‖daemon_pub)`, 선택적 `s256` 스트레칭(2^16 라운드), 이후 AES-256-GCM 방향 분리 키(d2c/c2d) + 시퀀스 번호=AEAD nonce | `src/relay.rs` `E2e` |
+
+릴레이 헤더 주석은 잔여 위험도 솔직하게 적습니다: 저엔트로피 토큰은 캡처된 핸드셰이크 하나로 오프라인 무차별이 가능하므로 고엔트로피 토큰, `wss://`, opt-in 스트레칭 증명을 권합니다. 복호화 실패(재생·재정렬·주입)는 전부 치명 오류로 취급하고 세션을 닫습니다(fail-closed). 릴레이 등록 secret은 URL 쿼리가 아니라 **첫 프레임 본문**으로 보냅니다.
+
+## 6. 승인·계획·중단 — 여러 표면이 같은 세션을 볼 때
+
+데몬의 핵심 가치는 "어디서 봐도 같은 세션"입니다. 그 전제 위에서 결정이 겹치지 않도록 네 겹의 장치를 둡니다.
+
+- **권한 요청은 표면으로 흘러간다.** 에이전트의 권한 요청(`kind: tool | question | plan`)은 웹 UI·CLI·텔레그램/디스코드/슬랙의 `allow`/`deny` 답장으로 릴레이됩니다. 이미 정리된 `requestId`는 `-32008`(`ASK_NOT_FOUND`), 전달 실패는 요청을 답변 가능한 상태로 남깁니다.
+- **계획 결정은 compare-and-set이다.** `plan.respond`는 `expectedRevision`을 들고 옵니다. 두 표면이 같은 리비전에 동시에 답하면 정확히 하나만 이기고 진 쪽은 **`-32009`**(`PLAN_CONFLICT`)를 받습니다. 결정은 에이전트로 릴레이하기 **전에** 영속되므로, 파이프가 끊겼을 때 성공하지 않은 일을 성공으로 보고하지 않습니다. 불완전한 계획 승인과 피드백 없는 `request_changes`는 `-32602`, `defer`는 비종결로 기록만 합니다. 모든 리비전은 `plan_reviews` 테이블에 체인으로 남습니다.
+- **steer는 백엔드 capability다.** 미드턴 steer를 못 하는 백엔드에서 `turn.steer`는 `-32002`로 거절합니다 — 실패한 턴을 만들지 말고 다음 프롬프트로 큐잉하라는 계약입니다.
+- **세션 상태는 순수 데이터다.** `session.status`의 `phase`(`idle|busy|awaiting_input`), `turnId`, `pendingAsk{requestId, kind, label, askedAtMs}`는 `src/state.rs`의 `SessionLedger`가 계산합니다. 승인 대기 중인 턴은 `busy`로 남아 idle 스윕에 reap되지 않습니다. 데몬이 턴 도중·대기 도중 죽으면 `sessions.state.json`을 남기고, 다음 부팅이 `idle`로 수렴시켜 `session.status.recovered`에 `recovered` 마크로 보여 줍니다(24시간 TTL). 고스트 세션을 살아 있다고 보고하지 않고, 중단을 두 번 세지 않으려는 규율입니다.
+
+`session.watch`는 세션을 만들거나 턴을 걸지 않고 구독만 하는 교차 표면 알림 경로입니다. 채팅 브리지가 웹 UI 세션이 끝났거나 권한을 물었을 때 자기 채널을 깨우는 데 씁니다.
+
+## 7. 영속 계층 — SQLite + FTS5, 19개 테이블, v11
+
+`src/store.rs`는 4,688줄로 리포에서 가장 큰 단일 파일입니다. `rusqlite`(bundled) + `tokio-rusqlite`, 파일 DB는 0600·디렉터리 0700으로 좁힙니다.
+
+- **테이블 19개**(정규 18 + FTS5 가상 테이블 1): `sessions`, `messages`, `messages_fts`, `usage`, `channel_state`, `prompt_history`, `projects`, `granted_roots`, `plan_reviews`, `memory_entries`, `web_pairing`, `web_devices`, `scanned_native`, `session_tombstones`, `mission_flows`, `mission_runs`, `mission_tasks`, `mission_inbox`, `turns`.
+- **마이그레이션은 `PRAGMA user_version` 게이트**(현재 11)로 부팅이 O(1)입니다. 각 단계는 실패하면 통째로 롤백되는 트랜잭션입니다.
+- **FTS5는 trigram 토크나이저**입니다. 기본 unicode61은 CJK 연속 문자열을 한 토큰으로 접어 "커밋" 같은 부분 검색이 안 되기 때문에, v4 마이그레이션에서 테이블을 비우고 trigram으로 재구축했습니다. 3글자 미만(trigram 최소 길이) 질의는 `LIKE` 경로로 보내고, 스니펫은 FTS5 `snippet()` 대신 직접 만듭니다. 이 선택의 배경은 [왜 임베딩 대신 결정적 검색인가](https://developjik.dev/posts/why-not-embeddings) 편에 자세히 적어 두었습니다.
+- **메모리 원장은 일부러 FTS5 밖**에 둡니다. 대화 검색이 메모리 내용을 노출하면 안 되기 때문입니다.
+- **보존 규율**: pinned·archived 세션은 보존 스윕을 견디고, 삭제된 세션은 `session_tombstones`로 재스캔 부활을 막습니다.
+- **부가 기능**: `backup`(데몬이 살아 있는 동안 안전한 SQLite 스냅샷), `logs.tail`/`logs.follow`(링 버퍼 + 라이브 브로드캐스트), `usage.summary`(호출자 타임존 오프셋으로 일 버킷).
+
+## 8. 메모리 원장 — 쓰기를 검사하는 게이트 체인
+
+`src/memory/`는 전역 `user` 원장 하나와 봇별 `bot` 원장(`telegram:12345` 같은 owner)을 다룹니다. 기본 상한은 `user_max_chars = 1375`, `bot_max_chars = 2200`입니다. 중요한 건 **어떤 게이트도 쓰기를 부분적으로 고치거나 잘라 내지 않는다**는 것입니다.
+
+1. **scan** (`src/memory/scan.rs`) — ① 프롬프트 인젝션 복합 문구 23개(영어) + 14개(한국어) ② 시크릿 접두사 28개(`sk-`, `sk-ant-`, `ghp_`, `github_pat_`, `xoxb-`, `glpat-`, `hf_`, `AKIA`, `aiza`, `-----begin` 등)와 16자 이상의 토큰 몸통 ③ 보이지 않는 문자(U+00AD, U+180E, U+200B–200F, U+202A–202E, U+2060–2064, U+2066–2069, U+FEFF, 한글 채움 문자 U+3164·U+FFA0, 개행·탭을 뺀 제어 문자).
+2. **capacity** — 상한을 넘을 쓰기는 현재/한도/시도 수치를 돌려주며 거절합니다.
+3. **approval** — `[memory] require_approval = true`면 쓰기가 `pending`으로 앉고 `memory.approve`로만 활성화됩니다.
+
+거절은 전부 **`-32011`**과 `error.data.kind`(`prompt_injection` | `secret` | `invisible` | `capacity`)로 돌아가고, 이 글이 모든 걸 담은 쓰기는 통째로 사라집니다. "정리한" 값이 절반만 걸러진 채 영구히 남으면 그게 더 위험하다는 판단입니다. 인젝션 목록도 일부러 느슨한 키워드("ignore")가 아니라 복합 문구만 씁니다. 결정적 블록리스트는 우회 가능하니 바닥만 올리고, 구조적 방어는 주입 블록이 **스스로 데이터라고 선언**하는 데 둡니다 — ACTIVE 원장을 구분자 블록으로 감싸 **발신 프롬프트에만** 앞에 붙이고, 저장되는 사용자 메시지는 깨끗한 원문을 유지합니다.
+
+의도적으로 빠진 phase 2가 있습니다: 세션 후 백그라운드 리뷰와 메모리 stdio MCP 서버. 둘 다 데몬이 API 키를 쥐고 모델을 직접 호출해야 해서 "Damon holds no secrets" 원칙과 충돌하므로 보류했습니다.
+
+## 9. 퍼지 패치 엔진 — 네 단계, 디스크는 마지막 한 번만 (#31)
+
+에이전트의 편집은 패치로 옵니다. 패치는 편집이 틀려서가 아니라 **모델이 오래된 파일을 읽어 줄 번호가 밀렸거나, 주석을 다시 쳐서 컨텍스트가 어긋났기 때문에** 실패합니다. `git apply`와 단순 문자열 치환은 이를 하드 실패로 처리해 모델이 턴을 낭비합니다. `src/patch/`(2,841줄)는 네 단계 모두를 통과하기 전까지 **디스크를 건드리지 않습니다**.
+
+| 단계 | 모듈 | 결정하는 것 |
+| --- | --- | --- |
+| parse | `parse.rs` | 한 파일의 unified diff → hunk. 두 번째 파일 헤더(`diff --git`, 또는 `---`/`+++` + `@@`)는 `MultiFile` 오류(절반만 적용하고 성공 보고하기 방지) |
+| anchor | `anchor.rs` | 각 hunk가 **지금 파일의 어디**에 붙는지 |
+| render | `render.rs` | 섀도 버퍼, 편집 바깥 바이트 보존 |
+| validate | `syntax.rs` | Tree-sitter로 후보 전체 파일 파싱, 오류는 `line:col` 진단으로 거절 |
+| write | `atomic.rs` | 같은 디렉터리 임시 파일(`O_EXCL` + 랜덤 UUID) + `fsync` + `rename`. 롤백 경로가 없는 이유는 부분 상태가 없기 때문 |
+
+- **앵커링 3패스, 증거가 강한 순서로**: ① 바이트 정확 블록(선언된 줄 또는 검색 창 안의 유일한 일치) ② 순수 삽입은 선언 줄 ③ 토큰 수준 유사도. 기본값은 `similarity_threshold = 0.60`, `search_window = ±250줄`, `ambiguity_margin = 0.05`입니다.
+- **유사도는 토큰으로만 잰다.** 들여쓰기·공백·줄 끝 주석(Python `#` 포함)은 점수에서 빠지고, 주석만 있는 두 줄은 0.9로 비교되지만, **코드 토큰이 바뀌면 점수가 내려가고 주석 줄이 코드 줄을 대신할 수 없습니다**. 토큰 순서도 봅니다: 가방(bag-of-tokens) Dice 점수에 인접 토큰 쌍 Dice를 0.6/0.4로 섞어 `end - start`와 `start - end`가 같아 보이지 않게 합니다.
+- **`-` 줄은 컨텍스트보다 엄격하다.** 컨텍스트는 드리프트해도 되지만, **지우는 줄은 파일에 그 코드가 아직 있어야** 합니다. 주석·들여쓰기는 달라도 토큰은 같아야 하고, 아니면 `RemovalMissing`으로 거절합니다. 이미 적용된 패치를 다시 적용하면 교체물을 지우는 대신 실패합니다.
+- **점수를 결정으로 바꾸는 규칙 둘**: 동점이면 선언 줄에 가까운 앵커(거리는 **타이브레이크**일 뿐, 유사도가 항상 먼저), 최선이 다음 비중첩 후보를 `margin` 이상 앞서지 못하면 `Ambiguous`로 거절. `margin = 0.0`은 끌 수 있고, 점수가 정확히 경계와 같은 경우는 여전히 구분됩니다.
+- **렌더링은 패치가 아니라 파일에서 컨텍스트를 쓴다.** 의역한 주석은 파일의 표현 그대로 남고, 남이 지운 주석은 되살아나지 않습니다. CRLF 파일은 CRLF로, 끝 개행 없는 파일은 그대로 남고(`\ No newline`은 좌우 각각 해석), 더 깊은 블록으로 옮겨 간 덩어리는 추가 줄의 들여쓰기를 맞춰 옮깁니다(단, 삼중 따옴표 문자열 안은 다시 들여쓰지 않음).
+- **문법은 5개**(rust, python, javascript, typescript, tsx)를 컴파일해 넣고 파일 형식별로 지연 로드합니다. 문법이 없거나 로드 실패면 경고 + 적용(`SyntaxCheck::Skipped`), 절대 막지 않습니다. `apply_patch_file`은 심볼릭 링크를 먼저 정규화해 링크는 유지하고 대상을 패치하며, 권한 비트를 보존합니다.
+- **리뷰 패스가 실제로 버그를 잡았다.** 첫 PR #62 머지 뒤 PR #63이 5개 커밋·3~4차 리뷰 라운드로 고친 것들: 거리 벡터를 점수에서 빼던 바람에 더 가까운 0.96 후보가 진짜 1.00 타깃을 이기고 모호성 검사가 스스로를 건너뛰던 문제, 두 hunk가 검색 창이 접힌 자리에서 같은 줄을 공유하던 문제, 일반 `diff -u` 다중 파일 패치가 첫 파일에 섞이던 문제, 토큰 순서 무시, Python 문장이 `if` 밖으로 밀려나던 들여쓰기, 공유 디렉터리에 심어 둔 심볼릭 링크가 임시 파일 쓰기를 가로챌 수 있던 문제.
+- 테스트는 모듈 유닛 67개(parse 18 · score 14 · anchor 11 · syntax 9 · mod 7 · render 5 · atomic 3)와 `tests/patch_engine.rs` 31개입니다.
+- 아직 라이브러리 시임입니다. RPC 메서드는 없고, 데몬 백엔드는 여전히 파일 쓰기를 직접 합니다. C/Go/Java 문법 없음, hunk는 여전히 전부 아니면 전무, O(hunk × window) 최악 비용은 벤치마크 전입니다.
+
+## 10. OS 샌드박스 — bwrap 첫 컷, 명시한 요청은 조용히 약해지지 않는다 (#33)
+
+에이전트는 임의의 셸 명령을 돌립니다. 환각된 플래그 하나, 주입된 지시 하나, 운 나쁜 `rm` 하나가 `~/.ssh`와 클라우드 자격 증명에 닿습니다. `src/sandbox/`(1,654줄)는 **하나의 선언적 정책을 각 플랫폼의 네이티브 격리 형식으로 컴파일**하는 시임입니다. 현재 드라이버는 Linux `bwrap` 하나이고, seatbelt(macOS)·docker는 후속입니다.
+
+- **선언은 세 범위**: 최상위 `sandbox = "auto" | "bwrap" | "seatbelt" | "docker" | "none"`, 백엔드별 `[backends.X] sandbox`, 세션별 `session.create {sandbox}`. 세션 값은 `sessions.sandbox` 컬럼에 저장돼 idle reap·resume·restart·데몬 재시작 뒤에도 **다시 적용**됩니다(PR #61에서 고친 구멍).
+- **두 규칙**: ① 명시 요청은 조용히 약해지지 않습니다. `bwrap`을 요청했는데 바이너리가 없거나 `unprivileged_userns_clone=0`이거나 플랫폼이 다르면 **세션 시작이 실패**하고 원인과 선택지를 메시지에 담습니다. `auto`만 호스트가 가진 것을 쓰고 폴백을 `damond doctor`로 알립니다. ② `opencode`/`mimo` 같은 serve 모드 백엔드는 `none`이 아니라 **`unsupported`**입니다 — 스폰 지점이 없어 격리가 "고려하고 거절"된 게 아니라 애초에 불가능하기 때문입니다.
+- **bwrap 드라이버**(`bwrap.rs`)는 순수 컴파일러이고 골든 테스트가 있습니다:
+
+```
+--ro-bind / /                 호스트 루트 읽기 전용
+--dev /dev · --proc /proc     새 devtmpfs, PID 네임스페이스
+--bind <cwd> …                작업 디렉터리, 허용된 root, CLI 자신의 상태 디렉터리
+--tmpfs /tmp                  쓰기 가능 경로가 /tmp 아래 없을 때만
+--tmpfs <credential dir>      바인드 **뒤에** 컴파일 — 거부가 항상 이긴다
+--ro-bind /dev/null <file>    파일형 자격 증명(.netrc 등)
+--unshare-all [--share-net] --cap-drop ALL --die-with-parent --new-session
+--unsetenv SSH_AUTH_SOCK --chdir <cwd> -- <cmd> …
+```
+
+- **거부 목록은 코드에 고정**(설정으로 넓힐 수 없음): `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.netrc`, `~/.git-credentials`, `~/.npmrc`, `~/.pypirc`, `~/.docker`, `~/.kube`, `~/.password-store`, `~/.config/gh`, `~/.config/gcloud`, 그리고 Damon 자신의 `~/.config/damon`·`~/.damon`(auth token·discovery). `SSH_AUTH_SOCK`은 환경에서 지웁니다.
+- **경로 계획자**(planner)는 모든 경로를 절대·심볼릭 해석으로 다루고 `..`, 심볼릭 링크 탈출, `/`를 workdir로 삼는 요청, 자격 증명 디렉터리 *안*의 workdir을 이름으로 거절합니다. **존재하는 자격 증명 경로만** 마스킹합니다 — 없는 `~/.aws`에 tmpfs 마운트를 만들려다 읽기 전용 루트에서 `bwrap: Can't mkdir parents`로 전 세션이 죽던 버그를 PR #61이 이 규칙으로 고쳤습니다(없는 경로는 샌드박스도 만들 수 없으니 새는 것도 없습니다).
+- **프로브**: bwrap 가용성은 3초 타임아웃(`PROBE_TIMEOUT`), 결과는 30초 캐시(`STATUS_TTL`). 설치·sysctl이 바뀐 뒤 재확인됩니다. `damond doctor`가 플랫폼 드라이버 상태와 감지된 백엔드별로 무엇을 받게 되는지 한 줄씩 출력합니다.
+- 테스트: 유닛 27개(`sandbox/mod.rs` 15 + `sandbox/bwrap.rs` 12, 골든 argv·거부-후-바인드 순서·경로 탈출 등) + `tests/sandbox_bwrap.rs` 5개(작업 디렉터리 밖 쓰기·읽기 전용 루트·디렉터리/파일 자격 증명 거부·네트워크 허용/거부 + 트랜스포트 배선). 단, **CI는 bubblewrap을 설치하지 않아** 통합 5개는 호스트에 bwrap이 없으면 이유를 찍고 스스로 건너뜁니다(이 리포의 PR #61도 이 구멍을 명시하고 남겨 두었습니다).
+- 남은 구멍(문서화됨): **샌드박스 안에서 데몬의 loopback API에는 여전히 닿습니다**(RPC는 데몬에서, 샌드박스 밖에서 돌고 loopback 바인드는 토큰이 없음), linked worktree나 리포 하위 디렉터리의 git 쓰기는 git dir이 workdir 밖이라 실패합니다, 세션이 도는 동안 새로 만든 자격 증명 저장소는 다음 세션부터 마스킹됩니다, 명령별 네트워크 거부는 에이전트 앞의 프록시가 필요합니다. 이슈 #33은 seatbelt·docker를 남겨 둔 채 열려 있습니다.
+
+## 11. 나머지 서브시스템 한눈에
+
+- **채팅 채널 브리지** (`src/channel.rs` 3,021줄 + `telegram.rs`·`slack.rs`·`discord.rs`) — 채널 대화 ↔ 데몬 세션 매핑, `!cwd`/`!agent` 설정, 유한 프롬프트 큐, 이벤트 디먹스, 권한 카드(네이티브 버튼 또는 텍스트 `allow`/`deny`, 그룹 채팅 발신자 인가), 턴별 스트리밍 루프. Telegram은 Bot API 롱폴, Slack은 Socket Mode, Discord는 Gateway WS(RESUME 재접속). 각각 별도 사이드카 바이너리로 나갑니다. `ratelimit.rs`가 429·버킷 페이싱을 공용으로 처리합니다(시도 4회, 최대 대기 30초).
+- **워크트리 워크스페이스** (`worktree.rs`) — "PR 하나, 에이전트 하나". `worktree.create`가 `refs/pull/<n>/head`나 브랜치를 `git worktree`로 받아 프로젝트로 등록하고, `session.create {projectId}`가 깨끗한 체크아웃에 에이전트를 앉힙니다. 단계 진행(`validate → fetch → add → register`), fetch 도중 취소, `gh` 기반 PR 미리보기(gh가 없으면 번호·리포만이라도), 세션이 묶여 있으면 제거 거부. git은 CLI로만 호출합니다(취소가 프로세스 그룹에 바로 닿고, git의 stderr가 더 낫습니다).
+- **스킬 허브** (`skills_hub/`, 4,650줄) — GitHub 리포 디스커버리(리포당 200개, 1시간 캐시), skills.sh 검색, 설치·타깃 동기화(claude·codex·pi·omp·opencode의 네이티브 스킬 디렉터리로 심볼릭 링크, 실패 시 복사), 5분 휴지통 복원(`ttlMs: 300000`), 로컬 스킬 가져오기/삭제, 업데이트 확인.
+- **미션 DAG 러너** (`mission.rs`, 1,397줄) — 노드 종류는 `input | agent | human | output` 뿐이고, 엣지는 `key=value`/`key!=value` 조건 라우팅(`and`가 `or`보다 강함, 없는 키는 false) + 기본 엣지입니다. 에이전트 노드는 진짜 데몬 턴으로 돌고, `readOnly` 노드는 `tool_allowlist` capability가 없는 백엔드에서 **시작 자체를 거절**(절대 다운그레이드 안 함)합니다. human 노드는 `waiting_human` + 인박스 행을 만들고 `mission.respond`가 CAS로 하나만 이기게 합니다. 실행 상태는 태스크 상태에서 항상 유도하고 저장하지 않으며, 부팅 시 미완료 런은 `cancelled`+`interrupted`로 수렴합니다.
+- **MCP 인벤토리** (`mcp_inventory.rs`, 1,548줄) — 각 CLI의 네이티브 MCP 설정을 읽어 **env 값·URL userinfo·쿼리를 지운** 인벤토리를 내고(`mcp.inventory`), 명시 요청 시 실제 핸드셰이크를 합니다(`mcp.probe`, stdio 25초·HTTP 12초 캡, 툴 이름 최대 40개). `mcp.setEnabled`는 claude만, `expectedVersion` CAS(`-32010`)로 외부 편집과의 경합을 막습니다.
+- **파일 감옥** — `file.read` 512KiB 캡, `file.write` 1MiB, `file.list` 1,000항목, `file.index`는 gitignore 인식 워크(10,000항목/512KiB에서 `truncated`). 세션 cwd 밖은 `file.grant`로 명시 허용한 root만 열리며, claude 세션은 다음 실행에 `--add-dir`로 받습니다.
+- **내장 웹 UI** — `src/ui.rs` + `src/ui.html` 하나로 `/ui`에서 서빙(PWA manifest·아이콘·`stream-reveal.js`로 도착 박자에 맞춘 스트리밍, hljs 코드 강조, 티켓 인증, relay 클라이언트). 별도 클라이언트로 의존성 없는 npm `client.mjs`(934줄)와 Python 패키지가 있습니다.
+- **봇 페르소나** — `<data_dir>/bots/<id>/`의 `bot.json` + `SOUL.md` + `AGENTS.md` 파일이 전부입니다. `persona`로 바인딩하면 매 턴 앞에 블록이 실리고 resume 시 파일에서 다시 해석됩니다.
+
+## 12. 테스트 635개·CI·배포
+
+테스트는 635개입니다. 라이브러리 유닛 365개, 통합 270개(17파일) — `tests/rpc.rs` 하나가 6,018줄 79개, `tests/store.rs` 43, `tests/channels.rs` 32, `tests/patch_engine.rs` 31, `tests/mission.rs` 21입니다. `tests/api.rs`·`tests/client.rs`·`tests/relay.rs`는 인프로세스 데몬과 목 백엔드로 실제 `/ws` 와이어를 돌립니다.
+
+CI(`.github/workflows/ci.yml`)는 잡이 여럿입니다.
+
+| 잡 | 내용 |
+| --- | --- |
+| `test` | `macos-latest`·`windows-latest`·`ubuntu-latest` 3-OS 매트릭스. `cargo fmt --check` → `cargo clippy --all-targets -- -D warnings` → `cargo test`. **선언 MSRV와 핀 툴체인 일치 검사**(`Cargo.toml` `rust-version` == `rust-toolchain.toml` 채널), Linux만 npm 클라이언트 테스트·pytest, `cargo check --release --all-targets`(릴리스 전용 코드 경로 컴파일), 6개 바이너리 `--help` 스모크 |
+| `audit` | `cargo audit` (RUSTSEC) |
+| `deny` | `cargo deny check licenses bans sources` |
+| `coverage` | `cargo llvm-cov … --fail-under-lines 60` |
+| `release` | `v*` 태그에서만. 5타깃(macOS arm64/x86_64, Linux x86_64, Windows msvc, Linux arm64) 빌드 → tar+sha256 → `SHA256SUMS` + minisign → GitHub Release → Homebrew formula 생성·tap 동기화. **태그 = Cargo/npm/Python 버전 일치 검사** |
+| `publish-npm` / `publish-crates` | npm `--provenance`(OIDC), `cargo publish` |
+
+별도 `pages.yml`이 `sites/**` 변경 시 랜딩 페이지를 GitHub Pages로 배포합니다. Dependabot은 매주 `github-actions`·`cargo`·`pip` 세 생태계를 돕니다. 액션은 전부 커밋 SHA로 고정했습니다(DEV-38 계열 커밋). 실제 이력은 dependabot PR이 많습니다(비병합 커밋 62개 중 21개).
+
+지금까지 공개된 버전은 7개입니다: `0.1.0`(2026-09-16) → `0.2.0` → `0.3.0`(v2 리디자인) → `0.5.0` → `0.6.0` → `0.8.0`(10-24) → `0.9.0`(11-22). 최신 `v0.9.0` 릴리스 자산은 5타깃 타르볼 + 각 `.sha256` + `damon.rb` + `SHA256SUMS` 12개입니다. 0.9.0 이후 `main`에는 **아직 릴리스되지 않은** 두 큰 기능이 Unreleased로 올라 있습니다 — 샌드박스(#60·#61)와 퍼지 패치 엔진(#62·#63)입니다. `v0.9.0..main` 변경량은 46파일 `+6,795 / −112`(그중 `tests/patch_engine.rs` +567, `tests/sandbox_bwrap.rs` +309)입니다.
+
+## 13. 직접 돌려 본 검증과 못 한 검증
+
+오늘(12-19 KST) 이 컨테이너에서 `developjik/damon-agent-core` `main`(`236f041`)을 클론해 실측했습니다. 이 샌드박스에는 시스템 C 컴파일러·`node`·`bwrap`이 없어서, C는 zig 0.17.1의 `zig cc`로 링크하고(`CC_x86_64_unknown_linux_gnu`), `node`는 후보 PATH에 넣었으며, `libdbus-1`은 이전에 추출해 둔 스텁 라이브러리를 `LIBRARY_PATH`로 참조했습니다.
+
+- **빌드**: `cargo test --no-run`으로 라이브러리와 통합 테스트 17개 바이너리, 배포 바이너리 6개 전부 빌드 성공(rustc 1.95.0, 잠금 패키지 318개).
+- **테스트**: `cargo test --no-fail-fast` — **635개 중 634 통과, 1 실패**. 실패 하나는 `backend::transport::tests::shutdown_kills_the_process_tree`이고 환경 때문입니다. 이 컨테이너의 PID 1이 좀비를 reap하지 않아서 SIGKILL된 손자 프로세스가 좀비로 남고(`/proc/<pid>/stat` = `Z`, ppid 1), 테스트가 존재 확인에 쓰는 `kill(pid, 0)`이 계속 0을 돌려줍니다. 같은 리포의 PR #60·#61 본문도 같은 환경 실패를 이미 기록하고 있습니다. 별도로 `tests/mcp_probe.rs`의 픽스처는 `node`가 PATH에 없을 때 1건 실패하고, PATH에 넣으면 5개 모두 통과합니다.
+- **`tests/sandbox_bwrap.rs` 5개는 통과가 아니라 자체 스킵입니다.** bwrap이 없는 호스트에서 이유를 stderr에 찍고 즉시 반환하므로, 이 환경에서 샌드박스 격리는 실제로 검증되지 않았습니다.
+- **바이너리 실행**: 빌드된 `damond --version`·`damon --version`이 둘 다 `0.9.0`. `damond --print-rpc-schema`를 파싱해 스키마 115항목(호출 가능 114 + push 전용 1)과 네임스페이스별 개수(`session` 22, `skills` 18, `mission` 8, `memory` 7, `file` 7, `worktree` 7, `prompts` 6, `backend` 5, `device` 5, `project` 5, `bot` 4, `mcp` 3, `turn` 3, `channel` 3, `usage` 2, `plan` 2, `catalog` 2, `logs` 2, `prompt` 2, `hello` 1, `permission` 1)을 확인했습니다. `damond doctor`는 백엔드 9개 모두 미설치, bwrap 미사용 가능, 저장소 디렉터리 쓰기 가능으로 보고했습니다.
+- **못 한 검증**: 실제 CLI 세션(이 환경에 에이전트 CLI 9종이 없음), bwrap 격리 E2E, 릴레이 네트워크 터널, macOS/Windows 동작. 이들은 CI 매트릭스(3-OS)와 사용자 머신에서 채워지는 부분입니다.
+
+## 14. 직접 확인한 어긋남과 남은 한계
+
+코드를 읽고 돌려 보며 문서가 실제와 어긋나는 곳을 몇 군데 찾았습니다. 모두 사소하지만 "문서와 코드가 함께 늙는다"는 교훈이 남습니다.
+
+- **버전 문자열이 0.8.0에 머문 문서가 있습니다.** `Cargo.toml`·`damond --version`은 `0.9.0`인데 `ARCHITECTURE.md` 머리말(`Crate: damon-core 0.8.0`), `docs/adr/0001-rust.md` 상태 줄, `README.md` 퀵스타트 예시 JSON, `docs/protocol-v2.md` `hello` 예시가 모두 `0.8.0`을 적습니다. 0.9.0 릴리스가 문서 갱신 없이 나갔거나, 문서가 0.8.0 시점에 동결된 것입니다.
+- **"최대 모듈 `rpc.rs` 4,551줄"은 지금 사실이 아닙니다.** `ARCHITECTURE.md` 모듈 맵은 `src/rpc.rs`를 최대 모듈(4,551줄)이라 적지만, 실제 `rpc.rs`는 3,960줄이고 요청 구조체 리팩터로 `rpc/` 하위 모듈(2,771줄)이 빠져나갔습니다. 지금 가장 큰 단일 파일은 `src/store.rs` 4,688줄입니다.
+- **"per-brand 파일 8개"도 실제는 7개입니다.** `src/backend/` 13파일 중 브랜드 파일은 `claude`·`codex`·`droid`·`omp`·`opencode`·`qwen`·`zcode` 7개, 나머지 6개(`mod`, `registry`, `types`, `transport`, `streamjson`, `opencode_server`)가 공용 기계입니다.
+- **ADR-0003의 의존성 버전이 낡았습니다.** ADR은 `rusqlite = 0.40.2`, `tokio-rusqlite = 0.8.0`을 인용하지만 `Cargo.toml`은 `rusqlite = 0.42`(bundled), `tokio-rusqlite = 0.9.0`입니다.
+- **ADR 5편이 인용하는 커밋 해시가 현재 공개 히스토리에 없습니다.** 예를 들어 ADR-0004의 `4a3f5c6`, `6a24481`, `8330edd`, ADR-0005의 `87bc6d5`, `8086839`는 `git cat-file`로 찾을 수 없습니다. 공개 `main`의 루트 커밋은 2026-10-24 `eb070d8`("chore(formula): sha256 for v0.8.0")이고 총 85커밋입니다. 반면 PR #1은 2026-09-24, 첫 npm 0.1.0은 2026-09-16에 나왔으니, 0.8.0에서 히스토리가 재작성(스쿼시)된 뒤 공개된 것으로 보입니다. ADR의 근거는 코드·커밋 메시지로는 검증되지만 해시로는 추적되지 않습니다.
+- **`docs/roadmap.md`가 낡았습니다.** 2026-11-22 트리아지 기준이라 이슈 #31(퍼지 패치)과 #33(샌드박스)을 "Not started"로 적지만, #31은 PR #62로 11-30에 닫혔고 #33은 bwrap 첫 컷(#60·#61, 11-29)이 이미 `main`에 있습니다(이슈 #33 자체는 seatbelt·docker가 남아 열려 있음). "v0.9.0 ships the current Unreleased changelog only" 문장도 그 시점 이야기입니다.
+- **CHANGELOG에만 있는 버전 두 개.** `CHANGELOG.md`에는 `0.4.0`(2026-09-26)과 `0.7.0`(2026-10-24) 항목이 있지만 npm·crates.io·GitHub 릴리스 어디에도 게시되지 않았습니다(공개 버전 7개는 0.1.0·0.2.0·0.3.0·0.5.0·0.6.0·0.8.0·0.9.0).
+- **CI는 bubblewrap을 설치하지 않습니다.** `tests/sandbox_bwrap.rs` 5개는 모든 CI 레그에서 스스로 건너뜁니다. PR #61 본문이 이 구멍과 한 줄 패치(`apt-get install -y … bubblewrap`)를 적어 두었지만, 워크플로 권한 문제로 그 PR에 넣지 못한 채 남아 있습니다.
+
+의도적으로 남긴 한계들도 있습니다.
+
+- 타입 있는 요청 struct는 4개 패밀리(호출 가능 114개 중 28개)만 덮습니다. 나머지는 여전히 `Value`를 직접 읽습니다.
+- 패치 엔진은 라이브러리 시임이고 RPC가 없습니다. 문법 5개, hunk 단위 전부-아니면-전무, O(hunk × window) 최악 비용.
+- 샌드박스는 bwrap만 있고, 샌드박스 안에서 데몬 loopback API에 닿을 수 있으며, linked worktree의 git 쓰기와 세션 중 생성된 자격 증명 저장소는 비어 있습니다.
+- 미션 노드는 4종만 있고 `foreach`가 없습니다. 메모리 phase 2(백그라운드 리뷰, 메모리 MCP)는 "데몬이 비밀을 쥐지 않는다"는 원칙 때문에 미뤄 두었습니다.
+- 데몬은 단일 사용자 로컬 도구로 설계됐습니다. 원격 노출은 relay E2E와 토큰·디바이스·티켓으로 막지만, 다중 사용자 인가 모델은 아닙니다.
+- 이슈 18건이 열려 있습니다 — #14 무중단 데몬 핸드오프(SCM_RIGHTS), #17 ACP 재도입(ADR 선행 필요), #20 verifier gate, #26 worktree 하드닝, #29 미션 저널 등.
+
+## 마치며
+
+damon-agent-core를 만들며 다시 확인한 것은, **여러 에이전트를 한데 묶는 일은 공통 인터페이스를 강요하는 게 아니라 각자의 네이티브 프로토콜을 존중하면서 그 위에 정직한 계약 하나를 세우는 것**이라는 점입니다. 그래서 중심을 네 곳에 두었습니다. ① 9개 백엔드를 3개 프로토콜 패밀리로 접고 정규화 모델 하나만 데몬에 들이는 어댑터 계층, ② `seq` 커서·replay·`snapshot_required`/`session.gap`·Keyed 재시도·턴 원장으로 **조용히 잃어버리지 않는** JSON-RPC v2, ③ CAS로 겹치는 결정을 하나로 좁히는 승인·계획과 순수 데이터 세션 상태, ④ 디스크를 마지막 한 번만 건드리는 패치 엔진과 명시한 요청을 조용히 약화하지 않는 bwrap 샌드박스. 그 결과가 단일 Rust 크레이트 54,966줄 + 테스트 16,418줄, 호출 가능 RPC 114개, 테스트 635개(이 컨테이너에서 634 통과·1 환경 실패), 버전 0.9.0과 7개 릴리스입니다.
+
+자주 쓰게 될 명령 네 줄로 끝냅니다.
+
+```bash
+npm install -g damon-agent      # 또는 cargo install damon-core / brew install developjik/tap/damon
+damond doctor                   # 설치된 CLI 백엔드·샌드박스 드라이버·저장소 확인
+damond --print-rpc-schema | jq length   # 115항목(호출 가능 114 + push 전용 1)
+curl localhost:9470/health      # {"status":"ok","version":"0.9.0","backends":[...]}
+```
+
+- 코드: [github.com/developjik/damon-agent-core](https://github.com/developjik/damon-agent-core) (MIT OR Apache-2.0)
+- 패키지: `damon-agent` (npm, 0.9.0) · `damon-core` (crates.io, 0.9.0)
+- 함께 보기: [damon-chat-desk 구축기](/posts/damon-chat-desk-build-log) · [로컬 우선 AI 엔지니어링](/posts/local-first-ai-engineering) · [왜 임베딩 대신 결정적 검색인가](/posts/why-not-embeddings)
