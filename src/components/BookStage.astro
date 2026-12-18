@@ -3,6 +3,7 @@
  * BookStage — M3 라이트 3D 스테이지 (reset v3)
  * three.js 책 더미 무대: 드래그 회전·휠 줌.
  * 축소 정책: prefers-reduced-motion · 모바일(≤768px) · WebGL 불가 → CSS 정지 프레임으로 대체(three 미로드).
+ * 정지 프레임은 기본으로 보이고, three.js가 준비된 뒤에만 캔버스로 교체한다(빈 무대 깜빡임 방지).
  */
 interface Props {
   /** 표시할 문구 */
@@ -23,7 +24,7 @@ const { kick } = Astro.props;
 <style>
   .book-stage {
     position: relative;
-    height: 330px;
+    height: 280px;
     border-radius: var(--radius-md);
     border: 1px solid var(--line);
     background: radial-gradient(130% 130% at 30% 15%, var(--raised), var(--code-bg));
@@ -31,21 +32,35 @@ const { kick } = Astro.props;
     cursor: grab;
     touch-action: pan-y;
   }
+  @media (min-width: 768px) {
+    .book-stage {
+      height: 330px;
+    }
+  }
   .book-stage:active {
     cursor: grabbing;
   }
   .book-stage canvas {
+    position: absolute;
+    inset: 0;
     display: block;
+    width: 100% !important;
+    height: 100% !important;
+    opacity: 0;
+    transition: opacity 320ms var(--ease-out);
+  }
+  .book-stage.live canvas {
+    opacity: 1;
   }
   .book-fallback {
     position: absolute;
     inset: 0;
-    display: none;
+    display: grid;
     place-items: center;
     perspective: 900px;
   }
-  .book-stage.static .book-fallback {
-    display: grid;
+  .book-stage.live .book-fallback {
+    display: none;
   }
   .stack {
     position: relative;
@@ -76,6 +91,11 @@ const { kick } = Astro.props;
     text-transform: uppercase;
     color: var(--faint);
   }
+  @media (prefers-reduced-motion: reduce) {
+    .book-stage canvas {
+      transition: none;
+    }
+  }
 </style>
 
 <script>
@@ -95,20 +115,23 @@ const { kick } = Astro.props;
         }
       })();
 
-      // 축소 조건: 정지 프레임으로 대체 — three를 아예 로드하지 않는다
-      if (reduced || mobile || !glOk) {
-        stage.classList.add('static');
-        return;
-      }
+      // 축소 조건: 정지 프레임 그대로 — three를 아예 로드하지 않는다
+      if (reduced || mobile || !glOk) return;
+
+      const win = window as unknown as { __bookStageCleanup?: () => void };
+      let disposed = false;
 
       import('three')
         .then((THREE) => {
+          if (disposed) return;
           const w = stage.clientWidth;
           const h = stage.clientHeight;
+          if (!w || !h) return;
           const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
           renderer.setSize(w, h);
           renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
           stage.appendChild(renderer.domElement);
+          stage.classList.add('live');
 
           const scene = new THREE.Scene();
           const cam = new THREE.PerspectiveCamera(38, w / h, 0.1, 100);
@@ -118,16 +141,23 @@ const { kick } = Astro.props;
           const key = new THREE.DirectionalLight(0xffffff, 1.5);
           key.position.set(4, 7, 5);
           scene.add(key);
-          const accent = getComputedStyle(stage).getPropertyValue('--accent').trim() || '#c4f542';
+          const styles = getComputedStyle(stage);
+          const accent = styles.getPropertyValue('--accent').trim() || '#c4f542';
           const rim = new THREE.DirectionalLight(new THREE.Color(accent), 1.7);
           rim.position.set(-6, 3, -4);
           scene.add(rim);
 
           // 책 더미
           const group = new THREE.Group();
-          const ink = getComputedStyle(stage).getPropertyValue('--ink').trim() || '#ededea';
-          const bg = getComputedStyle(stage).getPropertyValue('--bg').trim() || '#0e0e0e';
-          const covers = [new THREE.Color(accent), new THREE.Color(ink), new THREE.Color(bg), new THREE.Color(ink), new THREE.Color(ink)];
+          const ink = styles.getPropertyValue('--ink').trim() || '#ededea';
+          const bg = styles.getPropertyValue('--bg').trim() || '#0e0e0e';
+          const covers = [
+            new THREE.Color(accent),
+            new THREE.Color(ink),
+            new THREE.Color(bg),
+            new THREE.Color(ink),
+            new THREE.Color(ink),
+          ];
           for (let i = 0; i < 5; i++) {
             const geo = new THREE.BoxGeometry(2.2 - i * 0.12, 0.34, 1.5 - i * 0.06);
             const mat = new THREE.MeshStandardMaterial({ color: covers[i], roughness: 0.55, metalness: 0.08 });
@@ -146,53 +176,103 @@ const { kick } = Astro.props;
           scene.add(group);
 
           // 드래그 회전 + 휠 줌
+          const ac = new AbortController();
+          const { signal } = ac;
           let dragging = false;
           let px = 0;
           let py = 0;
-          let vx = 0.004;
           let vy = 0;
           let vz = 0;
           let dist = 7.5;
-          stage.addEventListener('pointerdown', (e) => {
-            dragging = true;
-            px = e.clientX;
-            py = e.clientY;
-            stage.setPointerCapture(e.pointerId);
-          });
-          stage.addEventListener('pointerup', () => {
+          stage.addEventListener(
+            'pointerdown',
+            (e) => {
+              dragging = true;
+              px = e.clientX;
+              py = e.clientY;
+              vy = 0;
+              vz = 0;
+              stage.setPointerCapture(e.pointerId);
+            },
+            { signal },
+          );
+          const endDrag = () => {
             dragging = false;
-          });
-          stage.addEventListener('pointermove', (e) => {
-            if (!dragging) return;
-            vy = (e.clientX - px) * 0.00035 + vy * 0.9;
-            vz = (e.clientY - py) * 0.0006 + vz * 0.9;
-            px = e.clientX;
-            py = e.clientY;
-          });
+          };
+          stage.addEventListener('pointerup', endDrag, { signal });
+          stage.addEventListener('pointercancel', endDrag, { signal });
+          stage.addEventListener(
+            'pointermove',
+            (e) => {
+              if (!dragging) return;
+              vy = (e.clientX - px) * 0.00035 + vy * 0.9;
+              vz = (e.clientY - py) * 0.0006 + vz * 0.9;
+              px = e.clientX;
+              py = e.clientY;
+            },
+            { signal },
+          );
           stage.addEventListener(
             'wheel',
             (e) => {
               e.preventDefault();
               dist = Math.min(11, Math.max(5, dist + e.deltaY * 0.004));
             },
-            { passive: false },
+            { passive: false, signal },
           );
 
+          // 보이는 동안 + 탭이 활성일 때만 렌더 (오프스크린 GPU 낭비 방지)
+          let visible = true;
+          let pageActive = !document.hidden;
+          const ro = new IntersectionObserver(
+            (entries) => {
+              visible = entries.some((en) => en.isIntersecting);
+            },
+            { threshold: 0.01 },
+          );
+          ro.observe(stage);
+          const onVisibility = () => {
+            pageActive = !document.hidden;
+          };
+          document.addEventListener('visibilitychange', onVisibility, { signal });
+
+          let raf = 0;
           const loop = () => {
-            group.rotation.y += dragging ? vy : 0.004 + vy;
+            raf = requestAnimationFrame(loop);
+            if (!visible || !pageActive || disposed) return;
+            if (!dragging) group.rotation.y += 0.004 + vy;
             group.rotation.x = Math.max(-0.5, Math.min(0.5, group.rotation.x + (vz - group.rotation.x) * 0.08));
             vy *= 0.96;
             vz *= 0.9;
             cam.position.z += (dist - cam.position.z) * 0.08;
             ring.rotation.z += 0.002;
             renderer.render(scene, cam);
-            requestAnimationFrame(loop);
           };
           loop();
+
+          // ClientRouter 페이지 전환 시 루프·WebGL 컨텍스트 정리
+          win.__bookStageCleanup?.();
+          win.__bookStageCleanup = () => {
+            disposed = true;
+            cancelAnimationFrame(raf);
+            ac.abort();
+            ro.disconnect();
+            renderer.dispose();
+          };
         })
         .catch(() => {
-          stage.classList.add('static');
+          // three 로드 실패 → 정지 프레임 유지 (아무것도 하지 않음)
         });
+    });
+  }
+
+  // ClientRouter 전환 정리 훅은 문서당 한 번만 등록
+  if (!(window as unknown as { __bookStageSwapBound?: boolean }).__bookStageSwapBound) {
+    (window as unknown as { __bookStageSwapBound?: boolean }).__bookStageSwapBound = true;
+    document.addEventListener('astro:before-swap', () => {
+      const win = window as unknown as { __bookStageCleanup?: () => void };
+      win.__bookStageCleanup?.();
+      win.__bookStageCleanup = undefined;
     });
   }
   document.addEventListener('astro:page-load', initBookStages);
