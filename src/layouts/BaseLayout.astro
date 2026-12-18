@@ -60,30 +60,66 @@ const {
     <script>
       // ---- global behaviors (rerun on every astro page load) ----
       function initBehaviors() {
-        if (document.body.dataset.behaviorsInit === '1') return;
-        document.body.dataset.behaviorsInit = '1';
-        // theme toggle
-        document.querySelectorAll('[data-theme-toggle]').forEach((btn) => {
+        // theme toggle — 버튼 단위 가드 (ClientRouter 네비게이션마다 새 DOM)
+        document.querySelectorAll<HTMLButtonElement>('[data-theme-toggle]').forEach((btn) => {
+          if (btn.dataset.themeInit === '1') return;
+          btn.dataset.themeInit = '1';
           btn.addEventListener('click', () => {
             const cur = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
             const next = cur === 'dark' ? 'light' : 'dark';
             document.documentElement.dataset.theme = next;
-            try { localStorage.setItem('theme', next); } catch (e) {}
+            try {
+              localStorage.setItem('theme', next);
+            } catch (e) {}
           });
         });
 
-        // mobile menu
-        const menuBtn = document.querySelector('[data-menu-toggle]');
-        const menu = document.querySelector('[data-mobile-menu]');
+        // mobile menu — 높이 트랜지션 + inert 로 닫힌 메뉴 포커스 차단
+        const menuBtn = document.querySelector<HTMLButtonElement>('[data-menu-toggle]');
+        const menu = document.querySelector<HTMLElement>('[data-mobile-menu]');
         if (menuBtn && menu) {
-          menuBtn.addEventListener('click', () => {
-            const open = menu.classList.toggle('hidden') === false;
+          const setOpen = (open: boolean) => {
+            menu.dataset.open = String(open);
             menuBtn.setAttribute('aria-expanded', String(open));
+            menuBtn.setAttribute('aria-label', open ? '메뉴 닫기' : '메뉴 열기');
+            menu.setAttribute('aria-hidden', String(!open));
+            menu.toggleAttribute('inert', !open);
+          };
+          if (menuBtn.dataset.menuInit !== '1') {
+            menuBtn.dataset.menuInit = '1';
+            menuBtn.addEventListener('click', () => {
+              setOpen(menu.dataset.open !== 'true');
+            });
+          }
+          menu.querySelectorAll('[data-menu-link]').forEach((a) => {
+            a.addEventListener('click', () => setOpen(false));
+          });
+          (window as unknown as { __menuControl?: { close: () => void } }).__menuControl = {
+            close: () => setOpen(false),
+          };
+        }
+
+        // 닫힘 스크립트 — 문서당 한 번만 등록
+        if (!(window as unknown as { __behaviorsBound?: boolean }).__behaviorsBound) {
+          (window as unknown as { __behaviorsBound?: boolean }).__behaviorsBound = true;
+          document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+              (window as unknown as { __menuControl?: { close: () => void } }).__menuControl?.close();
+            }
+          });
+          document.addEventListener('click', (e) => {
+            const menuEl = document.querySelector<HTMLElement>('[data-mobile-menu][data-open="true"]');
+            const btnEl = document.querySelector<HTMLElement>('[data-menu-toggle]');
+            if (!menuEl || !btnEl) return;
+            const target = e.target as Node;
+            if (!menuEl.contains(target) && !btnEl.contains(target)) {
+              (window as unknown as { __menuControl?: { close: () => void } }).__menuControl?.close();
+            }
           });
         }
 
         // reveal on scroll
-        const revealables = document.querySelectorAll('[data-reveal]');
+        const revealables = document.querySelectorAll<HTMLElement>('[data-reveal]');
         if ('IntersectionObserver' in window) {
           const io = new IntersectionObserver(
             (entries) => {
@@ -96,16 +132,17 @@ const {
             },
             { rootMargin: '0px 0px -8% 0px' },
           );
-          revealables.forEach((el) => io.observe(el));
+          revealables.forEach((el) => {
+            if (el.dataset.revealObserved === '1') return;
+            el.dataset.revealObserved = '1';
+            io.observe(el);
+          });
         } else {
           revealables.forEach((el) => el.classList.add('revealed'));
         }
       }
 
       document.addEventListener('astro:page-load', initBehaviors);
-      if (!document.querySelector('[data-astro-rerun]')) {
-        // initial load for non-clientrouter fallback
-      }
       initBehaviors();
     </script>
   </body>

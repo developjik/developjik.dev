@@ -16,8 +16,9 @@ export const SITE = {
 } as const
 
 // 홈에 고정으로 띄울 대표 글 (최신 시리즈 플래그십 + 스테디셀러)
+// 2026-11 시리즈 통합으로 change-failure-rate 원문은 safe-changes 편으로 합쳐졌다.
 export const FEATURED_POSTS = [
-  'frontend-ai-change-failure-rate-playbook',
+  'frontend-ai-safe-changes',
   'model-context-protocol-guide',
   'javascript-event-loop-understanding',
 ] as const

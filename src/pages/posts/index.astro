@@ -29,13 +29,14 @@ const years = groupByYear(posts);
           autocomplete="off"
           class="w-full bg-transparent text-sm text-ink outline-none placeholder:text-faint"
           aria-label="글 검색"
+          data-slash-target
         />
         <span class="kbd shrink-0">ESC</span>
       </div>
       <div class="mt-3 flex flex-wrap gap-1.5" id="posts-tags">
-        <button type="button" class="chip chip-active" data-filter-tag="">전체</button>
+        <button type="button" class="chip chip-active" data-filter-tag="" aria-pressed="true">전체</button>
         {tags.slice(0, 12).map(([tag, count]) => (
-          <button type="button" class="chip" data-filter-tag={tag}>{tag} <span class="tabular opacity-60">{count}</span></button>
+          <button type="button" class="chip" data-filter-tag={tag} aria-pressed="false">{tag} <span class="tabular opacity-60">{count}</span></button>
         ))}
         <a href="/tags" class="chip">+{Math.max(0, tags.length - 12)}개 태그 →</a>
       </div>
@@ -69,15 +70,15 @@ const years = groupByYear(posts);
   <script>
     function initPostsFilter() {
       const inputEl = document.getElementById('posts-filter') as HTMLInputElement | null;
-      const rows = Array.from(document.querySelectorAll('[data-post]'));
-      const groups = Array.from(document.querySelectorAll('[data-year-group]'));
-      const countEl = document.getElementById('post-count');
-      const emptyEl = document.getElementById('posts-empty');
-      const tagBtns = Array.from(document.querySelectorAll('[data-filter-tag]'));
-      if (!inputEl) return;
-      if (inputEl.dataset.initialized === '1') return;
+      if (!inputEl || inputEl.dataset.initialized === '1') return;
       inputEl.dataset.initialized = '1';
       const input: HTMLInputElement = inputEl;
+
+      const rows = Array.from(document.querySelectorAll<HTMLElement>('[data-post]'));
+      const groups = Array.from(document.querySelectorAll<HTMLElement>('[data-year-group]'));
+      const countEl = document.getElementById('post-count');
+      const emptyEl = document.getElementById('posts-empty');
+      const tagBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-filter-tag]'));
 
       let activeTag = '';
 
@@ -91,12 +92,14 @@ const years = groupByYear(posts);
           const okQ = !q || title.includes(q) || desc.includes(q) || tags.includes(q);
           const okT = !activeTag || tags.split(',').includes(activeTag);
           const ok = okQ && okT;
-          (row as HTMLElement).style.display = ok ? '' : 'none';
+          row.style.display = ok ? '' : 'none';
           if (ok) shown++;
         }
         for (const g of groups) {
-          const any = g.querySelectorAll('[data-post]').length > 0 && Array.from(g.querySelectorAll('[data-post]')).some((r) => (r as HTMLElement).style.display !== 'none');
-          (g as HTMLElement).style.display = any ? '' : 'none';
+          const any = Array.from(g.querySelectorAll<HTMLElement>('[data-post]')).some(
+            (r) => r.style.display !== 'none',
+          );
+          g.style.display = any ? '' : 'none';
         }
         if (countEl) countEl.textContent = String(shown);
         if (emptyEl) emptyEl.classList.toggle('hidden', shown > 0);
@@ -104,22 +107,44 @@ const years = groupByYear(posts);
 
       input.addEventListener('input', apply);
       input.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape') { input.value = ''; apply(); input.blur(); }
-        if (e.key === '/' && document.activeElement !== input) { e.preventDefault(); input.focus(); }
+        if (e.key === 'Escape') {
+          input.value = '';
+          apply();
+          input.blur();
+        }
       });
 
       for (const btn of tagBtns) {
         btn.addEventListener('click', () => {
           activeTag = (btn.getAttribute('data-filter-tag') ?? '').toLowerCase();
-          for (const b of tagBtns) b.classList.toggle('chip-active', b === btn);
+          for (const b of tagBtns) {
+            const active = b === btn;
+            b.classList.toggle('chip-active', active);
+            b.setAttribute('aria-pressed', String(active));
+          }
           apply();
         });
       }
 
-      document.addEventListener('keydown', (e) => {
-        const typing = ['input', 'textarea'].includes((document.activeElement as HTMLElement)?.tagName?.toLowerCase() ?? '');
-        if (e.key === '/' && !typing) { e.preventDefault(); input.focus(); }
-      });
+      // 슬래시 단축키는 문서당 한 번만 등록하고, 현재 페이지의 필터 입력을 가리킨다.
+      const win = window as unknown as {
+        __postsFilterInput?: HTMLInputElement | null;
+        __postsSlashBound?: boolean;
+      };
+      win.__postsFilterInput = input;
+      if (!win.__postsSlashBound) {
+        win.__postsSlashBound = true;
+        document.addEventListener('keydown', (e) => {
+          const target = win.__postsFilterInput;
+          if (!target || !target.isConnected) return;
+          if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
+          const el = e.target as HTMLElement | null;
+          const tag = el?.tagName?.toLowerCase() ?? '';
+          if (tag === 'input' || tag === 'textarea' || tag === 'select' || el?.isContentEditable) return;
+          e.preventDefault();
+          target.focus();
+        });
+      }
     }
     document.addEventListener('astro:page-load', initPostsFilter);
     initPostsFilter();
