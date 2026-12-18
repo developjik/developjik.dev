@@ -1,0 +1,311 @@
+---
+title: 'agent-ball 구축기 — 이슈 라벨을 유일한 소유권으로 삼아 여러 코딩 에이전트의 차례를 정하고 사람에게 공을 넘기는 보드'
+date: '2026-12-19'
+description: '여러 코딩 에이전트와 사람이 한 리포에서 같은 이슈를 집지 않도록, GitHub 이슈의 `ball:*` 라벨을 유일한 소유권으로 삼는 턴테이킹 오케스트레이터 agent-ball. 사람이 읽는 산문과 `<!-- agent-ball:v1 -->` 기계 블록을 겹친 4종 레코드, 서버 댓글 시각으로 승자를 정하는 120초 임대(lease), `gh` CLI 어댑터와 팀 단위 Linear 어댑터, 읽기 전용 React 대시보드까지 — TypeScript 4,205줄·테스트 178개·커밋 53개·PR 11건·npm 0.1.1의 기록입니다.'
+tags: ['AI', '에이전트', 'TypeScript', 'GitHub', '오케스트레이션']
+series: 'build-logs'
+seriesPart: 16
+---
+
+# agent-ball 구축기 — 이슈 라벨을 유일한 소유권으로 삼아 여러 코딩 에이전트의 차례를 정하고 사람에게 공을 넘기는 보드
+
+한 리포에 Devin, Claude Code, Codex, Damon과 사람 한 명이 같이 들어옵니다. 누가 어느 이슈를 맡는지 정하는 규칙이 없으면 둘이 같은 이슈를 집고, 둘 다 브랜치를 밀어 올리고, 사람에게 닿았어야 할 핸드오프는 이슈 타임라인 속에 묻힙니다. 오케스트레이션 서비스를 하나 띄우면 이 문제는 사라지지만, 이슈·코드·권한이 이미 GitHub에 있는데 **누구 차례인지만** 알려 주는 서비스와 DB를 하나 더 둬야 합니다.
+
+그래서 만든 것이 **agent-ball**(`developjik/agent-ball`)입니다. "공 하나, 주인 하나." 한 이슈에 대해 일할 권리는 정확히 한 소유자(에이전트, `human`, 또는 아무도 없음)에게만 있고, 그 소유권을 **이슈의 `ball:*` 라벨**로만 표현합니다. 서버도 데이터베이스도 호스팅도 없습니다. GitHub(또는 opt-in으로 Linear) 이슈가 저장소이고, 모든 이동은 사람이 읽는 산문과 기계 블록을 함께 담은 코멘트 하나로 남으며, 전체 큐는 네 열짜리 보드로 5초 만에 읽힙니다.
+
+- 코드: [github.com/developjik/agent-ball](https://github.com/developjik/agent-ball) (MIT)
+- 패키지: [`@developjik/agent-ball`](https://www.npmjs.com/package/@developjik/agent-ball) 0.1.1 — `npx -y @developjik/agent-ball status --demo`
+- 문서: [README.md](https://github.com/developjik/agent-ball/blob/main/README.md) · [README.ko.md](https://github.com/developjik/agent-ball/blob/main/README.ko.md) · [docs/protocol.md](https://github.com/developjik/agent-ball/blob/main/docs/protocol.md)
+- 함께 보기: [damon-agent-core 구축기](/posts/damon-agent-core-build-log) — 9개 코딩 에이전트를 한 데몬으로 묶는 쪽 · [harness-bench 구축기](/posts/harness-bench-build-log) — 에이전트 과제를 격리 worktree에서 채점하는 쪽
+
+| 항목 | 값 (2026-12-19 실측, `main` `95bc496`) |
+| --- | --- |
+| 스택 | TypeScript 7.0.2 · Node ≥22.12.0(`.nvmrc` 22.12.0) · React 19.3.1 · Vite 8.4.1 · esbuild 0.28.2 · Vitest 5.1.2 · 런타임 의존성 0개 |
+| 소스 | `src/` 26파일 5,306줄 = TS/TSX 4,205 + CSS 1,084 + HTML 17 — `core/` 15파일 2,621(`engine.ts` 397 · `records.ts` 375 · `github-adapter.ts` 242 · `state-machine.ts` 223 · `board.ts` 187 · `lock.ts` 178 · `linear-adapter.ts` 145) · `cli/` 3파일 704(`run.ts` 548) · `server.ts` 170 · `ui/` 7파일 1,811(`components.tsx` 385 · `App.tsx` 264) |
+| 테스트 | Vitest 9파일 **178개**, `test/` 1,843줄 — state-machine 45 · lock 27 · cli 24 · handoff-block 23 · engine 18 · linear-adapter 15 · github-adapter 13 · board 8 · server 5 |
+| 명령 | `status` · `next` · `claim` · `handoff` · `block` · `resolve` · `labels` · `serve` + `help`·`version`, 종료 코드 0/1/2 |
+| 배포 | npm 0.1.1(2026-12-12 13:21 KST, 타르볼 164,804 B·9파일) · 0.1.0(11-22 17:52 KST, 153,115 B) · GitHub 릴리스 0 · 태그 0 · 스타 0 · 포크 0 · 공개 이슈 1(닫힘) |
+| 이력 | 공개 `main` 53커밋(비병합 43·머지 10) · PR 11(머지 10 = 직접 4 + Dependabot 6, 열림 1 `#12`) · 첫 커밋 `7342d7b`(11-21 22:27 KST) → `95bc496`(12-12 12:59 KST) · 마지막 `main` CI `48928223017` success(1m27s) |
+
+이 글은 기능 소개가 아니라 "차례를 라벨 하나에 걸고, 읽을 수 없는 상태는 고치지 말고 거부한다"는 목표가 남긴 판단들입니다. ① 왜 차례를 라벨에 두는가, ② 상태 기계와 18개 거부 코드, ③ 산문과 기계 블록을 겹친 레코드, ④ 이동 하나가 지나가는 순서, ⑤ 서버 시각으로 승자를 정하는 임대, ⑥ GitHub·Linear 어댑터, ⑦ 보드와 대시보드, ⑧ CLI 표면, ⑨ 테스트 178개, ⑩ CI·npm 0.1.1·이력, ⑪ 직접 돌려 본 검증, ⑫ 직접 확인한 어긋남과 한계입니다.
+
+## 1. 왜 차례를 서버가 아니라 라벨에 두는가
+
+소유권을 이슈의 라벨 하나로 표현하면 얻는 것이 분명합니다. 모든 에이전트와 사람이 **같은 GitHub 이슈 화면**을 보고, 이동의 근거가 이슈 타임라인에 그대로 남고, 대시보드는 그 라벨과 코멘트만 읽으면 됩니다. 새로 띄울 서비스, 새로 발급할 토큰, 따로 백업할 DB가 없습니다. `gh`가 이미 로그인돼 있다면 `node dist/cli.js status --repo you/project` 한 줄로 끝입니다.
+
+| 라벨 | 의미 |
+| --- | --- |
+| `ball:agent:<name>` | 그 에이전트가 이슈를 작업 중 |
+| `ball:human` | 사람이 결정하거나 행동해야 함 — 에이전트는 물러남 |
+| `ball:blocked` | 블로커가 풀릴 때까지 보류 — 이유는 마지막 `block` 레코드 |
+| *(공 라벨 없음)* | 미할당 — 누구나 `claim`할 수 있음 |
+
+에이전트 이름은 라벨이 되므로 짧게 제한합니다 — `^[a-z0-9][a-z0-9._-]{0,37}$`(1~38자)이고 `human`, `blocked`, `unassigned`, `none`, `ball`은 예약어입니다. `ball:*` 밖의 라벨은 엔진이 읽지도 쓰지도 않으며, 라벨 변경은 `ballLabelDiff()`가 계산한 `add`/`remove`만 건드립니다.
+
+핵심 불변식은 다섯 가지입니다(`docs/protocol.md` §2). ① 언제나 `ball:*` 라벨이 최대 하나, `ball:blocked`는 배타적. ② 현재 소유자만 `handoff`/`block`. ③ 이동은 라벨 변경 **그리고** 레코드 코멘트 하나. ④ 막힌 공은 살아 있는 소유자가 없다. ⑤ **읽을 수 없는 상태는 고치지 않고 거부한다**.
+
+그래서 `ball:human`과 `ball:agent:devin`이 함께 붙은 이슈(동시에 두 에이전트가 집은 사고)나, 오타·대문자가 섞인 `ball:*` 라벨은 `conflict`입니다. 엔진은 어느 쪽이 진짜인지 **추측하지 않고** `label-conflict`로 멈춥니다. 데모 보드의 `#18`이 바로 그런 이슈입니다 — 라벨 두 개, `claim` 레코드 두 개 — 보드에서는 막힌 열에 `conflicting ball labels: ball:human, ball:agent:devin`으로 표시됩니다.
+
+## 2. 상태 기계 — 4개 이벤트, 18개 거부 코드
+
+`state-machine.ts`의 `applyEvent(state, event)`는 I/O 없는 순수 함수 하나입니다. 같은 입력이면 항상 같은 결과를 내므로 합법적인 차례 넘김의 단일 진실입니다.
+
+| 이벤트 | 시작 상태 | 결과 | 가드 |
+| --- | --- | --- | --- |
+| `claim {agent}` | unassigned | `agent(agent)` | 유효한 에이전트 이름 |
+| `handoff {actor, to}` | agent / human | `human` 또는 `agent(to)` | `actor === holder`, `to !== holder`, `to` 유효 |
+| `block {actor, reason}` | agent / human | `blocked` | `actor === holder`, `reason.trim().length >= 3` |
+| `resolve {actor, to}` | blocked | `human` / `agent(to)` | 비어 있지 않은 actor, 유효한 `to` |
+
+그 밖에는 전부 거부합니다. 거부 코드는 `AgentBallErrorCode`에 18개가 있고, CLI의 종료 코드 1과 함께 어느 쪽이 문제인지 말해 줍니다 — `agent-held`(다른 에이전트가 쥠), `human-held`, `blocked`, `unassigned`, `not-holder`(충돌 방지 거부), `same-owner`, `invalid-agent`/`invalid-actor`/`invalid-target`, `reason-required`, `not-blocked`, `label-conflict`, `lock-held`, `state-changed`, `partial`, `adapter-error`/`not-found`, `usage`.
+
+라벨이 소유권의 진실이라면 타임라인은 이유와 **어긋남(drift)**을 공급합니다. `deriveTurnState(owner, records)`는 라벨에서 상태를 정하고, 막힌 상태의 이유는 가장 마지막 `block` 레코드에서 가져오며, 마지막 레코드가 가리키는 다음 소유자가 라벨과 다르면 `drift: true`를 세웁니다. 표시만 하고 막지는 않습니다 — 라벨이 이깁니다. 대시보드 카드에 "labels disagree with the timeline"이 뜨면 사람이 한 번 보라는 신호입니다.
+
+실제 CLI에서 다른 에이전트의 공을 넘기려 하면 이렇게 거부됩니다(내장 데모 `#12`는 `ball:human`, 측정 출력):
+
+```text
+$ node dist/cli.js handoff --issue 12 --from codex --to human --summary x --demo
+agent-ball: rejected (not-holder): the ball is held by "human", not "codex"; refusing a handoff that would collide
+  holder   human
+(exit 1)
+```
+
+## 3. 레코드 — 사람이 읽는 산문 + 숨은 기계 블록
+
+이동 하나는 코멘트 하나를 남깁니다. 사람에게는 읽기 좋은 md가, 기계에는 HTML 주석 하나가 보입니다. 주석은 GitHub 렌더링에 나타나지 않고, 산문은 자유롭게 고쳐도 기계 블록은 남습니다.
+
+```markdown
+### Handoff · human → codex
+
+Go ahead.
+
+<!-- agent-ball:v1
+{
+  "type": "handoff",
+  "id": "id-6",
+  "issue": 1,
+  "at": "2026-12-19T00:00:00.000Z",
+  "from": "human",
+  "to": "codex",
+  "summary": "Go ahead.",
+  "artifacts": { "prs": [], "branches": [], "checks": [], "files": [] },
+  "needsHumanDecision": null
+}
+-->
+```
+
+네 타입이 같은 봉투(`type`, `id`, `issue`, `at`)를 씁니다. `handoff`는 `from`·`to`·`summary`·`artifacts`(`prs`·`branches`·`checks`·`files`)·`needsHumanDecision`을, `claim`은 `agent`와 선택 `summary`를, `block`은 `actor`·`reason`을, `resolve`는 `actor`·`to`·선택 `note`를 가집니다. `checks[].status`는 `success`·`failure`·`pending`·`neutral`·`skipped` 중 하나만 받습니다. 모르는 추가 필드는 무시하고 읽으므로 새 작성자가 붙어도 옛 독자가 깨지지 않지만, 모르는 `type`이나 빠진 필드는 그 레코드를 읽을 수 없는 것으로 셉니다.
+
+파서는 본문 전체에서 `<!-- agent-ball:v1 … -->` 마커를 찾습니다(`RECORD_RE`). 작은 보안 장치가 둘 있습니다. 산문에서는 `<!--`와 `-->`를 `&lt;!--`·`--&gt;`로 바꿔, 요약글이 두 번째 레코드를 위조할 수 없게 합니다. 기계 블록의 JSON에서는 `-->`를 `--\u003e`로 바꿔 주석을 일찍 닫지 못하게 합니다. 실제로 요약에 `--> <!-- agent-ball:v1`이 들어 있어도 산문 이스케이프 덕분에 레코드는 하나로 남고 요약은 원문 그대로 왕복합니다(테스트·실행 확인).
+
+깨진 레코드는 예외를 던지지 않고 `problems`에 모읍니다. 보드는 그 이슈에 "N unreadable record(s)"를 표시하되 나머지 타임라인은 그대로 씁니다. 손으로 고친 레코드를 고쳐 주지도 않습니다.
+
+## 4. 이동 하나가 지나가는 순서와 9번의 어댑터 호출
+
+`engine.ts`의 모든 이동은 같은 모양입니다.
+
+1. 이슈를 읽고(라벨 + 레코드) 이벤트를 검증한다.
+2. 임대(lease)를 잡는다(§5).
+3. 다시 읽어 소유자와 라벨이 그대로인지 확인한다(`sameOwner` + `sameLabels`, 순서 무관 비교).
+4. 다시 검증하고 라벨 변경분을 계산한다(`ballLabelDiff` + `labelsForState`).
+5. 라벨을 쓰고, 되읽어 확인한다.
+6. 레코드 코멘트를 게시한다.
+7. 임대를 해제한다 — **어느 경로에서도** `finally`.
+
+5단계 전 실패는 이슈를 건드리지 않습니다. 3단계에서 다른 작성자가 라벨을 옮겼으면 `state-changed`로 멈추고, 5단계 뒤 6단계가 실패하면 라벨만 옮겨진 상태를 숨기지 않고 `partial`로 보고합니다("the ball moved to human on #1, but its comment could not be posted"). 그때 `labelsApplied: true`가 붙고, 호출자가 레코드를 다시 게시할지 공을 되돌릴지 정합니다.
+
+같은 에이전트가 이미 쥔 공을 다시 `claim`하면 `applyEvent`가 `changed: false`를 돌려주고 엔진은 임대를 잡기도 전에 `same-owner`로 끝냅니다. 재시도가 레코드를 두 개 남기지 않는 이유입니다.
+
+MockAdapter로 `claim → handoff(human) → handoff(codex) → block → resolve` 다섯 번을 돌려 실제 호출을 세면, 성공한 이동 하나당 어댑터 호출 **9번**입니다 — `getIssue`, `listComments`(첫 읽기) → `addComment`(임대 코멘트), `listComments`(임대 확인) → `getIssue`, `listComments`(재읽기) → `updateLabels` → `addComment`(레코드) → `deleteComment`(임대 해제). GitHub 어댑터의 `updateLabels`는 여기에 되읽기 `getIssue`를 하나 더 쓰므로 이동당 `gh` 호출이 대략 10번이고, 실패한 이동(`not-holder`)은 첫 읽기 2번만 쓰고 끝났습니다. 임대 코멘트는 해제 때 지워지므로 이슈에는 이동당 레코드 코멘트 **정확히 하나**가 남습니다 — 다섯 이동 뒤 코멘트 5개.
+
+실제 빌드된 CLI의 출력은 이렇습니다(내장 데모, `#16` 미할당 → `devin`):
+
+```text
+$ node dist/cli.js claim 16 --agent devin --demo --summary "Picking this up."
+#16 → devin
+  lock    11
+  labels  add [ball:agent:devin] remove []
+  comment https://github.com/developjik/agent-ball/issues/16#issuecomment-12
+  release ok
+  record   https://github.com/developjik/agent-ball/issues/16#issuecomment-12
+(exit 0)
+```
+
+## 5. 임대(lease) — GitHub에 compare-and-swap이 없을 때
+
+GitHub 라벨에는 compare-and-swap이 없습니다. 두 에이전트가 같은 순간에 "미할당이네" 하고 각자 라벨을 쓰면 하나는 덮어써집니다. agent-ball은 이를 위해 **짧은 임대 코멘트**를 씁니다. `lock.ts`의 `acquireLock()`은 이 순서로 돌고, `docs/protocol.md` §5가 같은 의사코드입니다.
+
+1. `nonce`, `holder`, `issue`, `createdAt`, `expiresAt`을 담은 `<!-- agent-ball:lock v1 {…} -->`를 게시한다. TTL 기본 120,000 ms(`LOCK_TTL_MS`), 유한한 양수가 아니면 게시 전에 거부한다.
+2. 이슈의 코멘트를 모두 읽어, 방금 올린 자기 코멘트를 서버 메타데이터로 찾아 파싱한다. 자기 코멘트가 없거나 유효하지 않으면 실패(fail closed)하고 자기 코멘트를 지운다.
+3. 본문의 두 시각은 **지속시간만** 나타낸다. 만료 = 서버가 매긴 코멘트 생성 시각 + 본문 지속시간 + **1초 여유**(초 단위 타임스탬프 정밀도 보정). 만료 판정의 기준 시각은 새로 올린 자기 코멘트의 서버 생성 시각이다.
+4. 기준 시각에 이미 만료된 임대는 정리한다(집안일). 살아 있는 임대를 (서버 생성 시각, 서버 코멘트 숫자 ID) 순으로 정렬해 가장 이른 것이 나보다 앞서면 자기 코멘트를 지우고 `lock-held`를 돌려준다. 아니면 내가 이긴다.
+
+서버 시각을 쓰는 이유는 클라이언트 시계가 틀어져 있어도 순서가 뒤집히지 않게 하기 위해서입니다. 테스트는 `first`와 `second`의 클라이언트 시계 차이를 `-1000`, `0`, `1000`, `-300000`, `+300000` ms로 흔들어도 **먼저 서버에 올라간 쪽이 이기고 지는 쪽은 자기 코멘트를 지우는지**를 확인합니다. 기준 시각이 내 서버 생성 시각이므로, 조회가 느린 클라이언트가 다른 라이브 임대를 일찍 만료시키는 일이 없습니다(대신 만료 정리가 보수적으로 늦어집니다). 같은 초에 두 임대가 올라오면 URL의 `#issuecomment-<id>`에서 서버 숫자 ID를 꺼내 `BigInt`로 비교합니다 — `9007199254740992`와 `9007199254740993`처럼 `Number`의 안전 정수(2^53−1)를 넘는 ID도 부동소수 반올림 없이 가르기 위해서입니다. 임대 유지 경계도 테스트로 고정했습니다 — 서버 시각 120,000 ms 뒤에는 아직 살아 있고, 121,001 ms 뒤에는 만료됩니다.
+
+이것은 **협력적 조율**이지 하드 뮤텍스가 아닙니다. 갱신이나 fencing 토큰이 없으므로 임대 안에서 중요한 작업을 끝내고 쓰기 직전에 상태를 다시 확인해야 합니다. 프로토콜을 따르지 않는 작성자·오래된 조회·TTL을 넘긴 작업은 여전히 겹칠 수 있습니다. 조회 지연으로 남은 임대는 다음 `claim` 때 정리될 뿐 백그라운드 타이머가 없습니다. 이전 클라이언트는 본문 시각을 믿으므로 모든 참여자를 함께 올려야 합니다. 이 서버 시각 규칙은 DEV-137(PR `#5`, 11-24 머지)에서 들어왔고, 그 전에는 본문의 클라이언트 시각을 그대로 썼습니다.
+
+라벨 되읽기(`github-adapter.ts`)는 이 창을 더 좁힙니다. 라벨을 쓴 직후 이슈를 다시 읽어, 추가해야 할 라벨이 없거나 지워야 할 라벨이 남아 있으면 `LabelWriteMismatchError`(코드 `state-changed`)를 던집니다. 경쟁에서 진 쓰기를 조용한 성공으로 넘기지 않습니다.
+
+## 6. 어댑터 — GitHub `gh`와 Linear, 같은 6개 메서드
+
+엔진이 아는 트래커 표면은 `adapter.ts`의 여섯 메서드뿐입니다 — `listIssues`, `getIssue`, `listComments`, `addComment`, `deleteComment`, `updateLabels({add, remove})`. 어댑터는 `name`과 `repo`만 더 노출합니다.
+
+**GitHub 어댑터**는 `gh` CLI를 `execFile`로 부릅니다(쉘 없음, `maxBuffer` 32 MiB). 인증은 `gh` 자신의 로그인이 들고, 도구는 토큰을 읽거나 저장하거나 출력하지 않습니다.
+
+- `listIssues`는 `gh issue list --json number,title,url,state,labels,createdAt,updatedAt,author`(기본 상한 200, `--label` 반복 가능).
+- `addComment`는 본문을 `--body-file -`로 표준 입력에 넣고, 출력 마지막 줄의 `#issuecomment-N`에서 ID를 꺼냅니다. 옛 `gh`가 URL을 안 찍으면 같은 본문의 코멘트를 뒤에서부터 찾아 ID를 복구합니다.
+- `deleteComment`는 `gh api --method DELETE repos/{repo}/issues/comments/{id}`.
+- `updateLabels`는 `gh issue edit --add-label a,b --remove-label c` 뒤에 `getIssue`로 되읽어 검증하고, 어긋나면 `LabelWriteMismatchError`를 던집니다. 빈 변경이면 `gh`를 부르지 않습니다.
+- `labels` 명령이 쓰는 `ensureBallLabels`는 `gh label create --force`로 멱등하게 만듭니다 — `ball:human` `#b45309`, `ball:blocked` `#b91c1c`, `ball:agent:<name>` `#0f766e`.
+
+**Linear 어댑터**(PR `#8`, DEV-59, 11-25 머지)는 같은 표면을 팀 하나로 좁혀 구현합니다. `--tracker linear --team DEV`(또는 `AGENT_BALL_TRACKER=linear`, `AGENT_BALL_LINEAR_TEAM=DEV`)로 켜고, `LINEAR_API_KEY`는 환경 변수로만 받습니다. 경계가 코드에 그대로 있습니다.
+
+- `--issue 12`는 언제나 `DEV-12`입니다. 팀 키는 대문자 키(`^[A-Z][A-Z0-9]{0,31}$`)만 받고, 다른 팀의 이슈가 돌아오면 거부합니다.
+- 워크플로 상태는 `completed`/`canceled`만 닫힘으로 매핑할 뿐 상태·담당자·팀·다른 라벨은 바꾸지 않습니다. 라벨 쓰기는 `addedLabelIds`/`removedLabelIds`로만 하고 되읽어 검증합니다.
+- `ball:*` 라벨은 사용자가 미리 **그룹 없는 독립 라벨**로 만들어 둬야 합니다(Linear 라벨 그룹은 단일 선택을 강제할 수 있음). 이름이 겹치거나 그룹·부모가 있으면 fail closed. `labels` 명령은 GitHub 전용이라 Linear에서 거부합니다.
+- 요청은 고정 HTTPS 엔드포인트(`api.linear.app/graphql`), `redirect: 'error'`, 15초 타임아웃, 응답 8 MiB 상한. 오류 메시지에 업스트림 본문과 자격증명을 싣지 않습니다. 쓰기는 자동 재시도하지 않습니다 — 타임아웃 뒤에 이미 쓰였을 수 있으니 이슈를 보고 판단하라는 뜻입니다.
+- 목록은 2,000건, 코멘트는 100건 × 최대 20페이지(2,000건)에서 자르고, 페이지가 전진하지 않으면 던집니다. 라벨 목록 250건에 다음 페이지가 있거나 이슈 라벨이 250개를 넘으면 일부만 보고 판단하지 않고 실패합니다. `deleteComment`는 설정한 이슈에서 관측한 코멘트만 지웁니다.
+- 대시보드 `serve`는 아직 GitHub·데모 전용이고, 검증은 실제 Linear 워크스페이스가 아니라 결정적 로컬 GraphQL 시뮬레이션으로 합니다.
+
+**MockAdapter**는 결정적 인메모리 GitHub입니다. 주입한 시계·ID로 속도를 정하고, `beforeListComments`·`beforeUpdateLabels`·`beforeGetIssue` 훅으로 경쟁 상대를 끼워 넣고, `failNext`로 한 번 실패를 만들고, `injectComment`/`forceLabels`로 남의 쓰기를 흉내 냅니다. 테스트가 네트워크 없이 경쟁·부분 쓰기·충돌을 재현하는 바탕입니다. **데모 어댑터**는 같은 MockAdapter에 8개 이슈·10개 레코드를 심고, CLI가 쓰는 것과 같은 `formatRecord`로 코멘트를 만들므로 `serve --demo`는 파서를 끝까지 통과합니다.
+
+## 7. 보드와 대시보드 — 5초에 읽는 큐
+
+`snapshot.ts`는 이슈 하나와 코멘트를 받아 코멘트를 (생성 시각, 숫자 ID) 순으로 정렬하고, 임대 코멘트를 건너뛰고, 레코드를 파싱해 `turn`(라벨 기준 상태) · `records` · `problems` · `conflict` · `drift`를 만듭니다. `board.ts`는 열린 이슈만 남겨 네 열로 묶습니다 — **needs your decision**(human) / **with agents**(에이전트별 레인) / **blocked** / **unassigned**. human 열을 맨 앞에, 그다음은 갱신 시각 내림차순. 에이전트 레인은 일감 수 내림차순, 같으면 이름순입니다. 카드 한 줄에 마지막 이동, 경과 시간, CI 통과/실패 수, PR 수, 마지막 핸드오프의 `needsHumanDecision`, 그리고 충돌·어긋남·못 읽은 레코드 표시가 붙습니다.
+
+```text
+$ node dist/cli.js status --demo
+agent-ball · developjik/agent-ball
+8 open · 3 need you · 2 with agents · 2 blocked
+source: demo data (no repo reads)
+
+NEEDS YOUR DECISION (3)
+  #12  A retried handoff posts the record twice
+      devin → you · 2h
+      “Should a repeated handoff be idempotent by record id (fold into the first c…”
+  #20  Decide whether a blocked ball should expire
+      waiting on you · 3h
+  #14  Queue card should say why the ball came back
+      codex → you · 4h
+      “Return reason wording: “blocked on you” or the literal last question?”
+
+AGENT WORKING (2)
+  codex    #3  docs: one handoff block example per record type  25m
+  devin    #7  gh adapter: verify label writes with a read-back  40m
+
+BLOCKED (2)
+  #18  Two agents claimed #18 within the same second
+      1h · conflicting ball labels: ball:human, ball:agent:devin
+  #9  Integration suite cannot run without DATABASE_URL
+      7h · The suite needs DATABASE_URL in repo secrets, and only a repo owner can add…
+
+UNASSIGNED (1)
+  #16  Add Codex to the roster and label colours  5h
+```
+
+`next --agent devin`는 그 에이전트가 쥔 것(오래된 순)과 가져갈 수 있는 미할당 일감(충돌 없는 것만, 오래된 순)을 나눠 보여 줍니다.
+
+```text
+$ node dist/cli.js next --agent devin --demo
+HELD BY DEVIN (1)
+  #7  gh adapter: verify label writes with a read-back  40m
+
+READY TO CLAIM (1)
+  #16  Add Codex to the roster and label colours
+```
+
+**대시보드 UI**(`src/ui/`, React 19 + Vite)는 네 열과 에이전트 레인, 상단 카운트, 제목·번호 필터(`/` 단축키), 에이전트 칩 필터를 가집니다. 카드를 누르면 상세 패널이 열려(닫기 Esc) 타임라인·아티팩트·원시 라벨·GitHub 링크와 함께 **다음 이동의 정확한 CLI 명령**을 복사 버튼과 함께 보여 줍니다. `suggestedCommand()`가 열에 따라 `handoff --from human …` / `next --agent …` / `resolve …` / `claim …`을 만듭니다. 서버 응답이 없으면 정적 빌드는 `demoBoard()`로 떨어져 화면이 비지 않습니다.
+
+**서버**(`src/server.ts`)는 `node:http` 그 자체입니다. `GET/HEAD`만 받고(그 외 405 + `Allow: GET, HEAD`), `/api/board`는 요청마다 보드를 다시 읽어 JSON으로 주고, `/healthz`는 `{"ok":true}`, 나머지는 `dist/web` 정적 파일입니다. 경로는 `resolve` 뒤 루트 접두사로 가두고, 클라이언트 라우트는 `index.html`로 되돌립니다. 응답에는 `Cache-Control: no-store`와 `X-Content-Type-Options: nosniff`가 붙고, 보드 읽기가 실패하면 502 JSON입니다. 기본 바인딩은 `127.0.0.1`이고 `--host 0.0.0.0`은 이슈 제목·요약을 네트워크에 노출하므로 일부러 골라야 합니다.
+
+## 8. CLI 표면과 종료 코드
+
+| 명령 | 하는 일 |
+| --- | --- |
+| `agent-ball status [--json] [--limit n]` | 네 열 보드 |
+| `agent-ball next --agent <name>` | 쥔 공 + 가져갈 공 |
+| `agent-ball claim <issue> --agent <name> [--summary <text>]` | 미할당 공 집기 |
+| `agent-ball handoff --issue <n> --to <owner> --summary <text> [--from] [--pr] [--branch] [--check name=status] [--file] [--needs-human <q>]` | 공 넘기기 |
+| `agent-ball block --issue <n> --reason <text> [--actor]` | 보류 |
+| `agent-ball resolve --issue <n> --to <owner> [--actor] [--note]` | 보류 해제 |
+| `agent-ball labels --agents a,b` | GitHub `ball:*` 라벨 생성(기본 `devin,codex,claude,damon`) |
+| `agent-ball serve [--demo] [--port 4747] [--host 127.0.0.1]` | 대시보드 + JSON API |
+
+`--from`과 `--actor`는 생략하면 `inferActor()`가 이슈의 현재 소유자를 읽어 채웁니다. `--repo`는 `AGENT_BALL_REPO`, 그다음 `gh repo view --json nameWithOwner`의 현재 체크아웃으로 대신합니다. 종료 코드는 `0` 이동됨 · `1` 프로토콜 거부(충돌·잘못된 소유자·라벨 충돌·부분 쓰기·임대 점유) · `2` 사용법 오류입니다. 0.1.1에서 빈 `--needs-human "   "`와 값 없는 `--needs-human`을 조용히 버리지 않고 사용법 오류(exit 2)로 거부하게 고쳤고(DEV-34, 실제 실행 확인), `--check`는 `name=status` 형식과 다섯 상태만 받습니다.
+
+## 9. 테스트 178개가 고정하는 것
+
+`pnpm test`(Vitest 5.1.2)의 실측 결과는 **9파일 178개, 1.07초**입니다.
+
+| 파일 | 테스트 | 고정하는 것 |
+| --- | ---: | --- |
+| `test/state-machine.test.ts` | 45 | 네 이벤트의 모든 전이·거부, 이름 규칙, `deriveTurnState`의 drift·conflict |
+| `test/lock.test.ts` | 27 | 클라이언트 시계 편차 ±1초·±5분, 중첩·동시 획득에서 정확히 하나, `BigInt` ID 타이, TTL 경계, 실패 시 자기 코멘트 철회 |
+| `test/cli.test.ts` | 24 | 명령·플래그·종료 코드, `--needs-human` 빈 값 거부, JSON 출력, `--help`·`version` |
+| `test/handoff-block.test.ts` | 23 | 레코드 왕복(4종·유니코드·HTML 주석 종결자 포함), 검증 오류, `nextOwnerOf` |
+| `test/engine.test.ts` | 18 | claim·handoff·block·resolve, 재읽기 중 변경(`state-changed`), 라벨만 이동한 `partial`, 충돌 라벨 거부 |
+| `test/linear-adapter.test.ts` | 15 | 팀 스코프·페이지네이션·라벨 ID 쓰기·되읽기, 15초/8 MiB/리다이렉트 금지, 로컬 GraphQL 시뮬레이션 CLI |
+| `test/github-adapter.test.ts` | 13 | `gh` 인자, stdin 본문, URL 없는 ID 복구, 라벨 되읽기 실패, 라벨 생성 멱등 |
+| `test/board.test.ts` | 8 | 열·정렬, 핵심 질문·아티팩트 전달, 충돌·drift 표시, 레인 정렬 |
+| `test/server.test.ts` | 5 | 보드·헬스, 정적 파일·앱 라우트 폴백, 경로 탈출 404, 쓰기 405, 읽기 실패 502 |
+
+특히 인상적인 고정은 `engine.test.ts`의 부분 쓰기입니다 — 레코드 코멘트 게시만 `failNext`로 실패시키면 결과는 `partial`, `labelsApplied: true`, `state: human`, 라벨은 `ball:human`, 코멘트는 **0개**(임대까지 지워짐)여야 합니다. `lock.test.ts`는 두 에이전트의 임대 획득을 서로 안에서 중첩 실행하고(`beforeListComments` 훅), 두 클라이언트가 같은 스냅샷을 동시에 읽는 장벽까지 세워 정확히 한 명만 남는지 확인합니다. 모두 주입한 시계·ID·훅 덕분에 네트워크 없이 재현됩니다.
+
+## 10. CI·npm 0.1.1·53커밋
+
+`.github/workflows/ci.yml`은 `main` 푸시와 모든 PR에서 돕니다(권한 `contents: read`, 같은 ref는 이전 실행 취소). 잡은 `verify` 하나이고 Node 매트릭스는 `22.12.0`과 `22.x`입니다. 액션은 커밋 SHA로 고정했고(DEV-38, `checkout` v7 · `pnpm/action-setup` v6 · `setup-node` v7) `pnpm install --frozen-lockfile` → `pnpm typecheck` → `pnpm test` → `pnpm build` → `node dist/cli.js status --demo` 스모크 순서입니다. 마지막 `main` 실행 `48928223017`(12-12 12:59 KST)은 두 잡 모두 success, 전체 1분 27초였습니다.
+
+- npm에는 `0.1.0`이 2026-11-22 17:52 KST(약 2분 전에 `0.0.0-stage`)에, `0.1.1`이 2026-12-12 13:21 KST에 게시됐습니다. GitHub Release와 태그는 없습니다.
+- `0.1.1` 타르볼은 164,804 B·9파일입니다 — `LICENSE`, `README.md`, `README.ko.md`, `package.json`, `dist/cli.js`(92.8 kB, esbuild 번들)와 소스맵(198.6 kB), `dist/web/` 세 파일(HTML 594 B, CSS 14.1 kB, JS 252.0 kB). 펼치면 590,386 B. 그 전 `0.1.0` 타르볼은 153,115 B입니다.
+- 레지스트리 `0.1.1`의 무결성 해시와 지금 `main`의 `npm pack --dry-run` shasum(`a5bc7e56…`)이 같습니다. 즉 `0.1.1`은 현재 `main` 빌드 그대로입니다. `0.1.0` 타르볼의 번들에는 `linear` 문자열이 0번 나오고 `0.1.1`에는 12번 나와, Linear 어댑터가 0.1.1부터 들어갔음을 확인했습니다.
+- `0.1.1`의 변경은 기능 수정 하나와 패키징 정리입니다 — 빈/공백 `--needs-human` 거부(DEV-34), Vite가 대시보드를 번들하므로 `react`·`react-dom`을 `devDependencies`로 옮겨 소비자가 React를 따로 설치하지 않게 한 것, `homepage`·`bugs`·`keywords` 추가, npm에서 깨지던 README 스크린샷의 절대 URL화(DEV-36).
+- 이력: 첫 커밋 `7342d7b`(11-21 22:27 KST "feat: agent-ball MVP") 뒤 53커밋 중 머지 10. PR 11건 중 10건 머지 — 직접 머지 4건(`#5` 서버 시각 임대 DEV-137, `#6` 액션 SHA 고정 DEV-38, `#7` Node 개발 기준선 DEV-128, `#8` Linear 어댑터 DEV-59)과 Dependabot 6건(`#2`·`#3`·`#4`·`#9`·`#10`·`#11`). 열린 PR `#12`는 `@types/node`·`vite` 마이너 묶음 갱신입니다. 공개 이슈는 데모 왕복 검증용 `#1` 하나(닫힘)뿐이고, 실제 리포에서 `claim → handoff` 왕복을 찍은 코멘트 3개(`claim`·`handoff` 레코드 2개와 완료 메모)가 남아 있습니다.
+
+## 11. 직접 돌려 본 검증
+
+오늘(12-19 KST) 이 컨테이너에서 `developjik/agent-ball` `main`(`95bc496`)을 클론해 직접 돌렸습니다. 환경은 Node v20.18.0(리포의 `.nvmrc`·`engines`는 22.12.0 이상), pnpm 10.26.1입니다 — 이 컨테이너에는 Node 20만 있어 엔진 경고(`Unsupported engine`)와 Vite의 Node 20.19+ 경고가 났지만 명령은 그대로 돌았습니다. 첫 `pnpm install --frozen-lockfile`에서는 `@rolldown/binding-wasm32-wasi`가 없어 Vitest가 시작하지 못했고, `pnpm install --frozen-lockfile --force`로 플랫폼 바인딩까지 설치한 뒤 정상 동작했습니다(리포 코드 문제가 아니라 이 샌드박스의 선택 의존성 설치 문제).
+
+- **타입·테스트·빌드 (직접 실행).** `pnpm typecheck`(`tsc -p tsconfig.json --noEmit`, TypeScript 7.0.2) exit 0. `pnpm test` → **9파일 178개 전부 통과**, 1.07초. `pnpm build` exit 0 — esbuild `dist/cli.js` 92,790 B + 소스맵, Vite가 29모듈을 묶어 `dist/web` 세 파일(JS 251,995 B · CSS 14,147 B · HTML 594 B), `dist/` 합계 568K·5파일.
+- **빌드된 CLI (직접 실행).** `node dist/cli.js version` → `agent-ball 0.1.1`. `status --demo`는 §7의 8 open / 3 need you / 2 with agents / 2 blocked를 그대로 출력. `claim 16 --agent devin --demo`, `handoff --issue 12 --from human --to codex --demo --needs-human "Ship behind a flag?"`, `resolve --issue 9 --to devin --demo` 모두 exit 0에 `lock → labels → comment → release → record` 출력. human이 쥔 `#12`를 codex가 넘기려 하면 §2처럼 `not-holder` exit 1, 빈 `--needs-human "   "`는 usage 오류 exit 2.
+- **이동 시퀀스와 호출 수 (직접 실행).** 소스를 `tsx`로 불러 `MockAdapter`에 대해 `claim → handoff(human) → handoff(codex) → block → resolve`를 돌려 라벨이 `["ball:agent:codex"]`, 코멘트 5개(레코드만, 임대 없음)로 끝나는 것과 성공 이동당 어댑터 호출 9번을 확인했습니다. `not-holder` 거부 이동은 `getIssue`·`listComments` 두 번만 호출했습니다.
+- **실제 GitHub 읽기 (직접 실행).** `node dist/cli.js status --repo developjik/agent-ball`과 `next --agent devin --repo developjik/agent-ball` — `gh` 로그인으로 실제 리포를 읽어 `0 open`과 "nothing for devin"을 정상 출력했습니다(쓰기는 하지 않았습니다). `gh issue view 1`에서 11-21 22:36 KST의 `claim`·`handoff` 레코드와 닫힘을 확인했습니다.
+- **대시보드 서버 (직접 실행).** `node dist/cli.js serve --demo --port 4799` → `/` 200·594 B, `/healthz` 200 `{"ok":true}`, `/api/board` 200·11,625 B, `POST /api/board` 405, `/..%2f..%2fpackage.json` 404.
+- **npm 패키지 (직접 실행).** 최신 `main`에서 `npm pack --dry-run` → 164.8 kB·9파일·unpacked 590.4 kB·shasum이 레지스트리 0.1.1과 동일. 레지스트리에서 0.1.1과 0.1.0 타르볼을 받아 크기(164,804 B / 153,115 B)와 번들의 `linear` 포함 여부, `agent-ball 0.1.1` 문자열을 확인했습니다.
+- **못 한 검증.** 실제 GitHub 이슈에 새 `claim`/`handoff` 쓰기(공유 리포를 건드리지 않으려고 읽기만 했고, 왕복은 이슈 `#1` 기록과 MockAdapter·테스트로 확인), 실제 Linear 워크스페이스 대상 쓰기(리포도 로컬 GraphQL 시뮬레이션으로만 검증), 대시보드의 브라우저 시각 확인(빌드·서빙·API와 리포의 스크린샷 자산까지만), CI 재실행(실행 이력 조회로 대신함).
+
+## 12. 직접 확인한 어긋남과 한계
+
+코드를 읽고 돌려 보며 문서와 실제가 어긋나는 곳을 찾았습니다.
+
+- **README의 테스트 개수가 낡았습니다.** 영문 `README.md`와 `README.ko.md` 모두 `test/ 8 files, 141 tests`(한글은 `pnpm test  # 141 tests`)라고 적지만, 지금은 9파일 **178개**입니다. 141개는 Linear 어댑터와 lock 서버 시각 테스트가 붙기 전의 수치로 보입니다.
+- **한글 README에 Linear 섹션이 없습니다.** 영문 README에는 `## Linear tracker (opt-in CLI)`가 있지만 `README.ko.md`에는 `--tracker linear`·`--team`·`LINEAR_API_KEY` 이야기가 전혀 없고, 구조 목록도 두 README 모두 `linear-adapter.ts`를 빠뜨렸습니다.
+- **DEV-128 런타임 검사 문장이 CI와 맞지 않습니다.** `README.ko.md`는 "Node 20 지원 패키지는 테스트 러너 없이 빌드한 tarball의 운영 의존성만 설치하고 CLI/import를 별도로 검사합니다"라고 하지만, CI에는 Node 22.12.0·22.x 매트릭스뿐 그런 잡이 없습니다. 영문 README의 "This does not change the package engine declaration"도, 첫 커밋부터 `engines`가 `>=22.12.0`이었던 `package.json`과 어긋나게 읽힙니다.
+- **`version` 문자열이 하드코딩입니다.** `src/cli/run.ts`의 `version()`이 `'agent-ball 0.1.1'`을 그대로 돌려줍니다. `package.json`을 읽지 않으므로 버전을 올릴 때 두 곳을 같이 고쳐야 합니다.
+- **"no-op"이라는 말과 종료 코드 1.** 문서는 이미 그 에이전트가 쥔 공을 다시 `claim`하면 "no-op, reported as `same-owner`"라고 적지만, 엔진은 이를 `ok: false`로 돌려주고 CLI는 `rejected (same-owner)`를 찍고 **exit 1**로 끝냅니다. 레코드를 두 번 쓰지 않는 점은 맞지만, 재시도를 성공으로 보고 싶은 스크립트는 `same-owner`를 따로 봐야 합니다.
+- **요약글에 `agent-ball:lock`이라는 글자가 들어가면 레코드가 통째로 사라집니다.** `snapshot.ts`가 본문에 그 문자열이 들어 있는 코멘트를 임대 코멘트로 보고 건너뛰기 때문입니다(`if (comment.body.includes(LOCK_MARKER)) continue;`). 실제로 `claim` 요약에 그 문자열을 넣어 `buildSnapshot`을 돌리면 레코드 0개로 읽혔고(라벨은 남아 상태는 유지), 반면 `<!--`·`-->` 종결자 위조는 산문 이스케이프에 막혔습니다. 레코드 마커(`agent-ball:v1`)만 보고 거르면 될 부분입니다.
+- **`lock.ts`의 죽은 삼항식.** `acquireLock`의 `adapter.addComment(adapter.repo === null ? options.issue : options.issue, …)`는 양쪽이 같아 아무 일도 하지 않는 리팩터링 잔재입니다(동작 영향 없음).
+
+의도적으로 남긴 한계는 이렇습니다(README·`docs/protocol.md`가 밝히고 코드와 일치).
+
+- 임대는 협력적 조율이고 CAS·하드 뮤텍스·갱신·fencing 토큰이 없습니다. 오래된 조회와 TTL을 넘긴 작업은 겹칠 수 있습니다.
+- GitHub API가 일관성의 영역이라 두 프로세스의 라벨 쓰기는 여전히 끼어들 수 있습니다. 되읽기가 이를 조용한 실패 대신 `state-changed`로 바꾸는 데까지입니다.
+- 손으로 편집한 레코드는 고치지 않고 `problems`로 보고하며, 닫힌 이슈는 보드에서 무시하고, 보드 하나에 리포 하나입니다.
+- 대시보드 `serve`는 읽기 전용(GitHub·데모)이고 Linear는 CLI만 지원합니다. GitHub 어댑터는 `gh` CLI 호출이라 이슈 목록 한 번에 보드가 이슈 수만큼 코멘트 조회를 하되 동시 6개로 제한합니다.
+
+## 마치며
+
+agent-ball을 만들며 다시 확인한 것은, **여러 에이전트의 충돌을 막는 장치는 가능한 한 이미 있는 진실 위에 두는 게 낫다**는 점입니다. 그래서 중심을 네 곳에 두었습니다. ① `ball:*` 라벨 하나를 소유권의 유일한 진실로 삼고, 읽을 수 없는 상태(라벨 충돌·깨진 레코드·소유자 불일치)는 추측하지 않고 거부하는 프로토콜, ② 사람이 읽는 산문과 `agent-ball:v1` 기계 블록을 겹치고 이스케이프로 위조를 막은 레코드, ③ GitHub에 CAS가 없는 것을 서버 댓글 시각과 1초 여유, `BigInt` 타이로 다루는 120초 임대, ④ 이슈·코멘트·라벨만 읽어 네 열로 보여 주고 다음 명령을 복사해 주는 읽기 전용 대시보드. 그 결과가 TypeScript 4,205줄, 테스트 178개, 커밋 53개·PR 11건, npm 0.1.1입니다.
+
+자주 쓰게 될 명령 다섯 줄로 끝냅니다.
+
+```bash
+npx -y @developjik/agent-ball status --demo              # 내장 데모 보드
+node dist/cli.js labels --repo you/project --agents devin,codex,claude
+node dist/cli.js next --agent devin --repo you/project
+node dist/cli.js handoff --issue 12 --to human --summary "Retries fixed." --pr https://github.com/you/project/pull/4 --check ci=success --needs-human "Ship behind a flag?"
+node dist/cli.js serve --repo you/project --port 4747     # http://127.0.0.1:4747
+```
+
+- 코드: [github.com/developjik/agent-ball](https://github.com/developjik/agent-ball) (MIT)
+- 패키지: [npmjs.com/package/@developjik/agent-ball](https://www.npmjs.com/package/@developjik/agent-ball) (0.1.1)
+- 함께 보기: [damon-agent-core 구축기](/posts/damon-agent-core-build-log) · [harness-bench 구축기](/posts/harness-bench-build-log) · [confluence-studio 구축기](/posts/confluence-studio-build-log)
