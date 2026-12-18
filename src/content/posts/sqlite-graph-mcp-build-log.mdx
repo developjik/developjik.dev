@@ -1,0 +1,300 @@
+---
+title: 'sqlite-graph-mcp 구축기 — 임베딩 없이 SQLite 재귀 CTE로 코드 그래프를 만들고, 모든 답에 file:line을 붙이기'
+date: '2026-12-18'
+description: '임베딩·벡터DB·Docker 없이 SQLite 파일 하나로 코드·스펙 그래프를 만드는 MCP 서버 sqlite-graph-mcp. 노드 4종·엣지 6종, 다섯 연산자를 FTS5와 재귀 CTE로 실행하고 모든 답에 file:line 인용을 붙입니다. tree-sitter(WASM) 사용 기반 references로 세 리포 recall을 64.8→88.6%·32.5→82.8%·35.2→76%까지 올리며 정밀도 100%를 유지한 이야기, git 리비전 두 개를 비교하는 graph_diff, 테스트 114개·커버리지 86.23%·셀프 색인 552노드 1,009엣지 351ms, 약 22시간 만에 0.2.0→0.5.0을 낸 기록입니다.'
+tags: ['MCP', 'AI', '에이전트', 'TypeScript', 'SQLite']
+series: 'build-logs'
+seriesPart: 7
+---
+
+# sqlite-graph-mcp 구축기 — 임베딩 없이 SQLite 재귀 CTE로 코드 그래프를 만들고, 모든 답에 file:line을 붙이기
+
+AI 에이전트에게 "`walkGraph`가 어디에 정의돼 있고, 누가 이걸 import하지?"라고 물으면 대개 비슷한 청크 세 개가 돌아옵니다. 임베딩 파이프라인이 소스를 벡터로 밀어 넣고, 코사인 유사도가 높은 조각을 뽑는 방식입니다. 그럴듯하지만 그 청크가 정말 그 심볼을 정의하는지는 사람이 다시 열어 봐야 합니다. "그럴듯하다"와 "검증 가능하다" 사이에 간극이 있고, 에이전트가 코드를 고치는 일을 맡는 순간 그 간극은 바로 사고가 됩니다.
+
+그래서 만든 것이 **sqlite-graph-mcp**(`developjik/sqlite-graph-mcp`)입니다. 임베딩 없음, Docker 없음, Neo4j 없음, API 키 없음. 작업 폴더를 한 번 색인해 작고 결정적인 그래프를 로컬 SQLite 파일 하나(`.sqlite-graph/index.db`)에 만들고, 재귀 CTE로 구조적 질문에 답하며, 모든 결과에 `path:line` 인용을 붙이는 MCP(Model Context Protocol) 서버입니다.
+
+- 패키지: `@developjik/sqlite-graph-mcp` (npm, MIT) — `npx -y @developjik/sqlite-graph-mcp index`
+- 코드: `developjik/sqlite-graph-mcp` — 2026-11-21 첫 커밋, 12-12 마지막 커밋
+- 인프라: 없음 — SQLite 파일 하나, stdio MCP 서버, CLI
+
+| 항목 | 값 |
+| --- | --- |
+| 스택 | TypeScript 7.0.2 · Node >=20(개발 기준 22.12.0) · better-sqlite3 12.11.1 · web-tree-sitter 0.27.2 · @modelcontextprotocol/sdk 1.32.2 · zod 4.6.7 |
+| 소스 | `src/*.ts` 4,486줄(12파일) + `bin/cli.ts` 396줄 = 4,882줄 |
+| 테스트 | Vitest 114개(10파일) — 테스트+헬퍼 1,940줄 |
+| 커버리지 | 문장 86.23% · 분기 73.98% · 함수 88.93% · 줄 90.58% |
+| 셀프 색인 | 이 리포 92파일 → 552노드 · 1,009엣지, 351ms(ast 엔진) |
+| 실측 색인 | 블로그 리포 140파일 → 3,902노드 · 3,809엣지, 1,212ms |
+| 배포 | npm 5버전(0.0.0-stage → 0.5.0), 최신 0.5.0 타르볼 374.7kB(58파일, 풀면 3.3MB) |
+| 커밋 | 97개(비병합 71개) · 머지된 PR 28건 |
+
+이 글이 기록하려는 건 기능 목록이 아니라, 이 서버가 "임베딩 없이"라는 제약 안에서 내린 판단 다섯 가지입니다. ① 노드 4종·엣지 6종으로 그래프를 얼마나 작게 잡을 수 있었나, ② 다섯 연산자를 SQLite 안에서 어떻게 집합 연산으로 닫았나, ③ 참조(`references`) 엣지를 import 절이 아니라 **실제 사용**에 근거하게 만들며 recall을 어떻게 올렸나, ④ 머지 안전성을 기계 판정하는 `graph_diff`의 함정, 그리고 ⑤ 버전·릴리스·CI가 서로 어긋나지 않게 묶는 방법입니다.
+
+## 1. 설계의 네 가지 규칙
+
+1. **결정적이다.** 같은 워크스페이스는 항상 같은 그래프를 만듭니다. 모델도, 청킹 전략도, 유사도 임계값도 없습니다. `find`의 점수 순서와 `walk`의 최단 깊이는 전부 코드가 정한 규칙으로만 정해집니다.
+2. **인프라가 없다.** 저장소는 `better-sqlite3` 기반의 SQLite 파일 하나입니다. 데몬도 컨테이너도 계정도 필요 없고, `.sqlite-graph/`는 `.gitignore`에 넣기 좋습니다. MCP 서버는 stdio로 말하고, `npx -y`로 바로 뜹니다.
+3. **감사 가능하고, 인용이 구조적으로 보장된다.** 노드 하나가 행 하나, 엣지 하나가 행 하나입니다. `sqlite3`로 DB를 열어 에이전트의 추론을 직접 확인할 수 있습니다. 노드는 `path`와 `line`을, 엣지는 그 엣지를 만든 import·정의·링크의 줄 번호를 가집니다.
+4. **의미 검색이 아니다.** 이 도구는 "이 문장과 비슷한 코드"를 답하지 않습니다. 답하는 것은 "정의가 어디 있나", "이 파일이 뭘 물고 있나", "이 심볼을 누가 쓰나", "머지하면 뭐가 깨지나" 같은 **구조적 질문**입니다. 경계를 분명히 해 두면 나머지 설계가 단순해집니다.
+
+```text
+워크스페이스 ──▶ indexer (tree-sitter WASM / 정규식 폴백)
+                   │  file · symbol · heading · package
+                   │  imports · exports · defines · links_to · depends_on · references
+                   ▼
+          .sqlite-graph/index.db  (nodes + edges + FTS5)
+                   │  다섯 연산자: find · walk · filter · minus · answer
+                   ▼
+      MCP 도구 7개 (graph_index, graph_find, graph_walk, graph_filter,
+                   graph_orphans, graph_plan, graph_diff) + CLI
+```
+
+## 2. 스키마 — 노드 4종, 엣지 6종, FTS5 외부 콘텐츠
+
+그래프를 최대한 작게 잡았습니다. 노드는 `file`, `symbol`, `heading`, `package` 4종, 엣지는 `imports`, `exports`, `defines`, `links_to`, `depends_on`, `references` 6종이 전부입니다. 스키마는 `src/db.ts`가 그대로 들고 있습니다.
+
+```sql
+CREATE TABLE IF NOT EXISTS nodes (
+  id      INTEGER PRIMARY KEY AUTOINCREMENT,
+  key     TEXT NOT NULL UNIQUE,          -- 재색인해도 안정적인 신원: symbol:src/graph/walker.ts#walkGraph
+  kind    TEXT NOT NULL CHECK (kind IN ('file','symbol','heading','package')),
+  name    TEXT NOT NULL,
+  path    TEXT,                          -- 워크스페이스 상대 POSIX 경로
+  line    INTEGER,                       -- 1-based. 인용의 근거
+  content TEXT,
+  terms   TEXT NOT NULL DEFAULT '',      -- camelCase·snake_case를 쪼갠 검색어
+  meta    TEXT NOT NULL DEFAULT '{}',
+  tags    TEXT NOT NULL DEFAULT '[]'
+);
+
+CREATE TABLE IF NOT EXISTS edges (
+  id   INTEGER PRIMARY KEY AUTOINCREMENT,
+  src  INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+  dst  INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+  type TEXT NOT NULL CHECK (type IN ('imports','exports','defines','links_to','depends_on','references')),
+  line INTEGER,
+  meta TEXT NOT NULL DEFAULT '{}',
+  UNIQUE (src, dst, type)
+);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS nodes_fts USING fts5(
+  name, path, terms, content,
+  content='nodes', content_rowid='id',
+  tokenize="unicode61 tokenchars '_.$#@-'"
+);
+```
+
+작은 결정 몇 가지가 실제로 크게 작동합니다.
+
+- **안정적인 키.** 노드의 신원은 자동 증가 `id`가 아니라 `key`입니다. `file:src/query.ts`, `symbol:src/query.ts#walkNodes`, `heading:docs/spec.md#usage`, `package:left-pad` 같은 문자열이라 재색인해도 같은 노드는 같은 키를 가집니다. 114개 테스트 중 하나가 "재색인해도 키가 안정적이고 행이 중복되지 않는다(idempotent)"를 고정합니다. `graph_diff`가 두 그래프를 키로 비교할 수 있는 것도 이 덕분입니다.
+- **FTS5는 외부 콘텐츠 테이블 + 트리거.** `nodes_fts`는 `content='nodes'`로 원본 행을 가리키고, INSERT/DELETE/UPDATE 트리거가 인덱스를 동기화합니다. 토크나이저에 `tokenchars '_.$#@-'`를 지정해 `$`, `#`, `@`가 든 식별자(`$schema`, `@scope/pkg`, `#private`)가 쪼개지지 않습니다. `terms` 열에는 `buildTerms()`가 `greetEmoji` → `greet`·`emoji`, `walk-nodes` → `walk`·`nodes`처럼 식별자를 쪼갠 토큰을 미리 넣어 둡니다. 그래서 `emoji`로 검색해도 `greetEmoji`가 잡힙니다.
+- **스키마 버전과 전체 재구축.** `SCHEMA_VERSION = '2'`. v0.2.0에서 `references` 엣지를 추가하며 `edges`의 CHECK 제약이 바뀌었는데, SQLite는 CHECK를 고치기 어렵습니다. 그래서 `graph_meta.schema_version`이 다르면 `nodes_fts`·`edges`·`nodes`·`graph_meta`를 통째로 드롭하고 다시 만듭니다. 그래프는 파생 데이터라서 다음 색인이 채우면 그만입니다.
+- **색인은 한 트랜잭션.** `indexWorkspace`는 모든 노드와 엣지를 계산해 둔 뒤 하나의 트랜잭션에서 `clear()` 후 다시 넣습니다. 중간에 실패해도 이전 그래프가 그대로 남습니다. DB는 WAL 모드·`foreign_keys = ON`·`synchronous = NORMAL`, 종료 시 `wal_checkpoint(TRUNCATE)`를 best-effort로 부릅니다.
+
+실측하면 이 정도입니다. 이 리포(`src`+`bin`+`test`+문서)를 스스로 색인하면 **92파일 → 노드 552개(file 92, symbol 370, heading 70, package 20), 엣지 1,009개(imports 97, exports 177, defines 447, links_to 11, depends_on 40, references 237)** 가 351ms에 나옵니다. 포스트 127편이 쌓인 이 블로그 리포는 140파일에서 heading 3,582개를 포함해 노드 3,902·엣지 3,809를 1,212ms에 만들었습니다. "커밋마다 재색인할 만큼 빠름"은 과장이 아닙니다.
+
+## 3. 다섯 연산자 — 모든 것은 노드 id 집합 연산
+
+| 연산자 | MCP 도구 | 답하는 질문 |
+| --- | --- | --- |
+| `find` | `graph_find` | "`walkGraph`가 어디에 정의돼 있지?" |
+| `walk` | `graph_walk` | "이 파일이 (전이적으로) 뭘 import하지? 이 심볼을 누가 쓰지?" |
+| `filter` | `graph_filter` | "이 노드 중 `src/graph/` 아래 exported 심볼만?" |
+| `minus` | `graph_orphans`(차집합) | "어떤 파일이 한 번도 import·링크되지 않았지?" |
+| `answer` | `graph_plan` | "위 연산들을 체인으로 잇고 인용을 달아줘." |
+
+그 위에 `graph_index`(색인)와 `graph_diff`(리비전 비교)가 붙어 MCP 도구는 총 7개입니다.
+
+### `find` — FTS5 순위와 부분 문자열, 두 그물을 겹치기
+
+`index`로 검색해도 `GraphIndexer`를 잡아야 하고, `GraphIndexer`를 쳐도 `index`가 걸려야 합니다. 그래서 두 경로를 합칩니다. FTS5 접두사 질의(`"walk"*`)로 순위를 매기고, `LIKE '%토큰%'` 스캔으로 부분 문자열을 건집니다. 병합 점수는 이름이 정확히 같으면 0, 이름이 그 검색어로 시작하면 1, 이름에 포함하면 2, 경로에 포함하면 3, 나머지 LIKE 히트는 4, FTS 전용 히트는 10부터입니다. LIKE 히트가 FTS 전용 히트보다 항상 앞에 오고, FTS 히트끼리는 FTS5 `rank` 순서를 `index/1000`으로 보존합니다.
+
+```ts
+// src/query.ts — findNodes의 병합 점수
+if (nameLower === queryLower) score = 0;
+else if (nameLower.startsWith(queryLower)) score = 1;
+else if (nameLower.includes(queryLower)) score = 2;
+else if ((node.path ?? '').toLowerCase().includes(queryLower)) score = 3;
+else score = 4;
+```
+
+`*`는 전체 나열, `*`나 `?`가 든 질의는 이름·경로 글롭(`*.test.ts`)으로 동작합니다. 기본 `limit`은 20, 최대 200이고, FTS 식이 깨져 예외가 나도 LIKE 경로가 답을 내도록 감싸 두었습니다.
+
+### `walk` — 재귀 CTE와 경로 기반 사이클 차단
+
+순회는 `edges` 위의 `WITH RECURSIVE`입니다. 사이클 보호는 방문 집합이 아니라 **경로 문자열**입니다. 다음 노드 id가 지나온 경로에 이미 있으면(`instr(w.path, ',' || e.dst || ',') = 0`) 그 가지만 멈춥니다.
+
+```sql
+WITH RECURSIVE walk(id, depth, path) AS (
+  SELECT id, 0, ',' || id || ',' FROM nodes WHERE id IN (?, ?)
+  UNION ALL
+  SELECT e.dst, w.depth + 1, w.path || e.dst || ','
+  FROM walk w
+  JOIN edges e ON e.src = w.id
+  WHERE w.depth < :maxDepth
+    AND instr(w.path, ',' || e.dst || ',') = 0
+    AND e.type IN ('imports', 'links_to')
+)
+SELECT id, MIN(depth) AS depth FROM walk GROUP BY id ORDER BY depth, id;
+```
+
+`a → b → a`는 `maxDepth`가 20이어도 깊이 1에서 종료됩니다. 테스트 픽스처의 `cycle-a.ts`·`cycle-b.ts`가 이걸 `maxDepth: 20`으로 고정합니다. `maxDepth`는 0~20(기본 6), `limit`은 최대 10,000으로 clamp합니다. 방향 `in`은 의존하는 쪽을 찾고("이 이름을 바꾸면 누가 깨질까?"), `both`는 out과 in을 각각 질의해 노드별 최소 깊이로 합칩니다. 안정적인 키(`symbol:...`)를 시작점으로 받으므로 id를 몰라도 됩니다.
+
+### `filter` · `minus` · `orphans` — SQL이 할 수 있는 것만 SQL에
+
+`filter`는 조건자(`kind`, `notKind`, `prefix`, `suffix`, `path` 글롭, `name` 부분 문자열, `tag`, `limit`)를 SQL `WHERE`로 번역합니다. 정규식만은 SQLite에 내장이 없어서 JS에서 후처리합니다. `minus`는 두 id 배열의 집합 차분 한 줄입니다.
+
+`graph_orphans`는 이 차집합을 응용한 도구로, SQL 한 쿼리에서 ① inbound `imports`/`links_to` 엣지가 없는 파일(자기 자신 제외, manifest 제외, 기본으로 entry·test 태그 제외)과 ② `exports` 엣지가 한 번도 없는 심볼을 뽑습니다. 테스트·엔트리 파일을 건너뛰는 건 별도 인자가 아니라 파일 노드에 붙는 태그(`test`, `entry`) 덕분입니다.
+
+### `graph_plan` — 파이프라인 DSL과 `answer`
+
+플랜은 파이프라인입니다. 각 단계는 이전 단계의 노드 집합을 소비하고, `find`만 새 집합을 시작합니다.
+
+```bash
+sqlite-graph-mcp plan 'find "walkGraph" kind=symbol | walk type=defines dir=in depth=1 | filter kind=file'
+# Plan: ...
+#   - find("walkGraph", kind=symbol) → 1 nodes
+#   - walk(from 1, in, defines, depth=1) → 2 nodes
+#   - filter({"kind":["file"]}) 2 → 1 nodes
+# Answer: 1 nodes
+#   test/fixtures/ws/src/graph/walker.ts:1  [file] walker.ts
+# Citations: test/fixtures/ws/src/graph/walker.ts:1
+```
+
+토크나이저는 따옴표 안의 공백을 보존하고(`"graph node"`), `minus find "*.test.ts"`처럼 빼기도 받습니다. 응답에는 노드와 인용 목록만이 아니라 **거쳐 간 엣지**, 단계별 `inputCount`/`outputCount`, 사람이 읽는 `explain` 문장, 잘렸는지(`truncated`) 여부가 들어갑니다. 에이전트가 답을 그대로 인용하거나, 왜 그 답이 나왔는지 추적할 수 있게 하려는 것입니다.
+
+## 4. AST 엔진 — 참조를 "import 절"이 아니라 "사용"에 근거하게 만들기
+
+처음 버전의 `references` 엣지는 정규식으로 import 절만 읽었습니다. "누가 import하지?"에는 답하지만 "누가 호출하지?"에는 답하지 못했고, `export * from './x'`는 이름이 안 보여서 배럴을 통한 참조가 통째로 비었습니다.
+
+v0.3.0에서 추출 엔진을 **tree-sitter(WASM)** 로 옮겼습니다. `web-tree-sitter`로 TypeScript/TSX 문법을 파싱하고, 문법 WASM 두 개(`vendor/tree-sitter-typescript.wasm`, `vendor/tree-sitter-tsx.wasm`, 각 1.4MB)를 패키지에 동봉합니다. 네이티브 빌드도, 네트워크도 필요 없습니다. 컴파일된 파일은 `dist/src/`에 있고 소스는 `src/`에 있어서, `findVendorFile()`이 `vendor/`가 보일 때까지 최대 4단계를 거슬러 올라갑니다. Emscripten 초기화가 바쁜 CI 러너에서 가끔 실패해서 **3회 재시도(250ms × 시도 횟수 백오프)** 를 두었고, 실패한 로드는 캐시하지 않아 다음 호출이 다시 시도합니다. 그래도 WASM을 못 읽으면 정규식 엔진으로 자동 폴백하고, 실제로 무엇이 돌았는지는 `stats.engine`(`ast` | `heuristic`)이 밝힙니다.
+
+AST 엔진의 `references`는 import한 **바인딩 이름을 실제로 사용한 첫 줄**에 인용을 붙입니다.
+
+```ts
+// src/ast.ts — 식별자·타입·축약 프로퍼티 사용을 바인딩과 대조
+if (
+  (node.type === 'identifier' ||
+    node.type === 'type_identifier' ||
+    node.type === 'shorthand_property_identifier') &&
+  bindings.has(node.text)
+) {
+  if (!usage.has(node.text)) usage.set(node.text, node.startPosition.row + 1);
+}
+```
+
+- 네임드(`import { a as b }`), 디폴트, 네임스페이스(`import * as NS`), 구조 분해 `require` 바인딩을 모두 추적합니다. `NS.foo`는 접근한 멤버만 참조하고, `import type`과 타입 위치(`type_identifier`, `nested_type_identifier`, 제네릭·`extends`·`implements`·`as`)도 사용으로 셉니다.
+- **import만 하고 안 쓰는 바인딩은 import 줄에 인용합니다.** 절 자체가 리네임에 민감한 언급이기 때문입니다. 반대로 `export *`는 텍스트에 심볼 이름이 없으니 참조를 만들지 않고, 배럴은 대상 파일의 재수출 맵을 따라가 지연 해석합니다. 두 개의 `export *` 대상이 같은 이름을 선언하면 추측하지 않고 체인을 포기합니다.
+- 이름 없는 `export default`는 합성 심볼 `#default`를 만들어 디폴트 import가 인용할 대상을 남깁니다.
+- **조용했던 버그 하나**: `import { read as load }`에서 로컬 별칭 `load`를 대상 모듈의 같은 이름 export에 다시 대조하면, `load()`가 참조하지도 않는 `load` 심볼로 가짜 `references` 엣지가 생깁니다. 리네임 도구가 그 엣지를 따라가면 멀쩡한 코드를 망가뜨립니다. 지금은 별칭 import가 **imported 이름만** 해석합니다.
+- 동적 `import()`/`require()`는 어디에 있든 수집하되, `const { a } = yield* Effect.promise(() => import('./run'))`처럼 리터럴 import가 선언자의 초기화식 안에 있으면 구조 분해 이름을 바인딩하고, `const lazy = () => import('./m')`처럼 식별자 패턴이면 팩토리로 둡니다(모듈을 바인딩하지 않음).
+
+이 엔진으로 갈아탄 뒤 실제 리포 세 곳에서 `references` recall은 이렇게 움직였습니다(같은 커밋 `aa06507`, 정밀도는 세 리포 모두 100% 유지).
+
+| 대상 리포 | recall 전 | recall 후 |
+| --- | --- | --- |
+| damon-chat-desk | 64.8% | 88.6% |
+| spec-studio | 32.5% | 82.8% |
+| opencode | 35.2% | 67~76%(추첨에 따라) |
+
+남은 누락은 grep 정답 자체의 잡음(주석·문자열·프로퍼티 키·로컬 변수·외부 동명심볼 import)이라고 커밋 메시지에 적어 두었습니다. **스코프 완전 분석은 아닙니다.** import한 이름을 가리는 지역 변수도 사용으로 셀 수 있고, JSX 식별자는 매칭하지 않습니다. "누가 호출하지?"에 100% 정답을 주는 도구가 아니라, 결정적이고 인용 가능한 후보를 준다고 말하는 게 맞습니다.
+
+정규식 폴백 엔진도 버릴 물건이 아니라서, `maskComments()`가 `//`·`/* */` 주석을 문자열 리터럴과 바이트 오프셋을 보존한 채 공백으로 바꿔 줄 번호가 항상 정확하도록 합니다. 같은 픽스처에서 두 엔진이 배럴·`export * as ns`에서 같은 결과를 내는지도 테스트로 고정합니다.
+
+## 5. 해석 — tsconfig paths, 워크스페이스 패키지, exports, `#`-specifier
+
+그래프의 쓸모는 import가 실제 파일로 이어지는 비율에서 나옵니다. `routeImport()`가 상대 경로 → tsconfig/jsconfig `paths` 별칭 → `#` 패키지 내부 import → 워크스페이스 로컬 패키지 → 외부 패키지 순으로 라우팅합니다. 이때의 판단들은 이렇습니다.
+
+- **manifest를 먼저 색인.** `package.json`을 1차 패스에서 모두 처리해 워크스페이스 로컬 패키지의 이름·엔트리·`exports`·`imports`를 알아 둡니다. 그래야 코드 import가 로컬 패키지를 외부 패키지로 오인하지 않습니다.
+- **확장자 없는 import의 후보 순서.** `.js` import는 `.ts`/`.tsx` 소스로, `.d.ts`는 `.ts`로 되돌리고, 확장자를 붙여 보고, 디렉터리면 `index.*`를 봅니다. `./foo.view`처럼 베이스 이름에 점이 있어도 `foo.view.tsx`를 찾습니다(옵션으로 확장자 검사를 건너뛰지 않음).
+- **tsconfig는 중첩·`extends` 체인까지.** `tsconfig*.json`/`jsconfig*.json`을 모든 깊이에서 수집합니다(파일 수 상한을 넘긴 뒤에도 config는 계속 찾음). 로컬 `extends`를 최대 6단계 따라가 `baseUrl`·`paths`를 바깥에서 안쪽 순으로 덮어쓰고, 깊은 디렉터리의 config가 루트보다 먼저 적용됩니다. `baseUrl`이 워크스페이스 밖이면 무시합니다.
+- **`exports` 조건과 와일드카드.** 문자열 형식, 서브패스 맵, 한 단계 조건 객체(`import`/`node`/`default`를 먼저, 없으면 `require`/`browser`/`types`)를 평탄화합니다. `*` 패턴은 Node의 순서대로 접두사가 긴 것부터(같으면 접미사가 긴 것부터) 시도하고, 최선 패턴이 색인되지 않은 파일을 가리키면 다음 후보로 넘어갑니다(fallthrough).
+- **`#`-specifier**는 import하는 파일을 소유한 패키지의 `package.json` `imports` 맵에 대해 해석합니다(가장 긴 manifest 디렉터리 매칭).
+- 워크스페이스 로컬 패키지는 `depends_on` 엣지에 더해 엔트리·서브패스 파일로 `imports` 엣지까지 잇고, 외부 패키지는 `package` 노드와 `depends_on`만 남깁니다. Node 내장 모듈(`node:fs`, `fs`)은 엣지를 만들지 않습니다.
+
+여기까지가 현재 해석 범위입니다. **전체 TypeScript 타입 해석은 아니고**, package.json `exports`의 고급 조건 조합이나 중첩 워크스페이스의 tsconfig도 다루지 않습니다. 그리고 눈여겨볼 것이 하나 있습니다 — 12-12에 머지된 PR #15(`DEV-121`)가 **vite/webpack `resolve.alias` 파서 모듈(`src/bundler-alias.ts`, `src/bundler-config.ts`)과 테스트 15개**를 추가했지만, 이 모듈은 아직 indexer에 연결되지 않았습니다. 번들러 별칭은 다음 단계(phase 2 part 2)의 몫이고, README의 "아직 하지 않는 것"도 정직하게 그렇게 적혀 있습니다. 파서는 의도적으로 리터럴입니다 — 객체 형식 `alias: { key: 'path' }`의 문자열 값만 읽고, 패키지 리다이렉트(`react: 'preact/compat'`)와 계산된 값(`path.resolve(...)`)은 추측하지 않고 건너뜁니다.
+
+## 6. `graph_diff` — "이거 머지해도 되나?"를 기계 판정하기
+
+리뷰어가 보는 질문 중 하나는 "이 PR, 머지해도 안전한가?"입니다. `graph_diff`는 두 워크스페이스 상태를 각각 색인해 그래프를 비교하고, 그 답을 기계가 판정합니다. 각 쪽은 디렉터리 경로이거나 git 리비전(브랜치·태그·SHA)입니다.
+
+```ts
+// src/diff.ts — 셸 없이 리비전 검증 → 아카이브 추출
+execFileSync('git', ['-C', repoRoot, 'rev-parse', '--verify', `${spec}^{commit}`], { stdio: 'pipe' });
+const out = execFileSync('git', ['-C', repoRoot, 'archive', '--format=tar', spec], { ... });
+writeFileSync(tar, out);
+execFileSync('tar', ['-x', '-f', tar, '-C', dir]);
+```
+
+- **`breaking`**: base에서 export됐고 base 쪽 파일들이 `references`로 쓰고 있었는데, head에서 삭제되거나 export가 사라진 심볼. 누가 쓰고 있었는지 사용 줄 인용과 함께 나열합니다.
+- **`newOrphans`**: head에도 존재하지만 마지막 inbound `imports`/`links_to` 엣지를 잃은 파일. 새로 생긴 파일은 제외합니다.
+- **리뷰 게이트**: `sqlite-graph-mcp diff main HEAD --check`는 `breaking`이 있으면 exit 3으로 끝납니다.
+- 목록은 `limit`(기본 50)에서 잘리지만 **개수는 항상 정확**하고 `truncated`로 알립니다. 색인 스냅샷은 임시 디렉터리에 만들어 `finally`에서 정리하고, 두 저장소 핸들은 역순으로 닫습니다. 리비전을 검증한 뒤에만 파일시스템을 건드립니다.
+- CI 체크아웃은 보통 shallow(`depth=1`)라서 실제 과거 SHA로는 diff할 수 없습니다. 그래서 테스트는 임시 디렉터리에 **두 커밋짜리 git 리포를 새로 만들어** `HEAD~1..HEAD`를 비교합니다.
+
+이 리포에서 `v0.4.0 → v0.5.0`을 실제로 diff해 보면 base 43파일·335노드·704엣지 → head 82파일·440노드·879엣지, `addedNodes 105`, `addedEdges 175`, `removed 0`, `breaking 0`, `newOrphans 0`입니다. 이어서 `DEV-145`(PR #16)는 diff 스냅샷이 충돌하거나 정리 도중 실패할 때의 격리 테스트 6개를 추가했습니다 — 기능 추가보다 이런 실패 경로가 먼저 안정되는 쪽이 오래 갑니다.
+
+## 7. 배포·버전·CI — 태그 하나가 Release와 MCP Registry를 같이 움직이게
+
+npm의 비스코프 이름 `sqlite-graph-mcp`는 다른 프로젝트 차지라서, 패키지는 처음부터 **`@developjik/sqlite-graph-mcp`** 스코프로 냈습니다. 바이너리 이름은 `sqlite-graph-mcp`(별칭 `sqlite-graph`)입니다.
+
+npm 배포 이력은 짧고 빽빽합니다(KST).
+
+| 버전 | 시각 | 주요 내용 |
+| --- | --- | --- |
+| 0.0.0-stage | 11-22 01:12 | 이름 확보용 |
+| 0.2.0 | 11-22 01:14 | `references` 엣지, tsconfig paths·워크스페이스 패키지, 스코프 이름, 스키마 v2 |
+| 0.3.0 | 11-22 01:42 | tree-sitter(WASM) 엔진, 사용 기반 references, MCP Registry 메타데이터 |
+| 0.4.0 | 11-22 10:50 | `graph_diff`, `--check` exit 3 |
+| 0.5.0 | 11-22 20:06 | references 정확도 개선(PR #5), `--max-files` 검증 |
+
+첫 커밋이 11-21 22:21이었으니 **약 22시간 만에 0.2.0부터 0.5.0까지** 나왔습니다. 지금 최신 0.5.0 타르볼은 374.7kB, 풀면 3.3MB, 58파일이고, 그 부피의 대부분은 두 개의 문법 WASM(각 1.4MB)입니다.
+
+버전이 세 곳에서 어긋나는 일을 막으려고 `scripts/check-version-sync.mjs`가 package.json, server.json(최상위와 npm 패키지 항목), CHANGELOG.md의 최신 제목, 그리고 `--tag`가 넘어오면 `v<version>` 태그까지 네 곳이 같은지 확인합니다. `--notes-out`은 CHANGELOG의 해당 버전 섹션만 뽑아 GitHub Release 본문 파일로 씁니다. 이어서 태그(`v*`) 푸시 하나로 두 워크플로가 돕니다.
+
+- **Release**: 버전 대조 → CHANGELOG 섹션 추출 → `softprops/action-gh-release`로 Release 생성(본문 끝에 전체 CHANGELOG 링크).
+- **Publish to MCP Registry**: `mcp-publisher` v1.8.1을 내려받아 **cosign으로 서명을 검증**한 뒤 GitHub OIDC(`login github-oidc`)로 registry.modelcontextprotocol.io에 게시합니다. 레지스트리 비밀값은 하나도 없습니다. npm 패키지가 아직 레지스트리에 안 보이면 30회 × 10초 기다렸다 하고, 게시는 3회 재시도합니다. `server.json`의 `version`은 top-level과 npm 패키지 항목이 함께 맞아야 하고, 패키지의 `mcpName`이 `io.github.developjik/sqlite-graph-mcp`와 일치해야 레지스트리가 받아 줍니다.
+
+여기에 실제로 걸렸던 일이 있습니다. 0.5.0을 낼 때 `package.json`·CHANGELOG는 0.5.0인데 `server.json` 최상위 `version`만 0.4.0으로 남아 있었고, 레지스트리가 "0.4.0 중복"으로 게시를 거부했습니다. 커밋 `f525786`이 `server.json`을 0.5.0으로 올려 해결했습니다. 버전 동기화 스크립트를 만든 뒤에도 손으로 고치는 자리가 하나 남아 있으면 그 자리가 터진다는, 흔한 교훈입니다 — 실제로 `check-version-sync.mjs`와 자동 Release 워크플로(PR #14)는 이 0.5.0 사건 다음 날(11-23) 합류했습니다. 태그는 v0.3.0·v0.4.0·v0.5.0에 붙어 있고, GitHub Release는 v0.4.0·v0.5.0에만 있습니다(v0.3.0은 태그만, 0.2.0은 태그 없이 npm에만).
+
+CI(`ci.yml`)는 다섯 잡입니다: `version-sync`, `test`(Node 22.12.0·22.x 매트릭스에서 `npm ci` → typecheck → build → test → CLI 스모크), `package`(`npm pack --dry-run`), 그리고 `runtime-node20`입니다. 마지막 잡이 `DEV-128`의 핵심입니다. **개발·CI 기준선은 Node 22.12.0(`.nvmrc`)과 TypeScript 7.0.2로 올렸지만, 패키지 `engines`는 `>=20.0.0`을 유지합니다.** 테스트 러너 Vitest 5.1.1의 공식 지원 범위에 Node 20.19가 없기 때문입니다. 그래서 Node 22.12.0에서 빌드한 뒤 Node 20.19.0으로 갈아타고, `scripts/runtime-smoke.mjs`로 타르볼을 `npm pack --ignore-scripts` → `npm install --omit=dev` → `--help` → 패키지 import → 픽스처 index/find까지 돌립니다. "테스트 없는 tarball에서 운영 의존성만으로 돌아가나"를 따로 보장하는 것입니다.
+
+Dependabot은 npm과 GitHub Actions를 주간·그룹(`minor-and-patch`)으로 묶고, `better-sqlite3` 메이저만 무시합니다 — 13.x가 Node >=22를 요구하는데 이 패키지는 아직 Node >=20을 지원하기 때문입니다. 12-07에는 **Dependabot PR 영향도 분류 워크플로**(PR #25~29)도 붙었습니다. PR이 열리면 base SHA를 체크아웃해 `.github/scripts/dependabot-impact.mjs`(560줄)로 영향 범위를 분류하고 라벨·코멘트를 남깁니다. 라벨 경쟁 조건, 이벤트 트리거, 체크아웃 신선도까지 나흘 동안 다섯 PR로 고친 흔적이 커밋에 남아 있습니다.
+
+## 8. 테스트 114개 — 실패하는 경계부터 고정하기
+
+`npm test`는 `pretest`에서 먼저 빌드한 뒤 Vitest를 돌립니다. 10파일 114개가 약 5.9초에 통과합니다. 파일별로는 indexer 33, query 21, plan 13, bundler-alias 10, mcp 9, version-sync 8, diff 7, diff-isolation 6, bundler-config 5, db 2입니다. 처음 커밋(`0b5470a`)에서는 50개였고, 0.2.0에서 59, 0.3.0에서 61, 0.4.0에서 68, 지금 114개입니다. 커버리지(v8)는 문장 86.23%·분기 73.98%·함수 88.93%·줄 90.58%입니다.
+
+흥미로운 테스트 케이스들은 거의 다 "경계"입니다.
+
+- **사이클**: `cycle-a.ts`에서 `maxDepth: 20`으로 걸어도 노드가 2개에서 멈춥니다.
+- **스키마 마이그레이션**: 옛 스키마 버전의 DB를 열면 전부 재구축됩니다.
+- **참조의 의미론**: 별칭 import가 같은 이름 export로 가짜 엣지를 만들지 않는다, `export *`는 참조를 만들지 않는다, 배럴을 통해 원본을 찾는다, 타입 위치·축약 프로퍼티·감싼 동적 import까지 사용으로 센다, `export * as ns`와 `#`-specifier가 해석된다, exports 와일드카드가 구체성 순으로 시도되고 빗나가면 다음으로 넘어간다.
+- **MCP**: 공식 SDK 클라이언트(`listTools`가 정확히 7개인지)와 **줄바꿈 구분 JSON-RPC 원문** 양쪽으로 핸드셰이크·tools/list·tools/call을 검증합니다. 툴 오류를 내도 서버는 죽지 않습니다.
+- **CLI**: `npx`/npm bin이 실행하는 **심볼릭 링크 경유 실행**(`realpathSync`로 진입점 판별), `--max-files`에 잘못된 값이 오면 기존 `index.db`를 열기도 전에 거부, `find`가 못 찾으면 exit 1, `--version`/`--help`가 서버를 띄우지 않고 출력.
+- **버전 동기화**: 스크립트 자체가 **이 리포에서 통과**하는지 검사합니다.
+
+## 9. 남긴 것과 다음 후보
+
+일부러 정하지 않았거나, 만들고 나서 어긋남이 보인 것들입니다.
+
+- **`--version`이 0.4.0을 출력합니다.** `package.json`·`server.json`·CHANGELOG는 모두 0.5.0인데 `src/mcp.ts:16`의 `SERVER_VERSION = '0.4.0'`이 v0.4.0 커밋(`dfd88e6`)에서 그대로 남았습니다. CLI `--version`과 MCP `initialize`의 서버 정보가 0.4.0으로 나가는 걸 직접 실행해 확인했습니다. `check-version-sync.mjs`가 보는 네 곳에는 이 상수가 없습니다 — 다음 동기화 항목 1순위입니다.
+- **문서의 숫자가 하나씩 낡았습니다.** README.md·README.ko.md의 구조 설명은 "여섯 개 도구"라고 적지만 v0.4.0의 `graph_diff`가 붙어 지금은 7개입니다. `src/types.ts` 상단 주석은 "four node kinds and five edge types"라고 하지만 엣지는 `references`를 포함해 6종입니다. 테스트 이름도 아직 "advertises the five operators and the index tool"인데 검증하는 건 7개입니다.
+- **번들러 별칭 모듈이 아직 배선 전입니다.** `src/bundler-alias.ts`·`src/bundler-config.ts`와 테스트 15개는 머지됐지만 indexer가 부르지 않습니다. vite/webpack `resolve.alias`는 아직 `imports` 엣지로 이어지지 않습니다.
+- **증분 색인이 없습니다.** 재색인은 항상 원자적 전체 재구축입니다(빠르지만 바뀐 파일만 다시 파싱하지는 않음). `node_modules`·`dist`·`.git` 등은 건너뛰고, 512KiB 초과 파일과 symlink는 색인하지 않으며, 파일 수 상한은 기본 5,000(`--max-files`로 조정)입니다.
+- **의존성 경고 1건.** `npm audit`이 critical 1건을 잡습니다 — `@modelcontextprotocol/sdk` 1.32.2가 물고 있는 `cross-spawn@7.0.6`의 Windows 배치 파일 인자 주입 계열 권고입니다(SDK 최신은 1.32.3). 로컬 stdio 서버라 노출면은 좁지만, SDK 범프나 `overrides`로 정리할 거리입니다.
+- **열린 Dependabot PR 2건.** #30(`actions/checkout` 5→7), #31(`@types/node` 26.6.11→26.6.12)이 열려 있습니다.
+
+## 마치며
+
+임베딩을 걷어낸 대가는 분명했습니다. "의미가 비슷한 코드 찾기"는 못 합니다. 대신 얻은 것은 **같은 입력이면 같은 그래프, 모든 답에 `path:line`, 그리고 `sqlite3`로 직접 열어 감사할 수 있는 표 두 개**입니다. 에이전트가 코드를 고치는 시대에는 "그럴듯한 청크"보다 "이 파일 이 줄"이 더 값어치 있습니다.
+
+이 리포에서 제일 자주 쓰게 될 명령 두 줄로 끝냅니다.
+
+```bash
+npx -y @developjik/sqlite-graph-mcp index
+sqlite-graph-mcp plan 'find "walkGraph" kind=symbol | walk type=defines dir=in depth=1 | filter kind=file'
+```
+
+- 패키지: [`@developjik/sqlite-graph-mcp`](https://www.npmjs.com/package/@developjik/sqlite-graph-mcp) (npm, 0.5.0)
+- 코드: `developjik/sqlite-graph-mcp` (MIT) — MCP Registry `io.github.developjik/sqlite-graph-mcp`
