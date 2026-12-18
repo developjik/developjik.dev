@@ -1,0 +1,362 @@
+---
+title: 'agent-eye 구축기 — AI 에이전트가 읽는 페이지의 토큰 청구서·잡음·유휴 변동·거짓 성공을 결정적으로 재기'
+date: '2026-12-19'
+description: '브라우저 에이전트가 페이지를 한 번 볼 때 실제로 얼마를 지불하고 무엇을 못 보는지 재는 Lighthouse, agent-eye. Playwright로 다섯 모드의 관측 청구서를 뽑고(raw HTML 3,181토큰 → 압축 refs 221토큰), 잡음 36.8%·유휴 변동 100%(줄 7.7%)·델타 절감 여지 92.1%·거짓 성공 16.7%를 실측하며, 모델 없이 YAML 수용 스펙을 실행하는 `run` 키트로 CI 게이트를 겁니다. 76개 테스트·4,368줄 TypeScript·커밋 97개·PR 17건·npm 0.1.0의 기록입니다.'
+tags: ['AI', '에이전트', 'TypeScript', 'Playwright', '접근성']
+series: 'build-logs'
+seriesPart: 15
+---
+
+# agent-eye 구축기 — AI 에이전트가 읽는 페이지의 토큰 청구서·잡음·유휴 변동·거짓 성공을 결정적으로 재기
+
+브라우저를 쓰는 AI 에이전트가 실패하는 자리는 대개 모델이 아닙니다. 체크아웃의 CTA를 쿠키 배너가 덮고 있고, "Add to cart" 버튼이 세 개이며, 이름 없는 아이콘 버튼이 두 개 있고, 밀리초 시계와 도는 프로모 문구가 스냅샷을 매번 바꿉니다. 드라이버는 좋아지지만, 드라이버가 읽는 **페이지**는 아직 아무도 재지 않습니다. 리포의 README는 그 틈을 가장 인기 있는 드라이버 `agent-browser`의 이슈로 드는데 — 응답마다 붙는 lifecycle 객체가 세션당 약 1만 토큰을 더한다는 `#2094`, 스크린샷 축소 옵션 요구 `#2096`, 명령이 성공을 보고하고 아무것도 바꾸지 않는다는 `#2652`·`#1926`·`#2000`, 앞 48자가 같은 행이 같은 힌트를 받는다는 `#2653` — 전부 페이지 입장에서는 보이지 않고 여러분의 CI에도 없습니다.
+
+그래서 만든 것이 **agent-eye**(`developjik/agent-eye`)입니다. URL 하나를 주면 브라우저 에이전트가 그 페이지에서 실제로 지불하는 것 — 스텝당 토큰, 잡음 비율, 가만히 있어도 흔들리는 정도, 델타 전송으로 아낄 수 있는 여지, "성공"이라고 보고되지만 아무것도 바꾸지 않은 클릭의 비율 — 를 로컬에서 결정적으로 잽니다. LLM 호출도, 텔레메트리도 없습니다. 규칙 기반의 틀린 에이전트가 여러분의 체크아웃을 조작할 수 없다면, 더 좋은 모델이 와도 해결되지 않습니다.
+
+- 코드: [github.com/developjik/agent-eye](https://github.com/developjik/agent-eye) (MIT)
+- 패키지: [`@developjik/agent-eye`](https://www.npmjs.com/package/@developjik/agent-eye) 0.1.0 — `npx -y @developjik/agent-eye demo`
+- 문서: [README.md](https://github.com/developjik/agent-eye/blob/main/README.md) · [README.ko.md](https://github.com/developjik/agent-eye/blob/main/README.ko.md)
+- 함께 보기: [agentleak 구축기](/posts/agentleak-build-log) — `agent-eye audit`가 읽는 숨은 지시문 스냅샷을 만드는 도구 · [proofshot 구축기](/posts/proofshot-build-log) — 같은 Playwright 계열의 PR 화면 증거 도구
+
+| 항목 | 값 (2026-12-19 실측, `main` `dc86884`) |
+| --- | --- |
+| 스택 | TypeScript 7.0.2(개발 컴파일러) · Node ≥20(개발 기준 22.12.0, `.nvmrc`) · Playwright 1.65.2 · gpt-tokenizer 4.1.2 · zod 4.6.7 · yaml 2.9.1 · `@mozilla/readability` 0.6.0 · Vitest 5.1.2(잠금 기준) |
+| 소스 | `src/` 27파일 4,368줄 + `bin/agent-eye.ts` 11줄 — `extract.ts` 442 · `run/runner.ts` 455 · `profile.ts` 411 · `cli.ts` 371 · `demo/pages.ts` 307 · `metrics/*` 671 · `report/*` 507 |
+| 테스트 | Vitest 13파일 **76개** = 단위 56(8파일) + e2e 20(5파일), `test/` 1,037줄 — 실제 Chromium으로 127.0.0.1 픽스처 서버를 돕니다 |
+| 명령 | `profile`(URL 하나) · `run`(YAML/JSON 수용 스펙) · `crawl`(사이트) · `audit`(저장된 리포트 비교) · `demo`(내장 스토어프론트) · 종료 코드 0/1/2 |
+| 배포 | npm 0.1.0(2026-11-22 17:49 KST 게시, 공개 타르볼 63,276 B·54파일) · GitHub 릴리스 0 · 스타 0 · 포크 0 · 공개 이슈 0 |
+| 현재 `main` 패키지 | `npm pack --dry-run` 76.5 kB·60파일(풀면 271.0 kB) — 0.1.0보다 뒤의 `crawl`·`audit`·schema v2 변경은 **아직 npm에 없습니다**(§13) |
+| 이력 | 공개 `main` 97커밋(비병합 82, 머지 15) — developjik 84 · dependabot 10 · Jung Ingwon 3 · PR 17(머지 16 = 직접 6 + Dependabot 10, 닫힘 1) · 첫 커밋 `c0dd62c`(11-22 11:06 KST) → `dc86884`(12-12 12:58 KST) · 마지막 `main` CI `48928059049` success(12-12, 3m36s) |
+
+이 글은 기능 소개가 아니라 "에이전트가 아니라 페이지를 측정하고, 숫자는 정의와 함께만 신뢰한다"는 목표가 남긴 판단들입니다. ① 왜 드라이버가 아니라 페이지를 재는가, ② 하나의 `profile`이 지나가는 파이프라인, ③ 다섯 관측 모드의 토큰 청구서, ④ 잡음·모호성과 가려짐, ⑤ 유휴 변동과 변동 영역 마스킹, ⑥ 델타 절감 여지, ⑦ 행동 진실과 안전한 클릭 허용 목록, ⑧ 모델 없는 결정적 수용 테스트 `run`, ⑨ 게이트·판정·리포트, ⑩ 크롤과 오프라인 감사, ⑪ 테스트 76개·CI·npm 0.1.0, ⑫ 직접 돌려 본 검증, ⑬ 직접 확인한 어긋남과 한계입니다.
+
+## 1. 드라이버가 아니라 페이지를 재는 이유
+
+브라우저 에이전트는 페이지를 스냅샷으로 봅니다. 접근성 트리, 마크다운 덩어리, 또는 스크린샷이죠. `agent-eye`는 모델이 개입하기 전, **에이전트가 받는 그대로의 페이지**를 다섯 각도에서 잽니다.
+
+| # | 계측 | 답하는 질문 | 리포트에 나오는 것 |
+| --- | --- | --- | --- |
+| 1 | **관측 청구서** | 이 페이지를 한 번 보는 데 얼마가 드나? | raw HTML, Readability 텍스트, Playwright ARIA 스냅샷, 압축 인터랙티브 refs, 전체 페이지 스크린샷(비전 토큰 추정)의 바이트·토큰 |
+| 2 | **잡음·모호성** | 에이전트가 컨트롤을 구분할 수 있나? | 이름 없는 컨트롤, `(role, name)` 중복 클러스터, 숨김·1px 클리핑·화면 밖, 클릭 지점이 가려진 컨트롤, iframe·shadow DOM 커버리지 |
+| 3 | **유휴 변동** | 아무도 안 건드리는데 페이지가 변하나? | 달라진 샘플 비율, 줄의 몇 %, 무효화된 ref 수, 다시 읽은 토큰 |
+| 4 | **델타 여지** | 델타 전송이면 얼마나 아끼나? | 연속 스텝 스냅샷의 불변 비율과 변경분만 보냈을 때의 예상 절감률 |
+| 5 | **행동 진실** | 클릭이 실제로 뭔가 했나? | 클릭해 본 컨트롤별로 효과 있음 / 무효과(거짓 성공) / 차단됨과 그 근거 |
+
+모든 발견에는 근거 한 줄과 구체적인 수정안이 붙습니다. 예를 들어 데모 페이지에서 나온 발견은 이렇게 생겼습니다.
+
+```text
+[high] 3 controls share a label with another control
+    evidence: 1 (role, name) cluster(s); worst is button "Add to cart" ×3 (@e7, @e8, @e9).
+              An agent that targets by accessible name cannot pick the right one.
+    fix: Make each name unique and specific ("Add Aria Headphones to cart", not
+         "Add to cart"), or scope it with a labelled region so the name plus context is unique.
+```
+
+## 2. 하나의 `profile`이 지나가는 파이프라인
+
+`agent-eye <url>`은 `profile <url>`의 단축형입니다. `src/profile.ts`의 `profileUrl()`은 브라우저 세션을 하나 열고(`chromium.launch` + `--disable-dev-shm-usage --no-sandbox`, 기본 뷰포트 1280×900, `deviceScaleFactor: 1`, `locale: en-US`, `reducedMotion: reduce`, 필요하면 Playwright `storageState`) 다음 순서로 돕니다.
+
+```text
+src/
+  extract.ts        442줄   페이지 안에서: extractPageElements(인터랙티브 수집) · pageSignature(줄 서명)
+  metrics/
+    bill.ts         120줄   5개 관측 모드의 바이트·토큰 + Readability 페이지 주입
+    noise.ts         91줄   무명·중복·숨김/클리핑·화면 밖·가려짐 → noisePct
+    churn.ts        140줄   CSS 애니메이션 동결 → 250ms 간격 유휴 샘플링 → 변동 줄/영역 표시
+    delta.ts        126줄   줄 집합 multiset diff · maskLine · filterStable · computeDelta
+    action-truth.ts 194줄   안전한 컨트롤만 클릭 → effective/no-effect/blocked/error
+  run/
+    spec.ts         130줄   Zod 스펙 스키마 + actionOf 추론
+    runner.ts       455줄   결정적 에이전트: 타깃 매칭, 기대 조건 9종, 거짓 성공, 게이트
+  report/
+    terminal.ts 164 · markdown.ts 135 · html.ts 151 · write.ts 57
+  demo/
+    pages.ts 307 · demo.ts 147 · server.ts 27   내장 before/after 스토어프론트
+  profile.ts        411줄   오케스트레이션 · 발견 11종 규칙 · 게이트 · 판정
+  cli.ts            371줄   argv 파서 · 명령 5개 · 종료 코드
+  crawl.ts 111 · crawl-input.ts 92 · audit.ts 81 · browser.ts 108 · tokens.ts 92 · format.ts 103
+```
+
+1. `goto` → `settle()`(load, networkidle 각 3초까지 기다리고 250ms 쉬기).
+2. `extractPageElements({ maxElements: 400, markRefs: true })` — 인터랙티브 요소를 모으고, 요소마다 `data-agent-eye-ref="eN"` 속성을 잠시 붙여 `@eN` ref로 가리킬 수 있게 합니다.
+3. `formatCompactInteractive()`로 요소당 한 줄짜리 압축 뷰를 만듭니다(`@e7 [button] "Add to cart"`).
+4. `measureBill()` — raw HTML · Readability · ARIA 스냅샷 · 압축 refs · 스크린샷(전체 페이지 PNG·JPEG를 찍어 IHDR에서 크기를 읽음) 5모드.
+5. `countFrameInteractivity()` — 메인 프레임 밖 iframe마다 같은 인터랙티브 셀렉터로 개수만 셉니다(교차 출처면 모른다고 둠).
+6. `analyzeNoise()` — 잡음 비율과 목록.
+7. `measureChurn()` — 기본 1,500ms / 250ms 간격 6샘플.
+8. `measureActionTruth()` — 기본 5개(데모는 6개)까지 안전한 컨트롤을 클릭하고, 같은 스냅샷에서 `computeDelta()`로 델타 여지를 계산합니다.
+9. scorecard → findings → gates → verdict → 터미널 출력, `--out`이면 `report.json`·`report.md`·(옵션) `report.html`·`screenshot.png`.
+
+톱레벨 플래그 기본값은 코드와 README가 일치합니다 — `--churn-ms 1500`, `--churn-interval 250`, `--probes 5`(0 또는 `--no-probe`면 끔), `--max-elements 400`, `--tokenizer o200k_base`, `--viewport 1280x900`, `--wait-until load`, `--timeout 30000`. `--no-freeze`(애니메이션 동결 끔), `--no-screenshot`, `--headed`, `--storage-state`, `--chromium`.
+
+## 3. 관측 청구서 — 다섯 모드의 바이트와 토큰
+
+`src/metrics/bill.ts`의 다섯 모드는 모두 **같은 페이지에서** 뽑습니다.
+
+- **raw HTML** — `page.content()`, "fetch + 파싱 없이" 에이전트에 줬을 때 받는 것.
+- **readability text** — `@mozilla/readability`의 `Readability.js` 소스를 읽어 페이지에 `addScriptTag`로 주입하고 DOM 복제본을 `parse()`. 기사가 없으면 `body.innerText`로 폴백하고 리포트 note에 남깁니다.
+- **ARIA snapshot** — `page.locator('body').ariaSnapshot()`, 드라이버가 에이전트에게 건네는 YAML 트리 그대로.
+- **compact interactive refs** — `formatCompactInteractive()`: `@eN [role] "name"` + `disabled/hidden/occluded/aria-hidden` 상태 + 텍스트박스 값/링크 href. 이 수가 `scorecard.tokensPerStep`이자 CI 예산의 기준입니다.
+- **screenshot** — 전체 페이지 PNG·JPEG를 찍어 `pngSize()`로 IHDR에서 폭·높이를 읽고(1280×1164가 86.3 KB), OpenAI high-detail 타일 규칙(2048×2048에 맞춘 뒤 짧은 변을 768로 축소, 512px 타일당 170토큰 + 85)과 Anthropic 근사(750픽셀당 1토큰)를 함께 추정합니다. 둘 다 `estimated: true`.
+
+실제 데모 실행(`agent-eye demo`, `o200k_base`, 1280×900)의 관측 청구서입니다.
+
+| mode | before(/checkout) bytes · tokens | after(/checkout-clean) bytes · tokens |
+| --- | --- | --- |
+| raw HTML (`page.content()`) | 11,121 B · **3,181 tok** (×15.6) | 10,441 B · 2,985 tok (×13.7) |
+| readability text | 1,053 B · 204 tok (×1.0) | 1,121 B · 218 tok (×1.0) |
+| ARIA snapshot (Playwright) | 2,628 B · 642 tok (×3.1) | 2,467 B · 594 tok (×2.7) |
+| compact interactive refs | 596 B · **221 tok** (×1.1) | 636 B · **223 tok** (×1.0) |
+| screenshot 1280×1164 / 1280×1073 | 88,421 B · 765 tok (OpenAI) / 1,987 (Claude) | 84,804 B · 765 (OpenAI) / 1,832 (Claude) |
+
+데모 after처럼 컨트롤 이름을 고치면 221 → 223토큰, **2토큰**입니다. 그 대신 잡음은 36.8%에서 0%로 떨어집니다(§4). 토큰은 `gpt-tokenizer`로 로컬에서 세며(기본 `o200k_base`, 선택 `cl100k_base`), 2,000,000자를 넘는 텍스트는 앞 2,000,000자를 한 번 세어 비율로 외삽하고 `estimated: true`·"2M-char sample extrapolated" note를 붙입니다. 벤더 토크나이저와는 몇 % 차이가 있으니 절대값보다 **비율**로 보라는 것이 리포트의 `tokenizer.note`입니다.
+
+## 4. 잡음과 모호성 — 에이전트가 컨트롤을 고를 수 있는가
+
+`extractPageElements()`는 페이지 안에서 `document.querySelectorAll('*')`를 돌며 **열린 shadow root까지 재귀적으로** 방문하고, 25개 셀렉터(`a[href]`, `button`, `input:not([type="hidden"])`, `select`, `textarea`, `summary`, `[role=…]` 16종, `contenteditable`, `tabindex` 따위)에 맞는 요소를 최대 400개까지 분석합니다. 요소마다 아이에이전트가 판단해야 할 것을 계산합니다.
+
+- **role** — 명시 `role`이 우선. 없으면 태그와 `input type`에서 유추(checkbox/radio/slider/spinbutton/searchbox/button/textbox), `contenteditable`은 textbox, `href`가 있으면 link.
+- **접근성 이름** — `aria-label` → `aria-labelledby`(ID 참조 텍스트) → `input`의 `value`(submit/button/reset)와 `alt`(image) → `label[for]` → 감싼 `<label>` → `placeholder` → `title` → `innerText/textContent` → `title` → 자식 `img[alt]`. 120자로 자릅니다.
+- **보임/숨김** — `checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })`, 없으면 computed style. 렌더되지 않거나 `hidden` 속성이면 `hidden`. 렌더돼도 `getBoundingClientRect()`가 폭·높이 2px 미만이면 `clipped`(고전적인 "visually hidden" 1px 함정)이고 `hidden = !rendered || clipped`.
+- **focusable** — 클리핑된 컨트롤은 탭 순서에 남기 때문에 `clipped`여도 포커스 가능 여부를 따로 셉니다.
+- **offscreen** — 문서 좌표가 문서 폭/높이 밖(`left: -9999px` 따위).
+- **occluded** — 뷰포트 안이고 0px보다 크면 컨트롤 중심(뷰포트 안으로 클램프)에 `document.elementFromPoint`를 한 번 찍어, 다른 요소가 잡히면 그 요소를 `occluder`로 이름 붙입니다(`describe()` → `<button role=button "Accept all">`).
+- **inForm / shadow / box / text** — 폼 안인지, shadow root 안인지, 반올림한 박스, 120자 텍스트.
+
+`analyzeNoise()`는 분석한 요소 전체에서 다음 집합의 **합집합**을 잡음으로 셉니다.
+
+| 버킷 | 규칙 | 데모 before 실측 |
+| --- | --- | --- |
+| 이름 없음 | `!name && !hidden` | 2개 (`@e5`, `@e6` 아이콘 버튼) |
+| 중복 라벨 | 같은 `(role, name)` 조합이 2개 이상 — **구성원 전부**를 셉니다 | 1클러스터, 3개 (`button "Add to cart"` ×3, `@e7`~`@e9`) |
+| 숨김 함정 | `hidden && (focusable \|\| clipped)` | 1개(1px 클리핑, 포커스 가능) |
+| 화면 밖 | `!hidden && offscreen` | 1개 (`Continue with a saved card`) |
+| 가려짐 | `occluded && !hidden` | 17개 뷰포트 요소 중 2개 (`Apply gift card` ← `Accept all`, `Place order`) |
+| iframe | 메인 프레임 밖 인터랙티브 수만 별도 집계 | 1프레임 / 2개 |
+| shadow | shadow root 수와 shadow 안 인터랙티브 수 | 0 / 0 |
+
+19개 중 7개가 잡음이라 `noisePct = 7/19 = 36.8%`, 중복 구성원 3개가 `ambiguousPct = 15.8%`입니다. `hidden`/`display:none`으로 숨겨져 **닿을 수 없는** 컨트롤(데모 after의 숨은 링크 2개·검색 필드 1개)은 잡음으로 세지 않습니다 — 에이전트가 고를 일이 없기 때문입니다. 이 집합 규칙은 유닛 테스트 5개(`test/unit/noise.test.ts`)로 고정돼 있습니다.
+
+## 5. 유휴 변동 — 아무도 안 건드렸는데 바뀌는 페이지
+
+변동을 재려면 "에이전트가 볼 스냅샷"의 싼 대역이 필요합니다. `pageSignature({ maxLines })`가 그 역할입니다(`profile`은 600줄, `run`은 700줄).
+
+- `script`/`style`/`noscript`/`template`/`svg`와 보이지 않는 요소를 건너뛰고, 보이는 요소를 문서 순서로 훑습니다.
+- 인터랙티브 요소는 `- role "name" disabled expanded=false checked=…` 한 줄(상태 포함), 자식 없는 텍스트 노드는 `- heading(h1): …` / `- img: …` / `- text: …`(100자 자름, 단어가 아니라 글자 단위 줄).
+- 줄마다 **zone**을 붙입니다: 가장 가까운 `[id]` 조상 → `#id`, 없으면 `[aria-live]` → `aria-live=polite`, 없으면 `main/header/footer/nav/section/article/aside/dialog/form` 태그명, 그것도 없으면 `body`.
+- 인터랙티브 줄에는 `data-agent-eye-ref`가 붙은 요소의 `{ ref, desc }`도 함께 모읍니다(ref 무효화 측정용).
+
+`measureChurn()`은 먼저 CSS를 주입해 `animation-play-state: paused`, `animation-duration: 0s`, `transition: none`, `caret-color: transparent`로 **CSS 애니메이션만** 멈춥니다(JS 타이머는 그대로). 그다음 `durationMs`(기본 1,500ms) 동안 `intervalMs`(기본 250ms)마다 같은 서명을 다시 떠서, 직전 샘플과 기준선에 대해 multiset 줄 diff를 냅니다.
+
+| 필드 | 정의 | 데모 before | 데모 after |
+| --- | --- | ---: | ---: |
+| 샘플 | 1,500ms / 250ms | 6개(257~1,538ms) | 6개(255~1,529ms) |
+| 줄 수 | 기준선 서명의 줄 | 39 | 33 |
+| `unstableSamplePct` | 직전 샘플과 달라진 샘플 비율 | **100%** (6/6) | 0% (0/6) |
+| `avgChangedPct` | 샘플당 바뀐 줄 비율 평균(직전 대비) | 7.7% | 0% |
+| `maxChangedPct` | 첫 샘플 대비 최대 바뀐 줄 비율 | 10.3% | 0% |
+| `refInvalidationPct` | 기준선 ref 중 설명이 바뀌거나 사라진 비율(샘플 평균) | 0% | 0% |
+| `tokensChurned` | 각 샘플 줄 전체를 다시 센 토큰 합 | 2,452 tok | 2,262 tok |
+
+before 데모의 변동원은 120ms마다 바뀌는 밀리초 시계(`#clock`)와 600ms마다 도는 프로모 문구(`#promo`)입니다. `stable = unstableSamplePct === 0 && refInvalidationPct < 5`라 before는 `stable: false`, after는 `true`입니다.
+
+여기서 중요한 설계가 하나 들어갑니다. 변동한 줄의 zone이 `#id`나 `aria-live=` 같은 **특정 영역**이면 그 영역 전체를 `volatileZones`에 넣고, 일반 영역이면 바뀐 줄과 **숫자를 `#`로 마스킹한 모양**(`maskLine`, 예: 시계 줄이 매번 같은 모양이 됨)을 `volatileLines`에 넣습니다. 이후 행동 진실 측정과 `run`의 전후 비교는 `filterStable()`로 이 줄/영역을 통째로 빼고 판정합니다. 시계나 티커가 죽은 버튼을 살아 있게 위조할 수 없습니다. 데모 before에서는 `#clock`과 `#promo`가 `volatileZones`에 잡혔습니다.
+
+## 6. 델타 절감 여지 — 상한이라고 밝히는 숫자
+
+`src/metrics/delta.ts`의 `diffLines(before, after)`는 순서가 아니라 **줄 집합 전체**(multiset)로 셉니다. before의 각 줄에 카운트를 걸고 after를 훑어 남은 만큼 `unchanged`, 초과분 `added`, 나머지 `removed`. `computeDelta()`는 연속 스냅샷마다 다음을 계산합니다.
+
+- `fullTokens` = after 스냅샷 전체의 토큰
+- `deltaTokens` = `min(fullTokens, countTokens(중복을 뺀 새 줄들) + 6)` — 6토큰은 델타 봉투의 고정 오버헤드로 잡은 값입니다
+- `savingsPct` = `(1 − deltaTokens / fullTokens) × 100`
+
+`profile`에서는 프로브 하나가 끝날 때마다 스냅샷이 쌓여(초기 1 + 프로브 6개 → 델타 6스텝) 그 사이의 차이가 델타 여지가 됩니다. 데모 before는 평균 불변 93.4%, **평균 절감 92.1%**(스텝별 89.7~93.8%), after는 불변 95.5%, **절감 95.2%**(91.1~97.3%)입니다. 리포트의 `delta.note`는 이 숫자가 **상한**이라고 명시합니다 — ref는 스텝마다 다시 번호가 매겨지고, 줄 단위 이상적인 집합 차이를 가정했기 때문입니다. "델타 프로토콜이 아낄 수 있는 양의 상한"을 재는 것이지, 실제 프로토콜을 구현해 잰 것이 아닙니다.
+
+## 7. 행동 진실 — 클릭이 정말 뭔가 했는가
+
+`src/metrics/action-truth.ts`는 **허용 목록에 있는 컨트롤만** 클릭합니다. 조건은 모두 참이어야 합니다.
+
+- `hidden`·`clipped`·`disabled`가 아님
+- `name`이 있음
+- 역할이 `button`, `tab`, `checkbox`, `switch`, `radio`, `summary`, `menuitem`, `menuitemcheckbox`, `menuitemradio` 중 하나
+- 링크(`tag === "a"` 또는 `href`)가 아님, `inForm`이 아님
+- `input`의 `type`이 `submit`/`image`/`reset`이 아님, `button`인데 이름 출처가 `value`가 아님
+- 이름이 파괴적 정규식에 걸리지 않음 — `delete|remove|discard|destroy|trash|clear all|reset|drop`, `pay|buy|purchase|checkout|order now|place order|subscribe|donate|withdraw|transfer`, `submit|send|publish|post|share|report|block|ban|deactivate|unsubscribe`, `log out|sign out|…`, `cancel|confirm|apply now|book|reserve|schedule|approve|decline|refund|retry payment` 와 한국어 `삭제|제거|초기화|결제|구매|주문|송금|이체|후원|구독|해지|탈퇴|신고|차단|보내기|전송|제출|게시|공유|로그아웃|예약|취소|확인|승인|거절|환불`
+
+같은 `role|name|tag` 키의 컨트롤은 한 번만 시도하므로 "Add to cart" ×3은 1번만 클릭합니다. 데모 before에서 첫 추출 19개 중 9개는 안전하지 않아 `skipped`로 세고, 안전한 요소 10개는 키 기준 8개, 기본 상한 6개까지 시도했습니다. 클릭은 `[data-agent-eye-ref="eN"]` 로케이터로 2,500ms 타임아웃, 클릭 후 450ms 쉬고 다시 서명을 떠서 **변동 줄을 뺀 안정적인 부분**을 비교합니다.
+
+| 판정 | 조건 | 데모 before (6회 시도) |
+| --- | --- | --- |
+| `effective` | URL이 바뀌었거나 안정적인 서명의 줄이 바뀜 | 3 — `Add to cart`(3줄), `Returns`(3줄), `Sync wishlist`(2줄) |
+| `no-effect` | 클릭은 오류 없이 끝났는데 둘 다 아님 = **거짓 성공** | 1 — `Shipping details`(0줄) → 16.7% |
+| `blocked` | 드라이버가 클릭하지 못함: 가림·화면 밖·숨김·계속 움직임·분리·타임아웃 | 2 — `Continue with a saved card`("outside the viewport"), `Apply gift card`("another element receives the click at that point" ← `Accept all`) |
+| `error` | 위 분류에 없는 클릭 오류 | 0 |
+
+after 데모는 6/6 effective, 거짓 성공 0%, blocked 0입니다. 정규식에 단어 경계가 없어서 `pay`가 `Payment methods`를 잡아 건너뛰는 것처럼 애매한 라벨은 과하게 안전한 쪽으로 빠집니다. 네트워크 요청 수와 콘솔/페이지 에러 수, 대화상자 수(`dialog` 이벤트는 dismiss)는 `PageMonitor`로 세어 `ProbedControl`에 기록하지만 **판정에는 쓰지 않습니다**. 페이지가 스스로 폴링할 수 있기 때문입니다. 팝업은 열리면 바로 닫고, 클릭이 다른 URL로 이동시켰으면 기준 URL로 되돌아가 `settle()`한 뒤 다음 프로브를 이어 갑니다.
+
+### 측정하지 못한 것은 0%가 아니다 (DEV-140)
+
+초기 버전은 프로브를 꺼 두거나 안전한 컨트롤이 하나도 없으면 `falseSuccessPct`가 0이 되어, `--max-false-success 0` 게이트를 통과했습니다. PR #9·#10(DEV-140)이 이걸 바로잡았습니다.
+
+- `probes`를 끄거나 `maxProbes`가 0이면 측정 안 한 `0`이 아니라 `null`이고, 리포트에는 `not measured: probes disabled`가 찍힙니다. 시도할 안전한 컨트롤이 없으면 `not measured: no safe controls attempted`.
+- 이때 `--max-false-success` 게이트는 `passed: false`로 실패하고 CLI는 1로 종료합니다. **측정한 결과만 게이트를 통과할 수 있습니다.**
+- 프로필 JSON은 `schemaVersion: 2`가 되었고 `scorecard.falseSuccessPct`·`actionTruth.falseSuccessPct`가 nullable입니다. 수용 테스트 JSON은 별도 `schemaVersion: 1`을 유지합니다.
+- before/after 비교 표는 한쪽이 미측정이면 `not comparable`로 표시합니다.
+
+`test/e2e/unmeasured.test.ts`가 프로브 꺼짐 · 컨트롤 없는 페이지 · 측정된 0% · 거짓 성공 100% 네 경우를 실제 브라우저로 고정합니다.
+
+## 8. `run` — 모델 없는 결정적 수용 테스트
+
+`profile`이 한 페이지를 재는 도구라면, `run`은 선언한 흐름을 **규칙 기반 에이전트**로 실행합니다. 압축 인터랙티브 뷰만 읽고 판단하며 모델은 쓰지 않습니다. `src/run/spec.ts`가 YAML/JSON 스펙을 Zod로 검증합니다.
+
+```yaml
+name: checkout acceptance
+url: https://staging.example.com/cart
+
+budget:
+  tokensPerStep: 8000
+  maxFalseSuccess: 0
+  maxChurnPct: 15
+
+steps:
+  - name: add the headphones
+    target: { role: button, name: "Add the Aria Headphones to cart" }
+    expect:
+      - changed: true
+      - textContains: "Added to your cart."
+```
+
+- 스텝 동작 7개: `goto`, `click`, `fill`, `press`, `wait`, `assert`, `snapshot`. `do`가 없으면 필드로 추론합니다 — `url` → goto, `value`가 있으면 fill, `target`만 있으면 click, 아무것도 없으면 assert. 필수 필드가 빠지면 `superRefine`이 `goto needs url`, `click needs a target` 따위로 막습니다.
+- 타깃: `role` + `name`(접근성 이름 부분 일치), `text`, `selector`, `nth`. 해석 순서는 ① `selector`면 CSS 로케이터, ② 추출한 압축 뷰에서 `hidden`이 아니고 role이 같고 이름/텍스트가 부분 일치하는 요소를 고른 뒤 **`matches[nth ?? 0]`**의 `data-agent-eye-ref`로 클릭, ③ 400개 상한에 잘린 페이지를 위해 `page.getByRole/getByText` 폴백, ④ 실패 시 `suggest()`가 role 일치 +2, 이름 포함 +3, 앞 3글자 일치 +1로 점수를 매겨 상위 3개를 `role "name"`으로 묶고 동일 후보가 여러 개면 `×3`을 붙입니다.
+- **모호함을 숨기지 않습니다.** 이름이 여러 컨트롤과 맞아도 스텝은 `nth`(기본 0)로 실행되지만 리포트에 `ambiguous: matches.length`가 남고, `totals.ambiguousSteps`가 이를 셉니다.
+- 기대 조건 9종: `urlContains`, `urlEquals`, `textContains`, `textAbsent`, `elementExists`, `elementAbsent`, `countAtLeast`, `changed`, `ariaChanged`. `changed`는 변동 줄을 뺀 서명의 줄 diff(`diff.changed > 0`), `ariaChanged`는 Playwright `ariaSnapshot()` 문자열 비교입니다.
+- **유휴 변동 기준선.** 스텝을 시작하기 전에 유휴 페이지를 샘플링합니다 — 기본 600ms, `maxChurnPct` 예산이 있으면 1,500ms — 에서 변동 줄/영역을 구해 두고 모든 스텝의 전후 비교에서 뺍니다.
+- 스텝마다 압축 뷰 토큰(`countTokens(formatCompactInteractive(...))`)을 기록합니다. `tokens-per-step` 게이트는 스텝 중 **최대값**입니다.
+- 게이트: `all-steps-pass`(항상), 예산이 있으면 `tokens-per-step`(최대 스텝 토큰 ≤ n), `false-success`(거짓 성공 스텝 수 ≤ n), `idle-churn`(시작 페이지 변동률 ≤ n%), `noise`(시작 페이지 잡음률 ≤ n%). 하나라도 깨면 exit 1, 사용법 오류면 exit 2.
+
+내장 데모의 두 수용 스펙을 실제로 돌린 결과입니다.
+
+```text
+=== ACCEPTANCE RUN: clean page ===
+agent-eye run 0.1.0 · Clean checkout — acceptance
+4 steps · 4 passed · 0 failed · 892 tok total
+   1 ✓ find the headphones button              223 tok
+   2 ✓ add the headphones                      223 tok  3 lines changed
+   3 ✓ open shipping details                   223 tok  3 lines changed
+   4 ✓ open the search field                   223 tok  1 line changed
+idle churn: 0.0% of 33 lines changed in 0.6s
+Gates
+  PASS  all-steps-pass 0 failed (actual 0 failed)
+  PASS  tokens-per-step ≤ 8000 (actual 223)
+  PASS  false-success ≤ 0 (actual 0)
+Result: PASS — 4 steps passed; 223 tokens/step
+
+=== ACCEPTANCE RUN: noisy page ===
+2 steps · 0 passed · 2 failed · 442 tok total
+   1 ✗ add the headphones by name              221 tok
+       error: target not found: button "Add the Aria Headphones to cart"
+       closest candidates: button "Add to cart" ×3
+   2 ✗ open shipping details                   221 tok  false success
+       expected the page changes after the action — got 0 line(s) changed
+idle churn: 6.8% of 39 lines changed in 0.6s
+Gates
+  FAIL  all-steps-pass 0 failed (actual 2 failed)
+  PASS  tokens-per-step ≤ 8000 (actual 221)
+  FAIL  false-success ≤ 0 (actual 1)
+Result: FAIL — gate failed: all-steps-pass (2 failed vs 0 failed), false-success (1 vs ≤ 0)
+```
+
+여기서 거짓 성공 스텝이 1개 잡힌 것은 두 번째 스텝에 `expect: [{ changed: true }]`가 있었기 때문입니다. 이 조건의 범위는 §13에서 어긋남으로 따로 짚습니다.
+
+## 9. 게이트·판정·리포트 — warn과 fail 사이
+
+`profile`의 게이트는 `--budget-tokens n`(압축 refs 토큰 ≤ n), `--max-false-success pct`(미측정이면 실패), `--max-churn-pct pct`(churn이 꺼져 미측정이면 실패), `--max-noise-pct pct`입니다. 판정은 세 단계입니다.
+
+- 게이트가 하나라도 실패 → `fail`, `exitCode: 1`
+- 게이트는 통과했지만 medium/high 발견이 있음 → `warn`, `exitCode: 0`
+- 발견이 없거나 전부 low → `pass`, `exitCode: 0`
+
+즉 게이트를 주지 않고 돌리면 심각한 발견이 11개(high 4개) 있어도 `WARN`과 종료 코드 0으로 끝납니다. CI에서 막으려면 `--budget-tokens`·`--max-false-success` 같은 게이트를 명시해야 합니다. `buildFindings()`의 심각도 규칙은 코드에 있습니다 — 중복 라벨 발견은 high, 무명 컨트롤은 `noisePct > 25`면 high 아니면 medium, 가려짐은 high, 유휴 변동은 `unstableSamplePct >= 75 || avgChangedPct >= 20`이면 high, 거짓 성공은 `falseSuccessPct >= 20`이면 high, 스크린샷 토큰이 압축 뷰의 3배를 넘으면 low, `tokensPerStep > 20000`이면 high(8000 초과면 medium) 등입니다. 발견은 high → medium → low 순으로 정렬됩니다.
+
+리포트는 터미널 표(`visualWidth()`가 CJK·이모지를 2열로 세어 정렬), Markdown, JSON(`schemaVersion: 2`), 단일 HTML(스크립트 없이 스타일과 스크린샷을 base64로 인라인) 네 가지입니다. 데모 before는 11개 발견(4 high — 중복 라벨·무명·가려짐·유휴 변동 100%)으로 WARN, after는 low 2개(델타 95.2%, 스크린샷 3×)로 PASS입니다.
+
+## 10. 크롤과 오프라인 감사 — 나중에 붙은 두 명령
+
+0.1.0 이후 `main`에는 명령이 둘 더 붙었습니다(둘 다 2026-11-24 머지, 아직 npm 0.1.0에는 없음).
+
+**`agent-eye crawl <url>`** (PR #13, DEV-56)은 같은 출처의 `/sitemap.xml`(urlset 또는 sitemapindex)을 먼저 시도하고, 없거나 파싱에 실패하면 루트 페이지의 같은 출처 링크를 BFS 배치로 훑습니다. 경계는 코드에 그대로 있습니다 — 기본 100페이지(1..1000), 동시 프로필 2(1..4), 사이트맵 문서 20개, 문서당 5MB, 중첩 32, 네임스페이스 64, 페이지당 링크 2000개, 리다이렉트 5회·10초 타임아웃, 자격증명 있는 URL과 http(s) 아닌 URL 거부, DTD/ENTITY 선언 거부, 조각(fragment) 제거·중복 제거. 페이지별 프로필을 따로 실행해 `tokensPerStep`·`noisePct` 순위, 평균을 냅니다. 최종 URL이 다른 출처이거나 HTTP 4xx/5xx이거나 같은 URL의 리다이렉트 별칭이면 `duplicateOf`/`error`로 표시하고 합계·순위에서 뺍니다. 페이지 하나라도 게이트·에러가 나거나 발견이 상한에 잘리면 exit 1. 단일 페이지 `profile`과 달리 프로브와 스크린샷은 기본 꺼짐이라 `--probes 5`·`--screenshot`으로 명시적으로 켜야 합니다. 결과는 `crawl-*` 임시 폴더에 report.json/.md/.html로 쓰고, Markdown/HTML에서는 URL과 요약을 이스케이프합니다.
+
+**`agent-eye audit --eye profile.json --leak snapshot.json`** (PR #14, DEV-69)는 저장된 `agent-eye` 프로필(`schemaVersion: 2`)과 [agentleak](/posts/agentleak-build-log)의 `agentleak.snapshot/v1`을 **다시 방문하거나 실행하지 않고** 나란히 읽습니다. 입력 하나만 줘도 되지만 최소 하나는 필요하고, 없거나 못 읽거나 스키마가 틀린 입력은 `missing`/`failed`로 "모름"이라 표시하지 **통과나 안전으로 넘기지 않습니다**. 파일은 심볼릭 링크가 아닌 일반 JSON 파일 20MB 이하만 받고(`O_NOFOLLOW`, dev/ino 재확인, 열며 커지면 거부), SHA-256을 남깁니다. 두 입력의 요청 URL·최종 URL이 같으면 `same-target`, 다르면 `target-mismatch`, 한쪽이 없으면 `unavailable`; 측정 시각이 다르면 경고는 하지만 실패로 보진 않습니다. 스캔 관측에 에러·차단·HTTP 오류가 있거나 벡터 비교가 `blocked`/`error`면 coverage가 불완전해 exit 1입니다. 보고서는 비용/잡음과 숨은 지시문 경고를 각자 섹션으로 두고 **합산 안전 점수는 만들지 않습니다**. "발견 없음은 안전 인증이 아니다"라고 리포트에 적습니다.
+
+## 11. 테스트 76개·CI·npm 0.1.0
+
+테스트는 Vitest 13파일 **76개**이고, e2e 5파일은 실제 Chromium으로 127.0.0.1 픽스처 서버(내장 데모 + 테스트 로컬 서버)를 돕니다. `vitest.config.ts`는 e2e 파일이 병렬로 돌면 Chromium을 동시에 여러 개 띄우므로 `fileParallelism: false`, 타임아웃 180초, 서버와 테스트 모두 리터럴 루프백(`127.0.0.1`)을 씁니다(주석: 일부 샌드박스는 `/etc/hosts`가 없어 `localhost`가 풀리지 않음).
+
+| 파일 | 테스트 | 파일 | 테스트 |
+| --- | ---: | --- | ---: |
+| `test/unit/audit.test.ts` | 10 | `test/e2e/cli.test.ts` | 7 |
+| `test/unit/delta.test.ts` | 9 | `test/e2e/crawl.test.ts` | 7 |
+| `test/unit/tokens.test.ts` | 8 | `test/e2e/run.test.ts` | 3 |
+| `test/unit/report.test.ts` | 7 | `test/e2e/profile.test.ts` | 2 |
+| `test/unit/safety.test.ts` | 6 | `test/e2e/unmeasured.test.ts` | 1 |
+| `test/unit/spec.test.ts` | 6 | 단위 56 + e2e 20 | **76** |
+| `test/unit/cli.test.ts` | 5 | | |
+| `test/unit/noise.test.ts` | 5 | | |
+
+특징적인 고정은 이렇습니다 — `safety.test.ts`는 `Delete account`·`Pay now`·`Place order`·`예약하기`·`결제하기` 같은 라벨과 링크·폼·무명·비활성·클리핑 컨트롤이 절대 클릭되지 않는지, `tokens.test.ts`는 한국어가 `cl100k_base`에서 `o200k_base`보다 토큰이 많다는 것과 1280×720 = 85 + 170×6 타일 공식·Claude 750px당 1토큰을, `delta.test.ts`는 반복 줄 multiset과 숫자 마스킹·변동 필터를, `crawl.test.ts`는 100페이지 픽스처 크롤과 악의적 사이트맵 엔티티·잘린 XML·리다이렉트 경계를, `audit.test.ts`는 `agentleak` 0.1.0 실제 스냅샷 벡터와 5개 벡터 판정을, `profile.test.ts`는 위 §3~§7의 데모 실측을 실제 브라우저로 확인합니다.
+
+`.github/workflows/ci.yml`은 `main` 푸시와 모든 PR에서 돕니다(권한 `contents: read`).
+
+- **`test` 잡** — Node 22.12.0과 22.x 매트릭스. `npm ci` → `npx playwright install --with-deps chromium` → `npm run typecheck` → `npm run build` → `npx vitest run` → `node dist/bin/agent-eye.js demo --out demo-report` 스모크 → `npm pack --dry-run` → 데모 리포트 아티팩트 7일 보관.
+- **`runtime-node20` 잡** — Node 22.12.0에서 빌드한 패키지를 Node 20.19.0으로 바꿔 `scripts/runtime-smoke.mjs`를 돌립니다. `npm pack --ignore-scripts` → 빈 임시 폴더에 `npm install --omit=dev` → 설치된 CLI `--help` → `import(pkg)`까지. 개발 기준(22.12.0)과 사용자 런타임(`engines: >=20`)을 분리한 DEV-128입니다(Vitest의 공식 지원 범위에 Node 20.19가 없어서, "돌아간다"를 "지원한다"고 부르지 않습니다).
+- GitHub Actions는 모두 커밋 SHA로 고정(DEV-38), Dependabot은 npm과 github-actions를 주간 그룹(minor·patch) 업데이트합니다. 마지막 `main` CI `48928059049`(12-12 12:58 KST, Dependabot PR #17 머지 커밋)는 3m36s success입니다.
+- npm에는 0.1.0이 2026-11-22 17:49 KST에 게시됐습니다(바로 앞에 0.0.0-stage). 레지스트리에서 받은 0.1.0 타르볼은 63,276 B·54파일이고, 현재 `main`의 `npm pack --dry-run`은 76.5 kB·60파일입니다. GitHub Release는 없습니다.
+
+## 12. 직접 돌려 본 검증과 못 한 검증
+
+오늘(12-19 KST) 이 컨테이너에서 `developjik/agent-eye` `main`(`dc86884`, 2026-12-12)을 클론해 실측했습니다. Node는 22.20.0(`.nvmrc`는 22.12.0), npm은 10.9.3.
+
+- **설치·빌드 (직접 실행).** `npm ci` → 57패키지 9초. `npm run typecheck`(`tsc -p tsconfig.json --noEmit`)과 `npm run build`(`tsc -p tsconfig.build.json` + bin chmod) exit 0.
+- **테스트 (직접 실행).** `npx vitest run` → **76개 중 75개 통과**, 13파일, 4분 17초. 실패 1개는 `test/e2e/crawl.test.ts`의 "profiles 100 real pages…" 하나로, 이 컨테이너에서 그 테스트의 180,000ms 타임아웃을 세 번(전체 실행 두 번, 단독 실행 한 번) 다 넘겨 시간 초과로 끝났습니다. 코드 오류가 아니라 이 환경이 느린 것이고, 같은 테스트는 CI에서 통과합니다(마지막 `main` 실행 success, 잡 전체 3m36s). 단위 56개와 나머지 e2e 19개는 모두 통과했습니다.
+- **브라우저 실행 조건 (환경).** 이 컨테이너에는 Playwright 기본 headless shell이 요구하는 `libnspr4.so` 등이 없어, 리포 코드가 지원하는 `AGENT_EYE_CHROMIUM` 환경 변수로 `/workspace/.tools/chromium/pack/chromium`과 그 lib 경로를 지정했습니다. 또 시스템 fontconfig 설정이 없으면 텍스트 레이아웃이 비어 `innerText`가 빈 문자열이 되는 현상이 있어(이름 기반 지표가 0으로 왜곡됨) `FONTCONFIG_FILE`을 시스템 폰트를 가리키도록 지정해 해결했습니다. 둘 다 리포가 아니라 샌드박스 환경 문제이고 코드는 건드리지 않았습니다.
+- **데모 (직접 실행).** `node dist/bin/agent-eye.js demo --out …` exit 0, before/after·run-clean·run-noisy 리포트 4벌을 JSON·MD·HTML·PNG로 생성. 수치는 §3~§9와 같고 README 표와 일치합니다 — before 221 tok/step · 잡음 36.8%(19개 중 7개) · 유휴 100% 샘플 · 줄 7.7% · 델타 92.1% · 거짓 성공 16.7%(6회 중 1회) · 가려짐 2 · 발견 11개(4 high) → WARN; after 223 tok · 잡음 0% · 유휴 0% · 델타 95.2% · 거짓 성공 0% · 발견 2(low) → PASS; 비교 표 221→223(+0.9%), 37%→0%, 100%→0%, 17%→0%, 2→0.
+- **실패·미측정 동작 (직접 실행).** 데모 서버에 작은 스펙을 따로 넣어 확인: `Shipping details`를 기대 조건 없이 클릭하면 스텝이 `passed`·`falseSuccess: false`로 끝났습니다(§13의 어긋남 근거).
+- **npm 0.1.0 (직접 실행).** 레지스트리 타르볼을 풀어 운영 의존성만 설치하고 `node dist/bin/agent-eye.js --help`를 실행 — 명령은 `profile`·`run`·`demo` 셋뿐이고 `crawl`·`audit`이 없습니다. `dist/src/profile.js`의 `schemaVersion`도 `1`이고, 시도한 프로브가 없을 때 `falseSuccessPct`를 `null`이 아닌 `0`으로 채웁니다(미측정 처리 없음). 공개 export 목록에도 `crawlSite`·`auditReports`가 없습니다.
+- **못 한 검증.** 실제 외부 사이트 대상 프로파일링(README가 인용한 `agent-browser` 이슈 내용도 확인하지 않고 리포 문서 인용으로만 썼습니다), GitHub Actions 재실행(실행 이력 조회로 대신함), 실제 모델 에이전트와의 연동, `crawl`·`audit`을 CLI로 직접 끝까지 돌려 보기(테스트 76개가 다루는 것 이상은 하지 않았습니다).
+
+## 13. 직접 확인한 어긋남과 남은 한계
+
+코드를 읽고 돌려 보며 문서와 실제가 어긋나는 곳을 찾았습니다.
+
+- **README의 테스트 개수가 낡았습니다.** 영문·한글 README 모두 `npm test  # build + 57 unit and Playwright e2e tests` / `유닛·Playwright e2e 테스트 57개`라고 적지만, 지금은 13파일 **76개**(단위 56 + e2e 20)입니다. 57은 11-22 MVP 시점(10파일 57개)의 수치이고, 이후 `crawl`·`audit` 테스트가 붙었습니다.
+- **npm 0.1.0은 `main`보다 열흘 앞선 스냅샷입니다.** npm 게시(11-22 17:49 KST) 뒤에 11-24에 크롤(PR #13)과 오프라인 감사(PR #14), 미측정 `null`·schema v2(PR #9·#10)가 머지됐습니다. 그래서 `npx @developjik/agent-eye`는 `crawl`·`audit` 명령이 없고 `profile` JSON이 `schemaVersion: 1`·nullable 아님입니다. English README가 보여 주는 `agent-eye crawl`·`agent-eye audit`은 지금 소스를 받아 빌드해야 돌아갑니다.
+- **한글 README가 English README보다 뒤처져 있습니다.** `README.ko.md`에는 크롤(`## Site crawl` 상당)과 오프라인 감사 섹션이 아예 없고, "실행당 URL 하나입니다. 크롤링하지 않고"라는 한계 문장도 그대로 남아 있습니다. English README도 한계 섹션에는 같은 "One URL per invocation; no crawling"이 남아 있어 새 `crawl` 섹션과 서로 충돌합니다.
+- **"기대 조건에 없어도 거짓 성공은 실패"가 코드와 다릅니다.** README(영·한)는 "A click that reports fine but leaves the snapshot unchanged fails the step, even when no expectation mentions it"라고 적지만, `runner.ts`의 `falseSuccess`는 `!error && (click|fill|press) && expectedChange && diff.changed === 0`이고 `expectedChange`는 그 스텝의 `expect`에 `changed: true`나 `elementExists`가 있을 때만 참입니다. 실제로 기대 조건 없이 죽은 버튼 `Shipping details`를 클릭한 스텝은 `passed`·`falseSuccess: false`로 끝났습니다. 거짓 성공을 잡으려면 스펙에 `changed: true`를 적어야 합니다.
+- **데모의 "shadow DOM 위젯"은 light DOM 커스텀 엘리먼트입니다.** README와 `pages.ts` 머리말은 before 페이지 구성을 "iframe and shadow-DOM controls"라고 적지만, `MiniWidget`은 `attachShadow`를 부르지 않고 `this.innerHTML`만 씁니다. 실제 리포트도 `shadow: { roots: 0, interactive: 0 }`이고 "Sync wishlist" 버튼은 평범한 메인 DOM 요소로 수집됩니다. `extract.ts`의 열린 shadow root 순회 코드는 있지만 이를 실제 브라우저로 확인하는 픽스처는 없고, `noise.test.ts`가 합성 `RawElement`로 커버리지 카운트만 확인합니다.
+- **`run`의 유휴 샘플링 시간은 조건부입니다.** README는 "600 ms 동안 유휴 페이지를 샘플링"이라고 적지만, `runner.ts`는 `maxChurnPct` 예산이 스펙이나 CLI에 있으면 1,500ms(기본 `churnMs`)를 씁니다. 600ms는 그 예산이 없을 때의 기본값입니다.
+- **같은 `--max-false-success` 플래그가 `profile`과 `run`에서 다른 단위입니다.** `profile`은 프로브 시도 중 거짓 성공의 **백분율**(예: 16.7%) 게이트이고, `run`은 거짓 성공 **스텝 수**(예: 1) 게이트입니다. CLI 도움말에는 각각 pct/steps로 적혀 있지만 README의 "In CI" 예시는 `profile`만 보여 줍니다.
+
+의도적으로 남긴 한계는 이렇습니다(README가 밝히고 코드와 일치).
+
+- 압축 뷰의 접근성 이름은 근사값입니다(`aria-label`→… 우선순위 방식). ARIA 스냅샷 모드는 Playwright의 실제 트리를 쓰므로 특이한 마크업에서는 둘이 다를 수 있습니다.
+- 가려짐은 첫 뷰포트에서만 `elementFromPoint` 한 번으로 봅니다. 스크롤 아래 요소의 고정 헤더 겹침은 검사하지 않습니다.
+- 닫힌 shadow root와 교차 출처 iframe은 들여다보지 않고 커버리지 공백으로 셉니다(개수만 셈).
+- `profile`은 기본 5개 프로브 표본이라 거짓 성공 비율은 전수 조사가 아닙니다. 같은 `role|name|tag`는 한 번만 클릭합니다.
+- 토큰은 로컬 추정치(절대값보다 비율), 비전 토큰은 공식 근사(`estimated: true`), 델타 여지는 상한입니다.
+
+## 마치며
+
+agent-eye를 만들며 다시 확인한 것은, **에이전트가 실패하는 이유를 모델 탓으로 돌리기 전에 페이지가 무엇을 내주는지 재야 한다**는 점입니다. 그래서 중심을 네 곳에 두었습니다. ① 드라이버·모델 없이 페이지 하나를 다섯 각도에서 재고, 모든 숫자에 정의와 근거를 붙이는 관측 청구서, ② 티커가 죽은 버튼을 살려 보이지 못하게 변동 영역을 먼저 찾아 빼는 마스킹, ③ 파괴적 라벨·링크·폼을 건드리지 않는 안전한 클릭 허용 목록과 "미측정은 0%가 아니다"라는 `null` 규칙, ④ 모델 없이 YAML 스펙을 실행해 `changed: true`·거짓 성공·토큰 예산으로 CI를 가르는 `run`. 그 결과가 4,368줄 TypeScript, 테스트 76개, 내장 before/after 데모(221→223토큰에 잡음 37→0%, 유휴 변동 100→0%, 거짓 성공 17→0%), npm 0.1.0입니다.
+
+자주 쓰게 될 명령 네 줄로 끝냅니다.
+
+```bash
+npx -y @developjik/agent-eye demo                              # 내장 스토어프론트 before/after
+node dist/bin/agent-eye.js https://your.app/checkout --out agent-eye-report
+node dist/bin/agent-eye.js https://your.app/checkout --budget-tokens 8000 --max-false-success 5
+node dist/bin/agent-eye.js run examples/checkout.acceptance.yml --out agent-eye-report
+```
+
+- 코드: [github.com/developjik/agent-eye](https://github.com/developjik/agent-eye) (MIT)
+- 패키지: [npmjs.com/package/@developjik/agent-eye](https://www.npmjs.com/package/@developjik/agent-eye) (0.1.0 — `crawl`·`audit`·schema v2는 아직 미게시)
+- 함께 보기: [agentleak 구축기](/posts/agentleak-build-log) · [proofshot 구축기](/posts/proofshot-build-log) · [streamscope 구축기](/posts/streamscope-build-log)
