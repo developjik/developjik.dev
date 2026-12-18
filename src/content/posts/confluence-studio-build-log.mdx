@@ -1,0 +1,308 @@
+---
+title: 'confluence-studio 구축기 — Confluence XHTML을 quick-xml로 Markdown과 왕복시키고, 30초 틱 예약 export·OS 키체인·Damon WS를 한 창에 묶기'
+date: '2026-12-19'
+description: 'Python GUI 내보내기 도구를 Tauri 2 + Rust + React 19 데스크톱 앱으로 옮긴 기록. quick-xml 기반 storage↔Markdown 변환과 32개 골든·80% 라인 커버리지 게이트(실측 735/801 = 91.76%), 5종 스케줄과 IANA 타임존 위의 30초 틱 export 엔진(sha256 서명·v1→v2 마이그레이션 백업·원자적 쓰기), 토큰을 웹뷰로 돌려보내지 않는 OS 키체인, JSON-RPC v2 WebSocket Damon 채팅 클라이언트, 브라우저 데모 모드, 24개 IPC 커맨드·97개 Rust 테스트·v0.1.0 릴리스의 실측 기록입니다.'
+tags: ['Rust', 'Tauri', 'React', 'Confluence', '아키텍처']
+series: 'build-logs'
+seriesPart: 14
+---
+
+# confluence-studio 구축기 — Confluence XHTML을 quick-xml로 Markdown과 왕복시키고, 30초 틱 예약 export·OS 키체인·Damon WS를 한 창에 묶기
+
+문서 하나 열려고 브라우저 탭을 뒤지고, 위키 전체를 로컬에서 `grep`하려고 매번 수동 export를 돌리고, API 토큰을 `.env`에 두고, 요약할 본문을 복사해 다른 AI 창에 붙여넣던 위키 생활을 한 창으로 옮긴 앱이 **confluence-studio**(`developjik/confluence-studio`)입니다. Tauri 2 + Rust + React 19 네이티브 데스크톱 워크스페이스로, 스페이스 트리 탐색 · Markdown 편집 · 예약 export 잡 · Damon 에이전트 스트리밍 채팅을 한 창에 담습니다. 원본은 Confluence Cloud에 그대로 두고, 로컬에는 다시 읽고 고칠 수 있는 Markdown과 첨부 파일이 남습니다.
+
+- 코드: [github.com/developjik/confluence-studio](https://github.com/developjik/confluence-studio) (MIT)
+- 라이브 데모: [developjik.github.io/confluence-studio](https://developjik.github.io/confluence-studio/) — 설치 없이 브라우저에서 같은 UI를 샘플 데이터로 실행 · [랜딩 페이지](https://developjik.github.io/confluence-studio/landing/)
+- 다운로드: [v0.1.0 릴리스](https://github.com/developjik/confluence-studio/releases/tag/v0.1.0) — macOS(Apple Silicon·Intel) `.dmg`, Windows x64 `.exe`·`.msi`
+- 문서: [README.md](https://github.com/developjik/confluence-studio/blob/master/README.md) · [docs/ARCHITECTURE.md](https://github.com/developjik/confluence-studio/blob/master/docs/ARCHITECTURE.md) · [converter-tests/README.md](https://github.com/developjik/confluence-studio/blob/master/converter-tests/README.md)
+- 함께 보기: [damon-agent-core 구축기](/posts/damon-agent-core-build-log) — 이 앱의 AI 채팅이 붙는 데몬 이야기 · [spec-studio 구축기](/posts/spec-studio-build-log)
+
+| 항목 | 값 (2026-12-19 실측, `master` `f5e750d`) |
+| --- | --- |
+| 스택 | Tauri 2.13(Rust 2024 edition) · React 19.1 · TypeScript 7.0.2 · Vite 8.4.1 · CodeMirror 6 · reqwest 0.12(rustls) · tokio-tungstenite 0.30 · quick-xml 0.42 · keyring 3.6 · chrono-tz 0.10 · 잠금 크레이트 532개 |
+| 소스 | Rust `src-tauri/src` 18파일 5,983줄 · 통합 테스트 `src-tauri/tests` 4파일 2,164줄 · 프런트엔드 `src/` 15파일 3,932줄(데모 백엔드 `src/demo/index.ts` 837줄 포함) · 변환기 계약 하네스 `converter-tests/` 32개 픽스처 |
+| 경계 | Tauri IPC 커맨드 24개 · 백엔드 이벤트 5개 · 외부 접점 3개(Confluence Cloud REST v2+v1, 로컬 export 폴더, Damon 데몬 `/ws`) |
+| 테스트 | Rust 97개 = 단위 40 + 통합 57(`DAMON_LIVE` 없으면 스스로 건너뛰는 라이브 2개 포함) · 변환기 하네스 30개 = 인라인 단위 27 + 골든 계약 3(픽스처 32) · 프런트엔드는 별도 테스트 러너 없이 `tsc` + `vite build` |
+| 품질 게이트 | 변환기 production line 80% 이상(CI 실측 **735/801 = 91.76%**) · 골든 정확 바이트 비교 · 워크플로 액션 전부 커밋 SHA 고정·최소 권한 |
+| 릴리스 | v0.1.0(2026-11-22 공개, 태그 11-18) — macOS arm64·x64 `.dmg`, Windows x64 `.exe`·`.msi` 등 자산 6개(3.6–4.9 MB, 미서명) |
+| 이력 | 공개 `master` 112커밋(비병합 89, 머지 23) · PR 29(머지 27 = 직접 10 + Dependabot 17, 열림 2) · 공개 이슈 0(작업 추적은 커밋 메시지의 Linear `DEV-xx`) · 작성자 developjik 91 · Dependabot 17 · 정인권 4 |
+
+이 글은 기능 소개가 아니라, "위키 원본은 클라우드에 두고, 로컬에는 읽고 고칠 수 있는 사본을 두고, 편집·예약 export·AI 채팅을 같은 경계 안에 묶는다"는 목표가 남긴 판단들입니다. ① Python GUI에서 Tauri 2로 옮긴 이유, ② 24개 IPC 커맨드와 하나의 `AppState`, ③ REST v2와 v1의 혼용, ④ quick-xml 변환기와 왕복에서 무엇이 남고 무엇이 깎이는지, ⑤ 5종 스케줄과 30초 틱, ⑥ sha256 서명·원자적 쓰기·마이그레이션 백업이 있는 export 엔진, ⑦ 토큰을 웹뷰로 돌려보내지 않는 OS 키체인, ⑧ Damon JSON-RPC v2 WebSocket 클라이언트, ⑨ 브라우저 데모 모드, ⑩ 32개 골든과 80% 라인 커버리지 게이트, ⑪ CI·3플랫폼 릴리스·의존성, ⑫ 직접 돌려 본 검증, ⑬ 확인한 문서-코드 어긋남입니다.
+
+## 1. 왜 Tauri 2 + Rust인가 — Python GUI에서 옮긴 경계
+
+이 앱의 전신은 Python GUI 도구 `confluence-export-desktop`입니다. 예약 export의 의미론 — 스케줄 종류, `misfire=skip`, `skip_if_running`, `NN - Title.md` 배치, `sha256:` 접두 해시, 원자적 JSON 쓰기, 파일명 sanitize — 은 원본 Python 앱의 `scheduler.py` · `models.py` · `storage.JobStore` · `engine.py` · `fs_policy.sanitize_component` 에서 `src-tauri/src/jobs/` 로 옮겨왔고, 코드 주석에 원본 함수 이름이 남아 있습니다. 옮긴 이유 세 가지 — 상주 스케줄러의 안정성, OS 키체인 1급 지원, Electron 없이 배포 — 는 [2년 회고](/posts/bootcamp-to-agent-builder-retrospective)와 [frontend-ai-safe-changes](/posts/frontend-ai-safe-changes)에 결정 로그로 적어 둔 것이고, 코드에서도 그대로 확인됩니다. `tokio` 위의 30초 스케줄러가 앱이 떠 있는 동안 돌고, `keyring` 을 `apple-native` · `windows-native` 피처로만 빌드해 토큰이 파일에 닿지 않으며, 번들은 3.6–4.9 MB 입니다.
+
+```
+React 19 + TypeScript (src/, Vite 8)
+  Sidebar · PageEditor(CodeMirror 6) · JobsPanel · ChatPanel · SettingsPanel
+        │  api.ts: invoke() 24개 커맨드 / listen() 5개 이벤트
+        ▼
+Rust 코어 (src-tauri/, Tauri 2 · Rust 2024)
+  commands.rs ──┬── confluence/  REST v2+v1 클라이언트 · quick-xml 변환기
+                ├── jobs/        JobStore · 30초 스케줄러 · export 엔진 · 실행 이력
+                ├── damon/       ~/.damon/daemon.json 발견 · JSON-RPC v2 WS
+                └── credentials.rs  OS 키체인 3항목
+        │                │                  │
+        ▼                ▼                  ▼
+  Confluence Cloud   로컬 export 폴더    Damon 데몬(127.0.0.1)
+  /wiki/api/v2 ·     NN - Title.md ·     ws://127.0.0.1:<port>/ws
+  /wiki/rest/api     attachments/ ·
+                     .confluence-studio/
+```
+
+프로세스는 하나입니다. 웹뷰(React)는 `invoke` 로 커맨드 24개를 부르고 `listen` 으로 이벤트 5개를 받을 뿐, HTTP·파일시스템·웹소켓·키체인에 직접 닿지 않습니다. 네트워크와 디스크는 전부 Rust 쪽에 있고, `tauri.conf.json` 의 capabilities 는 `core:default` · `opener:default` · `dialog:default` 뿐입니다. 폴더 선택 다이얼로그(`tauri-plugin-dialog`)와 외부 링크 열기(`tauri-plugin-opener`)만 웹뷰 권한으로 남겼습니다. 다만 `tauri.conf.json` 의 `app.security.csp` 는 `null` 입니다 — 외부 문서를 불러오는 웹뷰가 아니라 번들된 로컬 자산만 렌더링하지만, CSP를 명시하지 않은 것은 그대로 남은 경계입니다.
+
+## 2. 24개 IPC 커맨드, 5개 이벤트, 하나의 `AppState`
+
+커맨드는 `src-tauri/src/lib.rs` 의 `generate_handler!` 에 정확히 24개가 등록돼 있습니다. 네 묶음입니다.
+
+| 묶음 | 커맨드 (24개) |
+| --- | --- |
+| 연결 (4) | `save_connection` · `get_connection` · `test_connection` · `clear_connection` |
+| 스페이스/페이지 (6) | `list_spaces` · `get_page_tree` · `get_page` · `create_page` · `update_page` · `delete_page` |
+| 잡/스케줄 (6) | `list_jobs` · `save_job` · `delete_job` · `run_job` · `cancel_job_run` · `list_job_runs` |
+| Damon (8) | `damon_status` · `damon_list_sessions` · `damon_create_session` · `damon_prompt` · `damon_cancel_turn` · `damon_permission_respond` · `damon_delete_session` · `damon_rename_session` |
+
+백엔드가 웹뷰로 밀어 올리는 이벤트는 5개입니다.
+
+| 이벤트 | 페이로드 | 언제 |
+| --- | --- | --- |
+| `export://progress` | `{jobId, runId, message, done, total}` | export 페이지·첨부 진행 |
+| `export://run-finished` | `{jobId, runId, status, summary}` | 실행 종료(성공·실패·취소) |
+| `damon://event` | `{sessionId, event}` | Damon `session.event` 푸시(타임라인·권한 요청·턴 시작/종료) |
+| `damon://turn-done` | `{sessionId, turnId, stopReason}` | 턴 종료(또는 종료를 합성해야 할 때) |
+| `confluence://changed` | `{kind, pageId?, spaceId?}` | 페이지 생성·수정·삭제 직후(트리·스페이스 재조회) |
+
+전역 상태는 `AppState` 하나입니다(`src-tauri/src/state.rs`). `jobs: Arc<Mutex<JobStore>>`, 수동 실행과 취소 플래그를 공유하는 `running: Arc<RunningExports>`, 스케줄러 tick 전용 `scheduler_running`, 지연 연결된 Damon 클라이언트 `damon: RwLock<Option<Arc<DamonClient>>>`, 이벤트 emit 용 `AppHandle` 입니다. 앱이 뜨면 `<app_data_dir>/jobs.json` 을 읽어 `JobStore` 를 만들고, 30초 스케줄러 루프를 `tauri::async_runtime::spawn` 으로 띄웁니다.
+
+`docs/ARCHITECTURE.md` 는 모듈 계약을 먼저 못 박고 구현을 그 계약에 맞춘 문서입니다. 지금도 코드에서 확인되는 규칙 다섯 가지를 적어 두었습니다. ① 수정 금지 파일(integrator 소유: `Cargo.toml`, `package.json`, `lib.rs`, `main.rs`, `tauri.conf.json`, `credentials.rs`), ② 모든 DTO는 `#[serde(rename_all = "camelCase")]` 로 프런트와 키를 통일, ③ 오류는 `thiserror` enum 이고 Tauri 경계에서 `String` 으로 바뀌므로 `Display` 메시지가 사용자 문장(한국어)이어야 함, ④ `tokio` 환경에서 blocking I/O 금지(키체인·작은 JSON 쓰기는 `spawn_blocking`, 파일 쓰기는 `tokio::fs` 또는 전용 스레드), ⑤ 모듈별 `#[cfg(test)]` 단위 테스트 + `src-tauri/tests/` 통합 테스트. 프런트엔드의 `src/types.ts` 는 이 DTO들의 TS 미러이고, `src/api.ts` 가 타입 있는 `invoke`/`listen` 래퍼입니다.
+
+## 3. Confluence REST — 페이지는 v2로, 첨부는 v1로
+
+`src-tauri/src/confluence/client.rs`(527줄)는 v2 API를 주 경로로 쓰고, 첨부 목록만 v1 REST를 부릅니다.
+
+| 동작 | 엔드포인트 | 비고 |
+| --- | --- | --- |
+| 연결 확인 | `GET /wiki/api/v2/spaces?limit=1` | 응답 헤더 `Date` 를 `serverTime` 으로 반환 |
+| 스페이스 목록 | `GET /wiki/api/v2/spaces?limit=50` | `_links.next` 커서 페이지네이션 |
+| 페이지 트리 | `GET /wiki/api/v2/spaces/{id}/pages`, `GET /wiki/api/v2/pages/{id}/children` | 페이지당 `limit=50`, 재귀 |
+| 페이지 열기 | `GET /wiki/api/v2/pages/{id}?body-format=storage` | storage XHTML을 변환기에 통과 |
+| 생성·수정·삭제 | `POST /wiki/api/v2/pages`, `PUT /wiki/api/v2/pages/{id}`, `DELETE /wiki/api/v2/pages/{id}` | 수정은 현재 `version` 에 `+1` 해서 전송 |
+| 첨부 목록 | `GET /wiki/rest/api/content/{id}/child/attachment?limit=200` | v1, 커서 페이지네이션 |
+| 첨부 다운로드 | `_links.download` (상대 경로를 base에 붙여 해석) | 같은 Basic 인증 |
+
+인증은 Atlassian 이메일과 API 토큰의 Basic 인증입니다. `normalize_base` 가 설정된 Base URL 끝의 `/` 와 `/wiki` 를 떼어 사이트 오리진으로 정규화하므로, 사용자가 `https://x.atlassian.net/wiki` 를 넣어도 `/wiki/api/v2/...` 가 중복되지 않습니다(단위 테스트 `normalizes_base_url` 5케이스). `paginate` 는 `_links.next` 가 절대 URL이든 사이트 상대 경로든 `resolve` 로 해석해 따라가고, 다음 링크가 현재 URL과 같으면 무한 루프를 끊습니다. `page_tree` 는 스페이스를 `id = spaceId · title = "" · status = "space"` 인 합성 루트로 만들고 최상위 페이지를 children으로 붙입니다. 재귀는 `Box::pin` 으로 감싼 future로 풀고, 사이드바는 이 합성 루트를 클릭 불가 헤더로 그립니다.
+
+오류는 상태 코드별로 나눕니다. 401·403은 `인증 실패(상태) — 이메일/API 토큰 확인. 서버 응답: ...`(본문 앞 300자), 404는 `페이지/스페이스 없음`, 나머지는 상태 코드와 본문 300자 요약입니다. 초기 커밋 `d0386bc`·`7ee2626` 이 "연결 테스트 버튼이 폼 값부터 저장한 뒤 테스트하고, 인증 오류에 상태 코드와 서버 응답을 보여 주게" 고친 흔적이 그대로 남아 있습니다.
+
+## 4. 변환기 — quick-xml 트리 위에서 storage XHTML ↔ Markdown
+
+`src-tauri/src/confluence/convert.rs` 는 1,387줄로 리포에서 가장 큰 파일입니다. quick-xml 0.42로 storage XHTML을 `Node::{Elem, Text}` 트리로 파싱하고(`parse_nodes`, 스택 기반), 블록과 인라인을 나눠 Markdown으로 내보냅니다. 완벽한 왕복을 약속하지 않고, **제목·문단·리스트·본문 텍스트는 유실되지 않는다**는 계약을 지킵니다.
+
+storage→Markdown에서 눈에 띄는 처리들입니다.
+
+- **quick-xml 0.42 변화 대응.** Dependabot PR #16이 `quick-xml` 을 0.37.5에서 0.42.0으로 올렸을 때(`82f62dc`, 11-23) 0.42가 바이트 기반 API를 `&str` 로 바꾸고 `&amp;` 같은 엔티티 참조를 `Text` 가 아닌 `Event::GeneralRef` 로 따로 주는 바람에 변환기가 깨졌습니다. 지금은 `GeneralRef` 를 `&{name};` 로 되돌려 `unescape` 하고, `Text` 는 `escape::unescape` 를 직접 부릅니다. 파싱 오류를 만나면 그때까지 만든 트리로 최선의 결과를 냅니다(`Err(_) => break`).
+- **투명 블록.** `div`·`section`·`article`·`figure`·`ac:layout` 계열·`ac:rich-text-body` 는 래퍼로 보고 안쪽 블록만 꺼냅니다.
+- **구조 매크로 계약.** `ac:structured-macro` 는 세 갈래로 변환합니다. ⓐ `ac:plain-text-body`(code·sql·noformat 등) → fenced 코드블록. `language` 파라미터가 있으면 그 언어, 없으면 매크로 이름을 언어로 씁니다. 내용 안의 최장 백틱 런보다 긴 펜스를 고릅니다. ⓑ `ac:rich-text-body`(info·note·warning·tip·panel·expand 등) → `> [!NAME]` 콜아웃 + 변환된 본문. ⓒ 둘 다 없는 매크로(toc·children·status 등) → `> [!NAME]` 과 "변환되지 않는 Confluence 매크로입니다" 안내 + `name: value` 파라미터 줄. 조용히 버리지 않겠다는 규칙입니다. 인라인 위치의 매크로는 `[!NAME — k: v]` 마커로 남깁니다.
+- **표·리스트·링크.** `table` 은 `thead`/`th` 를 헤더 행으로 뽑아 GFM 표로, 셀의 `|` 는 이스케이프합니다. `ul`/`ol` 은 depth × 4칸 들여쓰기로 중첩하고, `br` 은 Markdown 하드 브레이크(`  ` + 줄바꿈)로, `ac:link` 는 `ac:plain-text-link-body` 나 `ri:content-title` 을 링크 텍스트로 씁니다. `ac:image` 는 `ri:attachment` 의 `ri:filename` 으로 `![](파일명)` 을 만듭니다. 마크다운 특수문자(`\`, 백틱, `*`, `_`, `[`, `]`)는 텍스트 노드에서 이스케이프합니다.
+
+Markdown→storage는 손으로 쓴 줄 단위 스캐너입니다. 펜스 열기·닫기, `#` 제목(1–6), `---` 구분선, `>` 인용, GFM 표(헤더 + 구분행), 중첩 리스트(들여쓰기 기반, 최대 9자리 숫자 마커, 지연 이어쓰기), 빈 줄로 나눈 문단과 하드 브레이크를 처리하고, 인라인은 코드 스팬(백틱 런 길이 일치)·이미지·링크·`**굵게**`·`*기울임*`·`_기울임_`(단어 내부 `_` 제외)·백슬래시 이스케이프를 인식합니다. 펜스 언어는 `<pre data-lang="...">` 로 들어갑니다.
+
+왕복에서 무엇이 살아남고 무엇이 깎이는지 솔직히 정리하면 이렇습니다. 이 손실은 `converter-tests/fixtures/cases.json` 32개 골든이 characterization(현재 동작을 정확히 고정)으로 안고 있습니다.
+
+| Confluence storage | Markdown으로 | 다시 저장하면 |
+| --- | --- | --- |
+| 제목·문단·굵게/기울임·인라인 코드·링크·이미지 | `#` · `**` · `*` · `` ` `` · `[...](...)` · `![...](...)` | 같은 storage 요소 |
+| `pre` / 코드 매크로 | fenced 코드블록(언어 = `language` 파라미터 또는 매크로명) | `<pre data-lang="...">` |
+| info·note·warning·tip·panel·expand 매크로 | `> [!INFO]` 콜아웃 + 변환된 본문 | 일반 `<blockquote>` — 매크로가 복원되지는 않습니다 |
+| toc·children·status 등 본문 없는 매크로 | `> [!NAME]` + 미변환 안내 + 파라미터 줄 | 안내와 파라미터가 텍스트로 남습니다 |
+| `ac:image` 첨부 | `![](파일명)` | `<img src="파일명">` — `ac:image` 첨부 매크로가 아닙니다 |
+| `ac:task-list` / 셀 병합(`colspan`·`rowspan`) 표 | 태스크는 본문 텍스트만, 표는 평면 GFM 표 | 체크박스·병합 없음 |
+| `ac:link` | 링크 본문 또는 페이지 제목 텍스트 | 일반 텍스트 |
+
+## 5. 스케줄러 — 5종 스케줄, IANA 타임존, 30초 틱
+
+`src-tauri/src/jobs/models.rs` 의 `Schedule` 은 `kind`, `times`(`HH:MM` 목록), `days_of_week`(ISO 월=1..일=7), `day_of_month`, `timezone`(IANA, 기본 `Asia/Seoul`), `paused` 입니다. 종류는 다섯입니다.
+
+| 종류 | 발생 규칙 |
+| --- | --- |
+| `daily` / `multiple_daily` | 매일, `times` 의 각 시각 |
+| `weekdays` | 월–금 |
+| `weekly` | `days_of_week` 에 포함된 요일(빈 집합이면 0회) |
+| `monthly` | `day_of_month` — 그 달에 그 날짜가 없으면(예: 2월 31일) 그 달은 0회 |
+
+`Schedule::normalized()` 가 시각을 파싱·정렬·중복 제거해 `HH:MM` 으로 정규화하고(유효한 값이 없으면 09:00 하나로), 요일을 1..7로 거르고, 잘못된 `day_of_month` 는 버리고, 알 수 없는 타임존은 기본값으로 되돌립니다. `occurrences_between(job, start, end)` 는 스케줄 타임존으로 변환해 `start < t <= end` 인 UTC 인스턴스만 돌려줍니다. 로컬 시각이 존재하지 않거나 모호한 DST 경계(`LocalResult::Single` 이 아닌 경우)는 그 발생을 건너뜁니다.
+
+`Scheduler::run_loop` 은 30초(`DEFAULT_TICK`)마다 깨어나 `tick_once` 를 돌립니다. 한 틱은 직전 하루(`now - 1일` 부터 `now`)의 발생을 모아 두고, `jobId|scheduledRfc3339` 키를 `due_keys` 에 기록해 같은 발생을 두 번 돌리지 않습니다(키는 이틀 지난 것까지 유지). 발생 시각이 지금보다 **120초(`DEFAULT_MISFIRE_GRACE`) 넘게** 지났으면 misfire로 보고 건너뜁니다(재시도하지 않음). 동시성이 이미 실행 중이면 `RunningExports::try_start` 가 `None` 을 돌려줘 `skip_if_running` 이 적용됩니다. 실제 실행은 `tokio::spawn` 으로 맡겨 tick 루프가 막히지 않고, `watch` 채널로 종료 신호를 받습니다.
+
+여기 얇은 층이 하나 더 있습니다. `AppState::running` 과 `State::scheduler_running` 이 각각 `RunningExports` 인데, 스케줄러가 `runner` 를 부를 때 실제 실행은 전용 스레드로 넘기고 `runner` 는 즉시 반환하므로 **실행이 끝날 때까지 유지되는 가드는 실행 스레드가 쥔 `AppState::running` 쪽**입니다. `run_job` 도 같은 레지스트리에 `try_start` 하므로 수동 실행 중인 잡의 예약 실행은 조용히 건너뛰어집니다.
+
+## 6. export 엔진 — sha256 서명, 원자적 쓰기, 실패하면 백업을 지키기
+
+`src-tauri/src/jobs/export.rs`(640줄)의 `run_export` 는 `PageSource` 트레이트(`fetch_tree`, `fetch_attachment`) 뒤에 있다가 주입받는 엔진입니다. 프로덕션 구현 `ConfluencePageSource`(같은 코드의 `commands.rs`)는 스페이스 트리를 가져와 명시적 스택으로 부모→자식을 순서대로 펼치고, 페이지마다 storage를 받아 변환한 뒤 파일로 씁니다. `root_page_id` 가 있으면 그 노드의 하위만, 없으면 스페이스 이름을 첫 폴더로 둡니다.
+
+한 번의 실행에서 일어나는 일은 이렇습니다.
+
+1. 대상 폴더 아래 `.confluence-studio/` 를 만들고 `state.json` 에서 이전 상태를 읽습니다.
+2. 페이지마다 상위 경로 기준 1부터 `NN - Title.md` 리프명을 붙입니다. `sanitize_component` 는 Windows 금지 문자(`<>:"/\|?*` 와 제어문자)를 `_` 로 바꾸고, 공백을 접고, 앞뒤의 공백·점을 자르고, 빈 이름을 `_untitled` 로, Windows 예약 이름(`CON`, `PRN`, `AUX`, `NUL`, `COM1..9`, `LPT1..9`)은 뒤에 `_` 를 붙이고, 120자를 넘으면 잘라냅니다.
+3. 내보낼 파일 내용을 만듭니다. 옵션으로 YAML front matter(`title`, `page_id`, `url`, `version`, `exported_at`)와 경로 줄(`> 상위 > 부모`)을 앞에 붙입니다. 루트 페이지에는 경로 줄을 붙이지 않습니다.
+4. 서명을 계산해 `skip_unchanged` 면 건너뜁니다. 서명은 내용 해시가 아니라 "이 파일을 만드는 모든 것"을 담은 `v2:` 해시입니다 — front matter 옵션, 경로 줄 옵션(루트 페이지는 무관), 그리고 페이지 `id`·`title`·`version`·`web_url`·상위 경로·변환된 Markdown. 실행 시각(`exported_at`)은 넣지 않아 같은 옵션의 다음 실행에서는 파일을 다시 쓰지 않습니다.
+5. `include_attachments` 면 `attachments/{첨부 id} - {파일명}` 으로 내려받아 바이트 sha256을 state에 기록하고, 같으면 건너뜁니다.
+6. 성공한 실행에서만 `cleanup_stale` 이 이전 state에 있으면서 이번 실행에 없는 파일(원격에서 사라졌거나 옮겨진 것)을 지우고 빈 부모 폴더를 정리합니다. state가 추적하지 않는 파일은 건드리지 않고, 삭제 직전 `target` 밖 경로가 아닌지 `strip_prefix` 로 방어합니다.
+7. 파일은 모두 임시 파일에 쓰고 `fsync` 한 뒤 rename하는 원자적 쓰기(`fs_util::atomic_write_bytes_async`)입니다. 성공하면 state를 새 목록으로 교체하고, 취소·실패면 이전 항목을 유지한 채 도달한 페이지만 합칩니다.
+
+### v1→v2 서명 마이그레이션 백업
+
+서명에 표시 옵션을 넣는 순간 생기는 문제는 "옵션을 바꾼 순간 모든 기존 파일이 '변경됨' 으로 보이고, 사용자가 로컬에서 고친 내용이 덮인다"는 것입니다. 그래서 `page_signature` 는 이전 버전의 서명(`legacy_page_signature`)을 정확히 재현해 두고, 이전 state의 해시가 그 레거시 서명과 일치하는 파일을 처음 v2로 다시 쓸 때는 **먼저** `.confluence-studio/migration-backups/{uuid}/{원래 경로}` 로 원본을 복사합니다. 백업에 실패하면 덮어쓰기를 중단하고 실행을 `failed` 로 기록합니다. 이 백업은 자동 정리 대상이 아닙니다.
+
+### 실패·취소의 의미론
+
+`run_export` 는 소스·IO 오류로 패닉하지 않고 결과를 `ExportOutcome`(`runId`, `jobId`, `status`, `pagesWritten`, `pagesSkipped`, `attachmentsWritten`, `filesRemoved`, `startedAt`, `finishedAt`, `error`)에 담습니다. 첨부 다운로드가 실패하면(DEV-146, PR #18) 실행을 즉시 `failed` 로 멈추고 `cleanup_stale` 을 하지 않으며 이전 파일·state를 보존합니다. 처음부터 다운로드가 실패하는 실행은 성공으로 기록되지 않습니다. 취소(`cancel_job_run`)는 `RunGuard` 안의 `AtomicBool` 을 세우고, 엔진은 페이지 사이와 첨부 다운로드 전에 폴링해 `cancelled` 로 빠져나옵니다. 실행 하나의 기록은 `<target>/.confluence-studio/run_history.json` 에 append되고 `history.rs` 가 최근 100건(`MAX_RUNS`)만 남깁니다.
+
+### 왜 실행마다 스레드와 런타임을 따로 띄우나
+
+`run_export` 의 진행 콜백은 `&mut dyn FnMut(ExportProgress)` 라 future가 `Send` 가 아니고, `PageSource` 는 테스트 목을 끼우려고 동기 트레이트로 설계했습니다. 그래서 `start_export` 는 `export-{jobId}` 라는 이름의 전용 스레드에서 `worker_threads(2)` 인 tokio 런타임을 하나 만들어 그 안에서 `run_export` 를 돌립니다. `ConfluencePageSource` 의 비동기 HTTP 호출은 그 멀티스레드 런타임의 `block_in_place` 위에서 돌고, 이벤트와 이력은 그 스레드에서도 그대로 나갑니다. "동기 `PageSource` 로 테스트하기 쉽게" 와 "async HTTP 클라이언트를 그대로 쓰기"를 둘 다 잡으려다 생긴 비용입니다.
+
+여기 한 가지 어긋남이 있습니다. `run_job` 이 돌려주는 `runId` 는 `commands.rs` 의 `new_run_id()` 가 만들고 진행 이벤트도 그 id를 쓰는데, `run_export` 는 자기 시작 시각으로 **별도의 `run_id` 를 새로 만들어** `ExportOutcome`(실행 이력)과 `export://run-finished` 에 씁니다. 형식은 같지만 6자리 접미사가 달라 둘은 같은 값이 아닙니다. UI가 이벤트와 이력을 `jobId` 로 묶기 때문에 지금은 드러나지 않지만, `runId` 로 상관관계를 맞추려는 호출자에게는 함정입니다.
+
+## 7. 자격증명 경계 — 토큰은 키체인에만, 웹뷰로 돌아오지 않는다
+
+`src-tauri/src/credentials.rs` 는 `keyring` 3.6으로 OS 키체인(서비스 이름 `com.developjik.confluencestudio`)에 항목 세 개를 저장합니다 — `confluence-base-url`, `confluence-email`, `confluence-api-token`. 타입은 둘로 나뉩니다.
+
+- `ConnectionInfo { baseUrl, email }` — `get_connection` 이 웹뷰에 돌려주는 유일한 형태. **토큰 필드가 없습니다.**
+- `ConfluenceAuth { base_url, email, token }` — `load_full()` 로 Rust 프로세스 안에서만 읽고 `ConfluenceClient` 에 넘깁니다. Tauri 커맨드의 반환형으로 나가지 않습니다.
+
+키체인 호출은 blocking이라 `spawn_blocking` 으로 감쌉니다. `clear()` 는 세 항목을 지우되 이미 없는 항목(`NoEntry`)은 성공으로 칩니다. `SettingsPanel` 은 토큰 입력칸을 저장된 값으로 채우지 않고, "연결 테스트"를 누르면 화면의 Base URL·이메일·토큰이 입력돼 있을 때만 그것을 먼저 키체인에 저장한 뒤 테스트합니다(토큰을 비워 두면 이미 저장된 자격증명으로 테스트, 엔드포인트를 바꿨는데 토큰이 비어 있으면 재입력을 요구). 그래서 오래된 키체인 자격증명으로 테스트하는 일이 없습니다.
+
+`keyring` 은 `default-features = false` 에 `apple-native` · `windows-native` 만 켭니다. 그래서 Linux 키체인 백엔드가 없고, 앱은 macOS와 Windows만 지원합니다. CI의 `cargo test` 가 ubuntu가 아니라 `macos-latest` 로 도는 이유이기도 합니다 — `credentials` 단위 테스트가 실제 OS 키체인을 만져야 하기 때문입니다.
+
+## 8. Damon AI 채팅 — `/health`로 확인하고 JSON-RPC v2 WebSocket으로 붙는 얇은 클라이언트
+
+AI 채팅은 같은 리포가 아니라 로컬에서 떠 있는 Damon 데몬(`damond`, protocol v2, `~/.damon/daemon.json`)에 붙는 얇은 클라이언트입니다. 이 데몬의 전체 이야기는 [damon-agent-core 구축기](/posts/damon-agent-core-build-log)에 있고, 여기서는 앱 쪽 계약만 봅니다.
+
+- **발견과 검증.** `discover()` 는 `~/.damon/daemon.json`(`port`, `pid`, `version`, `tls`)을 읽고 `http://127.0.0.1:{port}/health` 를 1.5초 타임아웃으로 찌릅니다. 응답이 성공이고 `status == "ok"` 일 때만 `ws(s)://127.0.0.1:{port}/ws` 엔드포인트로 인정합니다. 파일은 힌트일 뿐이라는 원칙입니다. `damon_status` 는 이 health 기준으로만 답하고 WebSocket을 열지 않습니다.
+- **프레임 모델.** `protocol.rs`(689줄)가 요청 `{id, method, params}` · 응답 `{id, result}` 또는 `{id, error: {code, message, data?}}` · 푸시 `{event, sessionId, replay?, data?}` · `hello` 를 정의합니다. 푸시와 `hello` 는 `#[serde(flatten)]` 으로 모르는 필드를 보존해 왕복시키고, `StreamEvent`(`turn_started`, `timeline`, `permission_requested`, `turn_completed`, `turn_failed`, `turn_canceled`, `attention_required` 등)는 와이어의 snake_case(`turn_id`)를 유지하면서 camelCase 별칭도 받습니다. 오류 코드는 15개 상수(`-32001` SESSION_NOT_LIVE, `-32002` CAPABILITY_MISSING, `-32003` BACKEND_NOT_REGISTERED, `-32004` MAX_SESSIONS, `-32005` RESPONSE_TOO_LARGE, `-32006` TURN_ALREADY_RUNNING, `-32008` ASK_NOT_FOUND, `-32009` PLAN_CONFLICT, `-32010` MCP_CONFLICT, `-32011` MEMORY_REJECTED, JSON-RPC 예약 코드 등)로 정의하고, 아는 코드는 `DamonError` 의 타입 있는 변형으로, 모르는 코드는 `Rpc { code, message }` 로 매핑합니다.
+- **한 소켓을 여러 요청과 세션이 나눠 씁니다.** `DamonClient` 는 `Arc` 클론 핸들입니다. 요청마다 단조 증가 id를 붙여 `pending: HashMap<u64, oneshot::Sender<...>>` 에 대기자를 걸고, 수신 루프는 응답을 id로 대기자에게 보내고, `hello` 는 `watch` 채널로, 서버 푸시는 용량 1024의 `broadcast` 채널로 보냅니다. 기본 호출 타임아웃은 300초(`DEFAULT_CALL_TIMEOUT_SECS`, `turn.start` 는 턴이 끝날 때 응답하므로 길게), 연결 후 `hello` 대기는 3초(타임아웃돼도 치명적이지 않음)입니다. 소비자가 느리면 `Lagged` 를 받고 수신 루프는 막히지 않습니다.
+- **앱이 실제 데몬 v0.8.0에 맞춰 고친 부분들.** `session.list` 의 `createdAt` 이 에포크 밀리초가 아니라 SQLite 문자열(`"2026-09-20 13:39:37"`)로 오는 것을 받아들이도록 역직렬화를 넓혔고(ISO-8601도 허용, 알 수 없는 형식은 `None` 으로 떨어뜨려 목록 전체를 실패시키지 않음), `damon_create_session` 에서 백엔드를 지정하지 않으면 데몬 기본값에 맡기지 않고 `backend.list` 의 첫 `available` 백엔드를 명시적으로 고릅니다. `damon_prompt` 는 `-32001`(세션이 살아 있지 않음)을 받으면 `session.resume` 을 한 번 부르고 `turn.start` 를 재시도합니다. `turn.start` 가 `completed`·`failed`·`canceled` 가 아닌 종료 사유(`closed`·`timeout` 등)로 끝나거나 `RequestTimeout` 이 아닌 오류로 실패하면 UI가 멈추지 않도록 `damon://turn-done` 을 합성해 보냅니다. 이벤트 푸시를 웹뷰로 넘길 때는 프로토콜의 `id` 를 `requestId` 로, `message` 를 `reason` 으로 복사하는 호환 shim을 둡니다(`ChatPanel` 이 읽는 키 이름).
+- **UI 쪽 처리.** `ChatPanel.tsx`(476줄)는 세션 목록·새 세션(백엔드 선택)·메시지 스트림·권한 요청 카드(허용/항상 허용/거절)·턴 취소를 담습니다. 타임라인 `assistant_message` 는 데몬이 전체 스냅샷을 보낼 때와 델타를 보낼 때가 둘 다 있어, 누적본이 새 조각의 접두사이면 스냅샷으로 교체하고 아니면 덧붙입니다. `reasoning` 과 도구 호출은 접힌 블록으로 두고, 스트림 중에는 사용자가 바닥 근처에 있을 때만 자동 스크롤합니다. StrictMode 이중 마운트로 리스너가 두 개 붙는 문제는 effect cleanup 전에 `listen` 이 끝날 경우를 체크해 막았습니다(`f81f07d`).
+- **남은 디버그 흔적.** `commands.rs` 의 `dbg_log` 호출 10곳이 `eprintln!` 과 함께 `/tmp/cs-damon-debug.log` 에 append합니다. 실제 데몬과 씨름하며 넣은 로그인데, 지원 대상인 Windows에는 `/tmp` 가 없어 조용히 실패하고, 프로덕션 경로에 그대로 남아 있습니다.
+
+## 9. 프런트엔드, 브라우저 데모 모드, 그리고 증거로 다시 쓴 README
+
+프런트엔드는 `src/` 15파일 3,932줄입니다. `App.tsx` 가 뷰 전환(페이지·잡·채팅·설정)과 스페이스·트리·선택 페이지 상태를 쥐고, `Sidebar` · `PageEditor`(CodeMirror 6 + `@codemirror/lang-markdown`, `react-markdown` + `remark-gfm` 미리보기, dirty·버전 배지, 삭제 확인 모달) · `JobsPanel`(잡 폼·스케줄 폼·진행률·이력 표) · `ChatPanel` · `SettingsPanel` 다섯 영역이 파일로 나뉘어 있습니다. `confluence://changed` 이벤트를 받으면 `App.tsx` 가 스페이스와 트리를 다시 읽고, 지금 보고 있는 페이지가 삭제됐으면 편집기를 비웁니다.
+
+이 앱을 "채용담당자·개발자가 한눈에 이해하고 바로 실행해 볼 수 있게" 만든 PR #1(`docs/recruiter-packaging-and-polish`)이 제품에 남긴 변화는 세 가지입니다.
+
+1. **브라우저 데모 모드.** `pnpm dev:demo`(`VITE_DEMO=1`, `.env.demo`)이면 `src/api.ts` 가 `realApi` 대신 `src/demo/index.ts`(837줄)의 인메모리 백엔드를 내보냅니다. 스페이스 3개, 페이지 10개, 잡 2개, Damon 세션 2개를 들고 저장·생성·삭제·잡 실행(진행률 이벤트)·스트리밍 응답·턴 취소까지 같은 이벤트 이름으로 재현합니다. 타입은 `StudioApi = typeof realApi` 로 묶여 있어 데모 백엔드가 실제 커맨드 표면을 어기면 `tsc` 가 막습니다. 사이드바에 `DEMO` 배지가 붙고, 어떤 요청도 디스크·Confluence·데몬에 닿지 않습니다.
+2. **호스팅 데모와 랜딩.** `VITE_BASE_PATH=/confluence-studio/ pnpm build:demo` 로 정적 번들을 만들어 `deploy-demo` 워크플로가 GitHub Pages에 올립니다. 기존 `docs/` 랜딩 페이지는 배포 때 `dist/landing/` 으로 복사해 `/landing/` 링크를 유지합니다.
+3. **근거로 다시 쓴 문서.** README를 코드에서 확인한 사실만으로 다시 썼고, 그 전 README에 있던 검증되지 않은 수치·기능(유휴 메모리 42MB, 콜드 스타트 350ms, 번들 15MB, "10,000줄에서 60fps", 가상화 렌더링, Split View, AI 수정안 원클릭 머지)은 구현이 없어 삭제했습니다. 예약 잡도 "Cron"이 아니라 "5종 스케줄 + IANA 타임존"으로 바로잡았습니다. 같은 작업에서 UI 결함 네 건(루트 트리 접힘, 에디터 높이, 토큰 재입력, 스트림 자동 스크롤·중복 안내)을 고쳤고, PR #1 기록에 따르면 Playwright 스모크 21/21을 통과했습니다. 스크린샷 네 장은 데모 모드로 실제 UI를 1440×900·2x로 캡처한 것입니다.
+
+글을 쓰는 시점(12-19)의 `pnpm build` 는 `tsc` 와 Vite 8 빌드를 통과하지만, 메인 청크가 `index-*.js` 1,085.97 kB(gzip 355.61 kB)로 500 kB 경고가 납니다. PR #1 때 기록한 741 kB보다 커졌습니다 — CodeMirror 언어 데이터와 앱 코드가 한 청크에 들어 있는 로컬 번들이라 지금은 그대로 두었습니다.
+
+## 10. 테스트와 변환기 커버리지 게이트
+
+Rust 테스트는 97개입니다. `src-tauri/src` 안의 단위 테스트 40개는 `convert.rs` 27 · `protocol.rs` 9 · `damon/client.rs` 2 · `confluence/client.rs` 1 · `credentials.rs` 1 이고, `src-tauri/tests/` 의 통합 테스트 57개는 `jobs.rs` 37 · `confluence_client.rs` 12 · `damon_client.rs` 6 · `damon_live.rs` 2 입니다.
+
+- `confluence_client.rs` 는 `wiremock` 으로 Confluence REST를 흉내 내 커서 2페이지 스페이스 목록, 3레벨 트리, get의 Markdown 변환 포함, create·update·delete 요청 바디(storage representation, version+1), 401 오류 메시지를 검증합니다.
+- `damon_client.rs` 는 `axum` WebSocket 목 데몬을 띄워 `hello` 푸시 → `session.create` → `turn.start` 중 타임라인 2청크 스트리밍(`"He" + "llo"`) → `turn_completed` 누적, 권한 요청 → `permission.respond` 프레임, 오류 코드 `-32003` 매핑을 확인합니다.
+- `jobs.rs` 는 실제 임시 디렉터리와 목 `PageSource` 로 저장소·정규화·KST 경계·DST·월 31일 없는 달·misfire·skip_if_running·취소·skip_unchanged·옵션 변경 재작성·레거시 서명·마이그레이션 백업·백업 실패·cleanup_stale·파일명 sanitize·첨부 실패 보존·이력 100건 상한을 고정합니다.
+- `damon_live.rs` 2개는 `DAMON_LIVE=1` 이 없으면 stderr에 안내를 찍고 즉시 반환합니다. 그래서 CI가 "97 passed"라고 보고해도 실제로는 95개가 본 테스트이고 2개는 자체 스킵입니다.
+
+### 독립 크레이트로 production 변환기를 직접 컴파일하는 계약 테스트
+
+변환기는 이 앱에서 가장 위험한 코드인데, 메인 크레이트를 테스트하려면 Tauri·웹뷰·키체인이 다 필요합니다. DEV-85(PR #21·#22)는 `converter-tests/` 라는 **별도 Cargo 크레이트**를 만들어 이 문제를 풀었습니다. `converter-tests/src/lib.rs` 는 단 6줄입니다.
+
+```rust
+#[path = "../../src-tauri/src/confluence/convert.rs"]
+pub mod converter;
+
+pub fn golden_convert(s: &str) -> String {
+    crate::converter::storage_to_markdown(s)
+}
+```
+
+복사본이나 목이 아니라 `#[path]` 로 **production 소스를 직접** 컴파일합니다. 그래서 `convert.rs` 의 공개 API가 바뀌면 하네스가 컴파일부터 실패합니다. 의존성은 `quick-xml` · `serde_json` 뿐이고(잠금 패키지 13개), 창·네트워크·키체인이 필요 없습니다.
+
+계약 테스트는 3개입니다. `fixtures/cases.json` 의 32개 합성 storage/Markdown 쌍(제목·인라인·중첩 리스트·표·셀 병합·코드/CDATA·패널·expand·태스크·링크·첨부·프로퍼티·모르는 매크로·깨진 매크로·상호 참조·엔티티·빈 입력 등, URL은 `.invalid` 도메인)을 **정확한 바이트로** 비교하고 두 번 변환해 결정성도 확인합니다. 두 번째는 잘린 매크로·DOCTYPE 엔티티·NUL 같은 적대적 입력이 10,000자 미만의 유한한 결과를 내고 결정적인지, 세 번째는 `A → B → A` 같은 상호 링크·include가 재귀 확장 없이 무력하게 남는지 봅니다. 골든은 스냅샷 자동 수용 명령이 없고, 바꾸면 사람이 읽는 입력/출력 diff와 설명을 붙여야 합니다. `converter-tests/README.md` 도 이 테스트가 **이상적 동작의 선언이 아니라 현재 동작의 characterization** 이며 태스크 평탄화·스타일 손실·미지원 매크로 콜아웃 같은 손실을 일부러 보이게 고정한다고 적습니다.
+
+그 위에 라인 커버리지 게이트가 있습니다. `converter-tests.yml` 워크플로가 cargo-llvm-cov 0.9.2로 LCOV와 LLVM JSON을 뽑고 `scripts/check-converter-coverage.py` 가 **production source마다 80% 이상**을 요구합니다. 이 스크립트는 fail-closed 입니다.
+
+- 파일의 첫 `#[cfg(test)]` 줄부터는 게이트에서 제외해 테스트 assertion으로 production 커버리지를 부풀리지 못하게 합니다(테스트 모듈을 파일 맨 끝에 두는 현재 배치를 전제로 하고, 리팩터하면 게이트도 고쳐야 한다고 README에 적었습니다).
+- LCOV에 production source가 없거나 중복·잘림(`end_of_record` 로 끝나지 않음)·빈 입력이면 실패하고, LCOV의 `LF`/`LH` 합계와 LLVM JSON 요약이 다르거나 LCOV 라인 기록이 LLVM region과 어긋나도 실패합니다. 음수 히트도 거절합니다.
+- 게이트 자체의 회귀 테스트 `scripts/test-converter-coverage.py` 가 11개 케이스로 위 거절 조건을 확인합니다.
+- 별도로 `scripts/test-converter-llvm.py` 가 같은 줄 분기·루프·여러 줄 영역이 있는 작은 Rust 픽스처를 실제 LLVM으로 컴파일해 게이트를 통과시켜(9/9 = 100%), 합성 레코드가 아니라 실제 LLVM region 보고서와도 형식이 맞는지 봅니다.
+- `scripts/check-converter-lock.py` 는 하네스의 모든 레지스트리 의존성(버전·소스·체크섬)이 `src-tauri/Cargo.lock` 과 같은지 확인합니다. 다른 의존성 그래프를 조용히 테스트하지 않기 위해서입니다.
+
+CI 실측값은 `src-tauri/src/confluence/convert.rs` **735/801 production line = 91.76%** 입니다(PR #21 본문의 수치와 일치). 이 게이트들은 CI에서 같은 파일 모두 초록으로 돕니다.
+
+## 11. CI·릴리스·의존성 — 3플랫폼 번들, Pages 데모, SHA 고정 액션
+
+워크플로는 네 개입니다.
+
+| 워크플로 | 트리거 | 하는 일 |
+| --- | --- | --- |
+| `ci` | `master` 푸시, 모든 PR | `web`(ubuntu: pnpm 동결 설치 → `tsc --noEmit` → `vite build` → `dist/` 아티팩트) → `rust`(macos-latest: `dist/` 를 내려받은 뒤 `cargo test`) |
+| `converter contracts` | `master` 푸시, 모든 PR | 하네스 lock 정합 → llvm-tools 설치 → cargo-llvm-cov 0.9.2 설치 → LLVM region 회귀 → 하네스 `llvm-cov` 실행 → 게이트 회귀 테스트 → 80% 게이트 → LCOV·JSON 아티팩트(7일) |
+| `deploy-demo` | `master` 푸시, 수동 | `pnpm build:demo`(base `/confluence-studio/`) + 랜딩 복사 + `.nojekyll` → GitHub Pages 배포 |
+| `release` | `v*` 태그, 수동 | `preflight`(태그 이름 = `tauri.conf.json` 버전 확인) → macOS arm64·macOS x64·Windows x64 번들 3잡 → 태그일 때 **초안** 릴리스 생성, 수동 실행이면 워크플로 아티팩트만 |
+
+`rust` 잡이 `web` 을 `needs` 하고 `dist/` 를 먼저 받아오는 이유는 `lib.rs` 의 `tauri::generate_context!()` 가 컴파일 시점에 `frontendDist`(`../dist`)를 임베드하기 때문입니다. `converter contracts` 가 생기기 전에는 `ci` 의 `web` 을 먼저 돌리고 그 산출물을 넘겼듯, 빌드 순서가 계약의 일부입니다. `release` 에 Linux 잡이 없는 것은 `keyring` 피처 때문이고, macOS 두 잡이 같은 초안 릴리스를 동시에 만들 수 있어 `tauri-action` 에 `retryAttempts: 2` 를 줬습니다.
+
+DEV-38(PR #20)이 액션을 전부 커밋 SHA로 고정하고 기본 토큰을 `contents: read` 로 좁혔습니다. 쓰기 권한은 두 곳뿐입니다 — `deploy-demo` 의 `deploy` 잡(`pages: write`, `id-token: write`)과 `release` 의 `bundle` 잡(`contents: write`, 초안 릴리스 자산 업로드). 이 계정의 GitHub App에는 `workflows` 권한이 없어 `.github/workflows/` 를 직접 푸시할 수 없었기 때문에, 워크플로 원본을 `docs/*.workflow.yml` 에 두고 활성화는 웹 편집기로 했던 기록이 `docs/ci-setup.md` · `demo-setup.md` · `release-setup.md` 에 남아 있습니다. 문서 사본은 실제 워크플로와 같은 내용을 유지하려 했지만, 12-06 Dependabot PR #25가 `actions/setup-node` 를 7.1.0(`949feb24…`)에서 7.2.0(`8fccf151…`)으로 올릴 때 실제 워크플로 세 개만 바꿔 `docs/*.workflow.yml` 세 사본은 옛 SHA를 그대로 쥐고 있습니다.
+
+릴리스는 `v0.1.0` 하나입니다. 태그 푸시(11-18)로 초안이 만들어졌고 11-22에 공개됐습니다. 자산은 macOS arm64/x64 `.dmg` 와 `.app.tar.gz`, Windows x64 NSIS `.exe` 와 WiX `.msi` 6개, 크기 3.6–4.9 MB이고 서명·공증은 하지 않았습니다. macOS에서는 Gatekeeper 경고가 뜨므로 README와 릴리스 노트에 우클릭 → 열기 또는 `xattr -dr com.apple.quarantine` 을 안내합니다. 자동 업데이터(`tauri-plugin-updater`)는 아직 없습니다.
+
+의존성은 `.github/dependabot.yml` 로 npm·cargo·github-actions 세 생태계를 주간 그룹 업데이트합니다. 지금까지 PR 19건 중 17건이 머지됐고(TypeScript 6→7.0.2, lucide-react 0.468→1.86, quick-xml 0.37.5→0.42, sha2 0.10.9→0.11, parking_lot 0.12.5→0.13, actions 메이저 업 등), 2건(PR #28 cargo, PR #29 npm)이 열려 있습니다.
+
+## 12. 직접 돌려 본 검증과 못 한 검증
+
+오늘(12-19 KST) 이 컨테이너에서 `developjik/confluence-studio` `master`(`f5e750d`, 2026-12-12)를 갱신해 실측했습니다. 이 환경에는 시스템 `cargo`·`node`·C 컴파일러가 PATH에 없어서, Rust는 1.95.0 툴체인을 쓰고 C 링커는 `zig cc`(zig 0.17.1)로 대신했으며, Node는 22.20.0, pnpm은 packageManager가 지정한 10.26.1을 썼습니다.
+
+- **변환기 계약 하네스(직접 실행).** `cargo test --manifest-path converter-tests/Cargo.toml --locked --offline` → **27개 인라인 단위 + 3개 골든 계약 = 30개 통과**. `python3 scripts/check-converter-lock.py` → "Every harness registry dependency matches the desktop lock version/source/checksum". 이 리포에서 실제로 돌려 본 Rust 테스트는 이것이 전부입니다(커버리지 게이트의 llvm-cov 재실행은 cargo-llvm-cov가 없어 하지 않았고, CI 실측 91.76%를 인용했습니다).
+- **프런트엔드 빌드(직접 실행).** `pnpm install --frozen-lockfile` → `pnpm build`(tsc + vite build)와 `VITE_BASE_PATH=/confluence-studio/ pnpm build:demo` 모두 exit 0. 메인 청크 1,085.97 kB(gzip 355.61 kB), 모드별 빌드 1.38–2.51초. 500 kB 초과 경고 하나가 남습니다.
+- **메인 크레이트 `cargo test`는 이 환경에서 못 돌렸습니다.** 오프라인 캐시에 `tauri-plugin-dialog 2.9.0` 이 없어 온라인 `cargo fetch` 로 의존성을 받은 뒤 컴파일을 시도했는데, rustc 1.95.0이 `memoffset 0.9.1` 컴파일 중 ICE(compiler unexpectedly panicked)로 죽었습니다. 이 컨테이너의 `zig cc` 링커 조합 문제로 보이며 코드 오류가 아닙니다. 또 설령 빌드돼도 `keyring` 이 macOS/Windows 백엔드만 켜므로 Linux에서는 자격증명 테스트가 성립하지 않습니다.
+- **그래서 메인 테스트는 CI 결과로 대신 확인했습니다.** 마지막 `master` `ci` 실행(`48928265588`, 2026-12-12)에서 `rust (cargo test)` success, 테스트 결과는 **40(lib) + 12(confluence_client) + 6(damon_client) + 2(damon_live 자체 스킵) + 37(jobs) = 97 passed**. 같은 날 `converter contracts`(`48928265723`)는 success로 27 + 3 통과, `convert.rs: 735/801 (91.76%) production lines`, LLVM region 회귀 통과를 기록했습니다. `deploy-demo` 도 success입니다.
+- **못 한 검증.** Tauri 번들 빌드·데스크톱 앱 실행(macOS/Windows), 실제 Confluence Cloud 사이트 대상 CRUD·export, 실제 Damon 데몬 대상 라이브 E2E(`DAMON_LIVE=1`), 브라우저에서 데모 번들 수동 조작. 라이브 데모·랜딩·릴리스 페이지는 지금 HTTP 200 응답만 확인했습니다.
+
+## 13. 직접 확인한 어긋남과 남은 한계
+
+코드를 읽고 돌려 보며 문서와 실제가 어긋나는 곳을 찾았습니다.
+
+- **README의 테스트 개수가 낡았습니다.** README는 "Rust 단위 34 + 통합 50 = 84개"라고 적지만, 이는 `v0.1.0` 태그(`881efa2`, 11-18) 시점의 실제 수치이고(태그에서 `git show` 로 세면 정확히 34 + 50), 이후 PR #18·#19가 `jobs.rs` 회귀 테스트 7개를, `728d6da` 가 변환기 단위 테스트 6개를 더해 지금은 단위 40 + 통합 57 = 97개입니다. CI 실측 40/12/6/2/37과 일치합니다.
+- **README 기술 스택의 "TypeScript 6"도 낡았습니다.** Dependabot PR #12(11-22 머지)로 `typescript` 는 `~7.0.2` 인데 README 배지와 표는 "TypeScript 6"을 유지합니다. `Vite 8`·`React 19`·`Tauri 2`·`Rust 2024 edition` 은 맞습니다.
+- **릴리스 문서가 "태그 경로는 안 해 봤다"고 남아 있습니다.** `docs/release-setup.md` 의 "아직 안 한 것"은 `v*` 태그 → 초안 릴리스 경로를 실행하지 않았다고 적지만, `v0.1.0` 태그 푸시 실행(`44287311544`, 11-18)이 success였고 그 초안이 11-22에 공개됐습니다. 수동 실행만 검증한 11-18 시점 기록이 그대로 남은 것입니다.
+- **`.github/workflows/` 파일 머리말이 아직 "docs/ 에 둔다"고 말합니다.** `ci.yml`·`deploy-demo.yml`·`release.yml` 첫 주석이 "Pickle GitHub App에 workflows 권한이 없어 이 파일은 docs/ 로 배포된다, 웹 편집기에 붙여넣으라"는 활성화 전 안내 그대로입니다. 실제로는 `.github/workflows/` 에 커밋돼 동작합니다.
+- **`docs/*.workflow.yml` 사본이 한 커밋 뒤처져 있습니다.** 12-06 Dependabot PR #25가 실제 워크플로 세 개의 `actions/setup-node` 를 7.2.0(`8fccf151`)으로 올렸지만 `docs/` 사본 세 개는 7.1.0(`949feb24`) SHA를 그대로 쥐고 있어, 주석을 뺀 내용 비교에서 유일하게 다른 줄이 이 핀입니다.
+- **`run_job` 의 `runId` 와 실행 이력의 `runId` 가 다릅니다.** §6에서 짚은 대로 `commands.rs` 의 `new_run_id()` 와 `run_export` 내부의 `run_id` 가 따로 만들어집니다. 진행 이벤트는 앞의 것, `run-finished` 이벤트와 `run_history.json` 은 뒤의 것을 씁니다.
+- **디버그 로그가 `/tmp/cs-damon-debug.log` 에 하드코딩돼 있습니다.** `commands.rs` 의 `dbg_log` 호출 10곳이 `eprintln!` 과 함께 이 경로에 append합니다. 지원 OS인 Windows에는 `/tmp` 가 없어 조용히 실패합니다.
+- **`ConfluenceClient::with_timeout` 은 정의돼 있지만 호출되지 않습니다.** 타임아웃 있는 클라이언트를 만드는 빌더 메서드인데, `commands.rs` 는 `ConfluenceClient::new(auth)` 만 씁니다.
+- **문서-코드 어긋남은 의도적 선택이기도 합니다.** `ARCHITECTURE.md` 계약에 없던 `session.resume` 재시도(`damon_prompt`), 백엔드 미지정 시 첫 available 백엔드 선택(`damon_create_session`), `requestId`/`reason` shim(`forward_damon_push`)은 실제 데몬 v0.8.0에 붙여 보며 넣은 보정인데 계약 문서에는 반영되지 않았습니다.
+- **변환기 손실은 README 한계보다 조금 더 구체적입니다.** README는 "매크로·레이아웃은 손실이 있습니다 — 인용 블록으로 축약"이라고 적지만, 저장 시 `> [!INFO]` 콜아웃은 `ac:structured-macro` 로 복원되지 않고 `blockquote` 가 되고, `ac:image` 첨부는 `<img src="파일명">` 이 되며, 태스크·셀 병합이 사라집니다(32개 골든이 이 동작을 고정). 편집 후 저장을 반복하면 서식이 점점 단순해집니다.
+- **열린 Dependabot PR #28의 `converter contracts` 가 실패 중입니다.** cargo 그룹 업데이트(serde 등)가 데스크톱 `Cargo.lock` 을 올렸는데 하네스 `converter-tests/Cargo.lock` 은 같은 패키지의 이전 체크섬을 쥐고 있어 `check-converter-lock.py` 가 "Harness dependencies differ from desktop lock" 으로 막습니다. 하네스 lock을 복사·정리하는 절차가 `converter-tests/README.md` 에 적혀 있지만 PR #28 에는 반영되지 않아 12-13부터 열린 채입니다. 같은 이유로 실패한 구간 뒤에 `upload-artifact`(`if-no-files-found: error`)가 파일이 없다는 두 번째 오류를 냅니다. PR #29(npm)는 모든 체크를 통과합니다.
+
+의도적으로 남긴 한계는 이렇습니다.
+
+- **macOS/Windows만 지원.** `keyring` 을 `apple-native` · `windows-native` 로만 빌드해 Linux 키체인 백엔드가 없습니다.
+- **`maxWorkers` 는 저장만 됩니다.** 잡 폼과 모델에 있지만 export 엔진은 페이지를 순차 처리합니다(README에 명시).
+- **첨부는 내려받기만.** 업로드·편집은 범위 밖입니다.
+- **AI 채팅 이력은 데몬에.** 세션 목록은 다시 읽지만 과거 메시지 이력 API는 연결하지 않아 대화는 앱이 켜져 있는 동안만 화면에 남습니다.
+- **`csp: null`.** 번들 로컬 자산만 렌더링하지만 CSP를 명시하지 않았습니다.
+- **자동 업데이터 없음**, 빌드 미서명·미공증, 라이브 데모는 실제 사이트 데이터가 아닌 샘플 데이터입니다.
+
+## 마치며
+
+confluence-studio를 만들며 다시 확인한 것은, **위키 도구의 신뢰는 기능 수가 아니라 경계를 어디에 두느냐에서 나온다**는 점입니다. 그래서 중심을 네 곳에 두었습니다. ① Confluence XHTML과 Markdown 사이의 손실을 숨기지 않고 32개 골든으로 고정한 변환기와, production 소스를 `#[path]` 로 직접 컴파일해 80% 라인 게이트까지 거는 계약 테스트, ② 변경 없는 페이지를 서명으로 건너뛰되 옵션 변경·레거시 상태·첨부 실패에서 기존 로컬 파일을 백업·보존하고 임시 파일→fsync→rename으로만 쓰는 export 엔진, ③ 토큰이 웹뷰로 돌아오지 않고 Rust 프로세스 안에서만 OS 키체인으로 읽히는 자격증명 경계, ④ `~/.damon/daemon.json` 을 힌트로만 쓰고 `/health` 로 확인한 뒤 JSON-RPC v2 WebSocket으로 붙는 얇은 AI 채팅. 그 결과가 Rust 5,983줄 + 테스트 2,164줄 + 프런트엔드 3,932줄, IPC 커맨드 24개, 테스트 97개 + 변환기 하네스 30개, v0.1.0 번들 6개와 브라우저 데모입니다.
+
+자주 쓰게 될 명령 네 줄로 끝냅니다.
+
+```bash
+pnpm install && pnpm tauri dev                  # 데스크톱 앱 (macOS/Windows)
+pnpm dev:demo                                   # 브라우저 데모 → http://127.0.0.1:1420
+cargo test --manifest-path converter-tests/Cargo.toml --locked   # 변환기 계약 30개
+cd src-tauri && cargo test                      # Rust 단위 40 + 통합 57
+```
+
+- 코드: [github.com/developjik/confluence-studio](https://github.com/developjik/confluence-studio) (MIT)
+- 라이브 데모: [developjik.github.io/confluence-studio](https://developjik.github.io/confluence-studio/) · [릴리스 v0.1.0](https://github.com/developjik/confluence-studio/releases/tag/v0.1.0)
+- 함께 보기: [damon-agent-core 구축기](/posts/damon-agent-core-build-log) · [spec-studio 구축기](/posts/spec-studio-build-log) · [로컬 우선 AI 엔지니어링](/posts/local-first-ai-engineering)
