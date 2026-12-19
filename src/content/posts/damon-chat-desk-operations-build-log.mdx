@@ -1,0 +1,405 @@
+---
+title: 'damon-chat-desk 후속 운영기 — Vite 8·Vitest 5·TS 7 짝 업그레이드와 모바일 PWA, 396테스트·CI 98회·444kB 실측'
+date: '2026-12-20'
+description: 'damon-chat-desk 구축기(EP 4, 2026-11-18)가 PR #1~#4·테스트 223개·번들 375kB에서 멈춘 뒤, 2026-11-18~12-12 PR #5~#22(머지 14건 +11,597/−2,730·70커밋)로 한 달 가까이 운영한 기록입니다. dependabot이 따로 올린 Vite 8·@vitejs/plugin-react 6·Vitest 5·@vitest/coverage-v8 5 네 PR이 전부 npm ci ERESOLVE로 실패하자 짝을 한 PR로 묶어 올린 과정, Vite 8.4의 server.fs.strict 확장이 6.3.0에서 HMR을 막은 함정, 프로토콜 v2 전달 정직성(seq·gap·snapshot_required)과 4초 폴링 세션 상태, 연속 델타 107개를 2행으로 접은 인스펙터, 셸만 캐시하는 서비스 워커와 시각 뷰포트 키보드 대응, Bombadil UI 불변식 9개, proofshot·agent-ui-guard 도그푸딩 — 그리고 테스트 223→396·번들 375.24→444.23kB·CI 98회(성공 72·실패 16·취소 10)·GitHub Pages 200을 실측으로 정리합니다.'
+tags: ['운영', 'PWA', 'Vite', '테스트', 'CI/CD']
+series: 'build-logs'
+seriesPart: 31
+---
+
+# damon-chat-desk 후속 운영기 — Vite 8·Vitest 5·TS 7 짝 업그레이드와 모바일 PWA, 396테스트·CI 98회·444kB 실측
+
+[damon-chat-desk 구축기](/posts/damon-chat-desk-build-log)(EP 4, 2026-11-18)는 PR 4건, 테스트 223개, 번들 JS 375.24kB 시점의 기록이었습니다. 마지막에 "실제 데몬 바이너리로는 검증하지 않았다", "라이브 데모는 demo 모드로만 열린다" 같은 남은 판단을 적어 두었는데, 그 뒤 24일 동안 이 리포는 조용하지 않았습니다.
+
+2026-11-18 12:07 KST에 머지된 PR #5부터 2026-12-12 12:58 KST에 머지된 PR #22까지, **머지 14건**(#5~#12, #17~#22)과 **닫힌 dependabot PR 4건**(#13~#16), **70커밋**(`9d8cc67..bbf0d74`)이 쌓였습니다. 의존성을 Vite 6·Vitest 3·TypeScript 5에서 Vite 8·Vitest 5·TypeScript 7로 올렸고, 모바일 PWA와 오프라인 앱 셸이 생겼고, Bombadil UI 불변식과 로컬 도그푸딩 예시가 붙었습니다.
+
+이 글의 숫자는 2026-12-20 02시경(KST)에 `origin/main`(`bbf0d74`, 2026-12-12 12:58 KST)을 체크아웃해 `npm ci`부터 테스트·커버리지·빌드까지 다시 돌려 확인한 값입니다. PR 본문에 적힌 작성 시점 수치는 "PR 본문 기준"이라고 구분해 적습니다.
+
+- 코드: [github.com/developjik/damon-chat-desk](https://github.com/developjik/damon-chat-desk) (공개 · 스타 0 · 포크 0 · 2026-09-15 생성 · 열린 PR 1건 #23)
+- 데모: [developjik.github.io/damon-chat-desk](https://developjik.github.io/damon-chat-desk/)
+- 전편: [damon-chat-desk 구축기](/posts/damon-chat-desk-build-log) · 코어: [damon-agent-core 구축기](/posts/damon-agent-core-build-log)
+- 함께 보기: [proofshot 구축기](/posts/proofshot-build-log) · [agent-ui-guard 구축기](/posts/agent-ui-guard-build-log) · [developjik.dev UI 리프레시 운영기](/posts/developjik-dev-ui-refresh-build-log)
+
+| 항목 | 2026-11-18 (EP 4 시점) | 2026-12-20 (이 글 실측) |
+| --- | ---: | ---: |
+| 머지 PR | 4 (#1~#4) | **14** (#5~#22 중 머지, 닫힘 4 · 열림 1) |
+| 커밋 (`9d8cc67..bbf0d74`) | — | **70** |
+| 머지 PR 변경량 | +18,477 / −283 | **+11,597 / −2,730** |
+| 테스트 | 223개 / 18파일 | **396개 / 39파일** (2.83초) |
+| 커버리지 (`@vitest/coverage-v8` 5.1.2) | — | **명령문 76.47% · 분기 68.02% · 함수 73.06% · 줄 79.39%** |
+| `src/` | 52파일 15,094줄 | **88파일 24,082줄** (테스트 제외 17,636줄) |
+| `src/styles.css` | 3,305줄 | **4,444줄** |
+| 번들 JS | 375.24kB (gzip 116.19kB) | **444.23kB (gzip 137.20kB)** |
+| 번들 CSS | 40.72kB (gzip 8.00kB) | **55.44kB (gzip 10.44kB)** |
+| 서비스 워커 `sw.js` | 없음 | **1.68kB (gzip 0.83kB)** · 셸 파일 9개 · 버전 `a7c651af` |
+| `vite` / `@vitejs/plugin-react` | 6.4.6 / 4.7.0 | **8.4.1 / 6.3.1** |
+| `vitest` / `@vitest/coverage-v8` | 3.2.7 / — | **5.1.2 / 5.1.2** |
+| `typescript` | 5.9.3 | **7.0.2** |
+| 워크플로 | 1개 (`deploy`) | **3개** (`ci` · `bombadil` · `deploy`) |
+| 워크플로 실행 (2026-11-18 이후) | — | **98회** — 성공 72 · 실패 16 · 취소 10 |
+
+이 글의 순서는 ① 한 달 요약 ② 프로토콜 v2 연동 ③ 세션 상태 ④ 인스펙터 델타 접기와 시나리오 ⑤ Vite 8·Vitest 5·TypeScript 7 업그레이드 ⑥ 모바일 PWA ⑦ Bombadil UI 불변식 ⑧ 도그푸딩 ⑨ CI·배포 ⑩ 직접 돌린 검증 ⑪ 어긋남과 한계입니다.
+
+## 1. 한 달 요약 — 구축기가 끝난 다음 날부터가 운영이었다
+
+EP 4가 머지된 2026-11-18 00:49 KST에서 불과 11시간 뒤, PR #5가 README를 실제 배포 상태에 맞추면서 이 기간이 시작됐습니다. 머지된 PR 14건을 시간순으로 놓으면 다음과 같습니다.
+
+| PR | 머지 (KST) | 변경 | 규모 | 내용 |
+| --- | --- | --- | --- | --- |
+| [#5](https://github.com/developjik/damon-chat-desk/pull/5) | 11-18 12:07 | docs | +36/−19 · 5파일 | Live Demo 링크·배포 상태 현행화, 데모 hello 0.7.2→0.8.0 |
+| [#6](https://github.com/developjik/damon-chat-desk/pull/6) | 11-18 16:21 | feat | +3,451/−53 · 22파일 | 실시간 JSON-RPC 인스펙터 · 실전 시나리오 3종 (테스트 223→254, PR 본문 기준) |
+| [#7](https://github.com/developjik/damon-chat-desk/pull/7) | 11-18 19:25 | feat/docs | +733/−27 · 9파일 | 인스펙터 델타 접기, `/ws` 시퀀스 다이어그램, 테스트 CI 사본 |
+| [#8](https://github.com/developjik/damon-chat-desk/pull/8) | 11-18 19:59 | docs | +34/−44 · 3파일 | `ci.yml` 활성화에 맞춰 CI 안내 현행화 |
+| [#9](https://github.com/developjik/damon-chat-desk/pull/9) | 11-20 12:30 | feat | +2,035/−59 · 17파일 | 프로토콜 v2 연동 — `seq`·`gap`·`snapshot_required`·`idempotencyKey`·버전 협상 |
+| [#10](https://github.com/developjik/damon-chat-desk/pull/10) | 11-20 14:24 | feat | +1,729/−14 · 20파일 | `session.status` phase 칩 · `pendingAsk` · `RECOVERED` 배너 |
+| [#11](https://github.com/developjik/damon-chat-desk/pull/11) | 11-20 15:41 | ci | +51/−33 · 6파일 | 액션 Node 24 메이저 업데이트, deploy 빌드 Node 20→22 |
+| [#12](https://github.com/developjik/damon-chat-desk/pull/12) | 11-21 16:22 | feat/ci | +527/−7 · 10파일 | Bombadil UI 불변식 9개 + 5분 워크플로 |
+| [#17](https://github.com/developjik/damon-chat-desk/pull/17) | 11-22 21:23 | deps | +369/−8 · 2파일 | `typescript` 5.9.3→7.0.2 (dependabot) |
+| [#18](https://github.com/developjik/damon-chat-desk/pull/18) | 11-23 10:17 | deps | +621/−2,251 · 2파일 | `vite` 8 · `@vitejs/plugin-react` 6 · `vitest` 5 · `@vitest/coverage-v8` 5 한 번에 (#13~#16 대체) |
+| [#19](https://github.com/developjik/damon-chat-desk/pull/19) | 11-24 04:22 | feat | +1,648/−13 · 31파일 | 모바일 PWA — manifest · 오프라인 셸 · 업데이트 프롬프트 · 키보드 · 도달성 |
+| [#20](https://github.com/developjik/damon-chat-desk/pull/20) | 11-25 06:22 | test | +201/−0 · 4파일 | 로컬 합성 UI 도그푸딩 예시 (DEV-72) |
+| [#21](https://github.com/developjik/damon-chat-desk/pull/21) | 11-29 16:22 | deps | +31/−31 · 2파일 | `@types/react` 19.3.3 · `@vitest/coverage-v8` 5.1.2 · `vitest` 5.1.2 |
+| [#22](https://github.com/developjik/damon-chat-desk/pull/22) | 12-12 12:58 | deps | +131/−171 · 2파일 | `@vitejs/plugin-react` 6.3.1 · `vite` 8.4.1 |
+
+PR 밖의 직접 커밋 5건도 같은 기간에 들어갔습니다 — Apache-2.0 라이선스(`7ee7767`·`3ba0060`, 11-22), `test:coverage` 스크립트(`ec91c15`), `SECURITY.md`(`70dc949`, DEV-40), `dependabot.yml`(`e8d8df7`, DEV-33). 그리고 dependabot PR 네 건(#13~#16)은 닫혔고, 다섯 번째 그룹 PR #23(`@antithesishq/bombadil` 0.8.0→0.8.1 · `vite` ^8.4.1→^8.4.2)이 12-13 15:42 KST에 열린 채 남아 있습니다.
+
+## 2. 프로토콜 v2 연동 — 전달 정직성과 키드 턴 (PR #9)
+
+EP 4가 남긴 가장 큰 숙제는 "와이어는 목으로 맞췄고 실제 데몬 바이너리로는 안 돌려봤다"였습니다. 그사이 `damon-agent-core` PR #49가 프로토콜 v2를 additive로 확장하면서 데스크가 소비할 계약이 생겼습니다 — `session.event`마다 붙는 세션 스코프 `seq` 커서, `session.gap {dropped, cursor}`, `session.snapshot_required {cursor, reason}`, `turn.start`/`turn.steer`의 `idempotencyKey`, `hello` 요청의 `{protocolVersion, client}`와 `-32012` 거부.
+
+원칙은 하나였습니다. **기능은 오직 `hello.capabilities`로 판단한다.** 데몬이 어떤 키를 안 보내면 그 약속은 없는 것으로 읽습니다. `supported[]`가 아예 없는 데몬에는 `hello` 요청 자체를 보내지 않으므로 0.8.0 이하 경로는 바이트 그대로입니다.
+
+### 커서는 고지가 유실돼도 직접 센다
+
+`src/lib/delivery.ts`의 `DeliveryTracker`(118줄)는 React도 전송 계층도 import하지 않는 순수 산술입니다. `session.create`·`resume`·`watch`가 준 `cursor`를 `baseline`으로 들고 시작해, `seq`가 마지막 값보다 크면 사이에 끼인 번호를 셉니다.
+
+```ts
+// src/lib/delivery.ts — 데몬의 고지가 유실돼도 끊긴 번호를 직접 센다
+observe(seq: number | null | undefined): number {
+  if (typeof seq !== 'number' || !Number.isFinite(seq)) return 0;
+  const last = this.last;
+  if (last === null) {
+    this.last = seq;
+    return 0;
+  }
+  if (seq <= last) return 0;
+  const skipped = seq - last - 1;
+  this.last = seq;
+  return skipped > 0 ? skipped : 0;
+}
+```
+
+`session.gap` 프레임이 오면 `admit(dropped, cursor)`이 cursor를 흡수해 다음 프레임을 두 번 세지 않습니다. 같은 사실(끊겼다)을 데몬 고지와 클라이언트 산술 두 방향에서 확인하는 구조입니다.
+
+`session.snapshot_required`는 턴이 끝난 뒤 `session.messages`를 다시 읽어 복구합니다. 핵심 규칙은 **저장본이 더 길 때만 본문을 채운다**는 것입니다. 아직 저장본이 짧으면 사용자가 읽던 글자를 지우지 않고 `stale`로 남깁니다.
+
+```ts
+// src/lib/desk.ts — 저장본이 더 길 때만 본문을 채운다. 짧으면 글자를 지우지 않고 stale
+const stored = await this.storedAnswer(convId);
+const current = this.slotAt(convId, messageId, slotId)?.text ?? '';
+const filled = stored && stored.length > current.length ? stored : null;
+this.patchSlot(convId, messageId, slotId, (slot) => ({
+  text: filled ?? slot.text,
+  delivery: mergeDelivery(slot.delivery, {
+    dropped: 0,
+    snapshotRequired: true,
+    resynced: filled ? true : undefined,
+    stale: filled ? undefined : true,
+  }),
+}));
+```
+
+비교 모드(세션 2개)는 한쪽만 다시 읽으면 다른 쪽을 잃으므로 재동기화하지 않고 `stale`만 표시합니다. 카드 헤더 아래 경고줄은 `이 연결이 놓친 이벤트 N개 (session.gap)` / `저널 유실 — 데몬 저장본에서 다시 읽었습니다`처럼 그대로 문장이 됩니다. 덤으로 `replay: true` 프레임을 렌더에서 빼면서, 재구독 때 이력이 두 번 그려지던 경로와 **replay된 `turn_completed`가 시작도 안 한 턴을 끝내던** 경로가 함께 정리됐습니다.
+
+### 멱등 키 — 전송 실패는 같은 키, 다시 실행은 새 키
+
+턴마다 키를 하나 두고 `turn.start`에 싣습니다(데몬이 `idempotentTurns`를 약속했을 때만). 재시도 규칙은 두 줄로 갈립니다.
+
+- `turnId`가 오지 않은 전송 실패 → **같은 키**로 재전송(데몬이 그 시도를 재생), 카드에 `같은 키의 이전 결과를 재사용했습니다 (duplicate)`.
+- `turnId`가 이미 온 턴의 재시도 → **새 키**("다시 실행").
+- `{duplicate: true, inProgress: true}` → 새 턴을 만들지 않고 그 턴의 스트림을 계속 읽습니다. 예전 코드라면 "답이 빈 정상 종료"로 처리했을 응답입니다.
+- `-32001`(세션이 살아있지 않음) → `session.resume` 후 같은 키로 **1회**만 복구. resume이 실패하면 원래 오류를 그대로 올립니다(루프 없음).
+- `turn.steer`의 ack를 잃으면 같은 키로 1회 재전송하고, 재전송의 `-32006`은 "그 배달이 아직 진행 중"이므로 배달된 것으로 봅니다.
+
+PR 본문 기준으로 이 PR에서 테스트가 264개에서 310개(28파일, +46)로 늘었고, `damon-agent-core` `463340d`의 `damond` 바이너리를 임시 데이터 디렉터리로 띄워 `hello` 협상·`-32012` 거부·없는 세션의 `turn.start`까지 직접 대조했다고 기록했습니다.
+
+## 3. 세션 상태 — 4초 폴링이 스트림에 양보하는 규칙 (PR #10)
+
+바로 다음 PR #10은 `damon-agent-core` PR #50이 추가한 `session.status`를 소비했습니다. 위상 변화에는 `session.event`가 없습니다 — 다른 연결이 시작한 턴, 권한 대기, 부팅 때 회수된 세션은 어느 프레임에도 실리지 않기 때문입니다. 그래서 데몬 연결 중에는 `session.status`를 4초(`STATUS_POLL_MS`)마다 다시 읽고, 턴 시작·종료·중단·승인 응답·resume 같은 "이 창이 방금 바꿨다" 지점에서는 즉시 한 번 더 읽습니다. 타이머는 `unref()`로 프로세스를 붙잡지 않고, 데모·OpenAI로 전환하면 타이머와 원장을 함께 비웁니다.
+
+두 출처가 같은 세션을 말할 때의 우선순위가 이 기능의 전부입니다. **이 탭이 실제로 돌리는 세션만 스트림이 이기고, 로컬 `idle`은 데몬 `busy`를 덮지 않습니다.** 다른 서피스가 돌리는 턴을 숨기면 안 되기 때문입니다.
+
+```ts
+// src/lib/phases.ts — 이 탭이 실제로 돌리는 세션만 스트림이 이기고, 로컬 idle은 데몬 busy를 덮지 않는다
+export function mergeSessionPhases(remote: SessionStatusRow[], local: SessionStatusRow[]): SessionStatusRow[] {
+  const merged = new Map<string, SessionStatusRow>();
+  for (const row of remote) merged.set(row.sessionId, row);
+  for (const row of local) {
+    if (row.phase === 'idle') continue;
+    const known = merged.get(row.sessionId);
+    merged.set(row.sessionId, {
+      ...(known ?? row),
+      phase: row.phase,
+      busy: true,
+      source: 'local',
+      ...(row.turnId ? { turnId: row.turnId } : {}),
+      ...(row.pendingAsk ? { pendingAsk: row.pendingAsk } : {}),
+    });
+  }
+  return [...merged.values()];
+}
+```
+
+`phase`가 `idle`이면 칩을 그리지 않습니다 — 조용한 세션이 기본값이고, 전부 `idle`인 목록은 소음입니다. `busy`는 `busy`, `awaiting_input`은 `waiting` 칩에 `pendingAsk.kind`(`permission`·`question`·`plan`)와 라벨을 붙입니다. 이전 데몬이 턴 도중 죽어 남긴 세션은 응답의 `recovered[]`로 와서 본문 위 앰버 `RECOVERED` 배너(세션 id·백엔드·"턴 실행 중이던 · 9분 전"·`이어받기`)가 됩니다. `session.resume`이 성공하면 로컬 행을 즉시 지워 배너가 바로 사라지고, `기록 열기`는 히스토리만 여는 동작이라 표시를 지우지 않습니다(아직 참인 사실이므로).
+
+`capabilities.sessionPhase`가 없는 데몬에는 `session.status` 호출 자체를 하지 않습니다. 기능을 알리는데 `-32601`을 답하는 어중간한 업그레이드는 "미지원"으로 읽고 상태 줄을 깨지 않습니다. 연결 카드의 capability 목록은 6개에서 7개가 됐습니다. PR 본문 기준 테스트는 32파일 350개(+43)입니다.
+
+## 4. 인스펙터 델타 접기와 시나리오 3종 (PR #6·#7)
+
+EP 4 뒤 첫 기능 PR인 #6은 헤더의 `JSON-RPC` 토글(`⌘I`)로 실제 오간 프레임을 보여주는 인스펙터와, 1클릭으로 도는 실전 시나리오 3종(결제 웹훅 핸들러 3분할 · PR #482 리뷰 · 프로덕션 502 OOM 추적)을 넣었습니다. 데모·데몬(`/ws`)·OpenAI 세 모드가 모두 같은 봉투(`{id, method, params}` / `{id, result}` / `{event, sessionId, data}`)를 탭에 기록하므로, 라이브 데모에서 본 프레임과 실제 데몬의 프레임이 같은 화면에서 비교됩니다.
+
+하지만 켜 보니 바로 문제가 드러났습니다. 한 턴에 `timeline.assistant_message` 델타가 100개 넘게 쌓이면 `tool_call`·`permission_requested`·`plan.respond`·`turn.steer`가 목록 아래로 밀려 보이지 않았습니다. PR #7의 수정은 `src/lib/inspector.ts`의 순수 함수입니다.
+
+```ts
+// src/lib/inspector.ts — 델타가 아닌 프레임이 런을 끊는다
+for (const frame of frames) {
+  if (isDeltaFrame(frame)) {
+    run.push(frame);
+    continue;
+  }
+  flush();
+  rows.push(frameRow(frame));
+}
+flush();
+```
+
+접히는 단위는 **필터를 통과한 행 기준 "연속"** 이고, 중간에 `tool_call` 같은 프레임이 끼면 런이 끊깁니다. 델타 1개짜리 런은 접지 않습니다(헤더만 늘고 가리는 게 없음). 접힌 행은 `×98 deltas · 2.4s · 11.8KB`처럼 개수·경과 시간·바이트를 한 줄로 보여주고, 누르면 개별 델타가 인덴트된 목록으로 펼쳐집니다. README에 남은 스크린샷 설명대로 실제 대화에서는 **107개 델타가 두 행(×20 · ×87)으로** 접혔습니다. `group` 토글(`aria-pressed`)로 끌 수 있고, 툴 호출·승인·계획 응답은 접히지 않습니다.
+
+## 5. 업그레이드 — 따로 온 네 PR이 모두 실패하자 짝을 한 PR로 묶었다 (PR #17·#18·#21·#22)
+
+이 기간에서 가장 비싼 교훈은 의존성 업그레이드였습니다. 11-22 20:26 KST에 `dependabot.yml`(주간, npm·github-actions)을 추가하고 약 1시간 뒤, dependabot이 **짝이 맞는 패키지를 각각 다른 PR로** 올렸습니다. 네 PR 모두 CI `typecheck · test · build`와 `bombadil`의 `npm ci` 단계에서 ERESOLVE로 실패했습니다.
+
+| dependabot PR | 올린 버전 | 충돌 |
+| --- | --- | --- |
+| #16 | `@vitejs/plugin-react` 4.7.0 → 6.3.0 | plugin-react 6의 peer `vite@^8` ↔ 저장소 `vite@6.4.6` |
+| #14 | `vite` 6.4.6 → 8.3.8 | `@vitejs/plugin-react@4.7.0`의 peer `vite@^4\|\|^5\|\|^6\|\|^7` |
+| #15 | `vitest` 3.2.7 → 5.1.1 | `@vitest/coverage-v8@^3.2.7`의 peer `vitest@3.2.7` |
+| #13 | `@vitest/coverage-v8` 3.2.7 → 5.1.1 | 저장소 `vitest@3.2.7` |
+
+이 네 PR이 워크플로 실행 이력의 **실패 16건 전부**입니다(PR당 ci·bombadil × 2회 시도 = 8+8). 같은 시각에 올라온 `typescript` 7.0.2 PR #17은 혼자서는 깨끗하게 통과해 11-22 21:23 KST에 머지됐습니다.
+
+해법은 PR #18이었습니다. 네 패키지를 한 PR에서 함께 올리니 ERESOLVE가 사라졌고, `package.json` 8줄과 `package-lock.json`만 바뀌었습니다(+621/−2,251 · 2파일). 테스트·CI 설정은 손대지 않았고, 32파일 350테스트가 그대로 통과했습니다(PR 본문 기준). 이 PR이 머지되면 대체된 #13~#16은 닫습니다.
+
+### Vite 6과 Vite 8을 같은 소스에서 재 보니
+
+업그레이드 전후는 같은 코드로 비교할 수 있었습니다. 체크아웃에 남아 있던 이전 `node_modules`(Vite 6.4.6 · plugin-react 4.7.0)와 `npm ci` 직후(Vite 8.4.1 · plugin-react 6.3.1)로 각각 `npm run build`를 돌린 값입니다.
+
+| 항목 | Vite 6.4.6 | Vite 8.4.1 | 차이 |
+| --- | ---: | ---: | ---: |
+| 변환 모듈 | 74 | **65** | −9 |
+| JS | 448.11kB (gzip 139.92kB) | **444.23kB (gzip 137.20kB)** | −3.88kB (gzip −2.72kB) |
+| CSS | 55.62kB (gzip 10.38kB) | 55.44kB (gzip 10.44kB) | −0.18kB (gzip +0.06kB) |
+| `sw.js` | 1.70kB (gzip 0.85kB) | 1.68kB (gzip 0.83kB) | −0.02kB |
+| 빌드 시간(로컬 1회) | 1.16s | 241ms | — |
+
+빌드 시간은 이 컨테이너의 단일 측정이라 배수로 일반화하지 않습니다. 확실한 것은 JS 번들이 3.88kB 줄었다는 점과, EP 4 시점(375.24kB)에서 지금(444.23kB)까지 번들이 68.99kB(gzip 21.01kB) 커진 몫이 기능 증가분이라는 점입니다.
+
+### Vite 8에서 남은 함정 두 개
+
+1. **설정 로더 경고.** Vite 8은 매 빌드마다 `Your Vite config uses features that are unsupported by configLoader: 'native'` 경고를 냅니다 — `vite.config.ts`가 `./src/lib/hosting`과 `./src/lib/pwa-build`를 확장자 없이 import하기 때문이고, 다음 메이저에서 기본이 될 예정이라고 적혀 있습니다. 지금은 경고뿐이지만 빌드 로그가 깨끗하지 않습니다.
+2. **HMR이 끊기는 메이저 짝.** 12-06에 열린 PR #22(`@vitejs/plugin-react` 6.3.1 · `vite` 8.4.1)의 릴리스 노트는 "Vite 8.4의 `server.fs.strict: 'extended'` 때문에 refresh 런타임이 거부되어 HMR이 멈췄다"고 적고 있습니다. plugin-react 6.3.0으로 개발 서버를 띄우면 HMR이 죽고, 6.3.1이 `/@react-refresh`를 안전 모듈로 등록해 고칩니다. 빌드 CI는 이 문제를 잡아 주지 못합니다(빌드는 dev 서버를 쓰지 않으므로). PR #22는 12-12 12:58 KST에 머지됐습니다.
+
+### TypeScript 7.0.2와 dependabot 그룹핑
+
+`typescript`는 dependabot PR #17 한 건으로 5.9.3에서 7.0.2까지 올라갔고, 코드 변경 없이 CI가 초록불이었습니다. 이후 그룹핑(`minor-and-patch`)이 동작해서 #21(3건: `@types/react` 19.3.3 · `@vitest/coverage-v8` 5.1.2 · `vitest` 5.1.2)과 #22가 한 PR로 묶여 들어왔습니다. 다만 12-13에 열린 #23(`@antithesishq/bombadil` 0.8.1 · `vite` ^8.4.2)은 지금도 열려 있습니다 — 이 리포의 유일한 열린 PR입니다.
+
+## 6. 모바일 PWA — 오프라인 셸은 캐시하고 데몬 응답은 절대 캐시하지 않는다 (PR #19)
+
+이 기간의 가장 큰 기능은 PR #19입니다. 11-23 17:28 KST 첫 커밋부터 17:59 KST 마지막 커밋까지 약 31분, **16커밋 · +1,648/−13 · 31파일**입니다. 브랜치가 `devin/dev-122-mobile-pwa`(만든 주체 `app/devin-ai-integration`)인 만큼 리뷰 라운드도 많았습니다 — Devin Review가 첫 라운드에서 11개 지적을 모두 고쳤고, 두 번째 라운드에서 4개 중 3개를 더 고쳤습니다(남은 1개는 트리아지).
+
+### manifest와 아이콘은 의존성 없이
+
+`public/manifest.webmanifest`는 `standalone` · `theme_color #0a0a0b` · 192/512/maskable PNG입니다. 모든 경로가 상대 경로라 `/`와 `VITE_BASE_PATH=/damon-chat-desk/` 둘 다에서 동작합니다. iOS는 manifest의 아이콘과 standalone 표시를 무시하므로 `apple-mobile-web-app-capable`·`apple-touch-icon`(180)·`apple-mobile-web-app-title "damon desk"`를 `index.html`에 따로 넣었습니다. 아이콘 4개는 `tools/make-icons.mjs`(132줄)가 `icon.svg` 마크를 의존성 없이 래스터화합니다.
+
+### 서비스 워커의 정책 — 셸만 캐시한다
+
+`src/sw.ts`는 6줄짜리 진입점이고 정책 전부는 `src/lib/sw.ts`(147줄)의 순수 함수입니다. 첫 번째 규칙은 "앱 셸만 캐시한다"입니다. 데몬·모델 트래픽은 어떤 경우에도 가로채지 않아, 낡은 응답이 살아 있는 데몬의 답인 척할 수 없습니다.
+
+```ts
+// src/lib/sw.ts — 셸만 캐시한다. 데몬·모델 트래픽은 절대 가로채지 않는다
+const NEVER_CACHE = new Set(['dm', 'ws', 'health', 'v1', 'api']);
+
+export function decideFetch(request: RequestLike, scope: string, files: ReadonlySet<string>): FetchDecision {
+  if (request.method !== 'GET') return { kind: 'bypass' };
+  // ... origin·scope 밖 → bypass
+  const relative = url.pathname.slice(base.pathname.length);
+  if (isNeverCached(relative)) return { kind: 'bypass' };
+  if (request.mode === 'navigate') {
+    const last = relative.split('/').pop() ?? '';
+    if (last.includes('.') && !last.endsWith('.html')) return { kind: 'bypass' };
+    return { kind: 'shell', key: new URL(SHELL_INDEX, base).href };
+  }
+  if (url.search === '' && files.has(relative)) return { kind: 'shell', key: new URL(relative, base).href };
+  return { kind: 'bypass' };
+}
+```
+
+빌드 타임 절반은 `src/lib/pwa-build.ts`(109줄)의 Vite 플러그인 `shellPlugin()`입니다. 빌드 번들에서 `src/sw.ts`를 `sw.js`로 emit하고, 산출물 파일 목록과 내용 해시를 `__SHELL_MANIFEST__` 자리에 주입합니다. 두 가지를 빌드 실패로 막습니다 — `sw.js`가 무엇이든 import하면 실패하고(등록 방식이 classic script라 import가 들어가면 깨짐), 플레이스홀더가 사라지면 실패합니다.
+
+```ts
+// src/lib/pwa-build.ts — 파일 이름·내용과 public 바이트까지 FNV-1a 32비트 캐시 키로
+if (worker.imports.length > 0 || worker.dynamicImports.length > 0) {
+  return this.error(`${SW_FILE} must be self-contained, but imports ${[...worker.imports, ...worker.dynamicImports].join(', ')}`);
+}
+const manifest = shellManifest(built, PUBLIC_SHELL_FILES, await readPublic(publicDir, PUBLIC_SHELL_FILES));
+```
+
+`shellManifest`는 해시에 `public/` 파일(manifest·아이콘)의 **바이트까지** 넣습니다. 아이콘이나 웹 manifest만 바꾼 배포도 바이트가 다른 `sw.js`를 내보내고, 그래야 브라우저가 업데이트를 인지합니다. 지금 빌드의 캐시 버전은 `a7c651af`, 셸 파일은 9개(`index.html`·`manifest.webmanifest`·`icon.svg`·아이콘 4개·해시된 JS/CSS)입니다.
+
+### 업데이트는 사용자가 누를 때만, 초안은 reload를 넘어서
+
+새 워커는 waiting 상태로 대기하고 `UpdatePrompt`가 뜹니다. 사용자가 `업데이트`를 누르면 `SKIP_WAITING` → `controllerchange`에서 1회 reload입니다. 첫 설치는 프롬프트 없음. 탭 복귀(`visibilitychange`)와 30분(`UPDATE_CHECK_MS`)마다 `registration.update()`를 부릅니다. 세부 규칙도 리뷰에서 잡혔습니다 — 다른 탭이 이미 새 셸을 활성화했으면 이 탭의 `업데이트`는 단순 reload, 첫 설치의 `clients.claim()`은 다른 탭의 점령이 아니라서 초안은 **대화 id와 함께** `sessionStorage`에 저장해 reload 뒤에도 같은 대화에만 복원됩니다.
+
+### 도달성 — "오프라인"과 "데몬 미도달"은 다른 문장이다
+
+`src/lib/reachability.ts`(70줄)는 `offline`(네트워크 없음 — 셸은 캐시에서 열림) · `unreachable`(네트워크는 있지만 `/health` 무응답) · `failed` · `demo-offline`(데모는 계속 동작) 네 가지 배너를 냅니다. 리뷰 뒤에는 데몬 소켓이 실행 중에 끊긴 경우(`DAEMON_CLOSED`)를 `/health` 실패와 다른 문장으로 분리했고, 라우트 탐색 도중 소켓이 닫히면 `live`를 유지하지 않고 즉시 `offline`/`unreachable`로 내렸습니다. `online` 이벤트가 오면 `DeskController.retryConnection()`이 자동 재연결합니다.
+
+### 키보드 — iOS는 `100dvh`를 줄이지 않는다
+
+iOS Safari는 키보드가 올라와도 레이아웃 뷰포트를 줄이지 않고 페이지를 밀기 때문에 하단 입력창이 키보드 아래로 숨습니다. `src/lib/viewport.ts`(73줄)가 `visualViewport`를 읽어 `--vv-height`·`--vv-top`과 `.keyboard-open`을 갱신합니다.
+
+```ts
+// src/lib/viewport.ts — 핀치줌은 무시하고, 창보다 120px 이상 짧으면 키보드가 떠 있는 것으로 본다
+if ((viewport.scale ?? 1) > 1.01) return null;
+const height = Math.round(viewport.height);
+return {
+  height,
+  offsetTop: Math.max(0, Math.round(viewport.offsetTop)),
+  keyboard: innerHeight - height > KEYBOARD_THRESHOLD,
+};
+```
+
+`KEYBOARD_THRESHOLD`는 120px입니다(어떤 온스크린 키보드보다는 작고, 접히는 URL 바보다는 큼). 핀치줌도 시각 뷰포트를 줄이므로 `scale > 1.01`이면 레이아웃을 건드리지 않습니다. 모바일 입력창은 16px로 올려 iOS 포커스 줌을 막았고, 키보드가 뜨면 입력창 높이를 시각 뷰포트의 30%로 제한합니다(가로 모드·긴 초안). `viewport` 메타에 `interactive-widget=resizes-content`까지 넣었습니다.
+
+### 결과와 검증
+
+PR #19에서 테스트가 32파일 350개에서 **39파일 396개**(+46, 새 테스트 파일 7개)로 늘었습니다. PR 본문 기준으로 Lighthouse 11.7.1(12+에서 PWA 카테고리가 빠져서 11.7.1을 씀)의 PWA 점수가 1이었고, 헤드리스 Chrome 390×844에서 서비스 워커 제어·오프라인 reload·자동 재연결·데모 오프라인·`unreachable`·업데이트 프롬프트 7단계를 확인했습니다. 당시 번들은 `sw.js 1.68kB`, JS 443.06kB였습니다. **실제 iOS/Android 기기 홈 화면 설치와 소프트 키보드 동작은 Linux VM에서 확인할 수 없어 `visualViewport` 로직은 단위 테스트로만 검증됐습니다.**
+
+## 7. UI 불변식 — Bombadil이 첫 실행에서 잡은 것 (PR #12)
+
+PR #12는 고정된 예시를 재생하는 vitest와 달리, 화면을 무작위로 조작하며 "이 성질이 항상 성립하는가"를 보는 Bombadil(`@antithesishq/bombadil` 0.8.0) 명세를 붙였습니다. 기본 속성 4개(콘솔 에러·미처리 예외·미처리 프로미스 거부·HTTP 4xx/5xx)와 데스크 불변식 9개입니다.
+
+```ts
+// bombadil/desk.spec.ts — 열린 모달은 언제나 하나 이하, 살아 있는 턴은 45초 안에 끝난다
+export const singleModalAtATime = always(() => openDialogs.current.length <= 1);
+export const liveTurnSettles = always(
+  now(() => desk.current !== null && desk.current.busy).implies(
+    eventually(() => desk.current !== null && !desk.current.busy).within(45, 'seconds'),
+  ),
+);
+```
+
+나머지 7개는 `modalsAreNamed`, `busyMirrorsStopControl`, `inspectorMirrorsDrawer`, `transcriptMirrorsActiveConversation`, `transportChipMatchesStore`, `headerNamesTheConversation`, `singleComposer`입니다. 스토어 값은 `src/main.tsx`가 e2e용으로 노출하는 `window.__damonDesk`에서 읽고, 스토어가 없으면 DOM만으로 검사합니다. `⌘K`·`⌘I`·`Esc` 단축키와 고정 프롬프트 전송 액션을 직접 등록했습니다 — 0.8.0의 기본 `TypeText`는 무작위 텍스트에 unpaired surrogate가 섞이면 `Debugger.evaluateOnCallFrame` 디코딩으로 실행 전체를 죽여서 뺐습니다(실제로 240초 실행에서 한 번 재현).
+
+첫 실행에서 `singleModalAtATime`이 바로 실패했습니다. 연결 설정이나 시나리오 런처가 열린 상태에서 `⌘K`를 누르면 커맨드 팔레트가 그 위에 또 열려 `aria-modal` 다이얼로그가 둘이 됩니다. `src/App.tsx`에서 팔레트 단축키가 다른 패널에 양보하도록 고쳤습니다. `.github/workflows/bombadil.yml`은 PR마다 그 PR의 빌드를 127.0.0.1:4173에 띄우고 5분간 명세를 돌립니다. 성공한 실행 19회의 실제 소요는 324~335초(중앙값 335초)였고, 동시 푸시로 이전 실행이 취소된 7회는 실패가 아닌 `cancelled`입니다.
+
+## 8. 도그푸딩 — proofshot·agent-ui-guard를 로컬 예시로 고정 (PR #20, DEV-72)
+
+PR #20은 데스크 자체를 앞서 만든 [proofshot](/posts/proofshot-build-log)과 [agent-ui-guard](/posts/agent-ui-guard-build-log)로 돌려 보는 **선택적 로컬 실험**입니다. `examples/local-verification/` 아래 README·`setup.sh`·`run.mjs` 세 파일과 `.gitignore` 한 줄, +201/−0입니다. 첫-party 도구를 소스 커밋으로 고정합니다 — proofshot `1deedce`(`@developjik/proofshot` 0.1.1), agent-ui-guard `c07bd32`(`agent-ui-guard` 0.1.1, 내장 trace는 0.1.0). CI 게이트는 아니고 프로덕션 의존성 그래프도 바꾸지 않습니다.
+
+따뜻한 로컬 실행은 약 25~35초입니다. PR 리뷰 시나리오를 실행해 **스트리밍 에피소드 1회 · 툴 카드 4개**, 콘솔/페이지 에러 0, 4쌍의 캡처 diff가 모두 기본 임계값 0.1% 미만이었습니다. 모달이 둘 열린 가짜 결함(격리된 fault oracle)을 심으면 가드가 `singleModalAtATime` 위반으로 잡아내는 것까지 확인했습니다.
+
+실험 중 걸린 것은 하네스의 타이밍 오류였습니다. `.slot.done`만 기다리면 새 턴이 스트리밍 중일 때 이전 완료 슬롯을 캡처해 모바일 diff가 **5.42%**로 튀었고, 컨트롤러의 `busy === false`를 기다리게 고치자 0.1% 아래로 떨어졌습니다. 데스크 결함이 아니라 측정기의 문제였고, 이 글의 "실측"이 왜 채집 시점을 함께 남겨야 하는지 보여줍니다. 가드의 기본 속성명이 데스크 마크업과 달라 명시적 매핑과 관측 횟수 단언을 넣었고, 인프로세스 데모라 와이어 순서(`streamEventOrder`) 커버리지는 의도적으로 제외했습니다.
+
+## 9. CI·배포·정리 — 98회 실행과 GitHub Pages
+
+워크플로 3개(`ci.yml` · `bombadil.yml` · `deploy.yml`)가 이 기간에 갖춰졌습니다.
+
+- **ci.yml** — `pull_request` · `push(main)` · `workflow_dispatch`. Node 22, `npm ci` → `npx tsc --noEmit` → `npm test` → `npm run build` → `VITE_BASE_PATH=/damon-chat-desk/ npm run build`. 최근 성공 실행은 19~23초입니다.
+- **bombadil.yml** — 같은 트리거. PR 빌드를 띄워 5분간 UI 불변식 검사, `bombadil-trace` 아티팩트 업로드.
+- **deploy.yml** — `push(main)` · `workflow_dispatch`. 같은 검사를 다시 돌린 뒤 GitHub Pages로 배포. 성공 실행은 대부분 32~52초이고, 172초(12-12)와 435초(11-22) 두 번은 길었습니다.
+
+### 실행 이력 98회 — 실패 16건은 전부 같은 네 PR
+
+2026-11-18 이후 세 워크플로의 실행은 **98회**입니다(2026-11-17의 최초 deploy 1회를 빼면 이 리포의 워크플로 이력이 전부 이 기간입니다).
+
+| 워크플로 | 실행 | 성공 | 실패 | 취소 |
+| --- | ---: | ---: | ---: | ---: |
+| `ci` | 44 | 35 | 8 | 1 |
+| `bombadil` | 34 | 19 | 8 | 7 |
+| `deploy` | 20 | 18 | 0 | 2 |
+| 합계 | **98** | **72** | **16** | **10** |
+
+실패 16건은 모두 dependabot PR #13~#16의 `npm ci` ERESOLVE였고, 그 밖의 실패는 없습니다. 취소 10건은 `concurrency.cancel-in-progress`가 같은 브랜치의 새 푸시·머지로 이전 실행을 끊은 것입니다. 참고로 dependabot 자체의 동적 실행(Update #…) 18회를 더하면 GitHub Actions의 전체 실행 기록은 117건입니다.
+
+PR #11에서 GitHub Actions를 Node 24 런타임 메이저로 올렸습니다 — `actions/checkout@v7`, `setup-node@v7`, `configure-pages@v6`, `upload-pages-artifact@v5`, `deploy-pages@v5`, `upload-artifact@v7`. `deploy.yml`의 빌드 노드도 20에서 22로 맞춰 두 워크플로가 같은 런타임에서 빌드합니다. `.github/workflows/`는 이 리포에 푸시하는 GitHub App에 `workflows` 스코프가 없어 브랜치 푸시로 못 바꾸므로, 워크플로 수정은 웹 에디터로 하고 `docs/*.workflow.yml` 사본을 함께 유지합니다. 문서와 실제 파일을 주석 줄을 뺀 본문으로 비교하면 세 워크플로 모두 차이가 없습니다.
+
+### GitHub Pages 라이브 확인
+
+2026-12-20 02시경에 라이브 사이트를 직접 호출한 결과입니다.
+
+| 경로 | 응답 | 크기 |
+| --- | --- | --- |
+| `/damon-chat-desk/` | 200 | 1,347B (HTML) |
+| `/damon-chat-desk/assets/index-By8P4R_G.js` | 200 | 444,248B |
+| `/damon-chat-desk/assets/index-BWwfVwkS.css` | 200 | 55,447B |
+| `/damon-chat-desk/sw.js` | 200 | 1,687B · 셸 버전 `a7c651af` |
+| `/damon-chat-desk/manifest.webmanifest` | 200 | 710B |
+| `/damon-chat-desk/icons/icon-192.png` | 200 | 2,169B |
+
+라이브 `index-By8P4R_G.js`·`index-BWwfVwkS.css`·`sw.js`의 버전 해시 `a7c651af`는 `bbf0d74`을 `VITE_BASE_PATH=/damon-chat-desk/`로 로컬 빌드한 산출물과 같은 값입니다. 마지막 배포는 PR #22 머지 직후인 12-12 12:58 KST의 deploy #21이며, 그 뒤 12-13에 열린 PR #23은 ci·bombadil만 돌리고 머지되지 않아 배포는 일어나지 않았습니다.
+
+## 10. 검증 — 직접 돌린 명령과 숫자
+
+체크아웃한 `bbf0d74`에서 Node 22.13.0 / npm 10.9.2로 다시 돌린 값입니다.
+
+```text
+npm ci                     → 58 packages, found 0 vulnerabilities
+npx tsc --noEmit           → 통과 (strict, TypeScript 7.0.2)
+npm test                   → 39 files · 396 tests passed · 2.83s (vitest 5.1.2)
+npm run test:coverage      → All files: 76.47% stmts · 68.02% branch · 73.06% funcs · 79.39% lines
+npm run build              → JS 444.23kB (gzip 137.20) · CSS 55.44kB (gzip 10.44) · sw.js 1.68kB (gzip 0.83)
+                             index.html 1.31kB · 65 modules · 241ms
+VITE_BASE_PATH=/damon-chat-desk/ npm run build
+                           → index-By8P4R_G.js 444.24kB (gzip 137.21) · index-BWwfVwkS.css 55.44kB
+npm run typecheck:bombadil → 통과
+```
+
+설치된 실제 버전은 `vite` 8.4.1 · `@vitejs/plugin-react` 6.3.1 · `vitest` 5.1.2 · `@vitest/coverage-v8` 5.1.2 · `typescript` 7.0.2 · `@antithesishq/bombadil` 0.8.0 · `react` 19.3.1입니다. 테스트 시간은 같은 리포를 이전 `node_modules`(vitest 3.2.7)로 돌렸을 때 3.90초였다가 vitest 5.1.2에서 2.83초로 줄었습니다(단일 로컬 측정).
+
+자주 쓰는 검증 명령은 이 여섯 줄입니다.
+
+```bash
+npm ci && npx tsc --noEmit && npm test
+npm run test:coverage
+npm run build && VITE_BASE_PATH=/damon-chat-desk/ npm run build
+npm run typecheck:bombadil
+BOMBADIL_ORIGIN=http://127.0.0.1:4173/ npm run test:bombadil   # preview(4173)가 떠 있을 때
+gh run list -R developjik/damon-chat-desk --limit 120 --json workflowName,conclusion,createdAt
+```
+
+## 11. 어긋남과 한계
+
+1. **README의 테스트 수가 350개에서 멈춰 있습니다.** README 세 곳(기능 목록 · 명령 표 · 배포 단계)이 "350개"라고 적는데 실제는 396개입니다. PR #11(11-20)이 264→350으로 맞춘 뒤 PR #19가 396으로 늘리면서 README를 고치지 않았습니다.
+2. **README 스택이 "Vite 6 + React 19 + TypeScript (strict)"라고 적습니다.** `package.json`은 `vite` ^8.4.1 · `typescript` 7.0.2 · `@vitejs/plugin-react` ^6.3.1입니다. PR #18과 #22가 올린 스택과 README가 한 메이저씩 어긋나 있습니다.
+3. **README에 PWA·오프라인 셸 설명이 없습니다.** `manifest`·`sw.js`·서비스 워커·오프라인을 README에서 검색하면 0건입니다. PR #19는 27개 파일을 바꿨지만 README는 건드리지 않았습니다.
+4. **README·데모가 가리키는 코어 기준이 v0.8.0인데 상류는 v0.9.0입니다.** README는 `damon-agent-core` v0.8.0 기준이라고 적고, 데모 hello도 `damon-agent-core 0.8.0 (simulated)`입니다. `damon-agent-core` 릴리스 v0.9.0은 2026-11-22에 나와 `Cargo.toml`도 0.9.0입니다.
+5. **`coverage/` HTML 산출물 53파일이 저장소에 커밋돼 있습니다.** `.gitignore`가 `coverage/`를 무시하지 않아 `npm run test:coverage`를 돌리면 추적 중인 파일 53개가 바뀌고, vitest 5의 새 커버리지 산출물 파일 4개가 untracked로 생깁니다(이 글 확인 중 실제로 그랬고, 되돌렸습니다).
+6. **Vite 8 설정 로더 경고가 매 빌드에 남습니다.** `vite.config.ts`의 확장자 없는 두 import(`./src/lib/hosting`·`./src/lib/pwa-build`) 때문이고, 다음 Vite 메이저에서 기본 로더가 바뀌면 빌드가 깨질 수 있습니다.
+7. **열린 dependabot PR #23이 12-13부터 대기 중입니다.** `@antithesishq/bombadil` 0.8.1과 `vite` ^8.4.2입니다. 0.8.1이 이 리포가 우회한 `TypeText` 크래시를 고쳤는지는 확인하지 않았습니다.
+8. **실제 모바일 기기에서의 PWA 설치는 검증되지 않았습니다.** PR #19 본문도 iOS/Android 기기 홈 화면 설치와 소프트 키보드 동작은 Linux VM에서 확인할 수 없다고 적었고, `visualViewport` 로직은 단위 테스트(4개)만 있습니다.
+9. **도그푸딩은 CI 게이트가 아닙니다.** 수동 실행 예시이고 소스 커밋 두 개를 고정하며, 가드 패키지 0.1.1과 내장 trace 0.1.0의 버전 표기가 다릅니다. 와이어 순서 커버리지와 실제 LLM 프로바이더 검증도 범위 밖입니다.
+10. **Bombadil 성공 실행은 매번 5분 예산을 거의 다 씁니다.** 성공 19회의 실제 소요가 324~335초이고, 바뀐 커밋을 연달아 푸시하면 `cancel-in-progress`로 이전 실행이 취소됩니다(취소 7회). PR #19처럼 커밋이 많으면 한 번의 초록불까지 여러 번의 취소가 나옵니다.
+11. **Vite 6과 Vite 8의 빌드 시간 비교는 단일 로컬 측정입니다.** 1.16초 대 241ms는 이 컨테이너 한 번의 실행 결과이고, 번들 크기 차이(−3.88kB)처럼 반복 측정으로 일반화하지 않았습니다.
+
+## 12. 마치며
+
+EP 4의 마지막 문장은 "얇게 만드는 일은 판단을 지우는 일이 아니라 판단을 한 곳에 모으는 일"이었습니다. 한 달 뒤 이 리포에 남은 것도 같은 방향의 세 가지 규칙이었습니다. **업그레이드는 짝을 함께 올린다**(네 dependabot PR이 모두 ERESOLVE로 실패한 뒤 한 PR로 묶었습니다). **캐시는 셸에만, 데몬 답은 절대 캐시하지 않는다**(그래야 오프라인 화면이 살아 있는 데몬인 척하지 않습니다). **상태는 스트림이 아는 것과 데몬 원장이 아는 것을 구분해 합친다**(4초 폴링은 자기 턴에 양보하고, 로컬 `idle`은 남의 `busy`를 덮지 않습니다).
+
+테스트는 223개에서 396개가 됐고 번들은 375kB에서 444kB가 됐습니다. 숫자가 커진 만큼 다음에 손댄다면 README의 350개·Vite 6 표기와 PWA 항목을 현행화하고, 열린 #23을 정리하고, 실제 모바일 기기에서 한 번 설치해 보는 순서가 맞습니다.
+
+- 코드: [github.com/developjik/damon-chat-desk](https://github.com/developjik/damon-chat-desk)
+- 데모: [developjik.github.io/damon-chat-desk](https://developjik.github.io/damon-chat-desk/)
+- 주요 PR: [#9 프로토콜 v2](https://github.com/developjik/damon-chat-desk/pull/9) · [#10 세션 상태](https://github.com/developjik/damon-chat-desk/pull/10) · [#12 Bombadil](https://github.com/developjik/damon-chat-desk/pull/12) · [#18 Vite 8·Vitest 5 업그레이드](https://github.com/developjik/damon-chat-desk/pull/18) · [#19 모바일 PWA](https://github.com/developjik/damon-chat-desk/pull/19) · [#20 도그푸딩](https://github.com/developjik/damon-chat-desk/pull/20) · [#22 plugin-react 6.3.1·Vite 8.4.1](https://github.com/developjik/damon-chat-desk/pull/22)
+- 전편: [damon-chat-desk 구축기](/posts/damon-chat-desk-build-log)
+- 함께 보기: [damon-agent-core 구축기](/posts/damon-agent-core-build-log) · [proofshot 구축기](/posts/proofshot-build-log) · [agent-ui-guard 구축기](/posts/agent-ui-guard-build-log) · [developjik.dev UI 리프레시 운영기](/posts/developjik-dev-ui-refresh-build-log)
