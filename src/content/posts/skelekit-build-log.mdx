@@ -1,0 +1,259 @@
+---
+title: 'skelekit 구축기 — 스펙 3묶음으로 Vite 뼈대 하나에서 아케이드 게임과 마감 보드를 뽑고, 코어 8파일 바이트 동일을 증명하기'
+date: '2026-12-19'
+description: 'skelekit는 Kiroween 2026 Skeleton Crew를 위해 만든 스펙 주도 스켈레톤 템플릿입니다. Vite + 바닐라 TypeScript, 런타임 의존성 0개, 코어 5모듈 493줄 위에 스펙 3묶음으로 캔버스 게임 Grave Dash와 마감 보드 OppBoard를 각각 만들었고, 코어 8파일은 세 벌 모두 바이트 동일입니다(diff -r 0차이·md5 8종×3). 테스트 113개(27+43+43), 빌드 JS 5.84·16.39·21.09kB, 40건 KST D-day 데이터셋, CI 12회(실패 2는 고의 탐침), Pages 3본 200, 그리고 문서와 코드가 어긋난 자리들.'
+tags: ['TypeScript', 'Vite', '아키텍처', '테스트', '에이전트']
+series: 'build-logs'
+seriesPart: 23
+---
+
+# skelekit 구축기 — 스펙 3묶음으로 Vite 뼈대 하나에서 아케이드 게임과 마감 보드를 뽑고, 코어 8파일 바이트 동일을 증명하기
+
+Vite + 바닐라 TypeScript 뼈대 하나가 캔버스 아케이드 게임도, 마감 데이터 보드도 되어야 한다면 — 그 주장을 증명하는 가장 단단한 방법은 `diff -r template/src/core apps/*/src/core`가 아무것도 출력하지 않는 것입니다. **skelekit**(`developjik/skelekit`)은 Kiroween 2026의 Skeleton Crew 트랙을 겨냥해 만든 스펙 주도 스켈레톤 템플릿입니다. 손으로 쓴 것은 steering 3문서와 스펙 3묶음, 40건 데이터셋이고, 템플릿과 두 앱의 코드는 스펙을 받은 Kiro 에이전트가 만들었다고 리포는 적습니다. 이 글은 그 주장의 근거와, 직접 클론해 돌린 수치, 그리고 문서와 코드가 어긋난 자리들입니다.
+
+- 코드: [github.com/developjik/skelekit](https://github.com/developjik/skelekit) (MIT)
+- 스펙: [steering 3문서](https://github.com/developjik/skelekit/tree/main/.kiro/steering) · [skelekit-core](https://github.com/developjik/skelekit/tree/main/.kiro/specs/skelekit-core) · [app-grave-dash](https://github.com/developjik/skelekit/tree/main/.kiro/specs/app-grave-dash) · [app-oppboard](https://github.com/developjik/skelekit/tree/main/.kiro/specs/app-oppboard)
+- 문서: [template/README.md](https://github.com/developjik/skelekit/blob/main/template/README.md) · [Kiro 사용기](https://github.com/developjik/skelekit/blob/main/docs/kiro-usage-story.md) · [Devpost 제출 초안](https://github.com/developjik/skelekit/blob/main/docs/devpost-submission.md)
+- 라이브 데모: [developjik.github.io/skelekit](https://developjik.github.io/skelekit/) · [Grave Dash](https://developjik.github.io/skelekit/grave-dash/) · [OppBoard](https://developjik.github.io/skelekit/oppboard/)
+- 함께 보기: [plugin-tools 구축기](/posts/plugin-tools-build-log) · [spec-studio 구축기](/posts/spec-studio-build-log) · [agent-ball 구축기](/posts/agent-ball-build-log) · [훅과 스킬 가이드](/posts/claude-code-hooks-skills-guide) · [에이전트 도구 묶음](/posts/agent-tooling-suite-on-npm) · [Vitest 실전 입문](/posts/vitest-testing-primer)
+
+| 항목 | 값 (2026-12-19 실측, `main` `9743580`, 2026-12-12) |
+| --- | --- |
+| 저장소 | `developjik/skelekit` — 공개·MIT·스타 0·포크 0·이슈 0·PR 7(모두 머지)·릴리스 1(`demo-video-v1`) |
+| 구성 | `template/`(뼈대) · `apps/grave-dash` · `apps/oppboard` · `.kiro/`(steering 3 + spec 3묶음) — 추적 파일 92개 |
+| 소스 | 코어 5모듈 **493줄** — `store.ts` 77 · `router.ts` 132 · `loop.ts` 111 · `ui.ts` 91 · `assets.ts` 82 + 코어 테스트 3파일 345줄 · 앱 고유 1,381줄(Grave Dash) + 1,243줄(OppBoard) · 런타임 npm 의존성 **0개**(devDeps 4: vite·typescript·tsx·@types/node) |
+| 스펙 | steering 3파일 84줄 · spec 3묶음 317줄 + 데이터 482줄 · `tasks.md` 마커 **44/44 `[D]`** |
+| 테스트 | `tsx --test` — template **27**(3 suite) · grave-dash **43**(5 suite) · oppboard **43**(7 suite) = **113개 통과·실패 0** |
+| 빌드 | `tsc --noEmit && vite build` — JS 5.84·16.39·21.09kB(gzip 2.54·6.27·8.28) · CSS 0.72·2.83·7.88kB |
+| CI | 워크플로 2개(`CI`, `Deploy to GitHub Pages`) — ubuntu-latest·Node 20.20.2·matrix 3프로젝트·액션 커밋 SHA 고정. 마지막 `CI` 실행 `48928170577` success(03:59:20Z→04:02:18Z, 작업 13~17초) |
+| 이력 | 커밋 34(developjik 29·dependabot 5) · 머지 PR 7 · CI 12회(성공 10·실패 2=고의 탐침) · Deploy 14회(성공 11·취소 3) · GitHub Pages 3본 HTTP 200 |
+
+이 글은 기능 소개가 아니라, "뼈대를 제품으로 삼고 앱 둘로 그 뼈대를 시험한다"는 결정이 남긴 것들입니다. ① 리포의 모양과 커밋 16분, ② steering과 스펙 3묶음, ③ 코어 5모듈 493줄, ④ 같은 뼈에서 자란 게임과 보드, ⑤ 바이트 동일 증명, ⑥ 오늘 직접 돌린 실측, ⑦ CI·배포·Dependabot 이력, ⑧ 어긋남과 한계 순입니다.
+
+## 1. 리포의 모양 — 뼈대 하나, 앱 둘, 스펙 셋
+
+README의 한 줄이 전부입니다. *"One skeleton, very different apps."* 게임 엔진과 생산성 보드가 같은 뼈에서 자랄 수 있으면 뼈대는 일한 것이고, 그래서 제출 문서는 가장 먼 두 앱을 골랐다고 적습니다.
+
+```
+skelekit/                                     추적 파일 92
+  .kiro/
+    steering/   product.md · tech.md · structure.md             84줄
+    specs/
+      skelekit-core/   requirements · design · tasks            14 task
+      app-grave-dash/  requirements · design · tasks            17 task
+      app-oppboard/    requirements · design · tasks            13 task
+                       + data/opportunities.json (40건)         482줄
+  template/                                    16 files
+    src/core/   store.ts · router.ts · loop.ts · ui.ts · assets.ts + 3 tests
+    src/main.ts · src/theme.css · index.html · vite.config.ts · tsconfig.json
+  apps/
+    grave-dash/   App 1 — one-button canvas game                23 files
+    oppboard/     App 2 — opportunity deadline board            24 files
+  docs/                                        9 files
+    devpost-submission.md · kiro-usage-story.md · demo-video-script.md
+    demo-subtitles.srt · screenshots/ 5장
+  .github/  workflows/ci.yml · workflows/deploy.yml · dependabot.yml
+```
+
+초기 커밋 다섯 개의 시각이 이 리포의 성격을 보여 줍니다.
+
+| 커밋 | 시각 (2026-11-20 KST) | 메시지 | 변경 |
+| --- | --- | --- | --- |
+| `bfc8b35` | 22:19:32 | `chore(repo): steering docs, spec packs, oppboard dataset` | 16파일 +951 |
+| `e1ea29f` | 22:22:33 | `feat(template): skelekit core skeleton (spec: skelekit-core)` | 17파일 +2,927/−14 |
+| `f4e63c9` | 22:26:21 | `feat(grave-dash): App 1 from skelekit (spec: app-grave-dash)` | 24파일 +4,200/−17 |
+| `1f47435` | 22:36:05 | `feat(oppboard): App 2 from skelekit (spec: app-oppboard)` | 25파일 +4,529/−12 |
+| `38b1695` | 22:36:36 | `chore(specs): flip app-oppboard task markers to done` | `[P]`→`[D]` 1줄 |
+
+커밋 시각만 보면 스펙 문서 커밋에서 16분 33초 뒤에 두 번째 앱 커밋까지 찍혔습니다. 다만 이는 커밋 시각일 뿐 Kiro 생성에 걸린 실제 시간이나 실행 로그는 리포에 없어 확인할 수 없습니다. 리포가 근거로 내미는 것은 커밋 메시지의 `(spec: …)` 참조, `tasks.md`의 `[D]` 마커 44개, `docs/kiro-usage-story.md`의 서술입니다.
+
+## 2. 스펙 3묶음과 steering — 계약을 문서로 박아 두기
+
+steering 3문서가 무엇을 뼈대로 볼지 정하고, 앱은 그 위에서 자기 얼굴만 입힙니다. `tech.md`의 규칙 여섯 줄이 이 리포의 헌법입니다.
+
+1. `template/src/core/**`는 앱과 무관해야 한다. 게임·보드를 아는 코드는 앱에 둔다.
+2. 앱은 `src/theme.css` 토큰만 덮어쓴다. `core/`는 고치지 않는다. 고칠 일이 생기면 `template/`에서 한 번 고치고 다시 복사한다.
+3. TypeScript `strict: true`, 코어에 `any` 금지.
+4. 영속은 `store.ts`로만. 앱에서 `localStorage` 직접 호출 금지.
+5. 게임은 `loop.ts`, 대시보드는 `router.ts` + `ui.ts`. 둘 다 `store.ts`·`assets.ts`를 쓸 수 있다.
+6. 접근성 바닥선: 보드는 키보드 조작, 게임은 조작법을 화면에 표시.
+
+스펙 묶음은 세 파일(`requirements.md` · `design.md` · `tasks.md`)이고, 태스크 번호는 `1.x` 스캐폴드, `2.x` 코어 기능, `3.x` 다듬기, `4.x` 검증·배포로 통일돼 있습니다. `tasks.md` 마커는 44개 전부 `[D]`이고, 각 커밋 메시지가 자기 스펙을 가리킵니다.
+
+- **skelekit-core** — `createStore` / `createRouter`+순수 `matchRoute` / `createLoop` / `h`·`mount`·`clear` / `loadAssets`의 시그니처와 "부채 상한 250ms", "실패 시 실패 키로 reject" 같은 동작까지 설계 문서에 못 박았습니다.
+- **app-grave-dash** — 960×540 논리 좌표, `gravity 2600 px/s²`, `hop vy −880 px/s`, 속도 320→740, 스폰 간격 0.75~1.6초, 저장 키 `gd:best`·`gd:muted`.
+- **app-oppboard** — 40건 데이터셋(스펙 첨부 `data/opportunities.json`을 손대지 말고 그대로 복사하라고 태스크 2.1에 적음), KST D-day 계산, 해시 쿼리 필터 `#/board?type=&q=`, 핀 저장 키 `ob:pins`, 키보드 맵.
+
+데이터셋은 실제로 스펙 첨부(JSON 배열 40건)를 그대로 감싸 `{ updatedAt: "2026-11-20", items: [...] }`로 옮겼습니다. 두 파일의 40건을 깊이 비교하면 동일합니다. 구성은 hackathon 15·contest 15·job 10, 마감일은 2026-11-13부터 2026-12-11까지, 40건 모두 `https://` URL과 8개 필수 필드를 갖췄습니다.
+
+## 3. 코어 5모듈, 493줄 — 어느 앱도 서로를 모르는 뼈대
+
+| 모듈 | 줄 | 계약 | 테스트 |
+| --- | --- | --- | --- |
+| `store.ts` | 77 | `createStore<T>(key, initial)` → `get`·`set`·`subscribe`·`reset`. `skelekit:<key>`에 JSON 영속, 읽기 실패·저장 실패는 조용히 메모리로 저하 | 10개 |
+| `router.ts` | 132 | `createRouter({ routes, onNavigate })` + 순수 `matchRoute(hash, routes)`. 세그먼트 정확 일치·`:param` 캡처(URI 디코드)·첫 매치 승리, 미매치는 첫 라우트 폴백 | 9개(`matchRoute`만) |
+| `loop.ts` | 111 | `createLoop({ stepMs, update, render })`. 누산기 고정 스텝, `update(dt)`는 초 단위, 부채 상한 250ms, EMA 0.1 FPS, `render(alpha, fps)` | 8개(가짜 rAF) |
+| `ui.ts` | 91 | `h(tag, props, ...children)`·`mount`·`clear`. `class`·`style`·`dataset`·`on*` 이벤트·임의 속성 | 없음 |
+| `assets.ts` | 82 | `loadAssets(manifest, onProgress)` — 확장자로 Image/Audio 구분, `Promise.all`, 실패 키로 reject | 없음 |
+
+`loop.ts`의 심장은 이 여덟 줄입니다. 탭 복귀 때 몰려 오는 프레임을 250ms로 깎아 스파이럴 오브 데스를 막고, 남은 누산기를 알파로 넘깁니다.
+
+```ts
+const elapsed = Math.min(now - lastTime, MAX_DEBT_MS); // 250ms
+lastTime = now;
+accumulator += elapsed;
+// ...
+while (accumulator >= stepMs) {
+  update(stepSec);
+  accumulator -= stepMs;
+}
+render(accumulator / stepMs, fps);
+```
+
+`pause()`는 rAF 스케줄은 유지한 채 몸통만 건너뛰고, `resume()`은 `lastTime = null`로 되돌려 일시정지 동안의 시간을 부채로 쌓지 않습니다. `router.ts`는 `window.location.hash`나 라우트를 다 해석하지 못하면 첫 라우트로 떨어집니다.
+
+```ts
+const result = matchRoute(hash || '#/', routes);
+if (result) return { ...result, path: hash };
+return { route: routes[0], params: {}, path: routes[0].path };
+```
+
+`store.ts`는 `JSON.parse`와 `localStorage.setItem`을 각각 `try`로 감쌉니다. 저장소가 막혔거나 용량이 꽉 차도 예외를 밖으로 던지지 않고 메모리 상태로 계속 돕니다. `subscribe`는 `Set`에 담아 구독 해제 함수를 돌려주고, `set`에서는 구독자에게 동기로 알립니다. 코어에는 `any`가 한 개도 없고, 세 앱의 `tsc --noEmit`이 `strict: true`로 통과합니다.
+
+## 4. 같은 뼈에서 게임과 보드 — Grave Dash와 OppBoard
+
+| | Grave Dash | OppBoard |
+| --- | --- | --- |
+| 코어에서 쓰는 모듈 | `loop` · `store` · `router` · `ui` | `store` · `router` · `ui` (`loop`·`assets` 미사용) |
+| 앱 고유 소스 | `main` 176 · `game` 353 · `renderer` 474 · `physics` 45 · `spawner` 69 · `audio` 63 · `theme.css` 201 = **1,381줄** | `main` 37 · `board` 450 · `about` 75 · `header` 27 · `data/index` 113 · `theme.css` 114 · `app.css` 427 = **1,243줄** |
+| 저장 키 | `gd:best` · `gd:muted`(기본 `true`) | `ob:pins` |
+| 화면 | 해시 라우트 `#/title` → `#/run` → `#/over` | 해시 라우트 `#/board` · `#/about`, 필터는 `#/board?type=&q=` |
+| 자체 테스트 | 43 = 코어 27 + hop physics 7 + spawner bounds 9 | 43 = 코어 27 + loadOpportunities 5 + dday 5/4/2 |
+
+**Grave Dash**는 캔버스 게임입니다. 유령이 자동으로 달리고 Space·클릭·탭 한 번으로 뛰며, 무덤돌과 게이트가 장애물, 해골이 +50점, 생존 10점/초입니다. 물리는 `physics.ts`에 순수 함수(`simulateStep`, `simulateHop`)로 빼고 `GRAVITY = 2600`, `HOP_VY = −880`, `GROUND_Y = 0`으로 고정했습니다. 충돌은 플레이어 박스 34×40에서 6px 안쪽으로 줄인 AABB이고, 게이트는 위 막대와 양쪽 8px 기둥을 따로 검사하는 합성 히트박스입니다. 15초마다 티어가 오르며 `worldSpeed(tier) = min(320 + 60·tier, 740)`, `spawnInterval(tier) = clamp(1.6 − 0.15·tier, 0.75, 1.6)`이고 게임 루프에서 ±0.1초 흔들림을 더합니다(티어 5 → 0.85초, 티어 6 → 0.75초, 티어 7 → 속도 상한 740). 죽으면 0.4초 정지 화면 뒤 `#/over`로 넘어가고, 최고점은 `store`의 `skelekit:gd:best`에 남습니다. 소리는 WebAudio 오실레이터 네 개(hop square 300→420Hz 80ms, collect sine 660→990Hz 120ms, death sawtooth 220→60Hz 400ms, tier-up sine 440→660Hz 150ms)를 첫 제스처 뒤 지연 생성하고 기본 음소거입니다.
+
+**OppBoard**는 같은 뼈로 만든 정반대의 앱입니다. `loop.ts`를 한 번도 불러오지 않고, DOM만 씁니다. 40건을 마감 오름차순으로 세우고 핀 고정 → 열린 것 → 닫힌 것 순으로 섹션을 나눕니다. 핀은 `ob:pins`에, 필터(`type`·`q`)는 해시에 둡니다. D-day는 `toLocaleDateString('en-CA', { timeZone: 'Asia/Seoul' })`로 양쪽 날짜를 KST의 `YYYY-MM-DD`로 바꾼 뒤 UTC 자정 차이를 일 단위로 반올림합니다. 칩 등급은 `ddayClass`: `d < 0` closed, `d < 3` danger, `d < 7` warn, 그 위 calm이고 라벨은 `ddayLabel`: `d < 0`이면 `마감`, 아니면 `D-<d>`입니다. 키보드는 `/` 검색 포커스, ↑↓ 카드 이동, `p` 핀, Enter 새 탭 열기, Esc 검색 비우기. 로딩 스피너도, 비동기 요청도 없이 40건을 한 번에 그립니다.
+
+두 앱의 공통점은 코어 코드 8파일이 글자 하나 다르지 않다는 것, 그리고 렌더링 결과가 가볍다는 것입니다. OppBoard의 JS 21.09kB에는 40건 한글 데이터셋과 검색·필터·키보드 로직이 모두 들어 있습니다.
+
+## 5. "코어 바이트 동일"이라는 제출물
+
+제출 문서의 핵심 주장은 이 한 줄입니다. 두 앱을 만든 뒤 `diff -r template/src/core apps/*/src/core`가 아무것도 보고하지 않는다 — 아무도 뼈대를 고치지 않았다.
+
+```bash
+$ diff -r template/src/core apps/grave-dash/src/core && echo "ident"
+ident
+$ diff -r template/src/core apps/oppboard/src/core && echo "ident"
+ident
+```
+
+코어 디렉터리는 소스 5파일과 테스트 3파일, 모두 8파일이고, 8개 md5가 세 벌씩 정확히 세 번 나타납니다.
+
+```
+      3 23c2e805a351b2e156e2a817e78c3d43   (ui.ts)
+      3 7413a8944263ee1fce52a029e45c331e7   (assets.ts)
+      3 78bbb099f44e98fa96761ca9892cdbd0   (store.ts)
+      3 7def7adda1d5fe9e0adb3014949df1ef   (router.ts)
+      3 866debc4768859dac7d141b5d046128f   (store.test.ts)
+      3 98210c56271e53b358cc88ce0c595448   (router.test.ts)
+      3 cf3cc89e5b0715197867cdccc99bb8d3   (loop.test.ts)
+      3 f28708b53d0f9ba07adc2275fcdf94eb   (loop.ts)
+```
+
+다만 실제로 지켜진 경계는 "테마만 바꾼다"가 아니라 "`src/core/`를 건드리지 않는다"입니다. `theme.css`는 토큰만 갈아끼우지 않고 앱마다 새 토큰을 더했습니다(템플릿 61줄 → Grave Dash 201줄, OppBoard 114줄). OppBoard는 `app.css` 427줄을 따로 추가합니다. 그래도 코어 8파일에는 손이 닿지 않았습니다.
+
+또 하나, 5모듈은 전부를 쓰는 세트가 아닙니다. 두 앱 모두 `assets.ts`를 import하지 않고(그리고 `assets.ts`에는 테스트도 없습니다), OppBoard는 `loop.ts`조차 부르지 않습니다. "모듈은 골라 쓰는 것"이라는 설계가 실제 앱 둘로 확인된 셈입니다.
+
+## 6. 오늘 직접 돌린 실측
+
+2026-12-19 KST, 이 리눅스 컨테이너에서 `main`(`9743580`)을 클론해 **Node v22.20.0**(npm 10.9.3)으로 돌렸습니다. CI는 Node 20.20.2에서 돕니다.
+
+| 명령 | 결과 |
+| --- | --- |
+| `npm ci` ×3 | 프로젝트마다 16패키지 설치(devDeps 4종의 전이 의존성) |
+| `npm test` — template | **27 통과·0 실패**, 3 suite(`createStore` 10 · `matchRoute` 9 · `createLoop` 8), 395.9ms |
+| `npm test` — grave-dash | **43 통과·0 실패**, 5 suite(+ `hop physics` 7 · `spawner bounds` 9), 505.7ms |
+| `npm test` — oppboard | **43 통과·0 실패**, 7 suite(+ `loadOpportunities()` 5 · `dday()` 5 · `ddayClass()` 4 · `ddayLabel()` 2), 559.9ms |
+| `npm run build` ×3 | `tsc --noEmit` 통과 → vite build 성공(아래 표) |
+| `diff -r …` ×2 | 출력 없음, exit 0 |
+
+세 테스트 실행 모두 첫 실행은 tsx 변환 때문에 1.1~2.4초가 걸렸고, 위 숫자는 예열된 뒤의 값입니다. 빌드 산출물은 이렇습니다.
+
+| 프로젝트 | 변환 모듈 | JS | gzip | CSS | gzip | index.html |
+| --- | --- | --- | --- | --- | --- | --- |
+| template | 7 | 5.84 kB | 2.54 kB | 0.72 kB | 0.42 kB | 0.55 kB |
+| grave-dash | 13 | 16.39 kB | 6.27 kB | 2.83 kB | 1.10 kB | 0.57 kB |
+| oppboard | 13 | 21.09 kB | 8.28 kB | 7.88 kB | 2.11 kB | 0.59 kB |
+
+**물리 실측.** `simulateHop(dt)`을 직접 불러 잰 값입니다. 60Hz 이산 스텝은 해석값보다 살짝 낮게 나오는데, 테스트 허용 범위(136~160px, 0.62~0.74s) 안입니다.
+
+| dt | apex | airtime |
+| --- | --- | --- |
+| 1/60초 | 141.67 px | 0.667 s |
+| 1/1000초 | 148.48 px | 0.676 s |
+| 해석값 `v²/2g` · `2v/g` | 148.92 px | 0.677 s |
+
+**데이터셋의 신선도.** `dday(deadline, now)`에 직접 시각을 넣어 세었습니다. 2026-11-20 정오 KST 기준으로는 39건 열림·1건 마감이었는데, 오늘 2026-12-19 기준으로는 **40건 전부 마감**입니다(가장 늦은 마감이 2026-12-11, D-day 범위 −36~−8). 정적 스냅샷이라 설계대로지만, 라이브 보드에 지금 들어가면 40건이 모두 `Closed (40)`으로 접히고 통계 스트립의 Nearest는 `—`가 됩니다.
+
+**배포 확인.** GitHub Pages 세 URL(랜딩·grave-dash·oppboard)이 모두 HTTP 200을 돌려줍니다. 릴리스 `demo-video-v1`의 `skelekit-demo.mp4`는 3,666,748바이트, 1:54 1080p 무음+자막이고 자막 `.srt`는 14개 큐가 01:50에 끝납니다.
+
+## 7. CI·배포·Dependabot·이력
+
+**CI**는 `.github/workflows/ci.yml` 하나입니다. `main` push와 모든 PR에서 `ubuntu-latest`·Node 20·`matrix.project: [template, apps/grave-dash, apps/oppboard]`로 돌며, 각 행은 `npm ci` → `npm test` → `npm run build`입니다. 기본 권한은 `contents: read`뿐이고, `actions/checkout@3d3c42e5…`(v7)·`actions/setup-node@8fccf151…`(v7) 커밋 SHA로 고정돼 있습니다. 마지막 실행 `48928170577`(12-12, `9743580`)은 success로 03:59:20Z→04:02:18Z(2분 58초), 세 작업은 각각 13~17초에 끝났고 로그에는 Node v20.20.2로 찍힙니다.
+
+이 CI가 세워진 과정이 리포 이력에서 가장 재미있는 부분입니다(2026-11-24, PR #5·DEV-41).
+
+| 커밋 | 시각(KST) | 무슨 일 |
+| --- | --- | --- |
+| `9991b02` | 12:29 | 워크플로를 `.github/workflows/.github/workflows/ci.yml`에 커밋 — GitHub은 저장소 루트의 `.github/workflows/`만 읽으므로 실행 0회 |
+| `467b9cc` | 12:32 | `Rename … to .github/workflows/ci.yml`로 경로 수정 |
+| `9ccc684` | 12:37 | `node-version: 22` → `20` |
+| `2732d63` | 12:40 | `DEV41 deliberate failing test probe`(`throw new Error('expected negative CI probe')`) 추가 → CI 실패(`45321093959`) |
+| `89dc30a` | 12:41 | 탐침 제거 → success |
+| `4457b2b` | 12:45 | 탐침을 다시 추가 → CI 실패(`45321719137`) |
+| `b86da3b` | 12:47 | 탐침 제거 → success, `f8f98db`로 머지 |
+
+즉 CI 실행 12회 중 성공 10회·실패 2회이고, 실패 2회는 둘 다 일부러 넣은 탐침입니다. 이어서 PR #6(DEV-38)이 액션을 커밋 SHA로 고정하고, 전역 `pages: write`·`id-token: write`를 배포 job으로만 내리고, `upload-pages-artifact`에 `include-hidden-files: true`를 붙였습니다.
+
+**Deploy to GitHub Pages**는 `main` push·수동 실행에서 돌며 `pages` concurrency로 `cancel-in-progress: true`입니다. Grave Dash와 OppBoard만 `npm ci && npm test && npm run build`하고(템플릿은 빌드하지 않음), 107줄짜리 `deploy.yml` 안의 인라인 HTML로 랜딩 페이지를 만들어 두 `dist/`를 `_site` 아래 복사한 뒤 `upload-pages-artifact` → `deploy-pages`로 배포합니다. 14회 중 성공 11회·취소 3회 — 취소 3회(`45017237365` SECURITY 푸시, `45022102825`·`45022104545` Dependabot PR #4·#2 연속 머지)는 동시성이 걸러 낸 것입니다. 마지막 실행 `48928170543`은 success(build 17초, deploy 14초).
+
+**Dependabot**은 `.github/dependabot.yml`에서 github-actions 생태계 하나만 주간 `minor-and-patch` 그룹으로 봅니다. 실제로 setup-node 4→7·checkout 4→7·upload-pages-artifact 3→5·deploy-pages 4→5(PR #1~#4, 11-22)와 setup-node 7.1.0→7.2.0(PR #7, 12-06 생성·12-12 머지)을 올렸습니다. PR #1~#4는 CI 워크플로가 생기기 전이라 검사 없이 머지됐고, PR #7만 `CI` success를 받았습니다. 원격에는 머지된 브랜치 3개(`ci/dev-41-pr-tests`, `ci/dev-38-actions-hardening`, `dependabot/github_actions/actions/upload-pages-artifact-5`)가 남아 있습니다.
+
+## 8. 직접 확인한 어긋남과 남은 한계
+
+코드와 문서를 나란히 읽고 직접 돌려 보며 찾은 어긋남입니다.
+
+- **앱 README 두 개가 템플릿 README 복사본입니다.** `apps/grave-dash/README.md`·`apps/oppboard/README.md`는 `template/README.md`와 md5(`d4f3766…`)가 같습니다. 첫 줄부터 "SkeleKit Template"이고 디렉터리 트리도 `template/` 기준이라 두 앱을 설명하지 않습니다.
+- **`.kiro/hooks/`가 없습니다.** `structure.md`의 리포 지도는 `.kiro/hooks/ — Kiro automation hooks`를 적지만 `.kiro/` 아래엔 `specs/`와 `steering/`뿐입니다.
+- **"malformed rows dropped at build/test time"은 런타임 필터입니다.** `app-oppboard` FR-1은 빌드·테스트 시점 검증이라 하지만, 실제로는 보드를 그릴 때마다 `loadOpportunities()`가 40건을 `isValidOpportunity`로 거릅니다. 빌드 스크립트에 데이터 검증 단계는 없습니다.
+- **design.md의 KST 테스트 예시 시각이 틀려 있습니다.** `2026-11-20T21:00:00Z`는 KST로 11-21 06:00이라 `D-0`인데 design은 D-1이라 적었습니다. `dday.test.ts`는 `2026-11-20T03:00:00Z`(KST 정오)로 고쳐 테스트합니다.
+- **라우터는 쿼리 문자열을 매치하지 않습니다.** `matchRoute('#/board?type=hackathon', routes)`는 `null`을 돌려줍니다. 필터 URL이 보드로 열리는 건 첫 라우트 폴백 덕분이고, `#/about?x`도 보드 뷰로 떨어집니다. 필터를 바꿀 때 라우터의 hashchange 렌더와 보드 자체 hashchange 핸들러가 둘 다 돌아 보드 뷰가 두 번 만들어지고, 검색어를 한 글자 입력할 때마다 input이 교체되어 포커스가 빠질 수 있습니다(코드 추적 결과이고, 이 컨테이너에서 Chromium이 `libnspr4` 부재로 기동하지 못해 브라우저로는 확인하지 못했습니다).
+- **테스트 27개가 코어 전부를 덮지 않습니다.** `store` 10 · `router` 9(순수 `matchRoute`만; `createRouter`·hashchange·`navigate` 미커버) · `loop` 8(`pause`·`resume` 미커버)입니다. `ui.ts`·`assets.ts`는 테스트 0개이고, 두 앱 모두 `assets.ts`를 import하지 않습니다.
+- **Dependabot 설정은 github-actions 하나뿐입니다.** 커밋 `42c949b` 메시지는 "npm·github-actions 주간 자동 업데이트"지만 `.github/dependabot.yml`의 항목은 `package-ecosystem: github-actions` 하나입니다. 세 `package-lock.json`(각 16패키지, 약 48kB)의 devDependencies 업데이트는 자동화되지 않습니다.
+- **제출 체크리스트는 미완입니다.** `docs/devpost-submission.md`는 머리말에 "마감: 2026-12-04 (D-13)" 초안 문구를 남긴 채 스크린샷 업로드·YouTube 업로드·Submit 항목이 `[ ]`입니다. 리포 기록만으로는 Kiroween 제출 여부를 확인할 수 없습니다.
+- **"앱 코드는 손으로 쓰지 않았다"에 예외가 하나 있습니다.** 생성 뒤 `e0a01e6`이 `apps/oppboard/src/views/about.ts`의 스펙 링크를 `https://github.com/`에서 실제 spec 디렉터리로 한 줄 고쳤고, `38b1695`가 `tasks.md` 4.3을 `[P]`→`[D]`로 바꿨습니다. "Kiro가 전부 생성"이라는 서술의 리포 내 근거는 커밋 메시지와 `[D]` 마커뿐입니다.
+- **"코어 바이트 동일"을 CI는 지키지 않습니다.** `diff -r`은 사람이 돌리는 검증이고 워크플로에는 `src/core` 드리프트 검사가 없습니다. 제출 문서의 "What's next"도 "CI check that fails if any app's src/core/ drifts"를 앞으로 할 일로 적고 있습니다.
+- **테마만 덮어쓴다는 규칙은 문자 그대로는 지켜지지 않았습니다.** 앱 `theme.css`는 토큰만 바꾸지 않고 새 토큰(`--sky`, `--moon` 등)을 더했고(201줄·114줄), OppBoard는 `app.css` 427줄을 추가합니다. 실제로 지켜진 경계는 `src/core/` 무수정입니다.
+- **배포 워크플로는 template를 빌드·테스트하지 않습니다.** CI matrix는 셋 다 돌지만 deploy는 두 앱만 빌드합니다.
+- **미확인.** Kiro CLI로 같은 스펙을 다시 실행해 재현하는 것(`kiro-cli`와 실행 로그가 리포에 없음), 브라우저 UI 자동 조작, CI Node 20.20.2와 로컬 Node 22.20.0의 차이입니다.
+
+## 9. 마치며
+
+skelekit을 만들며 다시 확인한 것은, **스켈레톤의 값은 "얇다"가 아니라 "앱이 그것을 고치고 싶어지지 않을 만큼 계약이 분명하다"는 데 있다**는 점입니다. 그래서 중심을 다섯 곳에 두었습니다. ① `src/core/`는 앱을 모르고 앱은 `theme.css`만 입힌다는 한 줄의 경계, ② 그 경계를 요구사항·설계·태스크 세 파일로 쪼개 쓴 스펙 3묶음, ③ `store`·`router`·`loop`·`ui`·`assets` 493줄과 부채 상한 250ms 같은 구체적 동작, ④ 서로 다른 두 앱(캔버스 게임과 DOM 보드)을 같은 코어 8파일 위에 올려 `diff -r`로 증명하기, ⑤ 테스트 113개·의존성 0개·CI matrix 3프로젝트·Pages 3본. 그 결과가 코어 493줄, 앱 고유 1,381·1,243줄, JS 5.84·16.39·21.09kB, 테스트 113개, 그리고 코어 8파일의 바이트 동일입니다.
+
+다만 이 증명은 사람이 `diff -r`을 돌릴 때만 참이고, 데이터셋은 12-11 이후 전부 마감이며, 앱 README와 몇몇 문서 문구는 여전히 템플릿 시절 그대로입니다. 다음에 손댄다면 제출 문서가 "What's next"에 적어 둔 코어 드리프트 CI 검사를 먼저 붙이는 게 순서겠습니다.
+
+자주 쓰게 될 명령 다섯 줄로 끝냅니다.
+
+```bash
+cd template        && npm install && npm test && npm run build   # 27 tests → dist 5.84 kB JS
+cd apps/grave-dash && npm install && npm test && npm run build   # 43 tests → dist 16.39 kB JS
+cd apps/oppboard   && npm install && npm test && npm run build   # 43 tests → dist 21.09 kB JS
+diff -r template/src/core apps/grave-dash/src/core              # 무출력이면 계약 준수
+diff -r template/src/core apps/oppboard/src/core                # 무출력이면 계약 준수
+```
+
+- 코드: [github.com/developjik/skelekit](https://github.com/developjik/skelekit) (MIT)
+- 스펙: [steering](https://github.com/developjik/skelekit/tree/main/.kiro/steering) · [skelekit-core design](https://github.com/developjik/skelekit/blob/main/.kiro/specs/skelekit-core/design.md) · [app-oppboard requirements](https://github.com/developjik/skelekit/blob/main/.kiro/specs/app-oppboard/requirements.md)
+- 데모: [랜딩](https://developjik.github.io/skelekit/) · [Grave Dash](https://developjik.github.io/skelekit/grave-dash/) · [OppBoard](https://developjik.github.io/skelekit/oppboard/) · [데모 영상 릴리스](https://github.com/developjik/skelekit/releases/tag/demo-video-v1)
+- 함께 보기: [plugin-tools 구축기](/posts/plugin-tools-build-log) · [spec-studio 구축기](/posts/spec-studio-build-log) · [agent-ball 구축기](/posts/agent-ball-build-log) · [훅과 스킬 가이드](/posts/claude-code-hooks-skills-guide) · [에이전트 도구 묶음](/posts/agent-tooling-suite-on-npm) · [Vitest 실전 입문](/posts/vitest-testing-primer)
