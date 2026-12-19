@@ -1,0 +1,286 @@
+---
+title: 'AI 과제 지도 한 달 운영기 — 23 PR·154커밋·199 CI로 고친 재등록 구공고 오종결·정책 승격, 484행·166테스트 실측'
+date: '2026-12-20'
+description: '2026-11-18~12-19 한 달간 PR #17~#40(사람 18건 +11,528/−399·143파일, 봇 5건)으로 assignment-map 운영과 디버깅을 기록했습니다. 210행에서 509행(병합 각주 25행을 뺀 484행)으로 늘며 터진 것들 — 룩캐스트를 8일간 오종결시킨 재등록 구공고 가드(isStaleDup), 매경 대표행 뒤집힘을 막은 propagateClosure, 클라우드네트웍스 옛 allowed 라벨이 매 병합마다 정책 승격되던 결함, 위비티 콜드스탠바이 상한 90→120→160p와 원장 4,525 ix, watchdog 4갈래 자동 진단, ROUTINE_PROMPT v1.4→v1.9, 32일 중 4일 공백과 4번의 페일오버, 199회 CI(198 success·1 cancelled), 테스트 81→166 — 을 실제 코드·수치로 정리합니다.'
+tags: ['운영', 'GitHub Actions', '테스트', 'CI/CD', 'Node.js']
+series: 'build-logs'
+seriesPart: 30
+---
+
+# AI 과제 지도 한 달 운영기 — 23 PR·154커밋·199 CI로 고친 재등록 구공고 오종결·정책 승격, 484행·166테스트 실측
+
+[AI 과제 지도(assignment-map) 구축기](/posts/assignment-map-build-log)(EP 5, 2026-11-17)는 6일 동안의 PR 16건을 다뤘습니다. 그 글은 수집기가 흰 화면이 된 장애와 18종 레퍼런스 기반 UI 개편까지였고, 마지막에 "남긴 판단과 다음 후보"를 적어 두었습니다. 이번 편은 그다음 날부터 석 달이 아니라 **꼭 한 달** — 2026-11-18 01:22 KST에 머지된 PR #17부터 2026-12-19 03:40 KST에 머지된 PR #40까지, 32일의 운영·디버깅 기록입니다.
+
+한 달 동안 원본 행은 210건에서 **509건**(채용 공고 186 · 이벤트 323)으로 늘었고, 중복 병합으로 각주가 붙은 그림자행 25건을 빼면 화면과 피드에 남는 행은 **484건**입니다. 이 글의 숫자는 2026-12-20 01시경(KST)에 `origin/main`(`4447a90`, 12-18 22:30 UTC)을 체크아웃해 직접 읽고 다시 돌려 확인한 값입니다. PR 본문에 적힌 작성 시점 테스트 수치는 "PR 본문 보고"라고 구분해 적습니다.
+
+- 코드: [github.com/developjik/assignment-map](https://github.com/developjik/assignment-map) (공개 · 스타 0 · 포크 0 · 2026-10-24 생성)
+- 사이트: [developjik.github.io/assignment-map](https://developjik.github.io/assignment-map/) · 피드 `feed.xml` · `feed.json`
+- 이번 달 마지막 PR: [PR #40 — ROUTINE_PROMPT v1.9](https://github.com/developjik/assignment-map/pull/40) · 머지 `014e4a0`
+- 전편: [AI 과제 지도(assignment-map) 구축기](/posts/assignment-map-build-log) · 함께 보기: [developjik 프로필 리포 운영기](/posts/developjik-profile-repo-build-log) · [developjik.dev UI 리프레시 운영기](/posts/developjik-dev-ui-refresh-build-log) · [외부 오픈소스 PR 24건 기여 실측기](/posts/external-oss-prs-build-log)
+
+이 글의 순서는 ① 한 달 요약 ② 중복 제거에서 재등록 구공고 가드까지 ③ 발견 계층(콜드스탠바이·원장·소스 확장) ④ watchdog와 CI ⑤ ROUTINE_PROMPT v1.4→v1.9 ⑥ 데이터·테스트 실측 ⑦ 어긋남과 한계입니다.
+
+| 항목 | 2026-11-17 (구축기 글 기준) | 2026-12-19 (이 글 실측) |
+| --- | ---: | ---: |
+| 원본 행 (채용 공고 / 이벤트) | 210 (54 / 156) | **509** (186 / 323) |
+| 화면에 남는 행 (병합 각주 제외) | 210 | **484** (166 / 318) |
+| 지금 열려 있는 기회 (심사중 제외) | 104 (33 / 71) | **251** (128 / 123) |
+| AI 정책을 명시한 진행중 항목 (그중 필수) | 75 (62) | **146** (118) |
+| 피드 발행 항목 | 104 | **251** |
+| 골든케이스 | 6/6 | 6/6 |
+| 안티-슬롭 검사 | 16체크 | 16체크 (49파일) |
+| 테스트 (node + python) | 81 (54 + 27) | **166** (137 + 29) |
+| 등록 소스 (`collector/sources.json`) | 42 | **56** (retired 9 · watch 3) |
+| `ROUTINE_PROMPT.md` | 136줄 | **164줄** (v1.2 → v1.9) |
+| PR / 머지된 커밋 (main) | 16 PR (6일) | **23 PR** (#17~#40, 봇 5) · 154커밋 |
+
+## 1. 문제 — 구축기가 끝난 다음 날부터가 운영이었다
+
+구축기 글의 숫자 210행·열림 104건은 PR #17 직전 값이었습니다. 2026-11-18 01:22 KST에 머지된 PR #17(+2,301/−100, 34파일)이 교차 소스·재게시 중복 8그룹(이벤트 3 · 채용 5)을 접으면서 열림은 104→99, 피드도 104→99로 줄었습니다. 이때 만든 규칙 다섯이 이번 달 운영의 뼈대가 됐습니다.
+
+1. **양쪽 그룹의 모든 쌍이 직접 양립해야 병합한다(합집합 금지).** 흔한 제목("개발자")이 다리가 되어 서로 무관한 직무를 한 그룹으로 끌어들이는 과병합을 끊었습니다.
+2. **대표행은 '진행 중 상태'가 1순위, '이전 대표 유지'가 2순위.** 닫힌 원본이 열린 재게시를 덮으면 열린 기회가 화면에서 사라지고, 대표 id가 뒤집히면 사용자의 관심·딥링크가 끊깁니다.
+3. **매처는 정규화 제목(년도 보존) + host 양립 판정.** 문자열 완전일치로는 매경(매경미디어 vs 매경미디어(매일경제))·비비드 그룹을 못 잡았습니다.
+4. **마감일은 그룹에서 가장 늦은 값으로.** 재게시 본문이 마감이 늘어난 본문이니까요.
+5. **중복 id는 `merged_into`로 데이터에 남긴다.** 지우지 않아야 감사가 됩니다. 대표행에는 `duplicates` 목록이 붙습니다.
+
+그 뒤 한 달 동안 299건(채용 공고 132 · 이벤트 167)이 새로 들어오면서, 구축기에는 없던 문제가 드러났습니다. **그림자행(merged_into로 숨겨진 행)에 들어온 갱신이 살아 있는 대표행으로 흘러가 잘못 닫거나, 반대로 대표행이 닫혔는데 open 그림자행이 새 대표로 뒤집히는 문제**입니다. 이 글의 절반은 그 그림자행 25개(채용 20 · 이벤트 5, 20개 그룹)와 씨름한 기록입니다.
+
+## 2. 중복 제거에서 재등록 구공고 가드까지 — 그림자행 25개
+
+### 2-1. 재방문 관측성과 URL 매처 (PR #20, 11-21 12:58 KST)
+
+첫 과제는 "열려 있는 38건 중 31건이 케이던스 초과"라는 거짓 경보였습니다. 루틴은 위비티 배지 스윕·잡코리아 검색 노출처럼 리스트 기반 확인도 매일 하고 있었지만, 그 사실이 `last_checked`에 남지 않았던 탓입니다. PR #20(+407/−46, 8파일)은 `runs/*.json`에 `checked[]`를 기록하게 하고, `collector/overdue.mjs`(62줄)가 케이던스 초과를 상세필요/리스트커버로 가르게 했습니다. 같은 PR에서 URL 매처에 랜딩/리스트 URL 가드를 넣어 aichallenge4all 5행사·위비티 cidx 3행사 과병합을 막았고, `data/dedupe_overrides.json`으로 사람 강제 병합 경로를 열었으며, `sources_family.mjs`로 28종으로 갈라져 있던 source 표기를 20패밀리로 정리했습니다(35건).
+
+### 2-2. 대표행 종결 전파 — 매경 대표행 뒤집힘 (PR #35, 12-01 03:26 KST)
+
+12-01 03:00 KST 런에서 매경 AI 광고 공모전의 대표행이 뒤집혔습니다. 대표행이 close 되었는데 그림자행이 아직 `open`이면, 다음 `dedupe` 재계산의 `pickRep`이 OPENISH를 선호해 **그림자행을 새 대표로 올리고, 종료된 대회가 open로 화면에 부활**합니다. 루틴이 당일 2차 merge로 데이터를 바로잡았지만, 코드가 틀려 있으면 다음에도 같은 일이 납니다.
+
+```js
+// merge.mjs — 대표행이 closed/gone 되면 openish 그림자행만 동기 종결한다.
+const propagateClosure = (byId, ex, status, date) => {
+  if (status !== 'closed' && status !== 'gone') return;
+  for (const r of byId.values()) {
+    if (r.merged_into !== ex.id) continue;
+    if (!['open', 'upcoming', 'judging'].includes(r.status)) continue;   // 이미 종결 상태는 건드리지 않는다
+    r.history = [...(r.history || []), { date, event: 'status_changed', from: r.status, to: status, note: `rep(${ex.id}) 종결 동기` }];
+    r.status = status;
+  }
+};
+```
+
+이미 종결 상태인 그림자행은 건드리지 않아 기존 soop 선례를 유지합니다. 회귀 테스트는 매경 시나리오(그림자 종결 → 대표 반영 → 그림자 동기 → normalize 재계산 후에도 대표 유지)와 soop 시나리오를 함께 넣었고, PR 본문 기준 129/129 통과했습니다. 같은 PR에서 T3 월간 성과 리포트 결과로 구글뉴스 kr-2·kr-3·kr-4를 `retired`로 내렸습니다(직접 채택 0).
+
+### 2-3. 재등록 구공고 가드 — 룩캐스트가 8일간 닫혀 있던 결함 (PR #37, 12-16 03:58 KST)
+
+12-08 런이 룩캐스트 공고 2건을 종결 처리했습니다. 실제로는 살아 있었고, **8일간 오종결**이었습니다. 구조는 이렇습니다. 마감 후 새 gno로 재등록된 공고가 대표행이 되면, 구 gno는 그림자행이 됩니다. 그런데 구 gno로 들어온 종결·구 마감일·evidence가 `resolveTarget`을 타고 대표행으로 흘러가, **살아 있는 재등록 공고를 닫아 버린 것**입니다. 11-28 펜타시큐리티(D-58 생존)도 같은 피해였고, 11-19 soop 규격 테스트("마감 늘어난 재게시"에서 구 공고 gone → 대표행 gone)가 오히려 이 동작을 정답으로 못박고 있었습니다.
+
+```js
+// merge.mjs — 갱신이 재등록 구공고(그림자행)에 머물렀는가.
+const resolveTarget = (byId, id) => {
+  const direct = byId.get(id);
+  if (!direct || !direct.merged_into) return direct;
+  const rep = byId.get(direct.merged_into);
+  if (!rep || isStaleDup(rep, direct)) return direct;
+  return rep;
+};
+```
+
+```js
+// dedupe.mjs — 재등록 구공고 판정의 단일 공급원.
+export const isStaleDup = (rep, dup) => {
+  const a = deadlineOfRow(dup), b = deadlineOfRow(rep);
+  if (a && b && a < b) return true;                            // ① 마감 연장 재등록
+  const c = rep.first_seen ? wasClosedBy(dup, rep.first_seen) : null;
+  const samePlatform = platformOf(rep.id) && platformOf(rep.id) === platformOf(dup.id);
+  return Boolean(samePlatform && c);                           // ② 대표행 등장 전 종결 (같은 플랫폼만)
+};
+```
+
+PR #37(+164/−25, 4파일)은 마감일이 대표행보다 이른 그림자행의 갱신을 **그 행 자체에 보관**하고 history에 `재등록 구공고 — 대표행 미전파`, run 로그에 1줄을 남기게 했습니다. 마감일이 같은 이중 게재·교차 소스는 기존대로 대표행으로 흐릅니다. soop 선례는 "같은 마감일 이중 게재(흐른다)"와 "마감 연장 재게시(막힌다)"로 분리했습니다. 구버전 merge에서 새 테스트 2건이 실패하는 것을 확인한 뒤 수정했고, PR 본문엔 131/131로 적혀 있으며 머지 커밋 `73cd3ba`에서 다시 돌린 node 테스트는 133/133 통과입니다. 실데이터 감사에서 마감일이 거슬러 바뀐 이력 7건 중 6건이 룩캐스트/R1 복구 기록이었고, 마이프랜 1건은 조기종결이 유효(채용 시 마감)해 추가 피해는 0건이었습니다. 그림자행 18개 감사에서는 마감 이른 13개가 전부 재등록, 같은 마감 5개는 이중 게재·시드였습니다.
+
+### 2-4. 판정 보강과 정책 승격 제외 (PR #38, 12-17 04:14 KST)
+
+12-17 새벽 런에서 클라우드네트웍스의 그림자행(구 gno)에 남아 있던 옛 `allowed` 라벨이 **매 병합마다 대표행으로 정책 승격(F2)** 되며 오너가 다시 붙인 표기를 되돌렸습니다. 마감일이 없는 상시채용 재등록이라 ① 마감일 비교로는 걸리지 않았습니다. 그래서 ② 신호를 추가했습니다 — **대표행이 처음 관측된 날(당일 포함) 전에 이미 닫혀 있던 게시물**(같은 플랫폼 안의 재등록에만 적용). 상태 이력을 순서대로 따라 마지막 상태로 판정하는 `wasClosedBy()`가 핵심이고, `종결 동기`로 닫힌 행은 대표행과 같은 운명이라 제외합니다. 재등록 구 공고는 `promotePolicy`(AI 정책 승격)와 확인 날짜 합산에서도 빠집니다. 구 gno를 본 것이 재등록 공고를 확인한 것은 아니니까요.
+
+이 PR은 diff가 큰데(추가 2,767줄), 실측으로 `queue/_ledger.json` 재동기화 2,539줄과 `queue/2026-12-17.json` 85줄이 대부분이고 코드·테스트·문서 변경은 그 나머지입니다. 18개 기능 PR 합계 +11,528줄 중 4,540줄이 queue 데이터(원장 4,419 + 큐 파일 121)입니다.
+
+### 2-5. 지금 데이터의 그림자행
+
+| 구분 | 그룹 | 그림자행 | 비고 |
+| --- | ---: | ---: | --- |
+| 채용 공고 (`postings.json`) | 15 | 20 | 마감 이른 재등록 13건 다수. 12-19 NC 빌드 관리 PM 계약직(50567384 → 50567306)은 열린 대표행의 그림자행 |
+| 이벤트 (`events.json`) | 5 | 5 | 매경(111903→112073), 조달청, 비비드, 공공데이터, YBM |
+| **합계** | **20** | **25** | 원본 509행 − 25 = 화면·피드 484행 |
+| 수동 강제 병합 (`dedupe_overrides.json`) | 1 | — | 매경 이중등재 1건뿐 — 매처가 놓친 것을 사람이 합친 경로는 한 달에 한 번 |
+
+## 3. 발견 계층 — 콜드스탠바이 원장과 소스 56개
+
+### 3-1. 콜드스탠바이 fetch 스윕 (PR #22, 11-21 13:18 KST)
+
+매일 03:00 KST 수집은 맥북의 Aside 루틴 세션이 돕니다. 맥북이 꺼진 날에도 **발견 계층만은 GitHub Actions가 이어 가게** 만든 것이 `collector/coldscan.mjs`(195줄)와 `fetch-candidates.yml`(매일 03:40 KST)입니다.
+
+문제는 목록의 대부분이 "이미 봤고 미채택"이라는 점이었습니다. 기추적(`events.json`)과만 대조하면 **1,274건을 신규로 오판**했습니다(2026-11-21 실측). 그래서 `queue/_ledger.json`이라는 관측 원장을 두고, 새 후보 = 파싱 결과 − 원장 − 기추적 으로 계산합니다. 첫 실행은 원장 기준선만 잡는 부트스트랩이고, 첫 기준선은 **wevity 1,351 ix · devpost 86 url · daker 24 · hn 1**, 바로 다음 실행의 새 후보는 0건(멱등)이었습니다. PR 본문 기준 115/115 통과입니다.
+
+원장과 큐는 `queue/`에 두었고, 이 경로는 `deploy.yml`의 `paths` 밖이라 Pages 재빌드를 일으키지 않습니다. 결과는 `data/`에 바로 병합하지 않고, 다음 Aside 루틴이 `ROUTINE_PROMPT §1.3`대로 소비·판정·merge 합니다. PR #23(11-21 13:40 KST, +29/−3)은 뉴스→재방문 연동 절차와 **전멸 가드**(4소스 전부 fail이면 원장·큐를 쓰지 않고 exit 1)를 더했습니다.
+
+### 3-2. 소스 확장 42 → 56 (PR #24·#25·#26, 11-21 13:54~14:36 KST)
+
+오너의 "최대한 추가" 결정으로 같은 날 세 PR이 이어졌습니다. fetch 접근 가능 경로 6개(devto-hackathons · drivendata · aicrowd · onoffmix · greeting-ats 확장: 무신사 110·컬리 68 openings 등)를 T0/T2에 넣었고(PR #24, +790/−4, 14파일, 파서 5종 + fixture 6종), 브라우저 후보 7종과 빌더 플랫폼 RSS 3종을 승격했으며(PR #25), Kaggle을 편입했습니다(PR #26, +467/−8).
+
+Kaggle 편입은 키 노출 구조를 바꿨습니다. `collector/kaggle_fetch.mjs`(35줄)가 자격 증명을 직접 읽어 파서로 흘리고, 자격 증명이 에이전트 컨텍스트를 통과하지 않습니다. 자격 증명이 없으면 exit 2로 Kaggle만 건너뛰고 notes에 `KAGGLE: no-credentials`를 남깁니다. 라이브 실측 21개/2페이지였습니다.
+
+| 티어 | 11-17 | 12-19 | active / watch / retired (12-19) |
+| --- | ---: | ---: | --- |
+| T0 fetch daily | 13 | 18 | 12 / 0 / 6 |
+| T1 browser daily | 5 | 5 | 5 / 0 / 0 |
+| T2 weekly | 13 | 22 | 16 / 3 / 3 |
+| T3 monthly | 3 | 3 | 3 / 0 / 0 |
+| news feeds | 8 | 8 | 8 / 0 / 0 |
+| **합계** | **42** | **56** | **44 / 3 / 9** |
+
+퇴출 9개(T0 6 · T2 3)는 T3 월간 성과 리포트에서 직접 채택이 없었거나 접근이 막힌 소스입니다(github-hackathon·hackhq·gnews kr-2/3/4/6·festa-io·taikai·naver-recruit). 12-19 콜드스탠바이 큐는 14후보(wevity 10 · devpost 4)를 남겼고, 상태는 `wevity ok 2400 ix / 160p · live≤p113 · devpost ok 48 / 7p · daker ok 25 · kaggle ok 23 · hn ok thread 50716606`이었습니다.
+
+### 3-3. 위비티 스윕 상한 90 → 120 → 160페이지 (PR #34·#38)
+
+콜드스탠바이의 위비티 gp 스윕 상한은 20일 만에 세 번 바뀌었습니다. 11-29 실측에서 진행 리스트가 100p·유니크 1,500 ix까지 자라 90p 하드캡이 갭을 잘라내고 있었고(PR #34에서 120p로 올리고 원장 재동기화, gp 91~120의 380건이 미관측이었음), 12-16 실측에서는 리스트가 연내 누적 전체(300p·4,500 ix)이고 등록일순이라 **p60은 전부 마감인데 p121에 접수 중이 5건**이 있었습니다(PR #38). 상한을 160p로 올리고 상태에 `live≤pN`(삭제 게시물 제외)을 붙여 **라이브 깊이가 상한 20p 이내로 오면 경고**하게 했습니다. 원장은 300p 실행분으로 다시 맞춰 wevity 4,508 ix(현재 4,525)가 됐고, 닫힌 2,526건과 `[삭제]` 잔재 7건을 큐에서 걷어냈습니다.
+
+현재 원장은 `schema_version 2`에 wevityIxs **4,525** · devpostUrls 223 · dakerTitles 25 · dakerSlugs 25 · hnIds 2 · kaggleRefs 27입니다.
+
+## 4. watchdog — 클라우드에서 원인을 가리고, 나머지는 로컬로 남긴다 (PR #32·#33)
+
+11-22·11-23 이틀간 수집이 멈췄습니다. watchdog 이슈 #31(DEV-115)이 열렸고, 조사 결론은 **"저장소·클라우드 쪽 원인은 없다. 루틴 산출물이 원격에 한 번도 도착하지 않았다"**였습니다. 마지막 루틴 커밋은 `47343e3`(11-21 03:28 KST)이고 그 뒤 `runs/2026-11-22`·`2026-11-23` 파일이 없었으며, main의 `validate.mjs`는 통과, 테스트 128/128 통과, 콜드스탠바이는 이틀 모두 성공해 미소비 큐 2개를 쌓아 두고 있었습니다(PR #32는 Devin-AI-integration 봇이 열었습니다).
+
+그래서 `collector/watchdog.mjs`(140줄)가 클라우드에서 확인 가능한 사실을 모아 원인을 네 갈래로 판정합니다. 순서는 `validate-lock` → `stray-push` → `sources-blocked` → `routine-not-run`입니다.
+
+| 판정 | 근거 |
+| --- | --- |
+| `validate-lock` | main에서 `validate.mjs` 실패 — 루틴은 검증 통과 시에만 push 한다(§8) |
+| `stray-push` | 루틴 산출물이 main이 아닌 원격 브랜치에 올라 있음 |
+| `sources-blocked` | 콜드스탠바이 실패 또는 소스별 fail |
+| `routine-not-run` | 위가 전부 정상인데 원격에 흔적 없음 → 맥북 꺼짐·세션 실패·로컬 push 실패 (로컬에서만 구분) |
+
+watchdog 워크플로는 `fetch-depth: 0`으로 체크아웃해 진단을 이슈 본문에 붙이고, 이미 열린 이슈가 있으면 매일 댓글로 갱신합니다. README에 적혀 있던 "26시간 무갱신"은 실제 동작인 **KST 달력일 기준 2일**로 고쳤습니다. 같은 날 ROUTINE_PROMPT v1.5가 "런 시작 시 `git pull --rebase --autostash origin main`, non-fast-forward면 rebase→validate→재push 한 번, 실패 시 로컬 보존·main 밖 브랜치 우회 금지"를 넣었습니다. PR #32는 +231/−7·6파일, 판정 회귀 테스트 5개를 포함합니다.
+
+PR #33(11-24 14:38 KST, +54/−19)은 5개 워크플로의 액션을 모두 40자 SHA로 고정하고, 기본 권한을 `contents: read`로 낮춘 뒤 잡별로 필요한 쓰기·Pages 권한만 남겼습니다.
+
+**한 달의 실행 기록**을 세면 이렇습니다.
+
+| 항목 | 값 (2026-11-18 ~ 12-19) |
+| --- | --- |
+| main 커밋 | **154** — `github-actions[bot]` 94 · 정인권 32 · developjik 22 · dependabot 5 · Devin 1 |
+| 런 파일 `runs/*.json` | **28 / 32일** — 공백 4일(11-22·11-23·11-25·11-27) |
+| 페일오버 가드 런 | **4회** — 11-24·11-26·11-29·12-02 (주 루틴 스폰 실패·조기 사망 대체) |
+| CI·워크플로 실행 | **199회** — 198 success · 1 cancelled(11-22 deploy, concurrency 취소) |
+| 워크플로별 | deploy 83(51 push·31 dispatch·1 cancelled) · watchdog 31 · news-refresh 31 · fetch-candidates 29 · CI 14 · dependabot 11 |
+
+11-27 공백은 다음 날 11-28 런이 콜드스탠바이 큐 12후보를 소비해 커버했고, 11-24·11-26·11-29·12-02에는 모델이 다른 페일오버 가드 루틴이 대신 수집했습니다. 그럼에도 32일 중 4일은 런 파일이 없습니다 — 이 구조를 아직 바꾸지 못했다는 뜻이고, §7에 남깁니다.
+
+## 5. ROUTINE_PROMPT v1.4 → v1.9 — 판정 규칙은 코드가 아니라 글로 고친다
+
+수집 프롬프트 `collector/ROUTINE_PROMPT.md`는 이번 달에 v1.4에서 v1.9까지 6개 버전을 찍었고, 136줄이 164줄이 됐습니다. 중요한 변화는 소스 목록이 아니라 **판정 경계**입니다.
+
+| 버전 | 날짜(KST) | PR / 커밋 | 무엇을 바꿨나 | 근거가 된 실측 |
+| --- | --- | --- | --- | --- |
+| v1.4 | 11-21 | [#21](https://github.com/developjik/assignment-map/pull/21) `82ccecc` | 프롬프트 안의 소스 표 폐기, `sources.json`을 단일 공급원으로 | 퇴출 소스 잔류·위비티/잡코리아 경로 드리프트 |
+| v1.5 | 11-23 | [#32](https://github.com/developjik/assignment-map/pull/32) `7740f76` | 런 시작 동기화, push 실패 처리, Kaggle exit 2 규칙 | 11-22·23 무갱신(#31) |
+| v1.6 | 12-15 | [#37](https://github.com/developjik/assignment-map/pull/37) `73cd3ba` | 직군 범위(빌더 중심, 코퍼레이트 직무 미채택), `ai_policy`는 과제 자체의 규칙만, 재등록 구공고 가드 설명 | 룩캐스트·펜타시큐리티 오종결 |
+| v1.7 | 12-16 | [#38](https://github.com/developjik/assignment-map/pull/38) `71878ef` | 고용 형태·기간은 제외 사유 아님, 실무테스트 = 과제 전형, '기획' 직함 채택, `policy_raw`는 판정 기록 | 12-17 오너 결정 4건 |
+| v1.8 | 12-17 | [#39](https://github.com/developjik/assignment-map/pull/39) `b2556b4` | 사전코딩테스트는 과제 전형 제외 — 단 'AI 코딩테스트'는 required | 올리브영 개발 5건(BE/FE/SRE/Data/ML) |
+| v1.9 | 12-18 | [#40](https://github.com/developjik/assignment-map/pull/40) `014e4a0` | 조건부 문구는 정규직·계약직(1년 기간제 포함)만 채택, web3는 AI 트랙·태그 있을 때만, `(코딩테스트/사전과제)` 병기 채택, 두들린 URL `www` | 12-19 오너 판단 4건 |
+
+가장 많이 바뀐 §7(분류)은 v1.9 현재 이런 문장을 갖고 있습니다.
+
+> **직군 범위 (2026-12-16 오너 결정 — 빌더 중심)**: 채택 대상은 과제물을 직접 만드는 직군 = 개발·데이터/AI·QA·보안·DevOps·디자인/아트·프로덕트·마케팅/콘텐츠. **코퍼레이트 직무는 AI 과제 명시 여부와 무관하게 미채택**: BD·제휴·투자/M&A·경영전략·법무·회계/재무/공시·HR·홍보·안전·통역·일반 운영·IT 지원·시설·비서.
+>
+> **사전코딩테스트**(온라인·자동채점 코딩 시험, 메일 링크형 포함)도 과제 전형이 아니다 — 산출물을 제출·평가하는 전형만 대상이다(올리브영 개발 5건 선례, 2026-12-18 오너 결정). 단 시험의 대상 자체가 AI 활용인 'AI 코딩테스트'는 required로 채택.
+
+규칙을 글로 고치면 판정이 흔들립니다. 12-17 `ai_policy` 기준을 "과제 자체의 규칙만"으로 바꾸자 19행이 `allowed → unspecified`로 재표기됐고(크래프톤 우대요건의 AI 도구 언급 등), 같은 날 `policy_raw`를 판정 기록으로 우선하는 v1.7 규칙에 따라 컬리 시드 2건(seed-kr-04·06)이 12-18 `allowed`로 원복됐습니다. 데이터 `history`에는 이 재표기와 원복이 모두 append로 남아 있습니다.
+
+## 6. 실측 — 2026-12-19 데이터·테스트 스냅숏
+
+### 6-1. 데이터
+
+| 항목 | 값 |
+| --- | --- |
+| 원본 행 | 509 (postings 186 · events 323) · 병합 그림자 25 → 화면·피드 **484** (166 · 318) |
+| 채용 공고 상태 (화면 기준 166) | open 128 · closed 37 · no_hiring 1 |
+| 이벤트 상태 (원본 323) | open 94 · upcoming 30 · judging 7 · closed 191 · gone 1 |
+| 이벤트 AI 정책 (`ai_usage`) | required 240 · allowed 46 · unknown 36 · allowed_graded 1 |
+| 채용 공고 AI 정책 (`ai_policy`) | unspecified 129 · required 52 · allowed_graded 2 · allowed 2 · banned 1 |
+| 진행중 AI 정책 명시 (필수) | 146 (118) — open 공고 42 + open·예정 이벤트 76 필수 |
+| 피드 발행 | 251 (RSS 2.0 · JSON Feed 동일 목록, `feed.xml` 222,028 B) |
+| 확인 검토 상태 | postings confirmed 165 · auto 19 · needs_review 2 / events confirmed 160 · auto 160 · needs_review 3 |
+| 한 달 history 변화 | 상태 전이 **177** (종결 159: open→closed 152·judging→closed 6·upcoming→closed 1 / 재개 closed→open 6 · upcoming→open 9 · open→judging 2 · open→gone 1) · 마감 변경 42(공고 17·이벤트 25) · 정책 재표기 22 |
+| 체크리스트 | 원장 12-19 기준: wevityIxs 4,525 · devpostUrls 223 · daker 25 · hnIds 2 · kaggleRefs 27 |
+| 뉴스·플랫폼 | news 31 · platforms 29 · changelog 45일(이번 달 28일) |
+
+### 6-2. 테스트와 게이트
+
+2026-12-20 01시경 이 환경에서 다시 돌린 결과입니다. Node 20.20.2로 `node --test collector/tests/*.test.mjs web/tests/*.test.mjs`를 돌려 **137/137 pass**, `python3 -m unittest discover`로 collector 5개·shorts 24개 **29 OK**, 합계 **166개**입니다. `node collector/validate.mjs`는 `VALIDATE OK — 골든케이스 6/6 · postings 186 · events 323 · 무결성 통과`, `node web/scripts/slop-lint.mjs`는 `SLOP-LINT OK — 16체크 통과 (49개 파일)`입니다. 웹 번들 빌드는 GitHub Actions CI 러너가 확인합니다(로컬 `web/node_modules`가 없는 체크아웃에서 확인한 것은 위 세 게이트까지입니다).
+
+PR 머지 커밋을 하나씩 체크아웃해 이 환경에서 다시 돌린 테스트 수입니다(python은 전 구간 5 + 24 = 29). PR 본문 표기와 두 곳이 다릅니다 — #37은 131로 적었지만 머지 커밋에서는 133, #38은 135로 적었지만 머지 커밋에서는 137이었습니다.
+
+| 시점 (KST) | PR · 머지 커밋 | node (`node --test`) | python | 합계 |
+| --- | --- | ---: | ---: | ---: |
+| 11-17 구축기 글 표기 | #16까지 | 54 | 27 | 81 |
+| 11-18 | #17 `fceecb3` | 87 | 29 | 116 |
+| 11-21 | #20 `ba33461` | 110 | 29 | 139 |
+| 11-21 | #22 `7cad26b` | 115 | 29 | 144 |
+| 11-23 | #32 `7740f76` | 128 | 29 | 157 |
+| 12-01 | #35 `ec10b1e` | 129 | 29 | 158 |
+| 12-16 | #37 `73cd3ba` | 133 | 29 | 162 |
+| 12-17 | #38 `71878ef` | 137 | 29 | 166 |
+| 12-20 | main `4447a90` (이 글) | **137** | **29** | **166** |
+
+웹 변경은 프론트엔드 쪽에선 PR #18(개인 메모·JSON 백업/복원, +1,259/−19, 18파일)과 PR #19(지원 파이프라인 요약 바·AI 전략 프롬프트 복사, +563/−25, 13파일)이었습니다. PR #19는 `lib/pipeline.js`·`lib/strategy.js`·`lib/clipboard.js`와 테스트 16개를 더했고, Codex P2 지적("마감일 없는 종결 공고를 '상시'로 쓰지 않는다")을 커밋 `4190e7b`에서 반영해 `open === false`를 먼저 보고 `마감일 미기록 | 모집 종결`로 쓰게 했습니다.
+
+### 6-3. 라이브 배포
+
+2026-12-20 01시경 확인한 GitHub Pages 사이트는 모두 HTTP 200입니다.
+
+| 경로 | 상태 | 크기 |
+| --- | --- | ---: |
+| `https://developjik.github.io/assignment-map/` | 200 | 2,024 B |
+| `.../feed.xml` | 200 | 222,028 B |
+| `.../og-image.png` | 200 | 56,610 B |
+
+`gh api repos/developjik/assignment-map/pages`는 `build_type: workflow`, source `main:/`입니다. 마지막 deploy 워크플로는 12-18 18:40 UTC(12-19 03:40 KST) PR #40 머지 뒤 success로 끝났습니다.
+
+## 7. 어긋남과 한계
+
+1. **수집은 여전히 맥북에 기댑니다.** 32일 중 4일은 런 파일이 없었고(11-22·11-23·11-25·11-27), 4번은 페일오버 가드가 대신했지만 5번째 실패를 막을 보장은 없습니다. 콜드스탠바이는 fetch 5소스(wevity·devpost·daker·hn·kaggle)만 덮고 **브라우저가 필요한 잡코리아·원티드·점핏은 덮지 못합니다** — 큐는 후보만 쌓고 상세 판독은 여전히 루틴 몫입니다.
+2. **판정 기준이 3일 만에 네 번 바뀌었습니다(v1.6→v1.9).** 규칙을 글로 고치는 방식은 빠르지만, 바꿀 때마다 기존 행의 라벨을 다시 계산해야 합니다. 12-17의 19행 `allowed → unspecified` 재표기와 2건 원복이 그 흔적입니다. `history`가 append여서 추적은 되지만, 화면의 배지가 하루 사이에 바뀌는 비용은 남아 있습니다.
+3. **콜드스탠바이 상한이 20일 만에 90→120→160p로 세 번 올랐습니다.** 현재 `live≤p113`에 상한 160p니 여유는 47p, 원장 4,525 ix 대비 160p 관측은 2,400 ix입니다. 상한이 라이브 구간을 다시 자를 때 `live≤pN` 경고가 잡아 주지만, 위비티가 계속 자라면 다음 인상은 시간문제입니다.
+4. **`needs_review` 5행이 남아 있습니다.** postings 2행(NC 빌드 관리 PM 계약직 그림자행 50567384 · 컴투스 50565494)과 events 3행(나랏돈 50조 111588 · Meta VR global-0026 · Hackathon Agéntico global-0028)입니다. PR #40은 "NC 빌드 관리 PM 계약직(정규직 공고의 그림자행) confirmed"로 결정을 적었지만, 데이터의 `review` 값은 아직 `needs_review`이고 note에는 "오너 판단 대기(2026-12-17)"가 남아 있습니다.
+5. **README의 484와 데이터 509는 다릅니다.** README 숫자 표는 `scripts/sync-readme.mjs`가 병합 각주(`merged_into`) 25행을 뺀 대표행 기준으로 다시 쓰기 때문입니다. 한 달 동안 봇이 README를 37번, news를 31번, queue를 27번 자동 커밋했습니다(154커밋 중 봇 커밋 99개 = `github-actions[bot]` 94 · dependabot 5, 나머지 55개가 사람·에이전트: 정인권 32 · developjik 22 · Devin 1). 이 표 범례를 읽지 않으면 "숫자가 안 맞는다"고 오해하기 쉽습니다.
+6. **CI "전부 성공"은 아닙니다.** 199회 중 198 success, 1 cancelled(11-22 deploy push concurrency 취소)입니다. 실패는 0이지만 취소 1건이 있어 "199/199"라고 쓰면 틀립니다.
+7. **추가 줄 수는 원장이 부풀립니다.** 사람 PR 18건 합계 +11,528/−399·143파일 중 queue 데이터가 4,540줄(원장 재동기화 3회 4,419 + 큐 파일 2개 121)입니다. 원장을 코드 변경과 분리해 세지 않으면 "한 달에 11,000줄을 고쳤다"는 착시가 생깁니다.
+8. **로컬 웹 빌드는 이 체크아웃에서 확인하지 못했습니다.** 이 환경에는 `web/node_modules`가 없어 `validate`·`slop-lint`·테스트 166개까지만 다시 돌렸고, 웹 번들은 CI 러너의 `npm ci && npm run build` 결과에 의존합니다.
+
+## 8. 마치며 — 다음에 손댈 순서
+
+한 달 운영에서 살아남은 규칙은 "코드가 틀리면 테스트로, 판정이 틀리면 프롬프트로, 그리고 둘 다 `history`에 남긴다"였습니다. 다음에 손댄다면 이 순서가 맞습니다.
+
+1. **루틴 의존을 한 단계 낮추기** — 콜드스탠바이에 잡코리아 검색(또는 최소 gno 스냅)을 추가하거나, 무런 감지 시 가드 루틴 자동 트리거를 명시하기
+2. **`needs_review` 5행 정리와 review 값 동기화** — PR #40 결정을 데이터에 반영하고, needs_review가 2일 이상 남으면 run notes에 경고
+3. **원장 상한 자동 경고·증액 규칙** — `live≤pN`이 20p 이내에 오면 Actions 경고, 160p→200p 조건을 문서화
+4. **원장·큐 커밋을 코드 diff와 분리 집계** — PR 요약에서 queue 데이터 줄을 따로 세기
+5. **`policy_raw`·`ai_policy` 재판정 절차 문서화** — 라벨이 또 바뀌지 않게 "어떤 문장이면 unspecified인지" 예시를 `ROUTINE_PROMPT §7`에 붙이기
+6. **README 범례 링크를 숫자 표 바로 아래로** — 484 vs 509 차이를 표만 보고도 알 수 있게
+
+자주 쓴 검증 명령은 이 여섯 줄입니다.
+
+```bash
+node collector/validate.mjs          # VALIDATE OK — 골든케이스 6/6 · postings 186 · events 323
+node --test collector/tests/*.test.mjs web/tests/*.test.mjs   # 137/137 pass
+python3 -m unittest discover -s collector/tests && python3 -m unittest discover -s pipeline/shorts/tests   # 5 + 24 OK
+node web/scripts/slop-lint.mjs       # SLOP-LINT OK — 16체크 통과 (49개 파일)
+node collector/watchdog.mjs          # 수집 지연 원인 판정 (검증 잠금·push 이탈·소스 차단·루틴 미도착)
+gh run list -R developjik/assignment-map --limit 300 --json workflowName,conclusion,createdAt  # 199회 집계
+```
+
+- 코드: [github.com/developjik/assignment-map](https://github.com/developjik/assignment-map)
+- 이번 달 주요 PR: [#17 중복 제거](https://github.com/developjik/assignment-map/pull/17) · [#20 재방문 관측성](https://github.com/developjik/assignment-map/pull/20) · [#22 콜드스탠바이](https://github.com/developjik/assignment-map/pull/22) · [#32 watchdog 진단](https://github.com/developjik/assignment-map/pull/32) · [#35 대표행 종결 전파](https://github.com/developjik/assignment-map/pull/35) · [#37 재등록 구공고 가드](https://github.com/developjik/assignment-map/pull/37) · [#38 판정 보강·coldscan 160p](https://github.com/developjik/assignment-map/pull/38) · [#40 ROUTINE_PROMPT v1.9](https://github.com/developjik/assignment-map/pull/40)
+- 전편: [AI 과제 지도(assignment-map) 구축기](/posts/assignment-map-build-log)
+- 함께 보기: [developjik 프로필 리포 운영기](/posts/developjik-profile-repo-build-log) · [developjik.dev UI 리프레시 운영기](/posts/developjik-dev-ui-refresh-build-log) · [외부 오픈소스 PR 24건 기여 실측기](/posts/external-oss-prs-build-log) · [notify-action-hub 구축기](/posts/notify-action-hub-build-log)
