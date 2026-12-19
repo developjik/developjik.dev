@@ -1,0 +1,273 @@
+---
+title: 'plugin-tools 구축기 — UnifiedSpec 하나로 세 플랫폼 플러그인을 뽑고, 6단계 검증과 토큰 예산으로 스스로를 채점하기'
+date: '2026-12-19'
+description: 'Claude Code·OpenAI Codex·Cursor 플러그인을 UnifiedSpec 하나로 생성·검증·배포하는 plugin-builder와 스킬·플러그인을 정적으로 채점하는 plugin-eval을 한 리포에 묶은 기록. 의존성 0개 Node CLI(런타임 3,332줄+6,639줄), 손으로 쓴 IR 검증기와 URI 허용목록, Codex 커맨드의 SKILL.md 접기·allowed-tools 합집합, Cursor camelCase 훅·평평한 hooks.json, 임시 stage 롤백·YAML 이스케이프, O_EXCL lockfile과 .bak 원자적 쓰기, 6단계 validator와 dry-run, ceil(문자수/4) 토큰 예산과 100점 감점 채점(실측 plugin-builder 96/A·plugin-eval 96/A·스킬 9개 중 8개 100/A, 대표 스킬만 86/B), 218개 테스트와 20초 CI, 문서와 실제가 어긋난 지점들.'
+tags: ['AI', '에이전트', 'Node.js', '아키텍처', '테스트']
+series: 'build-logs'
+seriesPart: 22
+---
+
+# plugin-tools 구축기 — UnifiedSpec 하나로 세 플랫폼 플러그인을 뽑고, 6단계 검증과 토큰 예산으로 스스로를 채점하기
+
+Claude Code, OpenAI Codex, Cursor는 모두 플러그인을 받지만 받는 모양이 다릅니다. 같은 스킬을 셋에 내려면 `commands/*.md`를 Codex용 `SKILL.md`로 접어야 하고, Cursor용 `hooks.json`은 Claude식 중첩 대신 평평한 배열이어야 하며, MCP 설정은 `.mcp.json`이 아니라 `mcp.json`으로 내야 합니다. **plugin-tools**(`developjik/plugin-tools`)는 그 변환을 **UnifiedSpec**이라는 JSON 하나로 묶고, 그렇게 만든 플러그인과 스킬을 같은 리포의 **plugin-eval**로 채점하는 워크스페이스입니다. 만드는 쪽(`plugin-builder`)과 채점하는 쪽(`plugin-eval`)은 같은 생애주기에 있지만 배포 단위와 스킬 네임스페이스를 나눠 둡니다.
+
+- 코드: [github.com/developjik/plugin-tools](https://github.com/developjik/plugin-tools) (MIT)
+- 설계 문서: [DESIGN.md](https://github.com/developjik/plugin-tools/blob/main/plugins/plugin-builder/build/docs/DESIGN.md) · [SPEC-cursor.md](https://github.com/developjik/plugin-tools/blob/main/plugins/plugin-builder/build/docs/SPEC-cursor.md) · [plugin-eval 기술 설계](https://github.com/developjik/plugin-tools/blob/main/plugins/plugin-eval/references/technical-design.md)
+- 평가 현황표: [docs/evaluation-summary.md](https://github.com/developjik/plugin-tools/blob/main/docs/evaluation-summary.md) — 2026-05-20의 100/A 기록을 담고 있고, 오늘 실측(§8)과는 다릅니다
+- 함께 보기: [Codex와 Claude Code 듀얼 에이전트](/posts/claude-code-vs-codex-dual-agents) · [에이전트 평가 설계](/posts/agent-evals-design) · [훅과 스킬 가이드](/posts/claude-code-hooks-skills-guide) · [MCP 가이드](/posts/model-context-protocol-guide) · [에이전트 도구 묶음](/posts/agent-tooling-suite-on-npm)
+
+| 항목 | 값 (2026-12-19 실측, `main` `824245d`, 2026-12-12) |
+| --- | --- |
+| 저장소 | `developjik/plugin-tools` — 공개·MIT·스타 0·포크 0·이슈 0·PR 3(모두 머지)·릴리스·태그 없음 |
+| 구성 | `plugins/plugin-builder` v0.8.1(만든다) + `plugins/plugin-eval` v0.1.1(채점한다). 루트 v0.2.0은 설치 가능한 플러그인이 아니라 관리 워크스페이스(웍스페이스 2개, 루트 marketplace 2종) |
+| 소스 | `plugin-builder` 런타임 16파일 **3,332줄**(core 10파일 2,183 + adapters 5파일 1,139 + bin 10) · `plugin-eval` `src/` 30파일 **6,639줄** · 외부 npm 의존성 **0개**(루트 `package-lock.json`은 워크스페이스 링크 3항목뿐) |
+| 문서·스킬 | `plugin-builder/build/docs/` 14편 4,644줄 · 번들 스킬 **9개**(builder 4 + eval 5) · 슬래시 커맨드 4개 |
+| 테스트 | `node --test` — `plugin-builder` 20파일 **192개**(770.9ms) · `plugin-eval` 1파일 **26개**(1,312.7ms) = **218개 통과·실패 0**(로컬 Node 22.20.0) |
+| 자체 채점 | `npm run eval:all` — plugin-builder **96/A/medium** · plugin-eval **96/A/medium**, 번들 스킬 9개 중 8개 **100/A/low**, `plugin-builder` 스킬만 **86/B/high** |
+| CI | 워크플로 1개(`CI`): ubuntu-latest · Node 22 · 액션 커밋 SHA 고정 · `contents: read` · `npm ci` → `npm test` → `npm run lint`. 마지막 실행 `48928151092` success(작업 20초) |
+| 이력 | 커밋 23(2026-05-19 → 2026-12-12) — developjik 18 · 정인권 4 · dependabot 1, 머지 PR 3, CI 실행 13(성공 11·실패 2 — 둘 다 일부러 넣은 실패 테스트 탐침) |
+
+이 글은 기능 소개가 아니라, "서로 다른 세 플러그인 형식을 하나의 IR로 묶고, 내가 만든 도구를 내가 정의한 점수로 채점한다"는 결정이 남긴 판단들입니다. ① 한 리포 두 플러그인의 경계, ② UnifiedSpec IR과 손으로 쓴 검증기, ③ 어댑터가 지켜야 하는 것들(Codex 접기·Cursor camelCase), ④ 렌더러와 YAML 안전장치, ⑤ 6단계 validator와 dry-run, ⑥ marketplace 단일 소유자 쓰기, ⑦ plugin-eval의 예산·채점·측정, ⑧ 오늘 직접 돌린 실측, ⑨ CI와 이력, ⑩ 어긋남과 한계 순입니다.
+
+## 1. 한 리포에 두 플러그인 — 만드는 쪽과 채점하는 쪽의 경계
+
+리포의 첫 커밋 `fea2429`(2026-05-19, "Initial plugin tools workspace")은 **162파일 18,528줄**을 한꺼번에 들였습니다. 다음 날 `5481c06`(Cursor 타깃 추가, 42파일 +793/−159)과 `2a1b903`(Cursor marketplace 게시 수정, UnifiedSpec v1.1 확장)이 붙으며 지금의 3타깃 구조가 됐습니다. `plugin-builder`의 v0.8.1과 `plugin-eval`의 v0.1.1은 `package.json`과 매니페스트에만 있고, 릴리스·태그·변경 로그는 없습니다. 리포 루트의 `package.json`은 `"private": true`에 npm 웍스페이스 두 개만 선언합니다.
+
+```
+plugin-tools/                    ← 루트: 관리 워크스페이스 + 로컬 marketplace
+  .claude-plugin/marketplace.json      (name: plugin-tools)
+  .agents/plugins/marketplace.json     (name: plugin-tools)
+  plugins/
+    plugin-builder/              v0.8.1 — UnifiedSpec → 3타깃 스캐폴드·검증·게시
+      .claude-plugin/plugin.json  .codex-plugin/plugin.json
+      .claude-plugin/marketplace.json  .agents/plugins/marketplace.json (plugin-builder-official)
+      bin/plugin-builder
+      build/core/   ir · validator · cli · renderer · dry-run · lockfile ·
+                    marketplace-entry · marketplace-writer · spec-version · log
+      build/adapters/  base · claude-code · codex · cursor · registry
+      build/schemas/v1/  unified-spec · hook-event-compat · marketplace-{claude,codex}
+      build/tests/  20 test files · build/docs/  14 docs
+      skills/  4 (plugin-builder + marketplace/scaffold/validate)   commands/  4
+      .plugin-eval/  benchmark.json · MEASUREMENT.md
+    plugin-eval/                 v0.1.1 — 로컬 정적 평가 엔진
+      .claude-plugin/plugin.json  .codex-plugin/plugin.json
+      src/core/ 16 · src/evaluators/ 6 · src/lib/ 3 · src/renderers/ 3 · src/cli.js
+      skills/  5   scripts/plugin-eval.js   bin/plugin-eval   tests/  1 file · 26 tests
+```
+
+개발 규칙은 세 줄로 못 박혀 있습니다(루트 `README.md`). `plugin-eval`의 스킬을 `plugin-builder`에 합치지 않는다, 루트 디렉터리를 설치 가능한 플러그인으로 만들지 않는다, 진짜 공통 코드가 생기기 전까지 `packages/`를 만들지 않는다. 각 플러그인은 자기 안에 내부 매니페스트와 로컬 marketplace 메타데이터(`plugin-builder-official`)를 따로 두어 단독으로 개발·검증·패키징될 수 있습니다.
+
+여기서 솔직히 짚어야 할 것이 있습니다. **`plugin-eval`은 이 리포의 순수 자작 코드가 아닙니다.** `plugins/plugin-eval/README.md`는 "공개 `thisdot/plugin-eval` 프로젝트를 듀얼 플랫폼 번들로 패키징했다"고 적습니다. 그런데 GitHub API로 `thisdot/plugin-eval`은 해석되지 않고("Could not resolve to a Repository"), 매니페스트의 작성자·저장소는 `OpenAI Codex` / `github.com/openai/plugins`입니다. 상류 `openai/plugins`의 `plugins/plugin-eval`(커밋 `610a632`, 2026-04-16, PR #160)과 비교하면 이 리포의 79파일 중 72개가 상류 이름과 같고, 그중 50개는 blob 해시가 동일, 22개는 다릅니다(상류 이후 변경과 Claude 이중화 편집이 섞인 드리프트). 이 리포가 상류에 얹은 것은 `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `.agents/plugins/marketplace.json`, `bin/plugin-eval`(bash 래퍼), `AGENTS.md`, `CLAUDE.md`, `RTK.md` 7파일입니다. 즉 "plugin-tools 구축기"에서 자작은 `plugin-builder`와 그 CI·공개 정리·plugin-eval의 듀얼 플랫폼 래핑, 그리고 둘을 묶는 채점 기준입니다.
+
+2026-11-22~24에 공개 리포 점검이 몰려 들어옵니다. MIT 라이선스(`6e6a6b3`), `SECURITY.md`(DEV-40), `dependabot.yml`(DEV-33), 사내 이메일 `developjik@colosseum.kr` 제거(DEV-21, 8파일에서 gmail·example.com으로 교체), 그리고 PR #1(`ci/dev-41-tests`)·#2(`ci/dev-38-actions-hardening`)·#3(Dependabot `actions/setup-node` 7.1.0 → 7.2.0, 2026-12-12 머지)입니다.
+
+## 2. UnifiedSpec — 하나의 IR, 세 어댑터
+
+UnifiedSpec은 `specVersion`(필수, `"1.0"` 또는 `"1.1"`), `name`(kebab-case), `version`(semver), `description`(200자 이하), `targets[]`(`claude-code`, `codex`, `cursor`)를 필수로 두고, 공통 요소로 `commands[]`, `skills[]`, `agents[]`, `rules[]`, `hooks[]`, `mcpServers[]`, 메타데이터로 `author`, `homepage`, `repository`, `license`, `category`, `keywords[]`, `displayName`, `composerIcon`, `defaultPrompt[]`, `interface`를 받습니다. v1.1은 전부 추가형(additive)입니다 — `mcpServers[].args/env/headers`, `agents[].disallowedTools/model`, `hooks[].type`(`command|http|mcp_tool|prompt|agent`)과 `statusMessage`, 최상위 `keywords`가 공통 표면으로 올라오고, 타깃 전용 확장이 네임스페이스로 붙습니다.
+
+| 네임스페이스 | 추가되는 필드 | 결과 |
+| --- | --- | --- |
+| `spec.claude.*` | `lsp[]`, `monitors[]`, `bin[]`, `settings`, `userConfig`, `agentExtras` | `.lsp.json`, `monitors/monitors.json`, `bin/…`, `settings.json`, 매니페스트 `userConfig`, 에이전트 frontmatter 오버레이 |
+| `spec.codex.*` | `apps[]`, `features`, `interfaceMeta`, `policy`, `interface` | `.app.json`, 매니페스트 `features.*`·`interface.*`·`apps`·`policy` |
+| `spec.cursor.*` | `commandExtension`, `inlineHooks`, `inlineMcp`, `displayName`, `publisher`, `tags`, `logo`, `keywords` | 커맨드 확장자 전환, hooks/mcp 인라인 모드, 매니페스트 메타데이터 |
+
+**검증기는 ajv를 쓰지 않습니다.** 원래 설계(§10.2)는 ajv를 `vendor/`에 번들하려 했지만 실제로는 `core/ir.js`(422줄)가 타입·패턴·열거·교차 필드를 직접 검사합니다. 설계 문서의 "Deviations" 절이 그 이유를 "의존성 0 유지"로 적고 있고, `plugin-builder/package.json`의 `dependencies`·`devDependencies`는 둘 다 빈 객체입니다. JSON Schema 파일(`unified-spec.schema.json` 284줄)은 남아 있지만 런타임 강제는 손으로 쓴 코드가 합니다.
+
+검증기에서 눈에 띄는 결정들.
+
+- **URI 스킴 허용목록**(`isSafeUri`). `homepage`, `repository`, `hooks[].url`, `mcpServers[].url`, `codex.interfaceMeta`의 URL 세 필드까지 `http`, `https`, `git`, `git+http`, `git+https`, `git+ssh`, `git+file`, `ssh`, `svn`, `hg`, `ws`, `wss`만 통과시킵니다. `javascript:`·`data:`·`file:`·`vbscript:`를 막고, `mailto:`도 방어 심층화 차원에서 의도적으로 뺐습니다(테스트 63~68).
+- **권한 확대 가드.** `claude.agentExtras[name].disallowedTools`와 `agents[name].tools`가 겹치면 하드 오류입니다(테스트 147).
+- **경로 탈출 차단.** `claude.bin[].path`는 절대 경로와 `..`를 거부하고, 이름은 어떤 검증 모드에서도 kebab-case 정규식(`^[a-z][a-z0-9-]*[a-z0-9]$`)을 먼저 통과해야 합니다.
+- **열거·정수 검사.** `cursor.commandExtension`은 `md|mdc|markdown|txt`, `claude.userConfig` 타입은 `string|number|boolean|directory|file`, `agentExtras.maxTurns`는 1 이상 정수, `isolation`은 `worktree`만 허용.
+- **알 수 없는 category는 오류가 아닌 경고**(`CATEGORY_HINT` 매핑 밖이면 Claude는 원문, Codex는 PascalCase 폴백).
+
+우리 샘플 스펙(`build/tests/fixtures/sample-spec.json`, `my-i18n-guard`, targets `claude-code`+`codex`)이 실제로 만든 파일이 어댑터 매핑을 그대로 보여 줍니다.
+
+| UnifiedSpec | Claude Code | Codex | Cursor |
+| --- | --- | --- | --- |
+| 매니페스트 | `.claude-plugin/plugin.json` | `.codex-plugin/plugin.json` | `.cursor-plugin/plugin.json` |
+| `commands[]` | `commands/{name}.md` + frontmatter | `skills/{name}/SKILL.md`의 `## Commands (folded from Claude target)` 절로 접힘 (별도 파일 없음) | `commands/{name}.<ext>` (기본 `md`) |
+| `skills[]` | `skills/{name}/SKILL.md` | 같은 경로, 커맨드 접힘 + 보안 키 보존 | 같은 경로 (스타일 키 `model`/`effort`/`paths`는 경고 후 제거) |
+| `agents[]` | `agents/{name}.md` | 없음 — "has no Codex equivalent; dropped" 경고 | `agents/{name}.md` |
+| `rules[]` | 없음 — **경고 없이 무시** | 없음 — cursor-only 경고 | `rules/{name}.mdc` (`description`·`alwaysApply`·`globs`) |
+| `hooks[]` | `hooks/claude.json` (Claude식 `{hooks:[{type,command}]}`) | `hooks/codex.json` (같은 중첩, claude-only/cursor-only 이벤트 제거) | `hooks/cursor.json` (평평한 `{event:[{command,matcher?}]}`, camelCase) |
+| `mcpServers[]` | `.mcp.json` | `.mcp.json` | `mcp.json` (리포 루트, `.mcp.json` 아님) |
+| README | `README.md` | 같은 경로 — Codex 판이 이겨 멀티타깃 설치 안내로 대체 | 같은 경로 — `/add-plugin` 안내 |
+
+하이브리드 레이아웃에서는 매니페스트의 `hooks` 필드가 각 타깃 파일(`./hooks/claude.json` 등)을 가리키도록 다시 써집니다(`rewriteManifestHooksField`). "공유할 것은 `skills/`·`.mcp.json`·`README.md`, 갈라야 할 것은 `hooks/`"라는 구분이 v0.6 설계 라운드에서 굳었습니다.
+
+## 3. 어댑터가 지키는 것 — Codex의 commands 접기와 Cursor의 camelCase
+
+**Codex에는 사용자 정의 슬래시 커맨드가 없습니다.** 그래서 `commands/*.md`는 버리지 않고 스킬 본문 끝에 "Commands (folded from Claude target)" 절로 접습니다. 이때 조용한 누락은 권한 확대입니다. 원래 커맨드가 `allowed-tools`로 도구 범위를 좁혀 놨는데 접으면서 그 키를 잃으면 스킬의 도구 범위가 넓어지기 때문입니다. `adapters/codex.js`는 그래서 두 가지를 합니다. 첫째, `PRESERVED_SECURITY_KEYS = ['allowed-tools', 'disable-model-invocation', 'user-invocable']` 허용목록을 단일 진실로 두고 `SKILL.md` frontmatter로 그대로 옮깁니다(테스트 45~50). 둘째, 접히는 커맨드들의 `allowed-tools`를 합집합으로 스킬에 얹고 "merged allowed-tools from folded commands (…); review to confirm scope" 경고를 냅니다. 정말 Codex에 의미가 없는 스타일 키(`model`·`effort`·`paths`)와 `argsHint`만 경고와 함께 버립니다. 이번 샘플에서 Codex 어댑터는 경고 4개를 냈고, 스킬 `allowed-tools`는 원래 `Read, Grep, Bash`에 커맨드 `check`의 `Read, Bash`가 합집합으로 더해져 `Read, Grep, Bash`로 남았습니다. `agents`와 `rules`는 Codex에 대응물이 없어 "dropped" 경고로 알립니다.
+
+**Cursor는 형식 자체가 다릅니다.** `build/docs/SPEC-cursor.md`(v3, 212줄)가 `adapters/cursor.js`(359줄)의 계약입니다. 결정적인 것은 훅입니다.
+
+- 이벤트는 camelCase입니다. `PreToolUse` → `preToolUse`, `PostToolUse` → `postToolUse`, `SessionStart` → `sessionStart`, `SessionEnd` → `sessionEnd`, `Stop` → `stop`, `UserPromptSubmit` → `beforeSubmitPrompt`, `SubagentStop` → `subagentStop`, `PreCompact` → `preCompact` 8개 매핑이 `hook-event-compat.json`의 `claudeToCursor`에 있습니다.
+- Cursor 전용 이벤트 14개(`postToolUseFailure`, `subagentStart`, `beforeShellExecution`, `afterShellExecution`, `beforeMCPExecution`, `afterMCPExecution`, `beforeReadFile`, `afterFileEdit`, `beforeSubmitPrompt`, `afterAgentResponse`, `afterAgentThought`, `beforeTabFileRead`, `afterTabFileEdit`, `workspaceOpen`)는 그대로 통과합니다.
+- `Notification`처럼 대응물이 없는 이벤트는 "not supported by cursor target; dropped" 경고 후 버립니다.
+- **`hooks.json` 스키마는 평평해야 합니다.** `{"hooks":{"afterFileEdit":[{"command":"./scripts/format-code.sh"}]}}` 형태이고, Claude식 `{"hooks":[{"type":"command","command":"…"}]}` 중첩은 Cursor 로더가 조용히 무시합니다(이게 v1의 버그였습니다). 테스트 21~22가 스키마 모양을 못 박습니다.
+- MCP는 `.mcp.json`이 아닌 `mcp.json`, `transport` 필드는 빼고 `command`·`args`·`env` 또는 `url`·`headers`만 내보냅니다. 카테고리는 `keywords[0]`으로 접히고 `spec.cursor.keywords`가 있으면 그것이 이깁니다.
+
+세 어댑터는 **자기 타깃에 없는 네임스페이스·훅 이벤트를 버릴 때마다 경고**를 남기는 것이 원칙입니다. 예를 들어 `spec.claude.lsp`가 있으면 Codex 어댑터는 "claude.lsp (1) is claude-only; dropped from codex target"을 남기게 하고, `plugin-builder` 스킬은 그 경고를 사용자에게 번역해 보여 주며 `skills/plugin-builder/references/capability-matrix.md`(4,054바이트)를 정본 조회표로 씁니다. 샘플 트리타깃 실행에서는 경고 7개가 나왔습니다(예: `[claude-code] hook event 'afterFileEdit' is cursor-only; dropped`, `[codex] agent 'reviewer-bot' has no Codex equivalent; dropped`, `[cursor] hook event 'Notification' is not supported by cursor target; dropped`).
+
+또 하나의 계약은 소유권입니다. `adapters/base.js`의 `assertNoMarketplaceWrite`가 어댑터가 `marketplace.json` 세 경로 중 하나라도 쓰려 하면 예외를 던집니다. marketplace 파일은 `core/marketplace-writer.js`의 단독 소유입니다.
+
+## 4. 렌더러 — 임시 stage에 쓰고, 실패하면 되돌리고, YAML은 따옴표로
+
+`core/renderer.js`(114줄)는 대상 디렉터리에 바로 쓰지 않습니다. `stageWrite`가 `os.tmpdir()` 아래 임의 이름의 `pb-stage-…` 디렉터리에 모든 파일을 쓴 뒤, `promote`가 기존 파일을 `.pb-bak.<pid>.<무작위>`로 옮기고 새 파일을 복사합니다. 도중에 하나라도 실패하면 새로 만든 파일을 지우고 백업을 역순으로 되돌린 다음, stage 디렉터리를 지웁니다(테스트 123~124). 경로는 `assertSafeRelative`가 절대 경로와 `..` 탈출을 막고, `walk`는 심볼릭 링크를 만나면 즉시 오류를 냅니다.
+
+frontmatter를 쓰는 `yamlScalar`(base.js)는 "그냥 문자열이면 그대로"가 아닙니다. YAML 1.1의 불리언 키워드(`yes`, `no`, `on`, `off` 등), 숫자처럼 보이는 값(`0123`, `0x1F`, `.inf`, `.nan`), 선두 지시자(`- ? : , [ ] { } # & * ! | > ' " % @`와 백틱), 내부의 `:`·`#`·줄바꿈·탭·따옴표·역슬래시, 흐름 표시자, 제어 문자, 그리고 **U+2028/U+2029**(YAML 1.2가 흐름 스칼라의 줄바꿈으로 취급)까지 따옴표로 감쌉니다. `JSON.stringify`가 그대로 남기는 U+2028/U+2029는 `safeJsonString`이 `\u2028`/`\u2029`로 이스케이프합니다. 테스트 177~192가 이 표를 지킵니다 — 스킬 이름에 `*`나 `!`가 들어가도 frontmatter가 깨지지 않는다는 뜻입니다.
+
+하이브리드 렌더에서 같은 경로가 두 어댑터에서 나오면(README.md, .mcp.json, SKILL.md) 내용이 다를 때는 **나중에 렌더한 어댑터가 이깁니다.** target 순서가 `['claude-code', 'codex', 'cursor']`면 README와 .mcp.json은 Codex 판, SKILL.md는 커맨드가 접히고 allowed-tools가 합집합된 Codex 판이 남습니다. 우연이 아니라 "멀티타깃 설치 안내와 접힌 스킬이 공유 파일의 정본"이라는 의도이고, 주석에 그렇게 적혀 있습니다.
+
+## 5. 6단계 validator와 dry-run — SKIP은 FAIL이 아니다(단 `--strict`면 FAIL)
+
+`core/validator.js`(285줄)는 플러그인 디렉터리를 여섯 단계로 검사합니다.
+
+| 단계 | 이름 | 하는 일 | SKIP 조건 |
+| --- | --- | --- | --- |
+| (a) | Manifest schema | 이름 패턴은 항상 검사. 스펙(또는 `specVersion`이 있는 매니페스트)이 있으면 IR 전체 검증 | 네이티브 매니페스트만 있고 `specVersion`이 없으면 IR 스키마는 SKIP |
+| (b) | File structure | 선언된 커맨드(Claude일 때 `commands/{name}.md`)와 스킬(`skills/{name}/SKILL.md`) 존재 | 스펙을 주지 않으면 SKIP |
+| (c) | Cross-reference | 디스크의 파일 ↔ 매니페스트 선언을 양방향 비교해 고아 파일·고아 선언 검출 | 스펙을 주지 않으면 SKIP |
+| (d) | Claude dry-run | `dry-run.js::runClaude` | `claude` CLI 부재 또는 로드 상태를 못 보는 환경 |
+| (e) | Codex dry-run | `dry-run.js::runCodex` | `codex` CLI 부재 또는 `plugin list --json` 미지원 구버전 |
+| (f) | Marketplace | 대상 타깃의 카탈로그 존재 여부 + 각 카탈로그 문법(이름·owner·중복·source/path·Codex는 중첩 source와 policy) | 마켓플레이스 루트가 없으면 SKIP |
+
+SKIP의 의미는 "환경 때문에 증명하지 못했다"이고 종료 코드는 0입니다. `--strict`를 주면 SKIP이 하나라도 있을 때 결과를 FAIL로 바꾸고 종료 코드 1을 냅니다. CI 게이트에서 쓸 수 있게 한 장치입니다.
+
+dry-run은 v0.5에서 bash 스크립트에서 Node로 포팅됐습니다. `core/dry-run.js`(188줄)의 핵심은 `TARGETS` 디스크립터 표입니다. 타깃 하나가 `cli`, `manifestSubdir`, `tmpPrefix`, `buildInvocation(staged, tmpRoot, name)`, `interpretSuccess(stdout, name)`, `interpretFailure(r, stagedManifestExists)`를 선언하고, 공용 `runDryRun`이 나머지를 처리합니다. 새 타깃(예: gemini)은 표에 한 항목만 추가하면 됩니다(테스트 54가 "descriptor table is the extension point"를 검사).
+
+- **격리.** 모든 것은 `os.tmpdir()`의 `pb-dryrun-…` 아래에서 돕니다. Claude는 `HOME`을 임시 홈으로 바꿔 `claude --plugin-dir <staged> --print --output-format json /plugins`를 부르고, Codex는 `CODEX_HOME`을 임시 홈으로 바꾼 뒤 `<CODEX_HOME>/plugins/<name>`으로 다시 스테이징해 `codex plugin list --json`을 부릅니다. 사용자의 `~/.codex`, `~/.claude`는 건드리지 않습니다.
+- **심볼릭 링크 거부.** `copyTreeNoSymlinks`가 심볼릭 링크나 비정규 파일을 만나면 실패시킵니다. 외부 CLI에 넘기는 스테이징 사본을 통해 비밀이 새는 경로를 막기 위해서입니다(테스트 56).
+- **실패 해석.** 매니페스트가 없거나 이름이 안전하지 않으면 SKIP이 아니라 FAIL입니다(거짓 PASS 방지, 테스트 53). CLI가 없으면 SKIP, 실행 시 127도 SKIP, 30초 타임아웃은 FAIL, 그 밖의 비영 종료는 하나만 예외입니다 — Codex가 `unknown/unrecognized/invalid`라는 stderr를 내며 매니페스트 스테이징 자체는 있으면 "구버전 codex"로 보고 SKIP 처리합니다. 나머지는 stderr·stdout 앞 200자를 붙인 FAIL입니다.
+
+## 6. 마켓플레이스 쓰기 — 단일 소유자, O_EXCL 락, `.bak` 원자적 쓰기, 3종 카탈로그
+
+`marketplace-writer.js`(390줄)는 파일 하나를 쓰기 위해 세 겹의 안전장치를 둡니다.
+
+1. **락 파일**(`core/lockfile.js`, 109줄). 대상 옆에 `<marketplace>.lock`을 `fs.openSync(lock, 'wx')`(O_CREAT|O_EXCL)로 열어 자기 PID를 쓰고 fsync합니다. 이미 있으면 PID를 읽어 `process.kill(pid, 0)`으로 생존을 확인하고, 죽은 프로세스면 다시 읽어 방금 읽은 PID와 같을 때만 지워 TOCTOU를 줄입니다. PID 형식이 깨진 락은 위험해서 자동으로 지우지 않습니다. 3회까지 200ms·400ms·600ms 간격으로 재시도하고, SIGINT·SIGTERM·SIGHUP 훅에서 락을 푼 뒤 신호를 다시 올려 종료 코드를 지킵니다(테스트 74~78).
+2. **원자적 쓰기**(`atomicWrite`). `<target>.tmp.<pid>.<rand>`에 쓰고 fsync한 뒤, 기존 대상은 `<target>.bak`으로 rename(직전 `.bak`은 `.bak.prev`로 밀어 둠), tmp를 대상으로 rename합니다. 실패하면 `.bak`을 되돌립니다. 그래서 정상적으로 끝난 뒤에도 카탈로그 옆에 `.bak`이 남습니다 — 수동 복구용이며 의도된 것입니다(§10에서 한계로 다시 짚습니다).
+3. **내용 비교와 병합.** 새로 만든 문자열이 현재 파일과 같으면 쓰지 않고 `action: "noop"`을 돌려줍니다. 항목이 이미 있으면 통째로 교체하지 않고 deep-merge하며, `__proto__`·`constructor`·`prototype` 키는 건너뜁니다. 중복 이름이 생기면 오류로 막습니다.
+
+카탈로그마다 항목 모양이 다릅니다(`core/marketplace-entry.js`, 175줄).
+
+| 타깃 | 경로 | 항목 |
+| --- | --- | --- |
+| Claude | `<root>/.claude-plugin/marketplace.json` | `{name, version, description, source: "local", path: "./<name>", author, license, category, homepage, repository}` — `source`는 문자열 |
+| Codex | `<root>/.agents/plugins/marketplace.json` | `{name, source: {source: "local", path: "./<name>"}, version, description, …, policy: {installation: "AVAILABLE", authentication: "ON_INSTALL"}, category}` — 중첩 source와 policy 필수 |
+| Cursor | `<root>/.cursor-plugin/marketplace.json` | `{name, description, source: "./<name>"}` — 공식 스키마에 없어 **`version`을 의도적으로 뺐습니다** |
+
+카테고리는 힌트 표(`productivity→Productivity`, `dev-tools→DevTools`, `ai→AI`, `data→Data`, `other→Other`)로만 변환하고 모르는 값은 Claude는 원문, Codex는 PascalCase 폴백으로 내보냅니다. `--git-remote owner/repo`를 주면 로컬 경로 대신 GitHub 소스로 기록합니다.
+
+`patchMarketplaceRoot`는 타깃에 맞는 카탈로그만 켭니다. 먼저 세 카탈로그의 새 내용을 메모리에서 모두 만들고, Claude → Codex → Cursor 순서로 **락 하나를 잡고 쓰고 놓는** 것을 반복합니다(동시에 살아 있는 락이 최대 하나). Codex 쓰기가 실패하면 Claude를 쓰기 전 내용으로 되돌리고, Cursor 쓰기가 실패하면 Claude와 Codex를 되돌립니다(테스트 112~114). 어댑터와 별개로, `<root>/<name>/.claude-plugin/marketplace.json`처럼 플러그인 안에 남은 낡은 카탈로그가 있으면 경고를 냅니다.
+
+## 7. plugin-eval — 결정적 로컬 엔진, 세 통의 토큰 예산, 100점에서 감점
+
+`plugin-eval`은 네트워크 없이 도는 정적 평가기입니다. 대상은 세 종류로 해석됩니다(`core/target.js`): `SKILL.md`가 있는 디렉터리는 `skill`, `.codex-plugin/plugin.json`이 있으면 `plugin`, 나머지는 `directory`. 평가기는 `src/evaluators/` 6개(1,342줄) — 스킬 구조·frontmatter(`skill.js`), 플러그인 매니페스트·경로(`plugin.js`), TypeScript 메트릭(`typescript.js`), Python 메트릭(`python.js`), 커버리지 산출물(lcov·coverage.xml·coverage-final.json, `coverage.js`), 공용 코드(`code.js`) — 입니다. 모든 결과는 `checks[]`·`metrics[]`·`artifacts[]` 조각으로 합쳐져 하나의 `evaluation-result` JSON이 됩니다. 렌더러는 JSON·Markdown(646줄)·HTML(331줄) 세 가지이고, 렌더러는 새 결론을 계산하지 않고 기존 결과만 다르게 보여 줍니다.
+
+**예산 모델**이 이 도구의 중심입니다(`core/budget.js`, 247줄). 토큰은 파일 내용을 `Math.ceil(문자 수 / 4)`로 추정합니다(`lib/tokens.js`, 10줄). 세 통으로 나눕니다.
+
+- `trigger_cost_tokens` — 호출 전에 보이는 이름·설명·기본 프롬프트.
+- `invoke_cost_tokens` — 호출 시 로드되는 본문. 플러그인은 매니페스트 파일 전체 + 모든 `SKILL.md` 전체.
+- `deferred_cost_tokens` — 나중에 읽히는 참조 문서·스크립트·소스·테스트.
+
+구간 임계값은 기본값이 `skill`: trigger `[48, 92, 150]` · invoke `[220, 480, 900]` · deferred `[180, 520, 1200]`, `plugin`: trigger `[120, 260, 420]` · invoke `[500, 1200, 2400]` · deferred `[320, 900, 2200]`이고, `<good | ≤moderate | ≤heavy | excessive>` 네 구간입니다. 이 값은 `~/.codex/skills`와 `~/.codex/plugins/cache/openai-curated`의 실제 스킬·플러그인 표본이 4개 이상이면 그 분포(중앙값·75·90 백분위)로 대체됩니다(`core/baseline.js`). 표본이 없으면 기본값을 쓰고, 보고서 증거에 `Baseline samples: skills=0, plugins=0`이라고 밝힙니다. trigger·invoke가 heavy면 warning(감점 4.5), excessive면 error(감점 14) 체크가 붙고, deferred는 점수에 쓰지 않습니다(지표로만 기록).
+
+**채점**(`core/scoring.js`, 342줄)은 시작 100점에서 체크별 감점을 뺍니다. 가중치는 error 14 · warning 6 · info 1이고 상태 배수는 fail 1 · warn 0.75 · info 0.25라서, warning=4.5점, info=0.25점입니다. 등급은 A ≥ 93, B ≥ 85, C ≥ 70, D ≥ 55, 위험도는 error fail이 있거나 점수 `< 70`이면 `high`, warn이 있거나 `< 85`면 `medium`, 아니면 `low`입니다. 결과 JSON에는 `whyBullets`(왜 이 점수인지), `fixFirst`(상위 3개), `watchNext`(다음 3개), 카테고리별 감점 합계, `improvementBrief`(고칠 항목과 제안 프롬프트), `measurementPlan`(측정 도구 5종: Token Usage Observer · Task Outcome Scorecard · Tool Call Audit · Latency And Efficiency · Human Rubric Review)이 함께 들어갑니다. `compare`는 두 결과 JSON의 델타를 계산합니다.
+
+그 밖의 표면.
+
+- **채팅 우선 라우터** `plugin-eval start <path> --request "…"`. "Evaluate this skill.", "Measure the real token usage of this plugin." 같은 자연어 요청을 의도(goal)로 해석해 실행할 로컬 명령 순서를 보여 줍니다. 점수 계산은 하지 않는 순수 라우팅입니다.
+- **메트릭 팩**(`--metric-pack manifest.json`). 외부 명령이 stdout으로 내는 `checks`/`metrics`/`artifacts`를 받아 `extensions[]`에 넣되 핵심 요약은 덮어쓰지 못합니다.
+- **관측 사용량**(`--observed-usage file.jsonl`). Responses API 사용량 페이로드나 Codex 세션 내보내기를 읽어 입력·출력·캐시·추론 토큰 평균과 정적 추정 대비 드리프트를 계산합니다. 드리프트 비율 ≤ 0.2 `close`, ≤ 0.5 `drift`(warning), 그 이상 `wide-drift`(error fail)이고 표본 수는 5개 이상 `good`, 3개 이상 `moderate`, 그 미만은 `heavy`입니다.
+- **벤치마크 하네스**. `init-benchmark`가 사람이 편집할 `benchmark.json`을 만들고, `benchmark`는 격리된 임시 워크스페이스에서 실제 `codex exec --json`을 돌려 `.plugin-eval/runs/<timestamp>/`에 로그·`observed-usage.jsonl`·`benchmark-run.json`을 남깁니다. `--dry-run`은 일부러 없앴습니다(테스트 11이 "removed dry-run mode"를 거부하는지 검사). CI에는 codex가 없으므로 테스트는 가짜 `codex` 실행 파일을 PATH에 심어 이 흐름을 검증합니다(테스트 15·21).
+
+## 8. 오늘 직접 돌린 실측
+
+2026-12-19 KST, 이 리눅스 컨테이너에서 `developjik/plugin-tools` `main`(`824245d`)을 클론해 Node 22.20.0으로 돌렸습니다. `claude`·`codex` CLI는 이 환경에 없습니다.
+
+| 명령 | 결과 |
+| --- | --- |
+| `npm test` (`test:builder` → `test:eval`) | **192 통과·0 실패**(770.9ms) → **26 통과·0 실패**(1,312.7ms), 합계 **218개** |
+| `npm run lint` | exit 0 (`node --check`로 `bin/plugin-builder` + `build/core`·`build/adapters` 전 파일) |
+| `npm run eval:all` | 아래 표 — 둘 다 **96/A/medium**, 체크는 각각 1 warn(0 fail) |
+| `plugin-builder validate` (샘플 스펙 생성물) | (a)(b)(c)(f) PASS, (d) Claude dry-run SKIP, (e) Codex dry-run SKIP → PASS(failed=0, skipped=2) |
+| `plugin-builder validate … --strict` | 같은 6단계지만 `Result: FAIL (failed=0, skipped=2, strict=true)`, exit 1 |
+| `plugin-builder publish` 재실행 | `action: noop`, `claude: noop`, `codex: noop` |
+
+**자체 채점**(`npm run eval:all`, `--format json`으로도 확인).
+
+| 대상 | 점수 | 등급·위험 | trigger | invoke | deferred | 체크 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `plugins/plugin-builder` | 96 | A · medium | 186 (moderate) | **2,188 (heavy)** | 5,488 (excessive) | `invoke_cost_tokens-budget-high` warn −4.5 |
+| `plugins/plugin-eval` | 96 | A · medium | 151 (moderate) | **1,908 (heavy)** | 68,996 (excessive) | `invoke_cost_tokens-budget-high` warn −4.5 |
+
+두 실행 모두 기준 표본이 없어(`skills=0, plugins=0`) 기본 임계값으로 채점됐습니다. plugin-builder의 invoke 2,188 중 1,379가 `skills/plugin-builder/SKILL.md` 한 파일 몫이고, 나머지는 매니페스트 421과 다른 스킬 3개(137·134·117)입니다. deferred 5,488의 상위는 `references/capability-matrix.md` 975, `.plugin-eval/benchmark.json` 836, `README.md` 743, `README.ko.md` 709입니다. plugin-eval의 deferred 68,996은 대부분 자기 소스와 테스트입니다(`src/` 53,199 + `tests/` 7,341 토큰 등).
+
+**번들 스킬 9개**(`plugin-eval analyze <skill-dir>`).
+
+| 스킬 | 점수 | 등급·위험 | trigger | invoke | deferred |
+| --- | --- | --- | --- | --- | --- |
+| `plugin-builder` | **86** | **B · high** | 42 good | **1,379 excessive → fail** | 1,415 excessive |
+| `plugin-builder-marketplace` | 100 | A · low | 43 good | 137 good | 0 good |
+| `plugin-builder-scaffold` | 100 | A · low | 39 good | 134 good | 0 good |
+| `plugin-builder-validate` | 100 | A · low | 40 good | 117 good | 0 good |
+| `evaluate-plugin` | 100 | A · low | 34 good | 374 moderate | 25 good |
+| `evaluate-skill` | 100 | A · low | 33 good | 290 moderate | 24 good |
+| `improve-skill` | 100 | A · low | 19 good | 269 moderate | 29 good |
+| `metric-pack-designer` | 100 | A · low | 21 good | 211 good | 29 good |
+| `plugin-eval` | 100 | A · low | 30 good | 418 moderate | 27 good |
+
+`plugin-builder` 스킬 하나만 86/B/high입니다. 97줄짜리 `SKILL.md`가 1,379토큰으로 스킬 invoke 기본 임계값(900 excessive)을 넘겨 error fail(−14)을 받았고, 참조 문서 2개(`capability-matrix.md`, `cursor-target.md`)는 deferred로 잘 빠져 있습니다. 즉 "플러그인으로서는 A, 그 안의 대표 스킬은 아직 B"입니다.
+
+**관측 사용량을 붙이면 더 떨어집니다.** 리포의 픽스처(`plugins/plugin-eval/fixtures/observed-usage/responses.jsonl`, 3줄, Responses API 페이로드)를 `--observed-usage`로 `plugin-builder` 스킬에 넘기면 점수는 **72/C/high**가 됩니다. 체크 3개(2 fail + 1 info)이고 감점은 invoke −14, `observed-usage-estimate-drift` −14, `observed-usage-cache-present` info −0.25입니다. 정적 추정 활성 토큰 1,421 대비 관측 평균 입력 165.33으로 드리프트 비율 0.88(`wide-drift`)이기 때문입니다. 이 픽스처는 스킬 활성 비용이 아니라 단건 API 요청 사용량이라 경계가 다릅니다 — `.plugin-eval/MEASUREMENT.md`가 "관측 벤치마크 비용은 전체 세션 비용이지 활성 플러그인 로드 비용이 아니다"라고 못 박고 있어, 이 fail은 도구의 결함이라기보다 경계가 다른 표본을 그대로 비교한 결과입니다. 그래도 표본 3개(5개 미만)로 채점하면 등급이 두 단계 내려간다는 점은 알고 써야 합니다.
+
+**스캐폴드 실측.** 샘플 스펙(2타깃)을 빈 마켓플레이스 루트에서 돌렸습니다: `marketplace init` → 카탈로그 2개 생성(Claude·Codex, `owner.name` developjik) → `scaffold --spec sample-spec.json --out .` → **9파일**, 경고 **7개**, 게시는 `claude: append`·`codex: append`. 생성된 Codex `SKILL.md`에는 `allowed-tools`·`disable-model-invocation`·`user-invocable`가 남고 커맨드 2개가 접혔습니다. 3타깃 스펙(`claude-code`+`codex`+`cursor`, rules·agents·hooks 3종·mcp 포함)은 **13파일**, 경고 **7개**를 냈고 이때야 `.cursor-plugin/marketplace.json`이 만들어졌습니다. Cursor 매니페스트는 `keywords: ["dev-tools"]`로 카테고리를 접었고, `hooks/cursor.json`은 `{"hooks":{"preToolUse":[{"command":"/bin/true"}],"afterFileEdit":[{"command":"/bin/true"}]}}`로 평평하게 나왔습니다. publish를 다시 부르면 카탈로그가 그대로라 noop, 루트에는 `.claude-plugin/marketplace.json.bak`과 `.agents/plugins/marketplace.json.bak`이 남았습니다.
+
+**CI 실측**(마지막 `main` push `824245d`, 2026-12-12, 실행 `48928151092`): success, 작업 시간 20초(03:59:35Z → 03:59:55Z), Node v22.23.5, `tests 192 / pass 192 / fail 0`(965.25ms)와 `tests 26 / pass 26 / fail 0`(1,207.75ms), 단계는 `npm ci` → `npm test` → `npm run lint` 순입니다.
+
+## 9. CI·Dependabot·이력
+
+워크플로는 루트 `.github/workflows/ci.yml` 하나입니다. `main` push와 모든 PR에서 `ubuntu-latest`·Node 22로 돌고, 액션 2개(`actions/checkout`, `actions/setup-node`)를 커밋 SHA로 고정했으며 기본 권한은 `contents: read`뿐입니다. 테스트는 의존성이 없어 `npm ci`가 968바이트짜리 `package-lock.json`(워크스페이스 두 개뿐)만 읽습니다.
+
+- **CI 실행 13개 중 11 성공, 2 실패.** 실패 2개(`45321080478` on `d65afa9`, `45321798317` on `bed30cb`)는 둘 다 PR #1에서 일부러 넣은 `DEV41 deliberate failing test probe`(`assert.fail('expected negative CI probe')`) 때문이고, 결과는 `tests 193 / fail 1`이었습니다. CI가 정말 테스트를 돌리는지 확인한 뒤 `e1168d9`("Remove deliberate failing test case")로 지웠습니다. 나머지 11개 실행은 모두 success입니다.
+- **PR 3개 모두 머지.** #1 `ci: run workspace tests and lint on PRs (DEV-41)`(11-24), #2 `ci: pin action commits for DEV-38`(11-24), #3 Dependabot `actions/setup-node` 7.1.0 → 7.2.0(12-06 생성, 12-12 머지). 이슈 0, 열린 PR 0.
+- **Dependabot**은 `.github/dependabot.yml`로 npm(`/`)과 github-actions(`/`)을 주간 `minor-and-patch` 그룹으로 봅니다. 루트 npm 웍스페이스에 외부 패키지가 없어 npm 쪽에서는 PR이 생기지 않았고(12-13 업데이트 실행 success), github-actions 쪽에서 setup-node 범프 하나가 나왔습니다.
+- **실행되지 않는 워크플로 파일이 하나 있습니다.** `plugins/plugin-builder/.github/workflows/test.yml`은 Node 20·22 매트릭스로 `npm test`·`npm run lint`를 돌리도록 적혀 있지만, GitHub Actions는 저장소 루트의 `.github/workflows/`만 읽으므로 이 파일은 한 번도 실행되지 않습니다. 내용도 `actions/checkout@v4`·`setup-node@v4`(SHA 미고정)로 루트 CI와 어긋난 시기의 것입니다.
+
+## 10. 직접 확인한 어긋남과 남은 한계
+
+코드와 문서를 나란히 읽고 직접 돌려 보며 찾은 어긋남입니다.
+
+- **"100/A low risk"는 낡았습니다.** 루트 `README.md`와 `README.ko.md`는 "2026-05-19 기준 plugin-builder 100/A low, plugin-eval 100/A low, 번들 스킬 9개 모두 100/A low"라고 적고 `docs/evaluation-summary.md`(2026-05-20)도 같은 표를 싣습니다. 오늘 `npm run eval:all`은 둘 다 **96/A/medium**(invoke heavy warn)이고, `plugin-builder` 스킬은 **86/B/high**(fail)입니다. 같은 문서는 "테스트 192개"는 최신인데 점수 표만 그때 것입니다. `plugin-builder/README.md`의 품질 게이트("grade A with no failing checks across the plugin and every bundled skill")도 지금은 충족되지 않습니다.
+- **루트 README의 Cursor 범위가 v1에 머물러 있습니다.** "Cursor v1 scope emits skills, hooks, and `mcp.json` only"라고 적지만 `SPEC-cursor.md`는 v3이고(UnifiedSpec v1.1) `rules`·`skills`·`agents`·`commands`·`hooks`·`mcp.json`과 매니페스트 포인터 6개를 모두 냅니다. `plugin-builder/README.md`는 v3로 최신입니다. 루트 `package.json`과 GitHub 리포 설명도 여전히 "dual-platform Codex and Claude Code"라고 해 3타깃과 어긋납니다.
+- **`marketplace init`은 Cursor 카탈로그를 만들지 않습니다.** `SKILL.md`·`commands/marketplace-init.md`·README 명령 표는 "Create Claude, Codex, and (optional) Cursor marketplace catalogs"라고 하지만 `core/cli.js`의 `cmdMarketplaceInit`은 `.claude-plugin`과 `.agents/plugins` 두 개만 씁니다. `.cursor-plugin/marketplace.json`은 `targets`에 `cursor`가 든 스펙을 scaffold/publish할 때 비로소 생깁니다(실측 확인). `--force`도 Claude 카탈로그 존재만 봅니다.
+- **DESIGN.md에 구현되지 않은 절이 남아 있습니다.** §10.2는 `vendor/ajv` 번들과 `require('../vendor/ajv')`를, §5.3은 `RESOLUTION_REQUIRED` JSON + exit 65 + `--resolve <stage> <option-id>` 재호출을, §10.5는 claude 통합·codex 통합·full job을 포함한 CI 매트릭스를, §10.3은 `--json`을, §10.4는 `--allow-partial` CLI 플래그를 서술합니다. 코드에는 ajv도 `--resolve`도 `--json`도 없고(`FLAGS`에 없음), `allowPartial`은 렌더러 내부 옵션일 뿐이며, CI는 단일 job입니다. 같은 문서의 "Deviations" 절과 §12.1이 ajv 미도입을 시인하지만 상단 설계 절은 고쳐지지 않았습니다. "189/189 tests"도 지금은 192개입니다.
+- **설치 안내의 marketplace 이름이 루트와 다릅니다.** `plugin-builder/README.md`는 `/plugin marketplace add developjik/plugin-tools` 후 `/plugin install plugin-builder@plugin-builder-official`을 안내합니다. 루트 `.claude-plugin/marketplace.json`의 `name`은 `plugin-tools`이고, `plugin-builder-official`은 `plugins/plugin-builder/.claude-plugin/marketplace.json`(자체 호스팅용)의 이름입니다.
+- **plugin-eval의 출처 표기가 엇갈립니다.** README는 `thisdot/plugin-eval`을 출처라고 가리키지만 그 경로는 GitHub에서 해석되지 않고, 매니페스트(`.codex-plugin/plugin.json`, `.claude-plugin/plugin.json`)와 루트 카탈로그 항목은 작성자 `OpenAI Codex`, 저장소 `github.com/openai/plugins`입니다. `plugins/plugin-eval/RTK.md`는 "저장소 루트가 곧 플러그인 번들"이라고 적지만 지금은 `plugins/plugin-eval/` 아래로 들어와 있습니다. 상류 `openai/plugins` main과 blob 해시가 같은 파일은 72개 중 50개, 다른 파일 22개입니다.
+- **관측 사용량의 경계 불일치가 등급을 두 단계 떨어뜨립니다.** §8의 픽스처 사례(정적 1,421 대 관측 165.33, `wide-drift` fail)처럼 단건 API 사용량을 활성 예산과 직접 비교하면 fail이 붙어 86/B → 72/C가 됩니다. `MEASUREMENT.md`가 "관측 비용은 전체 세션 비용이라 직접 비교하지 말라"고 경고하고 `analyze`는 표본 5개 이상을 "good"으로 보지만, 도구는 그 차이를 자동으로 보정하지 않고 그대로 감점합니다.
+- **deferred 예산은 크게 잡히지만 감점되지 않습니다.** plugin-eval 자신의 deferred 68,996(자기 `src/` 53,199 포함)은 지표상 `excessive`로만 남습니다. `addBudgetFindings`가 deferred를 일부러 건너뛰기 때문이고 `docs/evaluation-summary.md`도 이를 인정합니다. 대신 invoke(1,908)가 heavy로 잡혀 두 플러그인 모두 96점입니다.
+- **`.bak`이 카탈로그 옆에 남고 `.gitignore`에 없습니다.** publish 후 `.claude-plugin/marketplace.json.bak`, `.agents/plugins/marketplace.json.bak`이 생깁니다(원자적 쓰기의 복구용). 루트 `.gitignore`는 `node_modules`·`.DS_Store`·`coverage`·`.plugin-eval/runs`만 보므로 실수로 커밋될 수 있습니다.
+- **dry-run (d)/(e)는 이 환경에서 PASS를 본 적이 없습니다.** `claude`·`codex` CLI가 없어 항상 SKIP이고, `DESIGN.md` §12.1도 "`claude --plugin-dir` / `codex plugin list --json`은 버전별로 미검증"이라고 인정합니다. `npm run validate:claude`도 claude CLI가 있어야 돕니다.
+- **`rules[]`는 Claude 어댑터에서 경고 없이 사라집니다.** `rules[]`는 Cursor 전용 요소인데 Claude 어댑터는 이 필드를 아예 보지 않습니다. `targets`가 `claude-code`뿐인 스펙에 `rules`를 1개 넣어 scaffold해 보니 파일 3개·경고 0개였습니다(실측). Codex 타깃이 함께 있으면 Codex 어댑터만 "rules (1) is cursor-only; dropped from codex target"을 냅니다. 스킬의 "필드를 잃으면 즉시 경고" 방침에서 빠진 자리입니다.
+- **의도적으로 깎는 변환.** Codex 타깃은 `agents`·`rules`를 버리고(경고), 커맨드의 `model`·`argsHint`를 잃습니다. Cursor 타깃은 `Notification`을 버리고 스킬의 `model`/`effort`/`paths`를 버립니다. Claude 타깃은 Codex 전용 `displayName`·`defaultPrompt`를 README로만 접어 넣습니다. 어느 것도 오류가 아니라 경고이며, 왕복 변환이 아닙니다.
+- **릴리스·태그·변경 로그가 없습니다.** 버전은 매니페스트(0.8.1 / 0.1.1 / 루트 0.2.0)에만 있고, 사용자는 리포를 직접 받아 마켓플레이스에 등록해야 합니다.
+
+## 11. 마치며
+
+plugin-tools를 만들며 다시 확인한 것은, **멀티 플랫폼 생성기의 값은 "한 번 쓰면 셋으로 나온다"가 아니라 "무엇이 어떻게 깎이는지 매번 말해 준다"는 데 있다**는 점입니다. 그래서 중심을 다섯 곳에 두었습니다. ① UnifiedSpec 하나를 손으로 쓴 검증기로 좁히고 URI 스킴·권한 확대·경로 탈출을 하드 오류로 막는 IR, ② Codex의 커맨드 접기에서 `allowed-tools`를 합집합으로 살리고 Cursor의 훅을 camelCase·평평한 스키마로 고정하며 모든 타깃이 잃는 것을 경고로 말하는 어댑터, ③ 임시 stage·`.pb-bak` 롤백·YAML 스칼라 이스케이프로 무너지지 않는 렌더러, ④ 단일 소유자 marketplace 쓰기(O_EXCL 락·`.bak` 원자적 rename·순차 트랜잭션 롤백), ⑤ 같은 리포에서 스스로를 채점하는 plugin-eval(토큰 3구간 예산·100점 감점·측정 계획). 그 결과가 외부 의존성 0개, 런타임 3,332줄 + 6,639줄, 번들 스킬 9개, 테스트 218개, CI 20초, 그리고 자기 채점 96/A·96/A(스킬 하나만 86/B)입니다.
+
+자주 쓰게 될 명령 여섯 줄로 끝냅니다.
+
+```bash
+npm test                                              # plugin-builder 192 + plugin-eval 26 = 218개
+npm run lint                                          # node --check (plugin-builder)
+npm run eval:all                                      # plugin-builder·plugin-eval 자체 채점 (Markdown)
+node plugins/plugin-eval/scripts/plugin-eval.js analyze plugins/plugin-builder/skills/plugin-builder
+node plugins/plugin-builder/bin/plugin-builder scaffold --spec spec.json --out ./market
+node plugins/plugin-builder/bin/plugin-builder validate ./market/my-plugin --spec spec.json --strict
+```
+
+- 코드: [github.com/developjik/plugin-tools](https://github.com/developjik/plugin-tools) (MIT)
+- 설계 문서: [DESIGN.md](https://github.com/developjik/plugin-tools/blob/main/plugins/plugin-builder/build/docs/DESIGN.md) · [SPEC-cursor.md](https://github.com/developjik/plugin-tools/blob/main/plugins/plugin-builder/build/docs/SPEC-cursor.md) · [USAGE.md](https://github.com/developjik/plugin-tools/blob/main/plugins/plugin-builder/build/docs/docs/USAGE.md) · [plugin-eval 기술 설계](https://github.com/developjik/plugin-tools/blob/main/plugins/plugin-eval/references/technical-design.md)
+- 함께 보기: [claude-code-vs-codex-dual-agents](/posts/claude-code-vs-codex-dual-agents) · [agent-evals-design](/posts/agent-evals-design) · [eval-driven-development](/posts/eval-driven-development) · [agent-tooling-suite-on-npm](/posts/agent-tooling-suite-on-npm) · [ballroom 구축기](/posts/ballroom-build-log) · [agent-lounge 구축기](/posts/agent-lounge-build-log)
