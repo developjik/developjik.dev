@@ -1,0 +1,216 @@
+---
+title: 'colonova-studio 아카이브 회고 — 1,069파일·282,759줄·시험 3,163개를 버리고 spec-studio로 들고 간 것'
+date: '2026-12-19'
+description: '2026-10-01부터 11-22까지 52일, 커밋 122개, 태그 11개, 추적 1,069파일 13,020,147 B(282,759줄)로 만든 기획 올인원 툴 ColoNova Design(developjik/colonova-studio) 1차 구현의 아카이브 회고. 네 패키지(daemon 110,852·web 116,609·desktop 13,399·protocol 6,228줄), 시험 파일 360개와 test( 3,163개, CI 잡 3개, 문서 3편 4,786줄, 11-13 스쿼시 머지 한 건(567파일 +92,282/−10,789), Phase 1·2 22커밋(+5,922/−33). 11-12 "전면 재설계 없음"에서 11-19 그린필드로 뒤집혀 spec-studio에 넘어갔고, 두 리포에서 내용이 같은 파일은 sha1 기준 0개 — 들고 간 것은 Confluence REST v2/v1 혼용, Electron 셸, 로컬 데몬, 핀, 사람이 누르는 단방향 발행이었습니다. 비공개 아카이브 404, 없는 v0.3.0 태그, main에 없는 기준 커밋 4ccbf1e, 남은 브랜치 feat/confluence-sync(37커밋), queued로 닫힌 마지막 CI까지 어긋남 8건.'
+tags: ['회고', 'TypeScript', '아키텍처', '테스트', '에이전트']
+series: 'build-logs'
+seriesPart: 28
+---
+
+# colonova-studio 아카이브 회고 — 1,069파일·282,759줄·시험 3,163개를 버리고 spec-studio로 들고 간 것
+
+2026년 11월 22일 20시 22분 20초 KST, `developjik/colonova-studio`의 `main`에 README 첫머리 4줄짜리 아카이브 배너(`ab52816`)가 올라왔습니다. "이 리포는 아카이브됐습니다(2026-11-22). Phase 2(읽기 전용 공유 링크)까지 개발한 뒤 기획 올인원 툴은 spec-studio로 재설계·이관되었습니다. 이 리포는 이력 보존 목적으로 유지되며 활발한 개발은 일어나지 않습니다." 커밋이 찍히고 1초 뒤 GitHub API의 `updated_at`이 `2026-11-22T11:22:21Z`로 바뀌며 리포가 archived 상태가 됐습니다. 마지막 코드 커밋은 사흘 전인 11월 19일 01시 28분 `a6b76c6`(Phase 2 읽기 전용 공유 링크 머지)이었습니다.
+
+이 리포는 이름과 설명이 말해 주는 것보다 훨씬 큽니다. "기획 올인원 툴 1차 설계(Phase 2까지)"라는 리포 설명과 달리, 아카이브된 `main`은 추적 파일 **1,069개**, **13,020,147 B(12.4 MiB)**, **282,759줄**, 커밋 **122개**, 태그 **11개**(`v0.1.0`→`v0.9.2`), 시험 파일 **360개**를 안은 Electron 데스크톱 앱이었습니다. 2026년 10월 1일 15시 10분 첫 커밋 `c054703 docs: add README.md`부터 11월 22일까지 52일입니다. 그런데 지금은 GitHub에 로그인하지 않으면 404입니다. 11월 21일 Private로 돌렸고(비로그인 404 확인), 다음 날 아카이브됐습니다.
+
+이 글은 기능 소개가 아니라 **무엇을 만들었고, 왜 버렸고, 무엇을 들고 갔는가**의 회고입니다. 순서는 ① 리포의 모양 ② 제품이 하던 일 ③ 52일의 이력 ④ 검증 체계 ⑤ 왜 버렸나 ⑥ spec-studio로 들고 간 것과 버린 것 ⑦ 오늘 다시 재 보니 드러난 어긋남 8가지 ⑧ 마치며입니다. 이 글을 올리면 시리즈 `build-logs`는 EP 28, 블로그 포스트는 148편에서 149편이 됩니다.
+
+- 코드: `developjik/colonova-studio` — **비공개 아카이브**(2026-11-21 Private 전환 · 11-22 archived · 비로그인 404). 링크는 살아 있지 않아 경로만 적습니다
+- 후속 리포: [github.com/developjik/spec-studio](https://github.com/developjik/spec-studio) (공개 · Apache-2.0 · 스타 0 · 포크 0) — [spec-studio 구축기](/posts/spec-studio-build-log)
+- 함께 보기: [spec-studio 구축기](/posts/spec-studio-build-log) · [developjik.dev UI 리프레시 운영기](/posts/developjik-dev-ui-refresh-build-log) · [damon-agent-core 구축기](/posts/damon-agent-core-build-log) · [assignment-map 구축기](/posts/assignment-map-build-log) · [에이전트 툴링 9종을 npm에 공개했습니다](/posts/agent-tooling-suite-on-npm)
+
+| 항목 | 값 (2026-12-19 실측, 마지막 `main` `ab52816`) |
+| --- | --- |
+| 저장소 | `developjik/colonova-studio` — **PRIVATE · archived** · 라이선스 없음 · 스타 0·포크 0·이슈 0·PR 0·GitHub Releases 0 · 9,531 KB(API `size`) · 브랜치 `main` + `feat/confluence-sync` |
+| 구성 | 4패키지 `packages/{daemon,desktop,web,protocol}` + `site/`·`docs/`·`scripts/` + 루트 문서 3편 · pnpm workspace(`pnpm@11.20.0`, Node 22 이상) |
+| 파일 | 추적 **1,069개** · **13,020,147 B** · **282,759줄** — TypeScript 756·TSX 139·CSS 27·JS 52·MJS 22·JSON 18·HTML 14·MD 10·YML 7 |
+| 코드 | `src/` **156,294줄**(daemon 58,312·web 82,412·desktop 9,372·protocol 6,198) · `test/` **77,798줄** · Markdown 10편 736,657 B |
+| 시험 | `*.test.ts` **360개**(daemon 194·web 152·desktop 14) · `test(` 호출 **3,163개** · CI는 그중 순수 시험 328개만 · 기록된 실행 수 2,702→3,218 |
+| 이력 | 커밋 **122개**(2026-10-01 15:10 → 11-22 20:22 KST, 17개 날) — 정인권 76·`developjik` 23·`inkwonjung-colosseum` 18·`workflow-sync-bot[bot]` 5 · 태그 11개(`v0.1.0`~`v0.9.2`, `v0.3.0` 없음) |
+| 문서 | `README.md` 396줄 21,467 B · `AGENTS.md` 147줄 18,752 B · `intend.md` 93줄 9,926 B · `docs/` 3편 **4,786줄 617,267 B**(DEVELOPERS 2,668·GUIDE 1,140·FEATURES 978) |
+| 워크플로 | 5개 24,547 B — `ci.yml`(3,925 B·잡 3개) · `desktop-release.yml`(16,447 B) · `pages.yml`(1,019 B) · org 스텁 2개(3,156 B). API에 기록된 실행은 3회뿐 |
+| 후속과 비교 | spec-studio(`6cebcbd`, 12-12): 222파일 45,731줄 — 내용이 같은 파일 **0개**(sha1) · Confluence API 경로·Electron 셸·로컬 데몬·핀·단방향 발행만 이름과 모양이 남음 |
+| 어긋남 | 8건(§7) — 설명과 실물 크기, 404 링크, 없는 `v0.3.0` 태그, main에 없는 기준 커밋 `4ccbf1e`, 사라진 버전 이름, PR·이슈 0건, queued로 닫힌 마지막 CI, 기준 날짜와 내용 불일치 |
+
+## 1. 리포의 모양 — 1,069파일 13.0MB, 247,088줄(87.4%)이 네 패키지
+
+아카이브된 `main`의 추적 파일은 1,069개, 합 13,020,147 B, 282,759줄입니다. 그중 1,010파일(247,088줄, 87.4%)이 `packages/` 아래 네 패키지에 있고, 나머지 59파일은 소개 페이지 `site/` 14개, 문서 `docs/` 3개, 스크립트 `scripts/` 22개, `.github/` 8개, 루트 설정·문서 12개입니다.
+
+```text
+colonova-studio/                     1,069파일 · 282,759줄 · 13,020,147 B (main ab52816)
+  packages/daemon/     355파일 110,852줄  (src 58,312 · test 52,487)  세션·레포·감독자·Confluence·기획 초안
+  packages/web/        568파일 116,609줄  (src 82,412 · test 22,967)  React 19 UI (셸은 src/next/)
+  packages/desktop/     61파일  13,399줄  (src  9,372 · test  2,344)  Electron 44 메인·프리로드·electron-builder
+  packages/protocol/    26파일   6,228줄  (src  6,198 · test      0)  zod 선로 계약 v19
+  site/                  14파일 620,317 B   소개 페이지 (index.html 94,796 B · style.css 127,985 B · og.png 255,317 B)
+  docs/                   3파일 617,267 B   4,786줄 (DEVELOPERS 2,668 · GUIDE 1,140 · FEATURES 978)
+  scripts/               22파일 171,736 B   bench · 초대장 · 고아 프로세스 점검
+  .github/                8파일 977,682 B   워크플로 5개 + README gif/png 951,859 B
+  README.md 396줄 21,467 B · AGENTS.md 147줄 18,752 B · intend.md 93줄 9,926 B · pnpm-lock.yaml 7,082줄
+```
+
+| 묶음 | 파일 | 줄 | src | test | 하는 일 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `packages/daemon` | 355 | 110,852 | 58,312 | 52,487 | 프로젝트·세션·레포 워크스페이스(clone·자동 보관·제출)·감독자(`cycle-supervisor`)·git 차선·AI 가드(`write-guard`)·Confluence 동기화·기획 초안·공유 링크 원장 |
+| `packages/web` | 568 | 116,609 | 82,412 | 22,967 | 비개발자 UI — `src/next/`(NextShell·대화·미리보기·찍기·기획서·흐름·공유·설정). 문장은 `labels.ts`의 `L` 한 곳에 |
+| `packages/desktop` | 61 | 13,399 | 9,372 | 2,344 | Electron 44 메인(데몬 in-process, `safeStorage`, 동반 런타임, 업데이트 브리지)·프리로드·안전 키체인 |
+| `packages/protocol` | 26 | 6,228 | 6,198 | 0 | zod 4.6.7로 검증하는 클라이언트 메시지·서버 타입·세션 이벤트. `PROTOCOL_VERSION = 19` |
+| **합계** | **1,010** | **247,088** | **156,294** | **77,798** | 나머지 59파일은 `site/`·`docs/`·`scripts/`·`.github/`·루트 |
+
+GitHub 언어 바이트도 TypeScript 9,304,105(88.8%) · CSS 641,589 · JavaScript 429,475 · HTML 99,100 · Shell 3,792 · NSIS 2,625입니다. 사실상 TypeScript 모노레포입니다.
+
+### 1-1. 의존성은 두껍지 않다 — 그래서 28만 줄이 더 인상적이다
+
+패키지별 런타임 의존성은 적습니다. 루트 `package.json`은 도구 6개(biome 2.5·concurrently·cross-env·knip·lefthook·typescript 5.9)뿐이고, `daemon`은 `@anthropic-ai/claude-agent-sdk@0.3.299`·`ws@^8.22.0`·`protocol`, `web`은 React 19.3·react-dom·react-markdown·mermaid 12.2·streamdown/cjk·lucide-react 등 10개, `protocol`은 `zod@^4.6.7` 하나, `desktop`은 워크스페이스 패키지 둘에 devDependency로 `electron@^44.7.0`·`electron-builder@^26.15.3`입니다. 프레임워크 없이 React 19·Vite·`node:http`+WebSocket·루프 로직을 손으로 짠 코드가 28만 줄이고, 전체 282,759줄의 55.3%인 156,294줄이 `src/`입니다.
+
+### 1-2. 문서가 코드만큼 무겁다 — 4,786줄짜리 사용 설명서
+
+문서는 코드 바깥에 6,181줄 736,657 B가 있습니다. `docs/DEVELOPERS.md` 한 편이 2,668줄 348,752 B로 `packages/protocol` 전체(6,228줄)의 43% 수준입니다.
+
+| 문서 | 줄 | 바이트 | 무엇이 들어 있나 |
+| --- | ---: | ---: | --- |
+| `docs/DEVELOPERS.md` | 2,668 | 348,752 | 동작의 상세 — 만들고 고치는 루프·최신 기준·자동 보관·제출·기준·안전 가드·온보딩·데스크톱·기획서 동기화·기획 초안 발행·전체 구조·릴리스·테스트·정책 |
+| `docs/GUIDE.md` | 1,140 | 155,196 | 화면 하나하나의 사용 설명서 — 설치 전 체험·처음 한 번·미리보기·찍기·제출·기획서·공유 링크·설정·자주 묻는 질문 |
+| `docs/FEATURES.md` | 978 | 113,319 | 기능 목록 관리 문서 — 20절 667표 행, 상태 아이콘 ✅ 411·🧪 56·🔎 28·🚧 10 |
+| `packages/web/src/next/README.md` | 371 | 41,173 | 웹 셸의 문장·토큰·공통 부품·겹판·칸의 계약 |
+| `README.md` | 396 | 21,467 | 사용자에게 보이는 첫 소개 — 세 동작(말하고·찍고·제출), 기능 6칸, 시작하기 세 걸음, 자주 묻는 질문 |
+| `AGENTS.md` | 147 | 18,752 | 에이전트·작업자용 레포 규칙 — 목표·문서 지도·꼭 알아야 할 것·검사 |
+| `intend.md` | 93 | 9,926 | 의도 한 장(2026-11-12) — 누구를 위한 것인지·원칙 6개·지금의 할 일 순서·하지 않는 것 |
+| **합계** | **5,793** | **708,585** | 추적 Markdown은 이 밖에 `scripts/bench/README.md` 164줄·`test/cold` 2편 224줄 |
+
+문서 규칙은 하나였습니다. "문서는 코드와 같은 변경에서 고친다"(AGENTS.md), "결정에는 날짜와 출처를 적는다". 실제로 커밋 122개 중 README를 건드린 커밋이 20개, `docs/`를 건드린 커밋이 44개(겹침 포함)이고, Phase 1·2 커밋 22개 중 6개가 검증 수정과 문서 고침이었습니다. 이 규칙은 문서를 신선하게 유지한 대신 **문서를 코드의 일부처럼 무겁게** 만들었습니다.
+
+## 2. 제품은 무엇이었나 — 기획서와 화면이 한 창에 있는 기획 작업실
+
+`README.md`가 맨 앞에 세운 문장은 "기획서와 화면이 한 창에 있는 기획 작업실"입니다. 쓰는 사람은 비개발자 기획자·UI/UX 디자이너이고, 개발자는 유지 보수·수신자입니다(`intend.md`). 동작은 셋입니다 — **말하고 · 찍고 · 제출**. 기획서 쪽도 셋입니다 — **읽고 · 고치고 · 발행**.
+
+- **네 패키지가 한 앱** — Electron 데스크톱(`packages/desktop`)이 데몬(`packages/daemon`)을 함께 띄우고, `packages/web`이 셸을 그립니다. 데몬은 `127.0.0.1:7823`에 WebSocket으로 서고, 부를 때마다 24바이트 토큰을 새로 만들어 URL에 답니다(`ws://127.0.0.1:7823?token=…`). 데이터는 홈의 숨은 폴더 `~/.colonova-design/` 하나에 삽니다. 브라우저 개발 경로는 vite `127.0.0.1:29173`에 client URL을 직접 붙여넣는 방식으로 남아 있었습니다.
+- **선로는 `packages/protocol` v19** — zod로 검증되는 클라이언트 메시지, 서버 타입, 접힌 세션 이벤트. 클라이언트 명령의 `id`가 응답 상관과 멱등 키를 겸하고, 모든 메시지는 활성 프로젝트(연결 레포 하나) 스코프입니다. 프로토콜 버전은 올리지 않고 선택 필드만 더하는 규칙이었습니다.
+- **화면은 말로 고친다** — `@anthropic-ai/claude-agent-sdk`가 연결 레포의 클론을 작업 경로로 화면을 고칩니다. 모든 세션은 `bypassPermissions`라 확인 카드 없이 돌고, 안전은 `write-guard.ts`의 PreToolUse 훅(클론 밖 쓰기·git 쓰기·뻔한 파괴 명령 거절)과 `core.hooksPath` 둘째 겹이 맡습니다.
+- **미리보기는 시안이 아니라 진짜 앱** — 연결 레포의 dev 서버를 띄워 iframe/webview로 띄웁니다. 미리보기 위에서 `⌥`+클릭(Windows는 `Alt`)으로 요소를 찍으면 **번호가 붙은 말풍선**이 뜨고, 메모를 달아 입력창 칩으로 보냅니다(찍기 — 핀).
+- **저장 버튼이 없다** — AI가 답할 때마다 연결 레포의 사이클 브랜치에 자동 보관하고, `작업 기록` 서랍에서 아무 시점이나 되돌립니다. `제출` 한 번으로 프로젝트 전체 변경을 모아 GitHub 풀 리퀘스트(초안)를 엽니다. 제출·보관·되돌리기는 데몬의 git 차선(`git-lane`) 한 줄을 지납니다.
+- **기획서는 Confluence와 한 창에** — Confluence REST v2로 기획 문서를 읽어 클론 밖 `confluence/`에 읽기 전용 사본을 두고, 앱 안 초안 편집기에서 직접·AI로 고쳐 사람이 `발행`합니다(2026-11-03 A안). 화면에서 바뀐 결정은 곁줄 카드로 물은 뒤 `고치기`를 눌러 이어진 기획서 초안까지 돌아갑니다. 라벨·코멘트·문서 관리·복제·이동·휴지통은 초안 없이 원격에 직접 씁니다.
+- **ColoNova R1 Phase 1·2(2026-11-18~19)** — 마지막 두 기능입니다. Phase 1은 미리보기 칸에 **화면 흐름 보기**를 더해 화면 전환(엣지)과 사이트맵(IA 나무)을 사람이 그리고 연결 레포 루트 `flow-map.json`에 저장합니다(프로토콜 `flow.read`·`flow.write` 두 요청만 추가). Phase 2는 계정 없는 브라우저로 프로젝트(화면 최대 24장 + 기획서)를 읽기 전용으로 보여 주는 **공유 링크** `/share/<링크 토큰>`입니다. 뷰어 토큰으로는 WebSocket 업그레이드가 401이라 편집 불가는 경로 분리로 보장하고, 링크 원장 `share/links.json`은 열쇠 권한 0600으로 씁니다.
+
+`docs/FEATURES.md`는 20절 667표 행을 상태 아이콘(✅ 411 · 🧪 56 · 🔎 28 · 🚧 10)과 함께 관리했습니다. 그 안의 "일부러 만들지 않은 것"은 결정의 목록입니다 — 저장 버튼, 화면 사진 자동 촬영, 코멘트만으로 저절로 수정·재제출, 타입 오류·레포 검사를 제출 게이트로, Confluence 영구 삭제(purge), **AI 세션에 Atlassian MCP 주입·AI의 Confluence 직접 쓰기**, **문서↔문서 의존성 그래프 원장**, 미리보기 기기 전환, Codex 에이전트(2026-10-20 제거), Intel mac, 정식 코드 서명·공증.
+
+## 3. 52일의 이력 — 10-01 첫 커밋부터 11-22 아카이브 배너까지
+
+| 시기 (KST) | 커밋 | 대표 커밋 | 무엇이 바뀌었나 |
+| --- | ---: | --- | --- |
+| 2026-10-01 15:10 | 1 | `c054703` docs: add README.md | 첫 커밋. 그날 `d2b3df0`에서 Nova Design을 ColoNova Design으로 개명하고 `v0.1.0` |
+| 10-01 ~ 10-20 18:55 | 95 (누적) | `46f8f47` v0.9.2 | `v0.1.0`→`v0.9.2` 태그 11개 — 0.1.0·0.2.0·0.4.0·0.5.0·0.6.0·0.6.1·0.7.0·0.8.0·0.9.0·0.9.1·0.9.2 (**0.3.0 없음**). 10-20 하루에만 20커밋 — Windows 호환성 수리·내장 브라우저 도구 제거·0.9.0 안정화·트레이 상주 |
+| 10-23 | 3 | `70286ff` 등 | `workflow-sync-bot[bot]`이 org 스텁 워크플로 2개를 갱신 |
+| 11-13 10:53 | 1 | `bc167b9` feat: confluence 기능 추가 (#3) | `v0.9.2` 뒤 첫 사람 커밋. **567파일 +92,282/−10,789** — 기획 올인원 F0–F4(기획서 연결·가져오기·원장·문서 읽기·초안 편집·기획 대화·발행·개정 발행·코멘트 쓰기·문서 관리)와 셸 재설계(`홈·기획서·화면` 세 자리) |
+| 11-18 00:45 ~ 11-19 01:28 | 22 | `a6b76c6` Phase 2 머지 | Phase 1 화면 흐름/IA 뷰(`b7df7d6`→`a3a9240`) · Phase 2 읽기 전용 공유 링크(`7621b36`→`a6b76c6`) · 2차 재검증 수정(상 5·중 5)과 문서 고침 — **61파일 +5,922/−33**, 새 파일 29개 |
+| 11-22 20:22 | 1 | `ab52816` 아카이브 배너 | README 맨 앞 4줄(+4). 커밋 1초 뒤 리포 archived, 11-21에는 Private 전환 완료 |
+
+- **작성자 분포** — 정인권 76 · `developjik` 23 · `inkwonjung-colosseum` 18 · `workflow-sync-bot[bot]` 5. `developjik` 이름의 23커밋은 11-18~11-22 것(11-17 23:20 KST GitHub API의 리포 `created_at`이 바뀐 시점 이후)이고, `inkwonjung-colosseum` 18커밋은 10-20 Windows 수리에 몰려 있습니다.
+- **11-13의 거대 커밋** — `bc167b9` 한 커밋이 567파일 +92,282/−10,789입니다. 원격에 남아 있는 `feat/confluence-sync` 브랜치(37커밋, 마지막 `ee5e868` 11-13 10:49)를 squash 머지한 것이라 커밋 메시지에 "기획 올인원 F0–F4"(2026-10-23 최종 구현 계획)와 "Confluence 동기화와 기획서 화면"(2026-10-18~19 계획)이 길게 실렸고, 그 끝에 "시험 2,702 중 2,696 통과(설계상 실패 1 · 건너뜀 5)"가 적혀 있습니다. 브랜치의 마지막 커밋 `ee5e868` 메시지에는 "pnpm test(3,218 중 3,213 통과 · 실패 0 · 건너뜀 5)".
+- **11-18~19의 22커밋** — Phase 1·2를 기능 커밋·1차 수정·2차 재검증 수정·문서로 나눠 올렸습니다. 커밋 제목에 "검증 M1~M5 · F1~F4" 번호가 붙어 있고, 2차 재검증에서 나온 지적(흐름 `d5e9629` 상 3·중 3, 공유 `22093b7` 상 2·중 2)을 고친 커밋이 머지 2시간 전까지 이어졌습니다.
+- **그 사이에 재설계가 시작됐다** — `bc167b9` 뒤 4일 조용하다가, 11-18 23시 26분 KST "기획 올인원 툴로서 전면 개선하고 싶은데 모든 구조 다 뜯어고쳐도 되니 레퍼런스 조사부터 해 보자"가 시작됐습니다. Phase 2의 마지막 수정(`22093b7`)이 23:16, 머지(`a6b76c6`)가 11-19 01:28이었습니다. Phase 1·2 머지가 나온 지 14시간 반 뒤인 11-19 15:33:34 KST, 후속 리포 `spec-studio`의 첫 커밋 `e1f857b feat: scaffold spec-studio W1`이 찍혔습니다.
+
+## 4. 검증 — 시험 파일 360개, `test(` 3,163개, CI 잡 3개
+
+| 시험 | 개수 | 비고 |
+| --- | ---: | --- |
+| `test/` 아래 파일 전체 | 418 | 일부러 helper·fixture·README·`test/cold` 스크립트 포함 |
+| `*.test.ts` 시험 파일 | **360** | 1층 `packages/*/test/` 356(daemon 194·web 148·desktop 14) + `packages/web/test/cold/` 4 · `protocol` 0 |
+| `test(` 호출 (줄 머리) | **3,163** | 360파일 전수 정적 집계 — `t.test(` 하위 시험 8개는 별도 |
+| CI가 고르는 시험 파일 | 361 → **328** | `scripts/pure-tests.mjs`가 `packages/*/test/*.test.ts` + `scripts/bench/*.test.mjs`에서 머리에 `CI-순수-제외` 표식이 있는 33파일을 뺀 수 |
+| 기록된 실제 실행 수 | 2,702 → 3,218 | 커밋 메시지 기준 — `bc167b9` 2,696/2,702 통과, `ee5e868` 3,213/3,218 통과. 오늘 이 환경에서 다시 돌려본 수가 아님 |
+
+CI는 `.github/workflows/ci.yml` 105줄에 잡 3개입니다(2026-10-02 결정, 10-24 선별기 교체).
+
+1. **배포 검증 (빌드)** — `pnpm -r build`(위상 정렬 protocol → daemon·web → desktop). 릴리스 워크플로가 태그에서 돌리는 것과 같은 경로라서 빌드가 깨지면 에셋이 못 나옵니다. 각 패키지의 `build`가 `tsc`라 타입 오류도 여기서 걸립니다.
+2. **정적 검사 (biome)** — `pnpm exec biome check packages scripts` 전수.
+3. **순수 시험 (프로세스 없음)** — `pnpm -r build` 뒤 `node --test $(node scripts/pure-tests.mjs)`. 프로세스를 띄우는 시험(git·tsc·localhost 서버·감독자 하네스)은 머리에 `CI-순수-제외` 표식과 사유를 한 줄 적고 로컬 `pnpm test`에만 둡니다. 2026-09-21에 걷었던 시험 레인을 10-02에 좁혀 되살렸고, 10-24에는 수동 목록을 선별기로 바꿔 "유령 7개"와 "목록에 못 들어온 순수 시험"을 함께 닫았습니다.
+
+그 밖에 `desktop-release.yml` 287줄(태그 푸시 → macOS arm64 dmg·zip + Windows x64 NSIS exe + `latest.json` → 릴리스 1개에 원자적 첨부), `pages.yml` 37줄(`site/` 변경에만 GitHub Pages로 배포), org 스텁 워크플로 2개(PR 자동화·상태 알림), `lefthook.yml` 22줄, `knip.jsonc` 35줄, `scripts/bench/` 재생 벤치(시나리오를 실제 세션으로 돌려 통과·시간·첫 편집·비용·캐시 적중률을 잽니다)가 있습니다.
+
+그런데 이 저장소의 GitHub Actions 실행 기록은 API에 **3회**만 남습니다.
+
+| 런 | 커밋 (KST) | 런 생성 (KST) | 결과 |
+| ---: | --- | --- | --- |
+| `44169933205` | `6c6196f` — 11-18 02:44 | 11-18 05:30(푸시 2시간 46분 뒤) | success |
+| `44347972422` | `a6b76c6` — 11-19 01:28 | 11-19 01:30(2분 뒤) | success |
+| `45016994283` | `ab52816` — 11-22 20:22:20 | 11-22 20:22:22(2초 뒤) | **failure** — 잡 3개가 `queued`인 채 3초 만에 닫힘 |
+
+릴리스 워크플로 `desktop-release.yml`의 실행 기록은 0회, GitHub Releases 객체도 0건입니다(태그 11개만 남아 있습니다). 이전 조직 소유일 때의 실행·릴리스 기록은 이전 뒤 리포 API에 남아 있지 않습니다.
+
+## 5. 왜 버렸나 — 11-12 "전면 재설계 없음"에서 11-19 그린필드까지 7일
+
+가장 아이러니한 문서는 `intend.md`와 `AGENTS.md`의 이 문장입니다. 2026-11-12 사용자 결정으로 적힌 **"전면 재설계는 하지 않는다. 지은 것 위에서 굳힌다"**, "넓히는 것은 한 칸(미결 읽기 — 읽기 전용)만 한다", "개발자 의존은 줄이지 않고 보이게 한다". 이 문장이 박힌 지 6일 뒤, 11-18 23:26 KST에 "모든 구조 다 뜯어고쳐도 되니 레퍼런스 조사부터"가 시작됐습니다.
+
+11-19 07:47 KST "기존에 만들어놓은 거 모두 버리고 처음부터 다시 설계해보고 문서는 html 형태로 제공해줄래?"로 호환을 포기한 그린필드가 확정됐고, 07:23에 완성된 26KB 설계서를 버리고 HTML 설계서 v1.0(183KB)을 새로 받았습니다. 같은 날 기술·UX 양면 비판 리뷰에서 DDL 결함 14건·3-way 발행의 불가·1인 32~46주 일정이 지적됐고, "Confluence·Figma 의존성도 못 버리나 composite 같은 걸로 MCP 연결 쉽게 하고…"로 피벗해 v1.1(237KB)이 나왔습니다. 15:13에 그린필드 4주 Wedge 착수를 고르고, 15:15에 공개 리포 `spec-studio`를 택했으며, 15:33에 첫 커밋을 찍었습니다. 11-18 개선점 분석은 이와 별개로 `colonova-studio`를 OpenMausBot 기준으로 훑어 P0 3건(위협 모델 부재, 화면 AI의 `process.env` 전체 상속, WebSocket ping/pong·이벤트 순번 부재)과 P1·P2를 남긴 상태였습니다.
+
+리포 자체의 실측에서도 버릴 이유는 이미 보입니다.
+
+- **한 커밋이 567파일** — `bc167b9` 하나가 +92,282/−10,789입니다. Phase 1·2 22커밋도 61파일 +5,922/−33. 하나의 기능이 화면·데몬·프로토콜·시험·문서를 동시에 건드리고, 문서 규칙("같은 변경에서 문서를 고친다")이 그 범위를 더 넓혔습니다.
+- **문서 4,786줄이 코드와 함께 움직인다** — `docs/` 3편이 617,267 B입니다. 동작을 하나 바꾸면 DEVELOPERS·GUIDE·FEATURES를 같은 커밋에서 고쳐야 하고, 그래서 Phase 1·2 구간 커밋 22개는 feat 8·fix 9·docs 2·merge 2·chore 1로 fix와 docs가 절반(11개)이었습니다.
+- **한 리포에 네 가지 관심사** — ① Claude Agent SDK로 실제 화면을 고치는 데몬(110,852줄) ② git 차선·제출·PR ③ Confluence 기획 초안·발행·코멘트(이름에 confluence가 든 파일 24개 — daemon 소스 9·web 3·시험 12) ④ 화면 흐름·공유 링크. "정본"도 Confluence(기획서)·`plans-map.json`(문서↔화면)·`flow-map.json`(흐름)·`share/links.json`(공유)·연결 레포(화면)로 나뉘어 있었습니다.
+- **"하지 않는 것"과의 충돌** — 1차는 "문서↔문서 의존성 그래프 원장"을 일부러 만들지 않았고(2026-11-03), "Confluence가 기획 SSOT"라 못 박았습니다. 그린필드 재설계는 정확히 그 반대(로컬 SQLite가 정본, 6타입·7링크 그래프)를 골랐습니다. 버릴 때는 기능이 아니라 **정본의 자리**를 바꿨습니다.
+
+## 6. 무엇을 들고 갔나 — 코드 0줄, 결정 다섯 가지
+
+후속 리포 `spec-studio`는 2026-11-19 15:33 첫 커밋부터 12-12 13:05 `6cebcbd`까지 271커밋입니다. 오늘(12-19) 실측한 `spec-studio`의 `main`과 아카이브된 `colonova-studio`의 `main`을 나란히 놓으면 이렇습니다.
+
+| 항목 | colonova-studio (`ab52816`, 아카이브) | spec-studio (`6cebcbd`, 12-12) |
+| --- | ---: | ---: |
+| 추적 파일 | 1,069 | 222 |
+| 바이트 | 13,020,147 | 1,678,427 |
+| 줄 | 282,759 | 45,731 |
+| 코드 `src/` | 156,294줄 (4패키지) | 23,955줄 (apps 3 + packages 5) |
+| 시험 | 파일 360 · `test(` 3,163 · 기록 3,218 | 파일 28 · `test(`/`it(` 269 · vitest |
+| 커밋 | 122 (10-01 → 11-22) | 271 (11-19 → 12-12) |
+| 문서 | docs 3편 4,786줄 + README 396줄 + AGENTS 147줄 | README 590줄 35,473 B + AGENTS 51줄 2,440 B + SECURITY 17줄 777 B |
+| 라이선스·공개 | 없음 · 비공개 아카이브 | Apache-2.0 · 공개 + [GitHub Pages 라이브 데모](https://developjik.github.io/spec-studio/) |
+| 구조 | `packages/{daemon,desktop,web,protocol}` | `apps/{daemon,desktop,web}` + `packages/{ai,core,protocol,publish,store}` + `eval` · `test` |
+
+**내용이 같은 파일은 0개입니다.** 두 트리의 모든 추적 파일에서 sha1을 떠 겹쳐 봤더니 일치 0건이고, 같은 이름의 파일이 23개(`README.md`·`AGENTS.md`·`package.json`·`server.ts`·`confluence.ts`·`credentials.ts`·`vite.config.ts` 같은 보통 이름)인데도 내용은 전부 달랐습니다. "이관"은 코드 이관이 아니었습니다. 그런데 다섯 가지는 이름과 모양이 그대로 남았습니다.
+
+1. **Confluence REST v2 pages + v1 보완** — 1차 `packages/daemon/src/confluence-client.ts`는 `/wiki/api/v2/pages`로 읽고 쓰면서, v2에 없는 것은 v1(`/wiki/rest/api/content/{id}/label`, `user`, 댓글 하위 질의)로 내려갔습니다. spec-studio `packages/publish/src/confluence.ts` 257줄의 머리 주석은 같은 함정을 그대로 적습니다 — "Pages use REST v2(`/wiki/api/v2/pages`); attachments still only exist in the v1 content API, so they use `/wiki/rest/api/content/:id/child/attachment`". 페이지 생성·수정·라벨·첨부의 경로 모양이 같고, Storage Format 본문을 다루는 방식도 같은 계열입니다.
+2. **Electron 데스크톱 셸** — 1차 `packages/desktop` 13,399줄(Electron 44, 메인 in-process 데몬, `safeStorage`, electron-builder) → spec-studio `apps/desktop` 947줄(11-19 `ca3563a` D1). spec-studio 쪽은 한 가지를 바꿨습니다 — 런타임 의존성 0, 데몬은 `utilityProcess.fork` 사이드카, 부팅마다 랜덤 포트와 32바이트 세션 토큰, 렌더러는 `app://` 프로토콜로 `apps/web` 빌드를 그대로 읽습니다. 1차의 "브라우저 개발 경로에서 client URL을 손으로 붙여넣기"와 달리 브라우저·데스크톱을 `window.specstudio` 유무 한 곳에서 가릅니다.
+3. **로컬 데몬이 데이터의 유일한 주인** — 1차 데몬은 `127.0.0.1:7823`에 WebSocket(부를 때마다 24바이트 토큰), spec-studio 데몬은 `127.0.0.1:8787`에 HTTP(GET/POST, Host 헤더 루프백 검사, `x-daemon-token` 없으면 401). 둘 다 "브라우저 UI + 로컬 데몬 + 로컬 데이터"의 같은 골격이고, spec-studio는 데몬이 `graph.db`의 유일한 작성자입니다.
+4. **"핀"이라는 낱말 — 규칙은 반대** — 1차의 핀은 미리보기 위에서 `⌥`+클릭으로 찍는 말풍선이고, 번호는 **한 요청 안의 순번**이었습니다(`usePins.ts`에서 ghosts를 앞에 두고 `index + 1`로 매깁니다 — 요청이 끝나면 번호는 다시 1부터). spec-studio의 핀은 **프로젝트 전역 불변 번호**입니다. 삭제해도 결번으로 남고 `pinSeq`(high-water mark)로 다시 쓰지 않습니다. 낱말만 들고 가서 의미를 새로 정의한 셈입니다.
+5. **단방향 발행 + 사람이 누르는 문** — 1차는 2026-11-03 A안·11-11 확정으로 "고침은 초안에 모이고 사람이 발행", "AI의 Confluence 직접 쓰기는 하지 않는다"를 이미 정했고, "화면→초안 자동은 한 방향만, 반영은 양방향 모두 판정→카드→사람이 누름"으로 굳혔습니다. spec-studio는 "로컬 정본 + 단방향 사본"으로 방향을 뒤집었지만 "사람이 누르기 전에는 아무것도 바뀌지 않는다"는 문의 규칙은 같습니다. 사용자 문자열을 한 곳에 모아 한국어로 두는 규칙(1차 `labels.ts`의 `L` + `vocab-sweep` 시험, spec-studio AGENTS.md의 "UI strings are Korean on purpose — keep them")도 그대로입니다.
+
+반대로 **들고 가지 않은 것**이 훨씬 많습니다 — Claude Agent SDK와 실제 화면 수정 루프, git 차선·자동 보관·제출 PR·개발자 코멘트 감독자, 초대 파일·온보딩·도구 설치, 미리보기·찍기 UI, 기획 초안 편집기·기획 대화·코멘트 쓰기, 화면 흐름 보기, 공유 링크, 4,786줄 설명서, 1,069파일. spec-studio의 시험은 28파일 269개로 1차(360파일 3,163개)의 약 1/12이고, 문서는 README 590줄 + AGENTS 51줄 + SECURITY 17줄이 전부입니다.
+
+한 가지 짚고 갈 겹침이 있습니다. [spec-studio 구축기](/posts/spec-studio-build-log) §2는 "양방향 동기화를 버렸습니다"라고 적었는데, 1차 `colonova-studio`도 이미 편집 방향을 한쪽(초안→발행)으로만 두고 있었습니다. 그 문장이 가리키는 것은 1차가 아니라 **재설계 검토 과정의 "로컬·원격·지난 발행본 3-way 병합"**입니다. 1차와 spec-studio 사이에서 진짜로 뒤집힌 것은 양방향/단방향이 아니라 **정본의 자리**(Confluence → 로컬 `graph.db`)와 **"문서↔문서 의존성 그래프 원장을 만들지 않는다"에서 6타입·7링크 그래프 만들기로**의 전환입니다. 덧붙여, spec-studio의 `AGENTS.md` 15행은 `apps/desktop`을 "Tauri desktop shell"이라 적지만 같은 리포 `apps/desktop/README.md`는 "Electron 셸 (D1)"이라 적습니다 — 후속 리포에도 신선한 어긋남이 하나 있습니다.
+
+## 7. 어긋남 — 오늘 다시 재 보니 드러난 것 8가지
+
+1. **리포 설명의 "1차 설계"는 실물보다 작다.** 설명은 "[Archived] 기획 올인원 툴 1차 설계(Phase 2까지)"지만, 아카이브된 `main`은 v0.1.0~v0.9.2 태그 11개·커밋 122개·1,069파일·282,759줄·시험 파일 360개·4,786줄 설명서를 가진 데스크톱 앱입니다. 그리고 설명의 "Phase 2"는 재설계 로드맵의 Phase 2가 아니라 11-18~19에 붙인 ColoNova R1 Phase 2(읽기 전용 공유 링크)입니다 — README 배너는 "Phase 2(읽기 전용 공유 링크)"라고 풀어 썼습니다.
+2. **비공개 아카이브라 링크가 404다.** GitHub API 기준 `visibility: private`·`archived: true`이고 비로그인 `curl`은 404입니다. README·문서·`site/`가 가리키는 옛 조직 주소(`…/colosseumcoinckr/colonova-design`)도 지금은 GitHub 쪽이 404입니다. 다만 `site/`를 올려 둔 GitHub Pages 소개 페이지는 아직 HTTP 200입니다(12-19 확인). 도움 요청 문장에 박힌 초대장 주소도 그 살아 있는 페이지를 가리킵니다.
+3. **버전과 태그가 멈췄고, 한 자리가 비었다.** 태그는 `v0.1.0`·`v0.2.0`·`v0.4.0`…으로 건너뛰어 **`v0.3.0`이 없습니다**. 마지막 태그 `v0.9.2`(10-20 18:55) 뒤 27커밋(11-13 #3, Phase 1·2 22커밋, 아카이브 배너 포함)이 쌓였지만 새 태그는 없습니다. README의 `version-0.9.2` 배지와 `packages/desktop/package.json`은 0.9.2인데 `daemon`·`web`·`protocol`·루트 `package.json`은 전부 `0.1.0`입니다. GitHub Releases는 0건이고 `desktop-release.yml` 실행은 0회입니다.
+4. **문서가 기준으로 삼은 커밋 `4ccbf1e`가 `main`에 없다.** `docs/FEATURES.md` 머리에는 "정리 기준: 2026-11-13 · 데스크톱 0.9.2 · 소스 `4ccbf1e`"라고 적혀 있습니다. 그런데 `4ccbf1e`는 `main`의 조상이 아니고(`git merge-base --is-ancestor` 실패), 원격에 남은 `feat/confluence-sync` 브랜치에만 있습니다. 이 브랜치의 머리 `ee5e868`(11-13 10:49)은 squash 머지 `bc167b9`(10:53) 4분 전 커밋이고, `main`에 없는 37커밋을 안은 채 아카이브 뒤에도 원격에 남아 있습니다 — 11-18 "5개 저장소 잔여 브랜치 10개 삭제" 정리에서 빠진 브랜치입니다.
+5. **문서에 이 리포에 없는 릴리스 이름이 남아 있다.** `docs/DEVELOPERS.md` 2,491행은 "릴리스 2건(v0.3.10·v0.3.11) 동안 지속됐다"고 적습니다. 이 리포의 태그 11개 어디에도 v0.3.10·v0.3.11은 없습니다(0.3.0도 없습니다). 다른 계보의 버전 이름이 설명서에 아직 인용되고 있습니다.
+6. **PR 번호는 커밋 제목에만 남았다.** 커밋 제목에는 `(#1)`·`(#2)`·`(#3)`이 붙어 있는데(`009f7fa`·`274ceb4`·`bc167b9`), 지금 리포의 GitHub API에서 PR은 0건, 이슈는 0건입니다. 이전 조직 소유일 때의 PR·이슈·릴리스·워크플로 기록은 이전 뒤 리포에 남아 있지 않습니다.
+7. **마지막 CI는 queued인 채 failure로 닫혔다.** 아카이브 배너 커밋 `ab52816`이 만든 런 `45016994283`은 잡 3개(`배포 검증`·`정적 검사`·`순수 시험`)가 모두 `status: queued`·`conclusion: null`이고, 런은 생성 3초 뒤 `conclusion: failure`로 닫혔습니다. `queued`로 남은 잡이 왜 failure가 됐는지 API에는 사유가 없습니다. 그 전 성공 2회 중 `6c6196f`의 런은 커밋(02:44)에서 2시간 46분 뒤인 05:30에야 생성됐습니다.
+8. **정리 기준 날짜와 내용이 섞였다.** FEATURES.md 머리는 "정리 기준 2026-11-13 · 데스크톱 0.9.2"이라는데, 같은 문서 1.9절과 4.4절에는 "2026-11-18 ColoNova R1 Phase 2"·"Phase 1" 행이 들어 있습니다. 기준 날짜(11-13)와 마지막 기능(11-18~19)·마지막 코드 커밋(11-19)·버전(0.9.2)이 각각 다른 시점을 가리킵니다.
+
+## 8. 마치며 — 버려진 1차 구현이 남긴 것
+
+1,069파일 28만 줄을 버리고 222파일 4.6만 줄로 다시 시작한 52일 뒤에 남은 것은 파일이 아니라 목록입니다. 다시 만든다면 이 순서로 기억하면 됩니다.
+
+1. **들고 갈 것은 결정과 함정이다** — 코드 0줄이어도 Confluence REST v2/v1 혼용 경로, Electron 셸 + 로컬 데몬 + 로컬 데이터, "사람이 누르기 전에는 바뀌지 않는다"는 문, 한국어 사용자 문자열 우선은 그대로 옮겨졌습니다. 반대로 28만 줄·360시험 파일·4,786줄 설명서는 옮기지 않았습니다.
+2. **정본의 자리를 먼저 정하라** — 1차는 Confluence 기획서가 정본이고 로컬은 초안이었는데, 문서↔화면(`plans-map.json`)·화면 흐름(`flow-map.json`)·공유(`share/links.json`)·화면(연결 레포)이 모두 다른 곳에 정본을 둬서 하나의 프로젝트 상태가 다섯 곳에 흩어졌습니다. spec-studio는 `graph.db` 한 파일로 모았습니다.
+3. **"하지 않는 것"은 다음 설계에서 뒤집힐 수 있다** — 1차는 문서↔문서 그래프 원장과 로컬 정본을 일부러 만들지 않았고, spec-studio는 정확히 그것을 먼저 만들었습니다. 금지 목록은 그때의 결정이지 영구 진리가 아닙니다.
+4. **설명서가 두꺼워지는 속도가 곧 속도의 한계다** — 동작 변경마다 DEVELOPERS·GUIDE·FEATURES를 같은 커밋에서 고치는 규칙은 문서를 신선하게 만들었지만, 한 기능 커밋을 567파일로 만들었습니다.
+5. **Phase 2가 버려진 것은 아니다** — 화면 흐름 보기와 읽기 전용 공유 링크는 아카이브된 `main`의 `a6b76c6`에 있다가 후속 설계에서 버려졌습니다. 다시 필요해지면 git 이력(비공개 리포)에서 꺼내 spec-studio의 로컬 정본·그래프 위에 얹는 것이 1차의 28만 줄을 되살리는 것보다 쌉니다.
+
+자주 쓴 검증 명령은 이 여섯 줄입니다.
+
+```bash
+git log --format='%h %ad %an | %s' --date=short main        # 122커밋 · 17날 · 작성자 4종
+git ls-files | wc -l && git ls-files -z | xargs -0 wc -l | tail -1   # 1,069파일 · 282,759줄
+git diff --shortstat v0.9.2 bc167b9                          # 569파일 +92,300/−10,793
+git diff --shortstat bc167b9 a6b76c6                         # 61파일 +5,922/−33
+git ls-tree -r --name-only main packages | grep -cE '/test/.*\.test\.ts$'  # 360
+git merge-base --is-ancestor 4ccbf1e main; echo $?            # 1 — main에 없는 기준 커밋
+```
+
+- 코드: `developjik/colonova-studio` (비공개 아카이브 — 2026-11-21 Private · 11-22 archived · 11-19 이후 코드 변경 없음)
+- 후속: [github.com/developjik/spec-studio](https://github.com/developjik/spec-studio) · [spec-studio 구축기](/posts/spec-studio-build-log)
+- 함께 보기: [developjik.dev UI 리프레시 운영기](/posts/developjik-dev-ui-refresh-build-log) · [기술 블로그를 Nextra에서 Astro 5로 갈아엎은 기록](/posts/blog-nextra-to-astro-migration) · [damon-agent-core 구축기](/posts/damon-agent-core-build-log) · [assignment-map 구축기](/posts/assignment-map-build-log) · [에이전트 툴링 9종을 npm에 공개했습니다](/posts/agent-tooling-suite-on-npm)
