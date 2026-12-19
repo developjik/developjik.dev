@@ -90,7 +90,7 @@ src/
 
 프로브가 잡는 소리는 두 갈래입니다.
 
-1. **`ariaNotify()`** — 브라우저에 네이티브로 있으면 그 구현을 감싸 호출을 기록하고, 없으면 `Object.defineProperty`의 getter가 `undefined`를 돌려줘 기능 감지가 정직하게 유지됩니다. 페이지가 나중에 폴리필을 대입하면 setter가 받아 `pageProvided`로 기록하고, 그 호출도 래핑합니다. 브라우저에 없는 API를 있는 척하지 않기 위한 것이고, e2e 테스트 `probe does not expose a fake ariaNotify in a browser that has none`이 이를 고정합니다. 이 컨테이너의 Chromium에서는 `ariaNotify: { native: false, pageProvided: false }`로 찍혀 리포트에 `ariaNotify fallback`이 표시됩니다.
+1. **`ariaNotify()`** — `window.ariaNotify`가 함수면 그 구현을 감싸 호출을 기록하고, 없으면 `Object.defineProperty`의 getter가 `undefined`를 돌려줘 기능 감지가 정직하게 유지됩니다. 페이지가 나중에 폴리필을 대입하면 setter가 받아 `pageProvided`로 기록하고, 그 호출도 래핑합니다. 다만 WAI-ARIA의 `ARIANotifyMixin`은 `Document`와 `Element`에 노출되므로, 이 `window` 확인 위치가 스펙대로 구현된 네이티브 함수를 놓칠 수 있습니다(§10). 브라우저에 없는 API를 있는 척하지 않기 위한 것이고, e2e 테스트 `probe does not expose a fake ariaNotify in a browser that has none`이 이를 고정합니다. 이 컨테이너의 Chromium에서는 `ariaNotify: { native: false, pageProvided: false }`로 찍혀 리포트에 `ariaNotify fallback`이 표시됩니다.
 2. **라이브 리전 변이** — `[aria-live], [role], output` 선택자에 맞는 요소를 `MutationObserver`(`subtree`, `childList`, `characterData`, `attributes` 필터 `aria-live`·`aria-atomic`·`aria-relevant`·`aria-busy`·`role`)로 지켜봅니다. 역할 기본값은 ARIA대로 해석합니다 — `status`는 polite·atomic, `alert`는 assertive·atomic, `log`는 polite·비atomic, `marquee`·`timer`는 off이며, `output`은 `status`, `progress`는 `progressbar`로 묶습니다. 명시 `aria-live`가 있으면 역할 기본값보다 우선하고, `aria-atomic`·`aria-relevant`·`aria-busy`도 요소마다 해석합니다.
 
 기록되는 이벤트는 `region-added` / `region-updated` / `region-removed` / `notify` / `focus-changed` / `mark` 여섯 종이고, 각 이벤트에는 페이지 시작 기준 밀리초 `t`와 단조 증가 `seq`가 붙습니다. 리전 라벨은 `tag#id`, id가 없으면 `tag.첫클래스`, 그것도 없으면 태그명입니다. `region-updated`에는 전체 텍스트·이전 텍스트·`addedText`·`removedText`·`attributesChanged`가 함께 남아, append인지 전체 재작성인지 구분할 수 있습니다.
@@ -279,6 +279,7 @@ PR 이력은 21건 중 19건 머지(직접 6 + Dependabot 13), 1건 닫힘(`#2`)
 - **열린 이슈 `#16`이 이미 머지된 작업을 가리킵니다.** `#16`("Implement DEV-67 baseline regression comparison", 11-24 07:26 UTC 생성)은 열려 있지만 같은 날 10:43 UTC에 PR `#18`(DEV-67)이 머지됐습니다. 열린 Dependabot PR은 `#22` 하나(12-13 23:42 UTC 생성, minor-and-patch 3건: `playwright` 1.65.2→1.66.0, `@playwright/test` 1.65.2→1.66.0, `@types/node`)로, `MERGEABLE`이고 CI `49180384117`(2m0s)이 success지만 아직 머지되지 않았습니다. 닫힌 `#2`(coverage-v8 3.2.7→5.1.1)는 머지 없이 닫혔습니다.
 - **`takeCompleteSentences`의 `minChars` 옵션이 사실상 무동작입니다.** 기본 12자를 의도한 옵션인데 `push()`의 두 분기(`>= minChars`와 `else if (text)`)가 모두 같은 텍스트를 push해서, `?` 뒤의 한 글자 조각도 그대로 발화됩니다.
 - **개발 Node 기준의 뉘앙스.** README 첫머리와 `engines`는 "Node 20+"이지만, 개발·CI 테스트는 Vitest 5.1.1의 지원 범위 때문에 Node 22.12.0(`.nvmrc`)이 기준입니다. "Development baseline (DEV-128)" 절에서 설명하고 CI에 Node 20.19.0 런타임 스모크를 따로 두었으니 틀린 문서는 아니지만, 첫 줄만 읽으면 놓치기 쉬운 구분입니다.
+- **네이티브 `ariaNotify` 확인 위치가 스펙과 다릅니다.** WAI-ARIA `ARIANotifyMixin`은 `Document`와 `Element`에 노출되는데, `probe/runtime.ts`와 `announcer/sink.ts`는 `window.ariaNotify`를 확인하고 `window`에 `Object.defineProperty`로 래퍼를 겁니다. 이 컨테이너 Chromium처럼 `window.ariaNotify`가 없는 환경에서는 라이브 리전 폴백과 페이지가 설치한 폴리필 경로만 검증됐고, 스펙대로 `document.ariaNotify`나 `element.ariaNotify`만 노출하는 브라우저에서는 프로브가 네이티브 호출을 놓치거나 싱크가 폴백으로 떨어질 수 있습니다.
 
 의도적으로 남긴 한계는 README가 밝히고 코드와 일치합니다.
 
@@ -295,7 +296,7 @@ PR 이력은 21건 중 19건 머지(직접 6 + Dependabot 13), 1건 닫힘(`#2`)
 - **한글 README 동기화** — 베이스라인 게이트·`compare`·`--baseline`·`--quiet`를 추가하고, `--help`에 `no-warnings`를 넣습니다.
 - **저장소 위생** — `.gitignore`에 `coverage/`를 넣고 추적 중인 43파일을 제거하며, `test:coverage` 출력을 `reports/`나 임시 폴더로 바꿉니다.
 - **이슈·PR 정리** — `#16`을 `#18`을 가리키며 닫고, Dependabot `#22`(Playwright 1.66.0)를 CI 재실행 뒤 머지합니다.
-- **작은 정리** — `takeCompleteSentences`의 `minChars` 옵션을 실제로 적용하거나 제거하고, `ariaNotify` 네이티브 경로가 있는 브라우저가 나오면 그 경로를 e2e에 추가합니다.
+- **작은 정리** — `takeCompleteSentences`의 `minChars` 옵션을 실제로 적용하거나 제거하고, `ariaNotify` 확인을 `document`와 `Element`까지 넓혀 네이티브 경로를 e2e로 고정합니다.
 
 ## 마치며
 
