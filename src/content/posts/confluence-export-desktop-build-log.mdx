@@ -1,0 +1,327 @@
+---
+title: 'confluence-export-desktop 구축기 — CME 래퍼를 걷어내 Tauri 2·Rust로 직접 크롤, 변환기를 32개 골든·80% 게이트로 고정하기'
+date: '2026-12-19'
+description: 'confluence-markdown-exporter(Python)를 감싸던 PySide6 래퍼를 Tauri 2 + Rust + React 19로 다시 쓴 기록. CME를 걷어내고 Confluence Cloud REST v1을 직접 크롤하며, CDATA와 자기닫힘 태그를 전처리한 scraper(html5ever) 변환기와 32개 골든·파일별 80% 라인 커버리지 게이트(CI 실측 915/1022 = 89.53%), 버전·경로 기반 lockfile v2와 스테이징 이관 사전 점검(10테스트), 20초 틱 프리셋 스케줄러와 트레이 상주, OS 키체인 자격증명과 v1 Credential Manager 토큰 이관, 15개 IPC 커맨드·41개 Rust 단위 테스트·22개 변환기 하네스 테스트·v0.1.0(v1) 릴리스와 v2 CI 아티팩트의 실측 기록입니다.'
+tags: ['Rust', 'React', 'Confluence', '아키텍처', 'Windows']
+series: 'build-logs'
+seriesPart: 21
+---
+
+# confluence-export-desktop 구축기 — CME 래퍼를 걷어내 Tauri 2·Rust로 직접 크롤, 변환기를 32개 골든·80% 게이트로 고정하기
+
+위키 문서를 로컬 Markdown으로 꺼내는 일은 한 번은 쉽지만, 매일 반복하면 금방 지갑과 시간이 새는 도구가 됩니다. **confluence-export-desktop**(`developjik/confluence-export-desktop`)은 그 내보내기를 데스크톱 앱 하나로 묶은 프로젝트입니다. 2026년 5월 v1은 `confluence-markdown-exporter`(CME)를 감싸는 PySide6 GUI 래퍼로 Windows 인스톨러까지 배포됐고, 10월 25일 v2는 CME와 Python을 걷어내고 **Tauri 2 + Rust + React 19**로 다시 쓰였습니다. 이제 페이지 크롤·변환·첨부·스킵·정리·자격증명·예약 실행이 전부 이 앱 안의 Rust 코드로 돕니다.
+
+- 코드: [github.com/developjik/confluence-export-desktop](https://github.com/developjik/confluence-export-desktop) (MIT)
+- 문서 사이트: [developjik.github.io/confluence-export-desktop](https://developjik.github.io/confluence-export-desktop/) — README와 `docs/`를 `marked`로 빌드해 GitHub Pages에 배포
+- 핵심 문서: [v2 계획](https://github.com/developjik/confluence-export-desktop/blob/main/docs/V2_PLAN.md) · [v1→v2 단계별 이관](https://github.com/developjik/confluence-export-desktop/blob/main/docs/MIGRATION_V1_V2.md) · [converter-tests/README.md](https://github.com/developjik/confluence-export-desktop/blob/main/converter-tests/README.md)
+- 릴리스: [v0.1.0](https://github.com/developjik/confluence-export-desktop/releases/tag/v0.1.0) — 2026-05-05, v1(CME 래퍼) Windows 인스톨러. v2는 아직 태그·릴리스가 없고 CI 아티팩트만 있습니다
+- 함께 보기: [confluence-studio 구축기](/posts/confluence-studio-build-log) — 같은 Confluence 내보내기 문제를 quick-xml 왕복과 30초 틱, 데몬 채팅까지 한 창에 묶은 다른 앱. `converter-tests/README.md`가 두 변환기의 계약 차이를 명시합니다
+
+| 항목 | 값 (2026-12-19 실측, `main` `4b1e054`, 2026-12-12) |
+| --- | --- |
+| 스택 | Tauri 2(tray-icon) · Rust 2021 edition(`rust-version = 1.94`) · reqwest 0.12(rustls-tls, gzip) · tokio 1 · scraper 0.29 + ego-tree 0.11 · keyring 3(windows-native·apple-native·sync-secret-service) · chrono-tz 0.10 · windows 0.62 · React 19.1 · TypeScript 7.0.2 · Vite 8.4.1 · Tailwind 4.3.5 · `src-tauri/Cargo.lock` 515패키지 |
+| 소스 | Rust `src-tauri/src` 20파일 **4,899줄**(그중 변환기 4파일 1,763줄) · React `ui/src` 16파일 **2,694줄** + `ui/index.html` 25줄 · v1 레거시 Python `src/confluence_sync_tool` 3,935줄(`gui.py` 1,867줄) |
+| 경계 | Tauri IPC 커맨드 **15개** · 백엔드 이벤트 2개(`runs://changed`, `runs://progress`) + 실행별 `Channel<ProgressEvent>` · 외부 접점 3개(Confluence Cloud REST v1 `/rest/api/...`, 로컬 export 폴더, OS 키체인) · 워크플로 4개 |
+| 테스트 | Rust lib 단위 **41개**(CI Windows 통과) · 변환기 계약 하네스 **22개** = 인라인 18 + 골든 3(픽스처 32) + 메타데이터 1 · v1 Python 71개(CI는 이관 preflight 10개만 실행) · 프런트엔드는 테스트 러너 없이 `tsc --noEmit` + `vite build` |
+| 품질 게이트 | 변환기 production source **파일마다** 라인 80% 이상 — CI 12-12 실측 `emit.rs` 624/712(87.64%) · `mod.rs` 154/164(93.90%) · `preprocess.rs` 77/77(100.00%) · `tree.rs` 60/69(86.96%) = **915/1022(89.53%)** · 실제 LLVM 픽스처 9/9(100%) · 하네스 lock 정합 검사 · 워크플로 액션 전부 커밋 SHA 고정·`contents: read` |
+| CI 산출물 | Windows NSIS **5.94 MiB**(30일 보관) · macOS `.app` **12.15 MiB**(14일 보관) — 2026-12-12 `main` push 실행 success |
+| 이력 | `main` 96커밋(2026-05-05 → 2026-12-12, 머지 21) — developjik 68 · dependabot 20 · 정인권 4 · Codex 4 · PR 32(머지 25 = 사람 5 + Dependabot 20, 닫힘 5, 열림 2) · 이슈 0 · 스타 0·포크 0 |
+| 릴리스 | v0.1.0 하나(2026-05-05) — `ConfluenceExportDesktopSetup-0.1.0.exe` 49,499,132바이트(v1 CME 기반). v2 태그·릴리스 없음 |
+
+이 글은 기능 소개가 아니라, "CME 래퍼를 벗겨내고 내보내기 전 과정을 내 코드 경계 안으로 가져온다"는 결정이 남긴 판단들입니다. ① v1에서 v2로, ② 15개 IPC 커맨드와 하나의 `AppState`, ③ REST v1을 직접 부르는 클라이언트, ④ CDATA·자기닫힘을 전처리한 HTML5 파서 변환기와 그 손실, ⑤ lockfile v2의 스킵·정리·이관, 20초 틱 스케줄러와 트레이, ⑥ 파일 저장소와 OS 키체인, ⑦ 6개 화면과 브라우저 목업, ⑧ 32개 골든과 파일별 80% 라인 게이트, ⑨ CI·Pages·Dependabot, ⑩ 오늘 직접 돌린 검증, ⑪ 직접 확인한 어긋남과 한계 순입니다.
+
+## 1. v1에서 v2로 — CME 래퍼를 걷어낸 날
+
+v1(2026-05-05, 커밋 `c7d1630` → `fb8d62b`, 그중 4개는 Codex가 만들고 1개는 인권 님이 인스톨러로 묶음)은 제품 경계를 아주 좁게 잡은 앱이었습니다. CME 4.1.1이 크롤·Markdown 변환·첨부·스킵·정리·lockfile을 전부 소유하고, 앱은 Job 저장·Windows Credential Manager 토큰·CME 설정 생성·Preview/Dry Run 검증 래퍼·실행 기록·로그·PyInstaller onedir 패키징만 챙겼습니다. `docs/verification/completion_audit.md`가 그 경계를 그대로 적고 있고, `docs/CME_FEATURE_SUPPORT.md`도 "모든 Job은 CME Job"이라고 못 박습니다. v0.1.0 태그와 인스톨러(`ConfluenceExportDesktopSetup-0.1.0.exe`, 47.2 MiB)도 그때 나왔습니다.
+
+10월 25일 커밋 `1d9c90a`("feat: port v2 to Rust + Tauri with direct Atlassian API and redesigned UI")가 방향을 바꿉니다. `docs/V2_PLAN.md`의 골 G1이 "CME 의존성 제거 — Atlassian REST API 직접 호출"이고, 그 날 하루에 Rust 백엔드·React UI·Tauri 번들·CI 워크플로가 한꺼번에 들어옵니다(`d6f92b7`은 windows 0.62용 CredReadW 사용법 수정, `d046a9b`은 NSIS 아티팩트 업로드). v2가 진 이유는 CME를 대체할 수 있는 정도의 기능이 이 리포 안에 있었기 때문이 아니라, **내보내기 루프의 각 단계를 내가 직접 골라야 할 때가 왔기 때문**입니다 — 스킵·정리 규칙, 매크로 폴백, 링크 3종 모드, 경로 템플릿, 자격증명 위치를 전부 한 언어로 읽을 수 있어야 했습니다.
+
+v1 코드는 지우지 않았습니다. `src/confluence_sync_tool/`(PySide6 GUI 1,867줄 포함 3,935줄)과 `tests/` 71개, `packaging/`·`scripts/*.ps1`이 참조용으로 남아 있고, v2의 `v1 설정 가져오기`가 v1의 `{config_dir}/ConfluenceExportDesktop/app/settings.json`·`jobs.json`과 Windows Credential Manager 토큰을 읽습니다. 다만 v1 lockfile(`confluence-lock.json`)은 옮기지 않습니다. 이관은 [MIGRATION_V1_V2.md](https://github.com/developjik/confluence-export-desktop/blob/main/docs/MIGRATION_V1_V2.md)의 수동 스테이징 경로(별도 빈 폴더·스페이스 하나·`cleanup_stale` 끄기·예약 끄기)를 따르고, 이를 돕는 읽기 전용 사전 점검 스크립트가 `scripts/migration_preflight.py`입니다(§5).
+
+## 2. 15개 IPC 커맨드, 2개 이벤트, 하나의 `AppState`
+
+```
+React 19 + TypeScript (ui/, Vite 8)
+  App · Dashboard · Connections · Jobs · JobEditor(5섹션) · RunHistory · Settings · RunModal
+        │ invoke() 15개 커맨드 / listen() 2개 이벤트 / Channel<ProgressEvent>
+        ▼
+Rust 코어 (src-tauri/, Tauri 2 · Rust 2021)
+  commands.rs ──┬── confluence/  REST v1 클라이언트(client.rs) · URL 파싱(urls.rs) · 타입(types.rs)
+                ├── converter/   preprocess → tree(simplify) → emit → mod(front matter·breadcrumbs)
+                ├── exporter/    run_export 오케스트레이션 · lockfile · paths
+                ├── scheduler.rs · storage.rs · credentials.rs(keyring) · paths.rs · error.rs
+                └── lib.rs       트레이 · 20초 스케줄러 루프 · 창 닫기 → 트레이 숨김
+        │                │                  │
+        ▼                ▼                  ▼
+  Confluence Cloud   로컬 export 폴더    OS 키체인
+  /rest/api/...      {space}/{...}.md ·  (Windows 자격 증명 관리자 /
+  Basic 인증         confluence-export.   macOS 키체인)
+                     lock.json ·
+                     run_history.json
+```
+
+`src-tauri/src/lib.rs`의 `generate_handler!`에 등록된 커맨드는 정확히 15개입니다.
+
+| 묶음 | 커맨드 (15개) |
+| --- | --- |
+| 상태 (1) | `get_state` |
+| 연결 (3) | `test_connection` · `save_connection` · `clear_token` |
+| 작업 (3) | `save_job` · `delete_job` · `duplicate_job` |
+| 실행·기록 (5) | `run_job` · `is_job_running` · `cancel_run` · `get_runs` · `get_next_runs` |
+| 설정·기타 (3) | `save_settings` · `open_folder` · `import_v1` |
+
+프런트엔드가 듣는 앱 레벨 이벤트는 2개입니다. `runs://changed`는 실행 시작·종료와 스케줄러 발화 때 상태를 다시 읽으라고 알리고(`store.tsx`가 받아 `get_state`를 다시 부름), `runs://progress`는 `PageDone` 진행 이벤트만 앱 전체로 흘립니다. 수동 실행 화면(`RunModal`)은 `run_job`에 Tauri `Channel<ProgressEvent>`를 넘겨 `Phase`·`Message`·`Total`·`PageStart`·`PageDone`·`Stats` 6종 이벤트를 받습니다. `StateSnapshot`에는 `has_token: bool`만 있고 토큰 문자열은 없습니다.
+
+전역 상태는 `AppState { running: Mutex<HashMap<String, RunningJob>> }` 하나입니다. `RunningJob`은 `run_id`와 `CancelFlag(Arc<AtomicBool>)`를 들고, 수동 실행과 예약 실행이 같은 맵을 공유합니다. 실행 중인 작업에 수동으로 `run_job`을 다시 부르면 `ALREADY_RUNNING` 오류로 막히고, 스케줄러 쪽은 맵에 있으면 조용히 건너뜁니다. `cancel_run`은 깃발만 세우고, export 루프가 페이지 경계마다 이 깃발을 폴링합니다.
+
+트레이는 `열기`·`종료` 두 메뉴와 좌클릭 보이기입니다. `on_window_event`에서 `CloseRequested`를 가로채 `prevent_close` + `window.hide()`를 하므로 X를 눌러도 프로세스와 20초 스케줄러 루프는 트레이에 남습니다. `tauri.conf.json`의 `app.security.csp`는 `null`이고, capabilities는 `core:default`·`core:event:default`·`dialog:default`·`opener:default` 네 개뿐입니다 — 네트워크와 파일시스템은 전부 Rust 쪽에 있습니다.
+
+## 3. Confluence REST — v1 `rest/api`를 그대로 직접 부른다
+
+`src-tauri/src/confluence/client.rs`(298줄)는 Confluence Cloud의 legacy REST(v1) 엔드포인트를 직접 칩니다. v2 API 전환은 `V2_PLAN.md`의 차기 후보로 남아 있습니다.
+
+| 동작 | 엔드포인트 | 비고 |
+| --- | --- | --- |
+| 연결 확인 | `GET /rest/api/user/current` | `display_name`·`email`·`account_id` 반환 |
+| 페이지 하나 | `GET /rest/api/content/{id}?expand=body.storage,version,ancestors,space` | storage XHTML을 같이 받음 |
+| 자식 페이지 | `GET /rest/api/content/{id}/child/page?start=…&limit=50` | 목록은 expand가 안 먹어서 각 자식을 `get_page`로 한 번 더 조회 |
+| 스페이스 페이지 | `GET /rest/api/space/{key}/content/page?type=page&expand=…&limit=50` | 오프셋 페이지네이션 |
+| 스페이스 목록 | `GET /rest/api/space?limit=50` | `orgs` 범위용 |
+| 스페이스 정보 | `GET /rest/api/space/{key}?expand=homepage` | 홈페이지 id 조회 |
+| 첨부 목록 | `GET /rest/api/content/{id}/child/attachment?limit=100` | |
+| 첨부 다운로드 | `GET /wiki{_links.download}` | 같은 Basic 인증 헤더 |
+| 제목으로 검색 | `GET /rest/api/content/search?cql=…&limit=1` | 내보내기 집합 밖 페이지 링크 해석용 |
+
+- **인증.** `이메일:토큰`을 Base64로 묶어 `Authorization: Basic …` 헤더에 넣습니다. 토큰은 `credentials::read_token`이 OS 키체인에서 읽어 Rust 프로세스 안에서만 `ConfluenceClient`(그리고 실행 클로저)에 전달됩니다.
+- **Base URL 정규화.** `normalize_base_url`은 스킴과 호스트만 남기고 소문자로 만듭니다(`https://Team.Atlassian.net/wiki/` → `https://team.atlassian.net`). 사용자가 주소 끝에 `/wiki`를 붙여 넣어도 경로가 겹치지 않습니다.
+- **URL → 대상 파싱.** `parse_target`은 `/wiki/spaces/PROD/pages/123/Title`(고전), `/wiki/PROD/pages/123/Title`(신형), `?pageId=987654`(쿼리), `/wiki/spaces/PROD`(스페이스), 베이스 URL·`/wiki`(org)를 각각 `Target::Page`·`Space`·`Org`로 나눕니다. 이 결정은 `resolve_scope`의 `auto` 규칙으로 이어집니다 — `/pages/`가 있으면 `include_children`에 따라 `pages` 또는 `pages-with-descendants`, `/spaces/`만 있으면 `spaces`, 아니면 `orgs`.
+- **재시도.** `413, 429, 502, 503, 504`만 최대 5회 재시도합니다. `Retry-After` 헤더가 초 단위 정수면 그 값을, 아니면 `2^attempt`초(최대 60초)를 기다립니다. 그 밖의 4xx·5xx는 본문 앞 2000자를 잘라 `REQUEST_FAILED` 오류로 돌려줍니다. 기본 타임아웃 30초(최소 5초), 연결 타임아웃 15초입니다.
+- **하위 전체 수집.** `collect_with_descendants`는 루트를 먼저 받고, BFS로 frontier를 `buffer_unordered(max_requests)`만큼 동시에 펼칩니다. `max_requests` 기본값은 8입니다. 목록을 받은 뒤 자식마다 `get_page`를 다시 부르는 N+1 구조라 모든 자식에 body.storage가 필요하다는 결점을 그대로 안고 갑니다.
+
+## 4. 변환기 — CDATA·자기닫힘을 전처리한 HTML5 파서 위에서 storage → Markdown
+
+`src-tauri/src/converter/` 4파일 1,763줄이 이 앱에서 가장 큰 코드입니다(`emit.rs` 992 · `mod.rs` 502 · `preprocess.rs` 154 · `tree.rs` 115). 파이프라인은 이렇습니다.
+
+```
+storage XHTML
+  → preprocess::preprocess
+       1) unwrap_cdata: <![CDATA[...]]> 안의 내용을 &amp; &lt; &gt;로 이스케이프한 텍스트로 교체
+       2) fix_self_closing: ri:/ac: 접두를 가진 자기닫힘 태그를 <tag ...></tag>로 펼침
+  → scraper::Html::parse_document (html5ever)
+  → tree::simplify → Nd::{El, Text, Comment} 소유 트리
+  → emit::emit_body → Markdown 본문 + page-properties 수집
+  → convert_page → YAML front matter + breadcrumbs + 본문
+```
+
+왜 XML 파서(quick-xml)가 아니라 HTML5 파서(scraper)인가. Confluence storage format은 이름만 XML-스러울 뿐 실제 콘텐츠는 HTML처럼 관대하게 깨져 들어옵니다. 문제는 HTML5 토크나이저가 XML 구성을 두 가지 망가뜨린다는 점이었고, `preprocess.rs`가 그 두 가지만 먼저 정규화합니다.
+
+1. **CDATA.** HTML5는 `<![CDATA[ ... ]]>`를 bogus comment로 보고 내용을 버립니다. 그래서 `unwrap_cdata`가 CDATA 안의 `<`, `&`, `>`만 이스케이프해 일반 텍스트로 꺼냅니다. 코드 매크로의 `def hello(): print("hi <world>")`처럼 부등호·앰퍼샌드·줄바꿈이 든 본문이 살아남습니다.
+2. **자기닫힘 foreign element.** HTML5는 `<ri:page ... />`의 슬래시를 무시하고 뒤 형제를 자식으로 먹습니다. `fix_self_closing`이 따옴표 안의 `>`를 존중하며 태그를 훑어 `ri:`·`ac:` 접두 태그만 `<ri:page ...></ri:page>`로 펼칩니다. `<br/>` 같은 HTML void 요소는 건드리지 않습니다.
+
+전처리 테스트는 5개(CDATA 마크업 유지, foreign 자기닫힘 펼침, void 요소 불변, 따옴표 안 `>` 처리, 닫히지 않은 CDATA → 텍스트)이고, 이 전처리가 이 변환기의 가장 조용한 계약입니다.
+
+### 매크로 처리
+
+| storage | Markdown | 비고 |
+| --- | --- | --- |
+| `code` / `noformat` | fenced 코드블록 | 펜스 길이 = `max(3, 본문 내 최장 백틱 런 + 1)`. `language` 파라미터 소문자, `noformat`은 언어 없음 |
+| `info`·`note`·`warning`·`tip`·`panel` | `> **[정보] 제목**` 콜아웃 | 한국어 라벨(정보·메모·주의·팁·패널). `div.confluence-information-macro`도 같은 처리 |
+| `expand` | `<details>` + `<summary>` | 제목 기본값 `펼치기` |
+| `page-properties` | YAML front matter 키·값 | 표의 각 행 첫 셀 = 키, 나머지 셀은 `, `로 합침. 옵션을 끄면 본문으로 |
+| `toc`·`toc-zone`·`children`·`page-properties-report`·`info-in-macro` | **조용히 버림** | 코멘트도 남기지 않음 |
+| `jira`·`jiraissues` | `[Jira: DEV-1](server/browse/DEV-1)` 또는 `[Jira: DEV-1]` | `key` 또는 `jql` 파라미터 |
+| `date` | 파라미터 값 그대로 | 예: `2026-01-02` |
+| `status` | 백틱 코드로 감싼 제목 + `(색)` | 예: `Ready` (green) — 제목·색 파라미터 |
+| 그 밖의 매크로 | `<!-- 지원되지 않는 매크로: name -->` | `ac:rich-text-body` 안의 본문은 버림 |
+
+본문 요소는 헤딩(`#`~`######`), 문단, 중첩 리스트(2칸 들여쓰기, `ol`의 `start` 반영), `ac:task-list` → `- [x]`/`- [ ]`, 표, 인용, `pre`, `hr`, 정의 목록 `dl`, `figure`/`figcaption`, `u`/`ins`/`sup`/`sub`는 HTML 태그 유지, `ac:emoji`, `ri:user` → `@username`을 처리합니다. 표는 헤더 행과 `style`의 `text-align: center/right`를 읽어 GFM 정렬 행을 만들고, `colspan`/`rowspan`이 하나라도 있으면 HTML `<table>`로 폴백합니다(다만 셀 내용은 `direct_text()`만 씁니다).
+
+링크는 페이지·첨부·URL·앵커 네 갈래이고, 페이지/첨부 링크는 `absolute`(내보내기 루트 기준 `/경로`), `relative`(현재 파일 기준 `../` 계산), `wiki`(Confluence URL) 3모드 중 선택한 옵션으로 해석합니다. 내보내기 집합에 없는 페이지 링크는 제목+스페이스로 색인을 찾고, 없으면 실행 중 CQL 검색으로 webui 경로를 확인해 `{base}/wiki{webui}` URL로 바꿉니다. 첨부는 제목 소문자로 전역 색인을 찾습니다.
+
+### 변환에서 무엇이 깎이는지 (32개 골든이 고정한 손실)
+
+`converter-tests/fixtures/cases.json`의 32개 합성 케이스가 현재 출력을 정확한 바이트로 고정합니다. 이상적 동작의 선언이 아니라 **characterization**입니다. 대표적인 손실은 이렇습니다.
+
+- 알 수 없는 매크로(`custom` 등)는 코멘트 한 줄만 남기고 `rich-text-body` 내용을 버립니다(`rich-unknown`: "Preserved body"가 사라짐).
+- `colspan`/`rowspan` 표는 HTML 표로 남지만 셀 안의 인라인 링크·강조는 텍스트만 남습니다(`spans`).
+- 페이지 속성이 표준 front matter 키(`title`·`url` 등)와 이름이 겹치면 중복 키를 거르지 않고 그대로 나열합니다.
+- 페이지 텍스트의 `\`, 백틱, `*`, `_`, `[`, `]`는 이스케이프하고 `<`, `&`는 HTML 엔티티로 바꾸며, 문단 첫머리의 `#`, `>`, `-`, `+`, `1. `, `= `는 백슬래시로 막습니다(`escape_inline`, `escape_leading_marker`).
+
+[confluence-studio 구축기](/posts/confluence-studio-build-log)와 비교하면 같은 문제를 정반대로 풀었습니다. studio는 XML 파서 quick-xml로 storage↔Markdown을 왕복시키며 태스크 평탄화·스타일 손실·콜아웃 폴백을 택했고, 이 앱은 HTML5 파서로 관대하게 읽으며 태스크 체크박스와 미지원 매크로 코멘트를 남깁니다. `converter-tests/README.md`가 두 제품의 계약 차이를 그대로 적어 둔 이유가 여기 있습니다.
+
+## 5. exporter 오케스트레이션 — lockfile v2, 스킵, 정리, 그리고 스테이징 이관
+
+`src-tauri/src/exporter/mod.rs`(630줄)의 `run_export`가 한 번의 내보내기 전체를 지휘합니다.
+
+1. 대상 폴더를 만들고 `ConfluenceClient`(타임아웃·재시도 5)와 범위·URL을 준비합니다.
+2. **수집(discover).** URL마다 `Target`을 해석해 페이지 목록을 모읍니다. `PagesWithDescendants`면 `collect_with_descendants`로 하위 전체를 펼치고, `Org`면 스페이스마다 `space_pages`를 돕니다. 페이지 id는 `seen_ids`로 중복을 거르고, 하나도 없으면 `NOTHING_TO_EXPORT`로 끝냅니다.
+3. **홈페이지.** 경로 템플릿에 `{homepage_title}` 토큰이 있을 때만 스페이스별 홈페이지 제목과 id를 조회합니다. 없을 때는 API 호출을 아낍니다.
+4. **첨부 목록.** 페이지마다 `page_attachments`를 부릅니다. 목록 조회 실패는 경고만 남기고 빈 목록으로 계속 갑니다. `attachment_export_all`이 꺼져 있으면 storage 본문의 `ri:filename` 참조를 모아(소문자 비교) 참조된 첨부만 남깁니다.
+5. **경로 계획.** 기본 페이지 템플릿은 `{space_name}/{homepage_title}/{ancestor_titles}/{page_title}.md`, 첨부는 `{space_name}/attachments/{attachment_file_id}{attachment_extension}`입니다. 세그먼트마다 `\ / : * ? " < > |`와 제어문자를 `_`로 바꾸고, 앞뒤 공백·점을 자르고, Windows 예약 이름(`CON`, `PRN`, `AUX`, `NUL`, `COM1..9`, `LPT1..9`)엔 `_`를 붙이고, 120자(문자 수)로 자릅니다. `PathAllocator`가 충돌 경로에 `-2`, `-3`을 붙입니다.
+6. **링크 색인.** 페이지 id·제목·경로, 첨부 file id(없으면 `att-{id}`)·제목을 색인으로 만들고, 집합 밖 페이지 링크는 최대 100개까지 CQL로 확인합니다.
+7. **변환·저장.** 페이지마다 `skip_unchanged` && lock에 저장된 `version`이 같고 && `path`가 같고 && 파일이 실제로 있을 때만 건너뜁니다. 아니면 `catch_unwind`로 변환을 감싸 실행하고 `tokio::fs::write`로 씁니다(변환이 패닉해도 `pages_failed`만 올리고 다음 페이지로 갑니다). 저장한 내용의 SHA-256은 lock의 `hash`에 남지만 **스킵 판단에는 쓰지 않습니다**.
+8. **첨부 다운로드.** 페이지의 첨부 중 lock의 첨부 `version`이 다르거나 파일이 없으면 `buffer_unordered(max_requests)`로 내려받아 lock에 버전·경로를 기록합니다. 다운로드·쓰기 실패는 `tracing::warn!`만 남기고 실행을 실패시키지 않습니다.
+9. **정리(cleanup).** `cleanup_stale`이 켜져 있고 취소되지 않았고 범위가 `spaces`·`orgs`·`pages-with-descendants`일 때만, 이번 실행에 보이지 않은 lock 페이지와 그 첨부, 그리고 남은 페이지에서 사라진 첨부 파일을 지웁니다. 마지막에 lock을 `schema_version: 2`로 저장합니다. 중간에 취소 깃발이 서 있었으면 `CANCELLED` 오류를 내려 UI가 상태를 `cancelled`로 기록하게 합니다.
+
+실행 결과는 `RunRecord`로 앱 레벨 `runs.jsonl`(최근 400건)과 대상 폴더 `run_history.json`(최근 100건)에 이중 기록됩니다. 통계는 `pages_total/exported/skipped/failed`, `attachments_total/exported/skipped`, `files_removed`입니다.
+
+### lockfile v2를 고른 이유와 스테이징 이관
+
+v1 lockfile(`confluence-lock.json`)과 v2(`confluence-export.lock.json`)은 형태가 달라 v2는 v1 파일을 아예 무시합니다(`schema_version == 0 && pages 비어 있지 않음` → 기본값). v2의 스킵 조건이 "버전 + 경로 + 파일 존재"라서 옵션을 바꿔도 페이지 버전이 그대로면 기존 파일을 다시 쓰지 않습니다. 이건 의도적으로 인정한 한계이고, [MIGRATION_V1_V2.md](https://github.com/developjik/confluence-export-desktop/blob/main/docs/MIGRATION_V1_V2.md)가 "옵션을 바꿨다면 별도 폴더에서 다시 검증하거나 스킵을 끄라"고 안내합니다.
+
+전체 사이트를 v2로 한 번에 다시 받는 비용을 피하려고, 이관은 자동 변환이 아니라 **스테이징**입니다. `scripts/migration_preflight.py`는 Confluence에 접속하지 않고 파일도 쓰지 않으면서 두 lockfile의 존재·JSON 형태·크기(8 MiB 상한)를 확인하고, v1 폴더의 하위/상위/동일 경로·대소문자 별칭·심링크 통과·비어 있지 않은 대상을 거부합니다. 종료 코드는 0(안내서대로 수동 이관 가능)·1(읽을 수 없거나 모르는 lockfile)·2(경로 분리 오류)이고, 출력 JSON에는 페이지 내용·토큰·경로 문자열을 넣지 않습니다. 이 스크립트가 exit 0을 내도 백업·권한·공간을 보장하지는 않습니다.
+
+## 6. 스케줄러와 트레이 — 20초 틱, 프리셋 3종, 타임존, misfire=skip
+
+`src-tauri/src/models.rs`의 `Schedule`은 `enabled`, `kind`(`daily`·`weekly`·`monthly`), `times`(`HH:MM` 배열), `days_of_week`(ISO 월=1..일=7), `day_of_month`, `timezone`(기본 `Asia/Seoul`), `paused`입니다. `next_occurrence(schedule, after)`는 `after`보다 **엄격히 뒤**인 가장 이른 UTC 시각을 찾습니다.
+
+- `daily`는 매일, `weekly`는 `days_of_week`에 든 요일(빈 집합이면 영원히 없음), `monthly`는 `day_of_month`가 그 달을 넘으면 **그 달 마지막 날로 당겨**(31일 → 2월엔 28/29일) 발화합니다.
+- `times`가 비었거나 전부 파싱 불가면 `next_occurrence`는 `None`입니다(테스트 `no_valid_times_yields_none`). `25:00` 같은 잘못된 엔트리는 건너뛰고 유효한 것만 씁니다.
+- 타임존은 `chrono_tz`로 파싱하고 실패하면 `Asia/Seoul`로 떨어집니다. `from_local_datetime(...).single()`을 쓰므로 DST 전환으로 존재하지 않거나 모호한 로컬 시각은 그 회차를 건너뜁니다.
+- 탐색은 `after`의 하루 전부터 최대 366+31일까지 전진합니다.
+
+`lib.rs`의 `run_scheduler_loop`는 앱 시작(`setup`) 때 `tauri::async_runtime::spawn`으로 떠서 **20초 간격**(`MissedTickBehavior::Skip`)으로 깨어납니다. 틱마다 `storage::load_jobs()`와 `storage::load_scheduler_state()`를 디스크에서 다시 읽으므로 작업 편집이 재시작 없이 다음 틱에 반영됩니다. 작업마다 마지막 발화 시각(상태 파일의 RFC3339, 없으면 `now - 24시간`)을 기준으로 다음 회차를 계산하고, `next <= now`면 상태를 `now`로 적고 `spawn_scheduled_run`을 부릅니다. 그래서 오래 꺼져 있다 켜도 밀린 회차 중 **가장 최근 한 번만** 따라잡고 재시도하지 않습니다(misfire policy: skip). 발화하면 `runs://changed`를 emit합니다.
+
+동시 실행 가드는 두 겹입니다. `spawn_scheduled_run`이 먼저 `AppState.running`에 job id가 있는지 보고 건너뛰고, `execute_run` 자체도 같은 맵을 확인해 `ALREADY_RUNNING`을 냅니다. 실행 기록의 `trigger`는 수동이면 `manual`, 예약이면 `scheduled`입니다.
+
+한계도 분명합니다. 스케줄러는 **앱이 살아 있는 동안만** 돕니다(트레이 상주). `docs/features/cron_background_runtime.md`(2026-05-05 v1 스펙)가 요구한 "실행 중이면 완전 종료 거부", "놓친 예약 이벤트 기록", "첫 사용 안내", "로그인 자동 시작"은 v2 코드에 없습니다 — 트레이 `종료`는 실행 중이어도 `app.exit(0)`으로 바로 끝냅니다.
+
+## 7. 저장소와 자격증명 — JSON은 원자적으로, 토큰은 키체인에만
+
+저장 위치는 `dirs::config_dir()/ConfluenceExportDesktop/` 하나입니다(Windows `%APPDATA%`, macOS `~/Library/Application Support`). v1은 그 아래 `app/`을 썼고 v2는 읽기만 합니다.
+
+| 파일 | 내용 | 상한·방식 |
+| --- | --- | --- |
+| `settings.json` | `base_url`·`email`·`theme`·`log_level`·`default_max_requests` | 임시 `.tmp` 파일에 쓰고 `rename`하는 원자적 쓰기 |
+| `jobs.json` | `{ jobs: Job[] }` | 원자적 쓰기. v1 필드 별칭(`cme_scope`·`cme_urls`·`cme_config_json`·`page_href`·`attachment_href`·`timeout`·`max_workers`·`filename_length`)을 serde alias로 받음 |
+| `runs.jsonl` | 앱 레벨 실행 기록, 시작 시각 내림차순 | 최근 400건(`MAX_RUNS`)으로 잘라 다시 씀 |
+| `scheduler_state.json` | job id → 마지막 발화 시각 | 원자적 쓰기 |
+| `logs/app.log` | `tracing` 일별 롤링, `settings.log_level` 반영, `reqwest`·`rustls`는 warn 고정 | |
+| `{target}/run_history.json` | 대상 폴더별 실행 기록 | 최근 100건 |
+| `{target}/confluence-export.lock.json` | lockfile schema 2 | 페이지·첨부 버전과 경로 |
+
+자격증명은 `keyring` 3으로 서비스 이름 `ConfluenceExportDesktop`, 키 형식 `ConfluenceExportDesktop:<정규화된 base 소문자>:<email 소문자>`를 씁니다. 이건 v1이 쓰던 키와 정확히 같아서 v1 토큰을 그대로 읽을 수 있게 한 장치입니다(`credential_key_matches_v1_scheme` 테스트). `save_token`은 먼저 `delete_credential`을 시도한 뒤 `set_password` 합니다. 어떤 백엔드는 없는 항목 업데이트에 오류를 내기 때문입니다. `read_token`은 `NoEntry`면 `None`, 다른 오류도 경고를 남기고 `None`을 돌려줍니다. `delete_token`은 `NoEntry`를 성공으로 칩니다.
+
+Windows에서는 `windows` 크레이트의 `CredReadW`로 v1이 UTF-16LE blob으로 저장한 자격증명을 직접 읽어(`read_v1_native_token`, `#[cfg(windows)]`) keyring에 다시 저장합니다. 그 외 OS에서는 그 함수가 `None`을 돌려주어 토큰 이관 대신 재인증을 하게 합니다. `import_v1`은 v1의 `settings.json`과 `jobs.json`을 읽어 정규화된 베이스·이메일과 작업 목록을 가져오고, 결과를 `settings_imported`·`jobs_imported`·`jobs_skipped`·`token_imported`로 돌려줍니다.
+
+`keyring` 피처는 `windows-native`·`apple-native`·`sync-secret-service`입니다. 앞의 둘이 지원 대상(Windows·macOS)의 백엔드이고, `sync-secret-service`는 Linux에서 D-Bus/secret-service를 타므로 CI의 Rust 테스트가 `windows-latest`에서 도는 이유이자, Linux 컨테이너에서 이 크레이트를 링크할 때 `libdbus-1.so`가 필요해지는 이유입니다(§11에서 실제로 여기서 막혔습니다).
+
+## 8. 프런트엔드 — 6개 화면, 5섹션 편집기, 라이브 실행 모달, 브라우저 목업
+
+`ui/src` 16파일 2,694줄입니다. `App.tsx`가 화면 전환(`dashboard`·`connections`·`jobs`·`history`·`settings`)을 쥐고, 화면 6개(`Dashboard`, `Connections`, `Jobs`, `JobEditor`, `RunHistory`, `SettingsScreen`)와 실행 모달(`RunModal`)이 파일로 나뉩니다. `store.tsx`(196줄)는 `StateSnapshot`을 들고 30초마다 `get_next_runs`를 폴링하며(`isTauri`일 때만), `runs://changed`를 받으면 상태를 다시 읽습니다. 테마는 `localStorage`의 `ced-theme`에 남기고 `prefers-color-scheme`을 따라갑니다.
+
+- **작업 편집기.** `JobEditor.tsx`(403줄)는 `SectionCard` 5개 — ① 기본 정보 ② 범위 ③ 콘텐츠 옵션 ④ 고급(경로 템플릿·동시 요청 수·JSON) ⑤ 예약. 범위 미리보기는 URL 문자열만으로 `pages`/`pages-with-descendants`/`spaces`/`orgs`를 즉시 계산해 보여 줍니다. 예약 시각 입력은 `, `로 나눠 `HH:MM` 정규식에 맞는 것만 남기고 비면 `09:00`으로 채웁니다. 요일 버튼(월~일)은 `weekly`, 날짜 입력은 `monthly`에서만 보이고 타임존 목록은 고정 선택지입니다.
+- **실행 모달.** `RunModal.tsx`(276줄)는 `run_job`에 `Channel<ProgressEvent>`를 넘겨 5단계(페이지 수집 → 첨부파일 확인 → 변환 및 저장 → 정리 → 완료) 진행과 카운터, 페이지별 로그(최근 400줄만 유지)를 보여 줍니다. StrictMode 이중 마운트로 실행이 두 번 뜨지 않게 `startedRef` 가드가 있고, 취소 버튼은 `cancel_run`만 부릅니다.
+- **브라우저 목업.** `ipc.ts`(322줄)의 `invoke`는 `window`에 `__TAURI_INTERNALS__`가 없으면 `mockInvoke`로 우회합니다. 빌드 플래그가 아니라 런타임 감지이고, `npm run dev:ui`(Vite, `http://localhost:5173`)로 브라우저에서 열면 데모 작업 1개·실행 기록 2개·9초짜리 가짜 진행 이벤트가 흐릅니다. 타입 `types.ts`는 Rust DTO의 수기 미러입니다.
+
+프런트엔드에는 별도 테스트 러너가 없습니다. `package.json`의 스크립트는 `dev:ui`·`build:ui`(`tsc --noEmit && vite build`)·`tauri`·`tauri:dev`·`tauri:build` 다섯 개이고, 타입 검사와 번들 빌드가 유일한 로컬 게이트입니다.
+
+## 9. 테스트와 변환기 커버리지 게이트
+
+Rust lib 단위 테스트는 41개입니다(CI 2026-12-12 `main` 빌드 로그: `running 41 tests` → `41 passed`).
+
+| 파일 | 개수 | 고정하는 것 |
+| --- | --- | --- |
+| `converter/mod.rs` | 13 | 상대 href(`../` 계산), YAML 인용, 코드/패널/태스크/표/링크 3모드/속성 front matter/expand/미지원 매크로/첨부 이미지/표준 front matter/breadcrumbs |
+| `confluence/urls.rs` | 6 | 고전·신형 페이지 URL, `?pageId=`, 스페이스 URL, org, base 정규화 |
+| `exporter/paths.rs` | 5 | 템플릿 렌더·선택 세그먼트 생략·예약 이름/특수문자/공백·120자 절단·`-2`/`-3` 할당 |
+| `scheduler.rs` | 5 | daily 경계, weekly 요일, monthly 31일 클램프, 잘못된 시각 무시, 유효 시각 없음 |
+| `converter/preprocess.rs` | 5 | CDATA 풀기, foreign 자기닫힘 펼침, void 요소 불변, 따옴표 안 `>`, 미종료 CDATA |
+| `exporter/lockfile.rs` | 2 | 임시 디렉터리 왕복, 없는 파일 → 기본값 |
+| `exporter/mod.rs` | 2 | 참조 첨부 추출, 미해결 페이지 링크 중복 제거 |
+| `storage.rs` | 2 | v1 별칭 Job 역직렬화 왕복, 설정 왕복 |
+| `credentials.rs` | 1 | v1과 같은 자격증명 키 형식 |
+
+`converter-tests/`는 변환기를 테스트하기 위한 **별도 Cargo 크레이트**입니다(잠금 94패키지, edition 2024). `src/lib.rs`가 `#[path = "../../src-tauri/src/converter/mod.rs"]`처럼 **production 소스를 직접** 컴파일하고(의존: `models.rs`·`error.rs` 포함), Tauri 창·네트워크·키체인 없이 돕니다. 테스트는 22개 — 인라인 변환기 테스트 18개가 하네스에서도 함께 돌고, `tests/golden.rs` 3개(32개 픽스처 정확 바이트 비교 + 두 번 변환 결정성, 5가지 적대적 입력의 10,000자 미만 유한 출력, 상호 링크·include 비확장 무력성), `tests/metadata.rs` 1개(front matter·breadcrumbs·`#` 이스케이프·href 모드)입니다. 골든은 자동 스냅샷 수용 명령이 없고, 바꾸려면 사람이 읽는 입출력 diff와 설명을 붙여야 합니다.
+
+그 위에 **파일별 production 라인 80%** 커버리지 게이트 `scripts/check-converter-coverage.py`가 있습니다. fail-closed이고 하는 일이 구체적입니다.
+
+- 대상은 `src-tauri/src/converter/*.rs` 4파일 전부. 하나라도 LCOV·LLVM JSON에 없으면 실패합니다.
+- 각 소스의 첫 `#[cfg(test)]` 줄부터는 측정에서 잘라 인라인 테스트의 assertion이 production 커버리지를 부풀리지 못하게 합니다.
+- LCOV가 `end_of_record`로 끝나지 않거나, 레코드가 중복되거나, `LF`/`LH` 합계가 LLVM JSON 요약과 다르거나, `DA:` 라인 기록이 LLVM region과 어긋나거나, 음수 히트가 있으면 실패합니다.
+- 게이트 자체의 회귀 테스트 `scripts/test-converter-coverage.py`가 11개 케이스로 이 거절 조건을 확인합니다.
+- `scripts/test-converter-llvm.py`는 같은 줄 분기·루프·여러 줄 영역이 있는 작은 Rust 픽스처를 실제 LLVM으로 컴파일해(Same-line region 포함) LCOV·JSON을 뽑아 같은 게이트를 통과시킵니다(9/9 = 100%).
+- `scripts/check-converter-lock.py`는 하네스 `Cargo.lock`의 모든 레지스트리 패키지(버전·소스·체크섬)가 `src-tauri/Cargo.lock`의 부분집합인지 확인합니다. 다른 의존성 그래프를 조용히 테스트하지 않기 위해서입니다.
+
+CI 2026-12-12 `main` 실행(`48928079878`)의 실측은 `src-tauri/src/converter/emit.rs: 624/712 (87.64%)` · `mod.rs: 154/164 (93.90%)` · `preprocess.rs: 77/77 (100.00%)` · `tree.rs: 60/69 (86.96%)` — 합계 **915/1022 = 89.53%** 이고, LLVM 픽스처는 `9/9 (100.00%)`를 기록했습니다.
+
+v1 Python 테스트 71개(`tests/` 1,182줄)는 리포에 남아 있지만 CI는 돌리지 않습니다. CI가 돌리는 Python은 `tests/test_migration_preflight.py` 10개뿐이고, `migration-guide.yml`이 ubuntu·windows 두 OS에서 이를 실행합니다(Windows에서는 심링크 권한 문제로 1개 skip).
+
+## 10. CI·문서 사이트·릴리스·Dependabot
+
+워크플로는 4개입니다.
+
+| 워크플로 | 트리거 | 하는 일 |
+| --- | --- | --- |
+| `Build v2 (Rust + Tauri)` | `main` push·`v*` 태그·PR·수동 | `Rust tests`(windows-latest, `cargo test --lib`) → `Windows installer`(npm ci → `npx tauri build --bundles nsis`, `.exe` 아티팩트 30일) + `macOS app`(`--bundles app`, 14일) |
+| `converter contracts` | `main` push·모든 PR | 하네스 lock 정합 → llvm-tools 설치 → cargo-llvm-cov 0.9.2 → LLVM region 회귀 → 하네스 `llvm-cov` + JSON → 게이트 회귀 11테스트 → 80% 게이트 → LCOV·JSON·증거 아티팩트 7일 |
+| `Migration guide preflight` | `main` push·모든 PR | ubuntu·windows에서 `test_migration_preflight.py` |
+| `Deploy docs to GitHub Pages` | `main` push(README·docs·빌드 스크립트 변경 시)·수동 | `node scripts/build_site.mjs`(marked) → `_site` → Pages 배포 |
+
+PR #20(DEV-38)이 모든 액션을 커밋 SHA로 고정하고 기본 권한을 `contents: read`로 좁혔습니다. 쓰기 권한은 Pages 배포 job의 `pages: write`·`id-token: write` 뿐입니다. `build-v2.yml`의 Rust 테스트가 ubuntu가 아니라 `windows-latest`인 이유는 주 배포 대상이자 keyring 백엔드가 Windows native이기 때문입니다.
+
+문서 사이트는 `scripts/build_site.mjs`가 README와 `docs/` 5편(V2 계획·이관 안내·v1 PRD·CME 옵션 매핑·v1 cron 스펙)을 HTML로 만들어 [developjik.github.io/confluence-export-desktop](https://developjik.github.io/confluence-export-desktop/)에 올립니다(2026-12-19 HTTP 200 확인).
+
+릴리스는 v0.1.0 하나입니다(2026-05-05). 자산은 v1 CME 기반 Windows 인스톨러 `ConfluenceExportDesktopSetup-0.1.0.exe` 49,499,132바이트이고 릴리스 노트에 SHA-256(`7752458179FBEFD2798CB97491CBCCB1816A3F02A1C551EFC75B62DE7B5716FC`)을 적었습니다. v2는 아직 태그·릴리스·자동 업데이터가 없고, CI가 만든 NSIS 5.94 MiB와 macOS `.app` 12.15 MiB가 30일·14일 아티팩트로만 존재합니다.
+
+Dependabot은 `.github/dependabot.yml`로 npm(`/`)·cargo(`/src-tauri`)·github-actions(`/`) 세 생태계를 주간 `minor-and-patch` 그룹으로 묶어 올립니다. 2026-12-19 현재 PR 상태는 이렇습니다.
+
+- **머지 25건** — 20건이 Dependabot 작성(예: TypeScript 5.9.3 → 7.0.2, Vite 7.3.7 → 8.3.8, Tailwind 3.4.19 → 4.3.5, lucide-react 0.545 → 1.76 → 1.87, dirs 6 → 7, base64 0.22 → 0.23, actions 메이저 업), 5건이 사람 작성(#19 `scraper 0.29`·`ego-tree 0.11` 짝 맞춤, #20 CI 경화, #21 이관 안내, #22 변환기 계약, #23 LLVM 호환).
+- **닫힘 5건** — #7·#18(짝 맞춤 PR #19로 대체), #26·#29·#30(Dependabot이 "다른 방법으로 업데이트 가능"으로 스스로 닫음).
+- **열림 2건** — #31 npm 그룹(lucide-react 1.87 → 1.89, marked, vite)은 모든 체크 통과. #32 cargo 그룹(serde 1.0.229 → 1.0.230, serde_json 1.0.154 → 1.157, anyhow 1.0.104 → 1.105, url, sha2)은 **`converter contracts`가 실패**합니다.
+
+#32의 실패는 코드가 아니라 lock 정합입니다. Dependabot이 `src-tauri/Cargo.lock`만 올렸고 하네스 `converter-tests/Cargo.lock`은 옛 체크섬(serde·serde_core·serde_derive 1.0.229, serde_json 1.0.154, anyhow 1.0.104)을 쥐고 있어 첫 단계 `check-converter-lock.py`가 `Harness dependencies differ from desktop lock: [...]`로 막습니다. `converter-tests/README.md`는 "의존성 PR에서 desktop lock을 복사하고 `cargo check`로 불필요한 패키지를 정리하라"는 절차를 적어 두었지만 자동화되지 않았습니다. `dependabot.yml`이 `/src-tauri`만 보고 `converter-tests`는 보지 않기 때문입니다. 뒤따르는 아티팩트 업로드(`if-no-files-found: error`)도 파일이 없다는 두 번째 오류를 냅니다. 같은 PR #32의 `Build v2`와 `Migration guide preflight`는 통과합니다.
+
+## 11. 오늘 직접 돌려 본 검증과 못 한 검증
+
+2026-12-19 KST, 이 리눅스 컨테이너에서 `developjik/confluence-export-desktop` `main`(`4b1e054`)을 클론해 실측했습니다. 시스템에는 `cargo`·`node`가 PATH에 없어 Rust 1.95.0 툴체인과 Node 22.13.0, 링커는 `zig cc`(zig 0.17.1)를 썼습니다.
+
+- **변환기 계약 하네스(직접 실행).** `cargo test --manifest-path converter-tests/Cargo.toml --locked` → 인라인 18 + 골든 3 + 메타데이터 1 = **22개 전부 통과**(0.00s·0.02s·0.01s). 32개 픽스처의 정확 바이트 비교가 이 환경에서도 그대로 통과했습니다.
+- **lock 정합(직접 실행).** `python3 scripts/check-converter-lock.py` → `Every harness registry dependency matches the desktop lock version/source/checksum`.
+- **게이트 회귀(직접 실행).** `python3 scripts/test-converter-coverage.py` → **11개 OK**(0.257s).
+- **이관 사전 점검 테스트(직접 실행).** `python3 -m unittest discover -s tests -p test_migration_preflight.py` → **10개 OK**(0.119s).
+- **프런트엔드 빌드(직접 실행).** `npm ci --no-audit --no-fund` → 51패키지 11초, `npm run build:ui`(`tsc --noEmit && vite build`) → exit 0, 2,224모듈, 790ms. `ui/dist/assets/index-*.js` 290.41 kB(gzip 88.50 kB), CSS 36.18 kB(gzip 6.47 kB). 500 kB 경고 없음.
+- **메인 크레이트 `cargo test --lib`는 이 환경에서 링크까지 못 갔습니다.** `src-tauri`의 의존성 컴파일은 끝났지만 최종 링크에서 `unable to find dynamic system library "dbus-1"`로 실패했습니다. `keyring`의 `sync-secret-service` 피처가 Linux에서 D-Bus를 요구하기 때문이고, 코드 오류가 아닙니다(지원 대상인 Windows·macOS에는 이 의존이 없습니다).
+- **그래서 메인 테스트는 CI 결과로 대신 확인했습니다.** 마지막 `main` push(2026-12-12 12:58 KST, `4b1e054`)의 `Build v2 (Rust + Tauri)` 실행(`48928079877`)은 success로, `Rust tests`에서 **41 passed**, `Windows installer`에서 `Confluence Export Desktop_2.0.0_x64-setup.exe (5.94 MiB)`, `macOS app`에서 `Confluence Export Desktop.app (12.15 MiB)`를 만들었습니다. 같은 push의 `converter contracts`(`48928079878`)는 22테스트와 §9의 커버리지 수치(합계 89.53%, LLVM 픽스처 100.00%)로 success, `Migration guide preflight`(`48928079871`)는 ubuntu 10 OK·windows 10 OK(skipped=1), `Deploy docs`(`48928079903`)도 success였습니다.
+- **못 한 검증.** Tauri 번들 빌드와 데스크톱 앱 실행(Windows·macOS), 실제 Confluence Cloud 사이트 대상 크롤·내보내기, `cargo-llvm-cov` 재실행(이 환경에 설치돼 있지 않음 → CI 수치 인용), 브라우저에서 `dev:ui` 목업 수동 조작. 문서 사이트와 블로그 시리즈 아카이브는 HTTP 200 응답만 확인했습니다.
+
+## 12. 직접 확인한 어긋남과 남은 한계
+
+코드를 읽고 돌려 보며 문서와 실제가 어긋나는 곳을 찾았습니다.
+
+- **README의 Rust 버전이 낡았습니다.** README는 "요구 사항: Rust 1.82+, Node 20+"라고 적지만 `src-tauri/Cargo.toml`은 `rust-version = "1.94"`입니다(의존성 쪽 요구가 올라간 것을 Cargo.toml만 따라갔습니다). Node는 CI가 22를 씁니다.
+- **v1 검증 문서가 v2와 함께 아직 있습니다.** `docs/verification/*.md`(2026-05-05)는 여전히 "제품 모드는 cme-only, 모든 Job은 CME Job"이라고 말하고, `docs/features/cron_background_runtime.md`(2026-05-05)는 "현재 MVP는 scheduler를 non-goal로 둔다"고 적습니다. v2는 CME를 제거했고 스케줄러를 구현했습니다. Pages 사이트에도 v1 문서로 그대로 올라갑니다.
+- **`V2_PLAN.md`의 폴백 문구와 lockfile 설명이 코드와 다릅니다.** 계획서는 미지원 매크로 폴백을 `<!-- unsupported macro: ... -->`(영문)로 적었지만 실제 출력은 `<!-- 지원되지 않는 매크로: name -->`(국문)이고, lockfile을 "페이지/첨부별 version + path + hash"로 적었지만 첨부에는 `hash`가 없습니다(`LockAttachment { version, path }`).
+- **`verify_ssl` 옵션은 저장되지만 쓰이지 않습니다.** `ExportOptions.verify_ssl`(기본 true)이 모델과 UI 기본값에 있지만 `ConfluenceClient::new`는 이 값을 받지 않고, reqwest 클라이언트는 항상 TLS를 검증합니다. README의 "TLS 상시 검증"과 일치는 하지만 UI 옵션은 죽은 v1 잔재입니다.
+- **`include_attachments`도 exporter가 보지 않습니다.** `Job.include_attachments`(기본 true)는 모델·UI 기본값에만 있고 `run_export`는 이 값을 참조하지 않습니다. 첨부를 끄려면 `attachment_export_all`을 끄는(참조된 것만 받는) 방식뿐이고 "첨부 전부 안 받기" 토글은 없습니다. `config_json`은 JSON 문법 검증만 하고 무시합니다.
+- **`import_v1`의 중복 이름 검사가 ID와 이름을 비교합니다.** `commands.rs`의 `import_v1`은 `existing_ids`라는 이름으로 기존 작업의 `id`를 모은 뒤 `existing_ids.iter().any(|name| name == &job.name)`로 새 작업 `name`과 비교합니다. 그래서 이름이 겹쳐도 `(v1)` 접미사가 붙지 않고 같은 이름이 둘 생깁니다.
+- **미지원 매크로는 본문을 버리고, 다섯 매크로는 조용히 사라집니다.** README는 "미지원 매크로는 코멘트로 폴백"이라고 하지만, `toc`·`toc-zone`·`children`·`page-properties-report`·`info-in-macro`는 `None`을 돌려 코멘트조차 남기지 않으며, 그 밖의 미지원 매크로도 `ac:rich-text-body` 내용을 버리고 코멘트 한 줄만 남깁니다(픽스처 `rich-unknown`).
+- **스킵 조건이 옵션 변경·해시 변경을 보지 않습니다.** `skip_unchanged`는 `version`과 `path`와 파일 존재만 봅니다. 저장된 `hash`는 기록만 되고 비교되지 않으므로, 파일이 손상되거나 로컬에서 고쳐진 경우 페이지 버전이 오를 때까지 그대로 남고, 링크 모드·front matter 옵션을 바꿔도 버전이 같으면 다시 쓰지 않습니다. 이관 문서는 이를 인정하고 "별도 폴더 또는 스킵 끄기"를 안내하지만, UI에는 옵션 변경 시 경고가 없습니다.
+- **페이지·첨부 파일 쓰기는 원자적이지 않습니다.** `settings.json`·`jobs.json`·`runs.jsonl`은 `.tmp`에 쓰고 `rename`하지만, `run_export`의 페이지와 첨부는 `tokio::fs::write`로 대상 파일에 직접 씁니다. 쓰기 도중 프로세스가 죽으면 반쪽 파일이 남을 수 있습니다.
+- **stale 정리에는 경로 이탈 가드가 없습니다.** `delete_file_safely`는 `target_dir.join(entry.path)`로 lock에 적힌 상대 경로를 그대로 이어 붙여 지웁니다. lock은 로컬 파일이라 원격 입력으로 직접 채워지지는 않지만, `..`가 섞인 lock을 손으로 고치면 대상 밖 파일을 지울 수 있습니다(`strip_prefix` 검사 없음).
+- **첨부 다운로드 실패는 실행을 실패로 만들지 않습니다.** 다운로드·쓰기 실패는 `tracing::warn!`만 남기고 계속 넘어가므로, 실행은 `succeeded`로 기록되지만 첨부는 빠집니다. `attachments_skipped`는 `total - exported`라 실패한 첨부도 skipped에 섞입니다.
+- **마지막 페이지의 첨부 다운로드 중 취소는 성공으로 끝날 수 있습니다.** `cancelled` 플래그는 페이지 루프 맨 위에서만 세워집니다. 취소가 마지막 페이지의 첨부 스트림 도중에 들어오면 스트림만 끊고, 루프가 끝나며 `cancelled == false`인 채로 `Ok`를 돌려줍니다. `execute_run`은 이를 `succeeded`로 기록합니다.
+- **트레이 종료는 실행 중이어도 바로 앱을 끝냅니다.** `lib.rs`의 트레이 `종료`는 `app.exit(0)`을 그대로 부릅니다. `cron_background_runtime.md` §6.3이 요구한 "실행 중이면 완전 종료 거부"는 구현되지 않았고, 취소되지 않은 실행은 프로세스와 함께 사라집니다.
+- **v2에는 릴리스·태그·자동 업데이터가 없습니다.** v2 사용자는 CI 아티팩트(30일·14일 보관)를 직접 받아야 하고, v0.1.0 인스톨러는 v1(CME)입니다. 빌드는 미서명·미공증입니다.
+- **`csp: null`과 중복 타입 선언.** `tauri.conf.json`의 CSP는 `null`이고(로컬 번들 자산만 렌더링하지만 명시하지 않았습니다), `ui/src/ipc.ts`에 `ConnectionTestResultT` 인터페이스가 두 번 선언돼 있습니다(TS 인터페이스 병합이라 무해).
+- **열린 Dependabot PR #32의 `converter contracts`가 실패 중입니다.** §10에서 적은 대로 cargo 그룹 업데이트가 desktop lock을 올렸는데 하네스 lock이 5패키지 뒤처져 `check-converter-lock.py`가 막습니다. #31(npm)은 모든 체크를 통과합니다. Dependabot 설정에는 `converter-tests`가 없어 이 드리프트가 다시 생길 구조입니다.
+
+의도적으로 남긴 한계는 이렇습니다. 변환하지 않는 매크로의 콘텐츠 손실(32개 골든이 현재 동작을 고정), lockfile 기반 스킵·정리만 있고 해시 기반 무결성 복구는 없음, v1 lockfile 자동 변환·변경 스페이스 자동 탐지 없음(수동 스테이징), 앱이 꺼져 있으면 예약 실행 없음·로그인 자동 시작 없음, Jira enrichment 없음·Confluence Data Center 미지원(Cloud REST v1 전용), 첨부는 내려받기만 하고 업로드·편집 없음, 프런트엔드 테스트 러너 없음.
+
+## 13. 마치며
+
+confluence-export-desktop을 만들며 다시 확인한 것은, **래퍼를 걷어내면 남는 건 마법이 아니라 자기 손으로 고른 규칙들**이라는 점입니다. 그래서 중심을 네 곳에 두었습니다. ① CME 없이 REST v1을 직접 크롤하고 재시도·페이지네이션·URL 파싱을 한 모듈에 가두는 클라이언트, ② CDATA와 자기닫힘만 전처리해 HTML5 파서로 관대하게 읽되 32개 골든으로 손실을 정확히 고정하고 production 소스를 `#[path]`로 직접 컴파일해 파일별 80% 라인 게이트까지 거는 변환기, ③ 버전·경로 기반으로 스킵·정리하되 이관은 lockfile 복사 대신 읽기 전용 사전 점검과 스테이징으로 안내하는 exporter, ④ 토큰이 웹뷰로 돌아오지 않고 Windows·macOS 키체인에만 있으며 v1 자격증명 키를 그대로 이어받는 경계. 그 결과가 Rust 4,899줄 + 프런트엔드 2,694줄, IPC 커맨드 15개, Rust 단위 테스트 41개 + 변환기 하네스 22개 + 골든 32개, CI에서 실측한 변환기 라인 89.53%, Windows NSIS 5.94 MiB·macOS 12.15 MiB 아티팩트입니다.
+
+자주 쓰게 될 명령 다섯 줄로 끝냅니다.
+
+```bash
+npm install && npm run tauri:dev                    # 데스크톱 앱 (Windows/macOS)
+npm run dev:ui                                      # 브라우저 목업 → http://localhost:5173
+cargo test --manifest-path src-tauri/Cargo.toml --lib          # Rust 단위 41개
+cargo test --manifest-path converter-tests/Cargo.toml --locked # 변환기 계약 22개 (픽스처 32)
+python3 scripts/migration_preflight.py --legacy-dir /path/to/v1 --v2-target /path/to/fresh-v2
+```
+
+- 코드: [github.com/developjik/confluence-export-desktop](https://github.com/developjik/confluence-export-desktop) (MIT)
+- 문서 사이트: [developjik.github.io/confluence-export-desktop](https://developjik.github.io/confluence-export-desktop/) · [v1→v2 이관 안내](https://github.com/developjik/confluence-export-desktop/blob/main/docs/MIGRATION_V1_V2.md) · [v0.1.0 릴리스](https://github.com/developjik/confluence-export-desktop/releases/tag/v0.1.0)
+- 함께 보기: [confluence-studio 구축기](/posts/confluence-studio-build-log) · [spec-studio 구축기](/posts/spec-studio-build-log) · [로컬 우선 AI 엔지니어링](/posts/local-first-ai-engineering)
