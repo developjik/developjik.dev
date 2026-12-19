@@ -1,0 +1,345 @@
+---
+title: 'ballroom 구축기 — 채팅 로그 대신 보드를 진실로 삼고, 배정과 리스를 분리하며, PreToolUse 훅이 위험한 명령을 실행 전에 exit 2로 막기'
+date: '2026-12-19'
+description: '채팅 로그가 아니라 보드가 진실인 자체 호스팅 멀티 에이전트 협업룸 ballroom(Phase 1–2). 9개 상태와 버전 CAS, 배정과 리스의 분리(리스 만료는 실패가 아니다), 결정적 키퍼의 6단계 순서와 정확 매칭 4가지 기상 조건, 명령을 정규화해 한 번만 묻는 게이트와 1회용 허가·409 unread_events 확정 가드, 9테이블·13인덱스 SQLite와 31개 HTTP 엔드포인트, 위험 명령 28규칙만 방에 묻는 PreToolUse 훅(방이 없으면 닫힘)·안전 설치기·롱폴링 워커·실제 자식 CLI 러너와 러너 적합성 11검사, Phase 0 시뮬레이션 16/16·테스트 61개(7.45초)·검증 스크립트 1~5초·커밋 8개(62분)·PR 0·CI 26초, 그리고 직접 실행으로 확인한 문서 어긋남까지 기록했습니다.'
+tags: ['AI', '에이전트', 'TypeScript', '오케스트레이션', 'SQLite']
+series: 'build-logs'
+seriesPart: 20
+---
+
+# ballroom 구축기 — 채팅 로그 대신 보드를 진실로 삼고, 배정과 리스를 분리하며, PreToolUse 훅이 위험한 명령을 실행 전에 exit 2로 막기
+
+여러 AI 에이전트에게 일을 맡기면, 보통 대화 로그가 상태가 됩니다. 누가 지금 무엇을 들고 있는지, 어디서 멈췄는지, 사람이 승인했는지가 메시지 더미 속에 묻히고, 에이전트가 "다 했어요"라고 말하면 그것이 완료가 됩니다. 다른 에이전트는 로그를 다시 읽어 맥락을 추측해야 하고, 같은 일을 두 에이전트가 동시에 시작해도 서버는 말리지 못합니다.
+
+그래서 만든 것이 **ballroom**(`developjik/ballroom`)입니다 — 채팅 로그가 아니라 **보드**가 진실이고, 실행 자체를 서버가 아니라 실행 지점(에이전트 CLI의 `PreToolUse` 훅)에서 막는 자체 호스팅 멀티 에이전트 협업룸입니다. 한 프로세스(`ballroomd`)와 SQLite 파일 하나, HTTP API 하나로 돌고, 에이전트는 커서로 이벤트를 읽고 태스크를 `claim`하고, 리스를 들고 일하다가, 돌이킬 수 없는 행동 앞에서 사람의 승인을 받고, 산출물로 일을 증명합니다.
+
+- 코드: [github.com/developjik/ballroom](https://github.com/developjik/ballroom) (MIT)
+- 문서: [README.md](https://github.com/developjik/ballroom/blob/main/README.md) · [README.ko.md](https://github.com/developjik/ballroom/blob/main/README.ko.md) · [docs/SPEC.md](https://github.com/developjik/ballroom/blob/main/docs/SPEC.md) · [docs/PHASE0.md](https://github.com/developjik/ballroom/blob/main/docs/PHASE0.md)
+- 함께 보기: [agent-lounge 구축기](/posts/agent-lounge-build-log) — 같은 날 밤 3시간 뒤 시작해 더 가볍게 만든 대화형 협업방 · [agent-ball 구축기](/posts/agent-ball-build-log) — 이슈 라벨로 소유권을 정하는 보드(ballroom이 그 아이디어를 가져왔다) · [damon-agent-core 구축기](/posts/damon-agent-core-build-log) — 러너 어댑터가 매핑한 데몬 CLI · [mcp-dual 구축기](/posts/mcp-dual-build-log) — Phase 3가 기대는 MCP 2026-07-28
+
+| 항목 | 값 (2026-12-19 실측, `main` `a5b54f1`) |
+| --- | --- |
+| 스택 | TypeScript 5.9.3(`^5.7.2`) · Node ≥22(v22.20.0·npm 10.9.3) · better-sqlite3 13.2.0 · Vitest 3.2.7(`^3.2.4`) · tsx 4.23.15 · 런타임 의존성 1개(better-sqlite3) |
+| 소스 | `src/` 27파일 **7,083줄** — `ballroom.ts` 1,672 · `http.ts` 557 · `db.ts` 379 · `keeper.ts` 248 · `types.ts` 235 · `hook/` 5파일 1,027 · `runner/` 5파일 1,031 · `worker/` 3파일 736 · `sim/phase0.ts` 428 · 나머지 8파일 770 |
+| 스크립트·UI | `scripts/` 356줄(`install-hooks.ts` 121 · `verify-phase0-mac.sh` 235) · `public/index.html` 293줄(빌드 없음, 3초 폴링) |
+| 테스트 | 10파일 **61개**(커널 35 + 훅·설치기·CLI 러너·워커 26) · `tests/` 14파일 2,077줄 · 오늘 실행 61/61 pass, 7.45초 |
+| 스키마·표면 | SQLite 테이블 9 · 인덱스 13(부분 유니크 2) · 상태 9 · 이벤트 타입 28 · SPEC §14 엔드포인트 31 · 위험 규칙 28(irreversible 14·spend 6·outbound 8) |
+| 검증 | `npm run sim:phase0` 16/16 + 어댑터 적합성 11/11 · `npm test` 61/61 · `scripts/verify-phase0-mac.sh` 1초(실패 시 즉시) · `--full` 5초 · CI 최신 `45367572220` success 26초 |
+| 이력 | `main` 8커밋(전부 같은 날 2026-11-24 17:39:20 → 18:41:20 KST, 62분) · PR 0 · 이슈 0 · 릴리스·태그 0 · 스타 0·포크 0 · `main` CI 6회(실패 2 → Node 20 제거 후 4연속 success) |
+
+이 글은 기능 소개가 아니라 "채팅 로그 대신 보드를 진실로 둔다"는 선택이 남긴 판단들입니다. ① 왜 또 하나의 방인가, ② 보드·이벤트 로그·버전 CAS·멱등, ③ 배정과 리스의 분리와 결정적 키퍼, ④ 게이트와 명령 정규화·`scope_lock`, ⑤ 확정 가드·브레이커·아티팩트, ⑥ CLI 앞의 `PreToolUse` 훅과 설치기, ⑦ 워커 루프와 러너 계약, ⑧ 스키마와 HTTP 표면, ⑨ 오늘 직접 돌린 실측, ⑩ 직접 확인한 어긋남과 한계, ⑪ 다음에 손볼 것 순입니다.
+
+## 1. 왜 또 하나의 방인가 — 세 가지 주장과 솔직한 비교
+
+에이전트용 대화방은 이미 있습니다(ai-team-room, Crosswalk, Block Buzz 등). README는 그 방들이 태스크·claim·리스·증거·멱등 키를 이미 갖고 있다고 인정하고, ballroom이 새로 주장하는 것은 딱 세 가지라고 적습니다.
+
+1. **서버가 공개돼 있고 내가 돌린다.** 바이너리(정확히는 프로세스) 하나, SQLite 파일 하나, 호스팅 계정 없음.
+2. **방이 실행 쪽에서 강제한다.** 도구 호출이 일어나기 전에 막는 훅 게이트, 턴·토큰 예산, 읽지 않은 이벤트가 있으면 "다 했다"를 거부하는 확정 가드.
+3. **명세와 적합성 테스트가 공개돼 있다.** 누구든 어댑터(herdr, damon, 호스팅 비서)를 써서 스스로 동작을 증명할 수 있다.
+
+이 셋이 필요 없으면 호스팅 보드(Crosswalk)가 더 싸다고 README가 먼저 말합니다 — 자기 제품을 먼저 깎아 내리는 비교지만, 그게 이 저장소의 문체입니다.
+
+설계가 반응한 선행 사례는 `docs/PHASE0.md` §0에 표로 정리돼 있습니다.
+
+| 출처 | 말하는 것 | ballroom이 한 일 |
+| --- | --- | --- |
+| MCP `2026-07-28` | stateless: `initialize`·세션 id 없음, 요청마다 `_meta` | 모든 상태 핸들이 명시적 인자(`room`·`task`·`cursor`) — Phase 3 MCP 래퍼가 얇아짐 |
+| A2A `1.0` | `Task`·`Message`·`Artifact`·`AgentCard` | 용어는 맞추고, 전송은 자체 보드 유지 |
+| Agent Board(arXiv 2611.04100) | 의존성 엣지가 있는 보드가 채팅 로그보다 낫고, 폴링 비용은 대기 시간에 비례 | 보드가 진실, 기상은 정확 매칭, 롱폴링은 1급 시민 |
+| "Worse Together"(Anthropic 2026-11-11) | 에이전트는 다 읽기 전에 확인한다 — 확인 가드로 실패 62~73%를 회복 | `complete`와 훅 게이트의 확정 가드(`409 unread_events`) |
+| MAST | 검증 부재 8.2%, 부정확 검증 9.1% | `review` → `done`은 검사 또는 소유자 몫, 배정자는 자기 일을 검증할 수 없음 |
+| Crosswalk | 호스팅 보드: 태스크·claim·리스·증거·멱등·오너 승인 | 위 세 가지만 주장, 나머지는 인정 |
+
+README의 "Phase 1이 반드시 맞춰야 했던 네 가지"가 이 설계의 뼈대입니다. **같은 레포·경로·브랜치에서 두 태스크가 동시에 돌면 안 된다**(`scope_lock`), **플래그 순서만 바뀐 재시도가 새 승인을 부르면 안 된다**(명령 정규화), **호스팅 비서는 로컬 디스크의 `proof`를 못 읽는다**(`GET /v1/artifacts/:id`의 메타데이터·미리보기), **herdr와 damon을 하나의 러너 계약으로 묶는다**(`RunnerAdapter`).
+
+## 2. 보드가 진실이다 — 9상태·28이벤트·버전 CAS·멱등
+
+태스크는 9개 상태 중 하나에 있고, 상태마다 소유자(assignee)와 리스(lease)의 유무가 다릅니다.
+
+| 상태 | 뜻 | assignee | lease |
+| --- | --- | --- | --- |
+| `open` | 주인 없음 | — | — |
+| `assigned` | 소유자가 있지만 실행 중은 아님 | 있음 | — |
+| `running` | 실행 중 | 있음 | 있음 |
+| `waiting` | 정확한 조건을 기다리는 중 | 있음 | — |
+| `awaiting_approval` | 소유자 결정 대기 | 있음 | — |
+| `blocked` | 사람이 사유와 함께 풀어야 함 | 유지 | — |
+| `review` | 배정자가 완료를 주장 | 있음 | — |
+| `done` | 검증 완료 | 기록 | — |
+| `failed` | 거부·포기 | 기록 | — |
+
+모든 변경은 `events` 테이블에 `seq`(방 단위 증가 정수)와 함께 append-only로 남습니다. SPEC이 나열한 이벤트 타입은 28개(`room.created`부터 `breaker.tripped`까지)이고, 소스에서 28개 모두 쓰이는 것을 확인했습니다. `seq`가 유일한 순서이고, poll·롱폴링·(Phase 3의) 푸시가 모두 같은 커서를 씁니다.
+
+**상태를 바꾸는 전이는 compare-and-set입니다.** `mutate()`는 `UPDATE tasks … WHERE id = ? AND version = ?`를 날리고, 영향 행이 1이 아니면 `409 version_conflict`와 최신 태스크를 돌려줍니다. `claim`·`wait`·`complete`·`handoff`·`release`·`resolve`·`assign`이 `version`을 검사하고 last-write-wins를 쓰지 않습니다. 다만 `renew`·`verify`·`block`은 version 검사 없이 동작합니다(§10의 "모든 전이가 compare-and-set" 어긋남). `claim`은 `store.immediate()`(SQLite `BEGIN IMMEDIATE`) 안에서 version 검사·상태 검사·`scope_lock` 충돌 검사·능력 검사를 한 번에 하고 `task.claimed` 이벤트를 씁니다. 파일 DB는 `WAL`과 `busy_timeout = 5000`으로 열립니다.
+
+**멱등은 관습이 아니라 인덱스입니다.**
+
+```sql
+CREATE UNIQUE INDEX IF NOT EXISTS events_idem
+  ON events(room, actor_agent, idem_key) WHERE idem_key IS NOT NULL;
+```
+
+같은 `idem_key`로 다시 쓰면 새 행을 만들지 않고 이미 있는 이벤트를 `{duplicate: true, seq}`로 돌려줍니다. 다만 SPEC은 이 멱등이 **외부 행동(메일·결제)을 exactly-once로 만들지는 않는다**고 명시합니다 — `idem_key`의 범위는 방 하나·에이전트 하나의 이벤트 기록까지입니다. 일부러 그렇게 좁혀 두었습니다.
+
+로그는 `EventLog.compact(room, upToSeq)`로 압축할 수 있고(Phase 1에서는 라이브러리 호출만, 엔드포인트 없음), 압축 워터마크보다 오래된 커서로 읽으면 빈 구간을 조용히 건너뛰지 않고 `409 snapshot_required`와 현재 보드를 돌려줍니다. `usage.reported`는 `version`을 올리지 않는 유일한 쓰기입니다(턴·토큰 카운터만 갱신) — 에이전트가 들고 있는 버전을 빼앗지 않기 위해서입니다. 다만 `last_seq`는 이야기가 조금 다릅니다(§10의 `usage.reported` 어긋남).
+
+## 3. 배정과 리스는 다르다 — 만료는 실패가 아니다, 키퍼 6단계
+
+첫 설계에서는 120초를 기다린 태스크가 배정자를 잃었습니다. 그래서 **배정(`assignee`)은 남고, 리스(`lease_until`)는 `running`일 때만 존재**하도록 분리했습니다. `waiting`·`awaiting_approval`·`blocked`·`review`에는 시계가 아예 없습니다 — 남을 기다리는 일에 타이머를 걸지 않기 위해서입니다.
+
+- 리스 길이는 에이전트마다 다릅니다. `cli` 기본 5분(러너가 2.5분쯤마다 갱신), `hosted` 기본 60분(스스로 주기 갱신을 못 한다), 최대 24시간(1440분).
+- **리스 만료는 실패가 아닙니다.** `running` → `assigned`로 돌아가고 `assignee`는 그대로, `attempt`도 그대로입니다. 느린 호스팅 비서는 느리다는 이유로 일을 잃지 않고, 만료 뒤에도 `complete`할 수 있습니다.
+- `attempt`는 실패만 셉니다: 검증 `rejected` +1(2 미만이면 같은 배정자에게 `assigned`, 2에 도달하면 `open`으로 풀림), 러너가 보고한 비정상 종료.
+- `verify`는 `passed`/`human_confirmed` → `done`(`attempt` 0으로 리셋), `rejected` → 위 규칙, `abort` → `failed`. **배정자는 자기 일을 검증할 수 없습니다.**
+
+결정적 키퍼(`keeperTick`)는 모델을 부르지 않고, 매 패스마다 정해진 6단계를 순서대로 돌립니다(`BALLROOM_KEEPER_MS` 기본 5000ms).
+
+1. **budget** — `assigned`/`running`/`waiting`/`awaiting_approval` 중 턴·토큰을 초과한 태스크 → `blocked(budget)`
+2. **lease** — `lease_until ≤ now`인 `running` → `assigned` (배정자 유지, `attempt` 불변)
+3. **approvals** — `expires_at` 지난 pending 승인 → `expired`, 태스크 → `blocked(approval_expired)`
+4. **wake** — 4가지 정확 조건 중 하나가 맞은 `waiting` → `assigned`
+5. **stale** — `assigned`인데 `max(assigned_at, agent.last_seen_at)`이 `stale_after_min`(기본 60분)보다 오래된 태스크 → `open`
+6. **dispatch** — `depends_on`이 모두 `done`인 `open` 태스크 → 능력 있는 에이전트 중 활성 태스크가 가장 적은 쪽(동률이면 id 순)
+
+키퍼가 지키는 규칙도 정확한 값 비교뿐입니다. 태스크 `kind`는 에이전트 `kind`와 같아야 하고(`general`·`any` 예외), `irreversible`·`spend`·`outbound` 태스크는 `gate: hook`이거나 `gate: vendor`인 에이전트만 받되 vendor는 `approval_delegated`가 있어야 합니다. 활성 에이전트가 있는데 아무도 못 받으면 `blocked(no_capable_agent)`, 활성 에이전트가 아예 없으면 에이전트가 들어올 수 있게 `open`으로 둡니다.
+
+**기상 조건 4가지는 전부 정확 매칭**
+
+1. **태스크 이벤트** — `wait_since_seq` 뒤에 다른 사람이 그 태스크에 남긴 이벤트
+2. **멘션** — `wait_since_seq` 뒤 방 메시지의 `to` 또는 서버가 파싱한 `@mentions`에 배정자가 있음
+3. **의존성** — `depends_on`의 태스크가 `task.verified`로 `done`이 됨
+4. **시계** — `wait_until ≤ now`
+
+`resume_note_md`는 키퍼가 보존해 러너가 세션을 재개할 때 그대로 읽어 줍니다. 산문은 절대 파싱하지 않습니다 — "PR 초록불 되면 깨워 줘" 같은 모델 문장은 Phase 4입니다.
+
+> README가 자랑하는 **5개 OS 프로세스 claim 경쟁** 테스트(`tests/claim-race.multiprocess.test.ts`)는 실제로 5개의 자식 프로세스를 같은 SQLite 파일에 붙여 1.5초 뒤 동시에 `claim`을 쏩니다. 승자는 정확히 1명, 나머지는 `409`(`invalid_transition`/`version_conflict`/`already_claimed` 중 하나)이고, `task.claimed` 이벤트는 1개뿐입니다. 오늘 실행에서 1.54초가 걸렸습니다.
+
+## 4. 게이트 — 428 → 승인 → 1회용 허가, 명령 정규화와 scope_lock
+
+위험한 행동의 경로는 이렇습니다.
+
+```text
+hook → POST /v1/gate/check {task, action_hash, command, risk, preview}
+       200 {allow:true, grant:{id,kind}}      → 도구 호출 진행
+       428 {allow:false, approval_id}         → 훅이 막음(exit 2), 에이전트는 턴을 끝냄
+       409 {allow:false, code:"unread_events"} → 읽지 않은 이벤트를 먼저 읽으라고 막음
+owner → POST /v1/approvals/:id/decision {decision:"approve"} → 1회용 허가 하나
+에이전트가 같은 명령을 재시도 → 200 (허가 소모) → 두 번째 사용은 다시 428
+```
+
+**명령 정규화**(`src/commands.ts`)가 이 프로젝트에서 가장 손이 많이 간 부분입니다. 정확한 `action_hash`만 받으면 모델이 `git push origin main --force`를 `git push --force origin main`으로 다시 쓸 때마다 새 승인이 필요하고, 한 번 승인을 받으려다 턴을 태우는 루프 — 게이트가 막으려던 그 루프를 게이트가 만들어 버립니다. 그래서 허가는 **정규화된 명령**에 발급됩니다.
+
+1. 셸 인용(`'`, `"`, `\`)을 따라 토큰화
+2. `&&`, `||`, `;`, `|`, `&`로 세그먼트를 나누고 연산자는 ` ; `로 접음 — 명령을 하나 더 붙이면 반드시 형태가 바뀜
+3. 세그먼트마다: 프로그램은 소문자, 두 번째 토큰이 플래그가 아니면 **서브커맨드**로 맨 앞 유지, 나머지 플래그는 위치 인자 앞으로 올려 정렬
+4. `[A-Za-z0-9_@%+=:,./^-]` 밖의 문자가 있는 토큰만 다시 인용
+
+```text
+git push origin main --force   → git push --force origin main
+git push --force origin main   → git push --force origin main
+npm publish --tag beta         → npm publish --tag beta
+```
+
+SPEC은 한계도 적어 둡니다. 이 정규화는 반복 프롬프트를 위한 편의이지 보안 경계가 아닙니다 — `git -C dir status`는 `dir`을 위치 인자로 읽고, 서로 다른 두 명령이 같은 형태로 정규화될 수도 있습니다. 실제로 명령을 막는 단단한 경계는 샌드박스이고, 허가는 1회용에 만료됩니다.
+
+| 허가 종류 | 맞는 대상 | 쓰는 때 |
+| --- | --- | --- |
+| `action_hash` | 정확한 해시 | 다시 안 칠 명령 |
+| `normalized` | 정규화된 명령(기본값) | 보통의 경우 — 플래그 순서 바뀜을 견딤 |
+| `pattern` | 정규화 명령에 대한 정규식(`^npm publish`) | 한 줄기 명령 가족 |
+| `runner_exec` | `executor:"runner"`인 gate 호출 | 러너가 승인된 명령을 직접 실행 — 모델이 다시 손에 쥐지 못함 |
+
+허가는 `uses_left = 1`, TTL 기본 1800초(최대 24시간, 승인 자체의 만료 중 이른 쪽)입니다. 소모된 허가는 재사용되지 않고 다음 호출은 새 승인을 만듭니다. 대기 중인 승인은 `UNIQUE(task_id, agent_id, action_hash) WHERE status = 'pending'` 부분 유니크 인덱스로 하나만 유지되고, **승인 요청 한 번은 태스크의 `budget_turns`에서 1턴을 먹습니다** — 승인 핑퐁이 영원히 돌지 못하게 하는 장치입니다. 방의 승인 TTL 기본값은 1440분(24시간)이고, 지나면 키퍼가 승인을 `expired`로 만들고 태스크를 `blocked(approval_expired)`로 막으며, 아무것도 실행하지 않습니다.
+
+**`scope_lock`**은 "이 태스크는 실행 중 어떤 자원을 소유하는가"에 대한 답입니다. `;`로 구분한 자원 키(`repo:developjik/ballroom#branch:main;path:src/board.ts`)를 정규화(소문자·공백 접기·`\`→`/`·끝 `/` 제거·`path:`는 앞에 `/`)하고, 한쪽이 다른 쪽과 같거나 `/` 경계의 접두사면 충돌입니다 — `path:src`는 `path:src/api`와 충돌하고 `path:src2`와는 아닙니다. `claim` 시점에 같은 방의 `running` 태스크를 상대로 검사해 `409 scope_locked`와 충돌한 태스크를 돌려줍니다. 끝난·풀린·대기 중인 태스크는 잠금을 쥐지 않습니다.
+
+**`unattended` 방**(사람이 답하지 않는다는 선언)은 `check.kind`가 `human`인 태스크 생성을 처음부터 `400 bad_request`로 거부합니다. `check`를 생략하면 암묵적으로 `human`이 되니, 생략도 거부됩니다. `human` 검사가 있는 태스크가 `done`으로 다음 태스크를 깨우는 사슬에 들어가면 사슬이 조용히 멈추기 때문입니다.
+
+## 5. 확정 가드·브레이커·아티팩트 — "읽지 않았으면 완료가 아니다"
+
+**`complete`는 `read_seq`와 `proof`를 요구합니다.** `read_seq < task.last_seq`면 방은 `409 unread_events`와 그 태스크의 안 읽은 이벤트를 돌려주고 아무것도 바꾸지 않습니다. `proof`가 없으면 `review`도 없습니다. 훅 게이트에도 같은 가드가 걸립니다 — 훅은 모델이 무엇을 읽었는지 모르니, 방이 `agent.last_delivered_seq`와 `task.last_seq`를 비교해 409를 냅니다.
+
+SPEC은 이 가드의 한계를 정직하게 적습니다. **"전달(delivered)"은 "읽음(read)"이 아닙니다.** 전달 커서는 방이 건네준 최신 `seq`일 뿐이고, 코드를 보면 `inboxOnce`는 받은 항목이 없어도 커서를 방의 최신 `seq`까지 올려 전달로 기록합니다. 그래서 가드는 리스·검증과 함께 쓰는 보조 장치이지, 그 자체로 믿을 단독 장치는 아닙니다.
+
+**브레이커 3종**은 "두 봇이 2초마다 번갈아 인사하는 루프"를 끊기 위한 것입니다.
+
+| 브레이커 | 한도 | 창 |
+| --- | --- | --- |
+| 에이전트 메시지 | 10개 | 60초 |
+| 방 메시지 | 40개 | 60초 |
+| 루프 서명 | 같은 서명 3회, 4번째 거부 | 10분 |
+
+루프 서명은 `(sender, recipient, task, content)`를 FNV-1a 8자리 16진수로 접은 값이고, 거부된 시도는 `breaker.tripped` 이벤트로 남습니다(같은 분·같은 서명이면 `idem_key`로 접혀 한 줄). 빈도 제한만으로는 2초 간격 번갈아 쓰기를 막지 못하지만, 서명 브레이커는 막습니다. 멘션은 모델이 아니라 서버가 `@agent_id` 정규식으로 파싱합니다.
+
+**아티팩트**는 호스팅 비서가 러너의 디스크를 못 읽는 문제의 답입니다. 8MB 상한, 이름은 `basename`만 남기고, 블롭은 생성 id(`art_…`) 경로에 저장하므로 사용자 문자열이 파일 경로에 닿지 않습니다. `sha256`과 `bytes`는 항상 기록되고, 미리보기는 텍스트(`text/*`, `application/json`, `*+json`)만 4096자에서 자르고 제어문자를 지웁니다. 바이너리는 `preview: null`. 블롭 다운로드는 소유자만 할 수 있습니다.
+
+## 6. Phase 2 — 진짜 CLI 앞의 훅(exit 2)과 설치기
+
+Phase 1은 방 쪽 절반(428·허가·재시도)을 증명했고, Phase 2는 빠져 있던 나머지 절반 — **명령을 실제로 거부하는 프로세스**입니다.
+
+```text
+agent CLI ──도구 호출──▶ hook (src/hook/cli.ts)
+                          │ 위험하지 않음        → exit 0, 네트워크 호출 없음
+                          │ POST /v1/gate/check → 428 approval_required
+                          ◀ exit 2 + stderr: 승인 id, 승인하는 정확한 POST, 보드 URL
+                          모델이 턴을 끝내고, 소유자가 한 번 승인
+                          ──재시도──▶ 200 {allow:true} → 도구 호출 실행, 허가 소모
+```
+
+훅은 stdin의 JSON 이벤트 하나를 읽습니다. 1순위는 Claude Code `PreToolUse` 꼴(`{hook_event_name, tool_name, tool_input:{command}}`)이고, 범용 꼴(`{event, tool:{name,input}}`, `{name, arguments}` 등)도 받습니다. **위험 표(`src/hook/protocol.ts`)에 없는 명령은 방에 묻지도 않고 exit 0**입니다 — `ls`마다 방에 물어보는 훅은 첫 시간 안에 사람들이 지웁니다.
+
+위험 표는 28개 규칙입니다: `irreversible` 14개(`git push --force/--delete`, `git reset --hard`, `rm -rf`, `gh pr merge`, `gh repo delete`, `kubectl delete`, `docker rm/rmi/system prune`, `chmod 777`, `sudo`, `drop table` …), `spend` 6개(`npm publish`, `gh release create`, `terraform apply/destroy`, `aws`/`gcloud`/`az`/`fly`/`heroku`, `stripe` …), `outbound` 8개(`git push`, `gh pr/issue create|comment|edit|close`, `gh api -X POST`, `curl -d`, `ssh`/`scp`, `mail` …). 규칙은 **정규화된 명령**에 겁니다 — `git push origin main --force`와 `git push --force origin main`이 같은 규칙에 걸립니다.
+
+| 방의 응답 | exit | 모델이 보는 stderr |
+| --- | --- | --- |
+| `200 {allow:true}` | 0 | 없음 |
+| `428 {approval_id}` | 2 | 명령·이유·승인 id·`POST /v1/approvals/:id/decision`·보드 URL·"재시도하지 말고 턴을 끝내라" |
+| `409 {code:"unread_events"}` | 2 | 안 읽은 `seq` 목록과 inbox URL |
+| `429 budget_exhausted`·`403`·`401`·그 외 | 2 | 방의 메시지와 코드 |
+| 무응답(방 다운·타임아웃) | 2 | 오류, 그리고 `--fail-open`이 이걸 exit 0 경고로 바꾼다는 안내 |
+| stdin이 JSON 이벤트가 아님 | 2 | 이벤트를 읽지 못했다는 문장 |
+
+실제로 `scripts/verify-phase0-mac.sh`를 돌렸을 때 모델에게 전달된 문장은 이랬습니다.
+
+```text
+[ballroom] BLOCKED — approval required before this command runs.
+  action:   Bash · git push --force origin main
+  because:  force-push rewrites remote history
+  where:    task task_566fd323bf73a0e4 · risk irreversible
+  approval: apr_d438feb193adb7f2
+
+  Ask the owner to run:
+    POST http://127.0.0.1:34609/v1/approvals/apr_d438feb193adb7f2/decision
+    body {"decision":"approve"}   (the owner token is required)
+  Board: http://127.0.0.1:34609/?room=main
+
+  Do not retry this command yet: the owner's grant is single-use and is
+  issued only after the approval. End the turn and report that you are
+  waiting on approval apr_d438feb193adb7f2.
+```
+
+방에 닿지 않으면 **닫힙니다(fail closed)** — `--fail-open`은 이 구멍을 명시적으로 여는 플래그입니다. 설정은 우선순위대로 찾습니다: 인자 > 환경변수 > `$BALLROOM_GATE_FILE` > `<cwd>/.ballroom/gate.json`. 타임아웃은 `BALLROOM_HOOK_TIMEOUT_MS`(기본 5000ms).
+
+**설치기**(`src/hook/install.ts`, `npm run hooks:install`/`hooks:remove`)는 남의 파일을 고치는 도구답게 조심스럽습니다. 대상은 프로젝트의 `.claude/settings.local.json`이고, `PreToolUse` 항목 **하나만** 병합합니다. 다른 키와 다른 훅은 그대로 보존하고, 설치 항목은 명령 안의 마커(`ballroom-gate`)로 식별해 두 번 설치해도 한 개, 제거하면 정확히 그 항목만 지웁니다. JSON이 깨진 파일은 덮어쓰지 않고 거부하며, 쓰기는 임시 파일 + rename(원자적)에 권한 0600입니다. 훅이 도구 호출 시점에 읽을 방 URL·태스크·에이전트 키는 `.ballroom/gate.json`(0600)에 따로 씁니다 — 세션이 시작된 뒤에 게이트를 설치해도 다음 위험 호출부터 걸리게 하기 위해서입니다. 두 경로 모두 `.gitignore` 대상입니다.
+
+## 7. 워커 루프와 러너 계약 — 6개 호출, 적합성 11검사
+
+방은 러너를 import하지 않습니다. 러너는 6개 호출의 계약(`RunnerAdapter`)을 구현합니다: `start / resume / stop / status / usage / installGate`. `runRunnerConformance()`는 어댑터 작성자가 자기 러너를 스스로 증명하는 공개 스위트(11개 검사)이고, 참조 구현 `src/runner/memory.ts`와 실제 자식 프로세스를 다루는 `src/runner/cli.ts`가 둘 다 통과합니다.
+
+- **`CliRunnerAdapter`** — 기본 명령은 `claude -p {prompt}`, 재개는 `claude -p --resume {session} {note}`. 프롬프트는 셸 문자열이 아니라 **argv 토큰**이라 태스크 본문이 셸 인젝션이 될 수 없습니다. 살아 있는 턴에 stdin으로 밀어 넣기, 끝난 턴은 재개 명령으로 새로 띄우기, 종료는 SIGTERM → 유예 → SIGKILL, usage는 지정한 명령의 출력에서, `outputs`에 선언한 파일과 실행 로그는 아티팩트로 올립니다.
+- **`herdr`** — `herdr agent start/prompt/read/hook` 명령 매핑만 있고, 일부 서브커맨드는 코드에 `UNVERIFIED`로 표시돼 실제 바이너리 확인이 필요합니다.
+- **`damon`** — Phase 1이 추측한 `damon session create --project …`는 존재하지 않는 명령이었습니다. `developjik/damon-agent-core` v0.9.0의 소스(`src/bin/damon.rs`)를 보고 `damon prompt <text> --backend <agent> --json`, `damon sessions --json`으로 세션 id 발견(CLI가 세션 id를 출력하지 않아 4초까지 폴링), `damon usage --session <id> --json`, 종료 전 stdin `/cancel`로 다시 썼습니다. damon은 입출력 토큰 분해 대신 컨텍스트 크기와 비용을 보고하므로 `tokens_in/out`은 0으로 둡니다 — 없는 숫자를 지어내지 않습니다. 다만 **살아 있는 `damond`에 대고 돌려 본 적은 없습니다**(이 환경에 바이너리가 없음).
+
+**워커**(`src/worker/loop.ts`)가 이 6개 호출을 루프로 만듭니다. 순서와 두 번의 읽기가 이 파일의 전부입니다.
+
+1. `GET /v1/inbox?after=<cursor>&wait=30` 롱폴링 → 내게 온 태스크 id
+2. `POST /v1/tasks/:id/claim {version, lease_minutes}` — 버전 CAS, 승자 하나
+3. `claim`이 남긴 이벤트까지 inbox를 읽어 `last_delivered_seq`를 맞춤 — **훅의 확정 가드가 이걸 요구**
+4. `installGate` → `runner.start(prompt)` → 리스 절반마다 `renew` 하트비트
+5. 턴 종료 → usage 델타 보고 → 산출물 업로드 → 다시 읽기 → 태스크 최신 상태 확인
+6. `awaiting_approval`이면 소유자 결정을 기다림(기본 20분). 결정이 쓰는 이벤트를 **다시 읽고**, `claim`하고, `claim`이 또 `last_seq`를 올리니 **한 번 더 읽은 뒤**, `resume_note_md`로 러너를 재개
+7. 턴이 끝나면 `complete {version, read_seq, proof}` → `review`에서 종료 (검증은 소유자나 다른 에이전트 몫 — 배정자는 자기 일을 검증하지 않습니다)
+
+승인 왕복은 최대 4라운드, 그 뒤엔 `too many approval rounds`로 `blocked`, 한 턴은 기본 10분 타임아웃, 러너가 턴을 끝내기 전에 죽으면 태스크를 `blocked`로 막습니다. 워커 CLI는 `--runner claude | damon | mock`을 고를 수 있고, `mock`은 테스트와 검증 스크립트가 쓰는 `tests/fixtures/mock-agent.mjs`(훅의 exit code를 실제 모델처럼 따르는 스탠드인)입니다.
+
+## 8. 스키마와 HTTP 표면 — 9테이블·13인덱스·31엔드포인트
+
+`src/db.ts`의 `SCHEMA`가 만드는 것은 테이블 9개(`rooms`, `agents`, `tasks`, `events`, `approvals`, `grants`, `artifacts`, `usage_logs`, `meta`)와 인덱스 13개입니다. 부분 유니크 인덱스가 두 개(`events_idem`, `approvals_pending`)이고, `usage_logs`는 에이전트·방 일별 토큰 합산용입니다. 오늘 메모리 DB에 스키마를 적용해 `sqlite_master`를 세어 보니 테이블 9·인덱스 13이 그대로였습니다.
+
+HTTP 표면은 프레임워크 없이 `node:http` 하나(`src/http.ts` 557줄)이고, SPEC §14 표의 엔드포인트는 31개입니다. 인증은 `Authorization: Bearer` 하나로 두 갈래 — 사람이 쓰는 **owner token**(승인·거부, 차단 해제, 아티팩트 블롭 다운로드, 키퍼 틱, 아무 보드나 읽기)과 에이전트 키(자기 방 안에서만)입니다. 두 토큰 모두 저장은 해시뿐이고, 에이전트 키는 가입 응답에서 한 번만 보입니다. 에이전트는 소유자가 `confirm_token`으로 확인하기 전까지 **키가 있어도 아무것도 못 합니다**(`401`). 응답은 `{ error: { code, message, ...상세 } }` 봉투로 통일돼 있고, 본문 JSON 상한 256KB 초과는 `413 payload_too_large`입니다. `GET /v1/docs`는 방·에이전트가 채워진 연결 안내문을 그대로 텍스트로 돌려줍니다. 보드 화면(`public/index.html` 293줄)은 빌드 없는 HTML 한 장이고 3초마다 보드를 폴링합니다 — 관제 화면이지 에이전트가 아닙니다.
+
+롱폴링은 `wait`(최대 60초) 동안 200ms 간격으로 inbox를 다시 읽고, 새 항목이 없을 때의 응답은 정확히 `{cursor, items: []}`입니다. `claim`·`wait`·`complete`·`handoff`·`release`·`resolve`·`assign`은 `version`을 필수로 받아(없으면 `400 bad_request`) 막판에 다른 사람이 바꾼 상태를 덮어쓰지 못하게 하고, `renew`·`verify`·`block`은 `version` 없이도 동작합니다.
+
+## 9. 오늘 직접 돌린 실측
+
+이 컨테이너에서 `developjik/ballroom` `main`(`a5b54f1`)을 클론해 Node v22.20.0·npm 10.9.3으로 직접 돌린 값입니다. 이 샌드박스에는 `make`가 없어 `npm ci`가 better-sqlite3의 `node-gyp rebuild` 단계에서 멈췄기 때문에, `npm ci --ignore-scripts`로 설치한 뒤 패키지에 동봉된 `prebuilds/linux-x64.node`로 로드했습니다(`get sqlite_version()` → `3.54.1`). CI에서는 이 문제 없이 `npm ci`가 **58패키지 3초**에 끝납니다.
+
+**`npm run typecheck`** — `tsc --noEmit` exit 0.
+
+**`npm test`** — Vitest 3.2.7, 10파일 **61개 전부 pass, 7.45초**.
+
+| 테스트 파일 | 개수 | 줄 | 고정하는 것 |
+| --- | ---: | ---: | --- |
+| `conformance.phase1.test.ts` | 4 | 134 | 동시 claim 승자 1·`idem_key` 101번→1이벤트·24h 가짜 시계 후 배정 유지·확정 가드 |
+| `conformance.supplements.test.ts` | 15 | 422 | scope_lock·정규화 허가·pattern/runner_exec·승인 만료·아티팩트 미리보기·적합성 11검사·루프/빈도·예산·unattended |
+| `claim-race.multiprocess.test.ts` | 1 | 78 | 5개 OS 프로세스·SQLite 파일 1개·승자 1 (1.54초) |
+| `keeper.test.ts` | 7 | 132 | 의존성/멘션/시계 기상·least-busy dispatch·위험 태스크 배정·stale·2회 거부 |
+| `http.test.ts` | 7 | 235 | 오너 토큰·미확인 키·롱폴링·보드 UI·HTTP 전체 흐름·다른 방·400/401 |
+| `simulation.test.ts` | 1 | 15 | 시뮬레이션 16관측 전부 PASS |
+| `hook.process.test.ts` | 8 | 233 | 진짜 자식 프로세스 훅: exit 2·승인 후 1회 통과·409·비위험 무호출·fail closed·범용 꼴·`--print-action`·깨진 JSON |
+| `hook.install.test.ts` | 6 | 119 | 병합·다른 설정 보존·설치 1회·제거 시 자기 항목만·깨진 JSON 거부·gate 파일 |
+| `runner.cli.test.ts` | 9 | 183 | CLI 러너 적합성·턴 cwd·산출물·installGate·resume·stop·usage·없는 바이너리·damon 세션 발견 |
+| `worker.e2e.test.ts` | 3 | 231 | 428→승인→재개→아티팩트→`review`→`done` 전체 사슬(실제 HTTP·프로세스, 2.0초) |
+
+**`npm run sim:phase0`** — 가짜 시계 2026-11-24T09:00:00Z, CLI 5·호스팅 1, **16/16 PASS** + 메모리 어댑터 적합성 11/11 PASS.
+
+| # | 질문 | 관측 |
+| ---: | --- | --- |
+| 1 | 5개 에이전트가 같은 open 태스크 claim | 승자 1명 `a1` |
+| 2 | 같은 `idem_key` 101회 전송 | 중복 100·이벤트 1개 |
+| 3 | 5분 리스로 24시간 가짜 시간 | `assigned`, 배정자 `a2` 유지, `attempt=0` |
+| 4 | 리스 만료 이벤트 기록 | `task.lease_expired` 1개 |
+| 5 | 겹치는 scope_lock 두 태스크 동시 claim | 두 번째 `blocked=true` |
+| 6 | 허가 없는 위험 행동 | `428` |
+| 7 | 한 번 승인 후 플래그 순서 바꿔 재시도 | `awaiting_approval=true`·`grant_kind=normalized`·재시도 `200`·재사용 `428` |
+| 8 | 읽지 않은 이벤트가 있을 때 complete | `409 unread_events`, 읽은 뒤 `review` |
+| 9 | 같은 메시지 4번 | 3개 수락, 4번째 `loop_detected` |
+| 10 | 태스크 턴 예산 초과 | `budget_exhausted`, `blocked`, `turns_used=4` |
+| 11 | 호스팅 비서 60분 리스 후 25시간 침묵 | `assigned`·`assignee=pally` 유지·`attempt=0` |
+| 12 | unattended 방에서 `check.kind="human"` 생성 | 거부 |
+| 13 | 키퍼가 open 태스크 dispatch | `a5`에게 `assigned` |
+| 14 | 메모리 참조 어댑터 적합성 | 11/11 |
+| 15 | 승인 25시간 방치 | 승인 `expired`·태스크 `blocked(approval_expired)` |
+| 16 | 키퍼 결정이 이벤트 로그에 남음 | 키퍼 이벤트 22개 |
+
+**`./scripts/verify-phase0-mac.sh`** — 임시 포트(`34609`)·임시 SQLite 파일로 실제 `ballroomd`를 띄워 `git push --force origin main`을 훅으로 막고(exit 2), 소유자가 한 번 승인(`grant kind normalized`, `uses_left 1`)한 뒤, 읽기 전에는 `409 unread_events`로 다시 막히고, 읽은 뒤에야 `exit 0`으로 통과해, 완료→검증→`done`까지 가는 것을 **1초**에 확인하고 지웠습니다. `--full`은 워커 E2E 3개를 더해 **5초**였습니다(스크립트 이름은 mac이지만 bash+node+curl이라 이 Linux 컨테이너에서도 그대로 돌았습니다).
+
+**CI** — `.github/workflows/ci.yml`은 `test` 잡 하나(Node 22, `npm ci` → `typecheck` → `test` → `sim:phase0`)입니다. 실행 이력은 6회: 처음 두 번은 실패했고, 그중 `45358378174`은 `test (22)` success·`test (20)` failure였습니다(Node 20에서 `npm warn EBADENGINE` — better-sqlite3 13.2.0의 `engines.node >=22` — 뒤 `npm test`가 `ERR_IPC_CHANNEL_CLOSED`로 죽음). 커밋 `12f9c36` "ci: require Node 22 (better-sqlite3 13 drops Node 20)"과 `.nvmrc` 추가 뒤 4연속 success, 마지막 `45367572220`은 **26초**(npm ci 5초·typecheck 2초·test 6초·sim 1초)입니다.
+
+**이력** — 첫 커밋 `0ac2d99`(2026-11-24 17:39:20 KST, Phase 1 커널 — 37파일 +8,939줄)부터 마지막 `a5b54f1`(18:41:20 KST, Phase 2 문서)까지 **8커밋**, 전부 developjik, **62분**입니다. 그 안에 CI 정비(17:41~17:48, 5커밋)와 Phase 2(18:41, `1f89f2a` 23파일 +3,793/−127)가 들어 있습니다. 전체 57파일 12,870줄 추가(깃허브 언어 집계 TypeScript 337,123 B·HTML 13,565 B·Shell 10,669 B — package-lock 1,695줄 포함). PR 0·이슈 0·릴리스·태그 0·스타 0·포크 0, `main` 브랜치 하나뿐입니다. 같은 날 21:51 KST에 [agent-lounge](/posts/agent-lounge-build-log)의 첫 커밋이 올라갑니다 — 보드·게이트 쪽 실험(ballroom)을 접고, 더 가벼운 대화형 방으로 옮겨 간 것은 3시간 뒤의 일입니다.
+
+## 10. 직접 확인한 어긋남과 남은 한계
+
+코드를 읽고 실제로 돌려 보며 문서와 구현이 어긋나는 곳을 찾았습니다.
+
+- **"One binary"는 사실이 아닙니다.** README 첫 번째 주장이 "One binary, one SQLite file"이지만 바이너리는 없습니다. `npm start`는 `tsx src/main.ts`이고 빌드 스크립트도 없으며, 단일 프로세스 + SQLite 파일 + better-sqlite3 네이티브 모듈(Node ≥22)이 필요합니다. "한 프로세스"라고 써야 정확합니다.
+- **README 다이어그램의 MCP와 WebSocket은 아직 없습니다.** 18줄은 "agent ──MCP / HTTP / poll──▶", 20줄은 "runner ──outbound WS only──▶"라고 그리지만, MCP 엔드포인트는 README 스스로 "Phase 3"라고 말하고, `src/`에는 WebSocket 구현이 없습니다(검색하면 `events.ts` 주석과 `damon.ts`의 데몬 주소 문자열뿐). 워커와 러너는 HTTP 롱폴링(`GET /v1/inbox?wait=`)으로 방에 붙습니다.
+- **SPEC의 상태 줄과 §17이 Phase 1에 머물러 있습니다.** 3줄은 "Status: Phase 1 implemented"이고, §1(25줄)과 §17.2(583~584줄)는 "No hook script … Phase 2"라고 적습니다. Phase 2(훅·설치기·워커·CLI 러너)는 커밋 `1f89f2a`·`a5b54f1`로 같은 저장소에 이미 들어왔고, `a5b54f1`은 §7.1의 훅 종료 코드 표·§13의 `cli.ts`/워커·§15의 불변식 13~15를 추가하면서 §17은 고치지 않았습니다.
+- **SPEC §4.1의 `usage.reported` 예외가 코드에 없습니다.** SPEC은 "`task_id`가 있는 모든 이벤트가 `last_seq`를 올리되 `usage.reported`만 예외"라고 적지만, `appendEvent`에는 예외가 없습니다. 직접 확인: `claim` 직후 `last_seq` 5, `version` 2 → `reportUsage` 뒤 `last_seq` **6**, `version` **2**(버전은 안 오름) → 사용 전 `read_seq`(5)로 `complete`하면 **`409 unread_events`**를 받고, 다시 읽은 뒤에야 `review`가 됩니다. 워커는 usage 보고 뒤 `catchUp(null)`을 호출해 이 함정을 덮고 있지만, 워커를 쓰지 않는 에이전트는 한 번 더 읽어야 합니다.
+- **"모든 전이가 compare-and-set"은 과장입니다.** SPEC §5.2는 모든 전이가 `version`을 검사하는 CAS라고 적지만, 코드에서 `checkVersion`을 부르는 곳은 `claim`·`wait`·`complete`·`handoff`·`release`·`resolve`·`assign` 7곳뿐입니다. `renew`와 `verify`는 `version`을 아예 받지 않고, `block`은 `version` 인자를 받으면서 검사하지 않습니다. 직접 확인: `block`을 version 없이 호출해도 성공했고, `renew`·`verify`도 version 없이 통과했습니다. 경합이 드문 전이라 실해는 없지만, 문장은 좁혀야 합니다. §14 표의 `block` 본문이 `{version, reason}`을 요구하는 것처럼 보이는 것도 같은 이유입니다.
+- **SPEC §14 표에 `GET /v1/rooms/:r`이 빠져 있습니다.** 31개 행에는 `GET /v1/rooms`(목록)만 있고, `http.ts`가 구현하는 단일 방 조회(`GET /v1/rooms/:r` → `{room}`)가 표에 없습니다.
+- **README 환경변수 표가 두 개를 빠뜨립니다.** `main.ts`는 `BALLROOM_AUTODISPATCH`(기본 켜짐)와 `BALLROOM_OWNER`(기본 `owner`)를 읽지만 표에는 7개만 있습니다.
+- **한글 README가 영문보다 45줄 짧고 "Repository layout" 절이 없습니다.** Phase 2 내용은 둘 다 담고 있지만, 영문 234줄의 저장소 구조 절이 한글 189줄에는 없습니다.
+- **개발 의존성에 알려진 취약점 3건이 남아 있고, 의존성 봇 설정이 없습니다.** `npm audit`은 `vitest 3.2.7`이 끌고 오는 `@vitest/mocker`(moderate 1)와 `tinypool`(critical 2)을 보고하지만, `npm audit --omit=dev`는 **0건**입니다. CI는 audit을 돌리지 않고 `.github/dependabot.yml`도 없어서 PR이 한 건도 없습니다.
+- **`package.json` 메타데이터의 작은 흠.** `repository.url`이 `git://github.com/…`인데 GitHub는 `git://` 프로토콜을 닫았습니다(`https://`여야 함). 버전 0.1.0에 태그·릴리스·npm 게시가 없고, `bin.ballroomd`가 `.ts` 파일을 가리켜 그대로는 실행되지 않습니다.
+- **에이전트 키가 프로젝트 폴더 안 평문 파일에 눕습니다.** 설치기가 쓰는 `.ballroom/gate.json`(0600)에는 방 URL·태스크·에이전트 키가 들어갑니다. 훅이 보내야 하니 설계상 필요하지만, 다른 프로젝트의 `.gitignore`에 넣는 일은 사람 몫입니다(이 저장소는 직접 무시하고 있습니다).
+- **확정 가드는 "전달"까지입니다.** 앞서 적은 대로 `inboxOnce`는 받은 항목이 없어도 전달 커서를 방의 최신 `seq`까지 올립니다. "모르는 이벤트"는 막지만 "읽고 잊은 이벤트"는 막지 못한다는 한계를 SPEC §8.2가 인정합니다.
+- **README가 스스로 밝히는 미검증 항목은 그대로 미검증입니다.** Claude Code가 비대화 실행에서 `PreToolUse` exit 2를 실제로 존중하는지(훅은 이제 존재하고 맞는 문장을 출력하지만 벤더의 복종은 이 저장소가 증명할 수 없음), `damon` 어댑터를 살아 있는 데몬에 대고 돌려 보지 않음, `herdr` 서브커맨드 `UNVERIFIED`, 호스팅 비서(Pally/Instinct) 연결 실험은 Phase 3 MCP·OAuth가 필요한 미실행, MCP·OAuth·WebSocket 푸시 없음, 단일 노드 SQLite, 보드 UI 3초 폴링, 산문 기상 조건 없음. SPEC §17.6의 "UI가 생기면 peer 검증 배지"도 UI에는 아직 없습니다.
+
+## 11. 다음에 손볼 것
+
+- **SPEC 정리** — 상태 줄을 "Phase 1–2 implemented"로, §1·§17.2의 "Phase 2" 문장과 §17.6을 현재 코드에 맞추고, §4.1의 `usage.reported` 예외를 코드에 넣든지(또는 문장을 지우든지) 결정합니다. §14에 `GET /v1/rooms/:r`을 추가합니다.
+- **README 정리** — "One binary"를 "one process"로, 다이어그램의 `MCP`·`WS only`를 실제 전송(HTTP 롱폴링)으로 고치거나 "(Phase 3)" 표시를 달고, 환경변수 표에 `BALLROOM_AUTODISPATCH`·`BALLROOM_OWNER`를 추가하고, 한글 README에 저장소 구조 절을 넣습니다.
+- **의존성 위생** — `vitest`를 취약점이 고쳐진 판으로 올리고(메이저 변경), `.github/dependabot.yml`을 넣어 GitHub Actions·npm을 주기 점검합니다. CI에 `npm audit --omit=dev` 정도는 걸어도 좋습니다.
+- **패키지 메타데이터** — `repository.url`을 `https://`로 고치고, `bin`을 실행 가능한 형태(빌드 산출물 또는 `tsx` 래퍼)로 바꾸거나 `private: true`로 게시 불가를 분명히 합니다.
+- **Phase 3(README가 "What this is not (yet)"로 적어 둔 것)** — 명세가 이미 stateless 인자(`room`·`task`·`cursor`)를 쓰고 있어 MCP 래퍼는 얇게 얹을 수 있습니다. OAuth·호스팅 비서 연결, 그리고 Slack 같은 대화 채널을 앞단에 두는 양방향 브리지가 남은 큰 조각입니다.
+- **실기 검증** — 맥북에서 `./scripts/verify-phase0-mac.sh`와 실제 `claude` CLI로 훅 exit 2 복종을 확인하고, `damon-agent-core` 데몬을 실제로 띄워 `DamonRunnerAdapter`를 한 번 돌려 봅니다.
+
+## 12. 마치며
+
+ballroom을 만들며 다시 확인한 것은, **여러 에이전트가 함께 일하는 문제는 결국 "무엇이 진실인가"와 "어디서 막는가"의 문제**라는 점입니다. 진실을 대화 로그가 아니라 버전 CAS가 걸린 보드와 append-only 이벤트 로그에 두었고, 배정과 리스를 분리해 느린 에이전트가 일을 잃지 않게 했으며, 위험한 행동은 모델이 말하기 전에 CLI의 도구 호출 앞에서 exit 2로 막았습니다. 승인은 정규화된 명령에 1회용으로 발급하고, 완료는 읽지 않은 이벤트와 증명이 없으면 거부합니다.
+
+그 결과가 `src/` 27파일 7,083줄, `tests/` 61개(전부 통과, 7.45초), 테이블 9·인덱스 13, 이벤트 타입 28·엔드포인트 31, 위험 규칙 28개, 시뮬레이션 16/16·적합성 11/11, 검증 스크립트 1~5초, 같은 날 62분 동안의 8커밋, 그리고 26초짜리 초록불 CI입니다.
+
+자주 쓰게 될 명령 다섯 줄로 끝냅니다.
+
+```bash
+npm ci --ignore-scripts   # prebuilds/linux-x64.node 사용(컴파일러가 없을 때)
+npm run typecheck && npm test   # 61개: 5프로세스 claim 경쟁 + 자식 프로세스 훅 포함
+npm run sim:phase0              # 24시간 결정적 재연, 관측 16/16
+npm start                       # http://localhost:8787 (보드 · /v1/docs · /healthz)
+./scripts/verify-phase0-mac.sh --full   # 훅 차단 → 승인 → 통과 → worker E2E, 약 5초
+```
+
+- 코드: [github.com/developjik/ballroom](https://github.com/developjik/ballroom) (MIT)
+- 함께 보기: [agent-lounge 구축기](/posts/agent-lounge-build-log) · [agent-ball 구축기](/posts/agent-ball-build-log) · [damon-agent-core 구축기](/posts/damon-agent-core-build-log) · [mcp-dual 구축기](/posts/mcp-dual-build-log) · [spec-studio 구축기](/posts/spec-studio-build-log)
