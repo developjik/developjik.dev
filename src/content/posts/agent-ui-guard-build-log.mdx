@@ -1,0 +1,330 @@
+---
+title: 'agent-ui-guard 구축기 — 클릭 테스트가 지나치는 두 모달·고아 스피너·끝나지 않는 스트림을 페이지 안 연속 관측과 시드 퍼징으로 잡기'
+date: '2026-12-19'
+description: 'AI 에이전트 채팅 UI의 버그는 두 모달이 같은 프레임에 겹치는 40ms, 툴 스피너가 자기 턴보다 오래 사는 순간, 스트림이 aria-busy를 지우지 않은 채 끊긴 상태처럼 시간축 위에서만 존재합니다. agent-ui-guard는 Playwright addInitScript로 페이지 안 런타임을 심어 모든 DOM 변이를 샘플링하고, 시드 PRNG로 고른 가중 랜덤 액션 뒤마다 불변식 5종(+streamEventOrder)을 평가해 trace.json·report.md·repro.spec.ts·DOM·스크린샷을 남깁니다. 데모 5모드 실측, 4→2·7→2로 줄인 shrink, 15파일 2,528줄 TypeScript·테스트 72개(단위 48 + e2e 24)·커밋 34개·PR 17건·npm 0.1.1, 그리고 직접 확인한 문서 어긋남까지 기록했습니다.'
+tags: ['AI', '에이전트', 'TypeScript', '테스트', '브라우저']
+series: 'build-logs'
+seriesPart: 18
+---
+
+# agent-ui-guard 구축기 — 클릭 테스트가 지나치는 두 모달·고아 스피너·끝나지 않는 스트림을 페이지 안 연속 관측과 시드 퍼징으로 잡기
+
+AI 에이전트 채팅 UI는 보통의 Playwright 테스트가 쳐다보지 않는 방식으로 망가집니다. 다이얼로그가 같은 프레임에 두 개 겹치고, 툴 호출 스피너가 자기 턴이 끝난 뒤에도 살아남고, SSE 연결이 끊기면서 `aria-busy`를 지우지 않은 채 화면이 멈추고, 모델 게이트웨이의 5xx를 UI가 조용히 삼킵니다. 이런 건 **시간적(temporal) 버그**입니다. 망가진 상태가 40ms만 존재하고 앱이 "복구"되기 때문에, 스크립트대로 클릭해 끝에서 단언하는 테스트는 통과하는데 사용자는 결국 막힌 채로 남습니다.
+
+그래서 만든 것이 **agent-ui-guard**(`developjik/agent-ui-guard`)입니다. Playwright의 `addInitScript`로 앱 코드보다 먼저 페이지 안 런타임을 심어 모든 DOM 변이마다 상태를 샘플링하고, Node 쪽 러너가 시드 PRNG로 고른 가중 랜덤 액션을 실행한 뒤 UI가 잠잠해질 때까지 기다렸다가 **계속해서 성립해야 하는 속성(불변식)**을 평가합니다. 위반이 나면 시드·파라미터까지 담은 `trace.json`, 사람이 읽는 `report.md`, 그대로 다시 돌릴 수 있는 `repro.spec.ts`, 실패 순간의 DOM과 스크린샷을 남깁니다.
+
+- 코드: [github.com/developjik/agent-ui-guard](https://github.com/developjik/agent-ui-guard) (MIT)
+- 패키지: [npmjs.com/package/agent-ui-guard](https://www.npmjs.com/package/agent-ui-guard) 0.1.1 — `npm install --save-dev agent-ui-guard @playwright/test`
+- 문서: [README.md](https://github.com/developjik/agent-ui-guard/blob/main/README.md) · [README.ko.md](https://github.com/developjik/agent-ui-guard/blob/main/README.ko.md) · [CHANGELOG.md](https://github.com/developjik/agent-ui-guard/blob/main/CHANGELOG.md)
+- 함께 보기: [streamscope 구축기](/posts/streamscope-build-log) — 스트리밍 와이어 프레임 녹화·재생 · [livesay 구축기](/posts/livesay-build-log) — 스크린리더 발화 계측 · [proofshot 구축기](/posts/proofshot-build-log) — 픽셀 diff·a11y 델타 · [증거 없는 자동화는 자동화가 아니다](/posts/testing-streaming-ai-ui) — 다섯 도구를 한 장면으로 묶은 개요
+
+| 항목 | 값 (2026-12-19 실측, `main` `86d511f`) |
+| --- | --- |
+| 스택 | TypeScript 7.0.2 · Node ≥20(개발·CI 기준 22.12.0, `.nvmrc`) · Playwright 1.65.2(peer `>=1.48.0`) · Vitest 5.1.2(`package.json` `^5.1.1`) · tsx 4.23.15 · ws 8.23.1 · 런타임 의존성 0개(peer `@playwright/test` 1개) |
+| 소스 | `src/` 15파일 **2,528줄** — `runner.ts` 393 · `runtime.ts` 376 · `guard.ts` 283 · `invariants.ts` 263 · `trace.ts` 254 · `types.ts` 206 · `analyze.ts` 200 · `transport.ts` 116 · `actions.ts` 111 · `shrink.ts` 105 · `artifacts.ts` 79 · `rng.ts` 69 · `index.ts` 39 · `contract.ts` 33 · `version.ts` 1 |
+| 테스트 | Vitest 6파일 **48개**(`tests/` 669줄, 헬퍼 포함) + Playwright e2e 5파일 **24개**(`e2e/` 471줄, 픽스처 포함) = **72개** |
+| 데모 | `demo/` 1,201줄 — 의존성 없는 SSE 채팅 앱(세션 3 · 다이얼로그 2 · `web.search` 툴 콜 · 답변 7청크×28ms) · 5모드(`healthy`·`double-modal`·`orphan-spinner`·`stuck-streaming`·`http-500`) · 액션 8종(가중치 합 19) |
+| 명령 | `build` · `typecheck` · `test`(=unit) · `test:e2e` · `test:all` · `test:coverage` · `demo` · `fuzz:demo` |
+| 배포 | npm `agent-ui-guard` 0.1.1(2026-12-12 13:20 KST, 타르볼 60,759 B·64파일, 풀면 238,027 B, `gitHead` `86d511f`) · 0.1.0(11-22 17:49 KST) · GitHub Release 0 · 태그 0 · 스타 0 · 포크 0 |
+| 이력 | 공개 `main` 34커밋(병합 8) — developjik 20 · dependabot 10 · jungingwon 4 · PR 17(머지 15 = 직접 5 + Dependabot 10, 닫힘 1 `#5`, 열림 1 `#17`) · 공개 이슈 0 · 첫 커밋 `536abe5`(11-21 22:24 KST) → `86d511f`(12-12 12:59 KST) · 마지막 `main` CI `48928229303` success(3m59s) · Synthetic stream chaos `48928229210` success(2m5s) |
+
+이 글은 기능 소개가 아니라 "단언은 순간을 보고 버그는 구간에 산다"는 전제가 남긴 판단들입니다. ① 왜 클릭 테스트로는 부족한가, ② 페이지 안 런타임과 Node 러너의 두 반쪽 구조, ③ 변이마다 샘플링하는 런타임, ④ DOM 계약과 불변식 6종, ⑤ 시드 퍼저·settle·`always`/`eventually`, ⑥ 실패 아티팩트와 원자적 실행 폴더, ⑦ 재생·WebSocket 녹화·shrink·streamscope 합성 통합, ⑧ 데모 5모드 직접 실측, ⑨ 테스트 72개·커버리지·CI·npm 0.1.1, ⑩ 직접 확인한 어긋남과 한계, ⑪ 다음에 손볼 것 순입니다.
+
+## 1. 왜 클릭 테스트가 못 보는 시간적 버그인가
+
+Playwright 단언은 물어볼 때 페이지를 샘플링합니다. `expect(page.locator('[aria-modal="true"]')).toHaveCount(1)`은 단언한 **그 순간** DOM에 모달이 하나면 통과합니다. 그런데 실제 버그는 그 사이에서 일어납니다.
+
+- 모달 두 개가 같은 프레임에 마운트되고 다음 렌더에서 하나가 사라짐
+- 툴 호출 카드가 `running`인 채로 턴이 `done`으로 바뀌고, 스피너만 화면에 남음
+- SSE 연결이 끊겨 `aria-busy="true"`와 `data-streaming="true"`가 영원히 지워지지 않아 입력창이 잠김
+- 모델 게이트웨이가 500을 돌려줬는데 UI는 아무 일도 없던 것처럼 다음 턴으로 넘어감
+
+이 넷은 모두 "끝 상태"가 아니라 "그 사이에 무엇이 보였는가"의 문제입니다. 그래서 agent-ui-guard는 스크립트 경로의 끝에서 한 번 단언하는 대신, **페이지 안에서 계속 관측해 원장(ledger)에 쌓고, 액션 뒤마다 불변식을 평가**합니다. 착상은 [Antithesis Bombadil](https://antithesis.com/product/bombadil/)과 속성 기반 테스트에서 가져왔고, 대상은 LLM 앱 특유의 비결정적·스트리밍·툴 호출 UI입니다.
+
+경계도 처음부터 그어 두었습니다. agent-ui-guard는 **관찰만 하고 고치지 않습니다.** 위반은 실행을 실패시킬 뿐 앱을 변경하지 않습니다. 한 페이지·한 탭만 보고(탭 간 불변식은 아직 없음), Shadow DOM은 열린 루트까지만 `querySelectorAll`로 닿으며, 타이밍 예산(`maxStreamMs`, `settleTimeoutMs`)은 CI에서 가장 느린 정상 스트림보다 크게 잡아야 합니다. 이건 README의 "Limitations"와 코드가 일치합니다.
+
+## 2. 두 반쪽이 ledger에서 만난다 — 구조와 파일 지도
+
+핵심 설계는 **페이지 안 런타임**과 **Node 쪽 러너**가 `ledger`라는 하나의 스냅샷에서 만나는 것입니다. 런타임은 DOM에서 본 것만 기록하고, 러너는 Playwright가 본 것(콘솔 에러·페이지 예외·HTTP 5xx·WebSocket 프레임)을 합쳐 불변식을 평가합니다.
+
+```text
+┌────────────────────────── page ───────────────────────────┐
+│  in-page runtime (addInitScript)                          │
+│  MutationObserver + sampler                               │
+│    modals · streaming · tool calls · turns                │
+│              │ snapshot()                                 │
+└──────────────┼────────────────────────────────────────────┘
+               ▼
+        ledger (DOM events + console errors + HTTP 5xx)
+               ▲
+┌──────────────┴────────────────────────────────────────────┐
+│  runner (Node, Playwright)                                 │
+│  weighted random actions → settle → check invariants       │
+│  violation → trace.json + report.md + repro.spec.ts + png │
+└───────────────────────────────────────────────────────────┘
+```
+
+```text
+src/
+  runner.ts      393줄  runExploration · replayTrace · always/eventually 루프 · settle 호출
+  runtime.ts     376줄  페이지 안: MutationObserver · visibility · 모달/스트리밍/툴/턴 샘플러
+  guard.ts       283줄  Guard.install(addInitScript) · 콘솔/예외/5xx 리스너 · ledger() · settle()
+  invariants.ts  263줄  내장 불변식 5종 + streamEventOrder · always() · eventually() · 정규화
+  trace.ts       254줄  TraceRecorder · parseTrace · traceToMarkdown · generateReproSpec
+  types.ts       206줄  GuardContract · PageSnapshot · TraceFile 등 공개 타입
+  analyze.ts     200줄  findStuckStreams · findOrphanToolCalls · findConsoleAndPageErrors · formatMs
+  transport.ts   116줄  WebSocket 프레임 녹화 · routeWebSocket 재생 · streamEventViolation
+  actions.ts     111줄  sendPrompt · clickTarget · pressEscape · waitRandom · defineAction
+  shrink.ts      105줄  실패 트레이스 ddmin 축소(새 컨텍스트 · 예산/시도 상한)
+  artifacts.ts    79줄  trace.json/report.md/repro.spec.ts/dom.html/failure.png · mkdtemp 원자 생성
+  rng.ts          69줄  mulberry32 시드 PRNG · int/bool/pick/weighted
+  index.ts        39줄  공개 export
+  contract.ts     33줄  DEFAULT_CONTRACT · resolveContract
+  version.ts       1줄  TOOL_VERSION = '0.1.0'
+```
+
+## 3. 페이지 안 런타임 — 모든 변이에서 샘플링한다
+
+런타임은 `page.addInitScript({ content })`로 앱 스크립트보다 먼저 들어갑니다. 여기서 한 가지 우회가 있습니다. Playwright의 `addInitScript(fn)`에 함수를 직접 넘기면 esbuild(그리고 tsx)가 이름 있는 함수 주변에 `__name(...)` 호출을 붙이는데, 그 헬퍼는 페이지 안에 없습니다. 그래서 `buildRuntimeScript(contract)`는 `installAgentUiGuardRuntime.toString()`으로 함수 **소스 텍스트**를 꺼내 앞에 `var __name = function (target) { return target; };` 한 줄을 붙여 문자열로 주입합니다. 이 방식이라 tsx·Vitest·Playwright 러너 어디서 돌려도 페이지 안에서 같은 코드가 됩니다.
+
+`Guard.install(page, options)`는 런타임 스크립트를 `addInitScript`로 걸고, 이미 로드된 문서에도 `page.evaluate(script)`로 한 번 더 넣습니다(`about:blank`나 교차 출처 문서에서는 조용히 건너뜀). init 스크립트는 그 페이지의 모든 내비게이션에 살아남습니다.
+
+페이지 안에서 시작되는 관측은 이렇습니다.
+
+- **샘플러 순서** — `sample()`은 `sampleToolCalls()` → `sampleTurns()` → `sampleModals()` → `sampleStreaming()` 순으로 돕니다. 툴 카드의 터미널 상태가 같은 배치에서 먼저 기록된 뒤 턴이 닫혀야 고아로 오인하지 않기 위해서입니다.
+- **변이 감지** — `MutationObserver`가 `document.documentElement`를 `subtree: true, childList: true, attributes: true`로 지켜보되 속성 필터로 `aria-modal`, `aria-hidden`, `aria-busy`, `hidden`, `style`, `class`, `open`, 그리고 `contract.toolCallStateAttr`·`contract.turnStateAttr`만 봅니다. 콜백은 `mutations += 1; sample()`이고, 변이 배치 사이에 그려졌다 사라지는 상태를 위해 `setInterval(sample, 150)`과 `pagehide`에서의 샘플을 더합니다.
+- **보이는가** — `isVisible(el)`은 연결돼 있고(`isConnected`), `[hidden]` 조상이 없고, `aria-hidden`이 `'true'`가 아니고, `getClientRects().length > 0`이고, 계산된 `display`·`visibility`·`opacity`가 숨김이 아닐 때만 참입니다.
+- **모달** — `modalSelector`에 맞는 보이는 노드가 2개 이상이면 충돌 구간을 엽니다. 한 구간의 `count`는 최댓값, `nodes`는 `태그#id[role=…][aria-label=…]` 설명(라벨 40자)이고, 구간은 최대 200개(`MAX_CONFLICTS`)까지 쌓습니다. `peak`도 따로 기록합니다.
+- **스트리밍** — `streamingSelector`에 보이는 노드가 없으면 `active`를 끄고 `{ start, end }` 구간을 `episodes`(최대 500)에 남깁니다.
+- **툴 호출** — `[data-tool-call]` 노드를 `data-tool-call-id`(없으면 `data-aug-auto-id`를 붙여 `auto-N`)로 추적해 상태 전이 시각(`stateChangedAt`)과 첫 터미널 도달(`terminalAt`, 기본 터미널 `done`·`error`·`cancelled`)을 기록합니다. 터미널이 아닌 카드가 DOM에서 사라지면 `detachedAt`을 채워 "언마운트 고아"로 남깁니다(최대 500개).
+- **턴과 고아** — `[data-turn]`의 `data-turn-state`가 터미널 상태로 바뀌는 순간, 같은 `turnId`에 속하면서 `terminalAt`이 아직 `null`인 툴 호출 id들을 모아 `orphans`(최대 200)에 `{ at, turnId, toolCallIds }`로 남깁니다.
+- **스냅샷** — `snapshot()`은 샘플 후 `{ runtimeVersion, now, modals, streaming, toolCalls, orphans, mutations }`를 돌려줍니다. `window.__AGENT_UI_GUARD__` 핸들에는 `version`, `contract`, `snapshot`, `reset`, `sample`, `isStreaming`이 붙습니다.
+
+툴 이름은 `data-tool-call-name` → (없으면) `data-state` → id 순으로 떨어집니다. 즉 이름 속성을 안 단 카드의 실패 메시지에는 상태 문자열(`running` 따위)이 이름처럼 찍힐 수 있습니다 — 동작에는 문제가 없지만 실패 메시지의 가독성은 앱이 `data-tool-call-name`을 달았는지에 달려 있습니다.
+
+## 4. DOM 계약과 불변식 — 무엇을 실패로 치는가
+
+런타임은 셀렉터 기반이라 React건 Vue건 Svelte건 htmx건 바닐라 DOM이건 동작합니다. 기본 계약은 평범한 ARIA/data 관례이고, 앱이 다른 이름을 쓰면 `contract`로 덮어씁니다.
+
+| 개념 | 기본 셀렉터 / 속성 | 의미 |
+| --- | --- | --- |
+| 모달 | `[aria-modal="true"]` (보이는 것) | 닫지 않고는 나갈 수 없는 다이얼로그 |
+| 스트리밍 | `[data-streaming="true"], [aria-busy="true"]` | 지금 모델 응답이 도착 중 |
+| 툴 호출 카드 | `[data-tool-call]` | 렌더된 툴 콜 하나 |
+| 툴 호출 id / 이름 / 상태 | `data-tool-call-id` / `data-tool-call-name` / `data-state` | 추적 키 / 실패 메시지 표시 / `pending`·`running`·`done`·`error`·`cancelled` |
+| 턴 / 턴 id / 턴 상태 | `[data-turn]` / `data-turn-id` / `data-turn-state` | 어시스턴트 턴 하나 / `streaming`·`done`·`error`·`cancelled` |
+
+카드는 자기 턴이 끝나기 전에 또는 그 시점에 `done`·`error`·`cancelled`에 도달해야 합니다. 터미널 상태 없이 카드를 언마운트하면 고아로 집계되므로, 완료된 툴 호출을 바로 지우는 앱이라면 지우기 전에 상태부터 박아야 합니다. `resolveContract`는 `terminalStates`·`turnCompleteStates`를 포함해 덮어쓴 부분만 기본값에 합칩니다.
+
+내장 불변식은 다섯 개이고, `builtinInvariants(options)`는 여기에 WebSocket 이벤트 검사 `streamEventOrder`를 더해 **여섯 개**를 고정 순서로 돌려줍니다(README 표는 아직 "다섯"이라고 적습니다 — §10).
+
+| 불변식 | 실패 조건 (기본값) |
+| --- | --- |
+| `singleModalAtATime` | 어느 순간에도 모달이 2개 이상 보였음 — 한 프레임이라도. 가장 큰 `count`의 충돌을 메시지에 적음 |
+| `noStuckStreaming` | 스트리밍 구간이 `maxStreamMs`(기본 5,000ms)를 넘음. 진행 중인데 이미 예산을 넘긴 경우도 포함 |
+| `toolCallBalanced` | 툴 호출이 터미널 상태에 도달하지 못함 — 턴이 먼저 끝남(`turn-finished`) · 카드가 언마운트됨(`unmounted`) · `settleTimeoutMs`(기본 5,000ms) 뒤에도 진행 중(`never-settled`) |
+| `noConsoleOrPageErrors` | `console.error` 또는 잡히지 않은 페이지 예외. `ignoreErrors`의 부분 문자열/정규식과 맞으면 무시 |
+| `noHttp5xx` | 상태 500 이상의 응답. 메서드·URL·리소스 타입을 남김 |
+| `streamEventOrder` | WebSocket 녹화를 켰을 때만 동작. 연결별 수신 이벤트의 순서·중복·종결 위반(§7) |
+
+검사는 두 종류입니다. `always(name, check)`는 시작 시점과 매 스텝 뒤에 평가되고, `false` 또는 `{ ok: false, message, evidence }`를 돌려주면 실패입니다. `eventually(name, check).within(ms)`는 성립할 때까지 `pollIntervalMs`(기본 100ms) 간격으로 폴링하고, **처음 성립하지 않음을 확인한 시점**부터 데드라인을 셉니다(기본 5,000ms, `within()`은 새 객체를 돌려줌). `normalizeCheckResult`는 `undefined`와 `true`를 통과, `false`를 메시지 없는 실패, 객체의 `ok`·`message`·`evidence`를 그대로 정규화합니다. 검사 함수는 `{ page, step, ledger, trace }`를 받고, `ledger`는 이미 모아 둔 관찰값이라 읽는 데 페이지 왕복이 없습니다.
+
+주의할 점이 하나 있습니다. `checkAlways`는 목록 순서대로 검사하다 **첫 실패에서 바로 반환**합니다. 그래서 `builtinInvariants()`처럼 묶어 쓰면 어떤 위반이 다른 위반을 가립니다. 데모 `http-500`에서 실제로 그랬습니다(§8).
+
+## 5. 러너 — 시드 PRNG로 고르고, settle하고, 검사한다
+
+무작위성은 `mulberry32` 기반 `createRng(seed)` 하나로 모읍니다. 같은 시드는 항상 같은 액션 시퀀스와 같은 파라미터를 만듭니다. `Rng`는 `next()`, `int(maxExclusive)`, `bool(p)`, `pick(items)`, `weighted(items, weightOf)`를 제공하고, `weighted`는 양수가 아닌 가중치를 0으로 버리며 합이 0이면 균등 `pick`으로 떨어집니다. 이 시드가 `trace.json`에 남기 때문에 실패 하나가 재현 가능한 표본이 됩니다.
+
+액션은 "사용자가 할 수 있는 일 하나"입니다(`ActionDefinition`: `name`, `weight`, `params(rng)`, `run(ctx)`). 내장 헬퍼는 넷입니다.
+
+- `sendPrompt(selector, prompts, { weight=4, submitWith='Enter' })` — 입력창이 없거나 안 보이거나 비활성이면 **조용히 no-op**. 아니면 `fill` 후 Enter. 프롬프트는 `rng.pick`으로 고르고 `params.prompt`에 기록됩니다.
+- `clickTarget(name, selector, { weight=1 })` — 없거나 안 보이거나 비활성이면 no-op, 클릭 타임아웃 1,000ms.
+- `pressEscape(name, weight=1)` — `page.keyboard.press('Escape')`.
+- `waitRandom(name, minMs=50, maxMs=300)` — `params.ms`를 시드로 고르고 그만큼 대기.
+
+`runExploration(options)`의 실제 흐름은 이렇습니다.
+
+1. `seed`가 없으면 난수로 뽑고 `createRng(seed)` 생성. `steps`는 `options.steps ?? plan?.length ?? 30`.
+2. `plan`이 있으면 모든 `action` 이름이 `actions`에 존재하는지 검사(없으면 던짐). `actions`가 비어도 던짐.
+3. `Guard.install(page, …)`로 런타임·리스너 부착. `transportReplay`가 있으면 `replayWebSockets`를 먼저 건다.
+4. `page.goto(url, { waitUntil: 'domcontentloaded' })` → `guard.ready()`(런타임이 25ms 간격으로 나타날 때까지 최대 3,000ms) → 초기 `settle`(타임아웃 2,000ms, 활동 유예 100ms) → `checkAlways(0)`(시작 시점 불변식).
+5. 스텝 루프: `timeBudgetMs`를 넘었으면 새 스텝을 시작하지 않고 빠짐. `plan`이 있으면 그 액션·파라미터를, 없으면 가중치 랜덤으로 액션을 고르고 `action.params(rng)`로 파라미터를 뽑습니다. `recorder.begin` → `action.run` → `recorder.end`. 액션이 던지면 `ok: false`로 기록하고 **기본은 no-op으로 계속**(`strictActions: true`면 던짐). `settle` 뒤 `checkAlways(step)` → `checkEventually(step)`, 위반이면 바로 `finish`.
+6. 루프가 끝나면 대기 중인 `eventually`가 데드라인까지 채워지게 마지막 한 번 더 `checkEventually`를 부릅니다.
+7. `finish`: 위반 기록 → 트레이스 완성 → `guard.ledger()`(페이지가 닫혔으면 `null`) → `writeArtifacts`(기본 켜짐) → `guard.detach()` → `shrink`가 켜져 있으면 축소 → `onViolation` → `throwOnViolation`이면 던짐.
+
+`Guard.settle()`은 "조용해질 때까지"를 이렇게 정의합니다. 먼저 `activityGraceMs`(기본 250ms) 동안 20ms 간격으로 활동의 첫 징후를 찾습니다 — `streaming.active`, 툴 호출 수가 기준선보다 많음, `modals.current > 0` 중 하나. 유예 안에 아무 일도 없고 진행 중인 툴 호출도 없으면 곧바로 `reason: 'no-activity'`로 돌아옵니다. 활동을 봤으면 25ms 간격으로 `streaming.active`가 꺼지고 `terminalAt === null`인 툴 호출이 없을 때까지 폴링해 `reason: 'quiet'`로 끝내고, `settleTimeoutMs`(기본 5,000ms)를 넘기면 `reason: 'timeout'`을 돌려줍니다. 액션 하나가 정말로 앱을 바쁘게 만들었는지 250ms 동안 기다리는 셈이라, 프롬프트 전송 직후 몇 ms 뒤에 시작되는 요청도 놓치지 않습니다.
+
+Node 쪽이 따로 보는 관찰은 세 가지입니다. `console` 메시지 중 `type() === 'error'`인 것(`ignoreErrors`의 부분 문자열/RegExp로 거름), `pageerror`(스택 앞 5줄), `response.status() >= 500`인 응답(메서드·URL·상태·리소스 타입). `ledger()`는 페이지 스냅샷에 이 셋과(켜져 있으면) `transportFrames`를 합칩니다. 시각 `at`은 페이지 쪽이 `performance.now()` 기준, Node 쪽이 `Date.now() - t0` 기준이라 서로 다른 시계에서 출발합니다.
+
+## 6. 실패의 증거 — 아티팩트 5종과 원자적 실행 폴더
+
+실패한 실행 하나가 남기는 것은 다섯 파일입니다. 오늘 `double-modal`(seed 13) 실행의 실제 크기는 이렇습니다.
+
+| 파일 | 내용 | 크기 (실측) |
+| --- | --- | ---: |
+| `trace.json` | 버전 1 · 시드 · URL · 뷰포트 · 스텝 배열 · 위반 · 관찰값 | 1,233 B |
+| `report.md` | 위반 요약 · 실행 정보 · 스텝 표 · 페이지 관찰 | 616 B |
+| `repro.spec.ts` | 기록된 플랜이 채워진 Playwright 스펙 | 1,252 B |
+| `dom.html` | 실패 순간의 전체 DOM | 3,690 B |
+| `failure.png` | 실패 순간 전체 페이지 스크린샷 | 37,571 B |
+
+통과한 실행은 앞의 셋만 남깁니다(같은 데모 `healthy` 20스텝 실행: `trace.json` 3,950 B · `report.md` 1,512 B · `repro.spec.ts` 2,546 B).
+
+```json
+{
+  "version": 1,
+  "tool": "agent-ui-guard",
+  "toolVersion": "0.1.0",
+  "seed": 13,
+  "url": "http://127.0.0.1:40715/",
+  "viewport": { "width": 1120, "height": 780 },
+  "createdAt": "2026-12-19T04:08:06.329Z",
+  "finishedAt": "2026-12-19T04:08:06.771Z",
+  "steps": [
+    { "index": 0, "action": "openSettings", "params": {}, "at": 352, "durationMs": 58, "ok": true },
+    { "index": 1, "action": "openCommandPalette", "params": {}, "at": 424, "durationMs": 9, "ok": true }
+  ],
+  "violation": {
+    "invariant": "singleModalAtATime",
+    "kind": "always",
+    "message": "1 moment(s) had more than one modal open (peak 2 at t=0.31s: div#settings-dialog[role=dialog][aria-label=Settings], div#palette[role=dialog][aria-label=Command palette])",
+    "step": 1,
+    "evidence": { "conflicts": [ { "at": 308, "count": 2, "nodes": [ "div#settings-dialog[role=dialog][aria-label=Settings]", "div#palette[role=dialog][aria-label=Command palette]" ] } ] }
+  },
+  "observations": { "consoleErrors": [], "pageErrors": [], "http5xx": [] }
+}
+```
+
+위 JSON은 실제 `trace.json`에서 들여쓰기만 접은 것입니다. 실행 폴더 이름에는 밀리초와 `mkdtemp` 접미사가 붙습니다 — `run-20261219-040806329-seed13-failed-PSpgKC`. 처음 구현은 초 단위 타임스탬프로 폴더를 만들어 같은 초·같은 시드의 실행(또는 병렬 실행)이 앞선 `trace.json`/`report.md`/`repro.spec.ts`를 조용히 덮어썼습니다. DEV-48 커밋(`a5e7201`)이 타임스탬프에 밀리초를 남기고 `mkdtemp`로 잎 디렉터리를 원자적으로 만들게 고쳤고, `tests/artifacts.test.ts` 두 테스트가 같은 초·병렬 쓰기에서 서로 다른 폴더가 생기고 덮어쓰지 않는지 고정합니다.
+
+`repro.spec.ts`는 URL·시드·플랜·기대 불변식이 채워진 독립 스펙이고, 고칠 곳은 `ACTIONS` import 한 줄입니다(앱의 액션 정의로). WebSocket 트레이스면 `transportReplay`도 함께 박힙니다. `report.md`는 위반 메시지, 스텝 표(`#`·action·params·at·duration·ok), 페이지 관찰 목록을 담습니다. `trace.json`의 `toolVersion`과 `repro.spec.ts` 머리말은 `0.1.0`으로 찍히는데 패키지 버전은 0.1.1입니다(§10).
+
+## 7. 재생·WebSocket 녹화·shrink — 실패를 결정적으로 만들고 줄인다
+
+**재생**은 `replayTrace({ page, trace, actions, invariants })`입니다. 내부적으로 `stepsToPlan(trace)`로 `{ action, params }` 배열을 만들어 같은 URL에 `plan`으로 다시 넣기 때문에 시드 뽑기 없이 기록된 스텝을 그대로 재실행합니다. `readTraceFile(path)`는 `parseTrace`로 `tool === 'agent-ui-guard' && version === 1`과 `url`·`steps`를 검증해 불러옵니다. e2e `catches two dialogs open at once and records a repro trace`는 실패 트레이스를 `replayTrace`로 다시 돌려 같은 불변식·같은 스텝(1)이 재현되는지 확인합니다.
+
+**WebSocket 녹화·재생**(DEV-124, PR `#10`)은 옵트인입니다. 이유는 README에 적힌 대로 — 원본 프레임에는 비공개 앱 데이터가 섞일 수 있으니 저장·공유 전에 가려야 합니다. `Guard.install(page, { webSocket: true })`는 페이지 내비게이션 전에 걸어야 하고, `recordWebSockets`는 `page.on('websocket')`에 수동 리스너(`framesent`·`framereceived`)만 붙여 앱의 메시지·핸들러를 바꾸지 않습니다. 프레임은 `{ transport: 'websocket', connection, url, direction: 'sent' | 'received', at, encoding: 'text' | 'base64', raw, event? }`로 남고, 기본 매퍼 `normalizeStreamEvent`는 JSON `{ type: 'start' | 'delta' | 'tool-call' | 'finish' | 'error', runId: string, id?, seq?, delta? }`만 해석하며 모르는 페이로드는 `event` 없이 원문 그대로 남습니다.
+
+`replayWebSockets(page, frames, { onFrame, speed })`는 Playwright의 `page.routeWebSocket`으로 실제 서버에 한 번도 닿지 않고 응답합니다. 핵심 규칙은 **클라이언트 메시지가 기록과 정확히 일치해야 응답을 내보낸다**는 것입니다. 녹음에 없는 클라이언트 메시지나 인코딩이 다르면 연결을 1008로 닫고, 녹음에 없는 연결도 1008로 닫습니다. 텍스트·이진(base64) 바이트를 그대로 보존하고, `speed: 1`이면 수신 간격까지 재현합니다(`speed: 0` 기본은 최대 속도). 같은 URL로 연결이 여러 번 열리면 **연결 순서**로 짝지어 두 번째 연결이 먼저 말해도 첫 연결의 녹음이 먼저 소비됩니다. 라우트는 그 페이지 수명 동안 유지되므로 재생마다 새 페이지를 써야 합니다. Playwright의 모의 WebSocket은 수동 프레임 이벤트를 내지 않기 때문에, 검증하려면 `onFrame`으로 재생 가드에 프레임을 직접 먹입니다(`guard.recordTransportFrame`). 이 레코더를 같은 라우트 트래픽에 두 번 설치하면 안 됩니다.
+
+이벤트 검사는 전송 방식과 무관한 `streamEventViolation(events)`와, 연결별 수신 이벤트에 그 검사를 걸어 내장 불변식으로 묶는 `streamEventOrder()`가 있습니다. 검사 항목은 다섯입니다 — 같은 `runId`의 중복 `start`, `start` 전 이벤트, 종결(`finish`/`error`) 뒤 이벤트, 중복 이벤트 `id`, 증가하지 않는 `seq`. **실행이 아직 진행 중일 때 종결 상태가 없다고 실패시키지는 않습니다.** DOM 불변식(`noStuckStreaming`·`toolCallBalanced`)이 멈춘 UI와 고아 툴 콜을 따로 잡습니다.
+
+**shrink**(DEV-58, PR `#12`)는 `runExploration({ …, shrink: true })` 또는 `{ timeBudgetMs, maxAttempts }`(기본 30,000ms·50회)로 켭니다. 실패한 플랜을 새 브라우저 컨텍스트에서 다시 실행하며, 액션 덩어리를 지워 봐도 **같은 불변식 이름과 `kind`**가 여전히 실패하면 후보를 채택하는 식으로 시퀀스를 줄입니다. 메시지 문자열은 비교하지 않고, 검사 함수가 예외를 던진 것은 재현으로 치지 않습니다. 상태는 `reduced`·`unchanged`·`unreproducible`·`timed-out`·`attempt-limit`·`error` 여섯이고, 예산·시도 한도 초과나 마지막 확인 실패면 원래 증거가 정본으로 남고 축소 파일을 내지 않습니다. 최종 후보가 마지막 재생을 통과해야만 `<outputDir>/shrunk/run-…/`에 별도 `trace.json`·`report.md`·`repro.spec.ts`·DOM·스크린샷을 쓰며, 원래 실행 폴더의 증거는 절대 고치지 않습니다. `result.steps`와 `result.artifacts`는 원래 실패를 가리키고 `result.shrink.artifacts`가 줄어든 증거를 가리킵니다. README는 일회용 테스트 환경에서만 쓰라고 못박습니다 — 재생은 실제 액션을 다시 하므로 서버 쪽 부작용이 반복될 수 있고, 새 컨텍스트는 브라우저 저장소만 격리하지 서버 상태·클로저·외부 서비스·인증은 복사하지 않습니다.
+
+오늘 직접 돌린 축소 결과입니다.
+
+| 명령 | 결과 | 축소 전 → 후 | 시도 |
+| --- | --- | --- | ---: |
+| `fuzz:demo -- double-modal 30 13 --shrink` | `unchanged` | 2 → 2 | 3 |
+| `fuzz:demo -- double-modal 30 7 --shrink` | `reduced` | **4 → 2** | 5 |
+| `fuzz:demo -- double-modal 30 2 --shrink` | `reduced` | **7 → 2** | 8 |
+
+seed 7은 `sendPrompt → wait → openSettings → openCommandPalette` 4스텝을 `openSettings → openCommandPalette` 2스텝으로, seed 2는 `pressEscape → openCommandPalette → sendPrompt → cancelTurn → pressEscape → openSettings → openCommandPalette` 7스텝을 같은 2스텝으로 줄였고, 두 실행의 줄어든 `repro.spec.ts`에는 `openSettings`·`openCommandPalette`만 남았습니다(seed 7의 `sendPrompt`·`wait`, seed 2의 `pressEscape`·`sendPrompt`·`cancelTurn`이 사라짐). 반대로 seed 1과 5는 30스텝을 랜덤으로 돌렸는데도 `double-modal`을 놓쳐 PASS했습니다 — 팔레트가 열린 동안 Settings 버튼 클릭이 1초 타임아웃 no-op이 되는 식이라, 무작위 30스텝은 박아 둔 버그조차 보장해 찾지 못합니다.
+
+**streamscope 합성 통합**(DEV-68, PR `#13`)은 선택 예제 `examples/streamscope-chaos/`로, 실제 `streamscope` 재생 서버(`17e5bb642c68d83d0a3f17f05e0fc03e1dbfeb1f` 고정 커밋)를 합성 Playwright 픽스처 뒤에 세웁니다. 같은 시드·플랜·`noStuckStreaming(maxStreamMs: 900)`으로 새 컨텍스트 네 개를 돌립니다: 대조군(완료 후 busy 해제), `slow(450)`(지연 finish가 900ms를 넘겨 위반, 곧이어 실제 finish가 busy를 지운 스크린샷까지 저장), `disconnect_at(0.5)`(finish 없이 끊겨 의도적으로 busy로 남는 픽스처), 같은 disconnect 반복(같은 불변식·같은 스텝 재현). 각 케이스 폴더는 시작 전에 `source.jsonl`(SHA256)·`manifest.json`을 쓰고 `replay-plan.json`을 남기며, CI `synthetic-poc` 잡이 `--seed 1337`으로 돌립니다. 예제 README는 스스로 선을 긋습니다 — 이건 합성 배선 검증이지 실제 앱의 버그 발견 주장이 아니고, trace shrink·프로덕션 캡처·자동 수리는 구현하지 않습니다.
+
+## 8. 데모 픽스처 5모드 실측 — 오늘 직접 돌린 숫자
+
+`demo/`는 의존성 없는 스트리밍 채팅 앱입니다. `fetch POST /api/chat`에 SSE(`event: turn` / `tool_call` / `text`)로 답하며, 세션 3개, 다이얼로그 2개(Settings·Command palette), `web.search` 툴 콜 하나, 7개 청크를 28ms 간격으로 흘리고 툴 콜은 첫 20ms 뒤 `running`으로 뜹니다. `npm run demo`는 기본 `http://127.0.0.1:5173`이고, `npm run fuzz:demo <mode> <steps> <seed>`는 임시 포트로 데모를 띄워 `builtinInvariants({ maxStreamMs: 4_000, settleTimeoutMs: 4_000 })`과 `always('composer enabled when idle')`·`eventually('assistant answer completes').within(6_000)`를 걸고 돌립니다. 오늘(KST 12-19) 이 컨테이너에서 실제로 돌린 결과입니다.
+
+| 명령 (모드·스텝·시드) | 결과 | 잡힌 것 | 실행 스텝 | 시간 |
+| --- | --- | --- | ---: | ---: |
+| `healthy 20 1337` | **PASS** | — | 20 | 9.39s |
+| `double-modal 12 13` | **FAIL** | `singleModalAtATime` (step 1) — `peak 2 at t=0.31s: div#settings-dialog…, div#palette…` | 2 | 0.51s |
+| `orphan-spinner 6` (시드 20261121) | **FAIL** | `toolCallBalanced` (step 4) — `web.search in turn turn-11-s1 [turn-11-s1-tool-1]: turn finished while it was still running` | 5 | 5.99s |
+| `stuck-streaming 6` (시드 20261121) | **FAIL** | `noStuckStreaming` (step 4) — `exceeded 4.00s: still streaming for 4.03s (started t=1.73s)` | 5 | 5.96s |
+| `http-500 6` (시드 20261121) | **PASS** | — (프롬프트를 한 번만 보내 두 번째 500이 안 남) | 6 | 2.10s |
+| `http-500 20 1337` | **FAIL** | `noConsoleOrPageErrors` (step 9) — `Failed to load resource: the server responded with a status of 500` | 10 | 5.42s |
+| `http-500 10 7` | **FAIL** | `noConsoleOrPageErrors` (step 5) — 같은 콘솔 에러 | 6 | 1.21s |
+
+표를 읽으며 눈여겨볼 점이 셋 있습니다.
+
+1. **`healthy 20 1337`의 20스텝 중 6스텝이 no-op이었습니다.** 4~7스텝의 `openSettings`(연속 4번)와 12스텝 `openSettings`, 13스텝 `newSession`이 각각 1,000ms 클릭 타임아웃으로 기록됐습니다 — 열려 있는 모달 오버레이가 클릭을 막았기 때문입니다. `clickTarget`·`sendPrompt`는 없거나 안 보이거나 비활성이면, 그리고 액션이 던지면 기본이 no-op이라 퍼저는 멈추지 않습니다. 그래서 실행 시간 9.39초에는 이 6개의 1초 타임아웃이 들어 있습니다.
+2. **`http-500 6`은 PASS합니다.** README의 명령 그대로(기본 시드 20261121) 돌리면 6스텝 안에 `sendPrompt`가 한 번(step 4)만 나와 `turnNumber >= 2` 조건에 닿지 않습니다. 두 번째 프롬프트를 보내게 시드/스텝을 주면(`http-500 10 7` 또는 `http-500 20 1337`) 즉시 실패합니다.
+3. **`http-500`이 `builtinInvariants()`에서는 `noConsoleOrPageErrors`로 잡힙니다.** README 모드 표는 `noHttp5xx`라고 적지만, Chromium이 실패한 리소스(500)를 콘솔 에러로도 기록하므로 고정 순서상 4번째 `noConsoleOrPageErrors`가 5번째 `noHttp5xx`보다 먼저 걸립니다. `demo/public/app.js`는 500 응답에 일부러 `console.warn`을 쓰며 "fixture should not double-report it as a console error"라는 주석을 달아 두었지만, 브라우저 자체의 네트워크 콘솔 에러는 `console.warn` 설정과 무관하게 남습니다. e2e `catches an HTTP 5xx from the model gateway`는 `noHttp5xx()`만 단독으로 넘겨 `noHttp5xx`·step 1을 단언합니다.
+
+## 9. 테스트 72개·커버리지·CI·npm 0.1.1·이력
+
+오늘(12-19 KST) 이 컨테이너에서 `developjik/agent-ui-guard` `main`(`86d511f`)을 클론해 실측했습니다. Node v22.23.5(`.nvmrc`는 22.12.0), npm 10.9.9. `npm ci` → 59패키지 6초·취약점 0 → `npm run typecheck` exit 0 → `npm run build` exit 0(`dist` 60파일·198,218 B). `vitest run` → **48개 전부 통과**(6파일, 456ms). `npx playwright test` → **24개 전부 통과**(43.0s). 이 컨테이너에는 Playwright 헤드리스 셸이 요구하는 `libnspr4.so`가 없어 `LD_LIBRARY_PATH=/workspace/toolchain/pwlibs/usr/lib/x86_64-linux-gnu`와 `PLAYWRIGHT_BROWSERS_PATH=/workspace/.cache/ms-playwright`를 지정해 돌렸습니다(샌드박스 환경 문제이고 리포는 건드리지 않음). `npm run test:coverage`도 48개 통과(380ms).
+
+테스트는 Vitest 단위 48개(`tests/` 669줄, 6파일)와 Playwright e2e 24개(`e2e/` 471줄, 스펙 5파일 + 픽스처 1)입니다.
+
+| 단위 파일 | 테스트 | e2e 파일 | 테스트 |
+| --- | ---: | --- | ---: |
+| `tests/invariants.test.ts` | 18 | `e2e/websocket.spec.ts` | 8 |
+| `tests/rng.test.ts` | 8 | `e2e/buggy.spec.ts` | 6 |
+| `tests/dsl.test.ts` | 8 | `e2e/shrink.spec.ts` | 5 |
+| `tests/trace.test.ts` | 7 | `e2e/dsl.spec.ts` | 3 |
+| `tests/transport.test.ts` | 5 | `e2e/healthy.spec.ts` | 2 |
+| `tests/artifacts.test.ts` | 2 | 단위 48 + e2e 24 | **72** |
+
+특징적인 고정은 이렇습니다 — `invariants.test.ts`는 모달 충돌 최댓값 선택, 진행 중/끝난 스트림 예산, 고아 툴 콜 세 사유(턴 종료·언마운트·미정착), `ignoreErrors` 부분 문자열/정규식, 5xx 나열을, `dsl.test.ts`는 `eventually` 기본 5초와 `within()` 비파괴성, `normalizeCheckResult` 정규화를, `trace.test.ts`는 레코더 왕복·첫 위반만 유지·`stepsToPlan`·마크다운·`repro.spec.ts`를, `transport.test.ts`는 텍스트/이진 매퍼·순서/중복/종결 검사·옛 트레이스 호환·재생 검증을, `artifacts.test.ts`는 같은 초·병렬 실행 폴더 분리를 고정합니다. e2e는 실제 Chromium(헤드리스, 뷰포트 1120×780, `fullyParallel: false`, `workers: 1`, 타임아웃 120초)에서 다섯 모드의 탐지·`replayTrace` 재현·결정성(같은 시드 8스텝 두 번 → 같은 시퀀스)·`eventually` 데드라인·축소 다섯 가지(성공·재현 불가·예산/시도 한계와 재생 오류 거부·데드라인 중단·`writeArtifacts: false`에서도 축소는 되지만 파일은 안 씀)·WebSocket 녹화/재생/파라미터화된 order·terminal·duplicate 위반·프레임 수집 옵트인·이진 바이트 보존·같은 URL 연결 순서·저장된 WS 트레이스의 `replayTrace`를 확인합니다.
+
+오늘 `npm run test:coverage`(단위만) 실측은 전체 **72.75% 문장 · 70.64% 분기 · 71.26% 함수 · 78.49% 라인**입니다. 다만 이 수치는 단위 테스트가 실제로 불러온 **7개 `src` 모듈 + `tests/helpers.ts` 기준**입니다 — `runtime.ts`·`guard.ts`·`runner.ts`·`shrink.ts`·`actions.ts`·`contract.ts`는 단위 테스트가 import하지 않아 리포트에 아예 없고, 실제 브라우저에서 Playwright e2e가 검증합니다. 리포트에 잡힌 모듈별 값은 `rng.ts` 90.62% 문장 · `analyze.ts` 88.13% · `trace.ts` 86.84% · `invariants.ts` 81.53% · `version.ts` 100% · `artifacts.ts` 54.16% · `transport.ts` 49.15%입니다(브라우저/재생 경로는 e2e 몫).
+
+`.github/workflows/ci.yml`은 `main` 푸시와 모든 PR에서 돕니다(권한 `contents: read`, 액션 커밋 SHA 고정 — DEV-38).
+
+- **`test` 잡** — Node `22.12.0`과 `22.x` 매트릭스, 타임아웃 15분. `npm ci` → `npm run typecheck` → `npm run build` → `npx playwright install --with-deps chromium` → `npm run test:unit` → `npm run test:e2e`. 실패 시 `test-results/`·`playwright-report/` 아티팩트 7일 보관.
+- **`runtime-node20` 잡** — Node 22.12.0에서 `npm ci`·`npm run build`를 마친 뒤 Node `20.19.0`으로 갈아타고 `scripts/runtime-smoke.mjs`를 돕니다: `npm pack --ignore-scripts` → 빈 임시 폴더에 `npm install --omit=dev --no-audit --no-fund` → `npm ls --omit=dev --depth=1` → `import()`(CLI가 있으면 `--help`) 확인. Vitest 5.1.1의 공식 지원 범위에 Node 20.19가 없어서 개발 기준(22.12.0)과 사용자 런타임(`engines: >=20`)을 분리한 DEV-128입니다.
+- **`streamscope-chaos.yml`** — Node 22.18.0, `developjik/streamscope` 고정 커밋 `17e5bb6`을 `.tmp/streamscope`에 체크아웃해 빌드하고 `node examples/streamscope-chaos/run.mjs --seed 1337`을 실행, `test-results/streamscope-chaos`를 항상 업로드합니다.
+- **Dependabot** — npm과 github-actions를 주간 `minor-and-patch` 그룹으로 묶습니다(DEV-33).
+
+npm에는 `0.0.0-stage`(11-22 17:48 KST)와 `0.1.0`(17:49 KST)이 11-22에, `0.1.1`이 12-12 13:20 KST에 게시됐습니다. 레지스트리에서 받은 0.1.1 타르볼은 64파일·60,759 B(풀면 238,027 B)이고 `files`는 `dist`·`README.md`·`LICENSE`(타르볼에는 `README.ko.md`도 포함)이며 `dist`는 60파일·198,218 B입니다. `npm view`의 `gitHead`는 현재 `main` HEAD와 같은 `86d511f`입니다. GitHub Release와 태그는 없고, 스타 0·포크 0·워처 0, 저장소 크기 420 KB입니다.
+
+PR 이력은 17건 중 15건 머지(직접 5 + Dependabot 10), 1건 닫힘(`#5`, `@vitest/coverage-v8` 3.2.7→5.1.1, 머지 없이 닫힘), 1건 열림(`#17`)입니다. 직접 머지한 5건은 모두 11-24 KST 하루에 들어갔고 초기 MVP(11-21) 뒤의 기능을 설명합니다 — `#9` 액션 SHA 고정(DEV-38), `#10` WebSocket 녹화·재생(DEV-124, `77a9b66`), `#11` 개발 기준선과 Node 20 런타임 스모크(DEV-128, `00718bc`), `#12` 실패 트레이스 축소(DEV-58, `5d6fac3`), `#13` 합성 streamscope 통합(DEV-68, `c07bd32`). 커밋 34개 중 developjik 20 · dependabot 10 · jungingwon 4(초기 MVP와 README·패키지 메타데이터), 병합 커밋 8개입니다.
+
+**검증하지 못한 것.** ① `streamscope-chaos.yml`의 합성 통합은 `developjik/streamscope` 고정 커밋 빌드가 필요해 이 컨테이너에서 재실행하지 않았고, 워크플로 코드와 마지막 `main` 실행 success 기록만 확인했습니다. ② GitHub Actions를 새로 재실행하지 않았고 실행 이력 조회로 대신했습니다. ③ 게시된 npm 0.1.1 타르볼은 파일 수·크기·버전 문자열·포함 모듈까지만 확인했고, 그 패키지로 실제 앱을 돌려 보지는 않았습니다. ④ e2e는 헤드리스 Chromium 하나(기본 프로젝트)에서만 돌렸고 WebKit·Firefox나 실제 WebSocket 서버 환경은 검증하지 않았습니다. ⑤ `npm run demo`를 사람이 브라우저로 열어 보지는 않았고, 같은 `startDemoServer`를 띄우는 `fuzz:demo`로 대신 검증했습니다.
+
+## 10. 직접 확인한 어긋남과 남은 한계
+
+코드를 읽고 실제로 돌려 보며 문서와 구현이 어긋나는 곳을 찾았습니다.
+
+- **버전 문자열이 패키지와 다릅니다.** `package.json`·`CHANGELOG.md`·npm은 **0.1.1**인데 `src/version.ts`의 `TOOL_VERSION`과 `src/runtime.ts`의 `RUNTIME_VERSION`(그리고 스냅샷 `runtimeVersion`, 핸들 `version`, 런타임 주석)은 모두 **`0.1.0`**입니다. 그래서 `trace.json`의 `toolVersion`, `repro.spec.ts` 머리말("generated by agent-ui-guard 0.1.0"), `parseTrace` 기본값이 0.1.0을 가리킵니다. 레지스트리의 `agent-ui-guard@0.1.1` 타르볼 `dist/version.js`·`dist/runtime.js`도 똑같이 `0.1.0`입니다. 반면 `e2e/shrink.spec.ts`의 데드라인 테스트는 합성 트레이스에 `toolVersion: '0.1.1'`을 손으로 적어 둬, 런타임이 내는 값과 테스트 픽스처가 서로 다릅니다.
+- **README의 `http-500 6` 명령이 기본 시드에서 실패를 재현하지 못합니다.** 영·한 README의 60초 퀵스타트는 `npm run fuzz:demo http-500 6`을 "a 5xx from the model gateway" 예시로 적지만, 기본 시드 20261121의 6스텝에는 `sendPrompt`가 step 4 한 번뿐이라 서버의 `turnNumber >= 2` 조건에 닿지 않아 PASS합니다. 스텝이나 시드를 늘리면(`10 7`, `20 1337`) 실패합니다.
+- **`http-500` 모드의 "잡는 불변식"이 문서와 다르게 나옵니다.** README 모드 표는 `noHttp5xx`라고 적지만, `fuzz:demo`가 쓰는 `builtinInvariants()` 순서에서는 Chromium이 500 리소스를 콘솔 에러로 남겨 `noConsoleOrPageErrors`(4번째)가 먼저 걸립니다. `demo/public/app.js`는 500에 `console.warn`만 써서 "이중 보고를 피했다"는 주석을 달았지만 브라우저 네트워크 콘솔 에러는 막지 못합니다. `noHttp5xx()`만 단독으로 쓰는 e2e 테스트(`catches an HTTP 5xx from the model gateway`)에서만 `noHttp5xx`가 나옵니다.
+- **"내장 불변식 다섯"이라고 적은 API 표와 실제 반환 개수가 다릅니다.** 영·한 README의 API 표 `builtinInvariants(options)`는 "The five invariants above"/"위의 다섯 가지 불변식"이라고 적지만, 코드는 `singleModalAtATime`·`noStuckStreaming`·`toolCallBalanced`·`noConsoleOrPageErrors`·`noHttp5xx`에 `streamEventOrder`를 더한 **여섯 개**를 돌려줍니다(오늘 `node`로 직접 확인). WebSocket 절은 `streamEventOrder`가 내장 불변식에 포함된다고 적어 두 문장이 서로 어긋납니다.
+- **로드맵 절이 이미 구현한 기능을 미래형으로 남겨 두었습니다.** 영문 README Roadmap에는 "Shrinking: automatically minimize a failing trace…"가 있지만 바로 아래 "Optional failure shrinking" 절이 그 기능을 구현 완료로 설명합니다. 한글 README 로드맵에는 "WebSocket 트랜스포트 트레이싱 및 요청 재생"이 있어 더 어긋난데, 영문 README에는 구현된 "WebSocket recording and replay" 절이 있습니다.
+- **`README.ko.md`가 영문 README보다 뒤처져 있습니다.** 영문은 433줄, 한글은 335줄입니다. 한글에는 "WebSocket recording and replay", "Optional failure shrinking", "Synthetic streamscope integration" 세 절이 통째로 빠져 있고, 로드맵 문구도 낡았습니다. Development baseline 절은 있지만 영문보다 짧습니다.
+- **`coverage/`가 저장소에 커밋되어 있고 낡았습니다.** 커밋 `5f055ef`(11-22 18:06 KST)에서 `/private/tmp/cov-agent-ui-guard/...` 경로로 생성된 리포트 36파일이 추적되고 있고 `.gitignore`에는 `coverage/`가 없습니다. 그 `clover.xml` 기준 문장 커버리지는 481/2,083(23.1%)·분기 132/178(74.2%)·메서드 45/57(78.9%)로, 오늘 `npm run test:coverage` 실측(72.75% 문장)과 계산 대상부터 다릅니다. 이 컨테이너에서 `npm run test:coverage`를 돌리면 추적 중인 36파일 중 34파일이 바뀌거나 지워지고(수정 8·삭제 26, 옛 `cov-agent-ui-guard/` HTML 포함) 새 파일 5개가 생겼습니다(확인 후 되돌림).
+- **열린 Dependabot PR `#17`과 원격 브랜치 정리.** `#17`(12-14 00:42 KST 생성, 커밋 `706d7ef`)은 `@types/node` 26.6.11→26.6.12와 `ws` 8.23.1→8.23.2를 올립니다. PR 본문에 따르면 `ws` 8.23.2는 원격 메모리 소모 DoS(GHSA-rx28-c24h-x234)와 잡히지 않은 예외 DoS(GHSA-w7p6-25gg-jppr) 수정을 포함합니다. `MERGEABLE`/`CLEAN`이고 CI `49129407883`(1m16s)과 Synthetic stream chaos `49129407965`(42s) 모두 success지만 아직 머지되지 않았습니다. 공개 이슈는 0건(목록 비어 있음)이고, GitHub API의 `open_issues_count: 1`은 이 PR을 센 것입니다. 머지된 PR의 옛 기능 브랜치 5개(`chore/dev-128-baseline`, `ci/dev-38-actions-hardening`, `feat/dev-124-websocket-tracing`, `feat/dev58-trace-shrink`, `feat/dev68-streamscope-chaos`)가 원격에 남아 `main`과 1~21커밋 앞선 상태(뒤처짐 7~11커밋)로 남아 있습니다.
+- **개발 Node 기준의 뉘앙스.** `.nvmrc`와 README는 22.12.0, `engines.node`는 `>=20`, `package.json`의 `vitest`·`@vitest/coverage-v8`는 `^5.1.1`(설치 5.1.2), TypeScript는 `^7.0.2`(7.0.2)입니다. README "Development baseline (DEV-128)" 절이 왜 테스트 러너에 22.12+가 필요한지와 Node 20.19 사용자 런타임 스모크를 분리해 설명하지만, `engines`만 보면 "Node 20+"로 읽히기 쉬운 구분입니다.
+- **`runExploration` 옵션 표가 일부만 담습니다.** README 표에는 `page`·`url`·`actions`·`invariants`·`seed`·`steps`·`plan`·`settleTimeoutMs`·`timeBudgetMs`·`outputDir`·`writeArtifacts`·`screenshotOnFailure`·`strictActions`·`throwOnViolation`·`contract`·`ignoreErrors`만 있고, 코드에 있는 `activityGraceMs`·`pollIntervalMs`(기본 100)·`gotoOptions`·`onStep`·`onViolation`·`shrink`·`webSocket`·`transportReplay`는 표에 없습니다(`shrink`·`webSocket`·`transportReplay`는 각자의 절에서 설명).
+- **툴 이름 폴백이 상태 문자열로 떨어집니다.** `runtime.ts`는 `data-tool-call-name`이 없으면 `data-state`를 이름 대신 읽습니다. 카드에 이름 속성을 빠뜨린 앱은 실패 메시지에서 이름 자리에 `running`이 보입니다.
+
+README가 밝히고 코드와 일치하는 의도적 한계도 있습니다.
+
+- 한 페이지·한 탭만 관측합니다. 탭 사이 불변식은 없습니다.
+- Shadow DOM은 열린 루트까지만 `querySelectorAll`로 봅니다. iframe 관통도 아직 없습니다.
+- 런타임은 관찰만 하고 앱을 고치지 않습니다.
+- 타이밍 예산(`maxStreamMs`·`settleTimeoutMs`)은 가장 느린 정상 스트림보다 크게, 특히 CI에서 넉넉히 잡아야 합니다.
+- WebSocket 녹화는 원본 프레임을 담으므로 기본 꺼짐이고, 저장·공유 전 가림(redaction)이 필요합니다. 종결 제어 프레임과 연결 close는 녹화·재생하지 않습니다.
+- shrink는 일회용 환경 전용이며 서버 부작용을 반복할 수 있고, 수학적 전역 최소를 보장하지 않습니다. 전제 요청을 지우면 뒤 요청이 거부될 수 있어 전송 의존 시퀀스는 끝까지 줄지 않을 수 있습니다.
+- 합성 streamscope 통합은 합성 데이터 배선 검증이지 실제 앱 결함 발견 주장이 아닙니다.
+
+## 11. 다음에 손볼 것
+
+- **버전 단일화** — `TOOL_VERSION`·`RUNTIME_VERSION`과 런타임 내부 문자열을 `package.json`의 0.1.1(또는 빌드 시 주입)과 맞춰 `trace.json`·`repro.spec.ts` 머리말이 실제 패키지 버전을 가리키게 하고, `shrink.spec.ts`의 손으로 적은 `toolVersion`도 정리합니다.
+- **README 실행 예시 고치기** — `http-500 6`을 두 번째 프롬프트가 실제로 나가는 스텝/시드(예: `http-500 10 7`)로 바꾸고, 문서의 모든 `fuzz:demo` 명령을 CI나 스크립트로 한 번씩 돌려 보게 합니다. 모드 표의 `http-500`은 "단독 `noHttp5xx`로는 `noHttp5xx`, `builtinInvariants()`로는 `noConsoleOrPageErrors`가 먼저"라고 정확히 적거나, 5xx 응답의 콘솔 리소스 에러를 기본 무시하도록 정책을 정합니다.
+- **"다섯" → "여섯" 정리** — 영·한 README API 표와 "Built-in invariants" 절에 `streamEventOrder`를 포함한 6종으로 맞춥니다.
+- **로드맵·옵션 표 동기화** — 영문 Roadmap에서 이미 구현된 Shrinking을 빼고, `runExploration` 옵션 표에 `activityGraceMs`·`pollIntervalMs`·`gotoOptions`·`onStep`·`onViolation`·`shrink`·`webSocket`·`transportReplay`를 추가합니다.
+- **한글 README 동기화** — WebSocket 녹화·재생, 실패 축소, 합성 streamscope 통합 세 절을 번역해 넣고 로드맵을 영문과 맞춥니다.
+- **저장소 위생** — `.gitignore`에 `coverage/`를 넣고 추적 중인 36파일을 제거하거나 최신 리포트로 재생성합니다. 단위 커버리지가 `runtime.ts`·`guard.ts`·`runner.ts`·`shrink.ts`를 안 재는 점을 문서에 적거나 `coverage.include`와 e2e 커버리지 수집으로 보완합니다.
+- **열린 PR·브랜치 정리** — Dependabot `#17`(`ws` 8.23.2 보안 수정 포함)을 CI 재실행 뒤 머지하고, 머지된 옛 기능 브랜치 5개를 지웁니다.
+- **작은 정리** — 툴 이름 폴백에서 `data-state`를 빼고 id/`unknown`으로 떨어지게 하거나 테스트로 현재 동작을 고정합니다.
+
+## 마치며
+
+agent-ui-guard를 만들며 다시 확인한 것은, **UI 버그의 증거는 "지금 화면"이 아니라 "무슨 일이 있었는가"에서 나온다**는 점입니다. 그래서 중심을 네 곳에 두었습니다. ① Playwright 단언 대신 `addInitScript`로 심은 페이지 안 런타임의 변이 단위 연속 샘플링, ② 시드 PRNG로 재현 가능한 가중 랜덤 액션과 `settle` 뒤의 불변식 평가(`always`/`eventually`), ③ 위반 순간을 `trace.json`·`report.md`·`repro.spec.ts`·DOM·스크린샷으로 고정하고 `replayTrace`·shrink·WebSocket 재생으로 결정적으로 다시 만드는 것, ④ "관찰만 하고 고치지 않는다"는 선. 그 결과가 15파일 2,528줄 TypeScript, 테스트 72개(단위 48 + e2e 24), 5모드 데모 실측, 4→2·7→2로 줄이는 shrink, 커밋 34개·PR 17건, npm 0.1.1입니다.
+
+자주 쓰게 될 명령 네 줄로 끝냅니다.
+
+```bash
+npm run demo                                          # http://127.0.0.1:5173
+npm run fuzz:demo -- healthy 20 1337                  # PASS 기대
+npm run fuzz:demo -- double-modal 30 7 --shrink       # 4→2 스텝으로 축소된 repro
+npm run fuzz:demo -- http-500 20 1337                 # 두 번째 프롬프트의 500
+```
+
+- 코드: [github.com/developjik/agent-ui-guard](https://github.com/developjik/agent-ui-guard) (MIT)
+- 패키지: [npmjs.com/package/agent-ui-guard](https://www.npmjs.com/package/agent-ui-guard) (0.1.1)
+- 함께 보기: [streamscope 구축기](/posts/streamscope-build-log) · [livesay 구축기](/posts/livesay-build-log) · [proofshot 구축기](/posts/proofshot-build-log) · [agent-eye 구축기](/posts/agent-eye-build-log)
