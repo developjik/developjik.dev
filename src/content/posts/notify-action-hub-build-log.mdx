@@ -1,0 +1,350 @@
+---
+title: 'notify-action-hub 구축기 — 7개 알림 액션을 공통 코어 하나로 묶고, 45개 테스트·5잡 CI·dist 신선도로 고정하기'
+date: '2026-12-19'
+description: 'notify-action-hub는 GitHub 이벤트 7종을 Slack·Discord·Telegram으로 알리는 GitHub Actions 7개를 공통 코어 하나로 묶은 리포입니다. 2025년 2~3월 복붙으로 만들어진 7벌을 2026-10-25 common/notify.js 265줄로 합치고 시크릿 마스킹·플랫폼별 이스케이프·실패 격리·dry_run·outputs를 넣었습니다. vitest 45개(26+19), 5잡 CI와 9초 dist 신선도 검사, 7개 dist 11.74MB 312,418줄, 16쪽 무빌드 문서 사이트, PR 72개와 Dependabot 실패 52회의 기록, 그리고 문서와 코드가 어긋난 자리들.'
+tags: ['CI/CD', 'Node.js', '아키텍처', '테스트', '보안']
+series: 'build-logs'
+seriesPart: 24
+---
+
+# notify-action-hub 구축기 — 7개 알림 액션을 공통 코어 하나로 묶고, 45개 테스트·5잡 CI·dist 신선도로 고정하기
+
+GitHub에 이슈가 열리면 Slack으로 알림을 보내는 Action 하나는 README 예시를 복사해 20분이면 만듭니다. 문제는 같은 골격이 일곱 벌로 복사되는 순간입니다. 웹훅 입력을 읽는 열 줄, 플랫폼을 검사하는 다섯 줄, `axios.post` 세 줄이 액션마다 조금씩 다르게 자라고, 한 곳에서 고친 시크릿 마스킹이 다른 여섯 곳에는 없습니다. **notify-action-hub**(`developjik/notify-action-hub`)는 바로 그 일곱 벌을 2026-10-25에 **공통 코어 `common/notify.js` 265줄**과 얇은 껍질 일곱 개로 다시 묶은 리포지토리입니다. 2025년 2월에 처음 커밋된 지 1년 8개월 만의 재구축이었고, 그 뒤로 node24 전환(`v2` 태그), CI 하드닝, Dependabot 잔치 정리까지 붙었습니다.
+
+이 글은 기능 소개가 아니라, "같은 보일러플레이트 일곱 벌을 한 코어로 접고, 번들된 GitHub Action 배포물을 테스트·린트·`dist` 신선도로 고정한다"는 결정이 실제로 어떻게 내려앉았는지의 기록입니다. ① 리포의 모양, ② 복붙 7벌이 남긴 문제, ③ 공통 코어 265줄, ④ 얇은 껍질 일곱과 push의 89줄 `lib.js`, ⑤ 5잡 CI·9초 `dist` 검사·16쪽 문서 사이트, ⑥ 오늘 직접 돌린 실측, ⑦ CI·PR·Dependabot 이력, ⑧ 문서와 코드가 어긋난 자리들 순입니다.
+
+- 코드: [github.com/developjik/notify-action-hub](https://github.com/developjik/notify-action-hub) (MIT)
+- 문서 사이트: [developjik.github.io/notify-action-hub](https://developjik.github.io/notify-action-hub/) · [English](https://developjik.github.io/notify-action-hub/en/)
+- 로드맵: [docs/ROADMAP.md](https://github.com/developjik/notify-action-hub/blob/main/docs/ROADMAP.md) · [CONTRIBUTING.md](https://github.com/developjik/notify-action-hub/blob/main/CONTRIBUTING.md)
+- 함께 보기: [plugin-tools 구축기](/posts/plugin-tools-build-log) · [harness-bench 구축기](/posts/harness-bench-build-log) · [ballroom 구축기](/posts/ballroom-build-log) · [agent-lounge 구축기](/posts/agent-lounge-build-log) · [에이전트 툴링 9종을 npm에 공개했습니다](/posts/agent-tooling-suite-on-npm) · [Claude Code 확장 설계](/posts/claude-code-hooks-skills-guide)
+
+| 항목 | 값 (2026-12-19 실측, `main` `59c230f`, 2026-12-12) |
+| --- | --- |
+| 저장소 | `developjik/notify-action-hub` — 공개·MIT·스타 0·포크 0·이슈 0·릴리스 0·태그 1(`v2`)·PR 72(머지 19·닫힘 53) |
+| 구성 | 추적 파일 80 · `common/notify.js` 265줄 · 액션 7개(`notify-on-*`) · `notify-on-push/lib.js` 89줄 · 테스트 2파일 525줄 · 스크립트 2개 122줄 · 워크플로 2개 144줄 · `site/` HTML 16쪽 |
+| 소스 | JS 952줄(공통 265 + 액션 `index.js` 598 + `lib.js` 89) · 테스트 45개(vitest 5.1.2) · 액션마다 런타임 의존성 3개(`@actions/core` ^1.11.1 · `@actions/github` ^6.0.0 · `axios` 1.21.1) |
+| 번들 | `dist/index.js` 7개가 각각 44,586~44,829줄 · 1,675,246~1,686,094 B · 합계 312,418줄 11,739,513 B(추적 바이트의 96.9%) |
+| CI | `Validate actions` 5잡(actionlint 1.7.12·metadata·test·lint·dist-check) — 마지막 실행 `48928143908` success(2026-12-12T03:59:02Z→04:03:13Z, Node v24.22.3) |
+| 이력 | 커밋 45(developjik 35·정인권 6·dependabot 4) · 워크플로 실행 155회(성공 94·실패 61) · PR 72(머지 19) · Dependabot PR 54개 중 머지 4·닫힘 50 |
+| 문서 사이트 | https://developjik.github.io/notify-action-hub/ — HTML 16쪽 전부 HTTP 200 · 무빌드 정적 · 외부 CDN 0 |
+
+## 1. 리포의 모양 — 일곱 액션, 세 플랫폼, 80개 추적 파일
+
+지원 조합은 이벤트 7종 × 플랫폼 3종 = 21가지입니다. 액션마다 `action.yml`·`index.js`·`package.json`·`dist/index.js`·한/영 README 두 장이 따라붙습니다.
+
+```
+notify-action-hub/                                   추적 파일 80 · 12,116,680 B 중 dist 11,739,513 B
+  common/notify.js                                   265줄 — 공통 코어 (setSecret·검증·이스케이프·notifyAll)
+  notify-on-issue/          index.js  69줄   inputs  6
+  notify-on-pr/             index.js  67줄   inputs  6
+  notify-on-release/        index.js  79줄   inputs  6
+  notify-on-push/           index.js 201줄   lib.js 89줄   inputs 11
+  notify-on-failure/        index.js  54줄   inputs  7
+  notify-on-branch-delete/  index.js  60줄   inputs  6
+  notify-on-commit-comment/ index.js  68줄   inputs  6
+  tests/                    notify.test.js 376줄 · notify-on-push.test.js 149줄
+  scripts/                  validate-actions.sh 67줄 · check-dist.sh 55줄
+  .github/workflows/        validate-actions.yml 104줄 · deploy-pages.yml 40줄
+  .github/dependabot.yml    github-actions 주간 1 + npm 월간 1
+  site/                     HTML 16쪽(랜딩 2 + 액션 14) · style.css 465줄 · site.js 128줄
+  docs/ROADMAP.md           126줄
+  package.json · package-lock.json 2,912줄 · eslint.config.mjs · .prettierrc
+```
+
+| 액션 | 트리거 이벤트 | `index.js` | 입력 | 특이사항 |
+| --- | --- | --- | --- | --- |
+| `notify-on-push` | `push` | 201줄 (+`lib.js` 89줄) | 11 | UTC 시간대·최소 커밋·배치·품질 점수·diff 링크·접두사 |
+| `notify-on-issue` | `issues` | 69줄 | 6 | 이슈 제목 이스케이프 |
+| `notify-on-pr` | `pull_request` | 67줄 | 6 | PR 제목 이스케이프 |
+| `notify-on-release` | `release` | 79줄 | 6 | Discord만 embed(title·description·url·color)로 따로 구성 |
+| `notify-on-failure` | `workflow_run` | 54줄 | 7 | `job_name` 입력 |
+| `notify-on-branch-delete` | `delete` | 60줄 | 6 | `payload.deleted === true` 가드 |
+| `notify-on-commit-comment` | `commit_comment`(README는 `issue_comment` — §8) | 68줄 | 6 | 댓글 본문 이스케이프 |
+
+모든 액션의 공통 규격은 `runs.using: 'node24'`·`runs.main: 'dist/index.js'`·출력 2개(`notification_status`·`failed_platforms`)입니다. `notify-on-push`만 입력이 11개로 두 배쯤 되는 이유는 액션 하나가 시간대 게이트·최소 커밋 수·배치·품질 점수까지 들고 있기 때문입니다.
+
+커밋 45개의 시각을 늘어놓으면 이 리포가 세 번 다른 사람이 되었다는 게 보입니다.
+
+| 시기 (KST) | 커밋·PR | 무엇을 했나 |
+| --- | --- | --- |
+| 2025-02-16 23:06 | `28291b4` first commit | 시작 |
+| 2025-02-22~03-04 | `4f19031`(PR #1) → `dd0171f`(PR #2) | Slack push 알림 v1 → PR·실패·릴리스·이슈·브랜치 삭제·커밋 댓글 7종 추가 |
+| 2025-04-08~09 | `47f0667` → `c4dfb3b` | `notify-on-push`부터 ncc 번들 시작, 7개 전체로 확대 |
+| 2026-04-01~09 | PR #3·#4·#5·#9·#11 | node20·`dist/index.js`·branding 메타데이터 통일, `validate-actions.sh` 씨앗 |
+| 2026-05-16 | `b7c8491`·`16d9463`·`96de96e`·`aa36460` | MIT 라이선스·actionlint 설치·CONTRIBUTING·검증 워크플로 |
+| 2026-10-25 19:44:36~54 | `34537bf`·`35b9190`·`fa7755d` (68파일 +20,871/−10,485) | 공통 코어·테스트·린트·워크스페이스·문서 사이트·로드맵 |
+| 2026-11-18 07:37 | `136f475`(PR #54, 15파일 +36,614/−14,726) | axios 1.21.0 일괄 갱신·dist 재번들 |
+| 2026-11-22 20:39 | `e1aafbe`(DEV-42, 50파일 ±78줄)·태그 `v2` | node24 런타임 전환 |
+| 2026-11-24 13:58~14:05 | PR #55·#56·#57 | 액션 커밋 SHA 고정·권한 분리·Pages 잡 분리 |
+| 2026-12-06 21:55~22:07 | PR #68·#69·#72·#64·#65 | Dependabot 루트 단일화·axios 1.21.1·워크스페이스 명시 |
+| 2026-12-12 12:58~12:59 | PR #70·#71(`4dc97f0`·`59c230f`) | setup-node 7.2.0·prettier 3.10.2 머지 — 마지막 커밋 |
+
+2025년 4월 ncc 번들 이후 2026년 4월까지 약 1년 동안 커밋이 없습니다. 2026년 4월의 커밋 다섯 개(PR #3·#4·#5·#9·#11)는 메타데이터 통일과 검증, 5월의 네 개는 라이선스·actionlint·CONTRIBUTING 정리라, 사실상 내용이 바뀐 건 2026-10-25 저녁 18초 사이에 만들어진 커밋 세 개(`34537bf` 19:44:36 → `35b9190` 19:44:44 → `fa7755d` 19:44:54)입니다. 그중 `34537bf`가 68파일 +20,871/−10,485로 이 리포의 분기점입니다.
+
+## 2. 복붙 7벌이 남긴 것 — 2026-10-25 이전의 코드
+
+재구축 직전(`34537bf^`)의 `notify-on-issue/index.js`를 보면 일곱 벌이 어떤 모양이었는지 한눈에 나옵니다.
+
+```js
+// 2026-10-25 이전 notify-on-issue/index.js (발췌)
+if (slackWebhookUrl) {
+  await axios.post(slackWebhookUrl, { text: message });   // 검증보다 전송이 먼저
+}
+if (discordWebhookUrl) {
+  await axios.post(discordWebhookUrl, { content: message });
+}
+if (telegramBotToken && telegramChatId) {
+  await axios.post(telegramUrl, {
+    chat_id: telegramChatId, text: message, parse_mode: 'Markdown',
+  });
+}
+if (!slackWebhookUrl && !discordWebhookUrl && (!telegramBotToken || !telegramChatId)) {
+  core.setFailed('No valid notification platform configured.');  // 이미 다 보낸 뒤에야 검사
+}
+```
+
+그 코드가 남긴 문제는 ROADMAP의 Phase 1~2에 P1·P2로 적혀 있고, `34537bf` 커밋 메시지가 다시 요약합니다.
+
+- **시크릿 마스킹 없음** — 웹훅 URL·봇 토큰이 `core.setSecret()`에 등록되지 않아, axios 에러 메시지에 URL이 섞이면 로그에 그대로 남습니다. 웹훅 URL·봇 토큰이 마스킹되지 않아 에러·로그 경로에 섞이면 지워지지 않았습니다. `getNotificationInputs`가 값 있는 slack/discord 웹훅과 telegram 토큰만 `core.setSecret()`에 등록하고, 실패 요약은 상태 코드·에러 코드만 남기도록 `describeHttpError`로 잘랐습니다.
+- **사용자 콘텐츠 이스케이프 없음** — 이슈·PR 제목, 댓글 본문, 커밋 메시지가 플랫폼 마크업에 그대로 꽂혀 제목 하나로 메시지 포맷을 깨뜨리거나 링크를 심을 수 있었습니다.
+- **플랫폼 실패 격리 불일치** — 한 플랫폼이 실패하면 나머지 전송도 거기서 멈추는 액션과, 에러 배열에 담아 계속 보내는 push가 섞여 있었습니다. "일부 실패는 `core.warning` 후 계속, 설정된 전부 실패 시에만 `throw`"로 통일했습니다.
+- **브랜치 삭제 가드 부재** — `refs/heads/`면 전부 알림을 보내 branch 생성·일반 push까지 울렸습니다. `payload.deleted === true` 가드를 넣었습니다.
+- **죽은 입력** — `notify-on-pr`에 코드가 읽지 않는 `github_token`이 `required: true`로 남아 있었습니다(제거).
+- **검증 순서** — 이슈 액션의 "플랫폼 미설정" 검사가 전송 뒤에 돌아, 아무것도 안 보낸 뒤 실패를 알렸습니다(전송 전으로 이동).
+- **검증 수단 부재** — 테스트 0, 린트 0, 중복 워크플로 2개(`validate-actions.yml`·`metadata-consistency.yml`), 액션마다 따로 노는 lockfile과 `node_modules`, `@vercel/ncc`가 `dependencies`에 들어 있었습니다.
+
+## 3. 공통 코어 `common/notify.js` 265줄
+
+재구축이 만든 중심은 `common/notify.js` 하나입니다. 각 액션은 `require('../common/notify')`로 상대경로 참조하고, `ncc build`가 각 `dist/index.js`에 함께 인라인합니다. 액션번들 일곱 개는 여전히 독립 실행 파일이고, 소스는 한 벌입니다.
+
+| 함수 | 하는 일 |
+| --- | --- |
+| `getNotificationInputs()` | `slack_webhook_url`·`discord_webhook_url`·`telegram_bot_token`·`telegram_chat_id`를 읽고, 값 있는 웹훅과 봇 토큰을 `core.setSecret()`에 등록 |
+| `validateNotificationPlatforms(inputs)` | 최소 한 플랫폼이 설정돼야 함(Telegram은 토큰과 chat id 둘 다). 아니면 오류 문구 반환 |
+| `escapeForSlack()` | `&` `<` `>` 를 HTML 엔티티로 |
+| `escapeForDiscord()` | 백슬래시와 `*` `_` `~` 백틱, 파이프 앞에 백슬래시 |
+| `escapeForTelegram()` | MarkdownV2 예약문자(`_` `*` `[` `]` `(` `)` `~` `>` `#` `+` `-` `=` `.` `!` `{` `}` 등) 앞에 백슬래시 |
+| `formatMessageWithPrefix()` | `message_prefix`가 있으면 첫 줄 앞에 `접두사\n` 결합 |
+| `notifyAll(inputs, payloads)` | Slack·Discord·Telegram을 순서대로 확인→(dry_run이면 로그)→전송, 플랫폼별 `try/catch`, 결과 outputs 설정 |
+| `setNotificationOutputs()` / `setSkippedOutputs()` | `notification_status`(`sent`·`partial`·`failed`·`dry-run`·`skipped`)와 `failed_platforms`(쉼표 목록) 설정 |
+| `sendToSlack` / `sendToDiscord` / `sendToTelegram` | `axios.post`; Telegram은 `https://api.telegram.org/bot<토큰>/sendMessage`에 `chat_id`를 병합 |
+
+`notifyAll`의 심장은 스물몇 줄짜리 루프입니다. 페이로드를 함수로 넘기면 해당 플랫폼이 설정된 경우에만 그 시점에 빌드하므로, 안 쓰는 플랫폼의 메시지는 만들지도 않습니다.
+
+```js
+for (const target of targets) {                       // Slack · Discord · Telegram
+  if (!target.configured) { skipped.push(target.name); continue; }
+  if (dryRun) {
+    core.info(`[dry-run] ${target.name}에 전송할 페이로드: ${JSON.stringify(target.buildPayload())}`);
+    sent.push(target.name);
+    continue;
+  }
+  try {
+    await target.send(target.buildPayload());
+    sent.push(target.name);
+  } catch (error) {
+    failed.push(target.name);
+    failureReasons.push(`${target.name}: ${describeHttpError(error)}`);
+  }
+}
+// 일부 실패 → core.warning + status 'partial' / 설정 전부 실패 → status 'failed' 설정 후 throw
+```
+
+결과 규칙은 세 가지입니다. 설정된 플랫폼 전부 성공이면 `sent`, 일부 실패면 `partial`과 `core.warning`, 설정된 전부 실패면 `failed`를 먼저 `setOutput`하고 `throw`해서 런을 실패시킵니다. `dry_run=true`면 실제 전송 대신 대상 플랫폼과 JSON 페이로드를 로그로 찍고 `dry-run`으로 끝납니다. 조기 스킵 경로(플랫폼 미설정, push의 시간대·배치 대기·최소 커밋 미달)는 `setSkippedOutputs()`로 `skipped`를 남깁니다.
+
+## 4. 얇은 껍질 일곱과 `notify-on-push/lib.js` 89줄
+
+공통 코어를 걷어내고 나면 여섯 액션의 `index.js`는 54~79줄짜리 껍질입니다. 페이로드 가드(예: `if (!issue) { core.setFailed(...); return; }`), 메시지 템플릿, 플랫폼별 페이로드 빌더 세 개가 전부입니다. 예를 들어 이슈 액션의 템플릿은 이렇습니다.
+
+```js
+const buildMessage = (escapedTitle) =>
+  formatMessageWithPrefix(
+    messagePrefix,
+    `🐞 *Issue Alert* 🐞\n\n` +
+      `🔹 *Title:* ${escapedTitle}\n` +
+      `🔹 *Author:* ${issue.user.login}\n` +
+      `🔹 *State:* ${issue.state}\n` +
+      `🔹 [View Issue](${issue.html_url})`,
+  );
+await notifyAll(inputs, {
+  slack: () => ({ text: buildMessage(escapeForSlack(issue.title)) }),
+  discord: () => ({ content: buildMessage(escapeForDiscord(issue.title)) }),
+  telegram: () => ({ text: buildMessage(escapeForTelegram(issue.title)), parse_mode: 'Markdown' }),
+});
+```
+
+유일하게 두꺼운 껍질인 `notify-on-push`는 순수 헬퍼 여섯 개를 `lib.js` 89줄로 빼서 단위 테스트가 닿게 했습니다.
+
+| 함수 | 동작 |
+| --- | --- |
+| `parseTimeRange(text)` | `HH:MM-HH:MM`을 분 단위 시작·종료로. 형식이 깨지면 `NaN` |
+| `getCurrentMinutesUtc(now)` | UTC 기준 하루 몇 분(0~1439) |
+| `isWithinTimeRange(range, now)` | 경계 포함. `23:00-06:00`처럼 시작이 끝보다 크면 자정을 걸어 판정. 범위 미설정·파싱 실패는 `true`(제한 없음) |
+| `meetsMinCommitCount(commits, n)` | `commits.length >= n` |
+| `buildFileSummary(commits)` | `🔸 *Files:* +추가/~수정/-삭제` 한 줄 |
+| `calculateQualityScore(commits)` | 커밋마다 메시지 길이 10자 초과 +50, 변경 파일 10개 미만 +30 → 평균(최대 80) |
+
+`index.js`에는 이 밖에 `batch_interval`(분)을 넘긴 푸시를 `batch_data.json`에 쌓아 두는 배치 로직과, `qualityScore.toFixed(1)`로 `/100`을 붙여 찍는 표시가 있습니다. 오늘 2개 커밋(메시지 35자·파일 3개 = 80점, 메시지 8자·파일 0개 = 30점)을 넣고 `dry_run=true`로 돌린 실제 출력은 이랬습니다.
+
+```
+🎉 *New push to developjik/notify-action-hub* 🎉
+
+🔹 *Pusher:* developjik
+🔹 *Commit count:* 2
+🔸 *Files:* +2/~1/-0
+🔹 *Quality Score:* 55.0/100
+🔹 *Commits:*
+- feat: add unified notification core (by developjik)
+- fix typo (by developjik)
+🔗 [View Repository](https://github.com/developjik/notify-action-hub)
+```
+
+배치는 설계부터가 타협입니다. `batch_data.json`은 러너 워크스페이스 루트에 쓰이므로 GitHub 호스팅 러너가 초기화되면 사라집니다. README는 이 한계를 그대로 적고 `actions/cache`(`path: batch_data.json`, `key: notify-batch-${{ github.run_id }}`, `restore-keys: notify-batch-`)로 상태를 이어 붙이는 워크플로 예시를 붙였습니다. ROADMAP 4.4는 과업 지시문이 "초 단위"라고 적었는데 코드와 `action.yml`이 "분 단위"라 실제 동작 기준으로 문서화했다고 기록합니다.
+
+## 5. 워크스페이스·5잡 CI·9초 `dist` 검사·16쪽 문서 사이트
+
+**루트 워크스페이스.** 루트 `package.json`이 7개 액션을 워크스페이스로 나열하고 lockfile은 루트 `package-lock.json` 2,912줄 하나입니다. 스크립트는 `build:all`·`test`·`lint`·`format`·`format:check`·`check-dist` 6개, devDependencies는 `@eslint/js` ^10.0.1·`@vercel/ncc` ^0.38.3·`eslint` ^10.16.0·`prettier` ^3.10.2·`vitest` ^5.1.2입니다. 액션 `package.json`은 메타데이터(`main: dist/index.js`, `engines.node >=24`)와 런타임 의존성 3개, `@vercel/ncc` devDependency·`build` 스크립트만 남겼습니다.
+
+**.github/workflows/validate-actions.yml 104줄 — 5잡.**
+
+| 잡 | 하는 일 |
+| --- | --- |
+| `actionlint` | 릴리스 v1.7.12 tarball을 받아 `actionlint` 실행 |
+| `metadata` | `./scripts/validate-actions.sh` — 7개 `action.yml`의 `runs:`·`using: 'node24'`·`main: 'dist/index.js'`·`branding:`·`dist/index.js` 존재, `package.json`의 `main`과 `engines.node >=24` 교차검사 |
+| `test` | Node 24 · `npm ci` · `npm test` |
+| `lint` | Node 24 · `npm ci` · `npm run lint`(ESLint flat config, `dist`·`site` 제외) · `npm run format:check`(Prettier, printWidth 100·singleQuote) |
+| `dist-check` | Node 24 · `npm ci` · `bash scripts/check-dist.sh` |
+
+`check-dist.sh` 55줄이 이 리포의 핵심 장치입니다. 액션마다 `dist-check/`에 `npx ncc build index.js -o dist-check`로 다시 빌드한 뒤 커밋된 `dist/`와 `diff -r`로 비교하고, 다르면 액션 이름을 찍고 exit 1로 끝납니다. 소스(`index.js`·`lib.js`·`common/notify.js`)를 고치고 `dist`를 다시 빌드하지 않은 PR을 잡아내는 게 목적이고, 오늘 로컬에서 7개 액션을 9초에 검사했습니다.
+
+**.github/workflows/deploy-pages.yml 40줄.** `main`의 `site/**` 또는 워크플로 파일이 바뀌면 돕니다. 처음에는 업로드와 배포가 같은 잡이었는데, 2026-11-24 첫 시도가 `No artifacts named "github-pages" were found for this workflow run`으로 실패했습니다. 이후 `build` 잡이 `upload-pages-artifact`로 산출물을 올리고 `deploy` 잡이 `needs: build`로 이를 받아 `deploy-pages`를 실행하는 2잡 구조로 나눴고, 권한도 `build`에는 `contents: read`·`pages: read`, `deploy`에만 `pages: write`·`id-token: write`를 줍니다. `concurrency: pages`에 `cancel-in-progress: true`입니다. 사용하는 액션 다섯 개(`checkout`·`setup-node`·`configure-pages`·`upload-pages-artifact`·`deploy-pages`)는 모두 커밋 SHA로 고정돼 있습니다.
+
+**문서 사이트는 빌드 도구가 없습니다.** `site/`에 HTML 16쪽(한국어·영어 랜딩 2 + 액션 7종 × 2)과 `style.css` 465줄, `site.js` 128줄이 전부입니다. 외부 CDN·폰트·JS 요청 0개, 복사 버튼은 `navigator.clipboard`가 없거나 실패하면 `document.execCommand('copy')`로 떨어지고, 현재 페이지 링크를 `aria-current="page"`로 표시하는 게 스크립트의 전부입니다.
+
+## 6. 오늘 직접 돌린 실측
+
+2026-12-19 KST, 이 리눅스 컨테이너에서 `main`(`59c230f`)을 클론해 돌렸습니다. 이 컨테이너의 Node는 **v26.15.1**(npm 11.21.3)이라 CI의 Node v24.22.3과 메이저가 다릅니다.
+
+| 명령 | 결과 |
+| --- | --- |
+| `npm ci` | 174패키지 설치(7초), `audit` 182패키지 — 취약점 5건(중 2·높음 2·치명 1) |
+| `npm test` | **2파일 45개 통과·0 실패**(517ms) — `notify.test.js` 26 · `notify-on-push.test.js` 19 |
+| `npm run lint` | `eslint .` 오류 0 |
+| `npm run format:check` | `All matched files use Prettier code style!` |
+| `bash scripts/validate-actions.sh` | `All action metadata checks passed (7 actions).` |
+| `bash scripts/check-dist.sh` | 7개 액션 `dist is fresh`, 9초 |
+| 문서 사이트 `curl` ×16 | 16/16 HTTP 200 (랜딩 8,479 B · English 8,430 B 포함) |
+
+테스트 45개의 분포는 이렇습니다.
+
+| 파일 | 개수 | describe별 |
+| --- | --- | --- |
+| `tests/notify.test.js` 376줄 | 26 | `escapeForSlack` 3 · `escapeForDiscord` 3 · `escapeForTelegram` 3 · `validateNotificationPlatforms` 3 · `getNotificationInputs` 1 · `formatMessageWithPrefix` 2 · `setSkippedOutputs` 1 · `notifyAll` 10 |
+| `tests/notify-on-push.test.js` 149줄 | 19 | `parseTimeRange` 3 · `getCurrentMinutesUtc` 1 · `isWithinTimeRange` 5 · `meetsMinCommitCount` 2 · `buildFileSummary` 2 · `calculateQualityScore` 6 |
+
+`common/notify.js` 테스트는 `createRequire`로 CommonJS 인스턴스를 얻고 `axios.post`·`@actions/core`를 `vi.spyOn`으로 갈아 끼워 성공·일부 실패·전체 실패·미설정 스킵·lazy 페이로드·`dry_run`·outputs까지 확인합니다. push 테스트는 가짜 `Date`로 `09:00-17:00` 경계와 자정 걸침 `23:00-06:00`을 고정합니다.
+
+번들 7개는 이렇게 생겼습니다(각각 ncc 산출물 하나).
+
+| 액션 | `dist/index.js` 바이트 | 줄 수 |
+| --- | --- | --- |
+| `notify-on-branch-delete` | 1,675,453 | 44,592 |
+| `notify-on-commit-comment` | 1,675,569 | 44,600 |
+| `notify-on-failure` | 1,675,246 | 44,586 |
+| `notify-on-issue` | 1,675,594 | 44,601 |
+| `notify-on-pr` | 1,675,569 | 44,599 |
+| `notify-on-push` | 1,686,094 | 44,829 |
+| `notify-on-release` | 1,675,988 | 44,611 |
+| 합계 | **11,739,513** | **312,418** |
+
+**dry-run 프로브.** `@actions/core`·`@actions/github`·`axios`를 가짜 객체로 바꿔 끼우고 `INPUT_*` 환경변수로 입력을 넣어 일곱 액션의 `run()`을 실제로 돌렸습니다. 웹훅 자격증명이 없어 실제 전송 대신 `dry_run=true` 로그와 axios 스파이로만 확인한 결과입니다.
+
+- 이슈 제목을 `Fix [login](https://evil.example) *bold* _x_ <tag>`로 주면 플랫폼마다 이렇게 갈립니다.
+  - Slack: `Fix [login](https://evil.example) *bold* _x_ &lt;tag&gt;` — `& < >`만 엔티티로 바뀌고 Markdown 링크는 그대로
+  - Discord: `Fix [login](https://evil.example) \*bold\* \_x\_ <tag>` — `* _`는 백슬래시, 꺾쇠는 그대로
+  - Telegram: `Fix \[login\]\(https://evil\.example\) \*bold\* \_x\_ <tag\>` + `parse_mode: 'Markdown'`
+- push에 커밋 2개(`message`·`url`·`author`·`added/modified/removed`만 있고 `html_url`은 없는 GitHub 웹훅 모양)를 넣으면 `include_diff_links=true`여도 `[View Diff]` 링크가 붙지 않았고, `Quality Score: 55.0/100`이 찍혔고, `batch_data.json`에 `{"events":[],"lastSent":1797674841028}`이 남았습니다.
+- 이슈 액션 dry-run의 `outputs`는 `{"notification_status":"dry-run","failed_platforms":""}`이었습니다.
+
+**`npm audit`의 다섯 건**은 두 갈래입니다. 치명 1건은 dev 의존성 `cross-spawn`(Windows 명령 주입, `dist`에는 문자열 0회)이고, 나머지 4건(중 2·높음 2)은 운영 의존성 경로 `@actions/github` 6.0.1 → `@actions/http-client` 2.2.3 → `undici` 5.29.0 → `@fastify/busboy` 2.1.1입니다. `undici`는 ncc 번들에 들어 있어 `notify-on-issue/dist/index.js`에서 `busboy` 문자열이 11회 잡힙니다.
+
+## 7. CI·PR·Dependabot 이력
+
+2026-12-19 기준 GitHub API로 센 워크플로 실행은 총 155회입니다.
+
+| 워크플로 | 실행 | 성공 | 실패 | 메모 |
+| --- | --- | --- | --- | --- |
+| `Validate actions` | 83 | 31 | **52** | 실패 52 전부 `pull_request`, 전부 Dependabot 브랜치. `push` 실행 13회는 13/13 성공 |
+| (구) `Metadata Consistency` | 10 | 6 | 4 | 2026-04~05 |
+| (구) `Validate actions metadata` | 5 | 4 | 1 | 2026-05 |
+| (구) `Validate Action Metadata`·`Metadata Lint`·`Validate Actions` | 3 | 0 | 3 | 2026-04, 이름을 바꿔 가며 시도 |
+| `Deploy docs to GitHub Pages` | 4 | 3 | 1 | 실패 1은 2026-11-24 `45330165939` |
+| Dependabot Updates | 50 | 50 | 0 | 의존성 스캔 |
+
+마지막 `Validate actions` 실행 `48928143908`은 `59c230f` 푸시로 2026-12-12T03:59:02Z에 시작해 04:03:13Z에 끝났습니다(4분 11초, Node v24.22.3). 잡별로는 `metadata` 4초(04:01:04~08Z), `dist-check` 21초(04:01:13~34Z), `actionlint` 5초(04:02:11~16Z), `test` 8초(04:02:17~25Z), `lint` 11초(04:03:02~13Z)입니다. 다섯 잡이 큐에서 나뉘어 돌아 전체 벽시계는 4분이지만, 잡 하나하나는 4~21초입니다.
+
+PR은 총 72개, 머지 19개(developjik 15·dependabot 4), 닫힘 53개입니다. 닫힘 53개 중 50개가 Dependabot PR이고, PR #6·#7·#8 세 개는 메타데이터 CI를 만들며 열었던 중복 PR로, "superseded by #10"이라는 코멘트와 함께 닫혔습니다. 이슈 0개, 릴리스 0개, 태그는 `v2` 하나(annotated 태그 `2ddde4e` → 커밋 `e1aafbe`, 2026-11-22 20:39:30 KST, "v2 — node24 runtime")입니다.
+
+**Dependabot PR이 52번 CI에서 죽은 이유**는 lockfile 하나입니다. 이 리포는 루트 `package-lock.json` 하나를 쓰는 워크스페이스인데, Dependabot의 디렉터리별 npm 항목(`/notify-on-push` 등)은 그 디렉터리의 `package.json`만 고치고 루트 lockfile은 갱신하지 않았습니다. 그러면 모든 잡의 첫 단계인 `npm ci`가 `EUSAGE — Missing: notify-on-… from lock file`로 죽어 코드 검증까지 가지 못했습니다. 2026-10-25의 30개, 11-02의 7개, 12-02의 10개, 12-06의 5개가 모두 이 모양입니다.
+
+| 시각 (KST) | PR | 커밋 | 무엇을 바꿨나 |
+| --- | --- | --- | --- |
+| 2026-10-25 | #12~#46 (35개) | — | github-actions 5개(성공·닫힘) + npm 30개(`npm ci` EUSAGE 실패·닫힘) |
+| 2026-11-02 06:58 | #47~#53 (7개) | — | axios 1.21.0 per-directory 7개 실패·닫힘 |
+| 2026-11-18 07:37 | #54 | `136f475` | axios 1.21.0 일괄(7개 `package.json`+lock+dist 재번들) |
+| 2026-12-02 07:15 | #58~#67 (10개) | — | axios 1.21.1 per-directory 7개 실패·닫힘 + vitest 5.1.2·eslint 10.16.0·prettier 3.10.1 열림(뒤에 #64·#65 머지, #67 닫힘) |
+| 2026-12-06 21:55 | #68 | `bd3d1ea` | `dependabot.yml` npm을 루트 1엔트리로 (9엔트리 → 2엔트리) |
+| 2026-12-06 21:56 | #69 | `2f206fb` | axios 1.21.1 전 워크스페이스(15파일 +239/−155) |
+| 2026-12-06 22:01 | #64 | `c4f2ce4` | vitest 4.1.12 → 5.1.2 |
+| 2026-12-06 22:04 | #72 | `52df545` | workspaces를 `common`+`notify-on-*` 글롭에서 명시 경로 7개로 |
+| 2026-12-06 22:07 | #65 | `1c637f4` | eslint 10.13.0 → 10.16.0 |
+| 2026-12-12 12:58 | #70 | `4dc97f0` | actions/setup-node 7.1.0 → 7.2.0 |
+| 2026-12-12 12:59 | #71 | `59c230f` | prettier 3.9.10 → 3.10.2 |
+
+PR #68이 원인(디렉터리별 감시)을 지우고, #72가 "Dependabot이 글롭 `notify-on-*`를 확장하지 못해 워크스페이스 매니페스트를 놓치던 문제"를 없앴습니다. 그 뒤 Dependabot PR 네 개(#64·#65·#70·#71)가 CI를 통과해 머지됐습니다. 지난 50개 닫힘과 대비되는 숫자입니다.
+
+한 가지 더, **`@v2` 태그가 가리키는 커밋은 `e1aafbe`(2026-11-22)** 입니다. 그 뒤 `main`에 들어온 axios 1.21.1(PR #69), CI 액션 SHA 고정, Dependabot 정리는 `@v2` 사용자에게 전달되지 않습니다. README·사이트의 모든 예시가 `developjik/notify-action-hub/notify-on-*@v2`를 쓰고, 레지스트리(또는 태그를 옮겨야만) 갱신 없이는 바뀌지 않습니다.
+
+## 8. 직접 확인한 어긋남과 남은 한계
+
+코드·문서·사이트를 나란히 읽고 직접 돌려 보며 찾은 자리들입니다.
+
+- **ROADMAP이 아직 "배포 전"인 척합니다.** `docs/ROADMAP.md` 5.6은 `[ ] GitHub 저장소 Settings → Pages → Source를 "GitHub Actions"로 변경`입니다. 그런데 Pages는 2026-10-25부터 세 번 성공 배포됐고 오늘 16쪽이 전부 200을 돌려줍니다.
+- **ROADMAP 숫자 셋이 옛 값입니다.** 3.1은 "테스트 2파일 37케이스"(지금 45), 3.4는 "npm `/` 및 7개 액션 디렉터리 = 8엔트리"(PR #68 뒤 루트 1엔트리), 3.5는 스크립트 `test:all`(실제 스크립트 이름은 `test`). Phase 4.6·4.7은 구현하지 않고 "보류" 결정만 적었는데 체크는 `[x]`입니다.
+- **README 세 곳의 워크스페이스 설명이 틀렸습니다.** `README.md` 23번 줄, `README.en.md` 23번 줄, `CONTRIBUTING.md` 8번 줄이 "npm 워크스페이스(`common` + `notify-on-*`)"라고 쓰지만 `common/package.json`은 추적 파일에 없고, 실제 `workspaces`는 PR #72에서 명시한 7개 경로입니다. `common`은 번들에 인라인되는 공유 소스 폴더입니다.
+- **"품질 점수 0~100"은 사실 최대 80입니다.** `notify-on-push/README.md` 68번 줄·`README.en.md` 69번 줄·사이트 푸시 페이지가 0~100이라 적지만, 코드는 메시지 10자 초과 +50, 변경 파일 10개 미만 +30이라 커밋당 상한이 80이고 표시만 `55.0/100`처럼 `/100`을 붙입니다.
+- **Telegram 이스케이프가 규칙과 모드가 어긋납니다.** `escapeForTelegram`은 MarkdownV2 예약문자(`_` `*` `[` `]` `(` `)` `~` `>` `#` `+` `-` `=` `.` `!` `{` `}` 등)를 백슬래시로 이스케이프하는데, 7개 액션 모두 `parse_mode: 'Markdown'`(레거시)을 보냅니다. Telegram Bot API 문서상 레거시 Markdown에서 백슬래시로 이스케이프할 수 있는 문자는 `_` `*` `[` 와 백틱뿐이라, 제목의 `.` `!` `(` `)` `>` 앞에 붙은 백슬래시가 글자로 남습니다. dry-run 페이로드와 테스트 이름("MarkdownV2 예약문자를 이스케이프한다")이 이 불일치를 그대로 보여 줍니다.
+- **세 플랫폼이 같은 굵게 표시(`*제목*`)를 씁니다.** Discord의 굵게는 `**제목**`이고 홑 별표는 기울임입니다. 템플릿을 플랫폼별로 바꾸지 않고 `buildMessage(escape)` 하나로 세 곳에 보내기 때문입니다. 또 Discord 링크 문법 `[text](url)`은 Discord에서는 되지만 Slack mrkdwn 링크는 `<url|text>`라, Slack에 나가는 `[View Issue](https://…)`는 라벨이 일반 텍스트로 렌더될 가능성이 높습니다(코드·dry-run 기준, 실제 웹훅 전송은 미확인).
+- **Discord 이스케이프 범위가 좁습니다.** `escapeForDiscord` 정규식은 백슬래시·`*`·`_`·`~`·백틱·`|` 여섯 문자만 다룹니다. Discord 마스크 링크 `[text](url)`와 `@everyone`·`<@id>` 멘션은 손대지 않습니다. Slack 이스케이프가 `& < >`만 다루는 것은 Slack 링크 문법을 막기에 충분하지만(꺾쇠를 엔티티로 바꾸므로), Discord 쪽은 그렇지 않습니다.
+- **`notify-on-commit-comment`의 이벤트가 다릅니다.** `action.yml`은 "commit receives a comment", 코드는 `payload.comment`를 읽는데, README 한/영과 사이트는 `on: issue_comment` 예시를 줍니다. `issue_comment`는 이슈·PR 댓글 이벤트이고 커밋 댓글은 `commit_comment`입니다(두 페이로드 모두 `comment` 객체가 있어 코드는 그대로 돕니다). README대로 붙이면 커밋 댓글이 아니라 이슈·PR 댓글에 알림이 갑니다.
+- **push의 diff 링크는 붙지 않습니다.** `include_diff_links`는 `c.html_url`이 있을 때만 `[View Diff](url)`를 붙이는데, GitHub push 웹훅의 커밋 객체는 `url`만 있고 `html_url`은 없습니다(공식 문서·예시 페이로드). `url`만 가진 웹훅 모양 페이로드로 dry-run해도 링크가 붙지 않는 것을 확인했습니다.
+- **시간대 오타가 조용히 게이트를 끕니다.** `notify_time_range`가 파싱되지 않으면 `isWithinTimeRange`가 `true`(제한 없음)를 돌려줍니다(`'broken'` → `true`를 테스트가 고정). 반대로 `25:00-99:00`처럼 숫자로만 파싱되면 게이트가 항상 닫혀 알림이 0건이 됩니다. 어느 쪽도 경고를 내지 않습니다.
+- **HTTP 타임아웃과 재시도가 없습니다.** `axios.post`에 `timeout`을 주지 않았습니다. 응답 없는 웹훅 하나가 잡을 끝까지 붙잡거나 실패로 만들 수 있고, 실패 후 재시도는 없습니다.
+- **테스트 45개는 껍질을 실행하지 않습니다.** 커버하는 것은 `common/notify.js`와 `notify-on-push/lib.js`뿐입니다. 7개 `index.js`의 `run()`(페이로드 가드·메시지 템플릿·플랫폼별 빌더)과 커밋된 `dist/` 번들은 테스트가 불러 보지 않습니다. 오늘의 dry-run 프로브를 테스트로 옮기면 이 구멍을 메울 수 있습니다.
+- **`dry_run` 안에서도 `hasCommits`는 항상 참입니다.** 이벤트를 방금 push했으므로 커밋 0개 분기는 도달하지 않는다고 주석이 인정합니다.
+- **배치 상태는 러너와 함께 사라집니다.** `batch_data.json`은 워크플로에 `actions/cache` 스텝을 넣어야 유지됩니다(README에 명시).
+- **버전 표기가 두 벌입니다.** 루트와 7개 `package.json`은 모두 `1.0.0`인데 태그는 `v2`이고, `v2`는 11-22 커밋에 고정이라 그 뒤 수정(axios 1.21.1 포함)이 `@v2`에 없습니다.
+- **`npm audit`이 경고를 냅니다.** 전체 5건(치명 1). 치명 `cross-spawn`은 dev 의존성이고 `dist`에는 없지만, 운영 의존성 4건(중 2·높음 2)은 `@actions/github` 6.0.1 → `@actions/http-client` → `undici` 5.29.0 → `@fastify/busboy` 2.1.1 경로이고 번들에 `undici`가 들어 있습니다. `npm audit fix`가 가능하다고 보고합니다.
+- **사이트 표는 오늘 일치하지만 생성기가 없습니다.** 14개 액션 페이지의 입력 표를 `action.yml` 7개와 전수 대조해 불일치 0건을 확인했는데, 리포에는 사이트를 만들거나 `action.yml`과 대조하는 스크립트가 없습니다(스크립트는 `validate-actions.sh`·`check-dist.sh` 둘뿐). 커밋 메시지의 "action.yml 메타데이터로 생성"은 일회성 작업이고, 다음에 입력을 추가하면 손으로 고쳐야 합니다.
+- **미확인.** 실제 Slack·Discord·Telegram 웹훅으로의 전송(자격증명이 없어 dry-run과 axios 스파이로만 확인), GitHub 호스팅 러너의 Node 24에서 실행(이 컨테이너에 Node 24가 없어 v26.15.1로 대체), Pages 설정을 사람이 언제 바꿨는지(ROADMAP 5.6은 미체크).
+
+## 9. 마치며
+
+notify-action-hub에서 다시 확인한 것은, **"작은 액션 일곱 개"라는 말이 실제로는 번들 11.7MB·문서 사이트 16쪽·CI 5잡을 진다**는 점입니다. 그래서 중심을 다섯 곳에 두었습니다. ① `common/notify.js` 265줄에 웹훅 마스킹·플랫폼 검증·이스케이프·실패 격리·dry_run·outputs를 모으고 액션은 54~79줄 껍질로 두는 경계, ② push만 `lib.js` 89줄의 순수 헬퍼로 빼 45개 테스트가 닿게 한 것, ③ 루트 워크스페이스 하나와 커밋된 `dist`를 `check-dist.sh`가 9초에 대조하는 안전장치, ④ actionlint·metadata·test·lint·dist-check 다섯 잡 CI, ⑤ 16쪽 무빌드 문서 사이트와 SHA로 고정한 Pages 2잡 배포입니다. 그 결과가 공통 265줄 + 액션 687줄, 테스트 45개, `dist` 7개 11,739,513 B, 그리고 Dependabot PR 50개를 닫게 한 lockfile 교훈입니다.
+
+다만 `@v2` 태그는 11-22에 멈춰 있고, Telegram 백슬래시는 레거시 Markdown에서 글자로 남을 것이며, `commit_comment` 대신 `issue_comment`를 적은 README와 `html_url`을 찾는 diff 링크는 여전히 남아 있습니다. 다음에 손댄다면 순서는 이렇겠습니다 — `parse_mode`를 `MarkdownV2`로 올리고 템플릿을 플랫폼별로 나누기, `commit_comment`·`url` 수정, `v2` 태그 재발행(또는 `v2.1`), README·ROADMAP의 숫자 맞추기, 그리고 dry-run 프로브를 vitest로 옮기기입니다.
+
+자주 쓰게 될 명령 여섯 줄로 끝냅니다.
+
+```bash
+npm ci                                  # 174 packages
+npm test                                # 45 passed (vitest 5.1.2)
+npm run lint && npm run format:check    # ESLint + Prettier
+bash scripts/validate-actions.sh        # 7 actions metadata
+bash scripts/check-dist.sh              # 7 dist bundles fresh (~9s)
+npm run build:all                       # rebuild dist after source changes
+```
+
+- 코드: [github.com/developjik/notify-action-hub](https://github.com/developjik/notify-action-hub) (MIT)
+- 문서: [docs 사이트](https://developjik.github.io/notify-action-hub/) · [docs/ROADMAP.md](https://github.com/developjik/notify-action-hub/blob/main/docs/ROADMAP.md) · [common/notify.js](https://github.com/developjik/notify-action-hub/blob/main/common/notify.js)
+- 함께 보기: [plugin-tools 구축기](/posts/plugin-tools-build-log) · [harness-bench 구축기](/posts/harness-bench-build-log) · [ballroom 구축기](/posts/ballroom-build-log) · [agent-lounge 구축기](/posts/agent-lounge-build-log) · [에이전트 툴링 9종을 npm에 공개했습니다](/posts/agent-tooling-suite-on-npm) · [Claude Code 확장 설계](/posts/claude-code-hooks-skills-guide)
