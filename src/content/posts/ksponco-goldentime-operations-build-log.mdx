@@ -235,15 +235,19 @@ summary: 2025년 요일×시간 패턴 예측을 11/21~12/20 실측(30분 수집
 이 글의 수치는 2026-12-20 14시경 KST에 새 클론과 `gh api`로 직접 세고 Node 20.20.2로 실행해 확인했습니다. 재현 명령은 아래와 같습니다.
 
 ```bash
-# 1) 클론과 커밋 집계 (711커밋 중 봇 610·스냅샷 606)
+# 1) 클론과 커밋 집계 (711커밋 중 봇 610·스냅샷 606) — 이 글의 기준 스냅샷 8ac5321로 고정
 git clone --quiet https://github.com/developjik/ksponco-goldentime.git && cd ksponco-goldentime
+git checkout --quiet 8ac5321
 git log --format='%an' origin/main | sort | uniq -c | sort -rn                 # 작성자별 610·82·13·6
 git log --format='%s' origin/main | grep -c '실시간 주차현황 스냅샷 갱신'     # 606
 git log --reverse --format='%h %ad %s' --date=iso-strict origin/main | head -5
 
-# 2) 워크플로 실행 전수 (1,352행) — 이벤트별로 나눠 센다
-gh api --paginate '/repos/developjik/ksponco-goldentime/actions/runs?per_page=100' \
-  --jq '.workflow_runs[] | [.id,.name,.event,.conclusion,.created_at,.run_started_at,.updated_at,.head_sha,.run_number,.run_attempt,.triggering_actor.login] | @tsv'
+# 2) 워크플로 실행 전수 — 이 글 측정 시각(2026-12-20 14:00 KST = 05:00Z)까지 생성분만 자른다
+#    (REST actions/runs 는 created 필터를 쓰면 1,000행에서 페이지가 멈춰 gh run list(GraphQL)로 센다)
+gh run list -R developjik/ksponco-goldentime --limit 1500 \
+  --json databaseId,name,event,conclusion,createdAt,headSha,number,attempt,workflowName \
+  --jq '[.[] | select(.createdAt <= "2026-12-20T05:00:00Z")] | length'            # 1352
+# 이벤트별: dynamic 21 · pull_request 64 · push 38 · schedule 73 · workflow_dispatch 546 · workflow_run 610
 
 # 3) 실측 포인트·간격·이상치 (608포인트)
 node -e '
