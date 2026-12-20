@@ -1,0 +1,395 @@
+---
+title: 'GitHub Actions 워크플로 위생 횡단 실측기 — 24개 리포 57파일·98잡, SHA 핀 235/261, 크론 지연 중앙값 5.6시간'
+date: '2026-12-21'
+description: '2026-12-21 00시 15분경 KST에 developjik 공개·비포크 리포 29개(워크플로 보유 24곳)의 기본 브랜치 HEAD에서 .github/workflows/*.yml 57파일(최상위 56 + plugin-tools 하위 1, 3,550줄·117,911 B)과 잡 98개를 전수 실측했습니다. 트리거는 push 44·pull_request 35·workflow_dispatch 30·schedule 6·workflow_run 1이고, 최상위 permissions는 54/57파일에 선언돼 49개가 contents: read 단독입니다. 쓰기 스코프 42회 중 write-all은 0건이고, write를 가진 25개 워크플로 중 20개가 잡 단위로만 선언합니다. uses: 261참조 중 40자 SHA 핀은 235개(90.0%), 태그 참조는 26개(10.0%, 7개 리포 10개 워크플로)입니다 — EP 34의 56파일·259참조를 57파일·261참조로 다시 세면 90.7%에서 90.0%로 내려갑니다(하위 test.yml의 태그 2개). pull_request_target 0건, run 블록 290개 안의 github.event.* 보간 0건, persist-credentials: false는 checkout 90곳 중 5곳(5.6%)이고, concurrency 27/57, timeout-minutes 17/98잡(81잡이 기본 6시간에 기댐)입니다. 러너는 ubuntu-latest 90/98잡, Node는 22 계열 60·20 계열 27·24 3(매트릭스 확장 90조합)이고 Rust 3개 리포는 dtolnay/rust-toolchain 11참조를 모두 SHA로 핀했습니다. schedule: 6개는 모두 active이고, 일일 크론 5개의 schedule 실행 308회는 슬롯 312개 중 4개(1.3%)를 빼고 전부 돌았지만 지연 중앙값이 워크플로별 4.2–7.3시간(전체 5.6시간·최근 30일 7.5시간, 최대 23.5시간)이고, ksponco-goldentime의 30분 크론은 1,377슬롯 중 75회(5.4%, 하루 2.62회)만 실행됐습니다.'
+tags: ['GitHub Actions', 'CI/CD', '보안', '운영', '품질']
+series: 'build-logs'
+seriesPart: 41
+---
+
+# GitHub Actions 워크플로 위생 횡단 실측기 — 24개 리포 57파일·98잡, SHA 핀 235/261, 크론 지연 중앙값 5.6시간
+
+[공개 리포 29개 Dependabot·CI 횡단 실측기](/posts/dependabot-ci-cross-repo-audit)(EP 34)는 29개 리포의 실행 횟수·성공률·열린 PR을 가로질렀고, [README·문서 드리프트 횡단 실측기](/posts/readme-doc-drift-cross-repo-audit)(EP 40)는 그 리포들의 설명서를 봤습니다. 이번 EP 41은 워크플로 파일 그 자체 — `.github/workflows/*.yml` 안에 적힌 **권한·액션 핀·동시성·타임아웃·크론**을 57개 파일, 98개 잡 전수로 잽니다. EP 34가 위생 지표 네 줄을 곁들였다면, 이 글은 그 줄들을 잡 단위까지 열어 실제로 필요한 권한인지, 누가 핀을 빠뜨렸는지, 크론이 몇 시간·몇 퍼센트로 어긋나는지를 봅니다.
+
+이 글은 2026년 12월 21일 00시 15분경(KST)에 `developjik` 공개·비포크 리포 29개의 기본 브랜치 `HEAD`에서 워크플로 57파일(최상위 56 + `plugin-tools` 하위 1, 합계 3,550줄·117,911 B)과 잡 98개를 Git Trees·Contents API로 전수 수집해 쓴 기록입니다. `schedule` 워크플로 6개의 실행 이력은 Actions API의 `event=schedule`로 전부(383회) 받았고, 권한·핀·크론 지연은 YAML 원문과 실행의 `created_at`에서 직접 계산했습니다. 추측한 수치는 없습니다.
+
+결론부터 말하면 이렇습니다. 최소 권한은 거의 습관이 됐습니다 — 최상위 `permissions:`를 54/57파일(94.7%)에 선언했고 그중 49개가 `contents: read` 단독이며 `write-all`은 0건입니다. 그 옆의 위생은 들쭉날쭉합니다. `uses:` 261참조 중 40자 SHA 핀은 235개(90.0%)이고 나머지 26개는 태그 참조인데, 그 26개가 7개 리포 10개 워크플로에 몰려 있습니다(`damon-chat-desk` 11·`agent-lounge` 5·`developjik` 4·`ballroom` 2·`plugin-tools` 2·`proofshot` 1·`sqlite-graph-mcp` 1). `concurrency`는 27/57파일(47.4%), `timeout-minutes`는 98잡 중 17잡(17.3%)뿐이고 나머지 81잡은 기본 6시간에 기댑니다. `pull_request_target` 0건, `run:` 안의 `github.event.*` 보간 0건은 깨끗하지만, `persist-credentials: false`는 `actions/checkout` 90곳 중 5곳(5.6%)입니다. 그리고 크론입니다 — `schedule` 워크플로 6개는 하나도 비활성화돼 있지 않고 일일 크론 5개는 슬롯 312개 중 308개(98.7%)를 채웠는데, 그 308회의 지연은 중앙값 5.6시간·최대 23.5시간이고 최근 30일만 보면 중앙값 7.5시간입니다. `ksponco-goldentime`의 30분 크론은 1,377슬롯 중 75회(5.4%, 하루 2.62회)만 돌았습니다.
+
+이 글의 순서는 ① 한눈에 — 10개 지표 ② 수집 범위와 재현 명령 ③ 24개 리포 57파일·98잡 분포 ④ 권한 위생 — 54/57 선언, 넓게 잡은 곳 2건 ⑤ 액션 핀닝 — SHA 235/261, 태그 26 ⑥ 주입·자격증명 표면 — `pull_request_target` 0, `persist-credentials` 5/90 ⑦ 안정성·비용 — `concurrency` 27/57, `timeout` 17/98, 러너·Node·Rust ⑧ `schedule` 크론 실측 — 5.6시간 지연과 5.4% 실행 ⑨ 원인·잘 지킨 것·재발 방지 8줄 ⑩ 검증 방법과 한계입니다.
+
+## 1. 한눈에 — 57파일·98잡, 10개 지표
+
+| 구분 | 실측값 (2026-12-21 00:15 KST) |
+| --- | --- |
+| 범위 | `developjik` 공개·비포크 리포 29개(아카이브 1 `Classy` 포함) 중 워크플로 보유 24곳 — 파일 57(최상위 56 + `plugin-tools` 하위 1) · 3,550줄 · 117,911 B · 잡 98개 |
+| 트리거(파일 내 선언 수) | `push` 44 · `pull_request` 35 · `workflow_dispatch` 30 · `schedule` 6 · `workflow_run` 1 — 합 116, 파일당 평균 2.0 |
+| 최상위 `permissions:` | 54/57 선언(94.7%) — `contents: read` 단독 49 · `contents: write` 2 · `contents: read`+`issues: write`+`pull-requests: write` 2 · `contents: read`+`pages: write`+`id-token: write` 1 · 선언 없음 3 |
+| 쓰기 스코프 | 잡 단위 `permissions:` 재선언 36/98잡(36.7%) · write 스코프 42회(`contents` 11·`pages` 11·`id-token` 13·`issues` 3·`actions` 2·`pull-requests` 2) · `write-all` 0 · write 보유 워크플로 25/57 |
+| `uses:`와 SHA 핀 | 261참조 · 19개 액션 · 29개 고유 ref · SHA 핀 235(90.0%) · 태그 26(10.0%) · 전부 핀한 워크플로 47/57(82.5%) · 리포 17/24(70.8%) |
+| 침해면 | `pull_request_target` 0 · `run:` 블록 290개 중 `github.event.*` 보간 0 · `persist-credentials: false` 5/90(5.6%, 3개 워크플로) · `workflow_run` 1(같은 리포 `main`, 결론 검사) |
+| `concurrency` | 27/57파일(47.4%) · 15개 리포 · `cancel-in-progress: true` 17 / `false` 10 · `pull_request` 트리거 35개 중 10개(28.6%) |
+| `timeout-minutes` | 17/98잡(17.3%) · 17개 워크플로 · 13개 리포 · 나머지 81잡은 기본 360분 · 스텝 단위 0 |
+| 러너·Node·Rust | `ubuntu-latest` 90/98잡 · Node 매트릭스 확장 90조합(22 계열 60 · 20 계열 27 · 24 3) · `dtolnay/rust-toolchain` 11참조 전부 SHA 핀 |
+| `schedule` 크론 | 6개(3개 리포, 전부 `active`) — 일일 5개는 슬롯 312개 중 308회(98.7%), 지연 중앙값 5.6시간(최근 30일 7.5시간·최대 23.5시간) · 30분 크론 1개는 1,377슬롯 중 75회(5.4%) |
+
+표에서 먼저 읽히는 것은 세 가지입니다. 첫째, **쓰기 권한은 좁혀 쓰는 습관이 자리 잡았습니다**. write를 가진 25개 워크플로 중 20개가 잡 단위로만 write를 선언하고 `write-all`은 한 건도 없습니다. 둘째, **핀닝·`timeout`·`concurrency`는 리포에 따라 크게 갈립니다**. 57파일 중 47파일이 전부 SHA 핀인데 태그 참조 26개가 7개 리포에 몰려 있고, 타임아웃이 없는 81잡 중 11개 리포는 타임아웃을 한 번도 쓰지 않았습니다. 셋째, **크론은 켜져 있는데 시간을 못 지킵니다** — 일일 크론은 실행 자체를 98.7% 해 주지만 지연 중앙값이 5.6시간(4.2–7.3시간)에 최대 23.5시간까지 밀리고, 30분 크론은 94.6%가 버려집니다.
+
+## 2. 수집 범위와 재현 명령 — 29개 리포, 워크플로 57파일
+
+리포 목록·트리·워크플로 원문·`schedule` 실행 이력은 모두 `gh api`로 받았습니다. 아래 블록은 이 글에 포함된 것만으로 그대로 다시 돌릴 수 있고, macOS 기본 sh/bash와 Linux에서 동작합니다(탭 구분 대신 공백 구분, GNU 전용 옵션 없음). 4번 블록의 YAML 파싱만 PyYAML을 씁니다(`python3 -c 'import yaml'`이 실패하면 `pip install pyyaml`).
+
+```bash
+# 1) 공개·비포크 리포 29개 → repos.tsv ("이름 기본브랜치")
+gh api --paginate "users/developjik/repos?per_page=100&type=owner" \
+  --jq '.[] | select(.fork==false and .private==false) | "\(.name) \(.default_branch)"' > repos.tsv
+
+# 2) 모든 워크플로 경로(하위 플러그인 경로 포함) → wf_index.tsv ("리포 경로")
+while read -r repo branch; do
+  gh api "repos/developjik/$repo/git/trees/$branch?recursive=1" </dev/null \
+    --jq '.tree[] | select(.type=="blob") | .path | select(test("(^|/)\\.github/workflows/.*\\.ya?ml$"))' \
+    | sed "s|^|$repo |"
+done < repos.tsv > wf_index.tsv
+
+# 3) 각 워크플로 원문 내려받기 → wf/<repo>/<path>
+while read -r repo path; do
+  mkdir -p "wf/$repo/$(dirname "$path")"
+  gh api "repos/developjik/$repo/contents/$path" </dev/null -H 'Accept: application/vnd.github.raw' > "wf/$repo/$path"
+done < wf_index.tsv
+
+# 4) 트리거·권한·uses 핀·concurrency·timeout·persist-credentials·Node 집계 (PyYAML)
+python3 - <<'PY'
+import pathlib, re, yaml
+from collections import Counter
+
+class L(yaml.SafeLoader): pass
+for ch in list(L.yaml_implicit_resolvers):          # 'on'을 bool이 아닌 문자열 키로 읽는다
+    L.yaml_implicit_resolvers[ch] = [(t, r) for t, r in L.yaml_implicit_resolvers[ch] if t != 'tag:yaml.org,2002:bool']
+L.add_constructor('tag:yaml.org,2002:bool', lambda s, n: s.construct_scalar(n).lower() in ('true', 'yes', 'on'))
+
+files = sorted(pathlib.Path('wf').rglob('*.y*ml'))
+trig, top_perm, writes, persist, node = Counter(), Counter(), Counter(), Counter(), Counter()
+jobs_total = uses = pinned = conc = conc_true = timeout_jobs = run_steps = 0
+run_exprs = []
+for p in files:
+    d = yaml.load(p.read_text(), Loader=L)
+    on = d.get('on')
+    for t in ([on] if isinstance(on, str) else list(on) if isinstance(on, list) else list((on or {}).keys())):
+        trig[t] += 1
+    tp = d.get('permissions')
+    top_perm['없음' if tp is None else tp if isinstance(tp, str) else ','.join(f'{k}:{v}' for k, v in tp.items())] += 1
+    if isinstance(tp, dict):
+        for k, v in tp.items():
+            if v == 'write': writes[k] += 1
+    c = d.get('concurrency')
+    if c is not None:
+        conc += 1
+        conc_true += str(c.get('cancel-in-progress') if isinstance(c, dict) else None).lower() == 'true'
+    for j in (d.get('jobs') or {}).values():
+        jobs_total += 1
+        timeout_jobs += j.get('timeout-minutes') is not None
+        for k, v in (j.get('permissions') or {}).items():
+            if v == 'write': writes[k] += 1
+        mx = (j.get('strategy') or {}).get('matrix') or {}
+        for s in (j.get('steps') or []):
+            if not isinstance(s, dict):
+                continue
+            u = s.get('uses')
+            if u:
+                uses += 1
+                pinned += bool(re.fullmatch(r'[0-9a-f]{40}', u.rsplit('@', 1)[-1]))
+            if u and 'actions/setup-node' in u:
+                nv = str((s.get('with') or {}).get('node-version', ''))
+                if 'matrix.node' in nv and isinstance(mx.get('node'), list):
+                    vals = [str(x) for x in mx['node']]
+                elif 'matrix.runtime' in nv and isinstance(mx.get('runtime'), list):
+                    vals = [str(x) for x in mx['runtime']]
+                else:
+                    vals = [nv]
+                for v in vals:
+                    node[v] += 1
+            if u and u.startswith('actions/checkout'):
+                persist[(s.get('with') or {}).get('persist-credentials')] += 1
+            if s.get('run'):
+                run_steps += 1
+                run_exprs += re.findall(r'\$\{\{\s*([^}]+?)\s*\}\}', s['run'])
+
+print('files', len(files), 'jobs', jobs_total)
+print('triggers', dict(trig))
+print('top-level permissions', dict(top_perm))
+print('write scopes (top+job)', dict(writes))
+print('uses', uses, 'sha-pinned', pinned, f'{pinned / uses:.1%}')
+print('concurrency(wf)', conc, 'cancel-true', conc_true, '| timeout(jobs)', timeout_jobs)
+print('persist-credentials', dict(persist))
+print('node-version (matrix expanded)', dict(node))
+print('run blocks', run_steps, 'expressions in run', len(run_exprs), sorted(set(run_exprs)))
+PY
+
+# 5) schedule 워크플로 6개의 schedule 실행 이력 → runs/*.tsv
+mkdir -p runs
+while read -r repo wf; do
+  gh api --paginate "repos/developjik/$repo/actions/workflows/$wf/runs?event=schedule&per_page=100" </dev/null \
+    --jq '.workflow_runs[] | [.created_at, .conclusion] | @tsv' > "runs/${repo}__${wf}.tsv"
+done <<'EOF'
+assignment-map fetch-candidates.yml
+assignment-map news-refresh.yml
+assignment-map watchdog.yml
+developjik 3d-contrib.yml
+developjik snake.yml
+ksponco-goldentime refresh-history.yml
+EOF
+
+# 6) 일일 크론 5개의 지연(시간)·건너뛴 슬롯과 30분 크론 1개의 슬롯 대비 실행률
+python3 - <<'PY'
+import csv, statistics
+from datetime import datetime, timedelta
+
+specs = [  # 리포, 워크플로, cron 분·시(UTC)
+    ('assignment-map', 'fetch-candidates.yml', 40, 18),
+    ('assignment-map', 'news-refresh.yml', 30, 18),
+    ('assignment-map', 'watchdog.yml', 30, 19),
+    ('developjik', '3d-contrib.yml', 30, 0),
+    ('developjik', 'snake.yml', 0, 0),
+]
+def parse(s): return datetime.fromisoformat(s.replace('Z', '+00:00'))
+for repo, wf, mm, hh in specs:
+    ts = sorted(parse(r[0]) for r in csv.reader(open(f'runs/{repo}__{wf}.tsv'), delimiter='\t'))
+    slots = []
+    for t in ts:
+        slot = t.replace(hour=hh, minute=mm, second=0, microsecond=0)
+        slots.append(slot if slot <= t else slot - timedelta(days=1))
+    delays = sorted((t - s).total_seconds() / 3600 for t, s in zip(ts, slots))
+    n = len(delays)
+    expected = (slots[-1] - slots[0]).days + 1
+    print(f'{repo}/{wf}: runs {n}, slots {expected}, missed {expected - len(set(slots))}, '
+          f'median {statistics.median(delays):.1f}h, p90 {delays[int(n * 0.9) - 1]:.1f}h, max {max(delays):.1f}h')
+
+def slot30(t):
+    s = t.replace(second=0, microsecond=0)
+    while s.minute not in (7, 37):
+        s -= timedelta(minutes=1)
+    return s
+
+ts = sorted(parse(r[0]) for r in csv.reader(open('runs/ksponco-goldentime__refresh-history.yml.tsv'), delimiter='\t'))
+first, last = slot30(ts[0]), slot30(ts[-1])
+slots = int((last - first).total_seconds() // 1800) + 1
+gaps = [(b - a).total_seconds() / 3600 for a, b in zip(ts, ts[1:])]
+print(f'ksponco/refresh-history: runs {len(ts)}, slots {slots}, {len(ts) / slots:.1%}, '
+      f'per day {len(ts) / ((last - first).total_seconds() / 86400):.2f}, gap median {statistics.median(gaps):.1f}h, max gap {max(gaps):.1f}h')
+PY
+```
+
+측정 기준을 여섯 줄로 못 박습니다.
+
+1. **워크플로 파일**은 기본 브랜치 트리에서 경로가 `.github/workflows/`로 시작하거나 `/.github/workflows/`를 포함하는 `.yml`·`.yaml` blob 57개입니다. `plugin-tools/plugins/plugin-builder/.github/workflows/test.yml` 1개가 하위 경로라 EP 34의 최상위 56개와 다릅니다. Actions API가 함께 보여 주는 `dynamic/dependabot/dependabot-updates` 22개와 `dynamic/pages/pages-build-deployment` 1개는 GitHub이 만든 동적 워크플로라 57개에서 뺐고, 사용자 워크플로 57개는 전부 state가 `active`였습니다.
+2. **트리거 수**는 파일의 `on:` 아래 선언된 이벤트 키 수입니다(한 파일이 `push`와 `pull_request`를 둘 다 쓰면 2). 합 116개가 57파일의 평균 2.0개입니다.
+3. **SHA 핀**은 `uses:`의 `@` 뒤 값이 40자 소문자 16진수인지로 판정했습니다. 태그(`@v4`·`@v7`·`@stable`)·브랜치는 모두 비핀입니다. `uses:`는 잡 안의 `steps[].uses`만 셌고, 잡 단위 재사용 워크플로 호출(`jobs.<id>.uses`)과 로컬 액션(`./`)은 0개였습니다.
+4. **권한**은 `permissions:` 키의 유무와 값을 그대로 셌습니다. 최상위 선언 54/57파일, 잡 단위 재선언 36/98잡. `write` 스코프 42회는 최상위·잡 단위 선언을 합친 횟수입니다.
+5. **크론 지연**은 실행의 `created_at`(UTC)에서 그 실행 직전에 도래한 cron 슬롯(UTC)까지의 차이입니다. 하루 1회 크론은 슬롯 간격이 24시간이라 실행당 슬롯이 1:1로 정해지고(최대 지연 23.5시간 < 24시간), **건너뜀**은 첫 실행 슬롯부터 마지막 실행 슬롯까지의 슬롯 수에서 실제 실행 수를 뺀 값입니다.
+6. **최근 30일** 지연은 `created_at >= 2026-11-20T15:15Z`인 실행만 따로 집계한 값입니다. EP 34는 같은 데이터를 12-20 13시 KST에 56파일·259참조·30일 창으로 쟀는데, 이 글은 57파일·261참조·24시간 뒤 시점이라 핀 비율이 90.7%에서 90.0%로, 최상위 permissions가 54/56에서 54/57로, concurrency가 27/56에서 27/57로 바뀝니다. 30일 크론 지연 중앙값은 EP 34와 같은 범위(6.7–8.3시간)입니다.
+
+## 3. 24개 리포 57파일·98잡 — 리포별 스코어카드
+
+| 리포 | 파일 | 잡 | `uses:` SHA 핀 | `permissions` 선언 | `concurrency` | `timeout` 잡 | `schedule` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `ksponco-goldentime` | 7 | 8 | 17/17 | 7/7 | 4/7 | 1/8 | 1 |
+| `assignment-map` | 5 | 7 | 14/14 | 5/5 | 3/5 | 1/7 | 3 |
+| `confluence-export-desktop` | 4 | 7 | 21/21 | 4/4 | 3/4 | 1/7 | – |
+| `confluence-studio` | 4 | 7 | 24/24 | 4/4 | 4/4 | 1/7 | – |
+| `proofshot` | 4 | 5 | 14/15 | 4/4 | 1/4 | 3/5 | – |
+| `sqlite-graph-mcp` | 4 | 7 | 14/15 | 4/4 | 0/4 | 1/7 | – |
+| `damon-chat-desk` | 3 | 4 | 0/11 | 3/3 | 3/3 | 1/4 | – |
+| `agent-ui-guard` | 2 | 3 | 10/10 | 2/2 | 0/2 | 2/3 | – |
+| `damon-agent-core` | 2 | 9 | 30/30 | 2/2 | 1/2 | 0/9 | – |
+| `developjik` | 2 | 2 | 0/4 | 2/2 | 0/2 | 2/2 | 2 |
+| `harness-bench` | 2 | 3 | 10/10 | 2/2 | 1/2 | 1/3 | – |
+| `livesay` | 2 | 4 | 11/11 | 2/2 | 1/2 | 1/4 | – |
+| `notify-action-hub` | 2 | 7 | 12/12 | 2/2 | 1/2 | 0/7 | – |
+| `plugin-tools` | 2 | 2 | 2/4 | 1/2 | 0/2 | 0/2 | – |
+| `skelekit` | 2 | 3 | 6/6 | 2/2 | 1/2 | 0/3 | – |
+| `spec-studio` | 2 | 4 | 14/14 | 2/2 | 1/2 | 1/4 | – |
+| `agent-ball` | 1 | 1 | 3/3 | 1/1 | 1/1 | 0/1 | – |
+| `agent-eye` | 1 | 2 | 6/6 | 1/1 | 0/1 | 1/2 | – |
+| `agent-lounge` | 1 | 2 | 0/5 | 0/1 | 0/1 | 0/2 | – |
+| `agentleak` | 1 | 3 | 9/9 | 1/1 | 0/1 | 0/3 | – |
+| `ballroom` | 1 | 1 | 0/2 | 0/1 | 1/1 | 0/1 | – |
+| `developjik.dev` | 1 | 1 | 3/3 | 1/1 | 0/1 | 0/1 | – |
+| `mcp-dual` | 1 | 3 | 7/7 | 1/1 | 0/1 | 0/3 | – |
+| `streamscope` | 1 | 3 | 8/8 | 1/1 | 1/1 | 0/3 | – |
+
+워크플로가 하나도 없는 5곳은 `Classy`(아카이브, 기본 브랜치 `master`)·`developjik-bootcamp-archives`·`developjik-examy-archives`·`homebrew-tap`·`plugin`입니다. `plugin`은 `dependabot.yml`만 있고 워크플로는 없습니다. 표의 열은 왼쪽부터 `uses:` 참조 중 SHA 핀 수/전체, 최상위 `permissions:`를 선언한 파일 수/전체, `concurrency`를 선언한 파일 수/전체, `timeout-minutes`를 가진 잡 수/전체입니다.
+
+표 밖의 분포도 정리합니다.
+
+- **파일 수**: 7파일 `ksponco-goldentime`, 5파일 `assignment-map`, 4파일 4곳(`confluence-export-desktop`·`confluence-studio`·`proofshot`·`sqlite-graph-mcp`), 2파일 9곳, 1파일 8곳.
+- **잡 수**: `damon-agent-core` 9 · `ksponco-goldentime` 8 · 7잡 5곳(`assignment-map`·`confluence-export-desktop`·`confluence-studio`·`notify-action-hub`·`sqlite-graph-mcp`). 워크플로당 잡은 1잡 31개 · 2잡 18 · 3잡 5 · 4잡 1 · 5잡 1 · 7잡 1(합 98).
+- **트리거 조합**: `pull_request`+`push` 21 · `push`+`workflow_dispatch` 11 · `pull_request`+`push`+`workflow_dispatch` 8 · `schedule`+`workflow_dispatch` 5 · `pull_request` 단독 4 · `workflow_dispatch` 단독 2 · `pull_request`+`workflow_dispatch` 2 · `push` 단독 2 · `push`+`schedule`+`workflow_dispatch` 1(`snake`) · `push`+`workflow_dispatch`+`workflow_run` 1(`ksponco-goldentime` deploy).
+- **`push` 필터**: 44개 전부 필터가 있습니다 — `branches` 41개(대부분 `main`), `tags: ['v*']` 3개(`confluence-studio` release, `sqlite-graph-mcp` release·publish-mcp). `paths` 필터를 둔 워크플로는 6개(배포·Pages·리포 간 샘플 잡).
+- **`pull_request`·`workflow_dispatch`**: `pull_request` 35개 중 `types`를 지정한 곳은 `dependabot-impact` 2개(`opened`·`synchronize`·`reopened`·`ready_for_review`)뿐이고 나머지는 기본값입니다. `workflow_dispatch` 30개 중 `inputs`가 있는 곳은 3개 — `ksponco-goldentime` `aggregate-008.yml`(6개 입력: `dry_run_pages`·`concurrency`·`time_budget_minutes`·`reset`·`auto_continue`·`chain_left`)과 `dependabot-impact` 2곳의 `pr_number`입니다.
+- **`workflow_run`**: `ksponco-goldentime` deploy 1개뿐입니다. `Refresh realtime history`·`Aggregate 2025 pattern`이 `main`에서 끝났을 때(`completed`)만 깨어나고, `if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'`로 성공한 경우만 배포합니다.
+
+## 4. 권한 위생 — 최상위 `permissions:` 54/57, 넓게 잡은 곳 2건
+
+최상위 `permissions:` 패턴을 먼저 봅니다.
+
+| 최상위 `permissions:` (57파일) | 파일 | 해당 워크플로 |
+| --- | ---: | --- |
+| `contents: read` | 49 | 대부분의 CI·배포 — 쓰기가 필요한 잡만 아래에서 다시 선언 |
+| 선언 없음 | 3 | `agent-lounge` ci · `ballroom` ci · `plugin-tools` 하위 `test.yml` |
+| `contents: write` | 2 | `developjik` 3d-contrib·snake — 프로필 리포에 SVG를 커밋한다 |
+| `contents: read`+`issues: write`+`pull-requests: write` | 2 | `proofshot`·`sqlite-graph-mcp`의 `dependabot-impact.yml` |
+| `contents: read`+`pages: write`+`id-token: write` | 1 | `damon-chat-desk` deploy |
+
+잡 단위로 `permissions:`를 다시 선언한 잡은 36/98(36.7%)입니다. 그중 22잡이 쓰기 스코프를 포함하고(상단의 "필요한 잡만 다시 선언"에 해당), 14잡은 읽기 전용으로 좁힌 재선언입니다 — Pages 빌드 잡의 `contents: read`+`pages: read` 9개와 `notify-action-hub` `validate-actions.yml`이 5개 잡 모두에 최상위와 같은 `contents: read`를 되풀이한 5개입니다. 뒤의 5개는 해는 없지만 중복입니다.
+
+`write` 스코프 42회를 스코프별로 나누면 이렇습니다.
+
+| 스코프 | 횟수 | 쓰는 곳 |
+| --- | ---: | --- |
+| `id-token: write` | 13 | Pages 배포 11 + OIDC 배포 2(`damon-agent-core` publish-npm, `sqlite-graph-mcp` publish-mcp) |
+| `pages: write` | 11 | Pages 배포 11 |
+| `contents: write` | 11 | 자동 커밋 6(`assignment-map` sync-readme·fetch-candidates·news-refresh, `ksponco-goldentime` aggregate-008·aggregate-2025·refresh-history) + 프로필 SVG 2(`developjik`) + 릴리스 3(`confluence-studio` bundle, `damon-agent-core` release, `sqlite-graph-mcp` release) |
+| `issues: write` | 3 | `assignment-map` watchdog 1, `dependabot-impact` 2 — 이슈 생성·라벨·코멘트 |
+| `actions: write` | 2 | `assignment-map` news-refresh(deploy.yml 재디스패치), `ksponco-goldentime` aggregate-008(`auto_continue` 자기 재디스패치) |
+| `pull-requests: write` | 2 | `dependabot-impact` 2 — 읽기만 하는 pulls API에 write를 줬다 |
+
+`write-all`은 0건이고, 쓰기 스코프를 가진 워크플로 25/57(43.9%) 중 20개가 잡 단위로만 write를 선언합니다. 나머지 5개는 최상위에 선언했는데, 그중 4개(`developjik` 2개, `dependabot-impact` 2개)는 잡이 1개뿐이라 잡 단위로 내려도 결과가 같습니다. 넓게 잡은 곳 둘을 짚습니다.
+
+- **`damon-chat-desk` deploy — `build` 잡까지 write 권한을 물려받습니다.** 이 파일은 최상위에 `contents: read`+`pages: write`+`id-token: write`를 둡니다. 잡은 `build`와 `deploy` 둘인데 `build`는 체크아웃·`npm ci`·테스트·빌드·`configure-pages`·`upload-pages-artifact`만 하므로 `contents: read`+`pages: read`면 충분합니다. 같은 종류의 Pages 워크플로 10개는 모두 write 스코프를 `deploy` 잡에만 둡니다 — 그중 9개는 `build` 잡(`contents: read`+`pages: read`)과 `deploy` 잡으로 나뉘고, `proofshot` deploy-demo는 빌드와 배포가 1잡이라 그 잡의 `permissions:`에 `contents: read`+`pages: write`+`id-token: write`를 함께 선언합니다. `damon-chat-desk`만 최상위라 `build`에서 도는 `npm test`와 `npm run build`가 `pages: write`·`id-token: write` 토큰을 든 채 실행됩니다. 두 줄을 `deploy` 잡 `permissions:`로 내리면 끝나는 문제입니다.
+- **`dependabot-impact` 2곳 — `pull-requests: write`는 읽기만 합니다.** `proofshot`·`sqlite-graph-mcp`의 `dependabot-impact.yml`은 최상위에 `issues: write`와 `pull-requests: write`를 함께 줍니다. 두 리포의 `.github/scripts/dependabot-impact.mjs`는 같은 파일(sha256 `977109da…`, 560줄)이고, 쓰기는 전부 `issues` 엔드포인트(`PUT /issues/{n}/labels`, `POST /labels`, `POST·PATCH /issues/{n}/comments`)로 하고 `pulls` 엔드포인트는 `GET /pulls/{n}`·`/files`·`/commits`로 읽기만 합니다. 즉 `pull-requests: write`는 실제로 쓰이지 않습니다. `permissions:`를 나열하면 지정하지 않은 스코프가 `none`이 되므로 `pull-requests: read`로 좁히면 됩니다. 참고로 이 워크플로는 `pull_request`에서 `startsWith(github.event.pull_request.user.login, 'dependabot')`인 PR만 `if:`로 통과시키고, 포크 PR의 `GITHUB_TOKEN`은 어차피 읽기 전용입니다.
+
+**선언이 없는 3파일**은 `agent-lounge` ci.yml, `ballroom` ci.yml, `plugin-tools/plugins/plugin-builder/.github/workflows/test.yml`입니다. 셋 다 액션 태그 참조·`timeout` 없음까지 겹치고 `dependabot.yml`도 없거나(`agent-lounge`·`ballroom`) 이 파일만 예외입니다. 리포 설정의 기본 워크플로 권한(`default_workflow_permissions`)을 알아야 실제 권한을 판정할 수 있는데, 이 연결 토큰으로는 Actions 설정 API가 403이라 확인하지 못했습니다(§10 한계). GitHub 기본값이 "read and write"인 저장소라면 이 3파일의 모든 스텝이 `contents: write` 토큰을 받습니다. 최상위에 `permissions: contents: read` 한 줄을 박는 게 가장 싼 방어입니다.
+
+반대로 잘 좁힌 예도 분명합니다. `damon-agent-core` ci.yml은 `pull_request`에서도 트리거되지만 배포 잡 3개(`release`·`publish-npm`·`publish-crates`)이 전부 `if: startsWith(github.ref, 'refs/tags/v')`로 태그 푸시에만 열리고, GITHUB_TOKEN 쓰기 스코프는 `release`의 `contents: write`와 `publish-npm`의 `id-token: write`뿐입니다. `sqlite-graph-mcp` publish-mcp도 `id-token: write`만 단 잡입니다. `assignment-map` watchdog은 `issues: write`+`contents: read`+`actions: read`로 `gh run list`와 이슈 작성에 필요한 만큼만 받습니다.
+
+## 5. 액션 핀닝 — 261참조 중 SHA 235(90.0%), 태그 26
+
+| 액션 | 참조 | SHA 핀 | 태그 | 핀 버전(대표 SHA) | 태그 참조 |
+| --- | ---: | ---: | ---: | --- | --- |
+| `actions/checkout` | 90 | 80 | 10 | v7(`3d3c42e5`) | v4×5 · v5×2 · v7×3 |
+| `actions/setup-node` | 76 | 69 | 7 | v7(`8fccf151`) | v4×4 · v7×3 |
+| `actions/upload-artifact` | 20 | 18 | 2 | v7(`cf430e03`) | v4×1 · v7×1 |
+| `actions/deploy-pages` | 11 | 10 | 1 | v5(`368f8252`) | v5×1 |
+| `actions/upload-pages-artifact` | 11 | 10 | 1 | v5(`fc324d35`) | v5×1 |
+| `dtolnay/rust-toolchain` | 11 | 11 | 0 | stable(`39008827`) | – |
+| `actions/setup-python` | 9 | 9 | 0 | v7.1.0(`6d4fd22b`) | – |
+| `pnpm/action-setup` | 8 | 8 | 0 | v6(`73e46992`) | – |
+| `Swatinem/rust-cache` | 7 | 7 | 0 | v2(`d1527c8f`) | – |
+| `actions/configure-pages` | 7 | 6 | 1 | v6(`45bfe019`) | v6×1 |
+| `softprops/action-gh-release` | 2 | 2 | 0 | v3.0.5(`88b78393`) | – |
+| `tauri-apps/tauri-action` | 2 | 2 | 0 | v1(`1deb371b`) | – |
+| `actions/cache` | 1 | 1 | 0 | v6.1.0(`55cc8345`) | – |
+| `actions/download-artifact` | 1 | 1 | 0 | v8(`9000827c`) | – |
+| `sigstore/cosign-installer` | 1 | 1 | 0 | v4.1.4(`881c63bd`) | – |
+| `antithesishq/bombadil-action` | 1 | 0 | 1 | – | v3×1 |
+| `yoshi389111/github-profile-3d-contrib` | 1 | 0 | 1 | – | v0.9.3×1 |
+| `Platane/snk/svg-only` | 1 | 0 | 1 | – | v3×1 |
+| `crazy-max/ghaction-github-pages` | 1 | 0 | 1 | – | v4×1 |
+| **합계** | **261** | **235** | **26** | 19개 액션 · 29개 고유 ref | 7개 리포 · 10개 워크플로 |
+
+읽히는 것 다섯 가지입니다.
+
+1. **47/57 워크플로(82.5%)와 17/24 리포(70.8%)가 전부 SHA 핀입니다.** 태그 참조가 하나라도 있는 10개 워크플로는 `damon-chat-desk` 3파일 11참조, `agent-lounge` 5, `developjik` 2파일 4, `ballroom` 2, `plugin-tools` 하위 `test.yml` 2, `proofshot`·`sqlite-graph-mcp`의 `dependabot-impact.yml` 각 1입니다.
+2. **같은 공식 액션이 리포에 따라 핀과 태그로 갈립니다.** `actions/checkout`은 80개가 `@3d3c42e5`(v7)로 핀돼 있고 10개가 태그입니다 — `@v4` 5곳(`agent-lounge` 2, `ballroom`, `plugin-tools` 하위, `developjik`), `@v5` 2곳(`dependabot-impact` 2), `@v7` 3곳(`damon-chat-desk` 3파일). `actions/setup-node`도 69개 핀 대 7개 태그(`@v4` 4, `@v7` 3)입니다. `damon-chat-desk`는 주석에 "액션은 모두 Node 24 런타임을 쓰는 메이저로 고정한다"고 적어 두고 3파일 11참조를 전부 메이저 태그로 씁니다.
+3. **네 액션은 쓰는 곳 전부 태그입니다** — `antithesishq/bombadil-action@v3`(`damon-chat-desk`), `yoshi389111/github-profile-3d-contrib@v0.9.3`·`Platane/snk/svg-only@v3`·`crazy-max/ghaction-github-pages@v4`(`developjik` 프로필).
+4. **Dependabot `github-actions` 에코시스템이 켜진 리포가 22곳**으로, 워크플로 보유 24곳 중 21곳이 해당합니다. 빠진 3곳은 `agent-lounge`·`ballroom`·`developjik`입니다. 태그 참조가 있는 7개 리포 중 나머지 4곳(`damon-chat-desk`·`plugin-tools`·`proofshot`·`sqlite-graph-mcp`)은 에코시스템이 켜져 있지만, Dependabot은 태그 참조를 SHA 핀으로 바꿔 주지 않고 메이저 태그만 올립니다. SHA 핀을 유지하려면 사람이 한 번 핀하고 Dependabot이 SHA+주석을 갱신하게 두는 쪽이 맞습니다.
+5. **핀에 버전 주석이 없는 참조가 6개**입니다 — `agent-ui-guard` streamscope-chaos의 checkout 2·setup-node·upload-artifact 4개와 `confluence-export-desktop` migration-guide의 checkout·setup-python 2개. Dependabot과 사람 모두 `# v7` 같은 주석으로 버전을 읽으므로, 핀할 때 주석을 붙이는 편이 좋습니다(235개 중 229개가 주석 보유).
+
+EP 34와 숫자가 다른 이유는 범위 하나입니다. EP 34는 최상위 56파일에서 259참조를 세어 235/259(90.7%)였고, 이 글은 하위 `plugin-tools/plugins/plugin-builder/.github/workflows/test.yml`을 포함해 261참조를 셉니다. 늘어난 2참조가 `actions/checkout@v4`·`actions/setup-node@v4` 태그라 핀 수 235는 그대로, 비율만 90.0%로 내려갑니다.
+
+## 6. 주입·자격증명 표면 — `pull_request_target` 0건, `run` 보간 0건, `persist-credentials` 5/90
+
+- **`pull_request_target` 0/57.** base 리포의 쓰기 토큰을 들고 포크 PR 코드를 실행할 수 있는 트리거를 하나도 쓰지 않습니다. `pull_request`만 씁니다.
+- **`run:` 블록 290개 안의 `${{ }}` 표현식은 9개뿐**입니다. 8개는 `damon-agent-core` ci.yml이 같은 워크플로의 `steps.rust-version.outputs.toolchain`(1)과 `matrix.target`(7)을 쓰는 경우이고, 1개는 같은 파일 release 잡의 릴리스 URL `https://github.com/${{ github.repository }}/releases/download/${GITHUB_REF_NAME}`입니다. `github.event.*`·`github.head_ref`·`inputs.*`·`secrets.*`를 `run:` 안에 직접 넣은 곳은 0건입니다. `ksponco-goldentime` aggregate-008의 dispatch 입력 6개도 `env:`로 넘기고 스크립트에서 `$DRY_RUN_PAGES`처럼 읽으며, 시크릿도 전부 `env:` 경유입니다. 이벤트·입력 값이 셸 문자열이 되는 고전적 스크립트 주입 패턴이 없습니다.
+- **`workflow_run` 1개도 안전한 쪽**입니다. `ksponco-goldentime` deploy는 같은 리포 `main`의 데이터 워크플로 2개가 성공했을 때만 깨어나고 체크아웃은 기본 브랜치입니다 — 포크 코드를 당겨오지 않습니다.
+- **PR 트리거에서도 쓰기 권한을 가진 워크플로 3개**는 앞에서 본 대로 전부 잡 가드가 있습니다(`damon-agent-core` ci는 쓰기 잡이 태그 푸시에서만, `dependabot-impact` 2곳은 dependabot PR·수동 dispatch에서만).
+- **persist-credentials: false**는 checkout 90곳 중 5곳(5.6%)이고 3개 워크플로에 있습니다 — `harness-bench` graph-selection 2, `proofshot` livesay-pack 2, `agent-ui-guard` streamscope-chaos 1. 셋 다 다른 리포를 커밋 SHA로 함께 체크아웃하는 **동반 리포 패턴**에서 나왔습니다(`harness-bench`는 자기 리포+`sqlite-graph-mcp`, `proofshot`은 자기 리포+`livesay`, `agent-ui-guard`는 동반 `streamscope`만 false이고 자기 리포 체크아웃은 기본값). 나머지 85곳(94.4%)은 기본값 `true`로, 체크아웃 뒤 `.git/config`에 `GITHUB_TOKEN`이 남습니다. 권한이 `contents: read`인 잡에서는 피해가 제한되지만, PR 코드가 도는 잡에서 자격증명을 읽고 `git push` 하는 경로를 닫는 가장 싼 설정입니다.
+
+## 7. 안정성·비용 — `concurrency` 27/57, `timeout` 17/98, 러너·Node·Rust
+
+### 7.1 `concurrency` — 27/57파일, `pull_request` 워크플로의 28.6%만
+
+`concurrency:`를 선언한 워크플로는 27/57(47.4%)이고 15개 리포에 퍼져 있습니다. 그중 17개가 `cancel-in-progress: true`, 10개가 `false`입니다. `false` 10개는 데이터·배포·릴리스 직렬화(`ksponco-goldentime` deploy·refresh-history·aggregate-008, `assignment-map` fetch-candidates·news-refresh, `confluence-studio` deploy-demo·release, `livesay` deploy-demo, `proofshot` deploy-demo, `spec-studio` deploy-pages)로 의도가 읽히는 반면, `pull_request` 트리거 워크플로 35개 중 `concurrency`를 가진 곳은 10개(28.6%, 전부 `true`)뿐입니다. 같은 PR 브랜치에 푸시가 연달아 올라오면 이전 실행이 그대로 살아 2배로 도는 CI가 25개 있습니다 — 예를 들어 `agent-eye`·`agent-ui-guard`·`agentleak`·`damon-agent-core`·`mcp-dual`·`notify-action-hub`·`proofshot`·`skelekit`·`spec-studio`·`sqlite-graph-mcp`·`developjik.dev`가 그렇습니다.
+
+### 7.2 `timeout-minutes` — 17/98잡, 81잡은 기본 6시간
+
+`timeout-minutes`를 가진 잡은 17/98(17.3%)이고 17개 워크플로·13개 리포에 있습니다. 값 분포는 300분 1(`ksponco-goldentime` aggregate-008 — 5시간 잡 제한에 맞춘 체크포인트 예산), 30분 1(`agent-eye` ci test), 25분 1(`spec-studio` ci e2e), 20분 2(`livesay`·`proofshot` ci test), 15분 8(`agent-ui-guard` ci·streamscope-chaos, `assignment-map` ci, `confluence-export-desktop`·`confluence-studio` converter-tests, `damon-chat-desk` bombadil, `developjik` 3d-contrib, `proofshot` livesay-pack), 10분 4(`developjik` snake, `harness-bench` graph-selection, `proofshot`·`sqlite-graph-mcp` dependabot-impact)입니다. 스텝 단위 `timeout-minutes`는 0개입니다.
+
+남은 81잡(82.7%)은 GitHub 기본값 360분(6시간)에 기댑니다. Playwright·브라우저 e2e를 돌리는 워크플로 11개 중 7개는 10–30분 타임아웃이 붙어 있지만, `agentleak` ci·`streamscope` ci·`ksponco-goldentime` check·recent-check 4개는 없습니다. 타임아웃을 한 번도 쓰지 않은 리포가 11곳(`agent-ball`·`agent-lounge`·`agentleak`·`ballroom`·`damon-agent-core`·`developjik.dev`·`mcp-dual`·`notify-action-hub`·`plugin-tools`·`skelekit`·`streamscope`)입니다.
+
+### 7.3 러너 — `ubuntu-latest` 90/98잡, macOS·Windows는 3개 리포 8잡
+
+잡 정의 기준 `runs-on: ubuntu-latest`가 90/98(91.8%)입니다. 나머지 8잡은 OS 매트릭스이거나 고정 러너입니다 — `confluence-export-desktop` build-v2 3잡(테스트 `windows-latest`, `build-windows`, `build-macos`), `confluence-studio` ci의 `rust` 잡(`macos-latest`), `confluence-studio` release `bundle` 잡(`matrix.platform`: `macos-latest` 2 + `windows-latest` 1), `confluence-export-desktop` migration-guide(`matrix.os`: ubuntu·windows), `damon-agent-core` ci의 `test`(`matrix.os`: macos·windows·ubuntu 3)와 `release`(`matrix.os` include 5타깃: macos 2·ubuntu-latest·windows·`ubuntu-24.04-arm`). OS 매트릭스를 펼치면 107잡 실행 중 `ubuntu-latest` 93·`ubuntu-24.04-arm` 1·macOS 7·Windows 6입니다. ARM 러너는 `damon-agent-core` release의 `aarch64-unknown-linux-gnu` 타깃 하나뿐입니다.
+
+### 7.4 Node — 22 계열 60·20 계열 27·24 3(확장 90조합)
+
+`actions/setup-node` 스텝은 76개(69개 핀 + 7개 태그)이고, `matrix.node`·`matrix.runtime`을 펼치면 90조합입니다. 정확한 값별 횟수는 `22.12.0` 23 · `22` 23 · `22.x` 10 · `22.18.0` 4 · `20` 15 · `20.19.0` 9 · `20.0.0` 2 · `20.x` 1 · `24` 3입니다. 계열로 묶으면 **Node 22가 60**, **Node 20이 27**, **Node 24가 3**으로 비율은 66.7%·30.0%·3.3%입니다. `22.12.0`은 `.nvmrc` 기준선을 그대로 CI에 박은 값이고 `22.x`가 최신 22를 따라가는 보조 행렬입니다. Node 20의 `20.19.0` 9회는 `agent-eye`·`agent-ui-guard`·`agentleak`·`harness-bench`·`livesay`·`mcp-dual`·`sqlite-graph-mcp` ci의 `runtime-node20` 잡(빌드 산출물을 Node 20.19.0에서 돌려 보는 잡) 7회와 `proofshot`·`streamscope` ci의 `runtime` 매트릭스 2회이고(주석 `Node 20.19.0, no test runner`), `20.0.0` 2회는 그 `runtime` 매트릭스뿐입니다. `20.x` 1회는 `sqlite-graph-mcp` release, `20` 15회는 일반 CI·데이터 잡입니다. Node 24 3개는 `notify-action-hub` validate-actions가 Node 24 런타임 액션을 검증하는 3개 잡입니다.
+
+### 7.5 Rust — `dtolnay/rust-toolchain` 11참조 전부 SHA 핀, MSRV 검사는 한 곳
+
+Rust를 쓰는 리포는 `confluence-export-desktop`·`confluence-studio`·`damon-agent-core` 3곳입니다. `dtolnay/rust-toolchain` 11참조(`39008827`, 주석 `# stable`)가 4개 워크플로에 들어갑니다 — `confluence-export-desktop` build-v2 3, `confluence-studio` ci 1·release 1, `damon-agent-core` ci 6. `Swatinem/rust-cache` 7참조(`d1527c8f`, v2)도 전부 SHA 핀입니다.
+
+도구체인 버전을 보는 방식은 갈립니다. `confluence-export-desktop`·`confluence-studio`는 `rust-toolchain.toml` 없이 액션 기본값 `stable`을 그대로 씁니다(`confluence-export-desktop`은 `src-tauri/Cargo.toml`에 `rust-version = "1.94"`를 선언). 반대로 `damon-agent-core`는 `rust-toolchain.toml`의 `channel = "1.95.0"`을 스텝에서 읽어 `toolchain:` 입력으로 넘기고, "Declared MSRV matches the pinned toolchain" 스텝에서 `Cargo.toml`의 `rust-version`(1.95)과 비교해 어긋나면 `Cargo.toml rust-version=$msrv but rust-toolchain.toml pins $pin`을 찍고 실패합니다. 세 Rust 리포 중 MSRV를 CI로 강제하는 곳은 `damon-agent-core` 한 곳입니다. `actions/setup-python` 9참조(`6d4fd22b`, v7.1.0)도 전부 SHA 핀입니다.
+
+## 8. `schedule` 크론 실측 — 일일 5개 5.6시간 지연·1.3% 누락, 30분 1개 5.4% 실행
+
+`schedule:`을 가진 워크플로는 6개, 3개 리포뿐입니다(전부 `active`). 다섯 개는 하루 1회, 하나는 30분 간격입니다.
+
+### 8.1 일일 크론 5개 — 슬롯 312개 중 308회, 지연 중앙값 4.2–7.3시간
+
+| 리포 · 워크플로 | cron (UTC → KST) | 실행 이력(슬롯) | schedule 실행 | 건너뜀 | 지연 중앙값 | 평균 | p90 | 최대 |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `assignment-map` · fetch-candidates | `40 18 * * *` → 03:40 | 11-21–12-19(29) | 28 | 1 | 7.3시간 | 9.2시간 | 14.8시간 | 20.6시간 |
+| `assignment-map` · news-refresh | `30 18 * * *` → 03:30 | 11-16–12-19(34) | 33 | 1 | 7.1시간 | 8.8시간 | 14.3시간 | 20.8시간 |
+| `assignment-map` · watchdog | `30 19 * * *` → 04:30 | 10-24–12-19(57) | 56 | 1 | 5.4시간 | 6.7시간 | 13.2시간 | 20.2시간 |
+| `developjik` · generate 3d contrib | `30 0 * * *` → 09:30 | 09-16–12-20(96) | 95 | 1 | 5.9시간 | 6.9시간 | 10.6시간 | 21.4시간 |
+| `developjik` · generate snake | `0 0 * * *` → 09:00 | 09-16–12-20(96) | 96 | 0 | 4.2시간 | 5.6시간 | 10.9시간 | 23.5시간 |
+| **합계** | — | **312슬롯** | **308** | **4** | **5.6시간** | **6.9시간** | **13.5시간** | **23.5시간** |
+
+- **실행을 빠뜨리진 않았는데 시간을 못 지킵니다.** 312슬롯 중 308회(98.7%)가 돌았고 성공률은 285/308(92.5%)입니다. 실패 23건은 전부 `watchdog`의 10-24–11-15 구간(수집 루틴이 자리 잡기 전)이고 11-17 이후 29회는 전부 성공합니다. 나머지 네 워크플로는 100% 성공입니다.
+- **지연은 24시간 창 안에서 0.8–23.5시간으로 흔들립니다.** 워크플로별 중앙값은 4.2–7.3시간, 전체 308회를 합치면 중앙값 5.6시간·평균 6.9시간·p90 13.5시간·최대 23.5시간(`snake`)입니다. 최근 30일(11-20 15:15Z 이후 145회)만 보면 워크플로별 중앙값이 6.7–8.3시간, 합치면 중앙값 7.5시간·평균 9.2시간·p90 14.9시간입니다 — EP 34가 잰 6.7–8.3시간과 같은 범위입니다. 새벽 3:40 KST로 적어 둔 `fetch-candidates`가 최근 나흘간 12-17 09:36·12-18 07:27·12-19 07:25·12-20 06:40 KST에 돈 것이 이 표의 대표 사례입니다.
+- **지연은 최근으로 올수록 커졌습니다.** `3d contrib`의 월별 중앙값은 9월 4.7시간 → 10월 5.5시간 → 11월 6.9시간 → 12월 11.3시간, `snake`는 9월 3.2시간 → 10월 3.7시간 → 11월 5.3시간 → 12월 11.2시간입니다. [developjik 프로필 리포 운영기](/posts/developjik-profile-repo-build-log)(EP 27)가 평균 기준으로 5.32 → 5.20 → 7.07 → 11.19시간이라 적은 흐름과 같습니다.
+- **건너뜀 4개는 12-03 KST 오전에 몰려 있습니다.** `fetch-candidates`·`news-refresh`·`watchdog`의 12-02 UTC 슬롯(12-03 03:30·03:40·04:30 KST)과 `3d contrib`의 12-03 00:30 UTC 슬롯(09:30 KST)이 비었고, 같은 날 09:00 KST `snake`는 돌았습니다. 워크플로별 29–96일 이력 전체에서 4/312(1.3%)입니다.
+
+### 8.2 30분 크론 1개 — 1,377슬롯 중 75회(5.4%), 하루 2.62회
+
+`ksponco-goldentime`의 `Refresh realtime history`(cron `7,37 * * * *`, 매시 :07·:37)는 11-21 20:01Z–12-20 12:01Z(28.7일) 사이 슬롯 **1,377개** 중 **75회**, 5.4%(18.4슬롯에 1회)만 돌았습니다. 하루 평균 2.62회(중앙값 2회, 1–5회)이고 실행 간격 중앙값 8.3시간·최대 25.8시간·최소 2.79시간입니다. 각 실행의 `created_at`은 직전 `:07`·`:37` 슬롯에서 0–29.9분(중앙값 16.9분) 뒤인데, 슬롯이 30분마다 있어 어떤 실행이 어느 슬롯의 것인지 구분할 수 없으므로 "정시"의 근거로 쓸 수는 없습니다. 확실한 것은 1,302슬롯(94.6%)이 그냥 비었다는 점입니다.
+
+이 수치는 [ksponco-goldentime 한 달 무서버 운영기](/posts/ksponco-goldentime-operations-build-log)(EP 35)가 12-20 09:47 KST까지 잰 "1,368칸 중 73회(5.3%), 하루 2.56회"와 같은 흐름입니다(이 글은 12-20 21:01 KST 실행 2회를 더해 75회). 30분 크론은 밀려서 늦게 도는 게 아니라 대부분 버려집니다 — 높은 빈도의 `schedule`은 부하가 크면 드롭된다는 GitHub 문서의 설명과 맞고(EP 35에서 인용), 실행이 없어도 실패나 알림이 남지 않습니다. 6개 `schedule` 워크플로 모두 `workflow_dispatch`를 함께 선언해 수동 트리거 길은 열려 있고, `ksponco-goldentime` deploy는 `workflow_run`으로 이 `Refresh realtime history` 성공 뒤에 붙어 돌기 때문에 늦어진 크론만큼 배포도 같이 늦어집니다.
+
+## 9. 원인·잘 지킨 것·재발 방지 8줄
+
+### 9.1 왜 이렇게 갈리나
+
+1. **규칙을 공통 템플릿으로 박은 리포와 그렇지 않은 리포가 나뉩니다.** SHA 핀·잡 단위 권한·`timeout`·`concurrency`가 한꺼번에 갖춰진 리포(`agent-ball`·`agent-eye`·`harness-bench`·`livesay`·`mcp-dual`·`streamscope`·`skelekit`·`spec-studio`·`confluence-*` 등)와 그렇지 않은 리포의 차이가 지표 전체를 만듭니다. 태그 참조가 남은 10개 워크플로도 성격이 분명합니다 — 초기 리포(`agent-lounge`·`ballroom`·`damon-chat-desk`), 프로필 SVG(`developjik`), 플러그인 하위 테스트(`plugin-tools`), Dependabot 분류기(`dependabot-impact` 2곳).
+2. **Dependabot은 있어도 태그를 SHA로 바꿔 주지 않습니다.** `github-actions` 에코시스템은 22개 리포에 있지만, SHA 핀을 유지하는 일은 사람이 한 번 해 둬야 합니다(`agent-lounge`·`ballroom`·`developjik`은 `dependabot.yml` 자체가 없음).
+3. **스케줄러는 부하가 높으면 지연·드롭합니다.** 일일 크론은 지연 중앙값 5.6시간·최대 23.5시간까지 밀리고, 30분 크론은 5.4%만 실행됩니다. 정각을 피한 `:07`·`:37`도 결과를 바꾸지 않았습니다(EP 35).
+4. **타임아웃은 누가 명시적으로 적은 잡에만 있습니다.** converter·e2e 잡에는 15–25분이 붙어 있는데 같은 리포의 다른 CI 잡이나 나머지 11개 리포에는 없습니다.
+
+### 9.2 잘 지킨 것들
+
+- **`write-all` 0건, 최상위 `contents: read` 49파일.** `id-token: write` 13회는 Pages 배포 11 + OIDC npm 배포 2로 전부 OIDC이고, `contents: write` 11회는 자동 커밋 6·프로필 SVG 2·릴리스 3으로 전부 실제로 쓰입니다.
+- **Pages 배포 11개 중 10개가 최소 권한 분리.** `build` 잡에 `contents: read`+`pages: read`, `deploy` 잡에 `pages: write`+`id-token: write`만(9개는 2잡 분리, `proofshot` deploy-demo는 1잡).
+- **주입 표면 0.** `pull_request_target` 0, `run:` 안의 `github.event.*`·`inputs.*`·`secrets.*` 보간 0, `push` 필터 없는 트리거 0(41개 branches, 3개 태그).
+- **`workflow_run`은 같은 리포 성공에만.** 외부 포크 코드를 받아오지 않습니다.
+- **공식 액션 15종은 메이저 버전과 함께 SHA 핀이 붙어 있습니다.** `actions/checkout@3d3c42e5`(v7)·`setup-node@8fccf151`(v7)·`upload-artifact@cf430e03`(v7)·`deploy-pages@368f8252`(v5) 등 핀한 SHA와 주석 버전이 서로 맞습니다.
+
+### 9.3 재발 방지 체크리스트 — 이번 실측에서 뽑은 여덟 줄
+
+1. **`permissions: contents: read`를 3개 파일에 최상위 선언합니다.** `agent-lounge` ci, `ballroom` ci, `plugin-tools` 하위 test. 이어서 `damon-chat-desk` deploy의 `pages: write`·`id-token: write`를 `deploy` 잡 `permissions:`로 내립니다.
+2. **`dependabot-impact` 2곳의 `pull-requests: write`를 `pull-requests: read`로 좁힙니다.** 스크립트가 쓰지 않는 스코프입니다. `issues: write`는 라벨·코멘트에 쓰이므로 유지합니다.
+3. **태그 참조 26개를 SHA+주석으로 핀하고, `dependabot.yml` 없는 3곳에 `github-actions` 에코시스템을 추가합니다.** `damon-chat-desk` 11, `agent-lounge` 5, `developjik` 4, `ballroom` 2, `plugin-tools` 하위 2, `proofshot`·`sqlite-graph-mcp` 각 1. 주석 없는 핀 6개(`agent-ui-guard` streamscope-chaos 4, `confluence-export-desktop` migration-guide 2)에도 `# v7`처럼 버전을 붙입니다.
+4. **남은 81잡에 `timeout-minutes`를 답니다.** 특히 `timeout`이 하나도 없는 11개 리포의 브라우저·e2e·빌드 잡을 기본 6시간이 아니라 15–25분으로 묶습니다.
+5. **PR CI 25곳에 `concurrency:` + `cancel-in-progress: true`를 답니다.** `pull_request` 워크플로 35개 중 10개만 갖고 있습니다. 데이터·배포 계열의 `false`는 유지합니다.
+6. **자격증명을 남기지 않도록 checkout 85곳 중 PR 코드가 도는 잡부터 `persist-credentials: false`를 붙입니다.** 이미 `harness-bench`·`proofshot`·`agent-ui-guard`의 동반 리포 체크아웃 5곳이 이렇게 하고 있습니다.
+7. **크론 정시 의존을 버립니다.** 일일 크론은 지연 중앙값 5.6시간·최대 23.5시간 지연, 30분 크론은 5.4% 실행입니다. "오전 9시까지" 같은 기한이 필요하면 외부 `workflow_dispatch`나 지연을 전제로 한 화면·알림으로 설계합니다.
+8. **주입 위생을 유지합니다.** `pull_request_target`을 쓰지 않고, 이벤트·입력 값은 `env:`로만 넘기고 `run:`에는 넣지 않습니다.
+
+## 10. 검증 방법과 한계
+
+- **범위**: 2026-12-21 00시 15분경 KST, `developjik` 공개·비포크 리포 29개(아카이브 1 포함) 중 워크플로 보유 24개 기본 브랜치 `HEAD` — `agent-ball` `95bc496` · `agent-eye` `dc86884` · `agent-lounge` `8aa0edd` · `agent-ui-guard` `86d511f` · `agentleak` `e6c19f5` · `assignment-map` `e8697a4` · `ballroom` `a5b54f1` · `confluence-export-desktop` `4b1e054` · `confluence-studio` `f5e750d` · `damon-agent-core` `236f041` · `damon-chat-desk` `bbf0d74` · `developjik` `54d50a5` · `developjik.dev` `35960f8` · `harness-bench` `00d4c26` · `ksponco-goldentime` `e994213` · `livesay` `d2d3ccf` · `mcp-dual` `04d2c82` · `notify-action-hub` `59c230f` · `plugin-tools` `824245d` · `proofshot` `f5bb449` · `skelekit` `9743580` · `spec-studio` `6cebcbd` · `sqlite-graph-mcp` `45db35b` · `streamscope` `cab5e71`. 비공개 리포·포크는 제외했습니다.
+- **확인 방법**: 리포 목록·워크플로 경로는 Git Trees API, 파일 원문은 Contents API로 24개 리포에서 받았습니다. 워크플로 상태는 `repos/{owner}/{repo}/actions/workflows`로 80개(사용자 워크플로 57 + `dynamic/dependabot/dependabot-updates` 22 + `dynamic/pages/pages-build-deployment` 1)의 state를 조회해 전부 `active`였습니다. `schedule` 실행 이력은 `repos/{owner}/{repo}/actions/workflows/{file}/runs?event=schedule`로 6개 워크플로에서 383회를 받았습니다. 트리거·권한·`uses:`·`concurrency`·`timeout`·Node 버전·`run:` 표현식은 §2의 4번 스크립트로, 크론 지연·건너뜀·실행률은 §2의 6번 스크립트로 57파일·383회에서 그대로 재현됩니다. `concurrency`·`timeout`·`persist-credentials` 값과 Rust MSRV 검사 문장은 워크플로 원문에서 직접 읽었습니다.
+- **확인하지 못한 것·한계**: (1) 리포 설정의 기본 워크플로 권한(`default_workflow_permissions`)은 Actions 설정 API가 403을 반환해 읽지 못했습니다 — 최상위 `permissions:`가 없는 3파일(`agent-lounge`·`ballroom`·`plugin-tools` 하위)의 실제 토큰 권한은 확정하지 못했습니다. (2) YAML 정적 분석이라 매트릭스 확장은 `matrix.node`·`matrix.runtime`·`matrix.os`·`matrix.platform` 값까지, 실행 조건(`if:`)은 원문 해석까지만 다뤘습니다. (3) 잡 단위 `uses:`(재사용 워크플로)와 로컬 액션은 0개라 §5의 261참조는 전부 `steps[].uses`입니다. (4) 크론 누락은 "첫 실행 슬롯부터 마지막 실행 슬롯까지 슬롯 수 − 실행 수"로 셌고, 최대 지연 23.5시간이 24시간보다 짧아 슬롯 1:1 귀속이 성립하지만, 실행이 24시간을 넘겨 미뤄졌다면 누락과 구분할 수 없습니다. 30분 크론은 슬롯 귀속 자체가 불가능해 실행률·간격만 쟀습니다. (5) `schedule` 외 이벤트(`push`·`pull_request`·`workflow_dispatch`·`workflow_run`)의 실행 통계와 branch protection·Dependabot alerts·시크릿 스캔은 이 글의 범위 밖입니다(알림은 EP 34에서 확인). (6) 수치는 12-21 00:15 KST 스냅샷이라, 그 뒤 `ksponco-goldentime`처럼 자동 커밋이 쌓이는 리포의 `HEAD`는 작성 중에도 전진합니다.
+
+이번 57개 파일을 가로지르면 그림이 또렷합니다. 최소 권한(`permissions:` 54/57, `write-all` 0)과 주입 위생(`pull_request_target` 0, `run:` 보간 0)은 이미 습관이 됐고, 남은 구멍은 다섯 가지로 좁혀집니다 — 태그 참조 26개(7개 리포), `timeout` 없는 81잡, `concurrency` 없는 PR CI 25개, 기본값 `persist-credentials` 85곳, 그리고 정시를 믿을 수 없는 크론(일일 5.6시간·30분 5.4%). 전부 워크플로 YAML 몇 줄로 닫히는 문제들이고, 크론만은 YAML로 닫을 수 없습니다.
+
+- 함께 보기: [developjik 프로필 리포 운영기](/posts/developjik-profile-repo-build-log) · [ksponco-goldentime 한 달 무서버 운영기](/posts/ksponco-goldentime-operations-build-log) · [공개 리포 29개 Dependabot·CI 횡단 실측기](/posts/dependabot-ci-cross-repo-audit) · [npm 배포·패키징 횡단 실측기](/posts/npm-publish-packaging-cross-repo-audit) · [테스트 스택·CI 게이트 횡단 실측기](/posts/test-stack-ci-gates-cross-repo-audit) · [README·문서 드리프트 횡단 실측기](/posts/readme-doc-drift-cross-repo-audit) · [AI 코드 리뷰어 실전 성적표](/posts/ai-code-reviewers-field-report) · [SQLite 4종 횡단 비교기](/posts/sqlite-four-ways-cross-repo-audit) · [developjik.dev UI 리프레시 운영기](/posts/developjik-dev-ui-refresh-build-log) · [damon-agent-core 구축기](/posts/damon-agent-core-build-log) · [spec-studio 후속 운영기](/posts/spec-studio-operations-build-log) · [ksponco-goldentime 구축기](/posts/ksponco-goldentime-build-log)
