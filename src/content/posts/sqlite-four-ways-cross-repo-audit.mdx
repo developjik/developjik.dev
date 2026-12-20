@@ -1,0 +1,298 @@
+---
+title: 'SQLite 4종 횡단 비교기 — better-sqlite3·node:sqlite·rusqlite·D1, 6개 리포에서 터진 SIGSEGV·154개 컴파일 오류'
+date: '2026-12-20'
+description: '2026-12-20 16시경 KST에 developjik 공개·비포크 리포 29개를 전수 훑어 SQLite를 실제로 쓰는 6곳(sqlite-graph-mcp·harness-bench·ballroom·spec-studio·agent-lounge·damon-agent-core)과 4종 드라이버(better-sqlite3·node:sqlite·rusqlite+tokio-rusqlite·D1+Postgres)를 골라냈습니다. 각 리포의 PRAGMA·SQLite 버전(3.46.1–3.54.1)·테이블/인덱스/트리거·user_version·마이그레이션·테스트 전략을 소스와 실제 실행으로 대조했습니다. better-sqlite3 13.2.0은 Node 22.12.0과 20.19.0에서 SIGSEGV(exit 139)로 죽어 sqlite-graph-mcp PR #22가 닫혔고 harness-bench PR #21은 아직 열려 있으며, rusqlite 0.43 범프 PR #73은 tokio-rusqlite 0.9.0이 0.42에 묶여 154개 컴파일 오류를 냈습니다. spec-studio는 main과 e3/v2 곁가지가 서로 다른 DDL로 같은 user_version 17을 쓰고 FTS5 테이블 3종이 제품 코드에서 한 번도 쓰이지 않으며, harness-bench는 WAL 없이, sqlite-graph-mcp는 호출되지 않는 rebuildFts()를 남겼습니다. 드라이버 선택 가이드와 리포별 스키마·PRAGMA·마이그레이션 수정 체크리스트를 붙였습니다.'
+tags: ['SQLite', 'TypeScript', 'Rust', '아키텍처', '의존성']
+series: 'build-logs'
+seriesPart: 37
+---
+
+# SQLite 4종 횡단 비교기 — better-sqlite3·node:sqlite·rusqlite·D1, 6개 리포에서 터진 SIGSEGV·154개 컴파일 오류
+
+[공개 리포 29개 Dependabot·CI 횡단 실측기](/posts/dependabot-ci-cross-repo-audit)(EP 34)와 [AI 코드 리뷰어 실전 성적표](/posts/ai-code-reviewers-field-report)(EP 36)까지는 리포를 가로지르는 워크플로와 리뷰 봇을 봤습니다. 이번 EP 37은 **같은 임베디드 DB를 서로 다른 언어와 런타임, 서로 다른 드라이버로 쓰는 6개 리포**를 나란히 놓고, 어떤 설정이 이기고 어디서 실제로 터졌는지 비교한 기록입니다.
+
+SQLite는 파일 하나짜리 DB라 설정이 단순해 보이지만, 코드베이스마다 줄이 정반대입니다. 어떤 리포는 WAL과 `synchronous = NORMAL`을 생성자에서 켜고, 어떤 리포는 아무 PRAGMA 없이 `journal_mode = delete`인 채로 돌아갑니다. 어떤 리포는 `PRAGMA user_version`으로 스키마를 올리고, 어떤 리포는 버전 번호 대신 `meta` 테이블을 쓰며, 어떤 리포는 버전 관리가 아예 없습니다. 2026-11-29 Dependabot이 연 두 PR은 이 차이를 그대로 드러냈습니다 — 같은 `better-sqlite3` 13.2.0이 어떤 리포의 CI에서는 SIGSEGV로 죽고, 다른 리포에서는 61개 테스트를 통과했습니다.
+
+이 글의 수치는 2026-12-20 16시경 KST에 `developjik` 공개·비포크 리포 **29개**의 매니페스트와 코드를 전수 검색하고, 6개 리포를 직접 클론해 소스·PR 로그·CI 로그를 읽고, Node v22.20.0(내장 SQLite 3.50.4)과 Python 3.12(SQLite 3.46.1)로 스키마·PRAGMA·테스트를 실행해 확인한 값입니다. 비공개 리포와 포크는 제외했습니다.
+
+- 함께 보기: [sqlite-graph-mcp 구축기](/posts/sqlite-graph-mcp-build-log) · [harness-bench 구축기](/posts/harness-bench-build-log) · [ballroom 구축기](/posts/ballroom-build-log) · [spec-studio 구축기](/posts/spec-studio-build-log) · [spec-studio 후속 운영기](/posts/spec-studio-operations-build-log) · [agent-lounge 구축기](/posts/agent-lounge-build-log) · [damon-agent-core 구축기](/posts/damon-agent-core-build-log) · [damon-agent-core 샌드박스·퍼지 패치 심층기](/posts/damon-agent-core-sandbox-patch-deep-dive)
+
+이 글의 순서는 ① 한눈에 비교표 ② 수집 범위와 재현 명령 ③ better-sqlite3 세 리포 ④ node:sqlite 두 리포 ⑤ rusqlite + tokio-rusqlite ⑥ 실제로 터진 사고 4건(설정 누락·사장된 코드 포함) ⑦ 어떤 앱에 어떤 스택을 고를 것인가 ⑧ 스키마·PRAGMA·마이그레이션 체크리스트 ⑨ 검증 방법과 한계입니다.
+
+## 1. 한눈에 — 6개 리포 × 4종 드라이버
+
+SQLite를 쓰는 리포는 공개·비포크 29개 중 **6개**이고, 드라이버 계열은 **4종**입니다. 매니페스트(`package.json`·`Cargo.toml`·`wrangler.toml`)만 grep하면 5곳이 잡히고, 내장 `node:sqlite`를 쓰는 `spec-studio`는 의존성 줄이 없어 코드 검색에서 6번째로 나옵니다.
+
+| 리포 | 드라이버 (버전) | SQLite 버전 | DB 파일 | 테이블 | 인덱스 | 트리거 | 스키마 버전 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `sqlite-graph-mcp` | better-sqlite3 `^12.11.1` | 3.53.2 | `.sqlite-graph/index.db` | 정규 3 + FTS5 1 | 5 | 3 | `graph_meta.schema_version = "2"` |
+| `harness-bench` | better-sqlite3 `^12.11.1` | 3.53.2 | `tasks.db` 또는 `tasks.jsonl` | 1 | 1 | 0 | 없음 |
+| `ballroom` | better-sqlite3 `^13.2.0` | 3.54.1 | `BALLROOM_DB` 기본 `./data/ballroom.sqlite` | 9 | 13 | 0 | 없음 |
+| `spec-studio` | `node:sqlite` `DatabaseSync` (내장) | 3.50.4 (Node 22.20.0) | `spec-studio.db` (userDataDir) | 정규 20 + FTS5 2 | 30 | 6 | `PRAGMA user_version = 17` |
+| `agent-lounge` | `node:sqlite` · Cloudflare D1 · Postgres `pg` `^8.23.1` | 3.50.4 (Node 22.20.0) | `ACR_DB` 기본 `./data/room.db` · D1 · Postgres URL | 20 | 21 | 0 | `meta.schema_version = 8` |
+| `damon-agent-core` | rusqlite `0.42` + tokio-rusqlite `0.9.0` (bundled) | 3.54.1 (`libsqlite3-sys 0.40.0`) | `<data_dir>/damon.db` (0600) | 정규 18 + FTS5 1 | 9 | 0 | `PRAGMA user_version = 11` + 컬럼 ALTER 루프 |
+
+**PRAGMA는 이렇게 갈렸습니다.** 아래 값은 각 리포의 실제 코드 경로로 DB를 열어 `PRAGMA`를 읽어온 실측값입니다(`spec-studio` 재오픈 값은 기존 파일을 다시 연 경우).
+
+| 리포 | `journal_mode` | `foreign_keys` | `busy_timeout` | `synchronous` | 설정 위치 |
+| --- | --- | --- | --- | --- | --- |
+| `sqlite-graph-mcp` | `wal` | 1 | 5000 (better-sqlite3 기본) | 1 (`NORMAL`) | `src/db.ts` 생성자 |
+| `harness-bench` | `delete` (기본) | 1 (기본) | 5000 (기본) | 2 (`FULL`) | 설정 없음 |
+| `ballroom` | `wal` (파일만; `:memory:`는 `memory`) | 1 | 5000 | 1 (WAL 파일) | `src/db.ts` 생성자 |
+| `spec-studio` | `wal` (파일 헤더에 유지) | 1 | 5000 | 1 신규 생성 → 2 재오픈 | `schema.sql` + `SqliteStore` 생성자 |
+| `agent-lounge` | `wal` (node:sqlite) | 1 | 5000 | 2 | `runtime/node-sqlite.ts` |
+| `damon-agent-core` | `wal` | 1 | 5000 | 미지정 | `Store::open` (`src/store.rs`) |
+
+- **better-sqlite3의 기본값을 아는 것이 절반입니다.** 직접 측정해 보면 better-sqlite3 12.11.1과 13.2.0 모두 연결 직후부터 `foreign_keys = 1`, `busy_timeout = 5000`을 돌려줍니다(명시하지 않아도). 그래서 `harness-bench`가 정말 빠뜨린 것은 WAL과 `synchronous = NORMAL`이고, `sqlite-graph-mcp`가 빠뜨린 `busy_timeout`은 기본값 5000으로 덮여 있습니다. 반대로 `node:sqlite`는 같은 Node에서 `busy_timeout` 기본값이 0이라 코드에서 켜야 합니다(실측: Node 22.20.0의 `DatabaseSync`는 `busy_timeout = 0`, `foreign_keys = 1`).
+- **스키마 버전을 저장하는 곳이 셋으로 갈립니다.** `PRAGMA user_version`(`spec-studio` 17, `damon-agent-core` 11), `meta` 테이블(`agent-lounge` 8, `sqlite-graph-mcp` `"2"`), 버전 없음(`harness-bench`, `ballroom`). `sqlite-graph-mcp`는 `user_version`을 쓰지 않아 실측 `PRAGMA user_version`이 0입니다.
+- **SQLite 버전이 3.46.1–3.54.1로 넓게 흩어져 있습니다.** `python3` 계약 시험은 3.46.1, Node 22.20.0 내장 `node:sqlite`는 3.50.4, better-sqlite3 12.11.1은 3.53.2, better-sqlite3 13.2.0과 rusqlite 0.42 `bundled`는 3.54.1입니다. 같은 SQL이라도 FTS5 토크나이저·`RETURNING`·`json_*` 동작을 확인할 때는 각 런타임의 실제 SQLite 버전을 봐야 합니다.
+
+## 2. 수집 범위와 방법 — 29개 중 6개, 4종 드라이버
+
+`developjik` 공개·비포크 리포는 29개이고, 그중 SQLite를 쓰는 곳은 6개입니다. 대상 목록은 매니페스트 grep과 전체 소스 grep을 같이 돌려 확정했습니다 — 매니페스트만 보면 `spec-studio`처럼 내장 `node:sqlite`를 쓰는 리포를 놓치고, `proofshot`의 `.github/scripts/dependabot-impact.mjs`처럼 `better-sqlite3`를 네이티브 모듈 목록 문자열로만 가진 리포가 섞여 들어옵니다.
+
+| 리포 | 스냅샷 커밋 (2026-12-20) | 런타임 엔진 | CI Node/Rust | 주 SQLite 코드 |
+| --- | --- | --- | --- | --- |
+| `sqlite-graph-mcp` | `45db35b` | Node `>=20.0.0` | 22.12.0 · 22.x · 20.19.0 | `src/db.ts` 319줄 |
+| `harness-bench` | `00d4c26` | Node `>=20` | 22.12.0 · 22.x · 20.19.0 | `src/store.ts` 233줄 |
+| `ballroom` | `a5b54f1` | Node `>=22` | 22 | `src/db.ts` 379줄 |
+| `spec-studio` | `6cebcbd` | Node `>=22.14` | 22 | `schema.sql` 461줄 · `sqlite-store.ts` 1,696줄 |
+| `agent-lounge` | `8aa0edd` | Node `>=22.13` | 22 | `core/schema.ts` 588줄 · `migrate.ts` 183줄 · `runtime/*` 279줄 |
+| `damon-agent-core` | `236f041` | Rust 1.95 | `rust-toolchain.toml` 1.95.0 | `src/store.rs` 4,688줄 |
+
+이 글에서 직접 실행한 재현 명령은 이렇습니다.
+
+```bash
+# 1) 공개·비포크 리포 29개와 SQLite 의존성 찾기
+gh api --paginate "users/developjik/repos?per_page=100&type=owner" \
+  --jq '.[] | select(.fork==false and .private==false) | .name' | wc -l   # 29
+
+# 2) 매니페스트에 없는 내장 node:sqlite 사용 찾기
+grep -rn "node:sqlite" --include='*.ts' . | grep -v node_modules
+
+# 3) 각 리포의 node_modules로 실제 PRAGMA와 sqlite_master 오브젝트 수 찍기
+node -e "const D=require('better-sqlite3'); const d=new D(':memory:');
+for (const k of ['journal_mode','foreign_keys','busy_timeout','synchronous','user_version'])
+  console.log(k, d.pragma(k,{simple:true}));
+console.log(d.prepare(\"select type, count(*) c from sqlite_master where name not like 'sqlite_%' group by type\").all());"
+
+# 4) spec-studio 스키마 계약 시험 (실제 SQLite, FTS5 검색 포함)
+cd spec-studio && python3 test/contract/test_schema.py        # 89/89 PASS
+
+# 5) 실패한 PR 로그에서 SIGSEGV와 컴파일 오류 수 세기
+gh run view --job 141411771668 -R developjik/harness-bench --log-failed | grep -c SIGSEGV
+gh run view --job 154155547270 -R developjik/damon-agent-core --log-failed | grep -E 'previous errors'
+```
+
+수치가 어떤 경로에서 나왔는지 구분해 둡니다. 테이블·인덱스·트리거 수는 `sqlite_master`(이름이 `sqlite_%`인 내부 객체 제외)와 DDL 원문을 교차 확인했고, FTS5 가상 테이블이 만드는 섀도 테이블은 세지 않았습니다. 테스트 수는 각 리포를 Node v22.20.0에서 직접 실행한 결과입니다. `damon-agent-core`만 Rust 컴파일을 다시 돌리지 않고 `tests/store.rs`의 테스트 선언 수(43개)와 CI·PR 로그로 확인했습니다.
+
+## 3. better-sqlite3 세 리포 — 같은 드라이버, 세 가지 설정
+
+### 3.1 `sqlite-graph-mcp` — 재귀 CTE와 FTS5 외부 콘텐츠, 그리고 안 불리는 `rebuildFts()`
+
+[앞선 구축기](/posts/sqlite-graph-mcp-build-log)에서 다룬 코드 그래프 MCP 서버입니다. `better-sqlite3` 12.11.1(번들 SQLite 3.53.2)로 워크스페이스마다 `.sqlite-graph/index.db` 하나를 만듭니다.
+
+```ts
+// src/db.ts
+this.db = new Database(dbPath);
+this.db.pragma('journal_mode = WAL');
+this.db.pragma('foreign_keys = ON');
+this.db.pragma('synchronous = NORMAL');
+this.db.exec(SCHEMA);
+```
+
+- **구조**: 정규 테이블 3개(`graph_meta`·`nodes`·`edges`), FTS5 외부 콘텐츠 가상 테이블 1개(`nodes_fts`), 인덱스 5개, FTS 동기화 트리거 3개(`AFTER INSERT`·`DELETE`·`UPDATE`). 노드 `kind`와 엣지 `type`은 `CHECK` 제약으로 닫혀 있고, `edges.src`·`dst`는 `ON DELETE CASCADE`입니다.
+- **그래프 탐색**: 핵심 연산 `walk`가 재귀 CTE로 한 번에 씁니다. 사이클은 경로 문자열에 노드 id를 이어 붙여 `instr(w.path, ',' || e.dst || ',') = 0`으로 막고, 깊이 상한(`w.depth < ?`)과 `LIMIT`을 겁니다.
+
+```sql
+WITH RECURSIVE walk(id, depth, path) AS (
+  SELECT id, 0, ',' || id || ',' FROM nodes WHERE id IN (?, ...)
+  UNION ALL
+  SELECT e.dst, w.depth + 1, w.path || e.dst || ','
+  FROM walk w JOIN edges e ON e.src = w.id
+  WHERE w.depth < ?
+    AND instr(w.path, ',' || e.dst || ',') = 0
+)
+SELECT id, MIN(depth) AS depth FROM walk GROUP BY id ORDER BY depth ASC, id ASC LIMIT ?
+```
+
+- **버전 관리**: `PRAGMA user_version`을 쓰지 않고 `graph_meta`의 `schema_version = "2"`를 씁니다(실측 `user_version = 0`). 버전이 다르면 `nodes_fts`·`edges`·`nodes`·`graph_meta`를 전부 `DROP`하고 스키마를 다시 만듭니다. 그래프는 파생 데이터라 다음 인덱싱이 채우면 되기 때문이고, `test/db.test.ts`가 "v1 DB를 열면 노드가 0개로 비고 버전이 2가 된다"를 고정합니다.
+- **사장된 코드**: `src/db.ts`의 `rebuildFts()`는 `nodes_fts`에 `'rebuild'`를 실행하는 메서드인데, 저장소 전체에서 정의 줄 한 곳 말고는 호출하는 곳이 없습니다. 주석에는 "오래된 DB에서도 첫 쿼리가 동작하게"라고 되어 있지만 버전 불일치는 이미 DROP·재생성으로 처리되고, 실제 호출 경로는 없다는 뜻입니다.
+- **직접 실행**(Node 22.20.0): `npx vitest run` → **10파일 114개 통과**(5.83초). 테스트는 `mkdtempSync`로 만든 임시 파일 DB를 쓰고 `:memory:`는 쓰지 않습니다.
+- **의존성 기록**: `package-lock.json`은 12.11.1에 고정, `package.json`은 `^12.11.1`. `engines.node`는 `>=20.0.0`. Dependabot은 12-06 PR #23에서 `better-sqlite3` **semver-major 업데이트 무시**를 추가했습니다.
+
+### 3.2 `harness-bench` — 1테이블·1인덱스, WAL도 버전도 없다
+
+[하네스 벤치 구축기](/posts/harness-bench-build-log)의 저장소(`src/store.ts`)는 과제를 `tasks` 한 테이블에 넣고 JSON 문자열을 `payload` 컬럼에 그대로 저장합니다. 인덱스는 `tasks_repo` 1개이고, `--store jsonl`로 JSONL 파일로 전환할 수 있습니다.
+
+- **설정 없음의 결과**: `SqliteStore` 생성자는 `new Database(this.path)` 뒤 `CREATE TABLE IF NOT EXISTS`만 실행합니다. 실측 결과 파일은 `journal_mode = delete`, `synchronous = 2`(FULL)입니다. `foreign_keys = 1`, `busy_timeout = 5000`이 보이는 것은 better-sqlite3 기본값 덕분이지 이 리포 코드가 건드린 것이 아닙니다.
+- **트랜잭션 타입 캐스팅**: `save()`는 `transaction` 메서드를 `as unknown as { transaction(...) }`로 꺼내 `typeof ... === 'function'`일 때만 쓰고 없으면 그냥 문장을 반복합니다. `better-sqlite3`에서는 실제로 트랜잭션이 걸리지만, `SqliteDatabase` 인터페이스에는 `transaction`이 없어 타입으로는 보장되지 않습니다.
+- **버전·마이그레이션 없음**: 스키마 변경은 `CREATE TABLE IF NOT EXISTS`와 `ON CONFLICT(id) DO UPDATE`뿐입니다. 컬럼을 바꾸면 첫 출시 이후의 `tasks.db`는 조용히 옛 스키마로 남습니다(현재 컬럼 5개는 초기 정의라 문제가 없지만, 다음 컬럼 추가 전에는 정해야 합니다).
+- **직접 실행**(Node 22.20.0): `npx vitest run` → **13파일 통과 + 1 skip, 119개 통과 + 1 skip**(3.11초). 테스트는 `createTempDir` 아래 `tasks.db`를 쓰고 JSONL 폴백도 같이 검증합니다. 현재 `better-sqlite3` `^12.11.1`(번호 12.11.1 고정), `engines.node` `>=20`.
+
+### 3.3 `ballroom` — 9테이블·13인덱스, `BEGIN IMMEDIATE`와 5프로세스 경합 테스트
+
+[ballroom 구축기](/posts/ballroom-build-log)에서 이미 9테이블·13인덱스·31엔드포인트를 다뤘는데, 이번에는 SQLite 설정과 테스트를 다른 리포와 같은 자로 비교했습니다.
+
+```ts
+// src/db.ts
+this.db = new Database(file);
+this.db.pragma('busy_timeout = 5000');
+this.db.pragma('foreign_keys = ON');
+if (file !== ':memory:') this.db.pragma('journal_mode = WAL');
+// 쓰기: this.db.transaction(fn).immediate()  → BEGIN IMMEDIATE
+```
+
+- **설정**: 파일 DB에서만 WAL을 켜고 `:memory:`에서는 `journal_mode = memory`로 둡니다. `busy_timeout = 5000`, `foreign_keys = ON`. 쓰기는 전부 `immediate()` 헬퍼로 `BEGIN IMMEDIATE` 트랜잭션을 걸고, 태스크 버전 CAS(`version` 컬럼)로 경합을 판정합니다.
+- **동시성 시험**: `tests/claim-race.multiprocess.test.ts`는 실제 OS 프로세스 **5개**를 하나의 SQLite 파일에 붙여 같은 태스크를 동시에 claim하게 하고, 정확히 **1개만 승리**하며 패자는 `409`(`invalid_transition`·`version_conflict`·`already_claimed`)를 받는지 확인합니다(타임아웃 40초). 리포의 다른 테스트는 기본이 `:memory:`입니다.
+- **버전 관리 없음**: `CREATE TABLE IF NOT EXISTS`로 스키마를 만들고 `PRAGMA user_version`도 `meta` 키도 쓰지 않습니다(실측 `user_version = 0`, `meta` 테이블은 있지만 스키마 버전용이 아님). 스키마 변경이 필요해지면 버전 관리가 먼저 필요합니다.
+- **드라이버 13.2.0의 비밀**: 이 리포는 11-24 Phase 1부터 `better-sqlite3 ^13.2.0`을 쓰고, 커밋 `1147be6`에서 `engines.node`를 `>=22`로 올렸습니다. CI는 `node: [22]`(최신 22.x)입니다. 그래서 같은 13.2.0으로 이 리포만 통과합니다 — 직접 실행(Node 22.20.0)에서 **10파일 61개 통과**(7.55초), SQLite 3.54.1.
+
+세 리포를 한 줄로 정리하면 이렇습니다.
+
+| 항목 | `sqlite-graph-mcp` | `harness-bench` | `ballroom` |
+| --- | --- | --- | --- |
+| better-sqlite3 | `^12.11.1` (3.53.2) | `^12.11.1` (3.53.2) | `^13.2.0` (3.54.1) |
+| `journal_mode` | `wal` | `delete` (기본) | `wal` (파일만) |
+| `synchronous` | `NORMAL` (명시) | `FULL` (기본) | `NORMAL` (WAL 파일) |
+| FTS5 | 외부 콘텐츠 + 트리거 3개 | 없음 | 없음 |
+| 재귀 CTE | 있음(`walk`, 사이클 가드) | 없음 | 없음 |
+| 스키마 버전 | `graph_meta` `"2"` | 없음 | 없음 |
+| 테스트 DB | 임시 파일 | 임시 파일 (+ JSONL) | 기본 `:memory:` + 경합 5프로세스 파일 |
+
+## 4. node:sqlite 두 리포 — 의존성 0줄, 그 대신 직접 챙겨야 할 것
+
+### 4.1 `spec-studio` — `user_version = 17`, 11→17 여섯 단계, 그리고 쓰이지 않는 FTS5
+
+[spec-studio 구축기](/posts/spec-studio-build-log)와 [후속 운영기](/posts/spec-studio-operations-build-log)에서 다룬 대로 `packages/store`는 Node 내장 `node:sqlite`의 `DatabaseSync`를 씁니다. `schema.sql` 461줄이 유일한 DDL 정본이고, 테스트(`test/contract/test_schema.py`)와 런타임이 같은 파일을 읽습니다.
+
+- **규모**: 선언 기준 정규 테이블 **20개**(`project`·`meta`·`obj`·`doc`·`block`·`flow`·`link_type`·`link`·`citation`·`proposal`·`proposal_op`·`graph_proposal`·`state_def`·`capture`·`publish_record`·`thread`·`event`·`op_log`·`ui_state`·`search_chunk`), FTS5 가상 테이블 **2개**(`search`·`search_bi`), 인덱스 **30개**, 트리거 **6개**. `sqlite_master` 실측에서 FTS5 섀도 테이블을 뺀 오브젝트는 인덱스 30·테이블 32(정규 20 + 가상 2 + 섀도 10)·트리거 6입니다.
+- **마이그레이션**: `SCHEMA_VERSION = 17`. `applySchema()`는 `user_version`이 0이면 `schema.sql`을 실행해 새로 만들고, 11–16이면 `migrate-11-12.sql` … `migrate-16-17.sql`을 한 단계씩 실행합니다. 테이블을 재작성하는 파일은 트랜잭션 밖에서 `PRAGMA foreign_keys = OFF`/`ON`을 전환하고, 모든 파일이 `BEGIN IMMEDIATE; … PRAGMA user_version = N; COMMIT;` 형태라 단계마다 원자적이며 실패하면 그 직전 버전 상태로 남습니다. `11` 미만이거나 `17` 초과면 예외를 던집니다.
+- **FTS5 선택 적용**: `schema.sql`의 `-- @optional-fts5` 주석 아래(439행)에만 FTS5 객체를 둡니다. `hasFts5()`가 `temp.__fts5_probe` 가상 테이블로 FTS5 지원을 확인하고, 지원하지 않는 SQLite 빌드에서는 이 절만 건너뜁니다. 프로젝트·화면·핀은 FTS5가 없어도 저장됩니다.
+- **그런데 FTS5는 미사용입니다.** `search_chunk`·`search`·`search_bi`를 제품 코드(`packages/*/src`, `apps/*/src`)에서 쓰는 곳이 하나도 없습니다. 등장하는 곳은 `schema.sql`, 테스트 픽스처(`schema-v14.sql`·`schema-v15.sql`), Python 계약 시험뿐입니다. 계약 시험은 `search_bi`(음절 바이그램)와 `search`(trigram)에 행을 넣고 한글 2음절·3음절 검색을 실제 SQLite 3.46.1로 검증하지만(검색 5/5 PASS), 앱은 그 테이블을 채우지도 읽지도 않습니다. 선택 적용 가드가 **아무도 안 쓰는 테이블**을 지키고 있는 셈입니다.
+- **PRAGMA 위치의 함정**: `schema.sql` 맨 앞에 `journal_mode = WAL`·`foreign_keys = ON`·`busy_timeout = 5000`·`synchronous = NORMAL`·`user_version = 17`이 있습니다. 그런데 `SqliteStore` 생성자(`sqlite-store.ts` 213–214행)가 직접 실행하는 것은 `foreign_keys = ON`과 `busy_timeout = 5000` 둘뿐입니다. 실측해 보면 새 파일은 WAL·`synchronous = 1`(NORMAL)로 만들어지지만, 닫았다가 다시 연 기존 파일은 WAL은 파일 헤더에 남아 유지되는데 **`synchronous`는 2(FULL)로 돌아옵니다**. `synchronous`는 연결 단위 설정이라 `schema.sql`(새 DB 생성 때만 실행)에 있으면 재오픈 경로에서는 적용되지 않습니다.
+- **직접 실행**(Node 22.20.0): `packages/store`에서 `npx vitest run` → **11파일 76개 통과**(3.76초). Python 계약 시험 → **89/89 PASS**(schema 9 · reject 38 · accept 32 · plan 4 · search 5 · v2 1). 테스트는 `:memory:`와 임시 파일을 섞어 쓰고, `migrate-v15.test.ts` 같은 파일은 v14/v15 픽스처에서 단계 이관을 검증합니다.
+- **`node:sqlite` 경고**: Node 22.20.0에서 실행하면 `ExperimentalWarning: SQLite is an experimental feature`가 출력됩니다. 리포의 `engines.node`는 `>=22.14`이고 CI는 Node 22입니다.
+
+### 4.2 `agent-lounge` — 대화형 트랜잭션 없이 D1·SQLite·Postgres를 한 벌로
+
+[agent-lounge 구축기](/posts/agent-lounge-build-log)의 핵심은 `SqlDb` 포트 하나로 세 드라이버를 묶고, 서비스 코어가 **대화형 트랜잭션(`BEGIN`/`COMMIT`을 여닫고 그 사이에 `await`를 하는 방식)을 쓰지 않는다**는 점입니다. 대신 조건부 `UPDATE ... WHERE`(가드) + `batch()`(SQL 트랜잭션)로 원자성을 만듭니다. 서비스 코드(`core/service.ts`)에서 `this.db.batch(`가 나오는 자리는 **30곳**입니다.
+
+- **어댑터 3종의 batch 구현이 다 다릅니다.** `node:sqlite` 어댑터(`runtime/node-sqlite.ts`)는 `BEGIN IMMEDIATE` → 문장 루프 → `COMMIT`, 실패 시 `ROLLBACK`이고 문장 사이에 `await`가 없어 이벤트 루프가 끼어들 수 없습니다. D1 어댑터(`worker/db.ts`)는 `d1.batch(statements)` 한 번으로 맡깁니다 — D1에는 대화형 트랜잭션이 없지만 `batch()`가 곧 하나의 SQL 트랜잭션입니다. Postgres 어댑터(`runtime/pg.ts`)는 풀에서 클라이언트 하나를 빌려 `BEGIN` → `COMMIT`을 돌리고, SQLite 방언 `?` 플레이스홀더를 `$1..$n`으로 바꾸면서 문자열 리터럴(`'...'`)과 `--` 주석 안의 `?`는 건드리지 않습니다.
+- **스키마**: SQLite·Postgres 모두 정규 테이블 **20개**, 인덱스 **21개**로 같습니다(`core/schema.ts`의 `SQLITE_TABLE_STATEMENTS` 20개·`SQLITE_INDEX_STATEMENTS` 21개, 실측 `sqlite_master`와 일치). D1 운영 DB용 `worker/migrations/0001..0008.sql` 8개와 `core/schema.ts`의 `IF NOT EXISTS` DDL을 이중으로 두고, `test/schema.test.ts`가 (1) 마이그레이션 파일로 만든 DB와 `core/schema.ts`로 만든 DB의 오브젝트·컬럼 정의가 같은지, (2) Postgres DDL의 테이블·컬럼 이름이 SQLite와 같은지 비교합니다.
+- **버전 관리**: `meta.schema_version = 8`(실측). `migrateToLatest()`는 (1) 테이블 DDL batch → (2) `pragma_table_info`/`information_schema`로 없는 컬럼만 골라 `ALTER` batch → (3) 인덱스 batch → (4) v4 이하면 멱등 백필 + 불변식 5개 검사(실패 시 버전을 쓰지 않아 다음 요청이 재시도) → (5) `schema_version` 기록. 무료 D1의 요청당 쿼리 한도 때문에 v6에서는 백필 재스캔을 건너뛰도록 버전 게이트를 조정한 주석이 남아 있습니다.
+- **PRAGMA**: `openSqliteDb()`가 `PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;`을 연결 직후 한 번에 실행합니다(실측 WAL·1·5000, `synchronous`는 2). D1·Postgres에는 PRAGMA 개념이 없고, Postgres 스키마 준비는 `pg_advisory_lock(914210731)` 안에서 한 클라이언트로만 실행해 동시 부팅 경합을 막습니다.
+- **직접 실행**(Node 22.20.0): `runtime/node-sqlite.ts`로 파일을 열어 `ensureSchema()` 실행 → 테이블 20·인덱스 21·`meta.schema_version = "8"` 확인. 대표 테스트 3파일(`race.test.ts`·`schema.test.ts`·`driver-contract.test.ts`)을 `node --test --test-concurrency=1`로 실행 → **17개 중 16개 통과, 1개 skip**(3.58초). 리포 전체 테스트는 21파일 185개 `test(` 선언이고, `npm run test:pg`로 실제 Postgres 계약 시험을 따로 돌립니다.
+
+## 5. rusqlite + tokio-rusqlite 한 리포 — 4,688줄 한 파일, 18테이블·v11
+
+`damon-agent-core`의 `src/store.rs`는 이번 조사에서 가장 큰 SQLite 코드(4,688줄)입니다. `rusqlite 0.42`(features `bundled`, `libsqlite3-sys 0.40.0` → SQLite 3.54.1)와 `tokio-rusqlite 0.9.0`을 씁니다.
+
+```rust
+// src/store.rs — Store::open
+c.execute_batch(
+    "PRAGMA journal_mode = WAL;
+     PRAGMA busy_timeout = 5000;
+     PRAGMA foreign_keys = ON;
+     CREATE TABLE IF NOT EXISTS sessions (...); ...",
+)?;
+// 버전 게이트 밖에서 매번 도는 컬럼 존재 확인 ALTER 루프
+// "sandbox" → ALTER TABLE sessions ADD COLUMN sandbox TEXT
+let cols = c.prepare("PRAGMA table_info(sessions)")?...;
+```
+
+- **연결 모델**: `tokio_rusqlite::Connection` 하나를 감싸고, 모든 SQLite 호출은 전용 워커 스레드에서 직렬 실행됩니다. `append`·`delete_session`·`cleanup`은 `tx` 트랜잭션으로 원자적이고, 파일은 `0600`·디렉터리는 `0700`으로 권한을 조입니다.
+- **규모**: 정규 테이블 **18개**(`sessions`·`messages`·`usage`·`channel_state`·`prompt_history`·`projects`·`granted_roots`·`plan_reviews`·`memory_entries`·`web_devices`·`web_pairing`·`scanned_native`·`session_tombstones`·`mission_flows`·`mission_inbox`·`mission_runs`·`mission_tasks`·`turns`), FTS5 가상 테이블 1개(`messages_fts`, `tokenize = 'trigram'`), 인덱스 **9개**. `memory_entries`는 일부러 FTS5 바깥에 둡니다(대화 검색과 메모리 원장을 섞지 않기 위해).
+- **FTS5와 한글**: 기본 `unicode61`은 CJK 연속 문자열을 한 토큰으로 접어 `커밋`이 `커밋 메시지`에 안 걸립니다. 그래서 `tokenize = 'trigram'`을 쓰고, 사용자 입력은 `fts5_query()`가 FTS5 연산자(`*`·`NEAR`·컬럼 필터)를 막아 안전한 `MATCH` 식으로 바꿉니다. `snippet()`으로 하이라이트도 뽑습니다.
+- **마이그레이션의 이중 구조**: `PRAGMA user_version` 게이트가 1부터 11까지 있습니다(0→1 FTS 백필, 그 뒤 `if v < 2` … `if v < 11` 게이트 10개, 각 게이트가 마지막에 `PRAGMA user_version = N`). 그리고 그와 별개로 **버전 게이트 밖에서 매번 도는 컬럼 존재 확인 ALTER 루프**가 있습니다 — `sessions` 13개 컬럼(`compacted_through` … `sandbox`), `usage` 3개, `messages` 1개(`ts`), `projects` 3개. `sandbox` 컬럼은 11-29 샌드박스 기능(PR #61)에서 추가됐지만 스키마 버전은 11 그대로입니다. 두 `damond` 프로세스가 같은 DB를 동시에 열면 한쪽 ALTER가 duplicate-column으로 실패하는데, 이때 `PRAGMA table_info`를 다시 읽어 컬럼이 있으면 넘어가고 잠금·손상 오류는 그대로 올립니다.
+- **테스트**: `tests/store.rs`에 `#[test]`/`#[tokio::test]` 선언 **43개**가 있고, `Store::open(임시 파일)`과 `Store::in_memory()`를 섞어 씁니다. `in_memory()`는 `sessions`의 `persona`·`sandbox`까지 포함한 전체 스키마를 직접 `CREATE TABLE`로 다시 적어 두어, 파일 경로의 컬럼 ALTER 루프를 타지 않습니다.
+
+## 6. 실제로 터진 사고 4건
+
+### 6.1 better-sqlite3 13.2.0 + 옛 Node = SIGSEGV — `sqlite-graph-mcp` PR #22(닫힘), `harness-bench` PR #21(열림)
+
+2026-11-29 15:53 UTC Dependabot이 두 리포에 `better-sqlite3` 12.11.1 → 13.2.0 범프 PR을 열었습니다. 새 버전의 `engines.node`는 `>=22`, 기존 12.11.1은 `20.x || 22.x || 23.x …`입니다.
+
+- [sqlite-graph-mcp PR #22](https://github.com/developjik/sqlite-graph-mcp/pull/22): CI 체크 2개가 실패했습니다 — `test (node 22.12.0)`은 `test/indexer.test.ts`·`query.test.ts`·`diff.test.ts`·`plan.test.ts`·`diff-isolation.test.ts`·`db.test.ts`에서 `Worker exited unexpectedly with signal SIGSEGV`, `built production package (Node 20.19.0)`도 실패. PR 코멘트에 developjik이 직접 재현한 결과가 남아 있습니다: **Node 20.19.0 exit 139(SIGSEGV), Node 22.12.0 exit 139(SIGSEGV), Node 22.21.1 통과(`ok 1`)**. 12-06 PR #23에서 Dependabot 설정에 `better-sqlite3` semver-major 업데이트 무시를 넣은 직후 #22를 닫았습니다(13:01 UTC).
+- [harness-bench PR #21](https://github.com/developjik/harness-bench/pull/21): 지금도 열려 있습니다. `node 22.12.0` 실패 로그는 `Worker exited unexpectedly with signal SIGSEGV during started state while running test file .../test/store.test.ts`, `built production package (Node 20.19.0)` 실패, `replay` 잡도 그래프 내보내기 스크립트에서 `AssertionError [ERR_ASSERTION]: null !== 0`로 실패했습니다. `node 22.x`(최신 22.x)와 Devin Review는 통과입니다.
+- 반면 `ballroom`은 같은 13.2.0으로 통과합니다. `engines.node`가 `>=22`이고 CI가 최신 `22.x`를 쓰기 때문입니다. 이번에 Node v22.20.0에서 직접 돌려도 61개 테스트가 모두 통과했습니다.
+
+이 사고의 교훈은 "better-sqlite3 13이 나쁘다"가 아니라 **네이티브 모듈의 major 업그레이드는 Node 런타임 기준선과 한 몸으로 움직인다**는 것입니다. `sqlite-graph-mcp`와 `harness-bench`는 `engines.node >= 20`과 CI의 정확히 고정된 `22.12.0`·`20.19.0`을 유지하면서 13을 받으면 안 됐고, Dependabot은 이를 모른 채 PR을 열었습니다. `sqlite-graph-mcp`는 PR #23에서 Dependabot `ignore`에 `version-update:semver-major`를 넣었고, `harness-bench`는 아직 같은 가드를 넣지 않아 #21이 열린 채 남아 있습니다.
+
+### 6.2 rusqlite 0.42 → 0.43, `tokio-rusqlite`와 이중 버전으로 154개 컴파일 오류 — `damon-agent-core` PR #73
+
+[damon-agent-core PR #73](https://github.com/developjik/damon-agent-core/pull/73)(열림)은 `rusqlite`를 0.42.0에서 0.43.0으로 올리는 Dependabot PR입니다. `test (ubuntu-latest)` 로그 마지막 줄은 이렇습니다.
+
+```text
+error: could not compile `damon-core` (lib) due to 154 previous errors
+```
+
+로그의 진단 코드 표식은 `E0277` 115건(대부분 `` &[&dyn rusqlite::ToSql]: tokio_rusqlite::Params is not satisfied ``), `E0599` 38건(`optional` 메서드 없음 등), `E0631` 8건, `E0308` 2건이었습니다. 원인은 컴파일러가 아니라 **의존성 짝**입니다. `tokio-rusqlite 0.9.0`은 자기 매니페스트에서 `rusqlite 0.42.0`을 요구합니다. 직접 의존성만 0.43.0으로 올리면 `rusqlite` 0.42와 0.43이 한 빌드에 공존하고, `tokio-rusqlite`의 `Params` 구현은 0.42의 `ToSql`에만 붙어 있어 0.43 타입이 들어가지 못합니다. 실제로 이 리포가 11-17 [PR #39](https://github.com/developjik/damon-agent-core/pull/39)에서 `libsqlite3-sys` 0.38.2 → 0.40.0 보안 고지(RUSTSEC-2026-0459)를 해소할 때도 `rusqlite 0.40.2 → 0.42.0`과 `tokio-rusqlite 0.8.0 → 0.9.0`을 **짝으로** 올렸습니다. `tokio-rusqlite`는 0.8.0이 `rusqlite ^0.40`, 0.9.0이 `^0.42`로 0.41을 건너뜁니다. 0.43은 `tokio-rusqlite`가 대응 릴리스를 낼 때까지 기다려야 합니다.
+
+### 6.3 spec-studio `user_version = 17` 충돌 — main과 `e3/v2` 곁가지가 같은 번호에 다른 DDL
+
+`spec-studio`에는 `origin/e3/v2`(그리고 같은 계열의 `origin/e4/v2-f0`) 곁가지가 남아 있습니다. 두 브랜치의 `packages/store/schema/migrate-16-17.sql`은 **같은 파일 이름과 같은 `PRAGMA user_version = 17`을** 쓰지만 내용이 완전히 다릅니다.
+
+| 파일 | 커밋 | DDL | 버전 |
+| --- | --- | --- | --- |
+| `main`의 `migrate-16-17.sql` | `2f6eba6` (2026-11-25, PR #39 멀티 화면) | `ALTER TABLE project ADD COLUMN active_screen_id`·`screen_order` + 백필 `UPDATE` | `user_version = 17` |
+| `origin/e3/v2`·`e4/v2-f0`의 `migrate-16-17.sql` | `cae5dbe` (2026-11-22, E3 W0) | `CREATE TABLE run`·`run_log`·`checkpoint` (+ 트리거) | `user_version = 17` |
+
+`applySchema()`는 `PRAGMA user_version`이 `SCHEMA_VERSION(17)`과 **같은지만** 확인하고 통과시킵니다. 그래서 `e3/v2`에서 17로 올라간 DB를 main의 `SqliteStore`로 열면 버전 검사는 통과하지만, main 코드가 `SELECT id,name,created_at,updated_at,active_screen_id,screen_order FROM project`(`sqlite-store.ts` 299행)를 실행하는 순간 `no such column: active_screen_id`가 납니다. 반대 방향도 마찬가지로 `run` 테이블을 찾지 못합니다. 마이그레이션 번호는 전역 계약인데, 곁가지 브랜치가 같은 번호를 먼저 쓰면 main이 그 번호를 재사용할 때 조용히 충돌합니다. 이 리포의 [후속 운영기](/posts/spec-studio-operations-build-log)가 이미 "14개 MERGED PR이 main 밖 곁가지에만 머지됐다"를 다뤘고, 그 여파가 스키마 버전에도 남은 셈입니다.
+
+### 6.4 같은 뿌리, 다른 증상 — 설정 누락과 사장된 코드
+
+치명적 크래시는 아니지만 같은 조사에서 드러난 어긋남입니다.
+
+- **`harness-bench`**: WAL 없이 `journal_mode = delete`·`synchronous = 2`로 돕니다. CLI가 한 번에 쓰고 끝나는 용도라 지금은 문제가 없지만, 테스트 스위트가 돌면서 같은 `tasks.db`를 동시에 읽는 경로가 생기면 바로 막힙니다.
+- **`spec-studio`**: `synchronous = NORMAL`이 `schema.sql`에만 있어 재오픈한 기존 DB에서는 기본값 2(FULL)로 돌아갑니다(실측). WAL은 파일 헤더에 남아 유지됩니다. `FTS5` 테이블 3종은 제품 코드에서 미사용입니다.
+- **`sqlite-graph-mcp`**: `rebuildFts()`가 정의만 있고 호출되지 않습니다. `user_version` 대신 `graph_meta`를 쓰는 선택은 테스트로 고정돼 있으니 정책으로 보면 됩니다.
+- **`ballroom`**: `sqlite-graph-mcp`·`harness-bench`와 달리 WAL·타임아웃·`immediate()`·5프로세스 경합 테스트까지 갖췄는데, 스키마 버전 관리만 비어 있습니다.
+- **`damon-agent-core`**: `sandbox` 컬럼을 버전 12로 올리지 않고 v11의 컬럼 존재 ALTER 루프에 얹었습니다. 매 프로세스 시작마다 `PRAGMA table_info`를 4번 읽는 비용은 작지만, "v11 스키마"라는 이름이 실제 컬럼 집합을 더 이상 설명하지 못합니다.
+
+## 7. 어떤 앱에 어떤 SQLite 스택을 고를 것인가
+
+이 조사에서 나온 근거로 정리한 선택 기준입니다. 정답은 앱의 **동시 쓰기 모델**과 **런타임 수**가 정합니다.
+
+| 앱 성격 | 권하는 스택 | 이유와 주의 |
+| --- | --- | --- |
+| 워크스페이스 로컬 파생 데이터 (CLI·MCP, 언제든 재생성 가능) | `better-sqlite3` 12.x 또는 `node:sqlite` | 스키마가 어긋나면 DROP·재생성(`sqlite-graph-mcp` 방식)이 가장 단순하고 정확합니다. 단, FTS5 외부 콘텐츠 트리거와 `rebuild` 경로는 실제 호출되는지 테스트로 고정해야 합니다. |
+| 단일 writer local-first 데스크톱 (오래 보존할 정본) | `node:sqlite` + `PRAGMA user_version` 단계 마이그레이션 | 네이티브 의존성이 0이라 배포가 단순합니다(`spec-studio`). `BEGIN IMMEDIATE` 트랜잭션, 단계별 `user_version` 커밋, 픽스처 기반 이관 테스트를 첫날부터 둡니다. Node 22.20에서 실험 경고가 나오는 것은 감내합니다. |
+| Rust 데몬 (한 프로세스가 모든 쓰기를 소유) | `rusqlite` `bundled` + `tokio-rusqlite` | 단일 연결을 워커 스레드에서 직렬화하면 락 경합이 사라집니다(`damon-agent-core`). 업그레이드는 두 crate를 항상 짝으로, `cargo tree`로 단일 버전인지 확인합니다. 한글 검색은 FTS5 `trigram` 토크나이저가 필요합니다. |
+| Cloudflare Workers/Pages + 무료 D1, 또는 Vercel/Render Postgres | `SqlDb` 포트 + `batch()` 어댑터 (`agent-lounge` 방식) | D1에는 대화형 트랜잭션이 없으므로 코어가 조건부 `UPDATE` + `batch`만 쓰게 설계합니다. Postgres 어댑터는 `?`→`$n` 변환과 `pg_advisory_lock` 스키마 준비, SQLite와 같은 테이블·컬럼인지 검사하는 `schema.test.ts`가 필수입니다. |
+| 여러 OS 프로세스가 한 SQLite 파일을 공유 | `better-sqlite3` 13.x + Node 22.21.1 이상(이 조사에서는 22.20.0도 통과) + WAL·`busy_timeout`·`BEGIN IMMEDIATE`·CAS | `ballroom`처럼 5프로세스 경합 테스트를 CI에 둡니다. 13.2.0이 Node 22.12.0·20.19.0에서 SIGSEGV였던 사실을 잊지 말고, CI의 Node 핀을 최신 22.x로 올립니다. |
+
+## 8. 지금 바로 고칠 스키마·PRAGMA·마이그레이션 체크리스트
+
+리포별로 지금 상태와 바로 고칠 것을 정리했습니다.
+
+| 리포 | 지금 상태 | 바로 할 일 |
+| --- | --- | --- |
+| `sqlite-graph-mcp` | WAL·FK·NORMAL·FTS5·재귀 CTE 정상, `rebuildFts()` 미호출, `busy_timeout`은 기본값 의존 | `rebuildFts()`를 호출 경로와 테스트에 붙이거나 제거. `busy_timeout = 5000`을 코드에 명시. `user_version`으로 갈지 `graph_meta` 정책을 유지할지 README에 못 박기. |
+| `harness-bench` | WAL 없음(`delete`), `synchronous = 2`, `transaction` 타입 캐스팅, 버전 없음 | 생성자에 `journal_mode = WAL`·`synchronous = NORMAL` 추가. `SqliteDatabase`에 `transaction` 타입 복원. `user_version`(또는 `meta` 버전) 도입. Dependabot PR #21은 닫고 `better-sqlite3` major 무시 가드 추가. |
+| `ballroom` | WAL(파일)·`busy_timeout`·FK·`BEGIN IMMEDIATE`·5프로세스 경합 테스트 정상, 버전 없음 | 스키마 변경 전에 `PRAGMA user_version` 또는 `meta` 버전 키 도입. CI Node `22`가 최신 22.x인지 유지(22.12 등 구버전 핀 금지). |
+| `spec-studio` | 20+2테이블·30인덱스·6트리거, v17, FTS5 미사용, `synchronous`가 `schema.sql`에만 | `e3/v2`·`e4/v2-f0`의 v17과 충돌 정리(곁가지 폐기 또는 버전 18로 분리). `search_chunk`·`search`·`search_bi`를 실제 검색 기능에 연결하거나 스키마·계약 시험에서 제거. `synchronous = NORMAL`을 `SqliteStore` 생성자로 이동. |
+| `agent-lounge` | 20테이블·21인덱스(SQLite·PG 동일), `schema_version = 8`, batch 30곳, `schema.test` 정상 | 스키마 변경 시 `worker/migrations`와 `core/schema.ts`를 동시에 고치고 `schema.test.ts`를 통과. 무료 D1의 batch 쿼리 한도를 모니터. `node:sqlite` 실험 경고를 로그에서 분리. |
+| `damon-agent-core` | WAL·FK·`busy_timeout`·FTS5 trigram 정상, v11 + 컬럼 ALTER 루프 | `sandbox` 등 후속 컬럼을 v12로 올리거나 ALTER 루프를 "1회성 백필"로 명시. `rusqlite` 0.43 범프 PR #73은 `tokio-rusqlite` 대응 릴리스까지 닫기. |
+
+공통 체크리스트는 여덟 줄로 줄입니다.
+
+1. **PRAGMA는 연결을 여는 코드에서 실행합니다.** `journal_mode = WAL`(파일만), `busy_timeout = 5000`, `foreign_keys = ON`, `synchronous = NORMAL`. `schema.sql`에 적어 두면 새 DB를 만들 때만 실행됩니다(`spec-studio` 재오픈 실측: `synchronous = 2`).
+2. **better-sqlite3와 node:sqlite의 기본값을 구분합니다.** better-sqlite3는 `foreign_keys = 1`·`busy_timeout = 5000`이 연결 직후 기본이고 `journal_mode = delete`입니다. `node:sqlite`는 `busy_timeout = 0`이 기본이라 명시가 필요합니다.
+3. **버전 번호는 한 곳에서만 발급합니다.** `PRAGMA user_version`이든 `meta` 테이블이든 하나만 고르고, 곁가지 브랜치가 같은 번호를 선점하지 않게 합니다(`spec-studio` 17 충돌). 번호만이 아니라 **기대 스키마와 일치하는지**(테이블·컬럼 존재 확인) 검사하면 충돌을 예외로 바꿀 수 있습니다.
+4. **마이그레이션 한 단계는 한 트랜잭션으로 끝냅니다.** `BEGIN IMMEDIATE` → DDL → `PRAGMA user_version = N` → `COMMIT`. `PRAGMA foreign_keys`는 트랜잭션 밖에서 전환합니다(`spec-studio` migrate-14-15가 이 패턴).
+5. **컬럼만 추가하는 변경도 버전을 올립니다.** `damon-agent-core`의 `sandbox`처럼 v11 이름 아래 컬럼이 늘어나면, 버전 번호가 실제 스키마를 설명하지 못하게 됩니다.
+6. **FTS5는 선택 가드와 호출 경로를 같이 둡니다.** FTS5 지원 탐지(`temp` 프로브)는 좋지만, 테이블만 만들고 아무도 쓰지 않으면 죽은 객체입니다(`spec-studio`). 외부 콘텐츠 트리거는 `rebuild` 호출 경로까지 테스트합니다(`sqlite-graph-mcp`).
+7. **네이티브 의존성은 버전을 묶어서 올립니다.** `better-sqlite3` major는 Node 기준선과(`engines.node`·CI 매트릭스), `rusqlite`는 `tokio-rusqlite`와 짝으로 올립니다. Dependabot은 네이티브 모듈 major를 자동 머지하지 않게 `ignore`하고, `engines`와 CI의 Node 버전이 어긋나지 않게 합니다.
+8. **경합을 CI에서 재현합니다.** `ballroom`의 5프로세스 claim 테스트, `agent-lounge`의 `driver-contract.test.ts`(batch 롤백·시퀀스 가드), `spec-studio`의 Python 스키마 계약 89검사가 좋은 본보기입니다.
+
+## 9. 검증 방법과 한계
+
+- **범위**: 2026-12-20 16시경 KST, `developjik` 공개·비포크 리포 29개 중 SQLite를 쓰는 6개. 비공개 리포(`colonova-studio`)와 포크는 제외했습니다.
+- **직접 실행 환경**: Node v22.20.0(`node:sqlite` 3.50.4), Python 3.12.16(SQLite 3.46.1), 리포에 설치된 `better-sqlite3` 12.11.1(SQLite 3.53.2)·13.2.0(SQLite 3.54.1). 테스트는 `sqlite-graph-mcp` 114/114, `harness-bench` 119 통과 + 1 skip(120개 중), `ballroom` 61/61, `spec-studio` store 76/76 + 계약 89/89, `agent-lounge` 대표 3파일 16 통과 + 1 skip(17개 중)입니다.
+- **확인하지 못한 것**: `damon-agent-core`는 Rust 재컴파일·테스트 실행을 이번 조사에서 다시 돌리지 않고 `tests/store.rs` 43개 선언과 PR #73 CI 로그·소스로만 확인했습니다. PR #73의 "154개 오류"는 `test (ubuntu-latest)` 로그 요약줄(`due to 154 previous errors`)을 그대로 인용한 값이고, 오류 코드별 건수(`E0277` 115·`E0599` 38·`E0631` 8·`E0308` 2)는 로그 안 등장 횟수 기준입니다.
+- **시간에 따라 변하는 것**: `harness-bench` PR #21, `damon-agent-core` PR #73과 `spec-studio` 곁가지 브랜치는 12-20 16시 기준 상태입니다. `node:sqlite`의 실험 경고와 `user_version = 17` 충돌은 향후 Node·브랜치 정리에 따라 달라질 수 있습니다.
+
+SQLite를 "설정할 게 없는 DB"로 여기면 `harness-bench`처럼 WAL을 놓치고, `spec-studio`처럼 `synchronous`가 조용히 FULL로 돌아가고, `sqlite-graph-mcp`처럼 안 불리는 메서드가 남습니다. 반대로 `PRAGMA` 네 줄과 버전 계약 하나, 경합 테스트 하나만 코드로 고정하면 `ballroom`처럼 13.2.0으로도 61개 테스트가 통과합니다. 다음에 새 리포를 열 때는 SQLite 드라이버의 버전보다 먼저 **연결을 여는 코드의 PRAGMA와 버전 검사 한 줄**부터 보게 될 것 같습니다.
+
+- 함께 보기: [sqlite-graph-mcp 구축기](/posts/sqlite-graph-mcp-build-log) · [spec-studio 후속 운영기](/posts/spec-studio-operations-build-log) · [agent-lounge 구축기](/posts/agent-lounge-build-log) · [ballroom 구축기](/posts/ballroom-build-log) · [공개 리포 29개 Dependabot·CI 횡단 실측기](/posts/dependabot-ci-cross-repo-audit)
