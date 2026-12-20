@@ -98,8 +98,24 @@ for readme in sorted(pathlib.Path('clones').glob('*/README.md')):
             print('MISSING SCRIPT', repo.name, m.group(1))   # damon-agent-core의 dev·preview는 이어지는 cd damon-chat-desk 문맥
 PY
 
-# 6) 고유 CLI 플래그 162개(19개 리포)와 드리프트 수치는 설정·소스·CI 로그에서 직접
-python3 -c "import re,pathlib; print(len({f for p in pathlib.Path('clones').glob('*/README.md') for f in re.findall(r'(?<![\w-])--[a-z][a-z0-9-]+', p.read_text())}))"
+# 6) README의 CLI 플래그 162개(19개 리포)를 소스와 대조 → 못 찾은 4개는 npm/npx 플래그뿐
+python3 - <<'PY'
+import re, pathlib
+EXTS = {'.ts','.tsx','.js','.mjs','.cjs','.rs','.py','.sh','.json','.toml','.yml','.yaml'}
+SKIP = {'.git','node_modules','dist','target','coverage','vendor','.next','docs','doc'}
+allf, unmatched = set(), []
+for readme in sorted(pathlib.Path('clones').glob('*/README.md')):
+    repo = readme.parent
+    flags = set(re.findall(r'(?<![\w-])--[a-z][a-z0-9-]+', readme.read_text()))
+    allf |= flags
+    src = [p.read_text(errors='ignore') for p in repo.rglob('*')
+           if not any(d in SKIP for d in p.parts) and 'lock' not in p.name and p.name != 'package.json' and p.suffix in EXTS]
+    text = '\n'.join(src)
+    unmatched += [(repo.name, f) for f in sorted(flags) if f not in text and f[2:] not in text]
+print(len(allf), 'flags; unmatched:', unmatched)
+PY
+
+# 7) 드리프트 수치는 설정·소스·CI 로그에서 직접
 python3 -c "import json; j=json.load(open('clones/spec-studio/package.json')); print(j['version'], j.get('engines'))"
 grep -n "user_version" clones/spec-studio/packages/store/schema/schema.sql
 gh run view 49124188839 -R developjik/agent-ball --job 151112081989 --log | grep -E "Test Files|Tests "
@@ -225,7 +241,7 @@ README에 적힌 문장을 HEAD와 대조해 확인된 24건을 다섯 묶음으
 
 기대와 달리 이 유형은 비어 있습니다. README에 적힌 명령은 실제 코드와 잘 맞습니다.
 
-- **CLI 플래그 162개**(전역 고유, 19개 리포, 리포별 중복 포함하면 230회 등장)가 모두 소스에 존재했습니다. 소스 리터럴 1차 grep이 놓친 13개는 `--save-dev`·`--no-install`·`tsc --noEmit` 같은 패키지 매니저·타 도구 플래그 5개, 사용자 하네스에 넘기는 예시 인자 3개(`--cwd`·`--prompt`·`--pr`), 그리고 소스에 리터럴이 아닌 형태로 정의된 실제 옵션 5개(`--host`·`--html`·`--screenshot`·`--engine`·`--include-tests` — `boolFlag("html")`, `flags['include-tests']`, `serve: { value: ['port', 'host', ...] }`)로, 전부 실제 사용 가능한 옵션이었습니다.
+- **CLI 플래그 162개**(전역 고유, 19개 리포, 리포별 중복 포함하면 230회 등장)를 각 리포 소스(`.ts`·`.tsx`·`.rs`·`.py`·`.sh`·설정 파일)와 대조했습니다. 리터럴(`--flag`) 또는 식별자(`flag` — 예: `boolFlag("html")`, `flags['include-tests']`, `serve: { value: ['port', 'host', ...] }`)로 찾지 못한 것은 `--save-dev`(3곳)·`--no-install`(1곳) 4개뿐이고, 둘 다 npm·npx 패키지 매니저 플래그라 CLI 플래그 불일치는 0건입니다. 리터럴 grep만으로 놓쳤던 실제 옵션 5개(`--host`·`--html`·`--screenshot`·`--engine`·`--include-tests`)도 식별자 대조로 존재를 확인했습니다.
 - **`npm run ...`·`pnpm ...` 스크립트 참조**는 모두 각 리포의 `package.json`(워크스페이스 하위 포함) `scripts`에 있었고, `bin`을 선언한 13곳의 20개 이름(`agent-ball`·`agent-eye`·`acr`·`agentleak`·`ballroomd`·`damon` 계열 6·`harness-bench`·`livesay`·`mcp-dual`·`plugin-builder`·`plugin-eval`·`proofshot`·`sqlite-graph`·`sqlite-graph-mcp`·`streamscope`)도 매니페스트와 일치했습니다. `Makefile`을 둔 리포는 0곳입니다.
 - `damon-agent-core` README의 `npm run dev`·`npm run preview`는 곧바로 `git clone damon-chat-desk` 후 `cd damon-chat-desk`하는 문맥이라 다른 리포(`damon-chat-desk`의 `dev`·`preview` 스크립트)를 가리키는 정상 안내였습니다.
 
@@ -298,7 +314,7 @@ README에 적힌 문장을 HEAD와 대조해 확인된 24건을 다섯 묶음으
 ## 8. 검증 방법과 한계
 
 - **범위**: 2026-12-20 21시 10분경 KST, `developjik` 공개·비포크 리포 29개(아카이브 1 포함) 기본 브랜치 `HEAD`: `Classy` `eb87864` · `agent-ball` `95bc496` · `agent-eye` `dc86884` · `agent-lounge` `8aa0edd` · `agent-ui-guard` `86d511f` · `agentleak` `e6c19f5` · `assignment-map` `e8697a4` · `ballroom` `a5b54f1` · `confluence-export-desktop` `4b1e054` · `confluence-studio` `f5e750d` · `damon-agent-core` `236f041` · `damon-chat-desk` `bbf0d74` · `developjik` `54d50a5` · `developjik-bootcamp-archives` `adce651` · `developjik-examy-archives` `99fe03b` · `developjik.dev` `be38379` · `harness-bench` `00d4c26` · `homebrew-tap` `a12e9e9` · `ksponco-goldentime` `e994213` · `livesay` `d2d3ccf` · `mcp-dual` `04d2c82` · `notify-action-hub` `59c230f` · `plugin` `8ce937e` · `plugin-tools` `824245d` · `proofshot` `f5bb449` · `skelekit` `9743580` · `spec-studio` `6cebcbd` · `sqlite-graph-mcp` `45db35b` · `streamscope` `cab5e71`. 비공개 리포와 포크는 제외했습니다.
-- **확인 방법**: 리포 목록·커밋 이력은 `gh api`(commits?path=README.md, compare), 파일·트리는 29개 `--depth 1` 클론과 `gh api` Contents로 확인했습니다. 링크 상태는 `curl -sS -L`의 최종 코드와 `url_effective`, npm 패키지는 `registry.npmjs.org`, crates는 `crates.io/api/v1/crates/damon-core`로 확인했습니다. 테스트 수·구성은 EP 39에서 수집한 최근 성공 CI 실행 로그(`gh run view --job --log`)와 테스트 파일 수를 대조했습니다. 스키마·버전·엔진은 `package.json`·`Cargo.toml`·`schema.sql`·`src/version.ts`·워크플로 원문에서 읽었고, 문서 마지막 커밋은 `commits?path=CHANGELOG.md`·`path=docs`·`path=AGENTS.md`로 확인했습니다. 링크·경로·스크립트·플래그 집계는 §2의 명령으로 29개 클론에서 그대로 재현할 수 있습니다(상대 링크 깨짐 0, 외부 링크 149개 중 200 137개·403 10·404 1·202 1, 스크립트 불일치 0, 플래그 162개 전부 존재).
+- **확인 방법**: 리포 목록·커밋 이력은 `gh api`(commits?path=README.md, compare), 파일·트리는 29개 `--depth 1` 클론과 `gh api` Contents로 확인했습니다. 링크 상태는 `curl -sS -L`의 최종 코드와 `url_effective`, npm 패키지는 `registry.npmjs.org`, crates는 `crates.io/api/v1/crates/damon-core`로 확인했습니다. 테스트 수·구성은 EP 39에서 수집한 최근 성공 CI 실행 로그(`gh run view --job --log`)와 테스트 파일 수를 대조했습니다. 스키마·버전·엔진은 `package.json`·`Cargo.toml`·`schema.sql`·`src/version.ts`·워크플로 원문에서 읽었고, 문서 마지막 커밋은 `commits?path=CHANGELOG.md`·`path=docs`·`path=AGENTS.md`로 확인했습니다. 링크·경로·스크립트·플래그 집계는 §2의 명령으로 29개 클론에서 그대로 재현할 수 있습니다(상대 링크 깨짐 0, 외부 링크 149개 중 200 137개·403 10·404 1·202 1, 스크립트 불일치 0, 플래그 162개 중 소스 미발견은 npm·npx 플래그 4개뿐).
 - **확인하지 못한 것·한계**: (1) 수치 대조는 `README.md` 원문을 대상으로 했고, `README.ko.md` 14곳의 번역 내용은 대조하지 않았습니다(존재와 개수만 확인). (2) 테스트 수 실측은 18시경 CI 로그 기준이라, 그 뒤 테스트가 추가된 리포가 있으면 차이가 날 수 있습니다(대상 리포 `HEAD`는 대부분 12-12 정지, `developjik.dev`만 오늘 갱신). (3) GitHub 별 개수(`3,188★`)와 npm `latest` 버전은 21시 조회 기준의 가변 값입니다. (4) 링크 상태는 `curl -L` 기준이라 403(`npmjs.com`·Cloudflare)·999(LinkedIn)·202(Atlassian)·crates.io 웹 404 같은 봇 차단 응답은 실제 사망과 구분해 별도 확인했습니다. (5) README의 사용 예시 속 가짜 경로(`github.com/you/project/...`, `src/pages/Pricing.tsx`, `report.json` 등)와 예시 출력의 숫자는 드리프트 집계에서 뺐습니다. (6) `ksponco-goldentime`처럼 30분마다 자동 커밋되는 리포의 `HEAD`는 작성 중에도 전진합니다(21:01 KST `e994213` 기준). (7) `developjik.dev`의 이 글 자체는 이번 집계 시점(160편·빌드로그 39편)에 포함되지 않아, 본문 숫자는 "이 글 포함 161편·40편"으로 따로 표기했습니다.
 
 README는 코드가 아니어서 테스트가 없고, 그래서 숫자가 틀려도 CI는 초록입니다. 이번 29개 리포를 가로지르면 그 빈칸이 선명합니다 — 상대 경로·명령·플래그는 기계적으로 지켜지고 있고, 외부 링크도 149개 중 404가 1개뿐이며, 손으로 적은 숫자와 버전은 사람이 잊는 순간 조용히 낡습니다. 29곳 중 24건을 잡아낸 것도 결국 사람이 문장 하나씩 코드와 맞대 본 일이었고, 그중 `assignment-map` 한 곳만 기계에 맡겨 0건이었습니다. 남은 28곳에 같은 자동 방어선 하나씩만 놓아도, 이 표의 24건은 다음 달에 다시 나타나지 않습니다.
