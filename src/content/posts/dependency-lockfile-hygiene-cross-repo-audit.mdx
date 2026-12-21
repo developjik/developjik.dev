@@ -36,20 +36,57 @@ seriesPart: 45
 
 ## 2. 수집 범위와 재현 명령 — 29개 클론과 단일 스크립트
 
-출발점은 `developjik` 공개·비포크 리포 **29개**(2026-12-21 18:20 KST, GitHub `archived: true` 1개 `Classy` 포함)입니다. 이번 실측은 기본 브랜치 `HEAD`의 파일만 읽으므로 얕은 클론(`--depth 1`)으로 충분합니다. 29개를 클론한 뒤 아래 `deps_audit.py`를 빈 디렉터리에서 실행하면 §1·§3–§6·§8의 집계가 그대로 다시 나옵니다. 락파일 파싱에 PyYAML을 씁니다(`pip install pyyaml`, Python 3.12).
+출발점은 `developjik` 공개·비포크 리포 **29개**(2026-12-21 18:20 KST, GitHub `archived: true` 1개 `Classy` 포함)입니다. 이번 실측은 기본 브랜치 `HEAD`의 파일만 읽으므로 커밋 하나만 얕게 받으면 충분합니다. 글 발행 뒤에도 같은 스냅샷을 재현할 수 있도록 29개 리포의 기본 브랜치와 전체 커밋 SHA를 `pinned-repos.txt`로 고정했습니다 — 이 글의 머지로 `developjik.dev` 기본 브랜치가 전진해도 아래 커밋으로 체크아웃하면 추적 파일 2,924개가 그대로 나옵니다. 29개를 받은 뒤 `deps_audit.py`를 빈 디렉터리에서 실행하면 §1·§3–§6·§8의 집계가 그대로 다시 나옵니다. 락파일 파싱에 PyYAML을 씁니다(`pip install pyyaml`, Python 3.12). 새 스냅샷을 뜰 때만 맨 아래 주석의 `gh api` 명령으로 현재 기본 브랜치 목록을 다시 뽑습니다.
 
 ```bash
-# 1) 공개·비포크 리포 29개 → repos.txt ("이름 기본브랜치")
-gh api --paginate "users/developjik/repos?per_page=100&type=owner" \
-  --jq '.[] | select(.fork==false and .private==false) | "\(.name) \(.default_branch)"' \
-  | sort > repos.txt
+# 1) 이 글의 스냅샷: 리포별 기본 브랜치와 전체 커밋 SHA (2026-12-21 18:20 KST)
+cat > pinned-repos.txt <<'EOF'
+Classy master eb87864ca6ac9245e21f66ce30be55574907812a
+agent-ball main 95bc496820801ec09b66890451dd5ca69dd845a2
+agent-eye main dc86884796a2bc700fdcee531bc48e3a5dd9f428
+agent-lounge main 8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f
+agent-ui-guard main 86d511f219573bf60c3946746cb930a47098bf9c
+agentleak main e6c19f5e38950470107a8584e334a4fc46bf0cc8
+assignment-map main 09466c01e28ba344581cac29e1ecc94c80524aa4
+ballroom main a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486
+confluence-export-desktop main 4b1e054d894281c0a0098aa41b4836e5b43a53cc
+confluence-studio master f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20
+damon-agent-core main 236f04186b986d283585db09288968d367953dd5
+damon-chat-desk main bbf0d746a28b3aeb8925fae174d55ff51c48997b
+developjik-bootcamp-archives main adce651737807d20fd973931be7f5a5a320e80c1
+developjik-examy-archives main 99fe03bb430bee29222ee3af284561ef5e8d2a97
+developjik.dev main f30e807f0c8f05ab5ef94818214644bec6c38438
+developjik main 1391a6921a38a1621076851d6c94de97046600c8
+harness-bench main 00d4c266b490ed4900c60e0fb61ec9e845d934de
+homebrew-tap main a12e9e9f382df2e3af51620fac792b7544095235
+ksponco-goldentime main c1c2c5787bf4e0165f740b077a78189fcd00cf04
+livesay main d2d3ccf2a4b350097196e2e6d6f66266467a39cd
+mcp-dual main 04d2c82d3374d8e19588130e871ff0944d3db3af
+notify-action-hub main 59c230fc39b71edbba17ea3800c38bc52fd1b87b
+plugin-tools main 824245d8aa4b634caedb933992c80880eb2647a9
+plugin main 8ce937efe84e85e741d9947b37480fae8a8eda41
+proofshot main f5bb449570780ffe76531b7006af9396404b9800
+skelekit main 97435800281597b24ca860157dd8777244178c52
+spec-studio main 6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396
+sqlite-graph-mcp main 45db35bb83edd02b7fc74304a685ffc55417d4f6
+streamscope main cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1
+EOF
 
-# 2) 기본 브랜치 HEAD를 얕게 클론 → repos/<이름>/ (29개)
+# 2) 각 커밋을 얕게 받아 detached HEAD로 체크아웃하고 SHA 검증 → repos/<이름>/
 mkdir -p repos
-while read -r repo branch; do
-  [ -d "repos/$repo/.git" ] || git clone -q --depth 1 --branch "$branch" \
-    "https://github.com/developjik/$repo.git" "repos/$repo" </dev/null
-done < repos.txt
+while read -r repo branch sha; do
+  if [ ! -d "repos/$repo/.git" ]; then
+    git init -q "repos/$repo"
+    git -C "repos/$repo" remote add origin "https://github.com/developjik/$repo.git"
+    git -C "repos/$repo" fetch -q --depth 1 origin "$sha"
+    git -C "repos/$repo" checkout -q FETCH_HEAD
+  fi
+  [ "$(git -C "repos/$repo" rev-parse HEAD)" = "$sha" ] || { echo "SHA mismatch: $repo" >&2; exit 1; }
+done < pinned-repos.txt
+
+# (새 스냅샷을 뜰 때만) 현재 공개·비포크 리포 목록 다시 뽑기
+# gh api --paginate "users/developjik/repos?per_page=100&type=owner" \
+#   --jq '.[] | select(.fork==false and .private==false) | "\(.name) \(.default_branch)"' | sort
 ```
 
 ```python
@@ -589,7 +626,7 @@ for b in bad:
 
 - **범위**: 2026-12-21 18시 20분경 KST, `developjik` 공개·비포크 리포 29개 기본 브랜치 `HEAD` — `Classy` `eb87864`(아카이브) · `agent-ball` `95bc496` · `agent-eye` `dc86884` · `agent-lounge` `8aa0edd` · `agent-ui-guard` `86d511f` · `agentleak` `e6c19f5` · `assignment-map` `09466c0` · `ballroom` `a5b54f1` · `confluence-export-desktop` `4b1e054` · `confluence-studio` `f5e750d` · `damon-agent-core` `236f041` · `damon-chat-desk` `bbf0d74` · `developjik` `1391a69` · `developjik-bootcamp-archives` `adce651` · `developjik-examy-archives` `99fe03b` · `developjik.dev` `f30e807` · `harness-bench` `00d4c26` · `homebrew-tap` `a12e9e9` · `ksponco-goldentime` `c1c2c57` · `livesay` `d2d3ccf` · `mcp-dual` `04d2c82` · `notify-action-hub` `59c230f` · `plugin` `8ce937e` · `plugin-tools` `824245d` · `proofshot` `f5bb449` · `skelekit` `9743580` · `spec-studio` `6cebcbd` · `sqlite-graph-mcp` `45db35b` · `streamscope` `cab5e71`. 비공개 리포·포크는 제외했습니다.
 - **확인 방법**: 29개 리포를 클론해 §2의 `deps_audit.py`와 §7의 동기화 스크립트를 그대로 추출·실행해 같은 출력(락파일 23/4/1/5, Node 4,383·Rust 1,467, engines 16·.nvmrc 11·둘 다 없음 8, 직접 의존성 99/205/3, 동기화 41/0, §6의 패키지별 버전 분포)을 확인했습니다. §7의 `Classy` 비교(95/104·88/93·33·8/3)는 `package-lock.json` v1과 `yarn.lock` v1을 파싱하는 별도 스크립트로 다시 계산했고, §8의 `coverage/` 파일 수·커밋 시각, `Classy` `LICENSE` 커밋(`f00cf4e`, 2026-11-22), `skelekit` 락파일 3개 JSON 차이(이름 필드만), 워크플로별 `node-version` 값은 같은 클론의 원문·`git log`·JSON diff를 직접 읽어 확인했습니다.
-- **확인하지 못한 것·한계**: (1) **정적 파일 기준**입니다 — 의존성을 실제로 설치해 `npm ci`·`pnpm install`·`cargo build`를 돌린 결과가 아니고, 레지스트리에서 패키지를 다시 받거나 `npm audit`·`cargo audit`로 취약점을 조사하지 않았습니다. 락파일 버전은 커밋된 파일에 적힌 값입니다. (2) 공개·비포크 29개만 봤고 아카이브 `Classy`는 포함했습니다. 18시 20분 스냅샷이라 자동 커밋이 도는 리포(`developjik.dev` 등)의 `HEAD`는 글 작성 중에도 전진합니다. (3) `package.json` 45개 중 테스트 픽스처 7개(`proofshot` 1·`sqlite-graph-mcp` 6)와 픽스처 락파일 1개(`proofshot/test/fixtures/nested-router/package-lock.json`)는 뺐습니다. `node_modules`는 추적된 리포가 없어 스캔 대상에 없었고, `plugin-tools/plugins/plugin-builder/build/` 57파일은 생성물이 아니라 소스로 분류했습니다. (4) 락파일 항목 수는 리포별 락파일을 합산한 값이라 리포 간 중복 패키지·버전은 빼지 않았습니다. npm v3는 `packages`에서 `node_modules/`로 시작하는 비링크 항목만, npm v1(`Classy`)은 중첩 `dependencies`의 고유 `이름@버전`을, yarn v1(`Classy`)은 블록 수를 셌고, Cargo.lock은 `source`가 있는 외부 크레이트만 셌습니다. (5) 엔진 비교는 선언 문자열과 워크플로 `node-version` 리터럴·매트릭스의 정적 대조입니다. `node-version: 22`는 실행 시점의 최신 22.x로 해석되므로 그날 러너가 실제로 쓰는 패치 버전은 확인하지 않았고, `agent-ui-guard`·`livesay`의 예외 워크플로처럼 리터럴을 직접 읽어야 잡히는 값은 별도로 대조했습니다. (6) 라이선스 분류는 `LICENSE` 텍스트의 키워드(MIT/Apache/ISC)로 판별한 것이고 법적 검토가 아닙니다. license 필드 불일치는 파일과 필드가 둘 다 있을 때만 표시했습니다. (7) `private` 미선언이 곧 실수 공개를 뜻하지는 않습니다 — 각 패키지의 실제 npm 공개 여부는 확인하지 않았습니다. (8) `packageManager`·CI 설치 명령 집계는 `run:` 스텝 문자열 기준이며, `docs/`·`examples/` 안의 워크플로 사본은 제외했습니다. (9) 매니페스트↔락파일 동기화는 선언 문자열 비교이고, `Classy` npm v1은 최상위 의존성 이름 존재만 확인했습니다. `<pnpm-workspace>` 밖 패키지나 포스트스크립트 실행 결과는 보지 않았습니다.
+- **확인하지 못한 것·한계**: (1) **정적 파일 기준**입니다 — 의존성을 실제로 설치해 `npm ci`·`pnpm install`·`cargo build`를 돌린 결과가 아니고, 레지스트리에서 패키지를 다시 받거나 `npm audit`·`cargo audit`로 취약점을 조사하지 않았습니다. 락파일 버전은 커밋된 파일에 적힌 값입니다. (2) 공개·비포크 29개만 봤고 아카이브 `Classy`는 포함했습니다. 18시 20분 스냅샷이라 자동 커밋이 도는 리포(`developjik.dev` 등)의 `HEAD`는 글 작성 중에도 전진합니다. (3) `package.json` 45개 중 테스트 픽스처 7개(`proofshot` 1·`sqlite-graph-mcp` 6)와 픽스처 락파일 1개(`proofshot/test/fixtures/nested-router/package-lock.json`)는 뺐습니다. `node_modules`는 추적된 리포가 없어 스캔 대상에 없었고, `plugin-tools/plugins/plugin-builder/build/` 57파일은 생성물이 아니라 소스로 분류했습니다. (4) 락파일 항목 수는 리포별 락파일을 합산한 값이라 리포 간 중복 패키지·버전은 빼지 않았습니다. npm v3는 `packages`에서 `node_modules/`로 시작하는 비링크 항목만, npm v1(`Classy`)은 중첩 `dependencies`의 고유 `이름@버전`을, yarn v1(`Classy`)은 블록 수를 셌고, Cargo.lock은 `source`가 있는 외부 크레이트만 셌습니다. (5) 엔진 비교는 선언 문자열과 워크플로 `node-version` 리터럴·매트릭스의 정적 대조입니다. `node-version: 22`는 실행 시점의 최신 22.x로 해석되므로 그날 러너가 실제로 쓰는 패치 버전은 확인하지 않았고, `agent-ui-guard`·`livesay`의 예외 워크플로처럼 리터럴을 직접 읽어야 잡히는 값은 별도로 대조했습니다. (6) 라이선스 분류는 `LICENSE` 텍스트의 키워드(MIT/Apache/ISC)로 판별한 것이고 법적 검토가 아닙니다. license 필드 불일치는 파일과 필드가 둘 다 있을 때만 표시했습니다. (7) `private` 미선언이 곧 실수 공개를 뜻하지는 않습니다 — 각 패키지의 실제 npm 공개 여부는 확인하지 않았습니다. (8) `packageManager`·CI 설치 명령 집계는 `run:` 스텝 문자열 기준이며, `docs/`·`examples/` 안의 워크플로 사본은 제외했습니다. (9) 매니페스트↔락파일 동기화는 선언 문자열 비교이고, `Classy` npm v1은 최상위 의존성 이름 존재만 확인했습니다. pnpm 워크스페이스 밖 패키지나 포스트스크립트 실행 결과는 보지 않았습니다. (10) 재현은 §2의 `pinned-repos.txt` 커밋 SHA로 체크아웃해야 같은 값이 나옵니다. 이 글이 머지된 뒤 기본 브랜치 최신 팁을 클론하면 `developjik.dev`에 이 글 파일이 더해져 추적 파일이 1개 늘고, 각 리포의 `HEAD`도 그사이 전진할 수 있습니다.
 
 이번 29개 리포의 의존성·락파일 위생을 가로지르면 그림이 또렷합니다. **락파일은 하나도 빠지지 않았고 CI는 전부 락파일을 강제하며, 매니페스트 41개가 락파일과 0건 불일치입니다.** 반면 런타임 하한은 8개 리포에 아예 없고, `packageManager`는 3곳뿐이며, `.npmrc`는 29곳 모두 비어 있습니다. 버전은 vitest·zod·esbuild처럼 잘 모인 축과 TypeScript 7/5·vite 7종·react 19/18처럼 갈린 축이 공존합니다. 고칠 수 있는 곳은 대부분 선언 한 줄입니다 — `.nvmrc` 하나, `packageManager` 하나, `.npmrc` `engine-strict=true` 한 줄, `coverage/`를 `.gitignore`에 넣는 두 줄, `Classy`의 중복 락파일 하나. 아직 `engines`도 `.nvmrc`도 없는 8곳과 `damon-agent-core`의 Node 20 발행 잡부터 손보면 "락파일은 있음"이 "재현 가능함"에 가까워질 겁니다.
 
