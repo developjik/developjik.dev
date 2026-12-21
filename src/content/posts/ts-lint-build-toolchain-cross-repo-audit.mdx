@@ -1,0 +1,501 @@
+---
+title: 'TypeScript·린트·빌드 툴체인 횡단 실측기 — 29개 리포 20곳 TS, TS 7.0.2 15곳·strict 19/19·린트 게이트 3곳'
+date: '2026-12-21'
+description: '2026-12-21 12시 20분경 KST에 developjik 공개·비포크 리포 29개(아카이브 3곳 포함)의 기본 브랜치 HEAD를 전수 훑어 TypeScript·tsconfig·린트·포매터·패키지 매니저·Node 버전·빌드 도구·CI 게이트를 실측했습니다. package.json 45개(24개 리포), tsconfig 44개(19개 리포), 잠금파일 28개, 워크플로 57파일, 테스트·생성물을 뺀 TS/TSX 소스 480파일·101,508줄을 정적으로 읽은 값입니다. TypeScript는 20개 리포가 의존성을 선언해 15곳이 7.0.2(^7.0.2 10·~7.0.2 3·정확히 7.0.2 2), 5곳이 5.9.3으로 잠겨 있고 선언 범위와 잠긴 버전이 어긋난 곳은 0곳입니다. tsconfig 19곳은 모두 strict를 켜지만 noUncheckedIndexedAccess는 7곳, exactOptionalPropertyTypes는 1곳(spec-studio)뿐입니다. moduleResolution은 NodeNext 10·Bundler 8·Node16 1, target은 ES2022 16·ES2020 2·ESNext 1입니다. 린트·포매터는 Biome 1곳(developjik.dev 2.6.9)·ESLint 10.16+Prettier 3.10.2 1곳(notify-action-hub)·node --check 문법 검사 1곳(plugin-tools)·Rust cargo fmt/clippy 1곳(damon-agent-core)이고 typescript-eslint·Oxlint·dprint·stylelint는 0곳, .editorconfig는 ballroom 1곳뿐입니다. 잠금파일은 package-lock 23(v3 22·v1 1)·pnpm-lock 4(9.0)·yarn.lock 1개로 package.json 보유 24곳 전부에 있고, 엔진 선언은 16개 리포(>=20 10·>=22 5·>=24 1), .nvmrc는 11곳(22.12.0 9·22 1·22.18.0 1), packageManager는 3곳입니다. 빌드는 Vite 8곳(8.4.1 6·6.4.6 1·5.4.21 1), esbuild 직접 4곳, tsup·Astro·ncc·rollup·electron-builder 각 1곳, Tauri 2곳, Cargo 3곳이 섞여 있고, CI 타입 게이트는 damon-agent-core npm 클라이언트(typecheck 스크립트가 CI에서 미실행)와 agent-lounge web(29파일·5,621줄)에 구멍이 있습니다. 워크플로에서 Node 24는 1곳, Node 22만 쓰는 곳 9곳, Node 20만 쓰는 곳 2곳, 20과 22를 섞는 곳 2곳(ksponco-goldentime·damon-agent-core)이고 런타임 Node 20 스모크 job이 9곳에 있습니다.'
+tags: ['TypeScript', '품질', 'DX', 'Node.js', 'CI/CD']
+series: 'build-logs'
+seriesPart: 43
+---
+
+# TypeScript·린트·빌드 툴체인 횡단 실측기 — 29개 리포 20곳 TS, TS 7.0.2 15곳·strict 19/19·린트 게이트 3곳
+
+[접근성(a11y) 횡단 실측기](/posts/a11y-cross-repo-audit)(EP 42)가 29개 리포의 HTML·CSS·JSX를 가로질렀고, [GitHub Actions 워크플로 위생 횡단 실측기](/posts/github-actions-workflow-hygiene-cross-repo-audit)(EP 41)가 워크플로 57파일의 위생을, [테스트 스택·CI 게이트 횡단 실측기](/posts/test-stack-ci-gates-cross-repo-audit)(EP 39)가 테스트 러너를 셌습니다. 이번 EP 43은 같은 29개 리포의 **타입·린트·포매터·빌드 툴체인** — `package.json`·`tsconfig*.json`·린트/포매터 설정·잠금파일·워크플로의 타입·린트·빌드 스텝을 가로질러 잽니다.
+
+이 글은 2026년 12월 21일 12시 20분경(KST)에 `developjik` 공개·비포크 리포 29개의 기본 브랜치 `HEAD`를 얕게 클론해, `package.json` 45개(24개 리포)·`tsconfig*.json` 44개(19개 리포)·잠금파일 28개·워크플로 57파일과 테스트·생성물을 뺀 TS/TSX 소스 480파일(101,508줄)을 정적 스캔해서 쓴 기록입니다. 모든 버전은 선언(`package.json`)과 잠금 파일의 해소 값을 따로 적었고, CI 게이트는 워크플로의 `run` 명령과 리포 스크립트 원문에서 확인했습니다. 추측한 버전이나 설정은 없습니다.
+
+결론부터 말하면 이렇습니다. **타입은 깐깐한데 린트는 거의 없습니다.** TypeScript를 쓰는 20개 리포 중 19곳이 `tsconfig`의 `strict`를 켰고(19/19), 잠긴 컴파일러는 15곳이 7.0.2·5곳이 5.9.3으로 정리돼 있습니다. 반면 CI에서 린트나 문법 검사가 도는 리포는 **3곳**(Biome 1·ESLint+Prettier 1·`node --check` 문법 검사 1)뿐이고 규칙 엔진 기반은 2곳, `typescript-eslint`는 0곳입니다. 포매터 설정을 가진 곳도 **2곳**(Biome·Prettier)이며 `.editorconfig`는 `ballroom` 1곳뿐입니다. Node 버전은 `engines` 16곳·`.nvmrc` 11곳으로 나뉘고, `ksponco-goldentime`처럼 한 리포 안에서 워크플로마다 Node 20과 22를 섞는 곳도 있습니다. 그리고 `damon-agent-core`의 npm 클라이언트 `typecheck`와 `agent-lounge/web` 29파일(5,621줄)은 스크립트만 있고 CI가 부르지 않습니다.
+
+이 글의 순서는 ① 한눈에 — 10개 지표 ② 수집 범위와 재현 명령 ③ TypeScript 버전 — 20곳 중 7.0.2 15·5.9.3 5 ④ tsconfig 엄격도 — strict 19/19, 그다음은 7·1·1 ⑤ 린트·포매터 — Biome 1·ESLint+Prettier 1·문법 검사 1 ⑥ 패키지 매니저·잠금파일·Node 버전 ⑦ 빌드 도구와 스크립트 패턴 ⑧ CI 게이트 — 무엇이 실제로 막는가 ⑨ 어긋남·리스크 11가지 ⑩ 개선 우선순위 10줄 ⑪ 검증 방법과 한계입니다.
+
+## 1. 한눈에 — 29개 리포, 10개 지표
+
+| 구분 | 실측값 (2026-12-21 12:20 KST) |
+| --- | --- |
+| 범위 | `developjik` 공개·비포크 리포 **29곳**(아카이브 3: `Classy`·`developjik-bootcamp-archives`·`developjik-examy-archives`) 중 `package.json` 보유 **24곳(45개)** · TypeScript 의존 선언 **20곳** · `tsconfig` 보유 **19곳(44파일)** · TS/TSX 소스 **480파일 · 101,508줄** |
+| TypeScript | 선언 31개 package.json(20곳) — `^7.0.2` 10곳 · `~7.0.2` 3곳 · 정확히 `7.0.2` 2곳 · 5.x 5곳. 잠금 **7.0.2 15곳 · 5.9.3 5곳**, 선언↔잠금 드리프트 **0** |
+| tsconfig | 파일 **44개**(`extends` 19 · `tsconfig.build.json` 8 · `declaration: true` 10 · `references` 2). 대표 설정 19개 기준 `strict` **19/19** · `skipLibCheck` 19/19 · `noUncheckedIndexedAccess` **7** · `noImplicitOverride` 9 · `noFallthroughCasesInSwitch` 9 · `isolatedModules` **11** · `verbatimModuleSyntax` 6 · `noUnusedLocals`·`noUnusedParameters` 각 5 · `exactOptionalPropertyTypes` **1** |
+| 모듈 해석 | `moduleResolution` NodeNext **10** · Bundler **8** · Node16 **1**. `target` ES2022 **16** · ES2020 2 · ESNext 1. `module` NodeNext 10 · ESNext 7 · Node16 1 · ES2022 1 |
+| 린트 | CI 린트 스텝 **3곳** — Biome 1(`developjik.dev` 2.6.9) · ESLint 10.16+Prettier 3.10.2 1(`notify-action-hub`) · `node --check` 문법만 1(`plugin-tools`). `typescript-eslint`·Oxlint·dprint·stylelint **0**. Rust `cargo fmt --check`·`clippy -D warnings` 1곳(`damon-agent-core`) |
+| 포매터 | 설정 **2곳** — Biome(`developjik.dev`) · Prettier(`notify-action-hub`). `.editorconfig` 1곳(`ballroom`). CI 포맷 검사 2곳 |
+| 잠금파일 | **28개** — `package-lock.json` 23(lockfileVersion 3이 22 · 1이 1) · `pnpm-lock.yaml` 4(9.0) · `yarn.lock` 1. package.json 보유 24곳 전부 잠금 있음. npm 19곳 · pnpm 4곳 · npm+yarn 혼용 1곳(`Classy`) |
+| Node | `engines` 선언 16개 리포(25개 package.json) — >=20 10곳 · >=22 5곳 · >=24 1곳. `.nvmrc` 11곳(22.12.0 9·22 1·22.18.0 1). `packageManager` 3곳. 런타임 Node 20 스모크 job 9곳. CI Node 24만 1곳 · 22 중심 18곳 · 20만 2곳 · 20·22 혼용 2곳(세부 §6) |
+| 빌드 | Vite **8곳**(8.4.1 6·6.4.6 1·5.4.21 1) · esbuild 직접 4곳 · tsup 1 · Astro 1 · Tauri 2 · ncc 1 · rollup 1 · electron-builder 1 · Cargo 3. `build*` 스크립트 20곳/34패키지 |
+| CI 게이트 | 워크플로 보유 24곳(57파일), PR 트리거 23곳. 타입 게이트 **18곳 + 부분 1**(`agent-lounge`) + 미실행 1(`damon-agent-core` npm `typecheck`) · 빌드 산출물 게이트 **19곳** · 코드 린트/포맷 3곳(+Rust 1) |
+| 스크립트 | 45개 package.json 중 `test` 32(21곳) · `build` 32(19곳)·`build*` 34(20곳) · `typecheck` 23(15곳) · `lint*` 6(4곳) · `format*` 2(2곳) · `check` 4(4곳) · `verify` 1(1곳) |
+
+표에서 먼저 읽히는 것은 네 가지입니다. 첫째, **타입 쪽은 통일돼 있습니다** — 19개 tsconfig 모두 `strict: true`이고 TypeScript도 7.0.2·5.9.3 두 버전뿐이며 선언과 잠금이 어긋난 곳이 없습니다. 둘째, **`strict` 다음 단계는 비어 있습니다** — `noUncheckedIndexedAccess`는 7곳, `exactOptionalPropertyTypes`는 1곳(`spec-studio`)뿐입니다. 셋째, **린트·포맷은 사실상 이 블로그 한 곳의 일입니다** — 규칙 기반 린터를 CI에 둔 TS 리포는 `developjik.dev` 1곳이고, 나머지 19곳(TS 의존 기준)에는 `typescript-eslint`도 Biome도 없습니다. 넷째, **Node 하한과 개발 기본값을 일부러 나눠 적은 9곳**이 있는가 하면, 한 리포 안에서 20과 22를 섞는 곳도 있습니다.
+
+## 2. 수집 범위와 재현 명령 — 29개 리포, package.json 45개
+
+출발점은 `developjik` 공개·비포크 리포 **29개**(2026-12-21 12:20 KST, GitHub `archived` 플래그 3개 포함)입니다. 이 중 `package.json`을 가진 리포는 **24개**(45개 파일 — 모노레포·워크스페이스 서브패키지 포함, 테스트 픽스처 제외), `tsconfig`를 가진 리포는 **19개**(44개 파일), TypeScript를 직접 의존성으로 선언한 리포는 **20개**(31개 package.json)입니다. `damon-agent-core`는 TypeScript를 npm 클라이언트(`npm/package.json`)에만 두고 `tsconfig`는 없이 CLI 플래그로 타입 검사를 합니다.
+
+`package.json`이 없는 5곳은 `developjik`(프로필 README) · `developjik-bootcamp-archives` · `developjik-examy-archives`(둘 다 서브모듈 아카이브) · `homebrew-tap`(Formula) · `plugin`(플러그인 스펙 모음)입니다. 워크플로가 있는 리포는 24개(57파일)이고, 그중 PR에서 도는 워크플로가 있는 곳은 23개 — `developjik` 프로필 리포의 2개(3D 잔디·뱀 스케줄)만 `pull_request` 트리거가 없습니다.
+
+재현 명령은 이렇습니다. 리포 목록·클론은 `gh`와 `git`, 집계는 Python 표준 라이브러리만 씁니다. 아래 세 블록을 빈 디렉터리에서 차례로 실행하면 §3–§5의 집계와 §6·§7.3의 수치(TypeScript 선언/잠금, tsconfig 엄격도 집계, 린트 의존성·설정 파일, 잠금파일·Node·CI 버전, 스크립트 패턴, TS/TSX 소스 480파일·101,508줄)가 그대로 다시 나옵니다. §7.1의 빌드 도구 분포·§7.2의 리포별 빌드 명령과 §8의 CI 게이트 분류는 이 스크립트가 세지 않으므로, 같은 클론에서 `package.json` 45개의 `scripts`·의존성과 워크플로 57파일을 직접 읽어 별도로 셌습니다(재현 범위는 §11).
+
+```bash
+# 1) 공개·비포크 리포 29개 → repos.txt ("이름 기본브랜치")
+gh api --paginate "users/developjik/repos?per_page=100&type=owner" \
+  --jq '.[] | select(.fork==false and .private==false) | "\(.name) \(.default_branch)"' \
+  | sort > repos.txt
+
+# 2) 기본 브랜치 HEAD를 얕게 클론 → repos/<이름>/ (29개, 약 117MB)
+mkdir -p repos
+while read -r repo branch; do
+  [ -d "repos/$repo/.git" ] || git clone -q --depth 1 --branch "$branch" \
+    "https://github.com/developjik/$repo.git" "repos/$repo" </dev/null
+done < repos.txt
+```
+
+```python
+#!/usr/bin/env python3
+"""EP 43 — TS·린트·빌드 툴체인 횡단 실측 (29 public non-fork repos, shallow clones under repos/)."""
+import collections
+import json
+import pathlib
+import re
+
+ROOT = pathlib.Path('repos')
+REPOS = sorted(p.name for p in ROOT.iterdir() if p.is_dir() and (p / '.git').exists())
+
+def fixtures(p):
+    return '/fixtures/' in str(p).replace('\\', '/')
+
+def pkg_files(r):
+    return [x for x in (ROOT / r).rglob('package.json')
+            if 'node_modules' not in x.parts and 'coverage' not in x.parts and not fixtures(x)]
+
+def tsconfig_files(r):
+    return [x for x in (ROOT / r).rglob('tsconfig*.json')
+            if 'node_modules' not in x.parts and 'coverage' not in x.parts and not fixtures(x)]
+
+def loose_json(p):
+    t = p.read_text()
+    t = re.sub(r'/\*.*?\*/', '', t, flags=re.S)
+    t = re.sub(r'(?m)^\s*//.*$', '', t)
+    return json.loads(t)
+
+PRIMARY = {  # 레포별 대표 tsconfig (모노레포는 앱/베이스 설정)
+    'agent-ball': 'tsconfig.json', 'agent-eye': 'tsconfig.json', 'agent-lounge': 'tsconfig.json',
+    'agent-ui-guard': 'tsconfig.json', 'agentleak': 'tsconfig.json', 'ballroom': 'tsconfig.json',
+    'confluence-export-desktop': 'tsconfig.json', 'confluence-studio': 'tsconfig.json',
+    'damon-chat-desk': 'tsconfig.json', 'developjik.dev': 'tsconfig.json', 'harness-bench': 'tsconfig.json',
+    'ksponco-goldentime': 'tsconfig.app.json', 'livesay': 'tsconfig.json', 'mcp-dual': 'tsconfig.json',
+    'proofshot': 'tsconfig.json', 'skelekit': 'apps/grave-dash/tsconfig.json',
+    'spec-studio': 'tsconfig.base.json', 'sqlite-graph-mcp': 'tsconfig.json', 'streamscope': 'tsconfig.json',
+}
+ASTRO_BASE = dict(target='ESNext', module='ESNext', moduleResolution='Bundler', resolveJsonModule=True,
+                  verbatimModuleSyntax=True, isolatedModules=True, noEmit=True, skipLibCheck=True, strict=True)
+
+print('== 1. 스코프 ==')
+print('public non-fork repos:', len(REPOS))
+pkg_repos = [r for r in REPOS if pkg_files(r)]
+print('repos with package.json:', len(pkg_repos), '| package.json count:', sum(len(pkg_files(r)) for r in REPOS))
+ts_repos = [r for r in pkg_repos if any('typescript' in {**json.loads(x.read_text()).get('dependencies', {}),
+                                                          **json.loads(x.read_text()).get('devDependencies', {})}
+                                         for x in pkg_files(r))]
+print('repos declaring typescript:', len(ts_repos))
+print('repos with tsconfig:', len([r for r in REPOS if tsconfig_files(r)]),
+      '| tsconfig files:', sum(len(tsconfig_files(r)) for r in REPOS))
+
+print('\n== 2. TypeScript 선언/잠금 ==')
+def locked_ts(r):
+    out = set()
+    for lf in (ROOT / r).rglob('*'):
+        if 'node_modules' in lf.parts or fixtures(lf) or not lf.is_file():
+            continue
+        if lf.name == 'package-lock.json':
+            d = json.loads(lf.read_text())
+            v = d.get('packages', {}).get('node_modules/typescript', {}).get('version')
+            if v:
+                out.add(v)
+        elif lf.name == 'pnpm-lock.yaml':
+            for v in re.findall(r'(?m)^\s{2}typescript@([0-9][^\s:(]*)', lf.read_text()):
+                out.add(v)
+    return sorted(out)
+for r in ts_repos:
+    decl = sorted({v for x in pkg_files(r) if (v := ({**json.loads(x.read_text()).get('dependencies', {}),
+                                                       **json.loads(x.read_text()).get('devDependencies', {})}.get('typescript')))})
+    print(f'{r:28s} declared={decl} locked={locked_ts(r)} tsconfigs={len(tsconfig_files(r))}')
+
+print('\n== 3. tsconfig 엄격도 (대표 설정 기준) ==')
+OPTS = ['strict', 'noUncheckedIndexedAccess', 'exactOptionalPropertyTypes', 'isolatedModules',
+        'verbatimModuleSyntax', 'noImplicitOverride', 'noUnusedLocals', 'noUnusedParameters',
+        'noFallthroughCasesInSwitch', 'skipLibCheck', 'noEmit']
+res = {}
+for r, rel in PRIMARY.items():
+    co = dict(loose_json(ROOT / r / rel).get('compilerOptions', {}))
+    if r == 'developjik.dev':
+        co = {**ASTRO_BASE, **co}
+    res[r] = co
+for o in OPTS:
+    t = [r for r, co in res.items() if co.get(o) is True]
+    f = [r for r, co in res.items() if co.get(o) is False]
+    print(f'{o:28s} true={len(t):2d} false={len(f)} unset={19-len(t)-len(f)}')
+print('moduleResolution:', dict(collections.Counter(co.get('moduleResolution', '?').lower() for co in res.values())))
+print('target:', dict(collections.Counter(co.get('target') for co in res.values())))
+print('module:', dict(collections.Counter(co.get('module') for co in res.values())))
+print('extends files:', sum(1 for r in REPOS for t in tsconfig_files(r) if '"extends"' in t.read_text()),
+      '| tsconfig.build*:', sum(1 for r in REPOS for t in tsconfig_files(r) if 'tsconfig.build' in t.name),
+      '| declaration:true:', sum(1 for r in REPOS for t in tsconfig_files(r) if '"declaration": true' in t.read_text()))
+
+print('\n== 4. 린트·포매터 의존성/설정 ==')
+for r in REPOS:
+    for x in pkg_files(r):
+        d = json.loads(x.read_text())
+        deps = {**d.get('dependencies', {}), **d.get('devDependencies', {})}
+        hit = {k: deps[k] for k in ('typescript-eslint', 'eslint', '@eslint/js', 'prettier', '@biomejs/biome', 'oxlint', 'dprint', 'stylelint') if k in deps}
+        if hit:
+            print(f'{r:28s} {x.relative_to(ROOT / r)} {hit}')
+for pat in ('biome.json', '.prettierrc', 'eslint.config.mjs', '.editorconfig'):
+    print(pat, '->', sorted(str(x.relative_to(ROOT)) for x in ROOT.rglob(pat) if 'node_modules' not in x.parts))
+
+print('\n== 5. 잠금파일 / Node ==')
+locks = collections.Counter()
+lk_by_repo = collections.defaultdict(list)
+for r in REPOS:
+    for x in (ROOT / r).rglob('*'):
+        if x.is_file() and x.name in ('package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb') \
+                and 'node_modules' not in x.parts and not fixtures(x):
+            kind = 'pnpm' if x.name == 'pnpm-lock.yaml' else 'yarn' if x.name == 'yarn.lock' else 'npm'
+            locks[kind] += 1
+            lk_by_repo[r].append(str(x.relative_to(ROOT / r)))
+print('lockfiles:', sum(locks.values()), dict(locks))
+print('repos with lockfile:', len(lk_by_repo))
+for r in REPOS:
+    p = ROOT / r
+    eng = set(); pm = None
+    for x in pkg_files(r):
+        d = json.loads(x.read_text())
+        if isinstance(d.get('engines'), dict) and 'node' in d['engines']:
+            eng.add(d['engines']['node'])
+        pm = d.get('packageManager') or pm
+    nvm = (p / '.nvmrc').read_text().strip() if (p / '.nvmrc').exists() else '-'
+    ci = set()
+    if (p / '.github/workflows').exists():
+        for wf in (p / '.github/workflows').glob('*'):
+            raw = wf.read_text()
+            for m in re.finditer(r'node-version:\s*[\'"]?([0-9][^\s\'"#]*)', raw):
+                ci.add(m.group(1))
+            for m in re.finditer(r'^\s+(?:node|runtime):\s*\[([^\]]+)\]', raw, re.M):
+                ci.update(re.findall(r'[\'"]?([0-9][^\s,\'"]*)', m.group(1)))
+    print(f'{r:28s} engines={sorted(eng) or "-"} nvmrc={nvm} pm={pm or "-"} ci={sorted(ci)}')
+
+print('\n== 6. 스크립트 패턴 ==')
+for name in ('test', 'build', 'typecheck', 'lint', 'format', 'check', 'verify'):
+    pk = [(r, x) for r in pkg_repos for x in pkg_files(r) if name in json.loads(x.read_text()).get('scripts', {})]
+    print(f'{name:10s} pkgs={len(pk):2d} repos={len({r for r, _ in pk})}')
+for pref in ('build', 'typecheck', 'lint', 'format'):
+    pk = [(r, x) for r in pkg_repos for x in pkg_files(r)
+          if any(s == pref or s.startswith(pref + ':') for s in json.loads(x.read_text()).get('scripts', {}))]
+    print(f'{pref+"*":10s} pkgs={len(pk):2d} repos={len({r for r, _ in pk})}')
+
+print('\n== 7. TS/TSX 소스 규모 ==')
+GEN = re.compile(r'(^|/)(node_modules|dist|build|coverage|\.next|out|target)/|\.d\.ts$')
+TEST = re.compile(r'(^|/)(tests?|e2e|__tests__|demo|examples?|fixtures)/|\.(test|spec)\.[cm]?[jt]sx?$')
+by_repo = collections.Counter(); loc = 0
+for r in REPOS:
+    p = ROOT / r
+    for f in p.rglob('*'):
+        if not f.is_file():
+            continue
+        s = str(f.relative_to(p)).replace('\\', '/')
+        if GEN.search(s) or TEST.search(s):
+            continue
+        if f.suffix in ('.ts', '.tsx') and not f.name.endswith(('.config.ts', '.config.mts')):
+            by_repo[r] += 1
+            loc += len(f.read_text(errors='ignore').splitlines())
+print('TS/TSX source files:', sum(by_repo.values()), '| lines:', loc, '| repos:', len(by_repo))
+```
+
+```bash
+# 3) CI가 부르는 타입·린트·빌드·Node 스텝을 직접 확인 (워크플로 57파일)
+grep -rnE "node-version:|pnpm/action-setup|typecheck|astro check|biome|eslint|prettier|format:check|node --check|cargo (fmt|clippy)|npm run build|pnpm build|pnpm check" \
+  repos/*/.github/workflows/ | wc -l
+```
+
+측정 기준을 네 줄로 못 박습니다. (1) **레포별 대표 tsconfig** 19개(`PRIMARY` 매핑: 모노레포는 `spec-studio/tsconfig.base.json`, `ksponco-goldentime/tsconfig.app.json`, `skelekit/apps/grave-dash/tsconfig.json`)를 기준으로 엄격도 옵션을 셌고, `developjik.dev`는 `extends: astro/tsconfigs/strict`(Astro 5.18.2 base: target·module ESNext, Bundler, `verbatimModuleSyntax`, `isolatedModules`, `noEmit`, `strict`, `skipLibCheck`)를 해석해 반영했습니다. 하위 설정이 다른 곳(`agent-lounge/web`은 `isolatedModules: true`·target ES2020, `agent-lounge/worker`는 Bundler)은 §4에 따로 적었습니다. 카운트를 "레포 안 어느 tsconfig든"으로 바꾸면 `isolatedModules`는 11→12, `noEmit`은 13→14가 됩니다. (2) TypeScript 잠금 버전은 npm `package-lock.json`의 `packages["node_modules/typescript"].version`, pnpm `pnpm-lock.yaml`의 `  typescript@x:` 엔트리에서 읽었습니다(전이 의존성 `@volar/typescript@2.4.30` 같은 이름은 정규식으로 제외). (3) TS/TSX 소스 480파일·101,508줄은 `node_modules/`·`dist/`·`build/`·`coverage/`·`target/`·`*.d.ts`와 `tests?/`·`e2e/`·`demo/`·`examples?/`·`fixtures/`·`*.test.*`·`*.spec.*`·`*.config.*`를 뺀 값입니다(`splitlines()` 기준). (4) CI 게이트 분류(§8)는 Python 블록이 아니라 워크플로 57파일의 `run` 명령과 각 리포의 `scripts` 원문을 직접 읽어 수동으로 확정했습니다 — 같은 `npm run lint`라도 `node --check`인지 ESLint인지 구별해야 해서입니다.
+
+## 3. TypeScript 버전 — 20곳 중 7.0.2 15곳, 5.9.3 5곳
+
+TypeScript를 직접 의존성으로 선언한 20개 리포의 선언 범위와 잠금 버전입니다. 셋째 열은 그 리포의 tsconfig 파일 수, 넷째 열은 대표 설정의 `target`·`moduleResolution`입니다.
+
+| 리포 | 선언 | 잠금 | tsconfig | 대표 target · moduleResolution |
+| --- | --- | --- | ---: | --- |
+| `agent-ball` | `^7.0.2` | 7.0.2 | 1 | ES2022 · bundler |
+| `agent-eye` | `^7.0.2` | 7.0.2 | 2 | ES2022 · NodeNext |
+| `agent-ui-guard` | `^7.0.2` | 7.0.2 | 2 | ES2022 · NodeNext |
+| `agentleak` | `^7.0.2` | 7.0.2 | 2 | ES2022 · NodeNext |
+| `confluence-export-desktop` | `~7.0.2` | 7.0.2 | 1 | ES2022 · bundler |
+| `confluence-studio` | `~7.0.2` | 7.0.2 | 2 | ES2020 · bundler |
+| `damon-chat-desk` | `7.0.2` | 7.0.2 | 2 | ES2022 · bundler |
+| `harness-bench` | `^7.0.2` | 7.0.2 | 1 | ES2022 · NodeNext |
+| `ksponco-goldentime` | `^7.0.2` | 7.0.2 | 3 | ES2020 · bundler |
+| `livesay` | `^7.0.2` | 7.0.2 | 2 | ES2022 · NodeNext |
+| `mcp-dual` | `7.0.2` | 7.0.2 | 2 | ES2022 · NodeNext |
+| `proofshot` | `^7.0.2` | 7.0.2 | 2 | ES2022 · Node16 |
+| `spec-studio` | `~7.0.2` | 7.0.2 | 10 | ES2022 · Bundler |
+| `sqlite-graph-mcp` | `^7.0.2` | 7.0.2 | 2 | ES2022 · NodeNext |
+| `streamscope` | `^7.0.2` | 7.0.2 | 2 | ES2022 · NodeNext |
+| `agent-lounge` | `^5.6.0` | 5.9.3 | 3 | ES2022 · NodeNext (web은 ES2020 · Bundler) |
+| `ballroom` | `^5.7.2` | 5.9.3 | 1 | ES2022 · NodeNext |
+| `damon-agent-core` | `^5.5.0` | 5.9.3 | 0 | (tsconfig 없음 — CLI 플래그) |
+| `developjik.dev` | `^5.9.0` | 5.9.3 | 1 | ESNext · Bundler (Astro strict) |
+| `skelekit` | `^5.0.0` | 5.9.3 | 3 | ES2022 · bundler |
+
+읽히는 것 다섯 가지입니다.
+
+1. **31개 package.json 선언이 두 버전으로 모입니다.** 7.x는 `^7.0.2` 10곳 · `~7.0.2` 3곳(`confluence-export-desktop`·`confluence-studio`·`spec-studio`) · 정확히 `7.0.2` 2곳(`damon-chat-desk`·`mcp-dual`), 5.x는 `^5.9.0`(`developjik.dev`)·`^5.7.2`(`ballroom`)·`^5.6.0`(`agent-lounge`)·`^5.5.0`(`damon-agent-core`)·`^5.0.0`(`skelekit`) 각 1곳입니다. 모노레포 때문에 선언 수가 31개로 늘었습니다 — `spec-studio`는 9개 패키지 전부 `~7.0.2`, `skelekit`은 3개 프로젝트 전부 `^5.0.0`, `agent-lounge`는 루트와 `web` 모두 `^5.6.0`입니다.
+2. **선언↔잠금 드리프트는 0입니다.** 7.x 15곳의 잠금은 전부 정확히 `7.0.2`, 5.x 5곳은 전부 `5.9.3`입니다. `^5.0.0`처럼 넓은 범위도 잠금은 최신 5.9.3에 고정돼 있습니다.
+3. **TypeScript 7 네이티브 CLI의 부작용이 코드에 남아 있습니다.** TS 7은 JS 컴파일러 API를 더 이상 내보내지 않습니다. 그 결과 `streamscope/tsup.config.ts`는 주석에 "tsup의 `rollup-plugin-dts` 경로가 TS 7에서 JS 컴파일러 API를 요구해 `dts: false`로 두고 선언은 `tsc -p tsconfig.build.json`(`emitDeclarationOnly: true`)이 낸다"고 적어 두었고, `mcp-dual`은 AST 변환(codemod)을 위해 `typescript-compiler-api: npm:typescript@6.0.3`을 개발용 별칭으로 두고 `scripts/bundle-compiler-api.mjs`로 `typescript.cjs`를 `dist/vendor/typescript/`에 복사합니다. `mcp-dual`은 `tsc` 대신 `node node_modules/typescript/bin/tsc`를 직접 부르기도 합니다. 10곳(`^7.0.2` 리포 전부)의 README에는 "TypeScript 7.0.2 is the development compiler baseline"이라는 같은 문단이 들어 있습니다.
+4. **`@types/node`는 런타임과 짝을 맞춥니다.** 15개 리포가 선언합니다 — `^26.6.6` 10곳, `^26.6.11` 2곳(`developjik.dev`·`spec-studio`), `^22.10.0`/`^22.10.2` 2곳(`agent-lounge`·`ballroom`, Node 22 런타임), `^20.0.0` 1곳(`skelekit`, Node 20 CI)입니다.
+5. **`damon-agent-core`의 npm 클라이언트만 tsconfig가 없습니다.** 잠금 5.9.3, 68줄짜리 `npm/types-smoke.ts`를 `tsc --noEmit --strict --module nodenext --moduleResolution nodenext --allowImportingTsExtensions types-smoke.ts`로 검사하는 `typecheck` 스크립트를 갖고 있지만, 이 스크립트는 CI에서 한 번도 불리지 않습니다(§8·§9).
+
+## 4. tsconfig 엄격도 — strict 19/19, 그다음은 7·1·1
+
+19개 리포의 대표 tsconfig에서 자주 쓰는 엄격도 옵션을 뽑았습니다. ✓는 `true`, ✗는 명시적 `false`, `–`는 미설정입니다. 오른쪽 점수는 `strict`·`skipLibCheck`·`noEmit`을 뺀 8개 핵심 옵션(`noUncheckedIndexedAccess`·`exactOptionalPropertyTypes`·`isolatedModules`·`verbatimModuleSyntax`·`noImplicitOverride`·`noUnusedLocals`·`noUnusedParameters`·`noFallthroughCasesInSwitch`) 중 켠 개수입니다.
+
+| 리포 | strict | nUIA | exactOpt | isoMod | verbatim | override | unused L·P | fallthrough | 점수 |
+| --- | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
+| `agent-ball` | ✓ | ✓ | ✗ | ✓ | ✓ | ✓ | ✗·– | ✓ | 5/8 |
+| `agent-eye` | ✓ | ✗ | – | – | – | – | –·– | – | 0/8 |
+| `agent-lounge` | ✓ | – | – | – | – | – | –·– | – | 0/8 |
+| `agent-ui-guard` | ✓ | ✓ | – | – | ✓ | ✓ | –·– | – | 3/8 |
+| `agentleak` | ✓ | – | – | – | – | ✓ | –·– | ✓ | 2/8 |
+| `ballroom` | ✓ | ✓ | ✗ | – | – | ✓ | –·– | – | 2/8 |
+| `confluence-export-desktop` | ✓ | – | – | ✓ | – | – | ✓·✓ | ✓ | 4/8 |
+| `confluence-studio` | ✓ | – | – | ✓ | – | – | ✓·✓ | ✓ | 4/8 |
+| `damon-chat-desk` | ✓ | – | – | ✓ | – | – | ✓·✓ | ✓ | 4/8 |
+| `developjik.dev` | ✓ | – | – | ✓ | ✓ | – | –·– | – | 2/8 |
+| `harness-bench` | ✓ | – | – | – | ✓ | – | –·– | – | 1/8 |
+| `ksponco-goldentime` | ✓ | – | – | ✓ | – | – | ✓·✓ | ✓ | 4/8 |
+| `livesay` | ✓ | ✓ | – | ✓ | ✓ | ✓ | –·– | – | 4/8 |
+| `mcp-dual` | ✓ | ✓ | – | ✓ | – | ✓ | –·– | ✓ | 4/8 |
+| `proofshot` | ✓ | – | – | – | – | – | –·– | – | 0/8 |
+| `skelekit` | ✓ | – | – | ✓ | – | – | –·– | – | 1/8 |
+| `spec-studio` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓·✓ | ✓ | 8/8 |
+| `sqlite-graph-mcp` | ✓ | – | – | – | – | ✓ | –·– | ✓ | 2/8 |
+| `streamscope` | ✓ | ✓ | ✗ | ✓ | ✗ | ✓ | –·– | – | 3/8 |
+
+읽히는 것 여섯 가지입니다.
+
+1. **`strict`와 `skipLibCheck`는 19/19입니다.** 예외 없이 `strict: true`이고, 19곳 모두 `skipLibCheck: true`로 라이브러리 `.d.ts` 검사를 건너뜁니다. `developjik.dev`는 직접 옵션 대신 Astro 프리셋(`astro/tsconfigs/strict`)으로 `strict`·`verbatimModuleSyntax`·`isolatedModules`·`noEmit`·`resolveJsonModule`을 물려받습니다.
+2. **두 번째 계단은 세 곳이 다릅니다.** `noUncheckedIndexedAccess`는 **7곳**이 켜고 `agent-eye`는 명시적으로 `false`, 11곳은 미설정입니다. `exactOptionalPropertyTypes`는 **`spec-studio` 1곳**만 켜고 `agent-ball`·`ballroom`·`streamscope` 3곳은 명시적으로 `false`, 15곳은 미설정입니다. 8개 핵심 옵션 기준 점수 분포는 0점 3곳(`agent-eye`·`agent-lounge`·`proofshot`), 1점 2곳, 2점 4곳, 3점 2곳, 4점 6곳, 5점 1곳(`agent-ball`), 8점 1곳(`spec-studio`)입니다.
+3. **가장 깐깐한 곳은 `spec-studio`입니다.** 베이스 `tsconfig.base.json` 한 파일에 8개 옵션을 모두 켜고, 9개 패키지·앱·eval 설정이 모두 이 파일을 `extends`합니다. `noEmit`도 하위 9개 설정이 각각 `true`로 두고, `strict`·`noImplicitOverride`·`noUnused*`·`noFallthroughCasesInSwitch`·`verbatimModuleSyntax`·`isolatedModules`·`noUncheckedIndexedAccess`·`exactOptionalPropertyTypes`가 한 벌로 내려옵니다. 여기에 `dependency-cruiser` 7개 경계 규칙(§5)까지 CI에서 돌립니다.
+4. **모듈 해석과 타깃이 세 갈래입니다.** `moduleResolution`은 NodeNext **10곳**(Node ESM 패키지들), Bundler **8곳**(Vite·Astro 브라우저 앱과 `spec-studio`), Node16 **1곳**(`proofshot`)입니다. `target`은 ES2022 **16곳**, ES2020 2곳(`confluence-studio`·`ksponco-goldentime`), ESNext 1곳(`developjik.dev`)이고, `module`은 NodeNext 10 · ESNext 7 · Node16 1 · ES2022 1(`skelekit`)입니다.
+5. **44개 tsconfig 파일의 구조는 생각보다 정돈돼 있습니다.** 19개가 `extends`를 쓰고(그중 9개가 `spec-studio` 베이스 상속, `developjik.dev`는 Astro 프리셋, 나머지 9개는 `tsconfig.build.json` 등 빌드 설정이 루트를 상속), 빌드 전용 `tsconfig.build.json`이 8개(`agent-eye`·`agent-ui-guard`·`agentleak`·`livesay`·`mcp-dual`·`proofshot`·`sqlite-graph-mcp`·`streamscope`), `declaration: true`가 10개, 프로젝트 참조(`references`)는 `confluence-studio`와 `ksponco-goldentime` 2개입니다. `skelekit`은 `template`·`apps/grave-dash`·`apps/oppboard` 세 프로젝트가 같은 tsconfig를 각자 복사해 갖고 있습니다.
+6. **`noEmit`은 13곳만 대표 설정에 있습니다.** 나머지 6곳(`agent-lounge`·`harness-bench`·`livesay`·`mcp-dual`·`spec-studio`·`sqlite-graph-mcp`)은 빌드 설정이나 하위 설정이 출력을 맡습니다 — `harness-bench`·`livesay`·`mcp-dual`·`sqlite-graph-mcp`는 `typecheck` 스크립트에서 `--noEmit`을 붙여 부르고, `agent-lounge`는 루트 tsc가 `outDir: dist`로 내보내며 `web`·`worker` 설정은 `noEmit: true`입니다. `agent-lounge/web`은 `isolatedModules: true`라 레포 단위로 세면 `isolatedModules`가 12곳, `noEmit`이 14곳이 됩니다.
+
+## 5. 린트·포매터 — Biome 1, ESLint+Prettier 1, 문법 검사 1, Rust 1
+
+29개 리포 45개 package.json에서 lint/format 계열 의존성·설정 파일·CI 스텝을 찾으면 이렇습니다.
+
+| 스택 | 리포 | 의존성 (선언 → 잠금) | 설정 파일 | CI 스텝 | 비고 |
+| --- | --- | --- | --- | --- | --- |
+| Biome | `developjik.dev` | `@biomejs/biome` `^2.6.9` → 2.6.9 | `biome.json` | `pnpm check` = `biome check . && astro check` | recommended + 규칙 8개 off + 3개 warn, 포맷터 켜짐 |
+| ESLint + Prettier | `notify-action-hub` | `eslint` `^10.16.0` → 10.16.0 · `@eslint/js` `^10.0.1` · `prettier` `^3.10.2` → 3.10.2 | `eslint.config.mjs` · `.prettierrc` · `.prettierignore` | `validate-actions.yml` `lint` job: `npm run lint` + `npm run format:check` | ESLint recommended만, CJS/ESM 2그룹 수동 globals; Prettier 4개 glob |
+| `node --check` | `plugin-tools` | 없음(내장) | 없음 | `ci.yml` `npm run lint` | **문법 검사만**, `plugin-builder` 한 곳 대상 |
+| Rust `cargo fmt` + `clippy` | `damon-agent-core` | `rust-toolchain.toml` 1.95.0 (`rustfmt`·`clippy`) | `rust-toolchain.toml` | `cargo fmt --check` · `cargo clippy --all-targets -- -D warnings` | Rust 3곳 중 유일한 fmt/clippy 게이트 |
+| 구조·콘텐츠 검사(린터 아님) | `spec-studio` · `assignment-map` · `notify-action-hub` | `dependency-cruiser` `^18.9.0` 등 | `.dependency-cruiser.cjs` · `web/scripts/slop-lint.mjs` · `scripts/validate-actions.sh` | `pnpm dep:check` · build 안 `slop-lint` · `actionlint`·`validate-actions.sh`·`check-dist.sh` | 경계 7규칙 · AI 티 16체크 · 액션 메타·dist 신선도 |
+
+### 5.1 Biome 1곳 — 이 블로그(`developjik.dev`)
+
+- **설정**: `biome.json`은 `vcs.enabled: true`(gitignore 사용), `files.includes` 7개 확장자(`js`·`jsx`·`ts`·`tsx`·`json`·`css`·`mdx`) — **`.astro`는 없습니다**(23개 `.astro`는 `astro check` 타입 검사만 받습니다). 포매터는 2칸 들여쓰기·`lineWidth: 80`·작은따옴표·JSX 큰따옴표·`semicolons: asNeeded`·`trailingCommas: es5`입니다.
+- **실제 검사 범위는 13파일**: Biome 2.6.9는 `.mdx` 확장자의 언어를 인식하지 못해(`--verbose`에서 `missingHandler` 164건) 163개 `.mdx` 글을 건너뜁니다. `biome check .`가 실제로 검사하는 파일은 `Checked 13 files` — TS 5개·CSS 1개·JSON 등뿐입니다.
+- **린터**: `recommended: true`에 규칙을 8개 끄고(`noExcessiveCognitiveComplexity`·`noImportantStyles`·`useExhaustiveDependencies`·`noArrayIndexKey`·`noUnknownAtRules`·`useIterableCallbackReturn`·`noDangerouslySetInnerHtml`·`useNodejsImportProtocol`), 3개를 warn으로 둡니다(`a11y.useValidLang`·`a11y.noSvgWithoutTitle`·`noExplicitAny`).
+- **CI**: `pnpm check`가 `biome check . && astro check`를 돌려 PR마다 린트·포맷·타입을 한 번에 막습니다. 포매터까지 CI에서 막는 몇 안 되는 곳입니다.
+- **어긋남 둘**: `biome.json`의 `$schema`는 `2.4.2`를 가리키는데 설치된 Biome은 `2.6.9`입니다(선언 `^2.6.9`, 잠금 `2.6.9`). `linter.rules.recommended` 필드도 2.6.9에서 DEPRECATED 경고가 나며 `preset`으로 옮기라고 안내합니다.
+
+### 5.2 ESLint + Prettier 1곳 — `notify-action-hub`
+
+- **ESLint 10.16.0** flat config(`eslint.config.mjs`)는 `@eslint/js`의 `js.configs.recommended`만 씁니다. 플러그인·`typescript-eslint`는 없습니다. 파일 그룹은 2개 — CommonJS 액션 코드(`notify-on-*/index.js`·`lib.js`·`common/**/*.js`)와 ESM 테스트(`tests/**/*.js`)이고, `require`·`module`·`process`·`console`·`__dirname` 같은 전역은 `languageOptions.globals`에 직접 적었습니다. `node_modules`·`dist`·`dist-check`·`site`를 무시합니다.
+- **Prettier 3.10.2** 설정은 `printWidth: 100`, `singleQuote: true` 두 줄입니다. `format:check`의 glob은 `"*.mjs" "common/**/*.js" "notify-on-*/*.js" "tests/**/*.js"` 4개라서 **JSON·YAML·Markdown·`package.json`은 포맷 검사 밖**입니다.
+- **CI**: `validate-actions.yml`의 5개 job — `actionlint`(1.7.12 다운로드)·`metadata`(`validate-actions.sh`가 7개 `action.yml`의 `using: node24`·`main: dist/index.js`·`branding`·`dist/index.js` 존재를 검사)·`test`(Vitest 5.1.2)·`lint`(ESLint + Prettier check)·`dist-check`(`scripts/check-dist.sh`가 7개 액션을 `ncc`로 다시 빌드해 커밋된 `dist/`와 `diff`).
+
+### 5.3 `node --check` 1곳과 구조·콘텐츠 검사 3곳
+
+- **`plugin-tools`** 리포의 `lint`는 `node --check bin/plugin-builder`와 `build/core`·`build/adapters`의 `*.js`를 하나씩 문법 검사하는 것이 전부입니다. 규칙 엔진이 아니고, `plugins/plugin-eval`에는 `lint` 스크립트조차 없습니다. 그런데 CI(`ci.yml`)의 스텝 이름은 `npm run lint`입니다.
+- **`assignment-map`** 리포는 JS 전용이고 `lint:slop`이 있습니다. `web/scripts/slop-lint.mjs`가 AI 티 UI 패턴 16개(그라디언트·글래스·이모지·중앙 정렬·`border-radius > 4px`·`img` alt 등)를 검사하고 실패 시 exit 1로 **`web`의 build를 중단**합니다(`node scripts/slop-lint.mjs && node scripts/build.mjs`). CI가 `npm run build`를 돌리므로 실제 게이트입니다. 다만 코드 품질 린터가 아니라 콘텐츠 규칙 검사입니다.
+- **`spec-studio`** 리포는 `dependency-cruiser ^18.9.0`으로 `.dependency-cruiser.cjs`의 7개 `forbidden` 규칙(`renderer-never-touches-store`·`desktop-main-never-imports-web-src`·`ai-is-a-service-not-a-layer`·`core-is-pure`·`mcp-knows-no-schema`·`publish-knows-no-schema`·`protocol-has-no-deps`)을 `pnpm dep:check`로 CI에서 강제합니다.
+- **Rust**: `damon-agent-core`만 `cargo fmt --check` + `cargo clippy --all-targets -- -D warnings`를 돌리고 `rust-toolchain.toml`에 1.95.0을 핀합니다. 나머지 Rust 2곳(`confluence-studio`·`confluence-export-desktop`)은 `cargo test`만 돌리고 툴체인은 `stable`입니다.
+
+**없는 것**: `typescript-eslint` 0곳, Oxlint 0곳, dprint 0곳, stylelint 0곳, `eslint-plugin-*` 0곳. `.editorconfig`는 `ballroom` 1곳뿐입니다. `lint*` 스크립트를 가진 package.json은 6개(4개 리포: `developjik.dev`·`notify-action-hub`·`plugin-tools`·`assignment-map`), `format*`은 2개(2개 리포)입니다. TypeScript/TSX 소스 480파일을 가진 20곳 중 **규칙 기반 린터의 CI 게이트를 가진 곳은 `developjik.dev` 1곳**이고, 그곳의 TS 소스는 5개 `.ts` 파일(163개 `.mdx` 포함해 Biome 대상)입니다.
+
+## 6. 패키지 매니저·잠금파일·Node 버전
+
+### 6.1 잠금파일 28개 — 24개 package.json 리포 전부에 있음
+
+| 종류 | 파일 수 | 리포 수 | lockfileVersion | 리포 |
+| --- | ---: | ---: | --- | --- |
+| `package-lock.json` | 23 | 20 | 3이 22 · **1이 1**(`Classy`) | `agent-eye`·`agent-lounge`(루트+`web` 2개)·`agent-ui-guard`·`agentleak`·`assignment-map`(`web`)·`ballroom`·`confluence-export-desktop`·`damon-agent-core`(`npm`)·`damon-chat-desk`·`harness-bench`·`ksponco-goldentime`·`livesay`·`mcp-dual`·`notify-action-hub`·`plugin-tools`·`proofshot`·`skelekit`(3개)·`sqlite-graph-mcp`·`streamscope`·`Classy` |
+| `pnpm-lock.yaml` | 4 | 4 | 9.0 | `agent-ball`·`confluence-studio`·`developjik.dev`·`spec-studio` |
+| `yarn.lock` | 1 | 1 | v1 | `Classy`(아카이브) |
+
+- **매니저 분포**: npm만 쓰는 리포 19곳, pnpm 4곳, **npm+yarn 혼용 1곳**(`Classy` — `package-lock.json` 28,515 B는 lockfileVersion 1(npm 6 시대)이고 README는 `yarn install`을 안내합니다. 리포는 2026-11-22 아카이브됐습니다). bun 잠금파일은 0개입니다.
+- **`packageManager` 필드는 3곳**: `agent-ball` `pnpm@10.26.1`, `developjik.dev` `pnpm@10.26.1`, `spec-studio` `pnpm@9.15.4`입니다. pnpm 4곳 중 `confluence-studio`만 필드가 없고, 대신 워크플로 3개(`ci`·`deploy-demo`·`release`)에 `pnpm/action-setup` `version: 10`을 직접 박아 둡니다. `agent-ball`·`developjik.dev`는 워크플로에 버전을 적지 않아 `packageManager` 필드에 맡기고, `spec-studio`는 `packageManager`와 CI `version: 9.15.4`를 둘 다 적습니다.
+- **여러 잠금이 있는 레이아웃**: `spec-studio`는 `pnpm-workspace.yaml`(`apps/*`·`packages/*`) 하나로 9개 패키지를 잠급니다. `notify-action-hub`는 npm `workspaces`로 7개 액션을 루트 `package-lock.json` 하나로 잠그고, `plugin-tools`도 npm `workspaces`로 2개 플러그인을, `agent-lounge`는 루트와 `web/`에 **따로** `package-lock.json` 2개를 둡니다. `skelekit`은 `template`·`apps/grave-dash`·`apps/oppboard`가 독립 npm 프로젝트 3개(잠금 3개·package.json 3개·tsconfig 3개)입니다. `damon-agent-core`는 생태계별 잠금 3개(`Cargo.lock`·`npm/package-lock.json`·`python/uv.lock`)를 갖습니다.
+
+### 6.2 Node 버전 — engines 16곳, .nvmrc 11곳, CI 24·22·20
+
+**`engines.node` 선언은 16개 리포(25개 package.json)**: `>=20` 9개 + `>=20.0.0` 3개 = 10개 리포, `>=22` 2개 + `>=22.12.0` 1개(`agent-ball`) + `>=22.13` 1개(`agent-lounge`) + `>=22.14` 1개(`spec-studio`) = 5개 리포, `>=24` 1개 리포(`notify-action-hub` — 루트+7개 액션 8개 선언)입니다. `package.json`은 있는데 `engines`가 없는 리포가 8곳입니다: `assignment-map`·`confluence-export-desktop`·`confluence-studio`·`damon-chat-desk`·`developjik.dev`·`ksponco-goldentime`·`skelekit`·`Classy`.
+
+**`.nvmrc`는 11곳**: `22.12.0` 9곳(`agent-ball`·`agent-eye`·`agent-ui-guard`·`agentleak`·`harness-bench`·`livesay`·`mcp-dual`·`proofshot`·`sqlite-graph-mcp`), `22` 1곳(`ballroom`), `22.18.0` 1곳(`streamscope`)입니다. 11곳 모두 CI 매트릭스의 하한 버전과 일치합니다. `.node-version`은 0개입니다.
+
+**CI의 Node 버전**을 워크플로 57파일에서 읽으면 이렇습니다(CI를 쓰는 23개 리포):
+
+| CI Node 패턴 | 리포 수 | 리포 · 비고 |
+| --- | ---: | --- |
+| Node 24만 | 1 | `notify-action-hub` — `engines >=24`, `action.yml` `using: node24` |
+| Node 22 + Node 20 런타임 스모크 | 9 | `agent-eye`·`agent-ui-guard`·`agentleak`·`harness-bench`·`livesay`·`mcp-dual`·`proofshot`·`sqlite-graph-mcp`·`streamscope` — 매트릭스 `22.12.0`·`22.x`(streamscope는 `22.18.0`·`22.x`)이고 별도 `runtime-node20` job이 **빌드 산출물을** Node 20에서 스모크합니다(`proofshot`·`streamscope`는 `20.0.0`·`20.19.0` 둘 다, 나머지 7곳은 `20.19.0`) |
+| Node 22만 | 9 | `agent-ball`(22.12.0+22.x)·`agent-lounge`(22)·`ballroom`(22)·`confluence-export-desktop`(22)·`confluence-studio`(22)·`damon-chat-desk`(22)·`developjik.dev`(22)·`plugin-tools`(22)·`spec-studio`(22) |
+| Node 20만 | 2 | `assignment-map`(20)·`skelekit`(20) |
+| Node 20·22 혼용 | 2 | `ksponco-goldentime` — `check`·`recent-check` 22, `trend-check` 매트릭스 [20, 22], `deploy`·`aggregate-008`·`aggregate-2025`·`refresh-history` 20. `damon-agent-core` — `test` 22, `publish-npm` 20(`npm` 클라이언트 `engines >=22`와 어긋남) |
+| 무 Node 워크플로 | 1 | `developjik` 프로필 리포(스케줄 2개) |
+
+여기서 잘 지켜진 패턴이 하나 보입니다. **개발 기본값(Node 22.12.0)과 런타임 하한(`engines >=20`)을 분리한 9곳**입니다. 이 9곳은 `.nvmrc 22.12.0` + `engines >=20`을 두고 CI에서는 22.12.0/22.x로 개발·테스트하고, 별도 `runtime-node20` job에서 **빌드된 패키지**를 Node 20.19.0(일부는 20.0.0)으로 스모크합니다. `^7.0.2` 리포 10곳의 README는 "Vitest 5.1.1이 Node 22.12+를 요구하므로 개발 기준은 22.12.0이고, 테스트 러너 요구는 패키지 `engines`를 바꾸지 않으며, 런타임 호환성은 빌드 패키지로 따로 확인한다"는 같은 문단으로 이 규칙을 설명합니다.
+
+반대로 구멍도 있습니다. `plugin-tools`는 `engines >=20`인데 CI는 Node 22만 돌고 Node 20 스모크가 없습니다. `ksponco-goldentime`은 `engines`·`.nvmrc` 없이 같은 리포 워크플로가 20과 22로 갈립니다. `agent-lounge`(`>=22.13`)·`spec-studio`(`>=22.14`)는 CI가 `node-version: 22`(부동 최신 22.x)라 하한 22.13/22.14가 명시적으로 검증되지는 않습니다. `damon-agent-core`는 `engines >=22`인데 태그 릴리스의 `publish-npm` job이 Node 20입니다.
+
+## 7. 빌드 도구와 스크립트 패턴
+
+### 7.1 빌드 도구 분포
+
+| 도구 | 리포 수 | 리포 | 잠금/선언 |
+| --- | ---: | --- | --- |
+| Vite | 8 | `agent-ball`·`agent-lounge`(web)·`confluence-export-desktop`·`confluence-studio`·`damon-chat-desk`·`ksponco-goldentime`·`skelekit`·`spec-studio`(web) | 잠금 8.4.1 6 · 6.4.6 1(`agent-lounge/web`) · 5.4.21 1(`skelekit`). 선언 `^8.4.1` 5 · `^8.3.8` 1 · `^6.0.0` 1 · `^5.0.0` 1 |
+| esbuild 직접 | 4 | `agent-ball`·`livesay`·`proofshot`·`spec-studio` | `^0.28.2` / `0.28.2` — CLI 번들·브라우저 번들·pixelmatch 번들·daemon/desktop 번들 |
+| `tsc` 단독·조합 | 다수 | `agent-eye`·`agent-ui-guard`·`agentleak`·`harness-bench`·`sqlite-graph-mcp`·`agent-lounge`(서버)·`mcp-dual`·`livesay`·`proofshot`·`streamscope` | `tsconfig.build.json` 8개 |
+| tsup | 1 | `streamscope` | `^9.0.0` — `dts: false`, 선언은 `tsc` |
+| Astro | 1 | `developjik.dev` | `^5.0.0` → 5.18.2 |
+| Tauri 2 | 2 | `confluence-export-desktop`(`^2.13.0`)·`confluence-studio`(`^2`) | `tauri build`가 프론트엔드 빌드를 부름 |
+| Cargo | 3 | `damon-agent-core`·`confluence-export-desktop`·`confluence-studio` | Rust 바이너리·변환기 |
+| ncc | 1 | `notify-action-hub` | `^0.38.3` → 0.38.4, 액션 7개 번들 |
+| rollup | 1 | `assignment-map`(web) | `^3.29.5`, `scripts/build.mjs` |
+| electron-builder | 1 | `spec-studio`(desktop) | `^26.18.0` |
+| wrangler | 1 | `agent-lounge`(worker) | `^4.168.0` |
+
+빌드 스크립트가 없는 곳도 분명합니다. `ballroom`은 빌드 없이 `tsx src/main.ts`로 실행하고, `damon-agent-core`는 Rust `cargo`가 빌드이며 npm 클라이언트는 빌드가 없습니다. `plugin-tools`·`Classy`와 package.json 없는 5곳도 빌드 스크립트가 없습니다.
+
+### 7.2 리포별 빌드 명령 20개
+
+| 리포 | `build` 명령 | 실체 |
+| --- | --- | --- |
+| `agent-ball` | `build:cli` + `build:web` | esbuild가 `src/cli.ts` → `dist/cli.js`(node22, ESM, sourcemap) · `vite build` |
+| `agent-eye` | `tsc -p tsconfig.build.json` + chmod | `tsc` 방출 + bin 실행 권한 |
+| `agent-lounge` | `tsc -p tsconfig.json` (별도 `build:web`) | 서버 `dist/` 방출 · 웹은 `vite build`(CI 밖) |
+| `agent-ui-guard` | `tsc -p tsconfig.build.json` | `tsc` 방출(declaration·sourceMap) |
+| `agentleak` | `tsc -p tsconfig.build.json` | `tsc` 방출 |
+| `confluence-export-desktop` | `tauri build` → `beforeBuildCommand: npm run build:ui` | `tsc --noEmit && vite build` + Rust |
+| `confluence-studio` | `tsc && vite build` | 타입 검사 겸 방출 + 번들 |
+| `damon-chat-desk` | `tsc --noEmit && vite build` | 타입 검사 + 번들 |
+| `developjik.dev` | `astro build` | 정적 생성(Pagefind 포함) |
+| `harness-bench` | `tsc -p tsconfig.json` + postbuild chmod | `tsc` 방출 + bin 권한 |
+| `ksponco-goldentime` | `tsc -b && vite build` | 프로젝트 참조 빌드 + 번들 |
+| `livesay` | `node scripts/build-bundles.mjs && tsc -p tsconfig.build.json` | esbuild 브라우저 번들 + `tsc` 방출 |
+| `mcp-dual` | `node node_modules/typescript/bin/tsc -p tsconfig.build.json && node scripts/bundle-compiler-api.mjs` | `tsc` + TS 6.0.3 컴파일러 API 번들 |
+| `notify-action-hub` | `build:all` | `ncc build` ×7 |
+| `proofshot` | `tsc -p tsconfig.build.json && node scripts/bundle-pixelmatch.mjs` | `tsc` + esbuild로 pixelmatch 번들·경로 치환 |
+| `skelekit` | `tsc --noEmit && vite build` ×3 | 3개 프로젝트 각각 |
+| `spec-studio` | `pnpm -r --if-present build` | web `tsc --noEmit && vite build`, daemon·desktop `node build.mjs`(esbuild) |
+| `sqlite-graph-mcp` | `tsc -p tsconfig.build.json` | `tsc` 방출 |
+| `streamscope` | `tsup && tsc -p tsconfig.build.json` | tsup 번들(ESM) + `tsc` 선언(`emitDeclarationOnly`) |
+| `assignment-map` | `node scripts/slop-lint.mjs && node scripts/build.mjs` | slop-lint 16체크 게이트 + rollup |
+
+### 7.3 스크립트 이름 — 45개 package.json, 이름은 같아도 내용은 다름
+
+- **개수**: `test` 32개(21곳) · `build` 32개(19곳, `build*` 34개/20곳) · `typecheck` 23개(15곳) · `lint*` 6개(4곳) · `format*` 2개(2곳) · `check` 4개(4곳) · `verify` 1개(1곳). `prepublishOnly`가 7곳(`agent-eye`·`agent-ui-guard`·`harness-bench`·`livesay`·`mcp-dual`·`proofshot`·`sqlite-graph-mcp`)에 있습니다.
+- **`typecheck`는 15개 리포에 있습니다**: `agent-ball`·`agent-eye`·`agent-ui-guard`·`agentleak`·`ballroom`·`damon-chat-desk`(+`typecheck:bombadil`)·`harness-bench`·`livesay`·`mcp-dual`·`proofshot`·`spec-studio`(루트+8패키지 = 9개)·`sqlite-graph-mcp`·`streamscope`, 그리고 `agent-lounge/web`과 `damon-agent-core/npm`입니다. TS 리포 중 별도 `typecheck` 스크립트가 없는 5곳(`confluence-export-desktop`·`confluence-studio`·`developjik.dev`·`ksponco-goldentime`·`skelekit`)은 `build:ui`·`build`·`check`·`tsc -b`·`tsc --noEmit && vite build` 안에 타입 검사를 넣었습니다.
+- **`check`는 4곳에서 완전히 다른 뜻입니다**: `agent-ball` `pnpm typecheck && pnpm test && pnpm build`(3단), `agent-lounge` `npm run build && npm run check:worker`(tsc 2개, 테스트 없음), `developjik.dev` `biome check . && astro check`(린트+타입, 테스트 없음), `spec-studio` `pnpm typecheck && pnpm typecheck:eval && pnpm test && pnpm build && pnpm dep:check && pnpm test:contract`(6단). `verify`는 `streamscope`의 `typecheck && test && build` 3단뿐입니다.
+- **빌드 전후 훅**: `pretest`로 빌드를 강제하는 곳 2곳(`mcp-dual`·`sqlite-graph-mcp`), `pretest:unit` 1곳(`agentleak`), `postbuild` chmod 1곳(`harness-bench`), `prepare` 1곳(`proofshot`)입니다.
+
+## 8. CI 게이트 — 무엇이 실제로 막는가
+
+워크플로가 있는 24개 리포 중 PR 트리거가 있는 23곳에서, 각 리포의 **타입 검사·린트/포맷·빌드 산출물**이 CI에서 실제로 실패를 낼 수 있는지 확인했습니다. 먼저 TS 의존 20곳입니다.
+
+| 리포 | 타입 게이트 (CI) | 린트·포맷 게이트 (CI) | 빌드 게이트 (CI) | 비고 |
+| --- | --- | --- | --- | --- |
+| `agent-ball` | `pnpm typecheck` | – | `pnpm build` | Node 22.12.0·22.x |
+| `agent-eye` | `npm run typecheck` | – | `npm run build` | runtime-node20 |
+| `agent-lounge` | **부분** — 루트 `tsc`(build)·worker `tsc` | – | 루트만 (`build:web` 미실행) | `web/` 29파일·5,621줄 미검증, `web/package-lock.json`도 CI 밖 |
+| `agent-ui-guard` | `npm run typecheck` | – | `npm run build` | runtime-node20 |
+| `agentleak` | `npm run typecheck` | – | `npm run build` | runtime-node20 |
+| `ballroom` | `npm run typecheck` | – | – (tsx 실행) | 빌드 스크립트 없음 |
+| `confluence-export-desktop` | `tauri build` → `npm run build:ui`(`tsc --noEmit`) | – | Tauri Windows·macOS 빌드 | Rust `cargo test`만, clippy 없음 |
+| `confluence-studio` | `pnpm exec tsc --noEmit` | – | `pnpm build` | Rust `cargo test`만, clippy 없음 |
+| `damon-chat-desk` | `npx tsc --noEmit`(bombadil 별도) | – | `npm run build` | Node 22 |
+| `developjik.dev` | `astro check`(`pnpm check`) | **Biome** `biome check .` | `pnpm build` | Node 22, pnpm 10.26.1 |
+| `harness-bench` | `npm run typecheck` | – | `npm run build` | runtime-node20 |
+| `ksponco-goldentime` | `tsc -b` (build 안) | – | `npm run build` | Node 20·22 혼용 |
+| `livesay` | `npm run typecheck` | – | `npm run build` | runtime-node20 |
+| `mcp-dual` | `npm run typecheck` | – | `npm run build` | runtime-node20 |
+| `proofshot` | `npm run typecheck` | – | `npm run build` | runtime-node20(20.0.0·20.19.0) |
+| `skelekit` | `tsc --noEmit` (build 안, 3프로젝트) | – | `npm run build` ×3 | Node 20 |
+| `spec-studio` | `pnpm typecheck` + `typecheck:eval` | – (`dep:check` 구조 규칙만) | `pnpm build` | 9패키지, Node 22 |
+| `sqlite-graph-mcp` | `npm run typecheck` | – | `npm run build` | runtime-node20 |
+| `streamscope` | `npm run typecheck` | – | `npm run build` | runtime-node20(20.0.0·20.19.0) |
+| `damon-agent-core` | **✗** — npm `typecheck` 미실행(Rust `cargo check`만) | Rust `cargo fmt --check`·`clippy -D warnings` | Rust `cargo check --release`(태그에서만 release 빌드) | `publish-npm` Node 20 vs `engines >=22` |
+
+JS 전용 4곳과 package.json 없는 5곳은 이렇습니다.
+
+| 리포 | CI 검증 | 비고 |
+| --- | --- | --- |
+| `notify-action-hub` | ESLint · Prettier `format:check` · Vitest · actionlint · `validate-actions.sh` · `dist-check`(ncc 재빌드 diff) | Node 24 |
+| `plugin-tools` | `node --check`(plugin-builder만) · `node --test` | Node 22, `engines >=20` |
+| `assignment-map` | `slop-lint` 16체크 + rollup build · `node --test` + unittest | Node 20 |
+| `Classy` | 없음(워크플로 0) | 아카이브 |
+| `developjik` | 스케줄 2개(3D 잔디·뱀), Node 없음 | 프로필 |
+| `developjik-bootcamp-archives`·`developjik-examy-archives`·`homebrew-tap`·`plugin` | 없음 | 워크플로 0 |
+
+숫자로 정리하면 이렇습니다.
+
+- **타입 게이트**: TS 20곳 중 **18곳이 완전**, `agent-lounge` 1곳이 **부분**(루트·worker만, `web/` 제외), `damon-agent-core` npm 클라이언트 1곳이 **미실행**입니다. `developjik.dev`는 `astro check`가 타입 검사를 맡고, `confluence-export-desktop`은 `tauri build`의 `beforeBuildCommand`를 통해 PR 빌드에서 `tsc --noEmit`이 돕니다(별도 typecheck job은 없음).
+- **빌드 산출물 게이트**: **19곳**이 CI에서 빌드를 만들거나(또는 `notify-action-hub`처럼 ncc 재빌드·diff) 실패를 냅니다. `agent-lounge`는 루트 서버 빌드만 `npm test`의 `pretest`로 돌고 `web` 빌드는 빠집니다.
+- **린트/포맷 게이트**: JS/TS **3곳**(`developjik.dev` Biome, `notify-action-hub` ESLint+Prettier, `plugin-tools` `node --check`) + Rust 1곳(`damon-agent-core`). 규칙 엔진이 도는 TS 리포는 `developjik.dev` 1곳, 포매터까지 막는 곳은 `developjik.dev`·`notify-action-hub` 2곳입니다. TS 20곳 중 19곳에 린트·포맷 게이트가 없고, JS 전용 4곳 중 `assignment-map`·`Classy` 2곳에도 없습니다.
+- **1차 리포가 만든 자체 게이트**: `spec-studio` `dependency-cruiser` 7규칙, `assignment-map` `slop-lint` 16체크, `notify-action-hub` `actionlint`(1.7.12)·`validate-actions.sh`·`check-dist.sh`(7액션), `damon-agent-core` MSRV↔툴체인 일치 검사·`cargo deny`·`cargo audit`, `sqlite-graph-mcp` `check-version-sync.mjs`, 9곳의 `runtime-node20` 스모크. CI가 실제로 거는 자동 검증의 상당 부분이 린트가 아니라 이런 스크립트입니다.
+
+## 9. 어긋남·리스크 11가지
+
+1. **린트·포맷 게이트 공백이 가장 큽니다.** TS/TSX 소스 480파일(101,508줄)·TS 의존 20곳 중 규칙 기반 린터의 CI 게이트는 `developjik.dev` 1곳(TS 소스 5개 `.ts` 파일)뿐이고, `typescript-eslint`·Oxlint·dprint는 29곳 전체에서 0개입니다. JS까지 포함해도 CI 린트 스텝은 3곳이고 그중 1곳은 `node --check` 문법 검사입니다.
+2. **`damon-agent-core`의 npm `typecheck`는 고아 스크립트입니다.** `npm/package.json`의 `typecheck`(`tsc --noEmit --strict --module nodenext --moduleResolution nodenext --allowImportingTsExtensions types-smoke.ts`)는 68줄 `types-smoke.ts`를 검사하는데, `ci.yml`에는 `typecheck` 호출이 0건이고 `publish-npm` job도 `npm publish`만 합니다. 타입이 깨진 클라이언트가 머지·배포될 수 있습니다.
+3. **`agent-lounge/web` 29파일 5,621줄이 CI 밖입니다.** `web/package.json`에 `typecheck`와 `tsc --noEmit && vite build`가 있고 `web/package-lock.json`도 따로 있는데, `ci.yml`은 루트 `npm test`(서버 빌드+node:test)와 `worker` job(`check:worker`+D1/Bombadil)만 돌립니다. `build:web`도 호출되지 않아 웹 타입 오류와 웹 잠금 드리프트를 PR 단계에서 잡지 못합니다.
+4. **`developjik.dev` Biome 설정이 버전과 실제 검사 범위에서 어긋납니다.** `biome.json` `$schema`는 2.4.2인데 설치본은 2.6.9(`^2.6.9` → 2.6.9)이고 `linter.rules.recommended`는 DEPRECATED 경고가 납니다. `files.includes`에 `.astro`가 없어 23개 `.astro`는 Biome 대상이 아니고(타입만 `astro check`), `.mdx`는 Biome 2.6.9가 언어를 인식하지 못해 163개 글을 건너뜁니다 — 실제 검사 파일은 13개(`.ts` 5·`.css` 1·JSON 등)입니다. 규칙 8개를 끄고 있는데 그 안에 `useExhaustiveDependencies`·`noArrayIndexKey`·`noDangerouslySetInnerHtml`이 들어갑니다. 이 블로그 자체는 TypeScript `^5.9.0`(잠금 5.9.3)으로 7.0.2보다 한 메이저 뒤입니다.
+5. **`notify-action-hub` Prettier 범위가 좁습니다.** `format:check`가 `*.mjs`·`common/**/*.js`·`notify-on-*/*.js`·`tests/**/*.js`만 봅니다. JSON·YAML·Markdown·`package.json`과 하위 디렉터리 JS는 검사 밖입니다. ESLint도 `@eslint/js` recommended만 쓰고 플러그인이 없으며 전역 5개(CJS)·2개(테스트)를 손으로 적었습니다.
+6. **`plugin-tools`의 `lint`는 이름값을 못 합니다.** CI가 `npm run lint`를 부르지만 실제로는 `node --check`(plugin-builder 한 곳)입니다. `plugin-eval`에는 lint 스크립트가 없습니다. CI 화면에서 "lint 통과"로 보이는 것이 코드 규칙 검사를 뜻하지 않습니다.
+7. **Node 버전이 리포·워크플로 단위로 갈립니다.** `ksponco-goldentime`은 `engines`·`.nvmrc` 없이 `check`·`recent-check`는 Node 22, `deploy`·`aggregate-*`·`refresh-history`는 Node 20, `trend-check`는 [20, 22] 매트릭스입니다. `damon-agent-core`는 npm `engines >=22`인데 `publish-npm`이 Node 20입니다. `engines` 없는 package.json 리포 8곳(`developjik.dev` 포함)이 있고, `plugin-tools`는 `engines >=20`인데 Node 20 런타임 스모크가 없습니다. CI `node-version: 22`(부동)로 `agent-lounge >=22.13`·`spec-studio >=22.14` 하한을 명시적으로 확인하지 않는 곳도 2곳입니다.
+8. **`Classy`(아카이브)의 잠금·엔진 흔적이 어긋납니다.** `package.json`은 `"engine"`(단수 — npm이 무시하는 오타)에 `node: 14.6.0`·`npm: 6.14.7`을 두고, `package-lock.json`(lockfileVersion 1, 28,515 B)과 `yarn.lock`(v1, 29,628 B)을 둘 다 커밋했으며 README는 `yarn install`을 안내합니다. 아카이브라 실해는 없지만 "혼용 잠금"의 유일한 사례입니다.
+9. **TypeScript 5.9.3 잔존 5곳.** `developjik.dev`(이 블로그)·`skelekit`(Vite 5.4.21·Node 20)·`agent-lounge`·`ballroom`·`damon-agent-core`입니다. 앞서 본 대로 TS 7은 JS 컴파일러 API를 내보내지 않아 `streamscope`·`mcp-dual`이 우회(`dts: false`+`tsc`, `typescript-compiler-api` 6.0.3 별칭, `node node_modules/typescript/bin/tsc`)를 두고 있으므로, 5곳 업그레이드도 같은 확인이 필요합니다.
+10. **tsconfig 엄격도와 `check`의 뜻이 리포마다 다릅니다.** `noUncheckedIndexedAccess` 7/19(`agent-eye`는 명시적 `false`), `exactOptionalPropertyTypes` 1/19, `moduleResolution` 3갈래(NodeNext 10·Bundler 8·Node16 1). `check` 스크립트 4곳은 각각 3단·tsc 2개·린트+타입·6단으로 뜻이 다릅니다. `skelekit`은 같은 tsconfig·package.json·잠금을 3벌 복사해 둬 한쪽만 고치면 어긋날 수 있습니다.
+11. **Rust 게이트는 3곳 중 1곳, pnpm 메타데이터는 4곳 중 3곳뿐입니다.** `damon-agent-core`만 `cargo fmt --check`·`clippy -D warnings`와 툴체인 1.95.0 핀을 갖고, `confluence-studio`·`confluence-export-desktop`은 `cargo test`만 돌리며 `stable` 부동입니다. `confluence-studio`는 `pnpm-lock.yaml`이 있는데 `packageManager` 필드가 없어 워크플로 3개에 `version: 10`을 하드코딩했습니다.
+
+## 10. 개선 우선순위 10줄
+
+1. **`damon-agent-core` CI에 `npm run typecheck`을 한 줄로 붙입니다.** `npm test`를 돌리는 Linux leg(`working-directory: npm`)에서 바로 다음 스텝으로 부르면 68줄 `types-smoke.ts`가 PR마다 검증됩니다.
+2. **`agent-lounge` CI에 `web` 검증을 추가합니다.** `npm --prefix web ci && npm --prefix web run typecheck`(또는 `build:web`)를 한 스텝 넣으면 29파일 5,621줄의 타입과 `web/package-lock.json` 신선도를 함께 지킵니다.
+3. **TS 리포에 Biome을 기본값으로 폅니다.** 이미 `developjik.dev`에서 도는 `@biomejs/biome ^2.6.9` 설정(80칸·2칸·작은따옴표·`asNeeded`)을 19개 tsconfig 리포에 그대로 가져오고, `biome check` 또는 최소 `biome lint`를 CI에 1스텝 추가합니다. 타입 인식 규칙이 필요하면 `typescript-eslint`를 따로 검토합니다 — 현재 0곳입니다.
+4. **포매터를 통일하고 `.editorconfig`를 spread합니다.** `ballroom/.editorconfig`(UTF-8·LF·2칸·마지막 줄 개행)를 전 리포에 두고, `developjik.dev`의 Biome `$schema`를 2.6.9로 맞추고 `recommended`→`preset`로 마이그레이션하며, `notify-action-hub` Prettier glob에 JSON·Markdown·YAML을 더합니다.
+5. **tsconfig 2단 기본값을 정합니다.** 신규 리포는 `noUncheckedIndexedAccess: true`·`exactOptionalPropertyTypes: true`(`spec-studio` 패턴)를 기본으로, 기존 12곳(미설정 11 + `agent-eye` false)과 18곳은 분기별로 하나씩 켭니다. `strict` 19/19는 유지합니다.
+6. **Node 버전을 정리합니다.** `ksponco-goldentime` 워크플로를 Node 22로 통일하고, `damon-agent-core` `publish-npm`을 20→22로 올리며, `engines` 없는 8개 루트에 `engines`를 추가하고, `.nvmrc` 11곳을 CI `node-version-file: .nvmrc`에 연결합니다. `plugin-tools`에는 `runtime-node20` 스모크를 추가합니다.
+7. **`plugin-tools`의 `lint`를 `syntax-check`로 바꾸고 `plugin-eval`에도 적용합니다.** CI 스텝 이름도 실제 검사 내용과 맞춥니다.
+8. **TypeScript 7 마이그레이션 일정을 적습니다.** `developjik.dev`·`skelekit`·`agent-lounge`·`ballroom`·`damon-agent-core` 5곳을 7.0.2로 올리되, JS 컴파일러 API 의존(`mcp-dual`의 `typescript-compiler-api` 6.0.3·`streamscope`의 `tsc` 선언)은 이미 문서화된 예외로 남겨 둡니다.
+9. **Rust 2곳에 fmt·clippy와 툴체인 핀을 답니다.** `confluence-studio`·`confluence-export-desktop`에 `cargo fmt --check`·`clippy --all-targets -- -D warnings`와 `rust-toolchain.toml`(damon처럼 핀)을 추가합니다.
+10. **`Classy`와 pnpm 메타데이터를 정리합니다.** 아카이브 유지면 `yarn.lock`을 지우고 `package-lock.json` 하나로, `"engine"`→`"engines"`로 고칩니다. `confluence-studio` `package.json`에 `packageManager: "pnpm@10.x"`를 적고 워크플로의 `version: 10` 하드코딩 3개를 지웁니다.
+
+## 11. 검증 방법과 한계
+
+- **범위**: 2026-12-21 12시 20분경 KST, `developjik` 공개·비포크 리포 29개 기본 브랜치 `HEAD` — `Classy` `eb87864`(아카이브) · `agent-ball` `95bc496` · `agent-eye` `dc86884` · `agent-lounge` `8aa0edd` · `agent-ui-guard` `86d511f` · `agentleak` `e6c19f5` · `assignment-map` `09466c0` · `ballroom` `a5b54f1` · `confluence-export-desktop` `4b1e054` · `confluence-studio` `f5e750d` · `damon-agent-core` `236f041` · `damon-chat-desk` `bbf0d74` · `developjik` `54d50a5` · `developjik-bootcamp-archives` `adce651` · `developjik-examy-archives` `99fe03b` · `developjik.dev` `5fb6c8a` · `harness-bench` `00d4c26` · `homebrew-tap` `a12e9e9` · `ksponco-goldentime` `6f9252d` · `livesay` `d2d3ccf` · `mcp-dual` `04d2c82` · `notify-action-hub` `59c230f` · `plugin` `8ce937e` · `plugin-tools` `824245d` · `proofshot` `f5bb449` · `skelekit` `9743580` · `spec-studio` `6cebcbd` · `sqlite-graph-mcp` `45db35b` · `streamscope` `cab5e71`. 비공개 리포·포크는 제외했습니다.
+- **확인 방법**: 29개 리포를 `git clone --depth 1`로 받아 §2의 Python 스크립트로 §3–§5와 §6·§7.3의 수치를 뽑았습니다. 스크립트를 글에서 그대로 추출해 새 디렉터리에서 실행해 같은 출력(TypeScript 20곳, tsconfig 집계, 린트 의존성 2곳, 잠금파일 28개, Node·CI 버전, 스크립트 패턴, TS/TSX 480파일·101,508줄)을 확인했습니다. §7.1 빌드 도구 분포와 §7.2 리포별 빌드 명령은 같은 클론의 `package.json` 45개를, `biome.json`·`eslint.config.mjs`·`.prettierrc`·`tsconfig.base.json`·`tauri.conf.json`·`.dependency-cruiser.cjs`·`slop-lint.mjs`·`check-dist.sh`·`validate-actions.sh`·워크플로 57파일은 원문을 직접 읽었고, §8의 게이트 분류와 §9의 어긋남은 그 원문의 줄·명령에서 확인했습니다(스크립트 밖 수동 집계).
+- **확인하지 못한 것·한계**: (1) **정적 파일 기준**입니다 — 29개 리포에 의존성을 설치해 `tsc`·`eslint`·`biome`·빌드를 실제로 돌린 결과가 아니고, 타입 오류 수나 린트 위반 수는 세지 않았습니다(이 블로그 `developjik.dev`만 `pnpm check`·`pnpm build`를 직접 실행). (2) `tsconfig`의 유효 설정은 `tsc --showConfig`로 뽑지 않고 파일 텍스트와 `extends`(`spec-studio` 베이스·Astro 프리셋)를 수동 해석했습니다 — `extends` 체인의 조건부 값이나 플러그인 변환은 반영되지 않습니다. (3) CI 게이트는 워크플로와 `scripts` 원문 분류이며, 최근 GitHub Actions 실행이 실제로 통과 중인지·PR 보호 규칙이 걸려 있는지는 조회하지 않았습니다. (4) TypeScript 잠금 버전은 `package-lock.json` v2/v3의 `packages["node_modules/typescript"]`와 `pnpm-lock.yaml` 루트 패키지 엔트리에서만 읽었고, `Classy`의 v1 잠금은 `packages` 키가 없어 프로젝트 외 잠금 버전은 비교하지 않았습니다. (5) TS/TSX 소스 수는 파일 규칙 기반(테스트·데모·설정·`.d.ts` 제외)이라 생성된 `.astro`·`.mdx` 파일은 빠졌습니다. (6) package.json 없는 5곳은 파일 트리만 확인했습니다. (7) 12시 20분 KST 스냅샷이라 자동 커밋이 쌓이는 리포의 `HEAD`는 글 작성 중에도 전진합니다.
+
+이번 29개 리포의 툴체인을 가로지르면 그림이 또렷합니다. **타입은 거의 다 잠가 두었습니다** — `strict` 19/19, TypeScript 7.0.2·5.9.3 두 버전, 선언↔잠금 드리프트 0, TS 타입 게이트 18/20. 남은 구멍은 타입이 아니라 **품질의 다른 두 축**입니다. 린트·포맷 게이트는 3곳(규칙 린터 2곳)뿐이고, Node 버전은 리포와 워크플로 단위로 20·22·24가 섞여 있습니다. 다행히 고칠 수 있는 곳이 전부 설정 몇 줄과 CI 한 스텝입니다 — `damon-agent-core` `typecheck` 한 줄, `agent-lounge` `web` job 하나, Biome 설정 복사, Node 통일. 스크립트 이름과 실제 검사가 같은 곳부터 맞춰 가면 다음 횡단 실측기에서 숫자가 달라져 있을 겁니다.
+
+- 함께 보기: [접근성(a11y) 횡단 실측기](/posts/a11y-cross-repo-audit) · [GitHub Actions 워크플로 위생 횡단 실측기](/posts/github-actions-workflow-hygiene-cross-repo-audit) · [README·문서 드리프트 횡단 실측기](/posts/readme-doc-drift-cross-repo-audit) · [테스트 스택·CI 게이트 횡단 실측기](/posts/test-stack-ci-gates-cross-repo-audit) · [npm 배포·패키징 횡단 실측기](/posts/npm-publish-packaging-cross-repo-audit) · [공개 리포 29개 Dependabot·CI 횡단 실측기](/posts/dependabot-ci-cross-repo-audit) · [spec-studio 후속 운영기](/posts/spec-studio-operations-build-log) · [damon-agent-core 구축기](/posts/damon-agent-core-build-log) · [damon-chat-desk 후속 운영기](/posts/damon-chat-desk-operations-build-log) · [streamscope 구축기](/posts/streamscope-build-log) · [agent-ball 구축기](/posts/agent-ball-build-log) · [agent-eye 구축기](/posts/agent-eye-build-log) · [agent-lounge 구축기](/posts/agent-lounge-build-log) · [notify-action-hub 구축기](/posts/notify-action-hub-build-log) · [plugin-tools 구축기](/posts/plugin-tools-build-log) · [skelekit 구축기](/posts/skelekit-build-log) · [agent-ui-guard 구축기](/posts/agent-ui-guard-build-log) · [livesay 구축기](/posts/livesay-build-log) · [proofshot 구축기](/posts/proofshot-build-log) · [confluence-studio 구축기](/posts/confluence-studio-build-log) · [confluence-export-desktop 구축기](/posts/confluence-export-desktop-build-log) · [mcp-dual 구축기](/posts/mcp-dual-build-log) · [agentleak 구축기](/posts/agentleak-build-log) · [harness-bench 구축기](/posts/harness-bench-build-log) · [ksponco-goldentime 구축기](/posts/ksponco-goldentime-build-log) · [sqlite-graph-mcp 구축기](/posts/sqlite-graph-mcp-build-log)
