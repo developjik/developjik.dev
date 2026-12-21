@@ -102,6 +102,10 @@ src/
 완전 정적(dist/)이므로 Vercel / Netlify / Cloudflare Pages 어디든 가능.
 사이트 URL은 astro.config.mjs의 site과 src/consts.ts의 SITE.url로 관리.
 
+- `vercel.json`의 `git.deploymentEnabled: false`로 Git push·PR에 따른 Vercel 자동 배포(프로덕션·프리뷰)를 꺼 두었다. 대신 GitHub Actions `.github/workflows/daily-vercel-deploy.yml`이 매일 04:30 KST(19:30 UTC)에 Vercel Deploy Hook을 호출해 하루 1회 프로덕션 배포만 만든다.
+- 리포 시크릿 `VERCEL_DEPLOY_HOOK_URL`(Vercel 프로젝트 Settings → Git → Deploy Hooks의 `main` 브랜치 훅 URL)이 필요하다. 없으면 예약 실행은 경고만 남기고 건너뛰고, 수동 실행(`workflow_dispatch`)은 실패한다.
+- 수동 배포: GitHub Actions 탭 → `Daily Vercel Deploy` → Run workflow.
+
 ## 라이선스
 
 MIT

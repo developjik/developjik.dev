@@ -1,0 +1,76 @@
+name: Daily Vercel Deploy
+
+# vercel.json의 git.deploymentEnabled=false로 Git push·PR에 따른 자동 배포를 꺼 두었다.
+# 이 워크플로가 하루 한 번 Vercel Deploy Hook(POST)을 호출해 main의 프로덕션 배포를 만든다.
+# 필요한 리포 시크릿: VERCEL_DEPLOY_HOOK_URL (Vercel 프로젝트 Settings → Git → Deploy Hooks)
+
+on:
+  schedule:
+    # 04:30 KST (19:30 UTC 전날) — 블로그 발행 창(12:00~04:00 KST)이 끝난 직후
+    - cron: '30 19 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: daily-vercel-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Trigger Vercel Deploy Hook
+        env:
+          VERCEL_DEPLOY_HOOK_URL: ${{ secrets.VERCEL_DEPLOY_HOOK_URL }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${VERCEL_DEPLOY_HOOK_URL:-}" ]; then
+            msg="VERCEL_DEPLOY_HOOK_URL 시크릿이 없어 배포를 건너뜁니다. Vercel 프로젝트 Settings → Git → Deploy Hooks에서 main 브랜치 훅을 만들고, GitHub 리포 Settings → Secrets and variables → Actions에 VERCEL_DEPLOY_HOOK_URL로 저장하세요."
+            echo "::warning title=Vercel Deploy Hook 미설정::${msg}"
+            {
+              echo "## ⚠️ Vercel 배포를 건너뜀"
+              echo ""
+              echo "${msg}"
+            } >> "${GITHUB_STEP_SUMMARY}"
+            # 예약 실행은 실패 알림이 매일 쌓이지 않게 조용히 건너뛰고,
+            # 수동 실행은 설정이 빠진 것을 바로 알 수 있게 실패한다.
+            if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
+              echo "::error::${msg}"
+              exit 1
+            fi
+            exit 0
+          fi
+          case "${VERCEL_DEPLOY_HOOK_URL}" in
+            https://api.vercel.com/*) ;;
+            *)
+              echo "::error::VERCEL_DEPLOY_HOOK_URL이 Vercel Deploy Hook 주소(https://api.vercel.com/...)가 아닙니다."
+              exit 1
+              ;;
+          esac
+
+          response_file="${RUNNER_TEMP:-/tmp}/vercel-deploy-hook-response.json"
+          http_code="$(curl -sS -o "${response_file}" -w '%{http_code}' -X POST --max-time 30 "${VERCEL_DEPLOY_HOOK_URL}")"
+          body="$(cat "${response_file}")"
+          echo "HTTP ${http_code}"
+          echo "${body}"
+
+          if [ "${http_code}" -lt 200 ] || [ "${http_code}" -ge 300 ]; then
+            echo "::error::Vercel Deploy Hook 호출 실패 (HTTP ${http_code})"
+            exit 1
+          fi
+
+          {
+            echo "## ✅ Vercel 프로덕션 배포 요청 완료"
+            echo ""
+            echo "- Deploy Hook HTTP ${http_code} (커밋 \`${GITHUB_SHA}\`)"
+            echo ""
+            echo '```json'
+            echo "${body}"
+            echo '```'
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+
