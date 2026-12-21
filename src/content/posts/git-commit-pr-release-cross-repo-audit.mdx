@@ -1,0 +1,910 @@
+---
+title: 'Git 커밋·PR·릴리스·용량 위생 횡단 실측기 — 29개 리포 3,530커밋, Conventional 60.6%·PR 725·추적 72.7MiB'
+date: '2026-12-22'
+description: '2026-12-22 00시 15분경 KST에 developjik 공개·비포크 리포 29개(아카이브 Classy 포함)의 기본 브랜치 HEAD를 전체 히스토리로 클론해 Git 위생을 실측했습니다. 기본 브랜치는 main 27·master 2, 추적 파일 2,910개(서브모듈 gitlink 16) 76,256,026바이트(72.7MiB), .git 팩 43.2MiB입니다. 커밋은 3,530개(머지 376·비머지 3,154)로 2020-10-16부터 2026-12-21까지 범위이고, 사람 2,091(66.3%)·봇 1,059(33.6%: github-actions 822·dependabot 199·Devin 38)·AI 작성자(Codex) 4입니다. 사람 커밋 2,091개는 10개 (이름,이메일) 조합(이름 6·이메일 5)으로 흩어져 있고 514개(24.6%)가 GitHub noreply가 아닌 주소입니다. Conventional Commits 준수는 1,910/3,154(60.6%)로 봇 1,025/1,059(96.8%)·사람 881/2,091(42.1%)이며, GitHub web UI 기본 문구(Update/Create/Delete <파일>) 768개를 뺀 사람 커밋은 881/1,323(66.6%)입니다. 타입은 chore 1,064·feat 274·fix 231·docs 135·build 72·ci 60·test 39·refactor 26·style 8·perf 1이고, 한글 1,235(39.2%)·영문 1,918, 제목 길이 평균 39.0자·중앙값 31자·최대 588자(72자 초과 242개), 애매한 메시지 5개, 본문 있는 커밋 788개, Co-authored-by 동반 표기 117개입니다. PR은 24개 리포에서 725건(머지 582·닫힘 108·열림 35)이고 작성자는 사람 364·dependabot 346·Devin 15, 열린 PR 35건은 모두 dependabot입니다. 머지 방식은 merge 365·squash 210·rebase 5·이력에서 사라진 머지 커밋 2, PR 크기는 평균 5.7파일·609.8줄(중앙값 2파일·108.5줄), 병합까지 중앙값 43.7분(평균 17.3시간·최대 37.8일, 1시간 내 439건)입니다. 기본 브랜치 외 브랜치 240개 중 141개(58.8%)가 이미 머지된 채 남아 있고 99개는 미머지, dependabot 브랜치 72개입니다. PR 템플릿 0/29·이슈 템플릿 1/29·CONTRIBUTING 2/29·CHANGELOG 10/29이고, git tag 15개(7개 리포; semver 13·비semver 2·프리릴리스 0), GitHub Release 공개 13개(6개 리포, 초안 1)입니다. 버전을 선언한 23개 리포 중 최신 태그와 일치 4곳·불일치 2곳·태그 없음 17곳입니다. 바이너리 160파일 28,799,281바이트(27.5MiB·37.8%), Top 10 파일 22.1MiB(30.4%), 커버리지 206파일 7.1MiB·커밋된 dist 7파일 11.2MiB·.DS_Store 4파일, .gitattributes 0/29·Git LFS 0/29이며 바이너리와 커밋된 산출물이 추적 72.7MiB의 63.0%를 차지합니다.'
+tags: ['Git', 'CI/CD', 'DX', '운영', '품질']
+series: 'build-logs'
+seriesPart: 47
+---
+
+# Git 커밋·PR·릴리스·용량 위생 횡단 실측기 — 29개 리포 3,530커밋, Conventional 60.6%·PR 725·추적 72.7MiB
+
+[에러 처리·로깅·관측성 횡단 실측기](/posts/error-handling-logging-cross-repo-audit)(EP 46)가 29개 리포의 코드 안 예외·로그를 가로질렀다면, 이번 EP 47은 같은 29개 리포의 **Git 커밋·PR·브랜치·태그·릴리스·저장소 용량**입니다 — 커밋 메시지가 Conventional Commits를 지키는지, 누가(사람·봇·AI) 커밋하고 어떤 이름으로 남는지, PR이 얼마나 크고 어떻게 머지되는지, 머지한 브랜치가 남아 있는지, 태그·Release·버전이 서로 맞는지, 저장소에 바이너리와 빌드 산출물이 얼마나 들어 있는지를 29개 리포 전수로 잽니다. 앞선 편과 겹치지 않도록 코드 안 패턴·비밀값·락파일·워크플로 YAML은 다시 세지 않고, `.git` 히스토리와 GitHub API만 봤습니다.
+
+이 글은 2026년 12월 22일 0시 15분경(KST)에 `developjik` 공개·비포크 리포 **29개**(아카이브 `Classy` 포함)의 기본 브랜치 `HEAD`를 **전체 히스토리로** 클론해 쓴 기록입니다. 추적 항목 2,926개(blob 2,910 + 서브모듈 gitlink 16)는 76,256,026바이트(72.7MiB), `.git` 팩은 43.2MiB입니다. 커밋·태그·브랜치·파일 크기는 클론한 원문에서, PR 상태·머지 커밋·변경 파일 수·Release는 같은 시점 GitHub GraphQL API에서 직접 센 값이고, 추정한 횟수는 없습니다.
+
+결론부터 말하면 이렇습니다. **커밋은 봇이 규칙을 지키고 사람은 GitHub web UI에 절반을 빼앗겼고, PR은 빠르게 머지되지만 규약(템플릿·태그·Release)은 대부분 비어 있고, 저장소 무게는 소수 바이너리 파일에 쏠려 있습니다.** 전체 커밋 3,530개 중 비머지 3,154개에서 Conventional Commits 준수율은 **1,910개(60.6%)입니다**. 그런데 봇 커밋이 1,025/1,059(96.8%)로 끌어올린 값이고, 사람 커밋은 881/2,091(42.1%)입니다 — 사람 커밋의 768개(36.7%)가 GitHub web UI가 남기는 `Update README.md`·`Update cli.ts` 같은 기본 문구입니다. 이를 뺀 사람 커밋만 보면 881/1,323(66.6%)입니다. PR은 24개 리포에서 **725건**(머지 582·닫힘 108·열림 35)이고, 열린 PR 35건은 전부 dependabot이며, 병합까지 중앙값은 **43.7분**입니다. 머지 방식은 merge 365·squash 210·rebase 5로 갈렸고, 병합된 PR의 중앙값은 2파일·108.5줄입니다. 그런데 **PR 템플릿은 29개 리포 전부 0곳**, 이슈 템플릿 1곳, CONTRIBUTING 2곳, CHANGELOG 10곳이고, git 태그는 7개 리포 15개, GitHub Release는 6개 리포 13개뿐입니다. 버전을 선언한 23개 리포 중 최신 태그와 버전이 맞는 곳은 4곳입니다. 저장소 쪽은 Top 10 파일이 추적 72.7MiB의 **30.4%(22.1MiB)를** 차지하고, 바이너리 160파일 27.5MiB와 커밋된 산출물 18.3MiB(coverage 206파일 7.1MiB·dist 7파일 11.2MiB)를 합치면 **63.0%입니다**. 반대로 `damon-agent-core`처럼 태그 7개·Release 7개·CHANGELOG·버전 일치가 한 줄로 맞는 곳도 있습니다.
+
+이 글의 순서는 ① 한눈에 — 10개 지표 ② 수집 범위와 재현 명령 ③ 커밋 히스토리 ④ PR — 크기·머지 방식·머지 시간 ⑤ 브랜치 ⑥ 템플릿·문서·태그·릴리스·버전 ⑦ 저장소 크기·바이너리·산출물 ⑧ 눈에 띄는 사례 ⑨ 개선 후보와 트레이드오프 10가지 ⑩ 개선 우선순위 10줄 ⑪ 검증 방법과 한계입니다.
+
+## 1. 한눈에 — 29개 리포, 10개 지표
+
+| 구분 | 실측값 (2026-12-22 00:15 KST) |
+| --- | --- |
+| 범위 | `developjik` 공개·비포크 리포 **29곳**(아카이브 1 `Classy` 포함) · 기본 브랜치 main 27·master 2 · **전체 히스토리 클론** · 추적 파일 **2,910** + gitlink 16 · **76,256,026바이트(72.7MiB)** · `.git` 팩 **43.2MiB** |
+| 커밋 | **3,530**(머지 376·비머지 3,154) · 2020-10-16부터 2026-12-21까지 · 사람 2,091(66.3%) · 봇 1,059(33.6%: github-actions 822·dependabot 199·Devin 38) · AI 작성자(Codex) 4 |
+| 메시지 | Conventional **1,910/3,154(60.6%)** · 사람 881/2,091(42.1%) · 봇 1,025/1,059(96.8%) · 사람 비-webUI 881/1,323(66.6%) · GitHub web UI 문구 **768** · 한글 1,235(39.2%)·영문 1,918 · 길이 평균 39.0·중앙값 31·최대 588(72자 초과 242) · 애매 5 |
+| 신원·본문 | 사람 신원 **10개 (이름,이메일) 조합**(이름 6·이메일 5) · GitHub noreply 밖 주소로 남은 사람 커밋 **514/2,091(24.6%)** · 본문 있는 커밋 788(25.0%) · Co-authored-by 117 |
+| PR | **725**(머지 582·닫힘 108·열림 35) · PR 있는 리포 **24곳** · 작성자 사람 364(50.2%)·dependabot 346(47.7%)·Devin 15(2.1%) · 열린 PR 35건 전부 dependabot · 사람 PR 머지율 360/364(98.9%) |
+| 머지·크기·시간 | merge 365(62.7%)·squash 210(36.1%)·rebase 5(0.9%)·머지 커밋 소실 2 · PR 평균 **5.7파일·609.8줄**(중앙값 2파일·108.5줄, 최대 139파일·51,340줄) · 병합 중앙값 **43.7분**(사람 15.6·dependabot 58.1·Devin 35.9) · 1시간 내 439(75.4%)·1일 내 520(89.3%) · 최대 37.8일 |
+| 브랜치·템플릿 | 전체 브랜치 269(기본 29 + 기본 외 **240**) · HEAD에 이미 머지된 채 남은 브랜치 **141(58.8%)** · 미머지 99 · dependabot 브랜치 72 · PR 템플릿 **0/29** · 이슈 템플릿 1/29 · CONTRIBUTING 2/29 · CHANGELOG 10/29 |
+| 태그·릴리스·버전 | git tag **15**(7개 리포; semver 13·비semver 2·프리릴리스 0) · GitHub Release 공개 **13**(6개 리포; 초안 1) · 버전 선언 23곳 중 최신 태그와 일치 **4**·불일치 2·태그 없음 17 · CHANGELOG만 있고 태그 0인 리포 8곳 |
+| 크기·바이너리 | Top 10 파일 **22.1MiB(30.4%)** · 바이너리 **160파일 27.5MiB(37.8%)**(png 133·확장자 없음 12·wasm 2·bin 1 등) · `.gitattributes` **0/29** · Git LFS **0/29** |
+| 산출물 | `coverage/` **206파일 7.1MiB**(5개 리포) · 커밋된 `dist/` 7파일 **11.2MiB**(`notify-action-hub`) · `.DS_Store` 4파일 · 바이너리+산출물 **45.8MiB(63.0%)** |
+
+표에서 먼저 읽히는 것은 네 가지입니다. 첫째, **메시지 규칙을 지키는 쪽은 봇입니다** — 봇 1,059개 중 1,025개(96.8%)가 Conventional Commits 형식이고, 사람은 881/2,091(42.1%)입니다. 사람 커밋 768개(36.7%)가 GitHub web UI가 남기는 `Update <파일>`·`Create <파일>` 문구이고, 그것을 빼도 사람 자유 작성의 준수율은 66.6%입니다. 둘째, **PR은 자동으로 빠르게 머지됩니다** — 24개 리포 725건 중 열린 35건 전부가 dependabot이고, 머지 방식은 merge가 62.7%로 가장 많으며 병합까지 중앙값 43.7분·1시간 내 75.4%입니다. 사람이 연 PR 364건 중 360건(98.9%)이 머지됐습니다. 셋째, **규약과 정리는 비어 있습니다** — 이미 머지된 브랜치 141개가 그대로 남아 있고, PR 템플릿은 0/29, 태그는 7개 리포에만 있으며, 23개 버전 선언 중 최신 태그와 맞는 곳은 4곳입니다. 넷째, **저장소 무게는 소수 파일에 쏠려 있습니다** — Top 10 파일이 22.1MiB(30.4%)이고, 바이너리 27.5MiB와 커버리지·dist 18.3MiB를 합치면 추적 72.7MiB의 63.0%입니다. `Classy`의 얼굴인식 모델 셰드 5개(14.1MiB)와 `notify-action-hub`의 `dist/index.js` 7개(11.2MiB)가 대부분입니다.
+
+## 2. 수집 범위와 재현 명령 — 29개 SHA 핀과 단일 스크립트
+
+출발점은 `developjik` 공개·비포크 리포 **29개**(2026-12-22 00:15 KST, GitHub `archived: true` 1개 `Classy` 포함)입니다. EP 46과 달리 이번에는 커밋 히스토리 전체가 필요하므로 `--depth 1`이 아니라 **전체 클론**을 한 뒤 기본 브랜치의 전체 커밋 SHA를 체크아웃했고, 글 발행 뒤에도 같은 스냅샷을 재현할 수 있도록 29개 리포의 기본 브랜치와 전체 커밋 SHA를 `pinned-repos.txt`로 고정했습니다. 태그와 브랜치 목록은 클론 시점의 `refs/remotes/origin/*`·`refs/tags/*` 기준입니다. 29개를 받은 뒤 `ep47_audit.py`를 같은 디렉터리에서 실행하면 §1·§3–§7의 집계가 그대로 다시 나옵니다. Python 3.12 표준 라이브러리와 `git`을 쓰고, PR·Release 메타데이터만 `gh api graphql`(GitHub CLI 로그인)로 읽습니다. 새 스냅샷을 뜰 때만 맨 아래 주석의 `gh api` 명령으로 현재 기본 브랜치 목록을 다시 뽑습니다.
+
+```bash
+# 1) 이 글의 스냅샷: 리포별 기본 브랜치와 전체 커밋 SHA (2026-12-22 00:15 KST)
+cat > pinned-repos.txt <<'EOF'
+Classy master eb87864ca6ac9245e21f66ce30be55574907812a
+agent-ball main 95bc496820801ec09b66890451dd5ca69dd845a2
+agent-eye main dc86884796a2bc700fdcee531bc48e3a5dd9f428
+agent-lounge main 8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f
+agent-ui-guard main 86d511f219573bf60c3946746cb930a47098bf9c
+agentleak main e6c19f5e38950470107a8584e334a4fc46bf0cc8
+assignment-map main 09466c01e28ba344581cac29e1ecc94c80524aa4
+ballroom main a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486
+confluence-export-desktop main 4b1e054d894281c0a0098aa41b4836e5b43a53cc
+confluence-studio master f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20
+damon-agent-core main 236f04186b986d283585db09288968d367953dd5
+damon-chat-desk main bbf0d746a28b3aeb8925fae174d55ff51c48997b
+developjik main 1391a6921a38a1621076851d6c94de97046600c8
+developjik-bootcamp-archives main adce651737807d20fd973931be7f5a5a320e80c1
+developjik-examy-archives main 99fe03bb430bee29222ee3af284561ef5e8d2a97
+developjik.dev main 33567dcd6e13eff05e9ab353e237314d42550214
+harness-bench main 00d4c266b490ed4900c60e0fb61ec9e845d934de
+homebrew-tap main a12e9e9f382df2e3af51620fac792b7544095235
+ksponco-goldentime main c1c2c5787bf4e0165f740b077a78189fcd00cf04
+livesay main d2d3ccf2a4b350097196e2e6d6f66266467a39cd
+mcp-dual main 04d2c82d3374d8e19588130e871ff0944d3db3af
+notify-action-hub main 59c230fc39b71edbba17ea3800c38bc52fd1b87b
+plugin main 8ce937efe84e85e741d9947b37480fae8a8eda41
+plugin-tools main 824245d8aa4b634caedb933992c80880eb2647a9
+proofshot main f5bb449570780ffe76531b7006af9396404b9800
+skelekit main 97435800281597b24ca860157dd8777244178c52
+spec-studio main 6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396
+sqlite-graph-mcp main 45db35bb83edd02b7fc74304a685ffc55417d4f6
+streamscope main cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1
+EOF
+
+# 2) 전체 히스토리를 클론하고 SHA를 체크아웃 → repos/<이름>/ (태그·브랜치도 함께 받는다)
+mkdir -p repos
+while read -r repo branch sha; do
+  if [ ! -d "repos/$repo/.git" ]; then
+    git clone -q "https://github.com/developjik/$repo.git" "repos/$repo"
+  fi
+  git -C "repos/$repo" checkout -q "$sha"
+  [ "$(git -C "repos/$repo" rev-parse HEAD)" = "$sha" ] || { echo "SHA mismatch: $repo" >&2; exit 1; }
+done < pinned-repos.txt
+
+# (새 스냅샷을 뜰 때만) 현재 공개·비포크 리포 목록 다시 뽑기
+# gh api --paginate "users/developjik/repos?per_page=100&type=owner" \
+#   --jq '.[] | select(.fork==false and .private==false) | "\(.name) \(.default_branch)"' | sort
+```
+
+```python
+#!/usr/bin/env python3
+"""EP 47 — Git 커밋·PR·브랜치·릴리스·저장소 용량 위생 횡단 실측 (developjik 공개·비포크 29개 리포).
+
+repos/<이름>/ 에 29개 리포가 pinned-repos.txt의 커밋으로 체크아웃돼 있고,
+gh CLI가 GitHub에 로그인돼 있다고 가정한다(PR·Release 메타데이터만 `gh api graphql`).
+Python 3.12 표준 라이브러리만 쓴다.  실행: python3 ep47_audit.py [--json ep47_audit.json]
+"""
+import collections
+import datetime
+import json
+import pathlib
+import re
+import statistics
+import subprocess
+import sys
+
+ROOT = pathlib.Path('repos')
+PIN = pathlib.Path('pinned-repos.txt')
+PINNED = {}
+for line in PIN.read_text(encoding='utf-8').splitlines():
+    if line.strip():
+        name, branch, sha = line.split()
+        PINNED[name] = (branch, sha)
+REPOS = sorted(PINNED)
+
+CONV_TYPES = ('feat', 'fix', 'docs', 'style', 'refactor', 'perf', 'test', 'build', 'ci', 'chore', 'revert')
+CONV = re.compile(r'^(' + '|'.join(CONV_TYPES) + r')(\([^)]+\))?!?: .+')
+CONV_PREFIX = re.compile(r'^(\w+)(\([^)]+\))?!?: ')
+WEBUI = re.compile(r'^(Update|Create|Delete) \S+$')
+HANGUL = re.compile('[\uac00-\ud7a3]')
+VAGUE = {'wip', 'fix', 'update', 'test', 'tmp', 'commit', 'initial commit', 'init', 'asdf', '123', '1234',
+         'd', 'a', 'x', 'deploy', '~', '.', 'minor', 'changes', 'updates', 'edit', 'save', 'misc',
+         'test commit', 'first commit', 'add', 'docs', 'readme', 'feat', 'chore'}
+SEMVER = re.compile(r'^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$')
+BINARY_EXT = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.icns', '.avif', '.bmp', '.pdf', '.zip', '.gz',
+              '.tar', '.tgz', '.7z', '.rar', '.wasm', '.exe', '.dll', '.so', '.dylib', '.woff', '.woff2', '.ttf',
+              '.otf', '.mp3', '.mp4', '.mov', '.webm', '.sqlite', '.db', '.bin'}
+
+
+def git(repo, *args, text=True):
+    return subprocess.run(['git', '-C', str(ROOT / repo), *args], capture_output=True, text=text).stdout
+
+
+def tracked_files(repo):
+    return [f for f in git(repo, 'ls-files', '-z').split('\0') if f]
+
+
+def git_show_parents_message(repo, oid):
+    res = subprocess.run(['git', '-C', str(ROOT / repo), 'show', '-s', '--format=%P%x1f%B', oid],
+                         capture_output=True, text=True)
+    if res.returncode != 0:
+        return None, None
+    parents, msg = res.stdout.split('\x1f', 1)
+    return parents.split(), msg
+
+
+def author_class(name, email):
+    if '[bot]' in name or '[bot]' in email:
+        if 'github-actions' in name or 'github-actions' in email:
+            return 'bot:github-actions'
+        if 'dependabot' in name or 'dependabot' in email:
+            return 'bot:dependabot'
+        if 'devin' in name.lower() or 'devin' in email.lower():
+            return 'bot:devin'
+        return 'bot:other'
+    if name == 'Codex':
+        return 'ai'
+    return 'human'
+
+
+# ---------- GitHub API (GraphQL): PR·Release ----------
+PR_Q = '''query($owner:String!,$name:String!,$cursor:String){
+  repository(owner:$owner,name:$name){
+    pullRequests(first:100, after:$cursor, orderBy:{field:CREATED_AT,direction:ASC}){
+      pageInfo{hasNextPage endCursor}
+      nodes{number title state createdAt mergedAt additions deletions changedFiles author{login} mergeCommit{oid} commits{totalCount}}
+    }
+    releases(first:100){ nodes{tagName isPrerelease isDraft publishedAt} }
+  }
+}'''
+
+
+def gh_repo_data(repo):
+    prs, releases, cursor, first = [], [], None, True
+    while True:
+        res = subprocess.run(['gh', 'api', 'graphql', '-F', 'owner=developjik', '-F', f'name={repo}',
+                              '-F', f'cursor={cursor or ""}', '-f', f'query={PR_Q}'],
+                             capture_output=True, text=True)
+        if res.returncode != 0:
+            raise SystemExit(f'gh api graphql failed for {repo}: {res.stderr[:200]}')
+        d = json.loads(res.stdout)['data']['repository']
+        page = d['pullRequests']
+        prs += page['nodes']
+        if first:
+            releases = [r for r in d['releases']['nodes'] if r]
+            first = False
+        if not page['pageInfo']['hasNextPage']:
+            break
+        cursor = page['pageInfo']['endCursor']
+    return prs, releases
+
+
+def pr_class(login):
+    login = login or ''
+    if login == 'dependabot' or login == 'dependabot[bot]':
+        return 'dependabot'
+    if 'devin-ai' in login:
+        return 'devin'
+    return 'human'
+
+
+def is_binary_bytes(data):
+    if not data:
+        return False
+    for k in range(4):
+        chunk = data[:-k] if k else data
+        try:
+            chunk.decode('utf-8')
+            break
+        except UnicodeDecodeError as e:
+            if e.start < len(chunk) - 3:
+                return True
+    else:
+        return True
+    return any((b < 32 and b not in (9, 10, 13)) or b == 127 for b in data)
+
+
+def to_mib(n):
+    return round(n / 1024 / 1024, 1)
+
+
+# ---------- 집계 ----------
+S = collections.Counter()
+PER = {r: {} for r in REPOS}
+C = collections.Counter()
+LANG = collections.Counter()
+TYPES = collections.Counter()
+WEBUI_MSGS = collections.Counter()
+PAIRS = collections.Counter()
+PAIR_CLASS = {}
+first_date = None
+last_date = None
+LENGTHS = []
+BOT_KIND = collections.Counter()
+vague_list = []
+COAUTH = collections.Counter()
+HUMAN_EMAIL = collections.Counter()
+PR_STATE = collections.Counter()
+PR_STATE_CLASS = collections.Counter()
+PR_AUTHOR = collections.Counter()
+PR_METHOD = collections.Counter()
+PR_TTM = []
+PR_FILES = []
+PR_LINES = []
+ttm_by_class = collections.defaultdict(list)
+files_by_class = collections.defaultdict(list)
+lines_by_class = collections.defaultdict(list)
+BR_PREFIX = collections.Counter()
+TAG_SEMVER = collections.Counter()
+REL_STATE = collections.Counter()
+VER_STATUS = collections.Counter()
+BIN_EXT = collections.Counter()
+BIN_BYTES_EXT = collections.Counter()
+ALL_FILES = []
+BINS = []
+ART = collections.Counter()
+ART_BYTES = collections.Counter()
+PR_TOTAL = 0
+PR_MERGED = 0
+PR_OPEN = 0
+PR_CLOSED = 0
+PR_REPOS = 0
+MERGE_NOT_HEAD = 0
+MERGE_PR_IN_HEAD = 0
+BRANCH_TOTAL = 0
+BRANCH_MERGED = 0
+BRANCH_UNMERGED = 0
+BRANCH_UNMERGED_REPO = collections.Counter()
+TAG_TOTAL = 0
+TAG_REPOS = 0
+REL_PUBLISHED = 0
+REL_DRAFT = 0
+REL_REPOS = 0
+CHANGELOG_REPOS = []
+CONTRIB_REPOS = []
+ISSUE_TPL_REPOS = []
+PR_TPL_REPOS = []
+GITATTR_REPOS = []
+MANIFEST_REPOS = []
+PACK_TOTAL = 0.0
+TRACKED_TOTAL = 0
+TRACKED_N = 0
+GITLINKS = 0
+
+for repo in REPOS:
+    branch, sha = PINNED[repo]
+
+    # ---- 1) 커밋 ----
+    raw = git(repo, 'log', 'HEAD', '--format=%H%x1f%P%x1f%an%x1f%ae%x1f%aI%x1f%s%x1f%b%x1e')
+    rc = collections.Counter()
+    conv_env = collections.Counter()
+    repo_first, repo_last = None, None
+    for rec in raw.split('\x1e'):
+        rec = rec.lstrip('\n')
+        if not rec.strip():
+            continue
+        f = rec.split('\x1f')
+        h, ps, an, ae, ad, subj = f[0], f[1], f[2], f[3], f[4], f[5]
+        body = f[6] if len(f) > 6 else ''
+        rc['total'] += 1
+        d = ad[:10]
+        if repo_first is None or d < repo_first:
+            repo_first = d
+        if repo_last is None or d > repo_last:
+            repo_last = d
+        is_merge = len(ps.split()) > 1
+        if is_merge:
+            rc['merge'] += 1
+            continue
+        rc['nonmerge'] += 1
+        cls = author_class(an, ae)
+        pair = (an, ae)
+        PAIRS[pair] += 1
+        PAIR_CLASS[pair] = 'human' if cls == 'human' else cls
+        if cls == 'human':
+            HUMAN_EMAIL['noreply' if 'noreply' in ae else 'other'] += 1
+        if cls.startswith('bot:'):
+            BOT_KIND[cls.split(':')[1]] += 1
+            conv_env['bot'] += 1
+            rc['bot'] += 1
+        elif cls == 'ai':
+            conv_env['ai'] += 1
+            rc['ai'] += 1
+        else:
+            conv_env['human'] += 1
+            rc['human'] += 1
+        conv = bool(CONV.match(subj))
+        webui = bool(WEBUI.match(subj))
+        if conv:
+            rc['conv'] += 1
+            conv_env['conv'] += 1
+            conv_env['conv_' + ('bot' if cls.startswith('bot:') else cls)] += 1
+            m = CONV_PREFIX.match(subj)
+            TYPES[m.group(1)] += 1
+        else:
+            rc['nonconv'] += 1
+            if webui:
+                rc['webui'] += 1
+                conv_env['webui'] += 1
+                WEBUI_MSGS[subj] += 1
+            elif cls == 'human':
+                rc['human_free'] += 1
+                conv_env['human_free'] += 1
+        if cls == 'human' and not webui and conv:
+            conv_env['human_conv_nonwebui'] += 1
+        # 언어
+        if HANGUL.search(subj):
+            LANG['korean'] += 1
+            rc['korean'] += 1
+            if cls == 'human' and not webui:
+                LANG['human_korean'] += 1
+        elif re.search('[A-Za-z]', subj):
+            LANG['english'] += 1
+        else:
+            LANG['other'] += 1
+        LENGTHS.append(len(subj))
+        if len(subj) > 72:
+            S['over72'] += 1
+        low = subj.strip().lower().rstrip('.:!')
+        if low in VAGUE or len(subj.strip()) <= 3:
+            rc['vague'] += 1
+            vague_list.append((repo, h[:8], subj.strip()))
+        if body.strip():
+            rc['body'] += 1
+        if re.search(r'^co-authored-by:', body, re.M | re.I):
+            rc['coauthor'] += 1
+            COAUTH['commits'] += 1
+
+    S['commits_total'] += rc['total']
+    S['body'] += rc['body']
+    S['vague'] += rc['vague']
+    S['commits_merge'] += rc['merge']
+    S['commits_nonmerge'] += rc['nonmerge']
+    S.update({k: v for k, v in conv_env.items()})
+    if repo_first and (first_date is None or repo_first < first_date):
+        first_date = repo_first
+    if repo_last and (last_date is None or repo_last > last_date):
+        last_date = repo_last
+
+    # ---- 2) PR·릴리스 (GitHub API) ----
+    prs, releases = gh_repo_data(repo)
+    pac = collections.Counter()
+    pmethod = collections.Counter()
+    if prs:
+        PR_REPOS += 1
+    for p in prs:
+        st = p['state']
+        PR_STATE[st] += 1
+        cls = pr_class((p.get('author') or {}).get('login'))
+        PR_AUTHOR[cls] += 1
+        PR_STATE_CLASS[(cls, st)] += 1
+        pac[st] += 1
+        if st == 'MERGED':
+            oid = (p.get('mergeCommit') or {}).get('oid')
+            parents, msg = git_show_parents_message(repo, oid) if oid else (None, None)
+            if parents is None:
+                m = 'missing'
+            elif len(parents) >= 2:
+                m = 'merge'
+            elif f"(#{p['number']})" in msg:
+                m = 'squash'
+            else:
+                m = 'rebase'
+            PR_METHOD[m] += 1
+            pmethod[m] += 1
+            f_cnt = p['changedFiles'] or 0
+            l_cnt = (p['additions'] or 0) + (p['deletions'] or 0)
+            PR_FILES.append(f_cnt)
+            PR_LINES.append(l_cnt)
+            files_by_class[cls].append(f_cnt)
+            lines_by_class[cls].append(l_cnt)
+            a = datetime.datetime.fromisoformat(p['createdAt'].replace('Z', '+00:00'))
+            b = datetime.datetime.fromisoformat(p['mergedAt'].replace('Z', '+00:00'))
+            ttm = (b - a).total_seconds() / 60.0
+            PR_TTM.append(ttm)
+            ttm_by_class[cls].append(ttm)
+    merged_in_head = 0
+    merge_oids_in_log = set()
+    for line in git(repo, 'log', 'HEAD', '--format=%H%x1f%P').split('\n'):
+        if line.strip():
+            h, ps = line.split('\x1f')
+            if len(ps.split()) > 1:
+                merge_oids_in_log.add(h)
+    for p in prs:
+        if p['state'] == 'MERGED':
+            oid = (p.get('mergeCommit') or {}).get('oid')
+            if oid in merge_oids_in_log:
+                merged_in_head += 1
+            else:
+                # merge 방식이 아니면(스쿼시·리베이스) HEAD의 머지 커밋이 아니다
+                parents, msg = git_show_parents_message(repo, oid) if oid else (None, None)
+                if parents and len(parents) >= 2:
+                    MERGE_NOT_HEAD += 1
+    MERGE_PR_IN_HEAD += merged_in_head
+    # 릴리스
+    repo_rel_pub = sum(1 for r in releases if not r['isDraft'])
+    repo_rel_draft = sum(1 for r in releases if r['isDraft'])
+    REL_PUBLISHED += repo_rel_pub
+    REL_DRAFT += repo_rel_draft
+    if releases:
+        REL_REPOS += 1
+    REL_STATE['published'] += repo_rel_pub
+    REL_STATE['draft'] += repo_rel_draft
+    REL_STATE['prerelease'] += sum(1 for r in releases if r['isPrerelease'] and not r['isDraft'])
+
+    # ---- 3) 브랜치 (clone의 remote-tracking ref) ----
+    refs = git(repo, 'for-each-ref', '--format=%(refname)', 'refs/remotes/origin/').split()
+    r_branches = []
+    for ref in refs:
+        if ref == 'refs/remotes/origin/HEAD':
+            continue
+        name = ref[len('refs/remotes/origin/'):]
+        r_branches.append(name)
+        if name == branch:
+            continue
+        BRANCH_TOTAL += 1
+        BR_PREFIX[name.split('/')[0] if '/' in name else '(flat)'] += 1
+        rc2 = subprocess.run(['git', '-C', str(ROOT / repo), 'merge-base', '--is-ancestor', ref, 'HEAD'],
+                             capture_output=True).returncode
+        if rc2 == 0:
+            BRANCH_MERGED += 1
+        else:
+            BRANCH_UNMERGED += 1
+            BRANCH_UNMERGED_REPO[repo] += 1
+
+    # ---- 4) 태그·버전·문서 ----
+    tags = [t for t in git(repo, 'tag', '-l').split('\n') if t.strip()]
+    TAG_TOTAL += len(tags)
+    if tags:
+        TAG_REPOS += 1
+    semver_tags = [t for t in tags if SEMVER.match(t)]
+    non_semver = [t for t in tags if not SEMVER.match(t)]
+    TAG_SEMVER['semver'] += len(semver_tags)
+    TAG_SEMVER['non_semver'] += len(non_semver)
+    TAG_SEMVER['prerelease'] += sum(1 for t in semver_tags if '-' in t)
+    files = tracked_files(repo)
+    pr_tpl = [f for f in files if 'pull_request_template' in f.lower()]
+    issue_tpl = [f for f in files if f.lower().startswith('.github/issue_template/')]
+    contrib = [f for f in files if f.lower() in ('contributing.md', '.github/contributing.md', 'docs/contributing.md')]
+    changelog = [f for f in files if f.lower() == 'changelog.md']
+    gitattr = [f for f in files if f.lower() == '.gitattributes']
+    if pr_tpl:
+        PR_TPL_REPOS.append(repo)
+    if issue_tpl:
+        ISSUE_TPL_REPOS.append(repo)
+    if contrib:
+        CONTRIB_REPOS.append(repo)
+    if changelog:
+        CHANGELOG_REPOS.append(repo)
+    if gitattr:
+        GITATTR_REPOS.append(repo)
+    lfs = False
+    if gitattr:
+        txt = (ROOT / repo / gitattr[0]).read_text(errors='ignore')
+        lfs = 'filter=lfs' in txt
+    if lfs:
+        S['lfs_repos'] += 1
+
+    version = None
+    if 'package.json' in files:
+        try:
+            pj = json.loads((ROOT / repo / 'package.json').read_text(encoding='utf-8'))
+            version = pj.get('version')
+        except Exception:
+            version = None
+    if version is None and 'Cargo.toml' in files:
+        m = re.search(r'^\s*version\s*=\s*"([^"]+)"', (ROOT / repo / 'Cargo.toml').read_text(errors='ignore'), re.M)
+        version = m.group(1) if m else None
+    if version:
+        MANIFEST_REPOS.append(repo)
+    tag_status = 'no_manifest' if not version else ('no_tag' if not tags else None)
+    if version and tags:
+        norm = lambda x: x.lstrip('v')
+        if semver_tags and norm(max(semver_tags, key=lambda t: tuple(int(x) for x in re.findall(r'\d+', t)[:3]))) == norm(version):
+            tag_status = 'match'
+        elif semver_tags:
+            tag_status = 'mismatch'
+        else:
+            tag_status = 'mismatch'
+    VER_STATUS[tag_status] += 1
+
+    # ---- 5) 파일 크기·바이너리·산출물 ----
+    ls = git(repo, 'ls-tree', '-r', '-l', '-z', 'HEAD', text=False)
+    r_files = 0
+    r_bytes = 0
+    for ent in ls.split(b'\x00'):
+        if not ent:
+            continue
+        meta, _, path = ent.partition(b'\t')
+        parts = meta.split()
+        if parts[1] != b'blob':
+            GITLINKS += 1
+            continue
+        size = int(parts[3]) if parts[3].isdigit() else 0
+        rel = path.decode('utf-8', 'replace')
+        r_files += 1
+        r_bytes += size
+        TRACKED_N += 1
+        TRACKED_TOTAL += size
+        ALL_FILES.append((size, repo, rel))
+        p = ROOT / repo / rel
+        data = p.read_bytes()[:8192] if p.exists() and not p.is_symlink() else b''
+        ext = pathlib.Path(rel).suffix.lower()
+        if is_binary_bytes(data) or ext in BINARY_EXT:
+            BINS.append((size, repo, rel))
+            BIN_EXT[ext or '(none)'] += 1
+            BIN_BYTES_EXT[ext or '(none)'] += size
+            S['binary_n'] += 1
+            S['binary_bytes'] += size
+        if rel.startswith('coverage/') or '/coverage/' in rel:
+            ART['coverage'] += 1
+            ART_BYTES['coverage'] += size
+        elif rel.startswith('dist/') or '/dist/' in rel:
+            ART['dist'] += 1
+            ART_BYTES['dist'] += size
+        elif rel.endswith('.DS_Store'):
+            ART['ds_store'] += 1
+            ART_BYTES['ds_store'] += size
+
+    # .git pack 크기
+    co = git(repo, 'count-objects', '-vH').split('\n')
+    dco = dict(l.split(': ') for l in co if ': ' in l)
+    sp = dco.get('size-pack', '0 bytes').split()
+    n = float(sp[0])
+    unit = sp[1] if len(sp) > 1 else 'bytes'
+    pack_mib = n * {'bytes': 1 / 1024 / 1024, 'KiB': 1 / 1024, 'MiB': 1, 'GiB': 1024}[unit]
+    PACK_TOTAL += pack_mib
+
+    PER[repo] = {
+        'branch': branch,
+        'commits': rc['total'], 'merges': rc['merge'], 'nonmerge': rc['nonmerge'],
+        'conventional': rc['conv'], 'webui': rc['webui'], 'vague': rc['vague'],
+        'human': rc['human'], 'bot': rc['bot'], 'ai': rc['ai'], 'korean': rc['korean'],
+        'prs': len(prs), 'merged': pac['MERGED'], 'closed': pac['CLOSED'], 'open': pac['OPEN'],
+        'pr_methods': dict(pmethod),
+        'tags': len(tags), 'releases': repo_rel_pub, 'drafts': repo_rel_draft,
+        'version': version, 'tag_status': tag_status,
+        'branches': len(r_branches), 'unmerged_branches': BRANCH_UNMERGED_REPO.get(repo, 0),
+        'files': r_files, 'bytes': r_bytes, 'pack_mib': round(pack_mib, 2),
+        'changelog': bool(changelog), 'pr_template': bool(pr_tpl), 'issue_template': len(issue_tpl),
+        'contributing': bool(contrib), 'gitattributes': bool(gitattr), 'lfs': lfs,
+        'first': repo_first, 'last': repo_last,
+    }
+
+# ---------- 요약 출력 ----------
+PR_TOTAL = sum(PR_STATE.values())
+print('== 0. scope ==')
+print(f'repos {len(REPOS)} | tracked files {TRACKED_N} gitlinks {GITLINKS} bytes {TRACKED_TOTAL} ({to_mib(TRACKED_TOTAL)} MiB)'
+      f' | git pack {round(PACK_TOTAL, 1)} MiB')
+
+print('\n== 1. commit history ==')
+print(f'commits {S["commits_total"]} | merge {S["commits_merge"]} | non-merge {S["commits_nonmerge"]}'
+      f' | range {first_date} .. {last_date}')
+print(f'classes human {S["human"]} bot {sum(v for k, v in BOT_KIND.items())} ai {S["ai"]}'
+      f' | bots {dict(sorted(BOT_KIND.items()))}')
+human_pairs = [p for p, c in PAIR_CLASS.items() if c == 'human']
+print(f'identities pairs {len(PAIRS)} | human pairs {len(human_pairs)} names {len({n for n, _ in human_pairs})}'
+      f' emails {len({e for _, e in human_pairs})} | human email noreply {HUMAN_EMAIL["noreply"]} other {HUMAN_EMAIL["other"]}')
+conv_total = S['conv']
+print(f'conventional {conv_total}/{S["commits_nonmerge"]} ({conv_total / S["commits_nonmerge"] * 100:.1f}%)'
+      f' | bot {S["conv_bot"]}/{S["bot"]}'
+      f' | human {S["conv_human"]}/{S["human"]}'
+      f' | human-nonwebui {S["conv_human"]}/{S["human"] - S["webui"]}'
+      f' ({S["conv_human"] / (S["human"] - S["webui"]) * 100:.1f}%)')
+print(f'webui-messages {S["webui"]} | types {dict(TYPES.most_common())}')
+print(f'language korean {LANG["korean"]} ({LANG["korean"] / S["commits_nonmerge"] * 100:.1f}%)'
+      f' english {LANG["english"]} other {LANG["other"]} | human-nonwebui korean {LANG["human_korean"]}'
+      f' / {S["human"] - S["webui"]}')
+LENGTHS.sort()
+print(f'subject length mean {statistics.mean(LENGTHS):.1f} median {statistics.median(LENGTHS):.0f}'
+      f' max {max(LENGTHS)} over72 {S["over72"]}')
+print(f'vague {len(vague_list)} | bodies {S["body"]} | coauthor commits {COAUTH["commits"]}')
+print('vague list', vague_list)
+print('top webui messages', WEBUI_MSGS.most_common(5))
+
+print('\n== 2. pull requests ==')
+print(f'prs {PR_TOTAL} | merged {PR_STATE["MERGED"]} closed {PR_STATE["CLOSED"]} open {PR_STATE["OPEN"]}'
+      f' | repos with prs {PR_REPOS}')
+print(f'authors human {PR_AUTHOR["human"]} dependabot {PR_AUTHOR["dependabot"]} devin {PR_AUTHOR["devin"]}')
+print('state by class', {f'{c}:{s}': v for (c, s), v in sorted(PR_STATE_CLASS.items())})
+print(f'merge method merge {PR_METHOD["merge"]} squash {PR_METHOD["squash"]} rebase {PR_METHOD["rebase"]}'
+      f' missing {PR_METHOD["missing"]}')
+print(f'pr head merge commits in HEAD {MERGE_PR_IN_HEAD} | merge-method not in HEAD {MERGE_NOT_HEAD}'
+      f' | all merge commits in HEAD {S["commits_merge"]}')
+print(f'pr size files mean {statistics.mean(PR_FILES):.1f} median {statistics.median(PR_FILES):.1f} max {max(PR_FILES)}'
+      f' | lines mean {statistics.mean(PR_LINES):.1f} median {statistics.median(PR_LINES):.1f} max {max(PR_LINES)}')
+PR_TTM.sort()
+print(f'ttm(min) median {statistics.median(PR_TTM):.1f} mean {statistics.mean(PR_TTM):.1f} max {max(PR_TTM):.1f}'
+      f' | <5m {sum(1 for x in PR_TTM if x < 5)} <1h {sum(1 for x in PR_TTM if x < 60)}'
+      f' <1d {sum(1 for x in PR_TTM if x < 1440)}')
+for cls in ('human', 'dependabot', 'devin'):
+    f_ = files_by_class[cls]
+    l_ = lines_by_class[cls]
+    t_ = ttm_by_class[cls]
+    print(f'  [{cls}] merged {len(f_)} files med {statistics.median(f_):.1f} mean {statistics.mean(f_):.1f}'
+          f' | lines med {statistics.median(l_):.1f} mean {statistics.mean(l_):.1f}'
+          f' | ttm med {statistics.median(t_):.1f} min')
+print(f'templates pr {len(PR_TPL_REPOS)} issue {len(ISSUE_TPL_REPOS)} contributing {len(CONTRIB_REPOS)}'
+      f' | issue repos {ISSUE_TPL_REPOS} | contrib repos {CONTRIB_REPOS}')
+
+print('\n== 3. branches ==')
+print(f'branches non-default {BRANCH_TOTAL} (default {len(REPOS)}) | merged into HEAD {BRANCH_MERGED}'
+      f' | unmerged {BRANCH_UNMERGED} | master default {sum(1 for r in REPOS if PINNED[r][0] == "master")}')
+print('prefixes', dict(BR_PREFIX.most_common()))
+print('unmerged by repo', dict(BRANCH_UNMERGED_REPO.most_common()))
+
+print('\n== 4. tags, releases, versions ==')
+print(f'tags {TAG_TOTAL} in {TAG_REPOS} repos | semver {TAG_SEMVER["semver"]} non-semver {TAG_SEMVER["non_semver"]}'
+      f' prerelease {TAG_SEMVER["prerelease"]}')
+print(f'releases published {REL_PUBLISHED} draft {REL_DRAFT} prerelease {REL_STATE["prerelease"]} | repos with releases {REL_REPOS}')
+print(f'changelog {len(CHANGELOG_REPOS)} repos | manifest versions {len(MANIFEST_REPOS)}'
+      f' | version vs latest tag {dict(VER_STATUS)}')
+for r in REPOS:
+    p = PER[r]
+    if p['tags'] or p['releases']:
+        print(f'  {r}: tags {p["tags"]} releases {p["releases"]} draft {p["drafts"]} version {p["version"]} -> {p["tag_status"]}')
+
+print('\n== 5. files, binaries, artifacts ==')
+print(f'binary {S["binary_n"]} files {S["binary_bytes"]} bytes ({to_mib(S["binary_bytes"])} MiB'
+      f' / {S["binary_bytes"] / TRACKED_TOTAL * 100:.1f}%)')
+print('binary ext', {k: (BIN_EXT[k], BIN_BYTES_EXT[k]) for k, _ in BIN_EXT.most_common()})
+ALL_FILES.sort(reverse=True)
+print('top10 files', [(s, r, f) for s, r, f in ALL_FILES[:10]])
+print('top10 sum', sum(s for s, _, _ in ALL_FILES[:10]))
+BINS.sort(reverse=True)
+print('top10 binaries', [(s, r, f) for s, r, f in BINS[:10]])
+print(f'artifacts coverage {ART["coverage"]} files {ART_BYTES["coverage"]} bytes'
+      f' | dist {ART["dist"]} files {ART_BYTES["dist"]} bytes'
+      f' | ds_store {ART["ds_store"]} files {ART_BYTES["ds_store"]} bytes')
+print(f'gitattributes {len(GITATTR_REPOS)} | lfs repos {S["lfs_repos"]}')
+
+print('\n== 6. per repo ==')
+for r in REPOS:
+    p = PER[r]
+    print(f'{r} | {p["branch"]} | commits {p["commits"]} (merge {p["merges"]}) | conv {p["conventional"]}/{p["nonmerge"]}'
+          f' | webui {p["webui"]} | prs {p["prs"]} (m {p["merged"]} o {p["open"]} c {p["closed"]})'
+          f' | tags {p["tags"]} rel {p["releases"]} | branches {p["branches"]} unmerged {p["unmerged_branches"]}'
+          f' | files {p["files"]} {p["bytes"]}B pack {p["pack_mib"]}MiB')
+
+if '--json' in sys.argv:
+    out = sys.argv[sys.argv.index('--json') + 1]
+    payload = {
+        'scope': {'repos': len(REPOS), 'tracked_files': TRACKED_N, 'gitlinks': GITLINKS,
+                  'tracked_bytes': TRACKED_TOTAL, 'pack_mib': round(PACK_TOTAL, 1)},
+        'commits': dict(S), 'types': dict(TYPES), 'lang': dict(LANG), 'vague': vague_list,
+        'bot_kind': dict(BOT_KIND), 'pairs': len(PAIRS), 'human_pairs': len(human_pairs),
+        'pr_state': {k: v for k, v in PR_STATE.items()},
+        'pr_state_class': {f'{c}/{s}': v for (c, s), v in PR_STATE_CLASS.items()},
+        'pr_method': dict(PR_METHOD), 'pr_author': dict(PR_AUTHOR),
+        'tags': dict(TAG_SEMVER), 'ver_status': dict(VER_STATUS),
+        'binary': {'files': S['binary_n'], 'bytes': S['binary_bytes'],
+                   'ext': {k: [BIN_EXT[k], BIN_BYTES_EXT[k]] for k in BIN_EXT}},
+        'artifacts': {k: [ART[k], ART_BYTES[k]] for k in ART},
+        'top10': [list(x) for x in ALL_FILES[:10]],
+        'per_repo': PER,
+    }
+    pathlib.Path(out).write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding='utf-8')
+    print('wrote', out)
+```
+
+이 스크립트의 첫 줄들은 §1의 값과 같습니다: `repos 29 | tracked files 2910 gitlinks 16 bytes 76256026 (72.7 MiB) | git pack 43.2 MiB`, `commits 3530 | merge 376 | non-merge 3154 | range 2020-10-16 .. 2026-12-21`, `classes human 2091 bot 1059 ai 4 | bots {'dependabot': 199, 'devin': 38, 'github-actions': 822}`, `identities pairs 16 | human pairs 10 names 6 emails 5 | human email noreply 1577 other 514`, `conventional 1910/3154 (60.6%) | bot 1025/1059 | human 881/2091 | human-nonwebui 881/1323 (66.6%)`, `webui-messages 768 | types {'chore': 1064, 'feat': 274, 'fix': 231, 'docs': 135, 'build': 72, 'ci': 60, 'test': 39, 'refactor': 26, 'style': 8, 'perf': 1}`, `language korean 1235 (39.2%) english 1918 other 1 | human-nonwebui korean 509 / 1323`, `subject length mean 39.0 median 31 max 588 over72 242`, `vague 5 | bodies 788 | coauthor commits 117`, `prs 725 | merged 582 closed 108 open 35 | repos with prs 24`, `authors human 364 dependabot 346 devin 15`, `merge method merge 365 squash 210 rebase 5 missing 2`, `pr head merge commits in HEAD 360 | merge-method not in HEAD 5 | all merge commits in HEAD 376`, `pr size files mean 5.7 median 2.0 max 139 | lines mean 609.8 median 108.5 max 51340`, `ttm(min) median 43.7 mean 1035.1 max 54422.4 | <5m 106 <1h 439 <1d 520`, `templates pr 0 issue 1 contributing 2`, `branches non-default 240 (default 29) | merged into HEAD 141 | unmerged 99 | master default 2`, `tags 15 in 7 repos | semver 13 non-semver 2 prerelease 0`, `releases published 13 draft 1 prerelease 0 | repos with releases 6`, `changelog 10 repos | manifest versions 23 | version vs latest tag {'no_tag': 17, 'mismatch': 2, 'match': 4, 'no_manifest': 6}`, `binary 160 files 28799281 bytes (27.5 MiB / 37.8%)`, `top10 sum 23164982`, `artifacts coverage 206 files 7465356 bytes | dist 7 files 11739513 bytes | ds_store 4 files 28688 bytes`, `gitattributes 0 | lfs repos 0`.
+
+분류 기준은 이렇습니다. **커밋**은 기본 브랜치 `HEAD`에서 도달 가능한 모든 커밋이고, 부모가 2개 이상이면 머지 커밋으로 뺐습니다(비머지 3,154개가 제목·타입·언어·길이 집계 대상). **작성자 분류**는 이름이나 이메일에 `[bot]`이 있으면 봇(github-actions·dependabot·Devin), 작성자 이름이 `Codex`인 4커밋은 AI로 따로 셌고, 나머지가 사람입니다. **Conventional Commits** 판정은 제목에 `feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert` 타입(선택 범위, `!`, 콜론, 설명)이 있는지 보는 정규식이고, GitHub web UI 문구는 `Update|Create|Delete <파일>` 형태입니다. **PR·Release**는 GitHub GraphQL API로 리포마다 모든 PR(상태·작성자·생성/머지 시각·변경 파일 수·증감 줄·머지 커밋)과 Release(태그·초안·프리릴리스)를 받아 셌습니다. **머지 방식**은 머지 커밋의 부모가 2개 이상이면 merge, 1개이면 커밋 메시지 끝에 `(#번호)`가 있으면 squash, 없으면 rebase로 추정했습니다. **브랜치**는 클론의 `refs/remotes/origin/*`에서 기본 브랜치를 뺀 240개이고, `git merge-base --is-ancestor`로 HEAD에 포함되는지(이미 머지됨)를 봤습니다. **파일 크기**는 `git ls-tree -r -l HEAD`의 blob 크기이고, **바이너리**는 앞 8,192바이트가 UTF-8로 디코딩되지 않거나 제어 문자·바이너리 확장자가 있는 파일입니다.
+
+29개 리포의 커밋 위생은 이렇습니다(괄호 안은 머지 커밋 수, 사람/봇·AI는 비머지 커밋 기준).
+
+| 리포 | 브랜치 | 커밋 (머지) | Conventional | web UI | 사람/봇·AI | 한글 | 기간 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| `Classy` | master | 10 (0) | 2/10 (20.0%) | 1 | 10/0 | 5 | 20.10.16–26.11.22 |
+| `agent-ball` | main | 53 (10) | 16/43 (37.2%) | 14 | 37/6 | 3 | 26.11.21–26.12.12 |
+| `agent-eye` | main | 97 (15) | 20/82 (24.4%) | 40 | 72/10 | 4 | 26.11.22–26.12.12 |
+| `agent-lounge` | main | 259 (39) | 131/220 (59.5%) | 18 | 220/0 | 120 | 26.11.24–26.12.01 |
+| `agent-ui-guard` | main | 34 (8) | 24/26 (92.3%) | 0 | 16/10 | 3 | 26.11.21–26.12.12 |
+| `agentleak` | main | 139 (17) | 24/122 (19.7%) | 78 | 111/11 | 10 | 26.11.22–26.12.12 |
+| `assignment-map` | main | 229 (5) | 160/224 (71.4%) | 0 | 115/109 | 68 | 26.10.24–26.12.21 |
+| `ballroom` | main | 8 (0) | 8/8 (100.0%) | 0 | 8/0 | 0 | 26.11.24–26.11.24 |
+| `confluence-export-desktop` | main | 96 (21) | 33/75 (44.0%) | 22 | 51/24 | 5 | 26.05.05–26.12.12 |
+| `confluence-studio` | master | 112 (23) | 44/89 (49.4%) | 25 | 72/17 | 4 | 26.10.25–26.12.12 |
+| `damon-agent-core` | main | 204 (24) | 168/180 (93.3%) | 7 | 152/28 | 2 | 26.09.15–26.12.12 |
+| `damon-chat-desk` | main | 82 (19) | 35/63 (55.6%) | 6 | 44/19 | 20 | 26.09.16–26.12.12 |
+| `developjik` | main | 134 (2) | 120/132 (90.9%) | 8 | 35/97 | 110 | 22.02.24–26.12.21 |
+| `developjik-bootcamp-archives` | main | 6 (0) | 6/6 (100.0%) | 0 | 6/0 | 0 | 26.04.05–26.05.16 |
+| `developjik-examy-archives` | main | 4 (0) | 4/4 (100.0%) | 0 | 4/0 | 0 | 26.04.05–26.05.16 |
+| `developjik.dev` | main | 261 (29) | 176/232 (75.9%) | 0 | 223/9 | 189 | 25.11.18–26.12.21 |
+| `harness-bench` | main | 114 (18) | 27/96 (28.1%) | 55 | 88/8 | 4 | 26.11.21–26.12.12 |
+| `homebrew-tap` | main | 3 (0) | 0/3 (0.0%) | 0 | 3/0 | 0 | 26.11.22–26.11.23 |
+| `ksponco-goldentime` | main | 717 (13) | 651/704 (92.5%) | 47 | 69/635 | 637 | 26.11.21–26.12.21 |
+| `livesay` | main | 40 (9) | 27/31 (87.1%) | 0 | 18/13 | 4 | 26.11.22–26.12.12 |
+| `mcp-dual` | main | 54 (11) | 18/43 (41.9%) | 20 | 38/5 | 5 | 26.11.21–26.12.12 |
+| `notify-action-hub` | main | 45 (2) | 40/43 (93.0%) | 0 | 39/4 | 10 | 25.02.16–26.12.12 |
+| `plugin` | main | 10 (0) | 2/10 (20.0%) | 0 | 10/0 | 1 | 26.05.20–26.11.22 |
+| `plugin-tools` | main | 23 (3) | 5/20 (25.0%) | 4 | 19/1 | 3 | 26.05.19–26.12.12 |
+| `proofshot` | main | 250 (32) | 33/218 (15.1%) | 155 | 206/12 | 7 | 26.11.21–26.12.12 |
+| `skelekit` | main | 34 (7) | 17/27 (63.0%) | 4 | 22/5 | 2 | 26.11.20–26.12.12 |
+| `spec-studio` | main | 271 (26) | 50/245 (20.4%) | 163 | 225/20 | 5 | 26.11.19–26.12.12 |
+| `sqlite-graph-mcp` | main | 97 (26) | 43/71 (60.6%) | 13 | 59/12 | 2 | 26.11.21–26.12.12 |
+| `streamscope` | main | 144 (17) | 26/127 (20.5%) | 88 | 119/8 | 12 | 26.11.21–26.12.12 |
+| **합계** | main 27·master 2 | **3,530** (376) | **1,910/3,154** (60.6%) | **768** | **2,091/1,063** | **1,235** | 2020.10.16–2026.12.21 |
+
+## 3. 커밋 히스토리 — 3,530커밋, Conventional 60.6%와 GitHub web UI 768건
+
+| 구분 | 커밋 | Conventional | GitHub web UI | 한글 |
+| --- | ---: | ---: | ---: | ---: |
+| 사람 | 2,091 | 881 (42.1%) | 768 | 509 (24.3%) |
+| 봇 (github-actions·dependabot·Devin) | 1,059 | 1,025 (96.8%) | 0 | 726 (68.6%) |
+| AI (Codex) | 4 | 4 (100.0%) | 0 | 0 |
+| **합계** | **3,154** | **1,910 (60.6%)** | **768** | **1,235 (39.2%)** |
+
+커밋 3,530개 중 머지 커밋은 **376개(10.6%)**, 비머지는 **3,154개(89.3%)입니다**. 전체 기간은 2020-10-16(`Classy` 첫 커밋)부터 2026-12-21까지이고, 이 기간에 익은 리포는 4곳뿐입니다 — `Classy`(2020-10-16부터), `developjik`(2022-02-24부터), `notify-action-hub`(2025-02-16부터), `developjik.dev`(2025-11-18부터). 나머지 25개 리포는 2026-04–2026-11에 시작했고, 그중 16개가 2026-11-19–24 사이에 처음 커밋됐습니다.
+
+작성자를 보면 비머지 3,154개의 3분의 2가 사람입니다. 사람 **2,091개(66.3%)**, 봇 **1,059개(33.6%)** — `github-actions[bot]` 822개(26.1%), `dependabot[bot]` 199개(6.3%), Devin 38개(1.2%) — 에 AI 작성자 이름 `Codex` 4개(0.1%)가 뒤따릅니다. 봇 커밋의 대부분은 `ksponco-goldentime` 한 곳에 있습니다(616개 중 612개가 `chore: 실시간 주차현황 스냅샷 갱신`). 나머지는 `assignment-map` 103개(`chore(news): daily news refresh` 35·`chore(readme): sync numbers from data` 40·`chore(queue): ...` 등), `developjik` 97개(`chore: 3D contribution graph 갱신`), `damon-agent-core` 6개입니다. dependabot 커밋은 `damon-agent-core` 21·`confluence-export-desktop` 20·`confluence-studio` 17·`spec-studio` 16 순이고, Devin 커밋은 `damon-chat-desk` 16·`ksponco-goldentime` 6·`sqlite-graph-mcp` 5에 모여 있습니다. AI 작성자 4개는 모두 `confluence-export-desktop`의 `build:`·`chore:` 커밋입니다.
+
+메시지 규칙은 이렇게 나뉩니다. 비머지 3,154개의 **Conventional Commits 준수율은 1,910개(60.6%)입니다**. 봇이 1,025/1,059(96.8%)로 사실상 전부 지키고, 사람은 881/2,091(42.1%)입니다. 사람 커밋 2,091개 중 **768개(36.7%)가 GitHub web UI의 `Update <파일>`·`Create <파일>`·`Delete <파일>` 기본 문구**입니다 — `Update README.md` 77, `Update cli.ts` 26, `Update README.ko.md` 25, `Update runtime-smoke.mjs` 20, `Update ci.yml` 18 순입니다. 이 문구들은 전부 영문이고 어느 컨벤션 타입에도 맞지 않으므로, 이를 뺀 사람 커밋만 세면 **881/1,323(66.6%)입니다**. 리포별로도 같은 패턴이 보입니다 — Conventional 준수율이 낮은 `proofshot` 15.1%(33/218), `agentleak` 19.7%(24/122), `spec-studio` 20.4%(50/245), `streamscope` 20.5%(26/127), `agent-eye` 24.4%(20/82), `harness-bench` 28.1%(27/96)는 모두 web UI 문구가 40–163개씩 있는 리포이고, 반대로 `damon-agent-core` 93.3%(168/180), `ksponco-goldentime` 92.5%(651/704), `developjik` 90.9%(120/132), `notify-action-hub` 93.0%(40/43)는 봇 커밋 비중이 크거나 에이전트가 커밋한 리포입니다.
+
+Conventional 타입별로는 `chore` **1,064개(55.7%)**, `feat` 274, `fix` 231, `docs` 135, `build` 72, `ci` 60, `test` 39, `refactor` 26, `style` 8, `perf` 1입니다(`revert` 0). `chore`가 절반을 넘는 것은 github-actions의 스냅샷·갱신 커밋(822개)과 dependabot의 `chore(deps):`·`build(deps):` 커밋(199개) 때문입니다. 반대로 사람 자유 작성 커밋에는 `run:`·`daily`처럼 규칙 밖의 자체 접두어(`assignment-map` 수집 커밋)와 `add README.md`·리뷰 지적을 요약한 자유 문구가 섞여 있습니다. 제목 언어는 **한글 1,235개(39.2%)·영문 1,918개(60.8%)·기호 1개**입니다. 한글 1,235개의 58.8%(726개)는 봇 커밋(`chore: 실시간 주차현황 스냅샷 갱신`·`chore: 3D contribution graph 갱신` 같은 한글 봇 메시지)이고, 사람 비-webUI 커밋 1,323개에서는 한글 509개(38.5%)·영문 814개(61.5%)입니다. 제목 길이는 평균 **39.0자**, 중앙값 **31자**, 최대 588자이고 72자를 넘는 제목이 242개(7.7%)입니다. `wip`·`fix`·`update`·`Initial commit`·`~` 같은 애매한 한 단어·의미 없는 제목은 **5개**(0.16%)뿐입니다 — `Classy` `deploy`, `developjik`·`plugin` `Initial commit`, `developjik.dev` `~`, `notify-action-hub` `first commit`. 본문이 있는 비머지 커밋은 788개(25.0%)이고, `Co-authored-by:` 트레일러가 붙은 커밋은 **117개**(Devin 42·본인 41·dependabot 37·Claude 12·OpenBot 5)입니다.
+
+작성자 신원은 이렇게 흩어져 있습니다. 전체 (이름,이메일) 조합은 16개인데, 사람 몫이 **10조합**입니다 — 이름 6종, 이메일 5종입니다. 가장 많은 조합(이름 `developjik` + GitHub noreply)이 1,906개(91.2%)를 차지하고 나머지 185개가 9개 조합으로 갈립니다(한글 이름·로마자 이름·다른 이메일 등). 이메일 기준으로 사람 커밋 2,091개 중 GitHub noreply가 아닌 주소로 남은 커밋이 **514개(24.6%)입니다** — Gmail 466개, Mac 호스트 로컬 주소 47개, 회사 도메인 1개입니다. 공개 리포 히스토리에 개인·회사 주소가 그대로 남아 있다는 뜻이고, GitHub 기여자 집계에서도 한 사람이 여러 신원으로 갈라 보입니다.
+
+## 4. PR — 725건, 열린 35건 전부 dependabot, merge 365·squash 210
+
+| 작성자 | PR | 머지 | 닫힘 | 열림 | 변경 파일 중앙값 | 변경 줄 중앙값 | 병합까지 중앙값 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 사람 (`developjik`) | 364 | 360 | 4 | 0 | 3.0 | 194.5 | 15.6분 |
+| dependabot | 346 | 208 | 103 | 35 | 2.0 | 10.0 | 58.1분 |
+| Devin | 15 | 14 | 1 | 0 | 7.0 | 184.5 | 35.9분 |
+| **합계 (머지 582 기준)** | **725** | **582** | **108** | **35** | **2.0** | **108.5** | **43.7분** |
+
+PR이 있는 리포는 24곳이고, 5곳(`Classy`·`ballroom`·`developjik-bootcamp-archives`·`developjik-examy-archives`·`homebrew-tap`)은 PR이 0건입니다. 전체 **725건** 중 머지 582(80.3%)·닫힘(머지 안 됨) 108(14.9%)·열림 35(4.8%)입니다. 작성자별로는 사람 364건(50.2%)·dependabot 346건(47.7%)·Devin 15건(2.1%)입니다. **열린 PR 35건은 전부 dependabot**이고, 2026-11-29부터 12-20까지에 만들어졌습니다. 닫힌 108건도 dependabot 103·사람 4·Devin 1로 dependabot이 대부분입니다 — 그중 50건이 `notify-action-hub` 한 곳(그룹 범프가 아닌 개별 PR을 닫아 가며 다시 연 흔적)에 몰려 있습니다. 사람이 연 PR의 머지율은 360/364(98.9%)로 사실상 전부 머지됩니다.
+
+머지 방식은 **merge 365(62.7%)·squash 210(36.1%)·rebase 5(0.9%)·머지 커밋 소실 2(0.3%)입니다**. 리포마다 취향이 갈립니다 — `agent-lounge` 38건·`proofshot` 31건·`damon-chat-desk` 18건·`harness-bench` 18건·`streamscope` 17건·`agent-ball` 10건·`skelekit` 7건은 merge만 쓰고, `developjik.dev` 88건·`assignment-map` 33건·`damon-agent-core` 19건·`notify-action-hub` 15건·`spec-studio` 14건·`livesay` 10건·`agent-ui-guard` 7건은 squash가 merge보다 많거나 섞여 있습니다. 다만 merge 커밋 365개의 커밋 개체만 보면 HEAD 이력에 닿는 것은 360개이고, **5개(`spec-studio` PR #19·#20·#24·#33·#36)는 `e3/v2`·`e4/v2-f0` 같은 다른 브랜치에만 남아 기본 브랜치에서 도달할 수 없습니다**. `assignment-map` #18과 `plugin` #2는 머지 커밋 개체 자체가 클론에 없습니다. 반대로 HEAD의 머지 커밋 376개 중 360개는 PR 머지이고 나머지 **16개**는 `Merge remote-tracking branch 'origin/main'` 같은 브랜치 동기화 머지입니다(`damon-agent-core` 7, `sqlite-graph-mcp` 3, `confluence-export-desktop`·`agent-lounge`·`damon-chat-desk`·`developjik.dev`·`proofshot`·`spec-studio` 각 1 등).
+
+PR 크기는 평균 **5.7파일·609.8줄**, 중앙값 **2파일·108.5줄**, 최대 139파일·51,340줄입니다. 사람 PR은 중앙값 3.0파일·194.5줄(평균 7.8파일·836.1줄)이고, dependabot PR은 중앙값 2.0파일·10.0줄(평균 1.8파일·235.5줄), Devin PR은 중앙값 7.0파일·184.5줄입니다. 가장 큰 PR은 사람이 올린 `notify-action-hub` #54(51,340줄·15파일·`chore(deps): bump axios to 1.21.0 in all 7 actions`), 다음이 `plugin` #2(20,349줄·118파일·`[codex]`), `damon-chat-desk` #1(9,844줄), `agent-lounge` #15(9,002줄)입니다. 변경 파일 최대는 `developjik.dev` #60(139파일·2,483줄), `plugin` #2(118파일), `agent-lounge` #39(52파일)입니다. 51,340줄 PR처럼 의존성 범프가 7개 액션 번들·락파일을 통과하며 줄 수가 부풀려지는 경우는 크기 지표를 왜곡하므로, PR 크기를 볼 때는 수동 의존성 범프를 따로 빼는 게 좋습니다.
+
+병합까지 걸린 시간은 중앙값 **43.7분**, 평균 1,035.1분(17.3시간), 최대 54,422분(37.8일)입니다. 5분 안에 머지된 PR이 106개(18.2%), 1시간 안에 439개(75.4%), 하루 안에 520개(89.3%)입니다. 작성자별 중앙값은 사람 15.6분·dependabot 58.1분·Devin 35.9분으로, 사람이 만든 PR이 가장 빨리 머지됩니다. 가장 빠른 PR은 0.2분 만에 머지된 `developjik.dev` #56이고, 가장 늦은 PR은 `notify-action-hub` #10(54,422분 = 37.8일)과 `developjik.dev` #48(51,541분 = 35.8일)입니다. dependabot PR은 일부가 몇 주씩 열려 있다가 머지됩니다(중앙값 58.1분은 열린 35건을 뺀 머지된 208건 기준).
+
+리포별 PR·브랜치·태그·릴리스·크기는 이렇습니다(PR 열은 머지/열림/닫힘, 머지 방식은 merge/squash/rebase 순이며 이력에서 찾지 못한 머지 커밋 2건 — `assignment-map`·`plugin` 각 1 — 은 이 열에 빠져 있습니다. 브랜치 열은 전체(미머지), 크기는 추적 파일 수/용량, 팩은 `.git` `size-pack` MiB).
+
+| 리포 | PR 머지/열림/닫힘 | 머지 방식 m/s/r | 태그 | Release | 브랜치 (미머지) | 추적 파일 / 크기 | 팩(MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `Classy` | 0/0/0 | 0/0/0 | 0 | 0 | 1 (0) | 59 / 19.4MiB | 14.1 |
+| `agent-ball` | 10/1/1 | 10/0/0 | 0 | 0 | 7 (1) | 54 / 875KiB | 0.7 |
+| `agent-eye` | 16/1/1 | 15/1/0 | 0 | 0 | 9 (1) | 59 / 363KiB | 0.3 |
+| `agent-lounge` | 38/0/1 | 38/0/0 | 0 | 0 | 2 (0) | 116 / 1.6MiB | 3.3 |
+| `agent-ui-guard` | 15/1/2 | 8/7/0 | 0 | 0 | 9 (7) | 92 / 1.2MiB | 0.3 |
+| `agentleak` | 18/1/3 | 17/1/0 | 0 | 0 | 14 (2) | 92 / 1.2MiB | 0.4 |
+| `assignment-map` | 40/1/0 | 5/33/1 | 0 | 0 | 11 (9) | 206 / 3.8MiB | 2.1 |
+| `ballroom` | 0/0/0 | 0/0/0 | 0 | 0 | 1 (0) | 57 / 479KiB | 0.2 |
+| `confluence-export-desktop` | 25/3/7 | 20/5/0 | 1 | 1 | 11 (4) | 197 / 1.3MiB | 0.8 |
+| `confluence-studio` | 27/3/2 | 23/4/0 | 1 | 1 | 12 (3) | 102 / 1.8MiB | 1.4 |
+| `damon-agent-core` | 37/4/11 | 17/19/1 | 7 | 7 | 16 (7) | 240 / 4.6MiB | 2.9 |
+| `damon-chat-desk` | 18/1/5 | 18/0/0 | 0 | 0 | 6 (2) | 184 / 8.0MiB | 5.5 |
+| `developjik` | 2/0/0 | 2/0/0 | 0 | 0 | 2 (1) | 14 / 2.1MiB | 1.1 |
+| `developjik-bootcamp-archives` | 0/0/0 | 0/0/0 | 0 | 0 | 1 (0) | 3 / 3KiB | 0.0 |
+| `developjik-examy-archives` | 0/0/0 | 0/0/0 | 0 | 0 | 1 (0) | 3 / 3KiB | 0.0 |
+| `developjik.dev` | 117/1/1 | 28/88/1 | 0 | 0 | 11 (2) | 213 / 3.8MiB | 2.5 |
+| `harness-bench` | 18/2/2 | 18/0/0 | 0 | 0 | 13 (3) | 58 / 357KiB | 0.3 |
+| `homebrew-tap` | 0/0/0 | 0/0/0 | 0 | 0 | 1 (0) | 2 / 2KiB | 0.0 |
+| `ksponco-goldentime` | 19/2/2 | 13/6/0 | 0 | 0 | 13 (5) | 108 / 1.1MiB | 0.8 |
+| `livesay` | 19/2/2 | 9/10/0 | 0 | 0 | 11 (10) | 110 / 1.5MiB | 0.4 |
+| `mcp-dual` | 12/1/1 | 11/1/0 | 0 | 0 | 9 (1) | 40 / 301KiB | 0.2 |
+| `notify-action-hub` | 19/1/53 | 2/15/2 | 1 | 0 | 9 (7) | 80 / 11.6MiB | 1.2 |
+| `plugin` | 2/0/0 | 0/1/0 | 0 | 0 | 2 (1) | 88 / 169KiB | 0.3 |
+| `plugin-tools` | 3/0/0 | 3/0/0 | 0 | 0 | 3 (0) | 173 / 788KiB | 0.3 |
+| `proofshot` | 31/3/7 | 31/0/0 | 0 | 0 | 24 (4) | 74 / 741KiB | 0.7 |
+| `skelekit` | 7/1/0 | 7/0/0 | 1 | 1 | 5 (1) | 92 / 781KiB | 0.5 |
+| `spec-studio` | 44/2/1 | 30/14/0 | 1 | 1 | 34 (21) | 222 / 1.6MiB | 1.5 |
+| `sqlite-graph-mcp` | 28/3/2 | 23/5/0 | 3 | 2 | 18 (5) | 108 / 3.2MiB | 1.0 |
+| `streamscope` | 17/1/4 | 17/0/0 | 0 | 0 | 13 (2) | 64 / 466KiB | 0.5 |
+| **합계** | **582/35/108** | 365/210/5 | **15** | **13** | **269** (99) | **2,910 / 72.7MiB** | **43.2** |
+
+## 5. 브랜치 — 기본 외 240개, 이미 머지된 채 남은 141·미머지 99
+
+클론 시점 29개 리포의 브랜치는 기본 브랜치 29개를 포함해 **269개**(GitHub API 브랜치 목록과 같은 수)입니다. 기본 브랜치는 `main` 27곳, `master` 2곳(`Classy`·`confluence-studio`)입니다. 기본 브랜치를 뺀 **240개** 중 **141개(58.8%)가 HEAD에 이미 머지된 상태로 남아 있고**, 99개(41.3%)가 미머지입니다. `dependabot/*` 브랜치가 **72개(30.0%)로** 가장 많습니다. 접두어별로는 dependabot 72, `fix/` 60, `ci/` 25, `feat/` 23, `chore/` 21, `devin/` 11, `docs/` 8, `test/` 5, `agent/` 5, `instinct/` 3, `codeops/` 2이고, `output`·`developjik/…`·`codex/…`·`e3/…`·`e4/…`가 각 1개씩입니다.
+
+브랜치가 가장 많은 곳은 `spec-studio` 34개(미머지 21), `proofshot` 24개(4), `sqlite-graph-mcp` 18개(5), `damon-agent-core` 16개(7), `agentleak` 14개(2), `harness-bench`·`ksponco-goldentime`·`streamscope` 13개씩입니다. 미머지 브랜치가 많은 곳은 `spec-studio` 21, `livesay` 10, `assignment-map` 9, `agent-ui-guard`·`damon-agent-core`·`notify-action-hub` 7씩입니다. 반대로 기본 브랜치만 있는 리포는 5곳(`Classy`·`ballroom`·`developjik-bootcamp-archives`·`developjik-examy-archives`·`homebrew-tap`)입니다. `dependabot/*` 브랜치 72개는 열린 PR 35건보다 37개 많아, 닫히거나 머지된 뒤에도 브랜치가 남은 경우가 적지 않다는 것을 보여 줍니다. GitHub의 "Automatically delete head branches" 설정이 꺼져 있거나 수동으로 지우지 않은 결과로 보입니다.
+
+## 6. 템플릿·문서·태그·릴리스·버전 — 태그 15개(7리포)·Release 13개(6리포), 버전-태그 일치 4/23
+
+| 항목 | 보유 리포 | 리포 (수) |
+| --- | ---: | --- |
+| PR 템플릿 (`.github/pull_request_template.md`) | **0/29** | — |
+| 이슈 템플릿 (`.github/ISSUE_TEMPLATE/`) | 1/29 | `spec-studio` |
+| `CONTRIBUTING.md` | 2/29 | `damon-agent-core`·`notify-action-hub` |
+| 루트 `CHANGELOG.md` | 10/29 | `agent-ball`·`agent-ui-guard`·`agentleak`·`damon-agent-core`·`harness-bench`·`livesay`·`mcp-dual`·`proofshot`·`sqlite-graph-mcp`·`streamscope` |
+| git 태그 | 7/29 | `damon-agent-core` 7·`sqlite-graph-mcp` 3·`confluence-export-desktop`·`confluence-studio`·`notify-action-hub`·`skelekit`·`spec-studio` 각 1 |
+| GitHub Release (공개) | 6/29 | `damon-agent-core` 7·`sqlite-graph-mcp` 2·`confluence-export-desktop`·`confluence-studio`·`skelekit`·`spec-studio` 각 1 (+ 초안 1) |
+| `package.json`/`Cargo.toml` 버전 선언 | 23/29 | 0.x 19곳 · 그 외 4곳(`Classy` 1.0.0·`confluence-export-desktop` 2.0.0·`developjik.dev` 2.0.0·`notify-action-hub` 1.0.0) |
+
+725건의 PR이 오간 리포들인데 PR 템플릿은 **29개 리포 전부 0곳**입니다. 이슈 템플릿도 `spec-studio` 한 곳뿐이고, `CONTRIBUTING.md`는 `damon-agent-core`·`notify-action-hub` 두 곳입니다. CHANGELOG.md는 10곳이 있지만 그중 8곳(`agent-ball`·`agent-ui-guard`·`agentleak`·`harness-bench`·`livesay`·`mcp-dual`·`proofshot`·`streamscope`)은 git 태그·Release가 0이고, 반대로 Release가 있는 6곳 중 4곳(`confluence-export-desktop`·`confluence-studio`·`skelekit`·`spec-studio`)은 CHANGELOG.md가 없습니다. CHANGELOG 8곳은 패키지 버전(`0.1.1` 등)을 따라간 기록이지만 그 버전으로 태그를 찍지 않았습니다.
+
+태그는 7개 리포에 **15개**입니다 — `damon-agent-core` 7(`v0.1.0`·`v0.2.0`·`v0.3.0`·`v0.5.0`·`v0.6.0`·`v0.8.0`·`v0.9.0`: `v0.4.0`·`v0.7.0`은 건너뜀), `sqlite-graph-mcp` 3(`v0.3.0`–`v0.5.0`), `confluence-export-desktop`·`confluence-studio`·`spec-studio` 각 1(`v0.1.0`), `notify-action-hub` 1(`v2`), `skelekit` 1(`demo-video-v1`). semver 패턴은 13개(86.7%), 비semver 2개(`v2`·`demo-video-v1`), 프리릴리스 태그는 0개입니다. GitHub Release는 **공개 13개**(`damon-agent-core` 7·`sqlite-graph-mcp` 2·`confluence-export-desktop`·`confluence-studio`·`skelekit`·`spec-studio` 각 1)에 초안 1개(`confluence-export-desktop` `v0.1.0`, 같은 태그의 공개 Release가 따로 있음), 프리릴리스 0개입니다. 태그는 있는데 Release가 없는 것은 `sqlite-graph-mcp` `v0.3.0`과 `notify-action-hub` `v2` 2개입니다.
+
+버전과 태그의 관계는 이렇습니다. 매니페스트 버전을 선언한 리포는 **23곳**(19곳이 0.x)입니다. 이 중 최신 semver 태그와 버전이 일치하는 곳은 **4곳** — `confluence-studio` 0.1.0=`v0.1.0`, `damon-agent-core` 0.9.0=`v0.9.0`, `spec-studio` 0.1.0=`v0.1.0`, `sqlite-graph-mcp` 0.5.0=`v0.5.0`입니다. 불일치는 **2곳** — `confluence-export-desktop`은 `package.json`·`src-tauri/Cargo.toml`이 2.0.0인데 최신 태그가 `v0.1.0`이고, `notify-action-hub`은 1.0.0인데 태그가 `v2`(비semver)입니다. 나머지 **17곳**은 버전을 선언했지만 태그가 한 번도 없습니다. 버전도 태그도 없는 리포는 6곳(`developjik`·`developjik-bootcamp-archives`·`developjik-examy-archives`·`homebrew-tap`·`plugin`·`skelekit` — `skelekit`은 `demo-video-v1` 태그만 있음)입니다.
+
+## 7. 저장소 크기 — 추적 72.7MiB·팩 43.2MiB, 바이너리 27.5MiB와 산출물 18.3MiB
+
+29개 리포의 추적 blob은 **2,910파일 76,256,026바이트(72.7MiB)이고** 서브모듈 gitlink가 16개(아카이브 2곳)입니다. 전체 히스토리의 `.git` 팩은 합계 **43.2MiB**로, 가장 큰 곳은 `Classy` 14.06MiB(32.5%), `damon-chat-desk` 5.45MiB(12.6%), `agent-lounge` 3.27MiB, `damon-agent-core` 2.90MiB, `developjik.dev` 2.47MiB입니다. 추적 용량 최대 리포는 `Classy` 19.4MiB(전체의 26.6%), `notify-action-hub` 11.6MiB, `damon-chat-desk` 8.0MiB, `damon-agent-core` 4.6MiB, `developjik.dev` 3.8MiB이고, 가장 작은 곳은 `homebrew-tap` 2KiB·`developjik-examy-archives` 3KiB·`developjik-bootcamp-archives` 3KiB입니다.
+
+가장 큰 파일 10개는 이렇습니다 — 10개 합계 **23,164,982바이트(22.1MiB)로** 추적 전체의 30.4%입니다.
+
+| # | 파일 | 바이트 | 크기 |
+| ---: | --- | ---: | ---: |
+| 1 | `Classy/public/models/ssd_mobilenetv1_model-shard1` | 4,194,304 | 4.00MiB |
+| 2 | `Classy/public/models/face_recognition_model-shard1` | 4,194,304 | 4.00MiB |
+| 3 | `Classy/public/models/face_recognition_model-shard2` | 2,249,728 | 2.15MiB |
+| 4 | `Classy/public/models/weights.bin` | 2,154,432 | 2.05MiB |
+| 5 | `Classy/public/models/mtcnn_model-shard1` | 1,983,400 | 1.89MiB |
+| 6 | `notify-action-hub/notify-on-push/dist/index.js` | 1,686,094 | 1.61MiB |
+| 7 | `notify-action-hub/notify-on-release/dist/index.js` | 1,675,988 | 1.60MiB |
+| 8 | `notify-action-hub/notify-on-issue/dist/index.js` | 1,675,594 | 1.60MiB |
+| 9 | `notify-action-hub/notify-on-pr/dist/index.js` | 1,675,569 | 1.60MiB |
+| 10 | `notify-action-hub/notify-on-commit-comment/dist/index.js` | 1,675,569 | 1.60MiB |
+| | **합계** | **23,164,982** | **22.1MiB** |
+
+**바이너리는 160파일 28,799,281바이트(27.5MiB, 추적의 37.8%)입니다**. 확장자별로는 `png` 133파일 8,573,960바이트, 확장자 없는 파일 12개 14,700,462바이트(`Classy` 얼굴인식·객체탐지 모델 셰드), `wasm` 2개 2,859,487바이트(`sqlite-graph-mcp/vendor/tree-sitter-*.wasm`), `.bin` 1개 2,154,432바이트(`Classy/public/models/weights.bin`), `.icns` 2, `.webp` 2, `.ico` 4, `.mp3` 4입니다. 리포별로는 `Classy`가 19,198,473바이트(전체 바이너리의 66.7%)를 혼자 차지하고, `damon-chat-desk` 3,549,179, `sqlite-graph-mcp` 2,859,487, `confluence-studio` 1,077,877, `agent-ball` 554,926 순입니다.
+
+커밋된 산출물은 **217파일 19,233,557바이트(18.3MiB, 추적의 25.2%)입니다**. `coverage/`가 206파일 7,465,356바이트(7.1MiB)로 5개 리포에 있습니다 — `damon-chat-desk` 53파일 3,793,368바이트, `livesay` 43파일 1,171,017바이트, `agent-ui-guard` 36파일 935,635바이트, `agentleak` 36파일 907,727바이트, `ksponco-goldentime` 38파일 657,609바이트입니다. 커밋된 `dist/`는 `notify-action-hub`의 7개 액션 번들 7파일, **11,739,513바이트(11.2MiB)입니다**(`notify-on-push/dist/index.js` 1.68MB 등, 각 1.68MB 안팎). `Classy`에는 `.DS_Store` 4파일(28,688바이트)이 커밋돼 있습니다. 바이너리와 산출물이 겹치는 부분(커버리지 안 png 2,915바이트)을 빼면 **48,029,923바이트(45.8MiB)로 추적 72.7MiB의 63.0%입니다**. 그 밖에 `node_modules/`·`target/`·`__pycache__/`·`*.log`·`*.pyc`·`*.tsbuildinfo`·`*.map`는 0건이고, 벤더링된 최소화 JS 2개(`Classy/public/js/face-api.min.js` 586,845바이트, `damon-agent-core/src/hljs.min.js` 93,348바이트)가 있습니다. `.gitattributes`는 **0/29**, Git LFS를 쓰는 리포도 **0/29**입니다.
+
+## 8. 눈에 띄는 사례 — 긍정 7가지
+
+**1) `damon-agent-core` — 태그·Release·버전·CHANGELOG가 한 줄로 맞는 유일한 리포.** `v0.1.0`(9-16)–`v0.9.0`(11-22) 태그 7개, GitHub Release 공개 7개, `Cargo.toml` 버전 0.9.0과 최신 태그 `v0.9.0`이 일치하고, 루트 `CHANGELOG.md`와 `CONTRIBUTING.md`가 있습니다. Conventional 준수율도 168/180(93.3%)입니다.
+
+**2) `sqlite-graph-mcp` — 버전·태그·Release·CHANGELOG 4종 세트.** 태그 `v0.3.0`·`v0.4.0`·`v0.5.0`, Release `v0.4.0`·`v0.5.0`(v0.3.0만 Release 없음), `package.json` 0.5.0과 최신 태그 일치, `CHANGELOG.md`는 버전·날짜·변경 요약이 있습니다(`## 0.5.0 (2026-11-22)` 형태). `vendor/tree-sitter-*.wasm` 2파일 2.86MB를 추적하는 것은 바이너리지만, WASM 파서를 함께 배포해야 하는 이유가 분명한 사례입니다.
+
+**3) `spec-studio` — 유일한 이슈 템플릿 보유 리포.** 29개 리포 중 `.github/ISSUE_TEMPLATE/`를 둔 곳은 여기뿐이고, 태그 `v0.1.0`·Release 1개·`package.json` 0.1.0이 일치합니다. 다만 web UI 커밋 163개와 미머지 브랜치 21개로 다른 지표는 가장 나쁜 편이어서, 규약과 정리가 엇갈리는 대표 사례입니다.
+
+**4) Conventional 100% 소형 리포 3곳 — `ballroom` 8/8, `developjik-bootcamp-archives` 6/6, `developjik-examy-archives` 4/4.** 커밋이 적어 web UI 문구의 영향을 받지 않은 곳들이지만, 모든 커밋 제목이 타입을 지킵니다.
+
+**5) 봇 커밋의 일관 규칙 — `github-actions` 822커밋.** `ksponco-goldentime`의 `chore: 실시간 주차현황 스냅샷 갱신` 612개, `developjik`의 `chore: 3D contribution graph 갱신` 97개, `assignment-map`의 `chore(news)`·`chore(readme)`·`chore(queue)` 103개처럼 반복 자동 커밋이 Conventional 접두어를 지켜 히스토리를 읽기 좋게 만듭니다. 봇 Conventional 준수율 1,025/1,059(96.8%)의 대부분이 여기서 나옵니다.
+
+**6) AI 동반 작성자 표기 — `Co-authored-by:` 117커밋.** Devin 42·본인 41·dependabot 37·Claude 12·OpenBot 5 트레일러가 붙어 있고, Devin은 15개 PR(14 머지)·38커밋, `Codex`는 `confluence-export-desktop` 4커밋을 남겼습니다. 누가(사람인지 에이전트인지) 만든 변경인지 커밋 메시지에 남기는 관행이 자리 잡고 있습니다.
+
+**7) CHANGELOG.md를 태그 없이도 꾸준히 갱신하는 8개 리포.** `agent-ball`·`agent-ui-guard`·`agentleak`·`harness-bench`·`livesay`·`mcp-dual`·`proofshot`·`streamscope`는 `0.1.0`→`0.1.1` 같은 패키지 버전 단위로 CHANGELOG를 유지합니다(예: `agent-ball` `## 0.1.1`의 `--needs-human` 검증 수정 등). 여기에 git 태그·Release만 붙이면 §6의 빈 칸이 절반쯤 채워집니다. `developjik.dev`는 squash 머지 88건의 커밋 제목 끝에 PR 번호(`(#119)`)를 남겨 PR↔커밋 추적이 쉽습니다.
+
+## 9. 개선 후보와 트레이드오프 10가지
+
+1. **PR 템플릿이 0/29입니다.** 725건의 PR이 오갔는데 리포 어디에도 `.github/pull_request_template.md`가 없습니다. `developjik.dev` 119·`assignment-map` 41·`spec-studio` 47·`proofshot` 41처럼 PR이 많은 곳은 "무엇을·왜·검증·위험" 4줄 템플릿만 있어도 리뷰와 이력이 좋아집니다. 트레이드오프: 혼자 보는 리포에서는 빈 항목을 지우는 비용이 생기니 dependabot PR에는 적용하지 않아도 됩니다.
+2. **GitHub web UI 기본 문구 768건(사람 커밋의 36.7%)이 Conventional 준수율을 끌어내립니다.** `proofshot` 155·`spec-studio` 163·`streamscope` 88·`agentleak` 78·`harness-bench` 55가 대표이고 `Update README.md` 77·`Update cli.ts` 26·`Update README.ko.md` 25가 반복됩니다. 로컬에서 Conventional로 커밋하거나, `developjik.dev`처럼 squash 후 PR 제목으로 남기면 커밋 메시지가 정상화됩니다. 트레이드오프: 급한 README·오타 수정에 web UI가 빠르므로, "PR 제목만 규칙을 지키게" 하고 PR 내부 커밋은 자유롭게 두는 느슨한 규칙이 현실적입니다.
+3. **사람 신원이 10개 (이름,이메일) 조합으로 흩어져 있고, 514커밋(24.6%)이 GitHub noreply가 아닌 주소입니다.** Gmail 466·Mac 호스트 로컬 47·회사 도메인 1로, 공개 리포 히스토리에 개인·회사 주소가 그대로 남아 있습니다. `git config --global user.email`을 GitHub noreply로 통일하고 `.mailmap`로 과거 표기를 합치면 기여자 집계가 한 사람으로 모입니다. 트레이드오프: 과거 커밋을 재작성하지 않고 mailmap·기본 설정만 바꾸는 게 안전하며, 이미 공개된 주소는 지워지지 않습니다.
+4. **브랜치 정리 — 기본 외 240개 중 141개(58.8%)가 이미 머지된 채 남아 있습니다.** 미머지 99개 중 `spec-studio` 21·`livesay` 10·`assignment-map` 9·`agent-ui-guard`·`damon-agent-core`·`notify-action-hub` 7씩이고, `dependabot/*` 브랜치가 72개입니다. GitHub의 "Automatically delete head branches"를 켜고, 미머지 99개는 이력 확인 후 닫는 것이 안전합니다. 트레이드오프: 출시 전 스파이크·보관용 브랜치는 남길 수 있으니 `tmp/`·`chore/` 접두어부터 정리하는 순서가 낫습니다.
+5. **태그·Release·매니페스트 버전이 따로 놉니다.** 23개 버전 선언 중 최신 태그와 일치가 4곳·불일치 2곳(`confluence-export-desktop` 2.0.0 vs `v0.1.0`, `notify-action-hub` 1.0.0 vs `v2`)·태그 없음 17곳이고, `confluence-export-desktop`에는 공개 `v0.1.0`과 같은 태그의 초안 Release가 하나 더 있습니다. `damon-agent-core`·`sqlite-graph-mcp`처럼 버전 범프 PR에서 태그·Release까지 한 번에 찍는 흐름을 복제하고, 초안 Release는 지우거나 발행합니다. 트레이드오프: 아직 0.x인 도구 17곳에 전부 태그를 다는 것은 과하므로, 외부에 보여 줄 리포(릴리스 의도가 있는 곳)부터 시작합니다.
+6. **CHANGELOG.md 10곳 중 8곳은 태그·Release가 0이고, Release 6곳 중 4곳은 CHANGELOG가 없습니다.** 두 집합을 맞춰야 합니다 — CHANGELOG가 있는 8곳은 그 버전으로 `v0.1.x` 태그를 찍고 Release 본문을 CHANGELOG에서 끌어오고, Release가 있는 4곳(`confluence-export-desktop`·`confluence-studio`·`skelekit`·`spec-studio`)은 CHANGELOG.md를 둡니다. 트레이드오프: 수동 릴리스 기록이 부담이면 태그 Release 본문에 3줄 요약만 남겨도 충분합니다.
+7. **대용량 바이너리 — `Classy`의 모델 셰드 5개(14.1MiB)와 `weights.bin` 2.1MiB.** `Classy`는 2026-11-22 아카이브된 부트캠프 프로젝트라 그대로 두어도 되지만, 활성 리포가 같은 크기의 모델을 담으면 Release asset·Git LFS·외부 호스팅으로 옮기는 편이 낫습니다. `.gitattributes`가 0/29이므로 `* text=auto eol=lf`와 `*.png binary`·`*.wasm binary` 정도는 어느 리포든 무해하게 넣을 수 있습니다. 트레이드오프: Git LFS는 저장소 밖 대역폭·용량 쿼터를 쓰고 clone 설정이 하나 늘어나니, 정말 큰 바이너리를 계속 둘 리포에만 씁니다.
+8. **커밋된 산출물 — `notify-action-hub`의 `dist/` 7파일 11.2MiB와 `coverage/` 206파일 7.1MiB.** GitHub Actions의 JavaScript 액션은 빌드된 `dist/index.js`를 저장소에 커밋해야 동작하므로 `dist/`는 남기되, 의존성 범프 PR이 51,340줄로 부풀지 않도록 번들 diff를 분리하거나 압축을 검토합니다. `coverage/`는 `damon-chat-desk` 53·`livesay` 43·`ksponco-goldentime` 38·`agent-ui-guard` 36·`agentleak` 36파일로 5개 리포에 있으니 git에서 빼고 CI 아티팩트·Pages로 옮기고, `Classy`의 `.DS_Store` 4파일은 지웁니다. 트레이드오프: `coverage/`를 GitHub Pages에 올려 리뷰 링크로 쓰던 리포는 링크가 바뀝니다.
+9. **머지 방식이 merge 365·squash 210·rebase 5로 섞여 있습니다.** merge 커밋 중 16개는 `Merge remote-tracking branch 'origin/main'` 같은 브랜치 동기화 머지이고, `spec-studio`의 머지 커밋 5개는 HEAD에서 도달할 수 없으며 2개는 개체가 사라졌습니다. 새 작업은 squash로 통일(`developjik.dev` 88건처럼 PR 번호를 제목에 남김)하고 `git pull --rebase`를 기본으로 하면 히스토리가 선형으로 유지됩니다. 트레이드오프: PR별 개별 커밋 이력이 사라지므로, 큰 기능 브랜치는 PR 안의 커밋 요약을 본문에 남겨야 합니다.
+10. **사람 Conventional 준수율 66.6%(web UI 제외)를 올리는 가장 싼 장치.** 새 인프라 없이 PR 제목만 검사하는 1줄 CI(`feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert|post` 접두어, `developjik.dev`의 `post:`는 허용 목록에 추가)를 권합니다. 커밋 단위 commitlint보다 PR 제목 검사가 가볍고 squash 머지와 궁합이 맞습니다. 트레이드오프: 1인 개발에서 강제 게이트는 드롭·우회를 부르니 경고만 남기는 비차단 모드부터 켜는 게 맞습니다.
+
+## 10. 개선 우선순위 10줄
+
+1. **머지된 브랜치 141개부터 정리하십시오.** GitHub "Automatically delete head branches"를 24개 리포에 켜고, 미머지 99개는 이력 확인 후 닫습니다 — 우선 `spec-studio` 21·`livesay` 10·`assignment-map` 9.
+2. **725건의 PR에 템플릿이 없습니다.** `developjik.dev`·`assignment-map`·`spec-studio` 공통 `.github/pull_request_template.md` 4줄(`무엇을`·`왜`·`검증`·`위험`)을 넣으십시오.
+3. **커밋 신원을 하나로 합치십시오.** `git config user.email`을 GitHub noreply로 통일하고 `.mailmap`로 10개 조합(이름 6·이메일 5)을 합칩니다 — 공개 히스토리에 Gmail 466·Mac 로컬 47·회사 도메인 1 커밋이 남아 있습니다.
+4. **버전-태그 불일치 2곳을 정리하십시오.** `confluence-export-desktop` 2.0.0과 `v0.1.0`을 맞추고 초안 Release `v0.1.0`을 삭제하거나 발행, `notify-action-hub` 1.0.0과 `v2` 중 하나로 통일.
+5. **`damon-agent-core`(7태그↔7Release↔CHANGELOG)와 `sqlite-graph-mcp`의 릴리스 흐름을 복제하십시오.** CHANGELOG만 있고 태그 0인 8개 리포와 Release만 있고 CHANGELOG 없는 4개 리포(`confluence-export-desktop`·`confluence-studio`·`skelekit`·`spec-studio`)를 먼저 맞춥니다.
+6. **`coverage/` 206파일 7.1MiB를 git에서 빼고 CI 아티팩트로 옮기십시오** — `damon-chat-desk` 53·`livesay` 43·`ksponco-goldentime` 38·`agent-ui-guard` 36·`agentleak` 36. `Classy`의 `.DS_Store` 4파일 삭제.
+7. **리포 루트에 `.gitattributes`를 넣으십시오** — `* text=auto eol=lf`, `*.png binary`, `*.wasm binary` (현재 0/29). LFS는 큰 바이너리를 계속 둘 리포만 검토하고, 아카이브 `Classy`는 그대로 둡니다.
+8. **web UI 커밋 대신 로컬·에이전트로 Conventional 커밋을 쓰거나 PR 제목을 규칙에 맞추십시오** — `Update README.md` 77·`Update cli.ts` 26·`Update README.ko.md` 25가 대표. PR 제목 접두어 검사 1줄을 비차단으로 시작합니다.
+9. **`notify-action-hub`의 dependabot 닫힘 50건을 줄이십시오.** 73 PR 중 53건이 닫힘이고, 열린 PR 35건 전부가 dependabot입니다 — 그룹 범프 설정을 켜고 열린 35건을 한 번에 처리합니다.
+10. **머지 전략을 정하십시오.** merge 365 vs squash 210 vs rebase 5 — 새 작업은 squash(`developjik.dev` 88건)로 통일하고 `git pull --rebase`를 기본으로 해 브랜치 동기화 머지 16개·HEAD 밖 머지 커밋 5개(`spec-studio`)·개체 소실 2개를 재발시키지 않습니다.
+
+## 11. 검증 방법과 한계
+
+- **범위**: 2026-12-22 0시 15분경 KST, `developjik` 공개·비포크 리포 29개 기본 브랜치 `HEAD` — `Classy` `eb87864`(아카이브) · `agent-ball` `95bc496` · `agent-eye` `dc86884` · `agent-lounge` `8aa0edd` · `agent-ui-guard` `86d511f` · `agentleak` `e6c19f5` · `assignment-map` `09466c0` · `ballroom` `a5b54f1` · `confluence-export-desktop` `4b1e054` · `confluence-studio` `f5e750d` · `damon-agent-core` `236f041` · `damon-chat-desk` `bbf0d74` · `developjik` `1391a69` · `developjik-bootcamp-archives` `adce651` · `developjik-examy-archives` `99fe03b` · `developjik.dev` `33567dc` · `harness-bench` `00d4c26` · `homebrew-tap` `a12e9e9` · `ksponco-goldentime` `c1c2c57` · `livesay` `d2d3ccf` · `mcp-dual` `04d2c82` · `notify-action-hub` `59c230f` · `plugin` `8ce937e` · `plugin-tools` `824245d` · `proofshot` `f5bb449` · `skelekit` `9743580` · `spec-studio` `6cebcbd` · `sqlite-graph-mcp` `45db35b` · `streamscope` `cab5e71`. 비공개 리포·포크는 제외했습니다.
+- **확인 방법**: 29개 리포를 §2의 `pinned-repos.txt` SHA로 **전체 히스토리 클론**해 체크아웃하고, 이 글 §2 코드 블록에서 `ep47_audit.py`를 그대로 추출해 실행해 아래 출력이 본문 수치와 일치함을 확인했습니다 — `repos 29 | tracked files 2910 gitlinks 16 bytes 76256026 (72.7 MiB) | git pack 43.2 MiB`, `commits 3530 | merge 376 | non-merge 3154 | range 2020-10-16 .. 2026-12-21`, `classes human 2091 bot 1059 ai 4 | bots {'dependabot': 199, 'devin': 38, 'github-actions': 822}`, `identities pairs 16 | human pairs 10 names 6 emails 5 | human email noreply 1577 other 514`, `conventional 1910/3154 (60.6%) | bot 1025/1059 | human 881/2091 | human-nonwebui 881/1323 (66.6%)`, `webui-messages 768`, `language korean 1235 (39.2%) english 1918 other 1 | human-nonwebui korean 509 / 1323`, `subject length mean 39.0 median 31 max 588 over72 242`, `vague 5 | bodies 788 | coauthor commits 117`, `prs 725 | merged 582 closed 108 open 35 | repos with prs 24`, `authors human 364 dependabot 346 devin 15`, `merge method merge 365 squash 210 rebase 5 missing 2`, `pr head merge commits in HEAD 360 | merge-method not in HEAD 5 | all merge commits in HEAD 376`, `pr size files mean 5.7 median 2.0 max 139 | lines mean 609.8 median 108.5 max 51340`, `ttm(min) median 43.7 mean 1035.1 max 54422.4 | <5m 106 <1h 439 <1d 520`, `templates pr 0 issue 1 contributing 2`, `branches non-default 240 (default 29) | merged into HEAD 141 | unmerged 99 | master default 2`, `tags 15 in 7 repos | semver 13 non-semver 2 prerelease 0`, `releases published 13 draft 1 prerelease 0 | repos with releases 6`, `changelog 10 repos | manifest versions 23 | version vs latest tag {'no_tag': 17, 'mismatch': 2, 'match': 4, 'no_manifest': 6}`, `binary 160 files 28799281 bytes (27.5 MiB / 37.8%)`, `top10 sum 23164982`, `artifacts coverage 206 files 7465356 bytes | dist 7 files 11739513 bytes | ds_store 4 files 28688 bytes`, `gitattributes 0 | lfs repos 0`. 이 밖에 PR 작성자별 상태·크기·병합 시간(표), 머지 커밋과 PR의 대응, `notify-action-hub` PR 73건의 구성, 커밋 신원 10조합, `Co-authored-by` 트레일러 5종, `coverage/` 5개 리포의 파일·바이트, Top 10 파일 경로는 같은 클론과 같은 시점 GraphQL 응답에서 직접 확인했습니다.
+- **확인하지 못한 것·한계**: (1) **커밋 범위는 기본 브랜치 HEAD에서 도달 가능한 커밋만**입니다 — 다른 브랜치·태그에만 있는 커밋과 삭제된 브랜치의 커밋은 커밋 집계에 없습니다. 그래서 `spec-studio`의 다른 브랜치(`e3/v2`·`e4/v2-f0` 등)에만 있는 머지 커밋 5개는 커밋 수(3,530)에는 안 들어가고 PR 분류에서만 드러납니다. (2) **PR·Release 데이터는 2026-12-22 00:15 KST 시점 GitHub GraphQL API 응답**입니다 — pinned SHA 클론만으로는 재현되지 않고 `gh` 인증이 필요합니다. 이 글의 PR이 머지된 뒤에는 `developjik.dev` PR이 1건 늘고(119→120), dependabot이 그사이 PR을 열거나 닫으면 수치가 달라집니다. (3) **머지 방식 분류는 추정**입니다 — GitHub API는 머지 방식을 주지 않아 머지 커밋의 부모 수(2개 이상이면 merge), 1부모이면 메시지 끝 `(#번호)` 유무로 squash/rebase를 나눴습니다. `missing` 2건(`assignment-map` #18·`plugin` #2)은 머지 커밋 개체가 클론에 없어 판정하지 못한 값이고, HEAD 밖 머지 커밋 5건(`spec-studio`)도 다른 브랜치에만 남아 있습니다. (4) **Conventional 판정은 제목 정규식**만 봅니다 — 본문의 `BREAKING CHANGE`, `post:` 같은 자체 타입(`developjik.dev` 88건)은 비준수로 셌으며, 머지 커밋은 분모에서 뺐습니다. (5) **언어 분류는 제목 기준 단순 규칙**입니다 — 한글 음절이 있으면 한글(영문 접두어 `feat:`가 붙은 한글 메시지도 한글), 없고 영문자가 있으면 영문, 기호만(`~`) 있으면 기타입니다. (6) **제목 길이**는 유니코드 문자 수이고 72자 초과는 72자를 넘는 제목 수입니다. (7) **바이너리 판정은 휴리스틱**입니다 — 앞 8,192바이트 UTF-8 디코딩 실패·제어 문자·확장자 목록(`png`·`wasm`·`bin` 등) 기준이라, 텍스트처럼 디코딩되는 압축·데이터 파일은 안 잡히고 비UTF-8 텍스트는 잡힐 수 있습니다. (8) **크기**: 추적 파일은 `git ls-tree -r -l HEAD` blob 크기 합(서브모듈 gitlink 16 제외), `.git` 팩은 `git count-objects -vH`의 `size-pack`(전체 히스토리)입니다 — 전체 클론 기준이며 클론 시점·git 버전에 따라 팩 크기는 조금 다를 수 있습니다. (9) **산출물 판정은 경로 패턴**(`coverage/`·`dist/`·`.DS_Store`)만 봅니다 — `plugin-tools/plugins/plugin-builder/build/` 57파일은 CommonJS 빌더 소스라 넣지 않았고, 벤더링된 최소화 JS 2개는 바이너리·벤더로만 셌습니다. `node_modules/`·`target/`·`__pycache__/`·`*.log`·`*.pyc`·`*.tsbuildinfo`·`*.map`는 0건입니다. (10) **버전**은 루트 `package.json`의 `version`, 없으면 루트 `Cargo.toml`의 `[package] version`을 썼고, `confluence-export-desktop`·`confluence-studio`의 `src-tauri/Cargo.toml` 버전은 루트 `package.json`과 같은 값(2.0.0·0.1.0)임을 확인했습니다. `skelekit`은 매니페스트 버전 없이 `demo-video-v1` 태그만 있어 `no_manifest`입니다. 태그 semver는 `v?X.Y.Z`(+선택 pre/build) 정규식, 버전-태그 일치는 최신 semver 태그의 숫자 비교로 판정했습니다. (11) **브랜치**는 클론 시점 `refs/remotes/origin/*` 기준(GitHub API 목록과 같은 총 269개)이고, "머지됨"은 `git merge-base --is-ancestor`로 HEAD 포함 여부만 봤습니다 — 미머지 브랜치가 어떤 PR과 연결되는지는 세지 않았습니다.
+
+이번 29개 리포의 Git 위생을 가로지르면 그림이 또렷합니다. **커밋은 봇과 에이전트가 규칙을 지키고 사람은 GitHub web UI와 신원 분산에 흔들리며, PR은 빠르게 머지되지만 템플릿·브랜치 정리·태그·Release는 거의 비어 있고, 저장소 무게는 `Classy` 모델 셰드와 `notify-action-hub` dist·5개 리포의 coverage에 쏠려 있습니다.** 반대로 `damon-agent-core`의 태그·Release·CHANGELOG·버전 정렬, `sqlite-graph-mcp`의 버전 4종 세트, `developjik.dev`의 squash 제목 PR 번호, 117개 커밋의 AI 동반 작성자 표기는 다른 리포가 그대로 가져다 쓸 수 있는 작은 기준선입니다. 고칠 수 있는 곳은 대부분 설정 한 줄·파일 하나입니다 — `.github/pull_request_template.md`, `.gitattributes`, "Automatically delete head branches", `git config user.email`, 태그 하나, 초안 Release 하나. 머지된 브랜치 141개와 web UI 커밋 768개를 어떻게 다룰지부터 정하면, "커밋이 쌓인다"가 "히스토리가 관리된다"에 가까워질 겁니다.
+
+- 함께 보기: [에러 처리·로깅·관측성 횡단 실측기](/posts/error-handling-logging-cross-repo-audit) · [의존성·락파일 위생 횡단 실측기](/posts/dependency-lockfile-hygiene-cross-repo-audit) · [시크릿·환경변수 위생 횡단 실측기](/posts/secrets-env-hygiene-cross-repo-audit) · [TypeScript·린트·빌드 툴체인 횡단 실측기](/posts/ts-lint-build-toolchain-cross-repo-audit) · [접근성(a11y) 횡단 실측기](/posts/a11y-cross-repo-audit) · [GitHub Actions 워크플로 위생 횡단 실측기](/posts/github-actions-workflow-hygiene-cross-repo-audit) · [README·문서 드리프트 횡단 실측기](/posts/readme-doc-drift-cross-repo-audit) · [테스트 스택·CI 게이트 횡단 실측기](/posts/test-stack-ci-gates-cross-repo-audit) · [npm 배포·패키징 횡단 실측기](/posts/npm-publish-packaging-cross-repo-audit) · [SQLite 4종 횡단 비교기](/posts/sqlite-four-ways-cross-repo-audit) · [공개 리포 29개 Dependabot·CI 횡단 실측기](/posts/dependabot-ci-cross-repo-audit) · [AI 코드 리뷰어 실전 성적표](/posts/ai-code-reviewers-field-report) · [streamscope 구축기](/posts/streamscope-build-log) · [spec-studio 후속 운영기](/posts/spec-studio-operations-build-log) · [confluence-export-desktop 구축기](/posts/confluence-export-desktop-build-log) · [confluence-studio 구축기](/posts/confluence-studio-build-log) · [damon-agent-core 구축기](/posts/damon-agent-core-build-log) · [damon-chat-desk 후속 운영기](/posts/damon-chat-desk-operations-build-log) · [agent-lounge 구축기](/posts/agent-lounge-build-log) · [ballroom 구축기](/posts/ballroom-build-log) · [ksponco-goldentime 한 달 무서버 운영기](/posts/ksponco-goldentime-operations-build-log) · [assignment-map 한 달 운영기](/posts/assignment-map-operations-build-log)
+
