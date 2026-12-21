@@ -374,8 +374,11 @@ EXCLUDED = collections.Counter()
 INLINE_TEST_FILES = collections.Counter()
 RUST_PER = collections.defaultdict(collections.Counter)
 
-APM_RE = re.compile(r'\b(sentry|opentelemetry|posthog|datadog|dd-trace|newrelic|bugsnag|rollbar|'
-                    r'pino|winston|consola|bunyan|log4js|tslog|signale|loglevel|loguru|structlog)\b')
+APM_SRC_RE = re.compile(r'\b(sentry|opentelemetry|posthog|datadog|dd-trace|newrelic|new relic|bugsnag|rollbar|'
+                        r'pino|winston|consola|bunyan|log4js|tslog|signale|loguru|structlog)\b', re.I)
+LOGLEVEL_SRC_RE = re.compile(r'\bloglevel\b')
+APM_DEP_RE = re.compile(r'\b(sentry|opentelemetry|posthog|datadog|dd-trace|newrelic|bugsnag|rollbar|'
+                       r'pino|winston|consola|bunyan|log4js|tslog|signale|loglevel|loguru|structlog)\b')
 HEALTH_ROUTE_RE = re.compile(
     r'''\.route\(\s*"/(health|healthz|ready|readyz|metrics)"'''
     r'''|(?:pathname|path)\s*===?\s*['"]/(?:api/)?(healthz?|readyz?|metrics)['"]'''
@@ -498,7 +501,7 @@ for repo in REPOS:
                 for hm in HEALTH_ROUTE_RE.finditer(raw):
                     HEALTH_ROUTES.append(f"{repo}/{rel}:{line_no(raw, hm.start())} "
                                          f"{next(g for g in hm.groups() if g)}")
-                if APM_RE.search(m):
+                if APM_SRC_RE.search(m) or LOGLEVEL_SRC_RE.search(m):
                     APM_HITS.append(f'{repo}/{rel}')
             PER[repo].update(jsr)
 
@@ -543,7 +546,7 @@ for repo in REPOS:
                 for hm in HEALTH_ROUTE_RE.finditer(raw):
                     HEALTH_ROUTES.append(f"{repo}/{rel}:{line_no(raw, hm.start())} "
                                          f"{next(g for g in hm.groups() if g)}")
-                if APM_RE.search(raw):
+                if APM_SRC_RE.search(raw) or LOGLEVEL_SRC_RE.search(raw):
                     APM_HITS.append(f'{repo}/{rel}')
 
         elif lang == 'py':
@@ -562,7 +565,7 @@ for repo in REPOS:
                 for hm in HEALTH_ROUTE_RE.finditer(raw):
                     HEALTH_ROUTES.append(f"{repo}/{rel}:{line_no(raw, hm.start())} "
                                          f"{next(g for g in hm.groups() if g)}")
-                if APM_RE.search(raw):
+                if APM_SRC_RE.search(raw) or LOGLEVEL_SRC_RE.search(raw):
                     APM_HITS.append(f'{repo}/{rel}')
 
 # package.json·Cargo.toml 의존성 이름에서 APM·구조화 로거 확인
@@ -577,7 +580,7 @@ for repo in REPOS:
                 continue
             for sec in ('dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'):
                 for k in (d.get(sec) or {}):
-                    if APM_RE.search(k):
+                    if APM_DEP_RE.search(k):
                         DEPS_HITS.append(f'{repo}/{rel}:{k}')
         elif p.name == 'Cargo.toml' and not FIXTURE.search(rel) and p.is_file():
             t = p.read_text(encoding='utf-8', errors='replace')
