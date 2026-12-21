@@ -1,0 +1,633 @@
+---
+title: '의존성·락파일 위생 횡단 실측기 — 29개 리포 락파일 33개·엔진 미선언 8곳·TS 7.0.2 15곳·coverage 206파일'
+date: '2026-12-21'
+description: '2026-12-21 18시 20분경 KST에 developjik 공개·비포크 리포 29개(아카이브 Classy 포함)의 기본 브랜치 HEAD에서 추적 파일 2,924개를 읽어 매니페스트·락파일·패키지 매니저·엔진 핀·라이선스 위생을 실측했습니다. package.json은 24개 리포 45개, Cargo.toml은 3개 리포에 있고 JS 락파일 28개(npm 23·pnpm 4·yarn 1)와 Cargo.lock 5개로 총 33개입니다. 버전별로는 npm v3 22·npm v1 1(Classy)·yarn v1 1(Classy)·pnpm 9.0 4·Cargo v4 5이고, 락파일 항목은 Node 4,383개(npm 2,851·pnpm 1,428·yarn 104)와 Rust 크레이트 1,467개입니다. 24개 JS 리포 전부와 3개 Rust 리포 전부가 락파일을 가지며, 22개 리포 CI가 npm ci 51스텝·pnpm install --frozen-lockfile 8스텝으로 락파일을 강제하고 락파일을 무시하는 설치 명령은 0건입니다. 의존성이 선언된 매니페스트 41개와 락파일 선언도 불일치 0건입니다. 반면 JS 리포 24곳 중 engines.node 선언은 16곳, .nvmrc는 11곳, 둘 다 없는 리포는 8곳이고 packageManager 선언은 3/24, .npmrc는 0/29입니다. TypeScript는 직접 선언한 20개 리포 중 15곳이 7.0.2·5곳이 5.9.3이고, vite는 직접 선언 8곳에서 3종·락파일 전체 20곳에서 7종, react는 9곳 중 7곳이 19.3.1·2곳이 18.3.1, @types/node는 3종, vitest는 5.1.2 14곳·3.2.7 1곳, better-sqlite3는 2종입니다. overrides·resolutions·pnpm overrides·Cargo patch는 0건이고 workspace:* 16(spec-studio)·npm: 별칭 1(mcp-dual)·git/file/link 의존성은 0건입니다. Classy는 npm v1과 yarn v1 락파일이 공존하며 같은 이름 85개 중 33개 버전이 다르고 8개는 yarn에만·3개는 npm에만 있습니다. LICENSE는 27/29(28파일: MIT 25·Apache-2.0 3)이고 Classy의 package.json license는 ISC로 LICENSE MIT와 어긋나며 7개 JS 리포와 2개 Cargo.toml에 license 필드가 없습니다. private: true는 45개 매니페스트 중 20개, 명시적 false 1개(agentleak), 미선언 24개입니다. 추적된 node_modules는 0개이나 coverage/ 206파일이 5개 리포에 커밋돼 있고 .gitignore에도 없습니다. notify-action-hub의 dist/ 7파일은 의도된 액션 번들이고 plugin-tools의 build/ 57파일은 소스 트리입니다.'
+tags: ['의존성', 'Node.js', 'CI/CD', '운영', '품질']
+series: 'build-logs'
+seriesPart: 45
+---
+
+# 의존성·락파일 위생 횡단 실측기 — 29개 리포 락파일 33개·엔진 미선언 8곳·TS 7.0.2 15곳·coverage 206파일
+
+[시크릿·환경변수 위생 횡단 실측기](/posts/secrets-env-hygiene-cross-repo-audit)(EP 44)가 29개 리포의 비밀 파일·히스토리·시크릿 스캐너를, [TypeScript·린트·빌드 툴체인 횡단 실측기](/posts/ts-lint-build-toolchain-cross-repo-audit)(EP 43)가 타입·린트 설정을 쟀습니다. 이번 EP 45는 같은 29개 리포의 **의존성 선언·락파일·패키지 매니저·엔진 핀·라이선스**입니다 — 어떤 락파일을 쓰는지, 락파일이 실제로 몇 개 패키지를 고정하는지, Node·Rust 런타임 하한을 어디에 적어 두었는지, 직접 의존성이 얼마나 겹치고 버전이 얼마나 갈렸는지, 라이선스·private·무시 설정이 맞는지를 29개 리포 전수로 잽니다. EP 43과 겹치지 않도록 타입·린트·빌드 설정 자체는 다시 보지 않고 패키지 버전 고정만, EP 44와 겹치지 않도록 `.npmrc`·설치 스크립트·의존성 파일은 시크릿이 아닌 위생 관점만 봤습니다.
+
+이 글은 2026년 12월 21일 18시 20분경(KST)에 `developjik` 공개·비포크 리포 **29개**(아카이브 `Classy` 포함)의 기본 브랜치 `HEAD`를 클론해 쓴 기록입니다. 추적 파일 2,924개, 그중 `package.json` 45개(24개 리포)와 `Cargo.toml` 3개(3개 리포)를 매니페스트로 잡았고, `node_modules`·테스트 픽스처(`test/fixtures/`의 `package.json` 7개·락파일 1개)는 집계에서 뺐습니다. 수치는 모두 클론한 원문과 `git ls-files`·`git log` 출력에서 직접 센 값이고, 추정한 락파일이나 엔진 값은 없습니다.
+
+결론부터 말하면 이렇습니다. **락파일은 빠짐없이 있고 낡지 않았지만, 런타임을 고정하는 장치는 절반입니다.** JS 리포 24/24·Rust 리포 3/3이 락파일을 가지고, 의존성이 선언된 매니페스트 41/41이 락파일과 정확히 일치하며, CI 설치 명령 59스텝(`npm ci` 51·`pnpm install --frozen-lockfile` 8)은 전부 락파일을 강제합니다 — 락파일을 무시하는 `npm install`·`yarn install`·`bun install`은 0건입니다. 그런데 JS 리포 24곳 중 `engines.node`를 선언한 곳은 16곳, `.nvmrc`는 11곳뿐이고 **둘 다 없는 리포가 8곳**입니다(`Classy`·`assignment-map`·`confluence-export-desktop`·`confluence-studio`·`damon-chat-desk`·`developjik.dev`·`ksponco-goldentime`·`skelekit`). `packageManager` 선언은 3/24(모두 pnpm)이고 `.npmrc`는 29곳 전부 0개라 `engine-strict`로 하한을 강제하는 곳도 없습니다. 가장 눈에 띄는 어긋남은 **`Classy`의 중복 락파일**입니다 — 2020-10-16의 `package-lock.json`(v1) 위에 2022-03-07에 `yarn.lock`(v1)이 추가돼 같은 이름 85개 중 33개 버전이 서로 다릅니다. 그리고 **TypeScript는 20개 리포 중 15곳이 7.0.2로 올라갔는데 5곳은 5.9.3**, **vite는 락파일 전체 20곳에 7가지 버전**(직접 선언 8곳만 봐도 3종), **react도 9곳 중 2곳이 18.3.1**에 남아 있습니다. 라이선스는 27/29가 `LICENSE`를 갖췄지만 `Classy`는 `package.json`이 `ISC`라 `MIT` 파일과 어긋나고, 7개 JS 리포·2개 Cargo.toml에는 license 필드가 없습니다. 빌드 산출물은 `node_modules`가 0개로 깨끗하지만 **`coverage/` 206파일이 5개 리포에 커밋**돼 있고 `.gitignore`에도 없습니다.
+
+이 글의 순서는 ① 한눈에 — 10개 지표 ② 수집 범위와 재현 명령 ③ 락파일 스코어카드 ④ 런타임·엔진 핀 ⑤ 의존성 규모와 락파일 볼륨 ⑥ 공통 패키지 버전 파편화 ⑦ 매니페스트↔락파일 동기화와 중복 락파일 ⑧ 라이선스·private·`.npmrc`·추적 산출물 ⑨ 어긋남·리스크 10가지 ⑩ 개선 우선순위 10줄 ⑪ 검증 방법과 한계입니다.
+
+## 1. 한눈에 — 29개 리포, 10개 지표
+
+| 구분 | 실측값 (2026-12-21 18:20 KST) |
+| --- | --- |
+| 범위 | `developjik` 공개·비포크 리포 **29곳**(아카이브 1 `Classy` 포함) · 추적 파일 **2,924개** · `package.json` **45개/24리포** · `Cargo.toml` **3리포** |
+| 락파일 | 총 **33개** — npm **23**(v3 22·v1 1) · pnpm **4**(9.0) · yarn **1**(v1, `Classy`) · Cargo **5**(v4). JS 24/24·Rust 3/3 리포가 락파일 보유, 6개 리포가 복수 락파일. 락파일 항목 **Node 4,383**(npm 2,851·pnpm 1,428·yarn 104) · **Rust 크레이트 1,467** |
+| 매니저·워크스페이스 | npm 락파일 리포 **20**(그중 `Classy`는 yarn 중복)·pnpm **4**·bun **0** · `packageManager` **3/24**(모두 pnpm) · 워크스페이스 **3곳**(`notify-action-hub` 7멤버·`plugin-tools` 2멤버·`spec-studio` pnpm 8멤버) |
+| 런타임 핀 | `engines` **16/24** JS · `.nvmrc` **11/24**(22.12.0 9·22 1·22.18.0 1) · 둘 다 없음 **8곳** · `.node-version` **0** · Rust `rust-version` **2/3**·`rust-toolchain.toml` **1/3** |
+| 의존성 규모 | 직접 선언 **307건**(dependencies 99·devDependencies 205·peerDependencies 3·optionalDependencies 0) · 최대 `spec-studio` 53(16/37)·`notify-action-hub` 33(워크스페이스 중복 포함) · 단일 락파일 최대 `developjik.dev` **637** |
+| 버전 파편화 | TypeScript **7.0.2 15·5.9.3 5**(20곳) · vite 직접 **3종**/전체 **7종**(20곳) · react **19.3.1 7·18.3.1 2**(9곳) · vitest **5.1.2 14·3.2.7 1**(15곳) · @types/node **3종**(15곳) · zod·esbuild·tailwindcss·MCP SDK·Tauri API는 단일 |
+| 오버라이드·프로토콜 | `overrides`·`resolutions`·`pnpm.overrides`·`patchedDependencies`·Cargo `[patch]` **0건** · `workspace:*` **16**(`spec-studio`) · `npm:` 별칭 **1**(`mcp-dual`) · git/file/link 의존성 **0** · `onlyBuiltDependencies` 3곳 |
+| 동기화·CI 설치 | 매니페스트 **41/41** 락파일 선언 일치(불일치 0) · CI 설치 `npm ci` **51**·`pnpm install --frozen-lockfile` **8**·락파일 무시 설치 **0** · 22/24 JS 리포 CI |
+| 라이선스·private | `LICENSE` **27/29**(28파일: MIT 25·Apache-2.0 3) · license 필드 **17/24** JS·**1/3** Cargo · `Classy` ISC vs MIT 불일치 · `private: true` **20**·명시적 `false` **1**·미선언 **24**(앱·템플릿·액션 12개 매니페스트 포함) |
+| 산출물·설정 | `.npmrc` **0/29** · 커스텀 레지스트리 **0** · 추적 `node_modules` **0** · `coverage/` **206파일/5리포**(gitignore 없음) · `notify-action-hub` `dist/` 7(의도) · `plugin-tools` `build/` 57(소스) |
+
+표에서 먼저 읽히는 것은 세 가지입니다. 첫째, **락파일 위생의 바닥은 탄탄합니다** — 24개 JS 리포와 3개 Rust 리포가 모두 락파일을 갖고, 41개 매니페스트의 선언과 락파일이 0건 불일치이며, CI는 `npm ci`·`--frozen-lockfile`만 씁니다. 둘째, **런타임 기록과 강제는 그 절반**입니다 — `engines.node` 16/24, `.nvmrc` 11/24, 둘 다 없는 8곳, `.npmrc` 0/29, `packageManager` 3/24. 셋째, **패키지 버전은 툴체인 쪽은 모였고 빌드·프레임워크는 갈렸습니다** — vitest 14/15와 zod 4/4는 한 버전인데 TypeScript 15/20, vite 7종, react 7/9가 최신 세대입니다.
+
+## 2. 수집 범위와 재현 명령 — 29개 클론과 단일 스크립트
+
+출발점은 `developjik` 공개·비포크 리포 **29개**(2026-12-21 18:20 KST, GitHub `archived: true` 1개 `Classy` 포함)입니다. 이번 실측은 기본 브랜치 `HEAD`의 파일만 읽으므로 커밋 하나만 얕게 받으면 충분합니다. 글 발행 뒤에도 같은 스냅샷을 재현할 수 있도록 29개 리포의 기본 브랜치와 전체 커밋 SHA를 `pinned-repos.txt`로 고정했습니다 — 이 글의 머지로 `developjik.dev` 기본 브랜치가 전진해도 아래 커밋으로 체크아웃하면 추적 파일 2,924개가 그대로 나옵니다. 29개를 받은 뒤 `deps_audit.py`를 빈 디렉터리에서 실행하면 §1·§3–§6·§8의 집계가 그대로 다시 나옵니다. 락파일 파싱에 PyYAML을 씁니다(`pip install pyyaml`, Python 3.12). 새 스냅샷을 뜰 때만 맨 아래 주석의 `gh api` 명령으로 현재 기본 브랜치 목록을 다시 뽑습니다.
+
+```bash
+# 1) 이 글의 스냅샷: 리포별 기본 브랜치와 전체 커밋 SHA (2026-12-21 18:20 KST)
+cat > pinned-repos.txt <<'EOF'
+Classy master eb87864ca6ac9245e21f66ce30be55574907812a
+agent-ball main 95bc496820801ec09b66890451dd5ca69dd845a2
+agent-eye main dc86884796a2bc700fdcee531bc48e3a5dd9f428
+agent-lounge main 8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f
+agent-ui-guard main 86d511f219573bf60c3946746cb930a47098bf9c
+agentleak main e6c19f5e38950470107a8584e334a4fc46bf0cc8
+assignment-map main 09466c01e28ba344581cac29e1ecc94c80524aa4
+ballroom main a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486
+confluence-export-desktop main 4b1e054d894281c0a0098aa41b4836e5b43a53cc
+confluence-studio master f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20
+damon-agent-core main 236f04186b986d283585db09288968d367953dd5
+damon-chat-desk main bbf0d746a28b3aeb8925fae174d55ff51c48997b
+developjik-bootcamp-archives main adce651737807d20fd973931be7f5a5a320e80c1
+developjik-examy-archives main 99fe03bb430bee29222ee3af284561ef5e8d2a97
+developjik.dev main f30e807f0c8f05ab5ef94818214644bec6c38438
+developjik main 1391a6921a38a1621076851d6c94de97046600c8
+harness-bench main 00d4c266b490ed4900c60e0fb61ec9e845d934de
+homebrew-tap main a12e9e9f382df2e3af51620fac792b7544095235
+ksponco-goldentime main c1c2c5787bf4e0165f740b077a78189fcd00cf04
+livesay main d2d3ccf2a4b350097196e2e6d6f66266467a39cd
+mcp-dual main 04d2c82d3374d8e19588130e871ff0944d3db3af
+notify-action-hub main 59c230fc39b71edbba17ea3800c38bc52fd1b87b
+plugin-tools main 824245d8aa4b634caedb933992c80880eb2647a9
+plugin main 8ce937efe84e85e741d9947b37480fae8a8eda41
+proofshot main f5bb449570780ffe76531b7006af9396404b9800
+skelekit main 97435800281597b24ca860157dd8777244178c52
+spec-studio main 6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396
+sqlite-graph-mcp main 45db35bb83edd02b7fc74304a685ffc55417d4f6
+streamscope main cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1
+EOF
+
+# 2) 각 커밋을 얕게 받아 detached HEAD로 체크아웃하고 SHA 검증 → repos/<이름>/
+mkdir -p repos
+while read -r repo branch sha; do
+  if [ ! -d "repos/$repo/.git" ]; then
+    git init -q "repos/$repo"
+    git -C "repos/$repo" remote add origin "https://github.com/developjik/$repo.git"
+    git -C "repos/$repo" fetch -q --depth 1 origin "$sha"
+    git -C "repos/$repo" checkout -q FETCH_HEAD
+  fi
+  [ "$(git -C "repos/$repo" rev-parse HEAD)" = "$sha" ] || { echo "SHA mismatch: $repo" >&2; exit 1; }
+done < pinned-repos.txt
+
+# (새 스냅샷을 뜰 때만) 현재 공개·비포크 리포 목록 다시 뽑기
+# gh api --paginate "users/developjik/repos?per_page=100&type=owner" \
+#   --jq '.[] | select(.fork==false and .private==false) | "\(.name) \(.default_branch)"' | sort
+```
+
+```python
+#!/usr/bin/env python3
+"""EP 45 — 의존성·락파일·엔진·라이선스 위생 횡단 실측 (29 public non-fork repos).
+
+repos/<이름>/ 에 developjik 공개·비포크 29개 리포의 기본 브랜치 HEAD가 클론돼 있다고 가정한다.
+실행: python3 deps_audit.py   (Python 3.12 stdlib + PyYAML)
+"""
+import collections
+import json
+import pathlib
+import re
+import subprocess
+import tomllib
+
+import yaml
+
+ROOT = pathlib.Path('repos')
+REPOS = sorted(p.name for p in ROOT.iterdir() if p.is_dir() and (p / '.git').exists())
+FIXTURE = re.compile(r'(^|/)fixtures?/|(^|/)(test|tests|__fixtures__)/')
+SECTIONS = ('dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies')
+CORE = ['typescript', 'vite', 'vitest', 'react', 'react-dom', 'zod', '@types/node',
+        '@vitejs/plugin-react', 'esbuild', 'tailwindcss', 'better-sqlite3',
+        '@modelcontextprotocol/sdk', '@tauri-apps/api', '@vitest/coverage-v8']
+
+
+def git(repo, *args):
+    return subprocess.run(['git', '-C', str(ROOT / repo), *args],
+                          capture_output=True, text=True).stdout
+
+
+def files_of(repo):
+    return git(repo, 'ls-files', '-z').split('\0')[:-1]
+
+
+def real(f):
+    return not FIXTURE.search(f)
+
+
+def lock_resolved(pr, directory, name):
+    """package.json 디렉터리 기준으로 상위 락파일까지 거슬러 올라가 실제 고정 버전을 찾는다."""
+    cur = directory
+    while True:
+        base = pr / cur if cur else pr
+        pl = base / 'package-lock.json'
+        if pl.exists():
+            d = json.loads(pl.read_text())
+            if d.get('lockfileVersion', 1) == 1:
+                v = (d.get('dependencies') or {}).get(name, {}).get('version')
+                return {v} if v else set()
+            e = (d.get('packages') or {}).get(f'node_modules/{name}')
+            if e and e.get('version'):
+                return {e['version']}
+        pn = base / 'pnpm-lock.yaml'
+        if pn.exists():
+            d = yaml.safe_load(pn.read_text()) or {}
+            key = '.' if directory == cur else (directory[len(cur) + 1:] if cur else directory)
+            ent = (d.get('importers') or {}).get(key) or {}
+            out = set()
+            for sec in SECTIONS:
+                for n, info in (ent.get(sec) or {}).items():
+                    if n == name and isinstance(info, dict):
+                        v = str(info.get('version', '')).split('(')[0].split('_')[0]
+                        if v and not v.startswith(('link:', 'workspace:', 'npm:')):
+                            out.add(v)
+            if out:
+                return out
+        if cur == '':
+            return set()
+        cur = str(pathlib.Path(cur).parent)
+        if cur == '.':
+            cur = ''
+
+
+def classify_license(text):
+    head = text[:4000]
+    if 'Apache License' in head and 'Version 2' in head:
+        return 'Apache-2.0'
+    if 'MIT License' in head or 'Permission is hereby granted' in head:
+        return 'MIT'
+    if 'ISC License' in head or 'Permission to use, copy, modify' in head:
+        return 'ISC'
+    return 'other'
+
+
+rep = {}
+for repo in REPOS:
+    pr = ROOT / repo
+    files = files_of(repo)
+    pkg_files = [f for f in files if pathlib.Path(f).name == 'package.json' and real(f)]
+    deps = collections.Counter()
+    protocols = collections.Counter()
+    overrides = []
+    pm, engines, licenses, private = [], [], [], collections.Counter()
+    declared = collections.defaultdict(lambda: collections.defaultdict(set))  # name -> repo -> resolved
+    for f in pkg_files:
+        d = json.loads((pr / f).read_text())
+        directory = str(pathlib.Path(f).parent)
+        directory = '' if directory == '.' else directory
+        for sec in SECTIONS:
+            for name, spec in (d.get(sec) or {}).items():
+                deps[sec] += 1
+                s = str(spec)
+                m = re.match(r'^(workspace:|file:|link:|git\+|github:|npm:)', s)
+                if m:
+                    protocols[m.group(1)] += 1
+                if name in CORE:
+                    declared[name][repo] |= lock_resolved(pr, directory, name)
+        for k in ('overrides', 'resolutions'):
+            if d.get(k):
+                overrides.append(f'{f}:{k}')
+        p = d.get('pnpm') or {}
+        if p.get('overrides') or p.get('patchedDependencies'):
+            overrides.append(f'{f}:pnpm')
+        if d.get('packageManager'):
+            pm.append(d['packageManager'])
+        if d.get('engines'):
+            engines.append(d['engines'])
+        if d.get('license'):
+            licenses.append(d['license'])
+        pv = d.get('private')
+        private['true' if pv is True else 'false' if pv is False else 'missing'] += 1
+
+    locks = {'npm': [], 'pnpm': [], 'yarn': [], 'cargo': []}
+    for f in files:
+        if not real(f):
+            continue
+        base = pathlib.Path(f).name
+        if base == 'package-lock.json':
+            d = json.loads((pr / f).read_text())
+            if d.get('lockfileVersion', 1) >= 2:
+                pk = d.get('packages') or {}
+                n = sum(1 for k, v in pk.items()
+                        if k.startswith('node_modules/') and isinstance(v, dict) and not v.get('link'))
+            else:
+                seen = set()
+
+                def walk(dd):
+                    for nm, ob in (dd or {}).items():
+                        seen.add((nm, ob.get('version')))
+                        walk(ob.get('dependencies'))
+                walk(d.get('dependencies'))
+                n = len(seen)
+            locks['npm'].append((f, d.get('lockfileVersion'), n))
+        elif base == 'pnpm-lock.yaml':
+            d = yaml.safe_load((pr / f).read_text()) or {}
+            locks['pnpm'].append((f, d.get('lockfileVersion'), len(d.get('packages') or {})))
+        elif base == 'yarn.lock':
+            entries = sum(1 for b in re.split(r'\n\n+', (pr / f).read_text())
+                          if b.strip() and not b.lstrip().startswith('#') and '\n  version ' in b)
+            locks['yarn'].append((f, 'v1', entries))
+        elif base == 'Cargo.lock':
+            d = tomllib.loads((pr / f).read_text())
+            ext = sum(1 for p in d.get('package', []) if p.get('source'))
+            locks['cargo'].append((f, d.get('version'), ext))
+
+    cargo = []
+    for f in files:
+        if pathlib.Path(f).name == 'Cargo.toml' and real(f):
+            d = tomllib.loads((pr / f).read_text())
+            pkg = d.get('package', {})
+            cargo.append({'rust_version': pkg.get('rust-version'), 'license': pkg.get('license')})
+
+    lic_files = [f for f in files if real(f) and '/' not in f and re.match(r'(?i)^(licen[cs]e|copying)', f)]
+    lic_types = [classify_license((pr / f).read_text(errors='replace')) for f in lic_files]
+    nvmrc = next((f for f in files if f in ('.nvmrc', '.node-version')), None)
+    npmrc = [f for f in files if pathlib.Path(f).name == '.npmrc']
+    junk = collections.Counter()
+    for f in files:
+        m = re.search(r'(^|/)(node_modules|dist|coverage|target|\.astro|\.next|\.wrangler|out|\.turbo|\.vite)/', f)
+        if m:
+            junk[m.group(2)] += 1
+    wf = [f for f in files if re.match(r'\.github/workflows/.*\.ya?ml$', f)]
+    installs = collections.Counter()
+    ci_nodes = set()
+    for f in wf:
+        t = (pr / f).read_text(errors='replace')
+        for m in re.finditer(r'run:\s*(npm ci|npm install|pnpm install[^\n]*|yarn install|bun install)', t):
+            installs[m.group(1).strip()] += 1
+        for m in re.finditer(r'node-version:\s*[\'"]?([^\s\'"#]+)', t):
+            if '{{' not in m.group(1):
+                ci_nodes.add(m.group(1))
+        for m in re.finditer(r'node:\s*\[([^\]]+)\]', t):
+            ci_nodes.update(x.strip().strip('\'"') for x in m.group(1).split(','))
+
+    rep[repo] = {
+        'pkg_files': len(pkg_files), 'deps': dict(deps), 'protocols': dict(protocols),
+        'overrides': overrides, 'pm': pm, 'engines': engines, 'licenses': sorted(set(licenses)),
+        'private': dict(private), 'locks': locks, 'cargo': cargo,
+        'lic_files': dict(zip(lic_files, lic_types)), 'nvmrc': nvmrc, 'npmrc': len(npmrc),
+        'junk': dict(junk), 'ci_nodes': sorted(ci_nodes), 'installs': dict(installs),
+        'declared': {k: sorted(v[repo]) for k, v in declared.items() if repo in v},
+    }
+
+# ---------- 요약 ----------
+print('scope repos', len(REPOS), '| tracked files', sum(len(files_of(r)) for r in REPOS))
+print('pkg.json', sum(v['pkg_files'] for v in rep.values()), 'in',
+      sum(1 for v in rep.values() if v['pkg_files']), 'repos | Cargo.toml in',
+      sum(1 for v in rep.values() if v['cargo']), 'repos')
+kinds = collections.Counter()
+vers = collections.Counter()
+for v in rep.values():
+    for k, arr in v['locks'].items():
+        kinds[k] += len(arr)
+        for _, ver, _ in arr:
+            vers[(k, ver)] += 1
+print('lockfiles', dict(kinds), '| versions', dict(vers))
+print('node entries', sum(n for v in rep.values() for k in ('npm', 'pnpm', 'yarn')
+                         for _, _, n in v['locks'][k]),
+      '| rust crates', sum(n for v in rep.values() for _, _, n in v['locks']['cargo']))
+print('multi-lock repos', {r: [x[0] for a in v['locks'].values() for x in a]
+                           for r, v in rep.items()
+                           if sum(len(a) for a in v['locks'].values()) > 1})
+print('packageManager', sum(1 for v in rep.values() if v['pm']), [v['pm'] for v in rep.values() if v['pm']])
+print('engines', sum(1 for v in rep.values() if v['engines']),
+      '| nvmrc', sum(1 for v in rep.values() if v['nvmrc']),
+      '| neither', [r for r, v in rep.items() if v['pkg_files'] and not v['engines'] and not v['nvmrc']])
+deps_t = collections.Counter()
+for v in rep.values():
+    deps_t.update(v['deps'])
+print('direct deps', dict(deps_t))
+print('overrides', {r: v['overrides'] for r, v in rep.items() if v['overrides']})
+print('protocols', {r: v['protocols'] for r, v in rep.items() if v['protocols']})
+priv = collections.Counter()
+for v in rep.values():
+    priv.update(v['private'])
+print('private', dict(priv))
+print('license', collections.Counter(t for v in rep.values() for t in v['lic_files'].values()),
+      '| missing', [r for r, v in rep.items() if not v['lic_files']],
+      '| field repos', sum(1 for v in rep.values() if v['licenses']))
+print('npmrc repos', sum(1 for v in rep.values() if v['npmrc']))
+print('junk', {r: v['junk'] for r, v in rep.items() if v['junk']})
+inst_t = collections.Counter()
+for v in rep.values():
+    inst_t.update(v['installs'])
+print('ci installs', dict(inst_t))
+print('ci nodes', {r: v['ci_nodes'] for r, v in rep.items() if v['ci_nodes']})
+for name in CORE:
+    per = {r: v['declared'][name] for r, v in rep.items() if name in v['declared']}
+    if not per:
+        continue
+    byv = collections.defaultdict(list)
+    for r, vs in sorted(per.items()):
+        byv[tuple(vs)].append(r)
+    print(f"pkg {name}: {len(per)} repos -> " +
+          '; '.join(f"{'/'.join(k) or '?'} x{len(v)}" for k, v in sorted(byv.items(), key=lambda x: -len(x[1]))))
+pathlib.Path('deps_audit.json').write_text(json.dumps(rep, ensure_ascii=False, indent=1))
+```
+
+`deps_audit.py` 출력의 핵심 줄은 §1의 값과 같습니다: `lockfiles {'npm': 23, 'pnpm': 4, 'yarn': 1, 'cargo': 5}`, `node entries 4383 | rust crates 1467`, `engines 16 | nvmrc 11 | neither [8곳]`, `direct deps {'dependencies': 99, 'devDependencies': 205, 'peerDependencies': 3}`, `private {'missing': 24, 'true': 20, 'false': 1}`, `ci installs {'pnpm install --frozen-lockfile': 8, 'npm ci': 51}`. 락파일 항목 수는 npm v3의 워크스페이스 폴더 항목과 `link` 항목을 빼고 센 값이고, `Classy`는 npm v1과 yarn v1 두 락파일을 합산했습니다. 매니페스트↔락파일 선언 일치 검사는 §7의 별도 스크립트로 다시 확인합니다.
+
+## 3. 락파일 스코어카드 — 33개 락파일, 24/24 JS 리포 보유
+
+| 리포 | 락파일 (버전·항목 수) | packageManager | engines / .nvmrc | LICENSE / license 필드 |
+| --- | --- | --- | --- | --- |
+| `Classy` | npm v1 (95) + yarn v1 (104) | – | – / – | MIT / ISC(불일치) |
+| `agent-ball` | pnpm 9.0 (133) | pnpm@10.26.1 | `>=22.12.0` / 22.12.0 | MIT / MIT |
+| `agent-eye` | npm v3 (108) | – | `>=20` / 22.12.0 | MIT / MIT |
+| `agent-lounge` | npm v3 (301+161) | – | `>=22.13` / – | MIT / MIT |
+| `agent-ui-guard` | npm v3 (130) | – | `>=20` / 22.12.0 | MIT / MIT |
+| `agentleak` | npm v3 (128) | – | `>=20` / 22.12.0 | MIT / MIT |
+| `assignment-map` | npm v3 (93, `web/`) | – | – / – | MIT / – |
+| `ballroom` | npm v3 (108) | – | `>=22` / 22 | MIT / MIT |
+| `confluence-export-desktop` | npm v3 (121) + Cargo v4 (607=514+93) | – | – / – (Rust `1.94`) | MIT / – |
+| `confluence-studio` | pnpm 9.0 (244) + Cargo v4 (543=531+12) | – | – / – | MIT / MIT |
+| `damon-agent-core` | Cargo v4 (317) + npm v3 (1) | – | `>=22`(npm) / – (Rust `1.95`·toolchain 1.95.0) | MIT+Apache-2.0 / MIT OR Apache-2.0 |
+| `damon-chat-desk` | npm v3 (103) | – | – / – | Apache-2.0 / – |
+| `developjik` | – | – | – / – | – / – |
+| `developjik-bootcamp-archives` | – | – | – / – | MIT / – |
+| `developjik-examy-archives` | – | – | – / – | MIT / – |
+| `developjik.dev` | pnpm 9.0 (637) | pnpm@10.26.1 | – / – | MIT / – |
+| `harness-bench` | npm v3 (135) | – | `>=20` / 22.12.0 | MIT / MIT |
+| `homebrew-tap` | – | – | – / – | – / – |
+| `ksponco-goldentime` | npm v3 (109) | – | – / – | MIT / – |
+| `livesay` | npm v3 (133) | – | `>=20` / 22.12.0 | MIT / MIT |
+| `mcp-dual` | npm v3 (98) | – | `>=20.0.0` / 22.12.0 | MIT / MIT |
+| `notify-action-hub` | npm v3 (194) | – | `>=24`(루트+7매니페스트) / – | MIT / – |
+| `plugin` | – | – | – / – | MIT / – |
+| `plugin-tools` | npm v3 (0, 워크스페이스 링크만) | – | `>=20`(3매니페스트) / – | MIT / MIT(builder) |
+| `proofshot` | npm v3 (136) | – | `>=20` / 22.12.0 | MIT / MIT |
+| `skelekit` | npm v3 (89×3) | – | – / – | MIT / – |
+| `spec-studio` | pnpm 9.0 (414) | pnpm@9.15.4 | `>=22.14` / – | Apache-2.0 / Apache-2.0 |
+| `sqlite-graph-mcp` | npm v3 (229) | – | `>=20.0.0` / 22.12.0 | MIT / MIT |
+| `streamscope` | npm v3 (201) | – | `>=20` / 22.18.0 | MIT / MIT |
+
+락파일을 가진 리포는 24개 JS 리포 전부와 3개 Rust 리포 전부입니다. 매니페스트가 아예 없는 5곳(`developjik`·`developjik-bootcamp-archives`·`developjik-examy-archives`·`homebrew-tap`·`plugin`)만 락파일이 없습니다. 락파일 33개를 매니저별로 나누면 npm 23(v3 22·v1 1)·pnpm 4(모두 9.0)·yarn 1(v1, `Classy`)·Cargo 5(모두 v4)이고, JS 리포 기준으로는 npm 단독 19곳·pnpm 4곳·npm+yarn 중복 1곳(`Classy`)입니다. `bun.lock*`은 0개입니다.
+
+**복수 락파일 리포는 6곳**입니다. `Classy`는 npm v1과 yarn v1이 공존하고(§7), `agent-lounge`는 루트(301)와 `web/`(161)에 각각 `package-lock.json`, `skelekit`은 `template/`·`apps/grave-dash/`·`apps/oppboard/`에 89항목짜리 `package-lock.json` 3개, `confluence-export-desktop`과 `confluence-studio`는 JS 락파일 위에 `src-tauri/Cargo.lock`·`converter-tests/Cargo.lock`이 둘씩, `damon-agent-core`는 루트 `Cargo.lock`(317)과 `npm/package-lock.json`(타입스크립트 1개)을 가집니다. `assignment-map`은 루트 `package.json`에 의존성이 없고 `web/package-lock.json`(93)만 있습니다.
+
+**`packageManager` 필드는 3/24**입니다 — `agent-ball` `pnpm@10.26.1`, `developjik.dev` `pnpm@10.26.1`, `spec-studio` `pnpm@9.15.4`. 4개 pnpm 리포 중 3곳이 선언했고 `confluence-studio`만 빠져 있습니다. npm 리포 19곳은 어디에도 `packageManager`가 없습니다. CI의 pnpm 설치는 `agent-ball`·`developjik.dev`가 `pnpm/action-setup`에 버전 없이 넘겨 `packageManager`를 읽게 했고, `spec-studio`는 `version: 9.15.4`를 CI에도 적었으며, `confluence-studio`는 `version: 10`(메이저만)을 CI에 적고 `packageManager`는 두지 않았습니다.
+
+**워크스페이스는 3곳**입니다 — `notify-action-hub`는 `package.json` `workspaces` 7멤버(액션 7개), `plugin-tools`는 2멤버(`plugins/plugin-builder`·`plugins/plugin-eval`), `spec-studio`는 `pnpm-workspace.yaml`(`apps/*`·`packages/*`) 8멤버입니다. 전체 `package.json` 45개 중 6개 리포가 다중 매니페스트(`agent-lounge` 2·`assignment-map` 2·`notify-action-hub` 8·`plugin-tools` 3·`skelekit` 3·`spec-studio` 9)이고, 그래서 "워크스페이스 선언 없이 각자 락파일을 가진 다중 패키지"가 `agent-lounge`·`assignment-map`·`skelekit` 3곳 있습니다.
+
+## 4. 런타임·엔진 핀 — engines 16/24, .nvmrc 11/24, 둘 다 없는 8곳
+
+| 구분 | 실측값 |
+| --- | --- |
+| `engines.node` 선언 | **16/24** JS 리포. 하한 20 계열 10곳(`>=20` 7 + `>=20.0.0` 2 + `plugin-tools` 2종), 하한 22 계열 5곳(`>=22` `ballroom`·`damon-agent-core`, `>=22.12.0` `agent-ball`, `>=22.13` `agent-lounge`, `>=22.14` `spec-studio`), 하한 24 1곳(`notify-action-hub`). `engines.npm`·`engines.pnpm` 선언은 0 |
+| `.nvmrc` | **11/24** — 22.12.0 9곳 · 22 1곳(`ballroom`) · 22.18.0 1곳(`streamscope`). `.node-version` 0곳 |
+| 둘 다 없음 | **8곳** — `Classy`·`assignment-map`·`confluence-export-desktop`·`confluence-studio`·`damon-chat-desk`·`developjik.dev`·`ksponco-goldentime`·`skelekit` |
+| `packageManager` | **3/24** — `agent-ball`·`developjik.dev` `pnpm@10.26.1`, `spec-studio` `pnpm@9.15.4` |
+| `.npmrc`·`engine-strict` | **0/29** — `engine-strict=true`로 engines를 강제하는 리포가 없음 |
+| Rust 런타임 | `Cargo.toml` `rust-version` **2/3**(`damon-agent-core` 1.95·`confluence-export-desktop` 1.94), `rust-toolchain.toml` **1/3**(`damon-agent-core` 1.95.0, CI가 MSRV와 일치하는지 검사) |
+
+CI의 `node-version`(워크플로 57파일)과 위 선언을 리포별로 맞춰 보면 네 갈래입니다.
+
+- **정확한 패치 버전을 핀하고 CI 매트릭스에도 넣은 10곳**: `agent-ball`·`agent-eye`·`agent-ui-guard`·`agentleak`·`harness-bench`·`livesay`·`mcp-dual`·`proofshot`·`sqlite-graph-mcp`(`22.12.0`+`22.x`, 하한 확인용 `20.19.0` 잡) · `streamscope`(`22.18.0`+`22.x`, 빌드 산출물 잡은 `20.0.0`·`20.19.0`).
+- **메이저만 핀한 1곳**: `ballroom`은 `.nvmrc` 22, CI 매트릭스 `[22]`로 둘 다 메이저입니다.
+- **`engines`만 있고 `.nvmrc`가 없는 5곳**: `agent-lounge`(`>=22.13`, CI `22`) · `damon-agent-core`(`>=22`, CI 테스트 `22`, `publish-npm` 잡 `20`) · `notify-action-hub`(`>=24`, CI `24`) · `plugin-tools`(`>=20`, 루트 CI `22`·`plugin-builder` 매트릭스 `20`/`22`) · `spec-studio`(`>=22.14`, CI `22`).
+- **둘 다 없는 8곳**: `Classy`(CI 없음) · `assignment-map`(`20`) · `confluence-export-desktop`(`22`) · `confluence-studio`(`22`) · `damon-chat-desk`(`22`) · `developjik.dev`(`22`) · `ksponco-goldentime`(워크플로 4개 `20`·2개 `22`·매트릭스 `[20, 22]`) · `skelekit`(`20`).
+
+눈에 띄는 어긋남은 다섯 가지입니다.
+
+1. **`damon-agent-core`의 선언 위반**: `npm/package.json` `engines.node`는 `>=22`인데 `publish-npm` 잡은 `node-version: "20"`(`.github/workflows/ci.yml:318`)이고 테스트 잡은 `22`(같은 파일 `:61`)입니다. 29개 리포에서 `engines`와 CI가 정면으로 어긋나는 유일한 곳입니다.
+2. **하한을 CI가 고정하지 않는 5곳**: `agent-lounge`(`>=22.13`)와 `spec-studio`(`>=22.14`)는 CI가 `22`만 적어 최신 22.x로 실행됩니다. `.nvmrc`도 없어서 하한이 러너의 그날 최신 패치에 맡겨집니다.
+3. **같은 리포 안에서 워크플로마다 다른 핀**: `agent-ui-guard`는 `.nvmrc` 22.12.0인데 `streamscope-chaos.yml`이 22.18.0을 씁니다. `livesay`는 `.nvmrc` 22.12.0인데 `deploy-demo.yml`이 22(메이저)를 씁니다. `sqlite-graph-mcp`의 `release.yml`은 20.x(하한 `>=20.0.0` 만족)입니다. `damon-agent-core`의 `publish-npm` 20과 `ksponco-goldentime`의 20/22 혼용도 같은 결입니다.
+4. **선언한 하한을 강제하는 장치가 없음**: `.npmrc` 0/29, `engine-strict` 0/29, `packageManager` 3/24입니다. `engines`는 npm이 기본 경고로만 다뤄서 Node 20에서 `engines.node: >=22` 패키지를 설치해도 막지 않습니다.
+5. **Rust는 선언과 CI가 따로 놉니다**: `damon-agent-core`만 `rust-toolchain.toml` 1.95.0을 커밋하고 CI가 그 파일의 채널을 읽어 `Cargo.toml` `rust-version`과 일치하는지 검사합니다(`ci.yml:42-50`). `confluence-export-desktop`은 `rust-version` 1.94가 있지만 CI는 `dtolnay/rust-toolchain` stable과 `rustup toolchain install stable`을 씁니다. `confluence-studio`는 `rust-version`도 `rust-toolchain.toml`도 없이 stable로 빌드합니다.
+
+## 5. 의존성 규모와 락파일 볼륨 — 직접 선언 307건, Node 4,383·Rust 1,467
+
+직접 의존성 수는 45개 `package.json`의 `dependencies`·`devDependencies`·`peerDependencies`·`optionalDependencies` 선언을 합산한 값이고, 고유 이름은 리포별로 중복을 뺀 수입니다. 락파일 항목은 락파일이 실제로 고정한 외부 패키지 항목 수(버전 단위)이며 npm의 워크스페이스 링크·폴더 항목과 Cargo의 로컬 크레이트는 뺐습니다.
+
+| 리포 | dependencies | devDependencies | peerDependencies | optionalDependencies | Node 락파일 항목 | Rust 크레이트 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `Classy` | 5 | 0 | 0 | 0 | 95+104(중복) | – |
+| `agent-ball` | 0 | 12 | 0 | 0 | 133 | – |
+| `agent-eye` | 5 | 4 | 0 | 0 | 108 | – |
+| `agent-lounge` | 5 | 17 | 0 | 0 | 462 (301+161) | – |
+| `agent-ui-guard` | 0 | 8 | 1 | 0 | 130 | – |
+| `agentleak` | 1 | 6 | 0 | 0 | 128 | – |
+| `assignment-map` | 2 | 9 | 0 | 0 | 93 (`web/`) | – |
+| `ballroom` | 1 | 5 | 0 | 0 | 108 | – |
+| `confluence-export-desktop` | 6 | 10 | 0 | 0 | 121 | 607 (514+93) |
+| `confluence-studio` | 11 | 6 | 0 | 0 | 244 | 543 (531+12) |
+| `damon-agent-core` | 0 | 1 | 0 | 0 | 1 | 317 |
+| `damon-chat-desk` | 2 | 8 | 0 | 0 | 103 | – |
+| `developjik.dev` | 11 | 8 | 0 | 0 | 637 | – |
+| `harness-bench` | 1 | 5 | 0 | 0 | 135 | – |
+| `ksponco-goldentime` | 3 | 8 | 0 | 0 | 109 | – |
+| `livesay` | 1 | 10 | 2 | 0 | 133 | – |
+| `mcp-dual` | 0 | 5 | 0 | 0 | 98 | – |
+| `notify-action-hub` | 21 (고유 3) | 12 (고유 5) | 0 | 0 | 194 | – |
+| `plugin-tools` | 0 | 0 | 0 | 0 | 0 | – |
+| `proofshot` | 4 | 8 | 0 | 0 | 136 | – |
+| `skelekit` | 0 | 12 (고유 4) | 0 | 0 | 267 (89×3) | – |
+| `spec-studio` | 16 (고유 8) | 37 (고유 14) | 0 | 0 | 414 | – |
+| `sqlite-graph-mcp` | 4 | 6 | 0 | 0 | 229 | – |
+| `streamscope` | 0 | 8 | 0 | 0 | 201 | – |
+| **합계** | **99** | **205** | **3** | **0** | **4,383** | **1,467** |
+
+매니페스트가 없는 5곳(`developjik`·아카이브 2곳·`homebrew-tap`·`plugin`)은 표에서 뺐고, 합계의 직접 의존성은 24개 JS 리포 합입니다. 눈에 띄는 규모는 이렇습니다.
+
+- **가장 큰 락파일은 `developjik.dev` 637항목**이고 그 뒤로 `agent-lounge` 462(301+161)·`spec-studio` 414·`sqlite-graph-mcp` 229·`streamscope` 201입니다. Rust는 `confluence-export-desktop` 607(514+93)·`confluence-studio` 543(531+12)·`damon-agent-core` 317입니다.
+- 가장 큰 직접 의존성은 `spec-studio` 53건(16/37)이지만 고유 이름은 22개(8/14)이고, `notify-action-hub`는 33건(21/12)이 7개 워크스페이스에 복제된 선언이라 고유 이름은 8개(3/5)입니다. `skelekit`도 12건이 3개 패키지에 같은 4개 의존성을 복제한 값입니다.
+- **의존성이 사실상 비어 있는 리포가 둘**: `plugin-tools`는 3개 매니페스트 모두 의존성 0(락파일 0항목, 워크스페이스 링크만), `damon-agent-core`의 `npm/package-lock.json`은 `typescript` 1항목뿐입니다.
+- **오버라이드·패치는 0건**입니다. `overrides`·`resolutions`·`pnpm.overrides`·`pnpm.patchedDependencies`·Cargo `[patch]` 모두 없습니다. 대신 pnpm 4곳 중 3곳이 `pnpm.onlyBuiltDependencies`로 설치 스크립트 허용 목록을 두고 있습니다 — `agent-ball` `esbuild`, `developjik.dev` `esbuild`·`sharp`, `spec-studio` `electron`(pnpm-workspace.yaml).
+- **프로토콜 의존성은 `workspace:*` 16건(`spec-studio`)과 `npm:` 별칭 1건(`mcp-dual`의 `typescript-compiler-api`=`npm:typescript@6.0.3`)뿐**입니다. `file:`·`link:`·`git+`·`github:`·`http(s)://` 의존성과 Cargo `path`/`git` 의존성은 0건입니다.
+
+## 6. 공통 패키지 버전 파편화 — TypeScript 15:5, vite 7종, react 19:2
+
+직접 선언한 패키지는 각 `package.json`이 적은 범위가 아니라 **해당 디렉터리(또는 워크스페이스 루트) 락파일이 실제로 고정한 버전**으로 모았습니다. `Classy`처럼 npm v1 락파일만 있는 곳은 v1 트리에서, pnpm은 importer의 `version`에서 읽었습니다.
+
+| 패키지 | 직접 선언 리포 | 락파일 고정 버전 (리포 수) | 비고 |
+| --- | ---: | --- | --- |
+| TypeScript | 20 | **7.0.2 ×15** · **5.9.3 ×5** | 선언 범위 8종(정확 `7.0.2`·`^7.0.2`·`~7.0.2`·5.x 5종). `mcp-dual`은 별칭으로 6.0.3도 함께 |
+| vite | 8 (락파일 전체 20) | 직접: **8.4.1 ×6** · 6.4.6 ×1 · 5.4.21 ×1 / 전체 **7종**: 8.4.1 ×7 · 8.4.0 ×7 · 8.3.8 ×2 · 7.3.8 · 6.4.6 · 6.4.5 · 5.4.21 | 직접 선언하지 않은 12곳에도 전이 의존으로 설치 |
+| vitest | 15 | **5.1.2 ×14** · 3.2.7 ×1 | 3.2.7은 `ballroom` |
+| react / react-dom | 9 | **19.3.1 ×7** · 18.3.1 ×2 | 18.3.1은 `agent-lounge`·`assignment-map` |
+| @types/node | 15 | **26.6.11 ×12** · 22.20.5 ×2 · 20.19.43 ×1 | 22.20.5 `agent-lounge`·`ballroom`, 20.19.43 `skelekit` |
+| @vitejs/plugin-react | 7 | **6.3.1 ×6** · 4.7.0 ×1 | 4.7.0은 `agent-lounge` |
+| better-sqlite3 | 3 | 12.11.1 ×2 · 13.2.0 ×1 | 13.2.0은 `ballroom` |
+| zod | 4 | 4.6.7 ×4 | 파편화 0 |
+| esbuild | 4 | 0.28.2 ×4 | 락파일 전체 11곳은 4종(0.28.2 ×10·0.25.12 ×2·0.27.7 ×1·0.21.5 ×1) |
+| tailwindcss | 3 | 4.3.5 ×3 | – |
+| @vitest/coverage-v8 | 12 | 5.1.2 ×12 | – |
+| @modelcontextprotocol/sdk | 2 | 1.32.2 ×2 | – |
+| @tauri-apps/api | 2 | 2.13.0 ×2 | 선언은 `^2`·`^2.13.0` |
+
+읽히는 패턴은 세 가지입니다. 첫째, **테스트·검증·스키마 계열은 잘 모였습니다** — vitest 14/15, @vitest/coverage-v8 12/12, zod 4/4, esbuild 4/4, tailwindcss 3/3, MCP SDK 2/2, Tauri API 2/2가 같은 버전입니다. 둘째, **컴파일러·빌드 도구 세대 차이가 남았습니다** — TypeScript는 20곳 중 15곳이 7.0.2인데 5곳(`agent-lounge`·`ballroom`·`damon-agent-core`·`developjik.dev`·`skelekit`)이 5.9.3입니다. vite는 직접 선언 8곳만 봐도 8.4.1·6.4.6·5.4.21 세 세대이고, 락파일 전체로 넓히면 20곳에 7가지 버전이 깔립니다 — `developjik.dev`(Astro 5.18.2)의 전이 6.4.5와 `agent-lounge`(6.4.6)는 8.x 세대가 아닙니다. 셋째, **앱 프레임워크는 18/19가 갈립니다** — react는 7곳이 19.3.1, `agent-lounge`와 `assignment-map`만 18.3.1입니다. `ballroom`은 vitest 3.2.7·vite 8.4.1(전이)·better-sqlite3 13.2.0으로 다른 리포와 버전이 다른 항목이 세 개입니다.
+
+## 7. 매니페스트↔락파일 동기화와 중복 락파일 — 41/41 일치, Classy 33건 불일치
+
+의존성이 하나라도 선언된 `package.json` **41개**(45개 중 의존성 0인 `plugin-tools` 3개·`assignment-map` 루트 1개 제외)를 대상으로, 각 패키지의 `dependencies`·`devDependencies`·`optionalDependencies`·`peerDependencies` 선언 문자열이 같은 디렉터리 또는 워크스페이스 루트 락파일의 항목과 같은지 비교했습니다. 결과는 **41/41 일치, 불일치 0건**입니다. npm v3의 `packages[""]`/`packages["<워크스페이스>"]`, pnpm의 `importers["."]`/`importers["<워크스페이스>"]`를 모두 대조했고, `Classy`의 npm v1은 최상위 `dependencies`에 선언된 5개 이름이 모두 있는지만 확인했습니다.
+
+```python
+#!/usr/bin/env python3
+"""EP 45 — 매니페스트↔락파일 선언 동기화 검사 (41개 의존성 보유 package.json)."""
+import fnmatch
+import json
+import pathlib
+import re
+
+import yaml
+
+ROOT = pathlib.Path('repos')
+FIX = re.compile(r'(^|/)fixtures?/|(^|/)(test|tests|__fixtures__)/')
+SECS = ('dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies')
+norm = lambda m: {k: str(v) for k, v in (m or {}).items()}
+checked, bad = 0, []
+
+
+def cmp(d, lock):
+    for s in SECS:
+        a, b = norm(d.get(s)), norm(lock.get(s))
+        for n in sorted(set(a) | set(b)):
+            if a.get(n) != b.get(n):
+                return (s, n, a.get(n), b.get(n))
+    return None
+
+
+for repo in sorted(p.name for p in ROOT.iterdir() if (p / '.git').exists()):
+    pr = ROOT / repo
+    pkgs = sorted(str(p.relative_to(pr)) for p in pr.rglob('package.json')
+                  if '.git' not in p.parts and 'node_modules' not in p.parts
+                  and p.is_file() and not FIX.search(str(p.relative_to(pr))))
+    ws = []
+    for f in pkgs:
+        d = json.loads((pr / f).read_text())
+        base = str(pathlib.Path(f).parent).lstrip('./')
+        if isinstance(d.get('workspaces'), list):
+            ws.append((base, d['workspaces'], 'npm'))
+    if (pr / 'pnpm-workspace.yaml').exists():
+        w = yaml.safe_load((pr / 'pnpm-workspace.yaml').read_text()) or {}
+        ws.append(('', w.get('packages') or [], 'pnpm'))
+    for f in pkgs:
+        d = json.loads((pr / f).read_text())
+        if not any(d.get(s) for s in SECS):
+            continue
+        checked += 1
+        directory = str(pathlib.Path(f).parent).lstrip('./')
+        d = d | {s: d.get(s) for s in SECS}
+        lockpath = pr / directory / 'package-lock.json'
+        pnpmpath = pr / directory / 'pnpm-lock.yaml'
+        if lockpath.exists():
+            lock = json.loads(lockpath.read_text())
+            if lock.get('lockfileVersion', 1) == 1:
+                miss = [n for n in (d['dependencies'] or {}) if n not in (lock.get('dependencies') or {})]
+                if miss:
+                    bad.append((repo, f, 'npm v1 missing', miss))
+            else:
+                r = cmp(d, (lock.get('packages') or {}).get('') or {})
+                if r:
+                    bad.append((repo, f, 'npm', r))
+        elif pnpmpath.exists():
+            lock = yaml.safe_load(pnpmpath.read_text()) or {}
+            imp = (lock.get('importers') or {}).get('.') or {}
+            r = cmp(d, {s: {k: (v or {}).get('specifier') for k, v in (imp.get(s) or {}).items()} for s in SECS})
+            if r:
+                bad.append((repo, f, 'pnpm', r))
+        else:  # 워크스페이스 루트 락파일의 importer/workspace 항목과 비교
+            for rdir, pats, kind in ws:
+                if directory == rdir or (rdir and not directory.startswith(rdir + '/')):
+                    continue
+                rel = directory[len(rdir) + 1:] if rdir else directory
+                if not any(fnmatch.fnmatchcase(rel, p.rstrip('/')) for p in pats):
+                    continue
+                if kind == 'npm':
+                    lock = json.loads((pr / rdir / 'package-lock.json').read_text())
+                    entry = (lock.get('packages') or {}).get(rel) or {}
+                    r = cmp(d, entry)
+                else:
+                    lock = yaml.safe_load((pr / rdir / 'pnpm-lock.yaml').read_text()) or {}
+                    imp = (lock.get('importers') or {}).get(rel) or {}
+                    r = cmp(d, {s: {k: (v or {}).get('specifier') for k, v in (imp.get(s) or {}).items()} for s in SECS})
+                if r:
+                    bad.append((repo, f, kind, r))
+                break
+print('checked manifests', checked, '| mismatches', len(bad))
+for b in bad:
+    print(' ', b)
+```
+
+이 스크립트의 출력은 `checked manifests 41 | mismatches 0`입니다. 즉 어느 리포도 `package.json`만 고치고 락파일을 안 고친 상태가 아닙니다. CI 설치 명령도 이 일치를 전제로 합니다 — 워크플로 57파일에서 `npm ci` **51스텝**, `pnpm install --frozen-lockfile` **8스텝**이 돌고, `npm install`·`yarn install`·`bun install`은 **0건**입니다(유일한 `npm install` 문자열은 `damon-agent-core`의 "의존성이 없어 필요 없다"는 주석 한 줄). JS 리포 24곳 중 22곳이 CI 설치를 하며, 나머지 2곳은 CI가 없는 `Classy`와, `npm/` 래퍼를 일부러 설치하지 않고 Node 내장 `node:test`만 돌리는 `damon-agent-core`입니다.
+
+그런데 **`Classy`에는 락파일이 두 개** 있고, 둘이 서로 어긋납니다.
+
+| 구분 | `package-lock.json` (v1) | `yarn.lock` (v1) |
+| --- | ---: | ---: |
+| 추가 커밋 | `5ac0941` (2020-10-16, "deploy") | `4379e99` (2022-03-07, "doc: README.md 추가") |
+| 고유 `이름@버전` 항목 | 95 | 104 |
+| 패키지 이름 | 88 | 93 |
+| 공통 이름 | 85 | 85 |
+| **버전이 다른 공통 이름** | **33** | **33** |
+| 한쪽에만 있는 이름 | 3 (`require_optional`·`resolve-from`·`semver`) | 8 (`@types/bson`·`@types/mongodb`·`@types/node`·`base64-js`·`buffer`·`ieee754`·`optional-require`·`require-at`) |
+
+같은 이름 33개가 서로 다른 버전입니다. 예를 들면 `express` 4.17.1 vs 4.17.3, `mongoose` 5.10.9 vs 5.13.14, `body-parser` 1.19.0 vs 1.19.2, `multer` 1.4.2 vs 1.4.4, `axios` 0.20.0만 같습니다. `package.json`은 5개 직접 의존성(`axios`·`body-parser`·`express`·`mongoose`·`multer`)의 범위만 적어 두어 어느 락파일로 설치하느냐에 따라 트리가 달라집니다. npm v1은 2020년, yarn v1은 17개월 뒤 추가됐고 그동안 yarn이 더 최신 버전을 잡았습니다. 2026-11-22에 `LICENSE`만 뒤늦게 추가됐을 뿐 락파일은 둘 다 그대로입니다.
+
+**`skelekit`의 락파일 3개**는 `template/`·`apps/grave-dash/`·`apps/oppboard/`에 89항목씩 있고, JSON을 비교하면 각 `name` 필드(패키지 이름)만 다르며 나머지 의존성 트리는 모두 같습니다. 해시는 셋이 다르지만 내용 차이는 이름뿐입니다. 같은 의존성 트리를 파일 3개로 복제해 두어, 하나를 올리면 셋을 같이 올려야 하는 유지 비용이 생깁니다. `agent-lounge`도 루트(301항목)와 `web/`(161항목)을 별도 락파일로 관리합니다.
+
+## 8. 라이선스·private·.npmrc·추적 산출물 — LICENSE 27/29, coverage 206파일
+
+| 항목 | 실측 | 비고 |
+| --- | ---: | --- |
+| `LICENSE` 파일 | **27/29** (28파일) | MIT 파일 25(단독 24리포 + `damon-agent-core` `LICENSE-MIT`) · Apache-2.0 파일 3(`damon-chat-desk`·`spec-studio`의 `LICENSE` 2개 + `damon-agent-core` `LICENSE-APACHE`) · 이중 라이선스는 `damon-agent-core` 1리포. 미보유 `developjik`·`homebrew-tap` |
+| license 필드 | JS **17/24** · Cargo **1/3** | JS 필드 없음 7곳: `assignment-map`·`confluence-export-desktop`·`damon-chat-desk`·`developjik.dev`·`ksponco-goldentime`·`notify-action-hub`·`skelekit`. Cargo 필드는 `damon-agent-core`(MIT OR Apache-2.0)만 |
+| 불일치 | 1건 | `Classy`: `package.json` `license: "ISC"` vs `LICENSE` 파일 MIT(2026-11-22 `f00cf4e` "Add MIT license"로 파일만 추가) |
+| `private` | 45매니페스트: `true` 20 · `false` 1 · 미선언 24 | 명시적 `false` 1곳 `agentleak`. `private: true`가 하나도 없는 리포 13곳 |
+| `.npmrc` | **0/29** | `engine-strict`·`registry`·`save-exact` 등 설정 없음 |
+| 레지스트리 | 커스텀 0 | npm 락파일 `resolved` URL은 `registry.npmjs.org` 2,849개와 `Classy` yarn의 `registry.yarnpkg.com` 104개뿐 |
+| 추적 산출물 | `node_modules` 0 · `coverage/` 206파일 | `coverage/` 5리포: `agent-ui-guard` 36·`agentleak` 36·`damon-chat-desk` 53·`ksponco-goldentime` 38·`livesay` 43. 모두 2026-11-22 `chore(test): add test:coverage script` 커밋에서 들어왔고 `.gitignore`에 `coverage` 없음 |
+| 의도된 산출물 | `dist/` 7파일 | `notify-action-hub`의 액션 7개 `dist/index.js` — `scripts/check-dist.sh`가 CI에서 신선도 검사 |
+| 소스 디렉터리 | `build/` 57파일 | `plugin-tools/plugins/plugin-builder/build/`는 생성물이 아니라 소스 트리(테스트가 `build/tests/*.test.js`를 직접 실행) |
+
+**private 필드의 빈틈**이 눈에 띕니다. 24개 미선언 매니페스트 중 상당수는 `@developjik/*`처럼 npm에 공개하려는 라이브러리라 의도된 미선언일 수 있습니다. 하지만 앱·템플릿·액션처럼 공개 패키지가 아닌 12개 매니페스트에도 `private`가 없습니다 — `agent-lounge` 루트(서버·CLI, `bin.acr`), `ballroom`(서버, `bin.ballroomd`), `skelekit` 3개(`template`·`apps/grave-dash`·`apps/oppboard`, 라이선스 필드도 없음), `notify-action-hub` 하위 액션 7개(`notify-on-*`, 루트만 `private: true`)입니다. 실수로 `npm publish`를 실행하면 공개될 수 있는 이름들입니다. 반대로 `spec-studio` 9매니페스트·`assignment-map` 2·`plugin-tools` 2·`confluence-*`·`damon-chat-desk`·`developjik.dev`·`ksponco-goldentime`·`agent-lounge/web`은 `private: true`로 막혀 있습니다.
+
+`coverage/` 206파일은 5개 리포가 같은 날 같은 제목의 커밋(`chore(test): add test:coverage script (vitest + @vitest/coverage-v8@3.2.7)`)으로 HTML 리포트를 통째로 커밋한 흔적입니다. 5곳 모두 `.gitignore`에 `coverage`가 없고 `git check-ignore --no-index coverage`도 무시하지 않습니다. 테스트 커버리지 산출물이 저장소와 체크아웃 크기를 늘리고 diff에 섞입니다. `plugin-tools`의 `build/` 57파일은 반대로 생성물이 아니라 `build/core`·`build/adapters`에 손으로 쓴 소스가 들어 있는 트리이고, `proofshot/test/fixtures/nested-router/package-lock.json` 1개는 테스트 픽스처라 집계에서 뺐습니다.
+
+## 9. 어긋남·리스크 10가지
+
+1. **엔진 선언이 없는 JS 리포가 8곳입니다.** `Classy`·`assignment-map`·`confluence-export-desktop`·`confluence-studio`·`damon-chat-desk`·`developjik.dev`·`ksponco-goldentime`·`skelekit`에는 `engines`도 `.nvmrc`도 없습니다. 이 중 `Classy`를 뺀 7곳은 CI가 도는데, 그 Node 버전 값은 워크플로 안에만 있습니다(`assignment-map` 20, `confluence-export-desktop`·`confluence-studio`·`damon-chat-desk`·`developjik.dev` 22, `ksponco-goldentime` 20/22 혼용, `skelekit` 20). 러너/로컬 버전이 바뀌면 무엇이 바뀔지 저장소가 말해 주지 않습니다.
+2. **engines를 강제하는 장치가 없습니다.** `.npmrc` 0/29, `engine-strict` 0/29, `packageManager` 3/24입니다. `engines`만 있고 `.nvmrc`가 없는 5곳(`agent-lounge`·`damon-agent-core`·`notify-action-hub`·`plugin-tools`·`spec-studio`) 중 `agent-lounge`(`>=22.13`)·`spec-studio`(`>=22.14`)는 CI가 `22`만 적어 하한을 고정하지 않습니다.
+3. **`damon-agent-core`의 CI가 자기 engines를 위반합니다.** `npm/package.json`이 `>=22`를 선언하는데 `publish-npm` 잡은 Node 20으로 발행합니다(`ci.yml:318` vs `:61`). 29개 리포에서 유일한 직접 위반입니다.
+4. **`Classy`의 중복 락파일이 서로 다릅니다.** npm v1(2020-10-16)과 yarn v1(2022-03-07)이 공존하며 공통 이름 85개 중 33개 버전이 다르고 yarn에만 8개·npm에만 3개입니다. `package.json`의 5개 범위만으로는 어느 트리가 맞는지 알 수 없습니다. 아카이브 리포지만 공개 상태입니다.
+5. **Rust 툴체인 핀이 1/3뿐입니다.** `damon-agent-core`만 `rust-toolchain.toml` 1.95.0과 CI MSRV 일치 검사를 갖습니다. `confluence-export-desktop`은 `Cargo.toml`에 `rust-version` 1.94가 있지만 CI는 stable을 쓰고, `confluence-studio`는 `rust-version`도 `rust-toolchain.toml`도 없이 stable로 빌드합니다.
+6. **패키지 세대가 갈려 있습니다.** TypeScript 7.0.2 15곳 vs 5.9.3 5곳(`agent-lounge`·`ballroom`·`damon-agent-core`·`developjik.dev`·`skelekit`), vite는 락파일 20곳에 7종(직접 선언 8곳도 8.4.1·6.4.6·5.4.21 3종), react는 19.3.1 7곳 vs 18.3.1 2곳(`agent-lounge`·`assignment-map`), @types/node 3종, better-sqlite3 2종입니다. `ballroom`은 vitest 3.2.7·better-sqlite3 13.2.0으로 두 축이 따로 놉니다.
+7. **워크플로 안에서 Node 핀이 흔들립니다.** `agent-ui-guard`는 `.nvmrc` 22.12.0인데 `streamscope-chaos.yml`이 22.18.0이고, `livesay`는 22.12.0인데 `deploy-demo.yml`이 22(메이저)이며, `ksponco-goldentime`은 워크플로 4개가 20·2개가 22·매트릭스가 `[20, 22]`로 선언 없이 섞여 있습니다.
+8. **커밋된 `coverage/` 206파일이 5개 리포에 있습니다.** `agent-ui-guard` 36·`agentleak` 36·`damon-chat-desk` 53·`ksponco-goldentime` 38·`livesay` 43 모두 2026-11-22 커밋이고 `.gitignore`에 `coverage`가 없습니다. `node_modules`가 0개인 것과 대조됩니다.
+9. **라이선스·private 메타데이터에 빈칸이 있습니다.** `Classy`는 `ISC` vs `MIT` 불일치, 7개 JS 리포·2개 Cargo.toml에 license 필드 없음, `skelekit` 3매니페스트는 license·private 둘 다 없음, `agent-lounge` 루트·`ballroom`·`notify-action-hub` 하위 액션 7개는 `private` 미선언입니다.
+10. **같은 의존성 트리를 여러 락파일로 복제한 곳이 있습니다.** `skelekit`은 89항목짜리 `package-lock.json` 3개(이름만 다름), `agent-lounge`는 루트 301+`web/` 161, `confluence-export-desktop`·`confluence-studio`는 JS 락파일과 Cargo.lock 2개씩을 따로 관리합니다. 지금은 서로 맞지만, 갱신할 때 한쪽만 고치면 §7의 동기화 이점이 깨집니다.
+
+## 10. 개선 우선순위 10줄
+
+1. **둘 다 없는 8곳에 `.nvmrc`와 `engines.node`를 먼저 추가합니다.** `assignment-map`(CI 20)·`confluence-export-desktop`·`confluence-studio`·`damon-chat-desk`·`developjik.dev`·`ksponco-goldentime`·`skelekit`의 CI Node 값을 `.nvmrc`에 적고, CI는 `node-version-file: .nvmrc`로 읽게 합니다. `ksponco-goldentime`은 20/22 혼용 중 하나를 골라 정리합니다.
+2. **모든 JS 리포에 `packageManager`를 명시합니다.** npm 리포 19곳은 `npm@<버전>`(락파일 v3를 쓰는 현재 CI Node의 npm 메이저), `confluence-studio`는 `pnpm@10.26.1`처럼 정확한 버전을 적고 CI `version: 10`은 그 값으로 바꿉니다.
+3. **engines를 강제합니다.** `engines`가 있는 16곳에 `.npmrc` `engine-strict=true`를 두거나 CI `node-version-file`과 `.nvmrc`를 함께 씁니다. 적어도 `agent-lounge`(`>=22.13`)·`spec-studio`(`>=22.14`)·`damon-agent-core`(`>=22`)의 CI를 하한 이상 패치로 고정합니다.
+4. **`damon-agent-core` `publish-npm`의 Node 20을 22로 올립니다.** `ci.yml:318`의 `node-version: "20"`을 22로 맞춰 `engines.node: >=22`와 일치시킵니다. `agent-ui-guard` `streamscope-chaos.yml`의 22.18.0과 `livesay` `deploy-demo.yml`의 22도 각 리포 `.nvmrc` 값으로 통일합니다.
+5. **Rust 툴체인을 커밋합니다.** `confluence-export-desktop`에 `rust-toolchain.toml`(channel `1.94.0`)을, `confluence-studio`에는 `Cargo.toml` `rust-version`과 `rust-toolchain.toml`을 추가하고, CI가 `damon-agent-core`처럼 그 파일을 읽게 합니다. 두 리포 `Cargo.toml`의 `license = "MIT"` 필드도 채웁니다.
+6. **`Classy`의 중복 락파일을 하나로 정리합니다.** `yarn.lock`을 지우고 `npm ci` 기준 `package-lock.json`을 재생성하거나 반대를 고릅니다. 아카이브 리포라면 README에 "락파일은 package-lock이 기준"이라는 한 줄이라도 남깁니다.
+7. **공통 패키지 버전 기준표를 정하고 5곳을 맞춥니다.** TypeScript 7.0.2·vite 8.4.1·vitest 5.1.2·react 19.3.1·@types/node 26.6.11·@vitejs/plugin-react 6.3.1을 기준으로 하되, `agent-lounge`(TS 5.9.3·vite 6.4.6·react 18.3.1·plugin-react 4.7.0), `skelekit`(TS 5.9.3·vite 5.4.21·@types/node 20.19.43), `ballroom`(vitest 3.2.7·better-sqlite3 13.2.0·vite 7.3.8 전이), `developjik.dev`(TS 5.9.3·전이 vite 6.4.5), `assignment-map`(react 18.3.1)를 순서대로 올립니다. `spec-studio`는 이미 TS `~7.0.2`·react 19.3.1로 기준에 맞습니다.
+8. **`coverage/` 5곳에 `.gitignore`를 추가하고 추적을 해제합니다.** `git rm -r --cached coverage` 뒤 `coverage/`를 `.gitignore`에 넣고, CI는 기존처럼 커버리지 리포트만 만들고 커밋하지 않게 합니다. `notify-action-hub` `dist/`는 `check-dist.sh`가 이미 신선도를 검증하므로 그대로 두고, `plugin-tools` `build/`는 소스임을 README에 적어 혼동을 막습니다.
+9. **라이선스·private 필드를 채웁니다.** `Classy`의 `license`를 `MIT`로 고치고, `assignment-map`·`confluence-export-desktop`·`damon-chat-desk`·`developjik.dev`·`ksponco-goldentime`·`notify-action-hub`·`skelekit`의 `package.json`과 Cargo.toml 2곳에 라이선스를 적습니다. 앱·템플릿·액션 12개 매니페스트에는 `"private": true`를 붙입니다.
+10. **복제 락파일을 줄입니다.** `skelekit`은 루트 npm 워크스페이스(또는 최소한 3개 락파일을 갱신하는 스크립트)로 합치고, `agent-lounge`는 루트+`web/`을 npm 워크스페이스로 묶을 수 있는지 검토합니다. `agent-lounge/web`의 `packageManager`·엔진 선언도 루트와 맞춥니다.
+
+## 11. 검증 방법과 한계
+
+- **범위**: 2026-12-21 18시 20분경 KST, `developjik` 공개·비포크 리포 29개 기본 브랜치 `HEAD` — `Classy` `eb87864`(아카이브) · `agent-ball` `95bc496` · `agent-eye` `dc86884` · `agent-lounge` `8aa0edd` · `agent-ui-guard` `86d511f` · `agentleak` `e6c19f5` · `assignment-map` `09466c0` · `ballroom` `a5b54f1` · `confluence-export-desktop` `4b1e054` · `confluence-studio` `f5e750d` · `damon-agent-core` `236f041` · `damon-chat-desk` `bbf0d74` · `developjik` `1391a69` · `developjik-bootcamp-archives` `adce651` · `developjik-examy-archives` `99fe03b` · `developjik.dev` `f30e807` · `harness-bench` `00d4c26` · `homebrew-tap` `a12e9e9` · `ksponco-goldentime` `c1c2c57` · `livesay` `d2d3ccf` · `mcp-dual` `04d2c82` · `notify-action-hub` `59c230f` · `plugin` `8ce937e` · `plugin-tools` `824245d` · `proofshot` `f5bb449` · `skelekit` `9743580` · `spec-studio` `6cebcbd` · `sqlite-graph-mcp` `45db35b` · `streamscope` `cab5e71`. 비공개 리포·포크는 제외했습니다.
+- **확인 방법**: 29개 리포를 클론해 §2의 `deps_audit.py`와 §7의 동기화 스크립트를 그대로 추출·실행해 같은 출력(락파일 23/4/1/5, Node 4,383·Rust 1,467, engines 16·.nvmrc 11·둘 다 없음 8, 직접 의존성 99/205/3, 동기화 41/0, §6의 패키지별 버전 분포)을 확인했습니다. §7의 `Classy` 비교(95/104·88/93·33·8/3)는 `package-lock.json` v1과 `yarn.lock` v1을 파싱하는 별도 스크립트로 다시 계산했고, §8의 `coverage/` 파일 수·커밋 시각, `Classy` `LICENSE` 커밋(`f00cf4e`, 2026-11-22), `skelekit` 락파일 3개 JSON 차이(이름 필드만), 워크플로별 `node-version` 값은 같은 클론의 원문·`git log`·JSON diff를 직접 읽어 확인했습니다.
+- **확인하지 못한 것·한계**: (1) **정적 파일 기준**입니다 — 의존성을 실제로 설치해 `npm ci`·`pnpm install`·`cargo build`를 돌린 결과가 아니고, 레지스트리에서 패키지를 다시 받거나 `npm audit`·`cargo audit`로 취약점을 조사하지 않았습니다. 락파일 버전은 커밋된 파일에 적힌 값입니다. (2) 공개·비포크 29개만 봤고 아카이브 `Classy`는 포함했습니다. 18시 20분 스냅샷이라 자동 커밋이 도는 리포(`developjik.dev` 등)의 `HEAD`는 글 작성 중에도 전진합니다. (3) `package.json` 45개 중 테스트 픽스처 7개(`proofshot` 1·`sqlite-graph-mcp` 6)와 픽스처 락파일 1개(`proofshot/test/fixtures/nested-router/package-lock.json`)는 뺐습니다. `node_modules`는 추적된 리포가 없어 스캔 대상에 없었고, `plugin-tools/plugins/plugin-builder/build/` 57파일은 생성물이 아니라 소스로 분류했습니다. (4) 락파일 항목 수는 리포별 락파일을 합산한 값이라 리포 간 중복 패키지·버전은 빼지 않았습니다. npm v3는 `packages`에서 `node_modules/`로 시작하는 비링크 항목만, npm v1(`Classy`)은 중첩 `dependencies`의 고유 `이름@버전`을, yarn v1(`Classy`)은 블록 수를 셌고, Cargo.lock은 `source`가 있는 외부 크레이트만 셌습니다. (5) 엔진 비교는 선언 문자열과 워크플로 `node-version` 리터럴·매트릭스의 정적 대조입니다. `node-version: 22`는 실행 시점의 최신 22.x로 해석되므로 그날 러너가 실제로 쓰는 패치 버전은 확인하지 않았고, `agent-ui-guard`·`livesay`의 예외 워크플로처럼 리터럴을 직접 읽어야 잡히는 값은 별도로 대조했습니다. (6) 라이선스 분류는 `LICENSE` 텍스트의 키워드(MIT/Apache/ISC)로 판별한 것이고 법적 검토가 아닙니다. license 필드 불일치는 파일과 필드가 둘 다 있을 때만 표시했습니다. (7) `private` 미선언이 곧 실수 공개를 뜻하지는 않습니다 — 각 패키지의 실제 npm 공개 여부는 확인하지 않았습니다. (8) `packageManager`·CI 설치 명령 집계는 `run:` 스텝 문자열 기준이며, `docs/`·`examples/` 안의 워크플로 사본은 제외했습니다. (9) 매니페스트↔락파일 동기화는 선언 문자열 비교이고, `Classy` npm v1은 최상위 의존성 이름 존재만 확인했습니다. pnpm 워크스페이스 밖 패키지나 포스트스크립트 실행 결과는 보지 않았습니다. (10) 재현은 §2의 `pinned-repos.txt` 커밋 SHA로 체크아웃해야 같은 값이 나옵니다. 이 글이 머지된 뒤 기본 브랜치 최신 팁을 클론하면 `developjik.dev`에 이 글 파일이 더해져 추적 파일이 1개 늘고, 각 리포의 `HEAD`도 그사이 전진할 수 있습니다.
+
+이번 29개 리포의 의존성·락파일 위생을 가로지르면 그림이 또렷합니다. **락파일은 하나도 빠지지 않았고 CI는 전부 락파일을 강제하며, 매니페스트 41개가 락파일과 0건 불일치입니다.** 반면 런타임 하한은 8개 리포에 아예 없고, `packageManager`는 3곳뿐이며, `.npmrc`는 29곳 모두 비어 있습니다. 버전은 vitest·zod·esbuild처럼 잘 모인 축과 TypeScript 7/5·vite 7종·react 19/18처럼 갈린 축이 공존합니다. 고칠 수 있는 곳은 대부분 선언 한 줄입니다 — `.nvmrc` 하나, `packageManager` 하나, `.npmrc` `engine-strict=true` 한 줄, `coverage/`를 `.gitignore`에 넣는 두 줄, `Classy`의 중복 락파일 하나. 아직 `engines`도 `.nvmrc`도 없는 8곳과 `damon-agent-core`의 Node 20 발행 잡부터 손보면 "락파일은 있음"이 "재현 가능함"에 가까워질 겁니다.
+
+- 함께 보기: [시크릿·환경변수 위생 횡단 실측기](/posts/secrets-env-hygiene-cross-repo-audit) · [TypeScript·린트·빌드 툴체인 횡단 실측기](/posts/ts-lint-build-toolchain-cross-repo-audit) · [GitHub Actions 워크플로 위생 횡단 실측기](/posts/github-actions-workflow-hygiene-cross-repo-audit) · [접근성(a11y) 횡단 실측기](/posts/a11y-cross-repo-audit) · [README·문서 드리프트 횡단 실측기](/posts/readme-doc-drift-cross-repo-audit) · [테스트 스택·CI 게이트 횡단 실측기](/posts/test-stack-ci-gates-cross-repo-audit) · [npm 배포·패키징 횡단 실측기](/posts/npm-publish-packaging-cross-repo-audit) · [SQLite 4종 횡단 비교기](/posts/sqlite-four-ways-cross-repo-audit) · [공개 리포 29개 Dependabot·CI 횡단 실측기](/posts/dependabot-ci-cross-repo-audit) · [AI 코드 리뷰어 실전 성적표](/posts/ai-code-reviewers-field-report) · [streamscope 구축기](/posts/streamscope-build-log) · [spec-studio 후속 운영기](/posts/spec-studio-operations-build-log) · [confluence-export-desktop 구축기](/posts/confluence-export-desktop-build-log) · [confluence-studio 구축기](/posts/confluence-studio-build-log) · [damon-agent-core 구축기](/posts/damon-agent-core-build-log) · [damon-chat-desk 후속 운영기](/posts/damon-chat-desk-operations-build-log) · [agent-lounge 구축기](/posts/agent-lounge-build-log) · [ballroom 구축기](/posts/ballroom-build-log) · [ksponco-goldentime 한 달 무서버 운영기](/posts/ksponco-goldentime-operations-build-log) · [assignment-map 한 달 운영기](/posts/assignment-map-operations-build-log)
