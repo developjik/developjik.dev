@@ -1,0 +1,785 @@
+---
+title: 'CLI·설정·종료 코드 횡단 실측기 — 29개 리포 22개 CLI, 파서 라이브러리 0·--version 3곳 불일치·종료 코드 문서 9/22'
+date: '2026-12-22'
+description: '2026-12-22 03시 15분경 KST에 developjik 공개·비포크 리포 29개(아카이브 Classy 포함)의 기본 브랜치 HEAD SHA를 고정해 정적으로 실측했습니다. 14개 리포에 CLI 진입점 22개(JS/TS 15·Rust 6·Python 1)가 있고, package.json bin은 14패키지·20개 이름(dist 11·저장소 추적 3·postinstall 다운로드 6), 셰뱅 실행 파일은 18개 리포 90개(node 50·python 20·bash 20), Rust 바이너리 6개(src/bin/*.rs)입니다. 파서는 서드파티 라이브러리(commander·yargs·citty 등) 0개, 자체 파서 JS 12개, node:util parseArgs 2개, clap 4 5개, 수동 Rust 1개, argparse 1개입니다. --help/-h 20/22, --version(또는 version 명령) 13/22이며 그중 package.json 버전과 불일치 3곳(agentleak 0.1.0≠0.1.1, livesay 0.1.0≠0.1.1, sqlite-graph-mcp 0.4.0≠0.5.0)이고 manifest를 읽는 5곳은 5/5 일치·하드코딩 5곳은 2/5만 일치합니다. --json/--format 11개, --quiet 8개(4개 도구는 도움말 밖 플래그), --verbose 2개, --dry-run 3개(plugin-eval은 받고 거절), 설정 파일 4개(JSON 3·TOML 1)입니다. 종료 코드는 process.exit 56회(1 29·0 12·2 4·3 1·78 1·130 1·식 8), process.exitCode = 35회, Rust process::exit 6회(141×4·2·1), Python sys.exit 17회·SystemExit 60회이고, 종료 코드를 README·HELP에 설명한 도구는 8/22(+부분 1), 표는 0/29입니다. 스트림은 stdout/stderr.write 94/44, isTTY 5파일, NO_COLOR 3도구, FORCE_COLOR 0, EPIPE/SIGPIPE 5파일·4리포, stdin 읽기 16파일·5리포, MCP stdio 서버 1(sqlite-graph-mcp)과 stdio 프록시 1(mcp-dual)·HTTP 1(agent-lounge)입니다. 설정 경로는 XDG/홈/APPDATA 5리포, 환경변수 83종·19리포, 우선순위 명시 2곳, 검증은 zod 4리포·serde 3리포·수동 검증입니다.'
+tags: ['DX', 'Node.js', 'Rust', '운영', '품질']
+series: 'build-logs'
+seriesPart: 48
+---
+
+# CLI·설정·종료 코드 횡단 실측기 — 29개 리포 22개 CLI, 파서 라이브러리 0·--version 3곳 불일치·종료 코드 문서 9/22
+
+[Git 커밋·PR·릴리스·용량 위생 횡단 실측기](/posts/git-commit-pr-release-cross-repo-audit)(EP 47)가 29개 리포의 Git 히스토리와 저장소 무게를 가로질렀다면, 이번 EP 48은 같은 29개 리포의 **CLI 진입점·옵션 파싱·도움말·버전·종료 코드·스트림·설정 파일**입니다 — CLI가 몇 개고 어떻게 배포되는지, 무엇으로 인자를 파싱하는지, `--help`·`--version`·`--json`·`--quiet`·`--dry-run`·`--config`를 지원하는지, 종료 코드 계약이 코드와 문서에 어떻게 적혀 있는지, `stdout`과 `stderr`를 가르는지, MCP stdio 서버가 stdout을 JSON-RPC로만 쓰는지, 설정 파일·환경변수·우선순위·스키마 검증을 어디까지 해 두었는지를 29개 리포 전수로 잽니다. 앞선 편과 겹치지 않도록 락파일·워크플로 YAML·커밋 히스토리·try/catch·로그 라이브러리는 다시 세지 않고, CLI 진입 파일과 그 주변의 인자·출력·종료·설정 코드만 봤습니다.
+
+이 글은 2026년 12월 22일 3시 15분경(KST)에 `developjik` 공개·비포크 리포 **29개**(아카이브 `Classy` 포함)의 기본 브랜치 `HEAD`를 SHA로 고정해 **얕게 클론**(`git fetch --depth 1 <sha>`)하고 추적 파일 **2,927개**를 정적으로 읽어 쓴 기록입니다. 이번 편은 GitHub API가 필요 없습니다 — 클론한 파일과 `git ls-files`·정규식만으로 모든 수치가 나오고, CLI 22개 진입 파일은 8,434줄을 직접 읽어 표로 정리했습니다. 실행하지 않은 CLI의 런타임 동작은 코드 경로로만 판정했습니다(§11).
+
+결론부터 말하면 이렇습니다. **CLI는 직접 만들고 있고 파서 라이브러리는 한 번도 쓰지 않았고, 도움말은 거의 다 있지만 버전은 5개가 하드코딩이라 3곳이 어긋나 있고, 종료 코드 0/1/2는 관례로 굳었는데 문서에 적어 둔 곳은 절반도 안 됩니다.** 29개 리포 중 CLI 진입점이 있는 곳은 14개 리포, **22개 도구**(JS/TS 15·Rust 6·Python 1)입니다. `commander`·`yargs`·`citty`·`cac`·`meow` 같은 **JS 파서 라이브러리 의존성은 29개 리포 전부 0개**이고, JS 15개 중 12개가 자체 파서, 2개만 `node:util` `parseArgs`입니다. `--help`/`-h`는 20/22, 버전 출력은 13/22인데 package.json 버전과 **불일치 3곳**(`agentleak` 0.1.0≠0.1.1, `livesay` 0.1.0≠0.1.1, `sqlite-graph-mcp` 0.4.0≠0.5.0)이 있습니다 — package.json을 런타임에 읽는 5개 도구는 5/5 맞는데, 상수를 하드코딩한 5개 중 3개가 밀렸습니다. 종료 코드는 JS `process.exit` 56회(1 29·0 12·2 4·3 1·78 1·130 1·식 8), `process.exitCode =` 35회, Rust `process::exit` 6회(141×4·2·1), Python `sys.exit` 17회·`SystemExit` 60회로 모였고, **종료 코드를 README나 HELP에 적어 둔 도구는 8/22(+부분 1)이고 표로 정리한 README는 0/29**입니다. MCP stdio 서버 `sqlite-graph-mcp`와 stdio 프록시 `mcp-dual`은 stdout을 JSON-RPC/JSON 라인으로만 쓰고 로그를 stderr로 돌립니다. 설정 파일을 읽는 도구는 4곳(JSON 3·TOML 1), 플래그 → env → config 우선순위를 글로 적은 곳은 2곳입니다.
+
+이 글의 순서는 ① 한눈에 — 10개 지표 ② 수집 범위와 재현 명령 ③ CLI 엔트리포인트·배포 형태 ④ 옵션·도움말·버전 UX ⑤ 종료 코드 계약 ⑥ 스트림·파이프 친화성 ⑦ 설정 파일·환경변수·우선순위 ⑧ 눈에 띄는 사례 ⑨ 개선 후보와 트레이드오프 10가지 ⑩ 개선 우선순위 10줄 ⑪ 검증 방법과 한계입니다.
+
+## 1. 한눈에 — 29개 리포, 10개 지표
+
+| 구분 | 실측값 (2026-12-22 03:15 KST) |
+| --- | --- |
+| 범위 | `developjik` 공개·비포크 리포 **29곳**(아카이브 1 `Classy` 포함) · 기본 브랜치 HEAD SHA 핀 · 추적 파일 **2,927** · CLI 진입점 **22**(14개 리포: JS/TS 15·Rust 6·Python 1, 진입 파일 8,434줄) |
+| 배포 형태 | `package.json` `bin` **14패키지·13리포 20개 이름**(별칭 1쌍 → 실질 19개 CLI) — 대상 `dist/` 11·저장소 추적 소스 3·postinstall 다운로드 6 · 셰뱅 실행 파일 **90파일·18리포**(node 50·python 20·bash 20) · Rust `src/bin/*.rs` **6**(1리포) · `[[bin]]` 0 · Python argparse 6파일(3리포) |
+| 파서 | 서드파티 JS 파서 라이브러리(commander·yargs·citty·cac·meow…) **0** · 자체 파서 JS **12**(정규 `parseArgs`/`parseArgv`/`parseOptions` 9 + 수동 3) · `node:util` `parseArgs` **2**(+스크립트 1) · clap 4 **5** · 수동 Rust 1 · argparse 1 · env 전용 1 |
+| 도움말·버전 | `--help`/`-h` **20/22** · 버전 출력 **13/22**(`--version`/`-v` 12 + `version` 명령 1) · 버전 일치 **10/13**·불일치 **3**(`agentleak`·`livesay`·`sqlite-graph-mcp`) · manifest 런타임 읽기 **5/5 일치** vs 하드코딩 **2/5 일치** · `-v`와 `-V`가 도구마다 반대 의미 |
+| 옵션 UX | `--json`/`--format` **11** · `--quiet` **8**(그중 4개 도구는 도움말 밖 플래그) · `--verbose` **2** · `--dry-run` **3**(`plugin-eval`은 파싱 후 거절) · 설정 파일 **4**(`--config` 플래그 3) · `--no-color` 2 + `NO_COLOR` 3 |
+| 종료 코드 | 0/1/2 계약 **13/22** · JS `process.exit` **56**(1 29·0 12·2 4·3 1·78 1·130 1·식 8) · `process.exitCode =` **35**(프로덕션 11·스크립트 19·테스트 5) · Rust `process::exit` **6**(141×4·2·1)·`ExitCode` 0 · Python `sys.exit` **17**(main() 인자 14·2·0×2)·`SystemExit` 60 · 사용법 오류 `exit 2` **17/22** · 비표준 3·4·5·10·78·130·141 |
+| 문서화 | 종료 코드 설명 **8/22**(+부분 1 `sqlite-graph-mcp`) · HELP에 `Exit codes` 절 4곳(`agentleak`·`ballroom hook`·`mcp-dual`·`proofshot`) · README 종료 코드 표 **0/29** · 도움말에 없는 플래그가 있는 도구 4곳 |
+| 스트림 | 비테스트 `process.stdout.write` **94** · `stderr.write` **44** · `isTTY`/`isatty` **5파일** · `NO_COLOR` **3도구** · `FORCE_COLOR` 존중 **0** · EPIPE/SIGPIPE 처리 **5파일·4리포** · stdin 읽기 **16파일·5리포** · `-` 파일 인자 0(대신 livesay `--json -` stdout 지시자) |
+| 설정 | 설정 파일 읽는 도구 **4**(JSON 3·TOML 1) · YAML은 입력 spec 1(`agent-eye`) · `.rc`·`.mjs` 설정 **0** · XDG/홈/APPDATA 경로 **5리포** · 환경변수 **83종·19리포** · 우선순위 명시 **2곳**(`ballroom hook`·`proofshot`) · 검증 zod **4리포**·serde **3리포**·JSON Schema 0·수동 검증 4 |
+| MCP·배포 | MCP stdio 서버 **1**(`sqlite-graph-mcp`, 무인자 실행이 기본) · stdio 프록시/프로브 **1**(`mcp-dual`) · HTTP MCP **1**(`agent-lounge`) · `@modelcontextprotocol/sdk` 의존 2리포 · stdio 서버 stdout 오염 **0**(로그 전부 stderr) |
+
+표에서 먼저 읽히는 것은 네 가지입니다. 첫째, **CLI는 손으로 짠다** — 22개 도구 중 서드파티 파서 라이브러리를 쓰는 곳이 하나도 없고, JS 15개 중 12개가 `process.argv`를 직접 도는 자체 파서입니다. 둘째, **도움말은 넓고 버전은 좁다** — `--help`는 20/22가 받지만 버전은 13/22뿐이고, 그중 3곳은 package.json과 값이 다릅니다. 셋째, **종료 코드는 0/1/2 관례로 통일됐는데 문서화가 안 됐다** — `0` 성공·`1` 실패·`2` 사용법 오류가 17개 도구에서 지켜지지만 README에 숫자를 적은 곳은 8곳이고 표는 없습니다. 넷째, **스트림 분리는 대체로 지켜졌고 MCP stdio도 깨끗하다** — 예외는 `proofshot compare --json`처럼 로그가 stdout에 먼저 나가는 경우입니다.
+
+## 2. 수집 범위와 재현 명령 — 29개 SHA 핀과 단일 스크립트
+
+출발점은 2026-12-22 03:15 KST 시점의 `developjik` 공개·비포크 리포 **29개**(아카이브 1 `Classy` 포함)입니다. EP 47 스냅샷(00:15 KST)과 비교하면 `developjik.dev`(`33567dc` → `cf35c97`, EP 47 글이 머지됨)와 `ksponco-goldentime`(`c1c2c57` → `99d03f4`) 두 곳만 `HEAD`가 전진했고 나머지 27곳의 SHA는 같습니다. 이번에는 파일 내용만 필요하므로 기본 브랜치의 커밋 SHA를 `git ls-remote`로 받아 `pinned-repos.txt`에 고정하고, 커밋 단위로 얕게 받아(`git fetch --depth 1 <sha>`) 체크아웃한 뒤 SHA를 검증했습니다. 29개를 받은 다음 `ep48_audit.py`를 같은 디렉터리에서 실행하면 §1·§3–§7의 집계가 그대로 다시 나옵니다. Python 3.12 표준 라이브러리와 `git`만 쓰고, GitHub API나 네트워크 호출은 없습니다.
+
+```bash
+# 1) 이 글의 스냅샷: 리포별 기본 브랜치와 HEAD SHA (2026-12-22 03:15 KST)
+cat > pinned-repos.txt <<'EOF'
+Classy master eb87864ca6ac9245e21f66ce30be55574907812a
+agent-ball main 95bc496820801ec09b66890451dd5ca69dd845a2
+agent-eye main dc86884796a2bc700fdcee531bc48e3a5dd9f428
+agent-lounge main 8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f
+agent-ui-guard main 86d511f219573bf60c3946746cb930a47098bf9c
+agentleak main e6c19f5e38950470107a8584e334a4fc46bf0cc8
+assignment-map main 09466c01e28ba344581cac29e1ecc94c80524aa4
+ballroom main a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486
+confluence-export-desktop main 4b1e054d894281c0a0098aa41b4836e5b43a53cc
+confluence-studio master f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20
+damon-agent-core main 236f04186b986d283585db09288968d367953dd5
+damon-chat-desk main bbf0d746a28b3aeb8925fae174d55ff51c48997b
+developjik main 1391a6921a38a1621076851d6c94de97046600c8
+developjik-bootcamp-archives main adce651737807d20fd973931be7f5a5a320e80c1
+developjik-examy-archives main 99fe03bb430bee29222ee3af284561ef5e8d2a97
+developjik.dev main cf35c97f0ef8e1e57897959117181d5240caf026
+harness-bench main 00d4c266b490ed4900c60e0fb61ec9e845d934de
+homebrew-tap main a12e9e9f382df2e3af51620fac792b7544095235
+ksponco-goldentime main 99d03f4176ae7b3a783e2f5c088ad8d55b2cf5a5
+livesay main d2d3ccf2a4b350097196e2e6d6f66266467a39cd
+mcp-dual main 04d2c82d3374d8e19588130e871ff0944d3db3af
+notify-action-hub main 59c230fc39b71edbba17ea3800c38bc52fd1b87b
+plugin main 8ce937efe84e85e741d9947b37480fae8a8eda41
+plugin-tools main 824245d8aa4b634caedb933992c80880eb2647a9
+proofshot main f5bb449570780ffe76531b7006af9396404b9800
+skelekit main 97435800281597b24ca860157dd8777244178c52
+spec-studio main 6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396
+sqlite-graph-mcp main 45db35bb83edd02b7fc74304a685ffc55417d4f6
+streamscope main cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1
+EOF
+
+# 2) 각 커밋을 얕게 받아 detached HEAD로 체크아웃하고 SHA 검증 → repos/<이름>/
+mkdir -p repos
+while read -r repo branch sha; do
+  if [ ! -d "repos/$repo/.git" ]; then
+    mkdir -p "repos/$repo"
+    git -C "repos/$repo" init -q
+    git -C "repos/$repo" remote add origin "https://github.com/developjik/$repo.git"
+    git -C "repos/$repo" fetch -q --depth 1 origin "$sha"
+    git -C "repos/$repo" checkout -q FETCH_HEAD
+  fi
+  [ "$(git -C "repos/$repo" rev-parse HEAD)" = "$sha" ] || { echo "SHA mismatch: $repo" >&2; exit 1; }
+done < pinned-repos.txt
+
+# (새 스냅샷을 뜰 때만) 현재 공개·비포크 리포와 HEAD SHA 다시 뽑기
+# gh api --paginate "users/developjik/repos?per_page=100&type=owner" \
+#   --jq '.[] | select(.fork==false and .private==false) | "\(.name) \(.default_branch)"' | sort \
+#   | while read -r repo branch; do
+#       sha=$(git ls-remote "https://github.com/developjik/$repo.git" "refs/heads/$branch" | awk '{print $1}')
+#       echo "$repo $branch $sha"
+#     done > pinned-repos.txt
+```
+
+```python
+#!/usr/bin/env python3
+"""EP 48 — CLI·설정 파일·옵션 파싱·종료 코드 횡단 실측 (developjik 공개·비포크 29개 리포).
+
+repos/<이름>/ 에 29개 리포가 pinned-repos.txt의 커밋으로 체크아웃돼 있다고 가정한다.
+Python 3.12 표준 라이브러리만 쓴다.  실행: python3 ep48_audit.py
+"""
+import collections
+import json
+import pathlib
+import re
+import subprocess
+
+ROOT = pathlib.Path('repos')
+PIN = pathlib.Path('pinned-repos.txt')
+PINNED = {}
+for line in PIN.read_text(encoding='utf-8').splitlines():
+    if line.strip():
+        name, branch, sha = line.split()
+        PINNED[name] = (branch, sha)
+REPOS = sorted(PINNED)
+
+JS_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts'}
+VENDOR = re.compile(r'(^|/)(dist|coverage|node_modules|target)/|\.min\.js$|(^|/)public/app/assets/|(^|/)RTC_')
+TEST_PATH = re.compile(r'(^|/)(test|tests|__tests__|__mocks__|e2e|bombadil|converter-tests)(/|$)|(^|/)fixtures?(/|$)')
+TEST_FILE = re.compile(r'(^|/)(test_[^/]+\.py|[^/]+_test\.py|test-[^/]+\.py)$|\.(test|spec)\.[cm]?[jt]sx?$')
+SCRIPT_PATH = re.compile(r'(^|/)(scripts|tools|examples|\.agents|\.github/scripts)/|^bin/|(^|/)build\.mjs$')
+
+
+def bucket_of(rel):
+    if TEST_PATH.search(rel) or TEST_FILE.search(rel):
+        return 'test'
+    return 'script' if SCRIPT_PATH.search(rel) else 'prod'
+
+
+def git(repo, *args):
+    return subprocess.run(['git', '-C', str(ROOT / repo), *args],
+                          capture_output=True, text=True).stdout
+
+
+def tracked(repo):
+    return [f for f in git(repo, 'ls-files', '-z').split('\0') if f]
+
+
+def node_launcher(p):
+    """확장자가 없어도 `#!/usr/bin/env node` 셰뱅이면 JS 소스로 본다."""
+    if p.suffix != '' or not p.is_file():
+        return False
+    first = p.read_text(encoding='utf-8', errors='replace').split('\n', 1)[0]
+    return first.startswith('#!') and 'node' in first
+
+
+def is_js(p):
+    return p.suffix.lower() in JS_EXT or node_launcher(p)
+
+
+def walk_source(exts=None):
+    """(repo, rel, path, text) — 생성물·벤더를 뺀 소스 파일."""
+    for repo in REPOS:
+        for rel in tracked(repo):
+            if VENDOR.search(rel):
+                continue
+            p = ROOT / repo / rel
+            if not p.is_file():
+                continue
+            if exts is not None:
+                if p.suffix.lower() not in exts and not (node_launcher(p) and JS_EXT & set(exts)):
+                    continue
+            elif not is_js(p) and p.suffix.lower() not in {'.rs', '.py', '.sh', '.ps1', '.toml', '.json', '.md', '.yml', '.yaml'}:
+                continue
+            yield repo, rel, p, p.read_text(encoding='utf-8', errors='replace')
+
+
+def read(path):
+    return pathlib.Path(path).read_text(encoding='utf-8', errors='replace')
+
+
+def call_arg(text, start):
+    """text[start]가 '('일 때 짝이 맞는 ')' 안의 문자열을 돌려준다(따옴표 무시)."""
+    depth = 0
+    for k in range(start, len(text)):
+        ch = text[k]
+        if ch == '(':
+            depth += 1
+        elif ch == ')':
+            depth -= 1
+            if depth == 0:
+                return text[start + 1:k].strip()
+    return ''
+
+
+# ---------------------------------------------------------------------------
+# 1) 범위·CLI 엔트리포인트·배포 형태
+# ---------------------------------------------------------------------------
+tracked_total = sum(len(tracked(r)) for r in REPOS)
+
+BIN_PKGS, BIN_REPOS, BIN_NAMES = [], set(), []
+BIN_TARGET = collections.Counter()
+for repo in REPOS:
+    tr = tracked(repo)
+    for rel in tr:
+        if rel.endswith('package.json') and 'node_modules' not in rel and 'fixtures' not in rel:
+            try:
+                d = json.loads((ROOT / repo / rel).read_text(encoding='utf-8'))
+            except Exception:
+                continue
+            b = d.get('bin')
+            if not b:
+                continue
+            items = [(d.get('name'), b)] if isinstance(b, str) else sorted(b.items())
+            names = [n for n, _ in items]
+            BIN_PKGS.append((repo, rel, d.get('name'), d.get('version'), names))
+            BIN_REPOS.add(repo)
+            for name, tgt in items:
+                full = (pathlib.PurePosixPath(rel).parent / tgt).as_posix()
+                if full.startswith('./'):
+                    full = full[2:]
+                exists = full in tr
+                where = 'tree' if exists else ('dist' if tgt.lstrip('./').startswith('dist/') else 'postinstall')
+                BIN_TARGET[where] += 1
+                BIN_NAMES.append((repo, name, tgt, where))
+
+SHEBANG = collections.Counter()
+SHEBANG_REPO = collections.defaultdict(list)
+for repo in REPOS:
+    for rel in tracked(repo):
+        if VENDOR.search(rel):
+            continue
+        p = ROOT / repo / rel
+        if not p.is_file() or p.suffix.lower() in ('.md', '.mdx', '.json', '.lock', '.svg', '.png', '.map'):
+            continue
+        first = p.read_text(encoding='utf-8', errors='replace').split('\n', 1)[0]
+        if not first.startswith('#!') or ('/' not in first[:8] and 'env ' not in first):
+            continue
+        if 'node' in first:
+            kind = 'node'
+        elif 'python' in first:
+            kind = 'python'
+        elif first.strip() in ('#!/usr/bin/env bash', '#!/bin/bash', '#!/bin/sh'):
+            kind = 'bash'
+        else:
+            kind = 'other'
+        SHEBANG[kind] += 1
+        SHEBANG_REPO[repo].append(rel)
+
+RUST_BINS = [(r, rel) for r, rel, p, _ in walk_source({'.rs'})
+             if re.match(r'^src/bin/[^/]+\.rs$', rel) or re.search(r'(^|/)src/bin/[^/]+\.rs$', rel)]
+CARGO_BIN_SECTIONS = sum(1 for r, rel, p, t in walk_source({'.toml'})
+                         if rel.endswith('Cargo.toml') and '[[bin]]' in t)
+TAURI_MAIN = [(r, rel) for r, rel, p, _ in walk_source({'.rs'}) if rel.endswith('src-tauri/src/main.rs')]
+CLAP_REPOS = sorted({r for r, rel, p, t in walk_source({'.toml'})
+                     if rel.endswith('Cargo.toml') and re.search(r'^clap\s*=', t, re.M)})
+
+ARG_PY = [(r, rel, bucket_of(rel)) for r, rel, p, t in walk_source({'.py'})
+          if re.search(r'^\s*(import argparse|from argparse)', t, re.M)]
+
+JS_PARSER_LIBS = ['commander', 'yargs', 'yargs-parser', '@commander-js/extra-typings', 'citty', 'cac',
+                  'meow', 'minimist', 'mri', 'arg', 'sade', 'clipanion']
+PARSER_LIB_HITS = []
+for repo in REPOS:
+    for rel in tracked(repo):
+        if rel.endswith('package.json') and 'node_modules' not in rel:
+            try:
+                d = json.loads((ROOT / repo / rel).read_text(encoding='utf-8'))
+            except Exception:
+                continue
+            deps = {**d.get('dependencies', {}), **d.get('devDependencies', {})}
+            hits = [lib for lib in JS_PARSER_LIBS if lib in deps]
+            if hits:
+                PARSER_LIB_HITS.append((repo, rel, hits))
+
+UTIL_PARSEARGS = [(r, rel) for r, rel, p, t in walk_source(JS_EXT)
+                  if re.search(r"import\s*\{[^}]*parseArgs[^}]*\}\s*from\s*['\"]node:util['\"]", t)]
+
+MCP_SDK_REPOS = sorted({r for r, rel, p, t in walk_source({'.json'})
+                        if rel.endswith('package.json') and '@modelcontextprotocol/sdk' in t})
+STDIO_SERVER = [(r, rel) for r, rel, p, t in walk_source(JS_EXT) if 'StdioServerTransport' in t]
+MCP_HTTP = [(r, rel) for r, rel, p, t in walk_source(JS_EXT) if 'WebStandardStreamableHTTPServerTransport' in t]
+
+print(f'scope repos {len(REPOS)} | tracked files {tracked_total}')
+print(f'bin packages {len(BIN_PKGS)} in {len(BIN_REPOS)} repos | bin names {len(BIN_NAMES)} | targets {dict(BIN_TARGET)}')
+for repo, rel, name, ver, names in BIN_PKGS:
+    print(f'  bin {repo:24s} {name:28s} v{ver or "-":7s} {",".join(names)}')
+print(f'shebang {sum(SHEBANG.values())} files in {len(SHEBANG_REPO)} repos | '
+      f'node {SHEBANG["node"]} python {SHEBANG["python"]} bash {SHEBANG["bash"]} other {SHEBANG["other"]}')
+print(f'rust bins {len(RUST_BINS)} ({sorted({r for r, _ in RUST_BINS})}) | [[bin]] sections {CARGO_BIN_SECTIONS} | '
+      f'tauri main.rs {len(TAURI_MAIN)} | clap dep repos {CLAP_REPOS}')
+print(f'python argparse files {len(ARG_PY)} in {len({r for r, _, _ in ARG_PY})} repos | '
+      f'prod {sum(1 for _, _, b in ARG_PY if b == "prod")} script {sum(1 for _, _, b in ARG_PY if b == "script")} '
+      f'test {sum(1 for _, _, b in ARG_PY if b == "test")}')
+print(f'parser deps hits {PARSER_LIB_HITS}')
+print(f'node:util parseArgs files {len(UTIL_PARSEARGS)}: {[f"{r}/{rel}" for r, rel in UTIL_PARSEARGS]}')
+print(f'mcp sdk deps {MCP_SDK_REPOS} | mcp stdio server {STDIO_SERVER} | mcp http server {MCP_HTTP}')
+
+
+# ---------------------------------------------------------------------------
+# 2) 도구별 옵션·도움말·버전 UX (22개 CLI 진입점 — 진입 파일 원문 대조)
+# ---------------------------------------------------------------------------
+TOOLS = [
+    dict(name='agent-ball', repo='agent-ball', kind='js', parser='hand-rolled',
+         src=['src/cli/run.ts', 'src/cli.ts'], help=True, version='command',
+         json=True, quiet=False, verbose=False, dry_run=False, config=False,
+         exit='0/1/2', docs=True, vprint='0.1.1', vpkg='0.1.1', vsrc='hardcoded'),
+    dict(name='agent-eye', repo='agent-eye', kind='js', parser='hand-rolled',
+         src=['bin/agent-eye.ts', 'src/cli.ts'], help=True, version='flag',
+         json=True, quiet=True, verbose=False, dry_run=False, config=False,
+         exit='0/1/2', docs=True, vprint='0.1.0', vpkg='0.1.0', vsrc='hardcoded'),
+    dict(name='acr', repo='agent-lounge', kind='js', parser='manual switch',
+         src=['src/cli.ts'], help=False, version=None,
+         json=False, quiet=False, verbose=False, dry_run=False, config=False,
+         exit='0/1', docs=False, vprint=None, vpkg='0.2.0', vsrc=None),
+    dict(name='agentleak', repo='agentleak', kind='js', parser='node:util parseArgs',
+         src=['src/cli.ts'], help=True, version='flag',
+         json=True, quiet=True, verbose=False, dry_run=False, config=False,
+         exit='0/1/2', docs=True, vprint='0.1.0', vpkg='0.1.1', vsrc='hardcoded'),
+    dict(name='ballroomd', repo='ballroom', kind='js', parser='env-only',
+         src=['src/main.ts'], help=False, version=None,
+         json=False, quiet=False, verbose=False, dry_run=False, config=False,
+         exit='0/1', docs=False, vprint=None, vpkg='0.1.0', vsrc=None),
+    dict(name='ballroom hook', repo='ballroom', kind='js', parser='manual hasFlag',
+         src=['src/hook/cli.ts', 'src/hook/config.ts'], help=True, version=None,
+         json=False, quiet=False, verbose=False, dry_run=False, config=True,
+         exit='0/2', docs=True, vprint=None, vpkg='0.1.0', vsrc=None),
+    dict(name='ballroom worker', repo='ballroom', kind='js', parser='manual arg',
+         src=['src/worker/cli.ts'], help=True, version=None,
+         json=False, quiet=False, verbose=False, dry_run=False, config=False,
+         exit='0/1', docs=False, vprint=None, vpkg='0.1.0', vsrc=None),
+    dict(name='harness-bench', repo='harness-bench', kind='js', parser='hand-rolled',
+         src=['bin/cli.ts', 'src/cli.ts'], help=True, version='flag',
+         json=True, quiet=True, verbose=False, dry_run=True, config=False,
+         exit='0/1/2', docs=False, vprint='0.1.1', vpkg='0.1.1', vsrc='manifest'),
+    dict(name='livesay', repo='livesay', kind='js', parser='node:util parseArgs',
+         src=['src/cli.ts'], help=True, version='flag',
+         json=True, quiet=True, verbose=False, dry_run=False, config=False,
+         exit='0/1/2', docs=True, vprint='0.1.0', vpkg='0.1.1', vsrc='hardcoded'),
+    dict(name='mcp-dual', repo='mcp-dual', kind='js', parser='hand-rolled',
+         src=['bin/cli.ts'], help=True, version='flag',
+         json=True, quiet=False, verbose=True, dry_run=True, config=False,
+         exit='0/1/2', docs=True, vprint='0.1.1', vpkg='0.1.1', vsrc='manifest'),
+    dict(name='proofshot', repo='proofshot', kind='js', parser='hand-rolled',
+         src=['bin/cli.ts', 'src/cli.ts'], help=True, version='flag',
+         json=True, quiet=True, verbose=False, dry_run=False, config=True,
+         exit='0/1/2', docs=True, vprint='0.1.1', vpkg='0.1.1', vsrc='manifest'),
+    dict(name='sqlite-graph-mcp', repo='sqlite-graph-mcp', kind='js', parser='hand-rolled',
+         src=['bin/cli.ts'], help=True, version='flag',
+         json=True, quiet=True, verbose=False, dry_run=False, config=False,
+         exit='0/1/2/3', docs='part', vprint='0.4.0', vpkg='0.5.0', vsrc='hardcoded'),
+    dict(name='streamscope', repo='streamscope', kind='js', parser='hand-rolled',
+         src=['bin/cli.ts'], help=True, version='flag',
+         json=True, quiet=True, verbose=False, dry_run=False, config=False,
+         exit='0/1/2', docs=True, vprint='0.1.1', vpkg='0.1.1', vsrc='manifest'),
+    dict(name='plugin-builder', repo='plugin-tools', kind='js', parser='hand-rolled',
+         src=['plugins/plugin-builder/build/core/cli.js', 'plugins/plugin-builder/bin/plugin-builder'],
+         help=True, version='flag', json=False, quiet=True, verbose=True, dry_run=False,
+         config=False, exit='0/1/2', docs=False, vprint='0.8.1', vpkg='0.8.1', vsrc='manifest'),
+    dict(name='plugin-eval', repo='plugin-tools', kind='js', parser='hand-rolled',
+         src=['plugins/plugin-eval/src/cli.js', 'plugins/plugin-eval/scripts/plugin-eval.js'],
+         help=True, version=None, json=True, quiet=False, verbose=False,
+         dry_run=False, config=True, exit='0/1', docs=False, vprint=None, vpkg='0.1.1', vsrc=None),
+    dict(name='damon', repo='damon-agent-core', kind='rs', parser='clap 4',
+         src=['src/bin/damon.rs'], help=True, version='flag',
+         json=True, quiet=False, verbose=False, dry_run=False, config=False,
+         exit='0/1/2/141', docs=False, vprint='0.9.0', vpkg='0.9.0', vsrc='cargo'),
+    dict(name='damond', repo='damon-agent-core', kind='rs', parser='clap 4',
+         src=['src/bin/damond.rs'], help=True, version='flag',
+         json=False, quiet=False, verbose=False, dry_run=False, config=True,
+         exit='0/1/2/141', docs=False, vprint='0.9.0', vpkg='0.9.0', vsrc='cargo'),
+    dict(name='damon-telegram', repo='damon-agent-core', kind='rs', parser='clap 4',
+         src=['src/bin/damon-telegram.rs'], help=True, version=None,
+         json=False, quiet=False, verbose=False, dry_run=False, config=False,
+         exit='0/1/2', docs=False, vprint=None, vpkg='0.9.0', vsrc=None),
+    dict(name='damon-discord', repo='damon-agent-core', kind='rs', parser='clap 4',
+         src=['src/bin/damon-discord.rs'], help=True, version=None,
+         json=False, quiet=False, verbose=False, dry_run=False, config=False,
+         exit='0/1/2', docs=False, vprint=None, vpkg='0.9.0', vsrc=None),
+    dict(name='damon-slack', repo='damon-agent-core', kind='rs', parser='clap 4',
+         src=['src/bin/damon-slack.rs'], help=True, version=None,
+         json=False, quiet=False, verbose=False, dry_run=False, config=False,
+         exit='0/1/2', docs=False, vprint=None, vpkg='0.9.0', vsrc=None),
+    dict(name='damon-relay', repo='damon-agent-core', kind='rs', parser='manual args',
+         src=['src/bin/damon-relay.rs'], help=True, version='flag',
+         json=False, quiet=False, verbose=False, dry_run=False, config=False,
+         exit='0/1/2', docs=False, vprint='0.9.0', vpkg='0.9.0', vsrc='cargo'),
+    dict(name='confluence-export-cli', repo='confluence-export-desktop', kind='py', parser='argparse',
+         src=['src/confluence_sync_tool/cli.py', 'src/confluence_sync_tool/__main__.py'],
+         help=True, version=None,
+         json=False, quiet=False, verbose=False, dry_run=True, config=False,
+         exit='0/1/2/3/4/5/10', docs=False, vprint=None, vpkg='2.0.0', vsrc=None),
+]
+for t in TOOLS:
+    t['files_ok'] = all((ROOT / t['repo'] / s).is_file() for s in t['src'])
+    t['version_match'] = (t['vprint'] == t['vpkg']) if t['vprint'] is not None else None
+    t['lines'] = sum(len(read(ROOT / t['repo'] / s).splitlines()) for s in t['src']
+                     if (ROOT / t['repo'] / s).is_file())
+
+print('\n[TOOLS]', len(TOOLS), 'tools | entry files exist', all(t['files_ok'] for t in TOOLS),
+      '| total lines', sum(t['lines'] for t in TOOLS))
+print('  help', sum(1 for t in TOOLS if t['help']), '/', len(TOOLS),
+      '| version', sum(1 for t in TOOLS if t['version']),
+      '| json/format', sum(1 for t in TOOLS if t['json']),
+      '| quiet', sum(1 for t in TOOLS if t['quiet']),
+      '| verbose', sum(1 for t in TOOLS if t['verbose']),
+      '| dry-run', sum(1 for t in TOOLS if t['dry_run']),
+      '| config', sum(1 for t in TOOLS if t['config']),
+      '| exit docs', sum(1 for t in TOOLS if t['docs'] is True),
+      '| partial docs', sum(1 for t in TOOLS if t['docs'] == 'part'))
+print('  parsers', dict(collections.Counter(t['parser'] for t in TOOLS)))
+print('  kinds', dict(collections.Counter(t['kind'] for t in TOOLS)))
+ver = [t for t in TOOLS if t['vprint'] is not None]
+print('  version printed', len(ver), '| match', sum(1 for t in ver if t['version_match']),
+      '| mismatch', [f"{t['name']} {t['vprint']} vs {t['vpkg']}" for t in ver if not t['version_match']])
+print('  version source', dict(collections.Counter(t['vsrc'] for t in TOOLS if t['vsrc'])),
+      '| manifest matches', sum(1 for t in ver if t['vsrc'] == 'manifest' and t['version_match']), '/',
+      sum(1 for t in ver if t['vsrc'] == 'manifest'),
+      '| hardcoded matches', sum(1 for t in ver if t['vsrc'] == 'hardcoded' and t['version_match']), '/',
+      sum(1 for t in ver if t['vsrc'] == 'hardcoded'))
+print('  no help:', [t['name'] for t in TOOLS if not t['help']])
+print('  no version:', [t['name'] for t in TOOLS if not t['version']])
+print('  exit contracts:', dict(collections.Counter(t['exit'] for t in TOOLS)))
+
+# TOOLS 상수의 각 기능 값이 진입 파일 원문의 리터럴과 맞는지 교차 검증한다.
+def literal_check(t):
+    txt = '\n'.join(read(ROOT / t['repo'] / s) for s in t['src'] if (ROOT / t['repo'] / s).is_file())
+    bad = []
+    if t['help'] and t['parser'] not in ('clap 4', 'argparse') and not re.search(r'--help|(^|[^A-Za-z])-h([^A-Za-z]|$)|help', txt):
+        bad.append('help')
+    if t['version'] and not re.search(r'--version|-V|version', txt):
+        bad.append('version')
+    if t['json'] and not re.search(r'--json|--format', txt):
+        bad.append('json')
+    if t['quiet'] and not re.search(r'--quiet|quiet|(?<![A-Za-z])-q(?![A-Za-z])', txt):
+        bad.append('quiet')
+    if t['verbose'] and not re.search(r'--verbose|verbose', txt):
+        bad.append('verbose')
+    if t['dry_run'] and not re.search(r'--dry-run|dry-run|dryRun', txt):
+        bad.append('dry_run')
+    if t['config'] and not re.search(r'--config|config\.json|config\.toml|gate\.json|proofshot\.json|\bconfig\b', txt):
+        bad.append('config')
+    return bad
+
+VERIFY_BAD = [(t['name'], f) for t in TOOLS for f in literal_check(t)]
+print('  TOOLS literal check (curated reading vs source literals): mismatches', len(VERIFY_BAD), VERIFY_BAD)
+print('  exit documented:', [t['name'] for t in TOOLS if t['docs'] is True],
+      '| partial:', [t['name'] for t in TOOLS if t['docs'] == 'part'])
+print('  matrix:')
+for t in TOOLS:
+    flags = ''.join([
+        'H' if t['help'] else '.', 'V' if t['version'] else '.', 'J' if t['json'] else '.',
+        'Q' if t['quiet'] else '.', 'v' if t['verbose'] else '.', 'D' if t['dry_run'] else '.',
+        'C' if t['config'] else '.'])
+    print(f"    {t['name']:20s} {t['kind']:2s} {t['parser']:18s} {flags} exit={t['exit']:12s} "
+          f"docs={str(t['docs']):5s} v={t['vprint'] or '-':6s}/{t['vpkg']}")
+print('per-repo CLI:')
+for repo in REPOS:
+    tols = [t['name'] for t in TOOLS if t['repo'] == repo]
+    bins = [n for r, n, _, _ in BIN_NAMES if r == repo]
+    if tols or bins or SHEBANG_REPO.get(repo):
+        print(f'  {repo:26s} tools={len(tols):2d} bins={len(bins):2d} shebang={len(SHEBANG_REPO.get(repo, [])):2d} '
+              f"{[(t['name'], t['parser']) for t in TOOLS if t['repo'] == repo]}")
+
+# ---------------------------------------------------------------------------
+# 3) 종료 코드 전수 집계 (리포 전체, 생성물·벤더 제외)
+# ---------------------------------------------------------------------------
+JS_EXIT = collections.Counter()
+JS_EXIT_ARG = collections.Counter()
+JS_EXITCODE = collections.Counter()
+RS_EXIT = collections.Counter()
+RS_EXITCODE = 0
+PY_SYSEXIT = collections.Counter()
+PY_SYSEXIT_ARG = collections.Counter()
+PY_SYSTEMEXIT = collections.Counter()
+for repo, rel, p, t in walk_source(JS_EXT | {'.rs', '.py'}):
+    b = bucket_of(rel)
+    if is_js(p):
+        for m in re.finditer(r'process\.exit\(', t):
+            a = call_arg(t, m.end() - 1)
+            cls = a if a in ('0', '1', '2', '3', '4', '5', '78', '130', '141') else ('expr' if a else 'noarg')
+            JS_EXIT[b] += 1
+            JS_EXIT_ARG[cls] += 1
+        for m in re.finditer(r'process\.exitCode\s*=(?!=)\s*[^;\n]+', t):
+            JS_EXITCODE[b] += 1
+    elif p.suffix == '.rs':
+        for m in re.finditer(r'(?:std::)?process::exit\(([^)]*)\)', t):
+            RS_EXIT[m.group(1).strip()] += 1
+        RS_EXITCODE += len(re.findall(r'\bExitCode\b', t))
+    elif p.suffix == '.py':
+        for m in re.finditer(r'sys\.exit\(', t):
+            a = call_arg(t, m.end() - 1)
+            PY_SYSEXIT[b] += 1
+            PY_SYSEXIT_ARG[a.split('(')[0].strip() if a else ''] += 1
+        for _ in re.finditer(r'raise SystemExit\(', t):
+            PY_SYSTEMEXIT[b] += 1
+
+print('\n[EXIT]')
+print('  js process.exit', sum(JS_EXIT.values()), dict(JS_EXIT), '| args', dict(sorted(JS_EXIT_ARG.items())))
+print('  js process.exitCode =', sum(JS_EXITCODE.values()), dict(JS_EXITCODE))
+print('  rs process::exit', sum(RS_EXIT.values()), dict(RS_EXIT), '| ExitCode mentions', RS_EXITCODE)
+print('  py sys.exit', sum(PY_SYSEXIT.values()), dict(PY_SYSEXIT), '| args', dict(PY_SYSEXIT_ARG))
+print('  py SystemExit', sum(PY_SYSTEMEXIT.values()), dict(PY_SYSTEMEXIT))
+
+# ---------------------------------------------------------------------------
+# 4) 스트림·파이프 친화성
+# ---------------------------------------------------------------------------
+STREAM = collections.Counter()
+STDIN_SITES, TTY_SITES, NOCOLOR_SITES, FORCECOLOR_SITES, EPIPE_SITES = [], [], [], [], []
+for repo, rel, p, t in walk_source(JS_EXT | {'.rs', '.py'}):
+    if bucket_of(rel) == 'test':
+        continue
+    if is_js(p):
+        STREAM['stdout.write'] += t.count('process.stdout.write')
+        STREAM['stderr.write'] += t.count('process.stderr.write')
+        STREAM['console.log'] += len(re.findall(r'console\.log\(', t))
+        STREAM['console.error'] += len(re.findall(r'console\.error\(', t))
+    if re.search(r'isTTY|isatty', t):
+        TTY_SITES.append(f'{repo}/{rel}')
+    if 'NO_COLOR' in t:
+        NOCOLOR_SITES.append(f'{repo}/{rel}')
+    if 'FORCE_COLOR' in t:
+        FORCECOLOR_SITES.append(f'{repo}/{rel}')
+    if 'EPIPE' in t or 'SIGPIPE' in t or 'BrokenPipe' in t:
+        EPIPE_SITES.append(f'{repo}/{rel}')
+    if re.search(r'process\.stdin|readFileSync\(0|sys\.stdin|io::stdin\(\)', t):
+        STDIN_SITES.append((repo, rel))
+
+print('\n[STREAM]')
+print('  writes', dict(STREAM))
+print('  isTTY', len(TTY_SITES), TTY_SITES)
+print('  NO_COLOR', len(NOCOLOR_SITES), NOCOLOR_SITES)
+print('  FORCE_COLOR', len(FORCECOLOR_SITES), FORCECOLOR_SITES)
+print('  EPIPE/SIGPIPE', len(EPIPE_SITES), EPIPE_SITES)
+print('  stdin readers', len(STDIN_SITES), 'in', len({r for r, _ in STDIN_SITES}), 'repos:',
+      dict(collections.Counter(r for r, _ in STDIN_SITES)))
+
+# ---------------------------------------------------------------------------
+# 5) 설정 파일·경로·검증
+# ---------------------------------------------------------------------------
+CONFIG_PATTERNS = [
+    ('.proofshot.json', r'\.proofshot\.json'),
+    ('proofshot.config.json', r'proofshot\.config\.json'),
+    ('.ballroom/gate.json', r'\.ballroom/gate\.json'),
+    ('config.toml', r'\bconfig\.toml\b'),
+    ('settings.json', r'\bsettings\.json\b'),
+    ('jobs.json', r'\bjobs\.json\b'),
+    ('benchmark.json', r'benchmark\.json|plugin-eval-benchmark'),
+    ('.harness-bench', r'\.harness-bench'),
+    ('.sqlite-graph', r'\.sqlite-graph'),
+    ('.streams/baseline.json', r'\.streams/baseline\.json'),
+    ('daemon.json', r'daemon\.json'),
+]
+CONFIG_HITS = collections.defaultdict(set)
+for repo, rel, p, t in walk_source(JS_EXT | {'.rs', '.py'}):
+    if bucket_of(rel) == 'test':
+        continue
+    for label, pat in CONFIG_PATTERNS:
+        if re.search(pat, t):
+            CONFIG_HITS[label].add(repo)
+
+HOME_DIR_HITS = collections.defaultdict(set)
+for repo, rel, p, t in walk_source(JS_EXT | {'.rs', '.py'}):
+    if bucket_of(rel) == 'test':
+        continue
+    if re.search(r'XDG_[A-Z_]+|homedir\(\)|Path\.home\(\)|home_dir\(\)|config_dir\(\)|data_dir\(\)|ProjectDirs|BaseDirs|APPDATA|directories::', t):
+        HOME_DIR_HITS[repo].add(rel)
+
+ENV_REPO = collections.defaultdict(set)
+for repo, rel, p, t in walk_source(JS_EXT | {'.rs', '.py'}):
+    if bucket_of(rel) == 'test':
+        continue
+    if is_js(p):
+        for m in re.finditer(r'process\.env(?:\.([A-Za-z_][A-Za-z0-9_]*)|\[[\'"]([A-Za-z_][A-Za-z0-9_]*)[\'"]\])', t):
+            v = m.group(1) or m.group(2)
+            if v:
+                ENV_REPO[repo].add(v)
+    elif p.suffix == '.rs':
+        for m in re.finditer(r'(?:env::var|env::var_os)\("([A-Za-z_][A-Za-z0-9_]*)"\)', t):
+            ENV_REPO[repo].add(m.group(1))
+    else:
+        for m in re.finditer(r'os\.environ(?:\.get\(|\[)[\'"]([A-Za-z_][A-Za-z0-9_]*)[\'"]', t):
+            ENV_REPO[repo].add(m.group(1))
+
+ZOD_REPOS = sorted({r for r, rel, p, t in walk_source({'.json'})
+                    if rel.endswith('package.json') and '"zod"' in t})
+SERDE_REPOS = sorted({r for r, rel, p, t in walk_source({'.toml'})
+                      if rel.endswith('Cargo.toml') and 'serde' in t})
+
+print('\n[CONFIG]')
+for label, _ in CONFIG_PATTERNS:
+    if CONFIG_HITS.get(label):
+        print(f'  {label:22s} {sorted(CONFIG_HITS[label])}')
+print('  home/XDG repos', {r: len(v) for r, v in sorted(HOME_DIR_HITS.items())})
+print('  env distinct names', len(set().union(*ENV_REPO.values())) if ENV_REPO else 0,
+      '| repos using env', len(ENV_REPO))
+print('  zod repos', ZOD_REPOS, '| serde repos', SERDE_REPOS)
+```
+
+분류 기준은 EP 46과 같습니다. **생성물·벤더 제외**는 `dist/`·`coverage/`·`node_modules/`·`target/`·`*.min.js`·`Classy/public/js/RTC_*`·`agent-lounge/public/app/assets/`, **테스트**는 `test/`·`tests/`·`e2e/`·`bombadil`·`converter-tests/`·`fixtures/` 경로와 `*.test.*`·`*.spec.*`·`test_*.py`, **CLI·스크립트**는 `scripts/`·루트 `bin/`·`tools/`·`examples/`·`.agents/`·`.github/scripts/`와 `*.config.*`·`build.mjs`, 나머지가 **프로덕션**입니다. 다만 §4의 도구별 UX 표는 경로 분류도 자동 추출도 아니라 **진입 파일 22개의 원문을 직접 읽어** 옮겨 적은 `TOOLS` 상수 기준입니다 — 대신 스크립트가 기능마다 해당 플래그 리터럴(`--help`·`--version`·`--json`·`--quiet`·`--verbose`·`--dry-run`·설정 파일명)이 진입 파일 원문에 있는지 교차 검증해 `TOOLS literal check ... mismatches 0`을 출력하고, 종료 계약·문서 열은 판독값입니다(§11 한계 참고).
+
+## 3. CLI 엔트리포인트·배포 형태 — bin 20개 이름, 셰뱅 90개, Rust 6·Python 1
+
+29개 리포 중 사용자용 CLI 진입점이 있는 곳은 **14개 리포**입니다. 15개 리포(`Classy`·`agent-ui-guard`·`assignment-map`·`confluence-studio`·`damon-chat-desk`·`developjik`·`developjik-bootcamp-archives`·`developjik-examy-archives`·`developjik.dev`·`homebrew-tap`·`ksponco-goldentime`·`notify-action-hub`·`plugin`·`skelekit`·`spec-studio`)에는 제품 CLI가 없습니다 — 이 중 5곳은 셰뱅 스크립트·수집기·평가 하네스가 따로 있어 §3의 셰뱅 집계에는 잡히지만, 22개 도구 표에는 넣지 않았습니다.
+
+`package.json`의 `bin` 필드를 가진 패키지는 **14개**(13개 리포 — `plugin-tools`가 `plugin-builder`·`plugin-eval` 두 패키지)이고 **bin 이름은 20개**입니다. `sqlite-graph-mcp`가 `sqlite-graph-mcp`와 `sqlite-graph` 두 이름으로 같은 파일(`dist/bin/cli.js`)을 가리키므로 실질 CLI는 19개이고, 여기에 bin이 아닌 `ballroom hook`·`ballroom worker` 2개와 Python CLI `confluence-export-cli` 1개를 더해 **22개 진입점**을 셉니다.
+
+| 리포 | CLI 진입점 (22개) | bin 이름 | 파서 | 집계된 셰뱅 파일 |
+| --- | --- | ---: | --- | ---: |
+| `agent-ball` | `agent-ball` | 1 | 자체 `parseArgs` | 0 (esbuild 배너) |
+| `agent-eye` | `agent-eye` | 1 | 자체 `parseArgv` | 1 |
+| `agent-lounge` | `acr` | 1 | 수동 `switch` | 1 |
+| `agentleak` | `agentleak` | 1 | `node:util` `parseArgs` | 1 |
+| `ballroom` | `ballroomd`·`ballroom hook`·`ballroom worker` | 1 | 수동 `hasFlag`/`arg`·env 전용 | 6 |
+| `confluence-export-desktop` | `confluence-export-cli` | 0 (Python) | argparse | 5 |
+| `damon-agent-core` | `damon`·`damond`·`damon-telegram`·`damon-discord`·`damon-slack`·`damon-relay` | 6 | clap 4 ×5 · 수동 1 | 5 |
+| `harness-bench` | `harness-bench` | 1 | 자체 `parseArgs` | 2 |
+| `livesay` | `livesay` | 1 | `node:util` `parseArgs` | 1 |
+| `mcp-dual` | `mcp-dual` | 1 | 자체 `parseArgs` | 3 |
+| `plugin-tools` | `plugin-builder`·`plugin-eval` | 2 | 자체 `parseArgs`·`parseOptions` | 4 |
+| `proofshot` | `proofshot` | 1 | 자체 `parseArgs` | 2 |
+| `sqlite-graph-mcp` | `sqlite-graph-mcp` (+ 별칭 `sqlite-graph`) | 2 (같은 파일) | 자체 `parseArgs` | 2 |
+| `streamscope` | `streamscope` | 1 | 자체 `parseArgv` | 1 |
+| **합계** | **22개 진입점** | **20개 이름·14패키지** | 자체 12·parseArgs 2·clap 5·수동 Rust 1·argparse 1·env 1 | **90파일 / 18리포** |
+
+**배포 형태**는 세 갈래입니다. `bin` 20개 이름 중 **11개**(10패키지)는 `dist/*.js`(esbuild·tsc·tsup 빌드 산출물)를 가리키고 `prepublishOnly`/`prepare`에서 만듭니다. **3개**는 저장소에 추적된 소스를 직접 가리킵니다 — `ballroomd` → `./src/main.ts`(`Node >=22` 타입 스트리핑, 셰뱅 포함), `plugin-builder` → `./bin/plugin-builder`(Node 래퍼 → `build/core/cli.js`), `plugin-eval` → `./scripts/plugin-eval.js`(ESM 진입, `bin/plugin-eval`은 bash 래퍼). 나머지 **6개**는 `damon-agent-core/npm`의 `damond`·`damon`·`damon-telegram`·`damon-discord`·`damon-slack`·`damon-relay`로, 저장소에 파일이 없고 `postinstall`(`npm/install.js`)이 GitHub Releases `damon-<target>.tar.gz`를 내려받아 `bin/`에 채웁니다.
+
+**셰뱅 실행 파일**은 18개 리포에 **90개**이고 node 50(55.6%)·python 20(22.2%)·bash 20(22.2%)입니다. 리포별로는 `assignment-map` 28(수집기 `.mjs`·파서·쇼츠 파이프라인), `spec-studio` 22(e2e 스크립트), `ballroom` 6, `confluence-export-desktop`·`damon-agent-core` 5씩, `plugin-tools` 4, `mcp-dual` 3, `harness-bench`·`proofshot`·`sqlite-graph-mcp`·`confluence-studio`·`damon-chat-desk`·`notify-action-hub` 2씩, `agent-eye`·`agent-lounge`·`agentleak`·`livesay`·`streamscope` 1씩입니다. 반대로 `agent-ball`은 소스에 셰뱅이 없고 `scripts/build-cli.mjs`가 esbuild `banner`로 `#!/usr/bin/env node`를 붙여 `dist/cli.js`를 만듭니다. 셰뱅 90개 중 제품 CLI 진입점인 파일은 16개(래퍼 중복 2 포함)이고 나머지는 테스트 픽스처(`mcp-dual/test/fixtures/stdio-*.mjs`, `ballroom/tests/fixtures/mock-agent.mjs`)·데모·수집기·CI 스크립트입니다.
+
+**Rust**는 `damon-agent-core` 한 리포에 **6개 바이너리**(`src/bin/{damon,damond,damon-telegram,damon-discord,damon-slack,damon-relay}.rs`, 합 2,826줄)가 있습니다. `Cargo.toml`에 `[[bin]]` 절은 0개 — Cargo가 `src/bin/*.rs`를 자동 발견합니다. `clap = { version = "4", features = ["derive", "env"] }`은 `damon-agent-core` 한 곳에만 있고 5개 바이너리가 `#[derive(Parser)]`를 씁니다(`damon-relay`만 수동 파싱). `confluence-export-desktop`·`confluence-studio`의 `src-tauri/src/main.rs` 2개는 Tauri GUI 진입점이라 CLI 파싱이 없습니다.
+
+**Python**은 argparse를 쓰는 파일이 6개(3개 리포: `confluence-export-desktop` 3 — `src/confluence_sync_tool/cli.py`, `scripts/migration_preflight.py`, 테스트 1 — `assignment-map` 2 — `collector/fetch_news.py`, `pipeline/shorts/renderer.py` — `spec-studio` 1 — `.agents/skills/verify-spec-studio/verify.py`)이고, 제품 CLI는 `confluence-export-cli` 하나입니다. `pyproject.toml`의 `[project.scripts]`에는 GUI(`confluence-export-desktop = "confluence_sync_tool.gui:main"`)만 등록돼 있고 CLI는 `python -m confluence_sync_tool.cli`(모듈 `__main__` 가드)나 `scripts/cli_entry.py`로 실행합니다.
+
+**MCP**는 SDK 의존이 2개 리포(`agent-lounge`, `sqlite-graph-mcp`)이고 구현은 3곳입니다. `sqlite-graph-mcp`는 `StdioServerTransport`로 **stdio 서버**를 띄우고 **인자 없이 부르면 `serve`가 기본 명령**입니다 — `parseArgs`가 첫 인자의 `--help`/`-h`/`--version`/`-v`를 플래그가 아니라 명령으로 승격해 stdio 서버가 뜨지 않게 가로챕니다(`bin/cli.ts:41-47`). `mcp-dual`은 SDK 없이 자체 JSON-RPC 라인 프로토콜로 **stdio 프록시**(`shim --stdio`)와 stdio 프로브(`check --stdio "<cmd>"`)를 구현합니다. `agent-lounge`의 MCP는 `WebStandardStreamableHTTPServerTransport`(stateless, JSON 응답)로 HTTP 위에서 돕니다 — stdio가 아닙니다.
+
+**파서 분포**를 다시 세면 이렇습니다. JS 파서 라이브러리 의존성(`commander`·`yargs`·`citty`·`cac`·`meow`·`minimist`·`mri`·`arg`·`sade`·`clipanion`·`yargs-parser`)은 29개 리포 전부 **0**입니다. JS 15개 도구 중 9개(`agent-ball`·`agent-eye`·`harness-bench`·`mcp-dual`·`proofshot`·`sqlite-graph-mcp`·`streamscope`·`plugin-builder`·`plugin-eval`)가 각자 이름 붙인 `parseArgs`/`parseArgv`/`parseOptions` 함수를 갖고, 3개(`acr` switch·`ballroom hook` hasFlag·`ballroom worker` arg)는 수동, 2개(`agentleak`·`livesay`)만 `node:util` `parseArgs`를 씁니다(같은 내장 파서를 `sqlite-graph-mcp/scripts/check-version-sync.mjs` 스크립트도 씁니다). 남은 1개 `ballroomd`는 인자를 아예 파싱하지 않고 환경변수만 읽습니다. Rust는 clap 5 + 수동 1, Python은 argparse 1입니다.
+
+## 4. 옵션·도움말·버전 UX — --help 20/22, --version 13/22, 그중 3곳 불일치
+
+22개 진입점을 원문에서 대조한 표입니다. `H`=도움말, `V`=버전, `J`=JSON/포맷 출력, `Q`=`--quiet`, `v`=`--verbose`, `D`=`--dry-run`, `C`=설정 파일. 종료 계약은 성공/실패/사용법 오류 순이고, 문서는 README·HELP에 종료 코드 설명이 있는지입니다.
+
+표의 ✓/—는 자동 파서가 뽑아낸 값이 아니라 22개 진입 파일을 직접 읽어 `TOOLS`에 적은 값입니다. 스크립트가 기능마다 플래그 리터럴이 진입 파일 원문에 있는지 교차 검증해 `mismatches 0`을 출력하지만(help는 clap·argparse 자동 처리 2종 제외), 종료 계약 숫자와 문서 여부는 코드 경로·README를 읽은 판독값이라 §2 스크립트만으로는 재현되지 않습니다.
+
+| 도구 | H | V | J | Q | v | D | C | 종료 계약 | 문서 |
+| --- | :-: | :-: | :-: | :-: | :-: | :-: | :-: | --- | --- |
+| `agent-ball` | ✓ | `version` 명령 | ✓ `--json` | — | — | — | — | 0/1/2 | ✓ README |
+| `agent-eye` | ✓ | ✓ | ✓ `--format`·`--json` | ✓ | — | — | — | 0/1/2 | ✓ README |
+| `acr` | — (기본 분기) | — | — (항상 JSON) | — | — | — | — | 0/1 | — |
+| `agentleak` | ✓ | ✓ (0.1.0≠0.1.1) | ✓ `--format` | ✓ | — | — | — | 0/1/2 | ✓ README+HELP |
+| `ballroomd` | — | — | — | — | — | — | — | 0/1 | — |
+| `ballroom hook` | ✓ | — | — (`--print-action` JSON) | — | — | — | ✓ `.ballroom/gate.json` | 0/2 | ✓ README+HELP |
+| `ballroom worker` | ✓ | — | — | — | — | — | — | 0/1 | — |
+| `harness-bench` | ✓ | ✓ | ✓ `--json`·`--format` | ✓ (도움말 밖) | — | ✓ | — | 0/1/2 | — |
+| `livesay` | ✓ | ✓ (0.1.0≠0.1.1) | ✓ `--json` | ✓ | — | — | — | 0/1/2 | ✓ README |
+| `mcp-dual` | ✓ | ✓ | ✓ `--format`·`--json` | — | ✓ (도움말 밖) | ✓ | — | 0/1/2 | ✓ README+HELP |
+| `proofshot` | ✓ | ✓ | ✓ `--json` | ✓ | — | — | ✓ `--config` (`.proofshot.json`) | 0/1/2 | ✓ README+HELP |
+| `sqlite-graph-mcp` | ✓ | ✓ (0.4.0≠0.5.0) | ✓ `--json` | ✓ (도움말 밖) | — | — | — | 0/1/2/3 | △ README(부분) |
+| `streamscope` | ✓ | ✓ | ✓ `--json` | ✓ | — | — | — | 0/1/2 | ✓ README |
+| `plugin-builder` | ✓ | ✓ | — | ✓ (도움말 밖) | ✓ (도움말 밖) | — | — | 0/1/2 (+78) | — |
+| `plugin-eval` | ✓ | — | ✓ `--format` | — | — | — (파싱 후 거절) | ✓ `--config` | 0/1 | — |
+| `damon` | ✓ | ✓ | ✓ `--json` | — | — | — | — | 0/1/2/141 | — |
+| `damond` | ✓ | ✓ | — | — | — | — | ✓ `--config` (`config.toml`) | 0/1/2/141 | — |
+| `damon-telegram` | ✓ | — | — | — | — | — | — | 0/1/2 | — |
+| `damon-discord` | ✓ | — | — | — | — | — | — | 0/1/2 | — |
+| `damon-slack` | ✓ | — | — | — | — | — | — | 0/1/2 | — |
+| `damon-relay` | ✓ | ✓ | — | — | — | — | — | 0/1/2 | — |
+| `confluence-export-cli` | ✓ | — | — (항상 JSON) | — | — | ✓ `dry-run` 하위명령 | — | 0/1/2/3/4/5/10 | — |
+| **합계** | **20** | **13** | **11** | **8** | **2** | **3** | **4** | | **8 + 부분 1** |
+
+**도움말**은 20/22가 `--help`/`-h`를 명시적으로 처리하고 0으로 끝납니다(`acr`은 `--help`도 모르는 명령의 기본 분기에서 사용법을 찍고 0, `ballroomd`는 인자를 아예 무시). 인자 없이 실행했을 때의 동작은 세 갈래로 갈립니다 — 사용법을 찍고 0으로 끝나는 곳 11개(`agent-ball`·`agent-eye`·`agentleak`·`harness-bench`·`livesay`·`mcp-dual`·`proofshot`·`streamscope`·`plugin-builder`·`plugin-eval` + `acr`), 바로 서버·데몬·MCP를 띄우는 곳 7개(`ballroomd`·`damond`·`damon-telegram`·`damon-discord`·`damon-slack`·`damon-relay`·`sqlite-graph-mcp`), 사용법 오류 2로 끝나는 곳 2개(`damon` clap 필수 하위명령, `confluence-export-cli` argparse 필수 하위명령)입니다. `sqlite-graph-mcp`가 인자 없는 실행을 `serve`(stdio MCP 서버)로 두면서 `--help`를 첫 인자에서 먼저 가로채는 것은 이 기본값 때문에 생긴 특별 처리입니다. `ballroom hook`과 `ballroom worker`는 stdin/토큰이 없으면 각각 2/1로 끝납니다.
+
+**버전 출력**은 13개 도구에 있고 9개(`acr`·`ballroomd`·`ballroom hook`·`ballroom worker`·`plugin-eval`·`damon-telegram`·`damon-discord`·`damon-slack`·`confluence-export-cli`)에는 없습니다. 13개 중 12개가 `--version`/`-v` 플래그를 받고 `agent-ball`만 `version` 하위명령뿐입니다. clap 계열(`damon`·`damond`·`damon-relay`)은 `-V`(대문자)를 쓰고, `plugin-builder`는 `-v`가 버전·`-V`가 `--verbose`입니다 — **`-V`가 도구마다 반대 의미**입니다.
+
+버전 값의 출처가 결과를 갈랐습니다. **package.json을 런타임에 읽는 5개**(`harness-bench` `readVersion()`·`mcp-dual` `toolVersion()`·`proofshot` `readVersion()`·`streamscope` `readVersion()`·`plugin-builder` `require('../../package.json')`)는 **5/5 전부 일치**합니다. 반대로 **상수를 하드코딩한 5개**는 2/5만 맞습니다 — `agent-ball` `'agent-ball 0.1.1'` ✓, `agent-eye` `VERSION = "0.1.0"` ✓, **`agentleak` `VERSION = '0.1.0'` vs package 0.1.1** ✗, **`livesay` `PROBE_VERSION = '0.1.0'` vs 0.1.1** ✗, **`sqlite-graph-mcp` `SERVER_VERSION = '0.4.0'` vs 0.5.0** ✗. Rust 3개는 Cargo 버전(`0.9.0`)이 `npm/package.json` 0.9.0과 같아 일치합니다. 특히 `sqlite-graph-mcp`는 `scripts/check-version-sync.mjs`로 package.json·server.json·CHANGELOG.md·git 태그가 같은지 검사하는데 **`SERVER_VERSION` 상수는 검사 대상에 없어** 드리프트가 그대로 통과했습니다.
+
+**옵션 UX**는 이렇게 나뉩니다. `--json`(또는 `--format`) 11개, `--quiet` 8개(`agent-eye`·`agentleak`·`harness-bench`·`livesay`·`proofshot`·`sqlite-graph-mcp`·`streamscope`·`plugin-builder`), `--verbose` 2개(`mcp-dual`·`plugin-builder`), `--dry-run` 3개(`harness-bench`의 `mine`·`run`, `mcp-dual` codemod — `--dry-run`이 기본이고 `--write`가 적용, `confluence-export-cli`의 `dry-run` 하위명령). `plugin-eval`은 `--dry-run`을 파싱은 하지만 `benchmark.js:497`에서 `CLI-only benchmarking no longer supports --dry-run` 오류를 던집니다 — **받고 거절하는 죽은 플래그**입니다. `harness-bench --quiet`, `mcp-dual --verbose`, `sqlite-graph-mcp --quiet`, `plugin-builder`의 `-q`/`-V`는 코드에서는 동작하는데 도움말에는 없습니다(4개 도구). `--no-color` 플래그는 `agentleak`·`harness-bench` 2곳이고 `NO_COLOR` 환경변수는 `agentleak`·`harness-bench`·`livesay` 3곳이 존중합니다.
+
+## 5. 종료 코드 계약 — process.exit 56회, 0/1/2가 13개 도구, 문서에 적은 곳 8곳
+
+리포 전체(생성물·벤더 제외, 테스트 포함)에서 종료 코드 호출을 전수 집계하면 이렇습니다.
+
+| 수단 | 횟수 | 분포 |
+| --- | ---: | --- |
+| JS `process.exit(...)` | **56** | 1 **29** · 0 **12** · 2 **4** · 3 1 · 78 1 · 130 1 · 식 8 |
+| JS `process.exitCode =` | **35** | 프로덕션 11 · 스크립트 19 · 테스트 5 |
+| Rust `process::exit` | **6** | 141 **4** · 2 1 · 1 1 (`ExitCode` 사용 0) |
+| Python `sys.exit(...)` | **17** | `main(...)` 14 · 2 1 · 0 2 (프로덕션 3·스크립트 4·테스트 10) |
+| Python `raise SystemExit(...)` | **60** | 프로덕션 11 · 스크립트 37 · 테스트 12 |
+
+`process.exit` 56회에서 `1`은 29회(51.8%)로 압도적이고, `0` 12회는 서버 종료(`agent-lounge/src/server.ts:26`, `ballroom/src/main.ts:69`, `spec-studio/apps/daemon/src/main.ts:32`)·EPIPE(`sqlite-graph-mcp/bin/cli.ts:362`, `livesay/src/cli.ts:292`)·테스트 픽스처가 대부분입니다. `2` 4회는 `assignment-map/collector/merge.mjs:21`·`kaggle_fetch.mjs:20`의 사용법 오류, `plugin-builder/build/core/cli.js:233`의 모르는 명령, `spec-studio/eval/src/main.ts:290`의 catch 절입니다. `78`은 `plugin-builder/bin/plugin-builder`의 Node 20 미만 거절, `3`은 `ballroom/tests/fixtures/mock-agent.mjs:51`(테스트 픽스처), `130`은 `plugin-builder/build/core/lockfile.js:85`(시그널 재전달 실패)이고, 식 8회는 `code`·`result.status ?? 1`·`result.ok ? 0 : 1`·EPIPE 시 `process.exitCode` 보존처럼 런타임 값입니다. Rust 6회는 `damon`·`damond`의 SIGPIPE 141이 4회, `damon-relay.rs:151`의 모르는 인자 2, `damond.rs:451`의 실패 1입니다. `damon`·`damond`는 `main() -> anyhow::Result<()>`이라 런타임 오류는 Rust 종료 규약대로 1, clap 인자 오류는 clap 기본값 2로 끝납니다.
+
+**도구별 계약**은 정확히 `0/1/2`인 도구가 **13개**(`agent-ball`·`agent-eye`·`agentleak`·`harness-bench`·`livesay`·`mcp-dual`·`proofshot`·`streamscope`·`plugin-builder`·`damon-telegram`·`damon-discord`·`damon-slack`·`damon-relay`)이고, 여기에 `0/1/2` 뼈대를 더 쓰는 `damon`·`damond`(141 추가)·`sqlite-graph-mcp`(3 추가)·`confluence-export-cli`(3·4·5·10 추가) 4개를 합치면 **17개**입니다. `0/1`만 쓰는 곳은 `acr`·`ballroomd`·`ballroom worker`·`plugin-eval` 4개, `0/2`는 `ballroom hook` 1개입니다. `ballroom hook`은 Claude Code 훅 계약으로 0(허용)/2(차단)만 쓰고, `acr`·`ballroomd`·`ballroom worker`·`plugin-eval`은 0/1뿐입니다. **사용법·옵션 오류에 `2`를 돌려주는 도구는 17/22**입니다 — 다만 `sqlite-graph-mcp`는 모르는 명령에만 2이고 `find` 쿼리 누락처럼 던져진 오류는 1, `plugin-builder`는 모르는 명령 2·플래그 파싱 오류 1입니다. `plugin-eval`은 어떤 오류든 래퍼 `scripts/plugin-eval.js`의 catch가 `process.exitCode = 1`로 끝내고, `acr`은 모르는 명령에 사용법을 찍고 0으로 끝납니다.
+
+**비표준 코드**를 모으면 이렇습니다.
+
+| 코드 | 의미 | 위치 |
+| ---: | --- | --- |
+| 2 | 사용법 오류(관례) | 17개 도구, clap·argparse·자체 UsageError |
+| 3 | 호환성 깨짐 (`diff --check`) | `sqlite-graph-mcp/bin/cli.ts` — breaking change가 있을 때만 3 |
+| 2·3·4·5·10 | 오류 카테고리 | `confluence-export-cli` `EXIT_BY_CATEGORY` — Auth 2, Network/Confluence API 3, File System 4, Conflict 5, 미분류 10 (Config/Validation 1) |
+| 78 | Node 20 미만 (`EX_CONFIG`) | `plugin-builder/bin/plugin-builder` — stderr 한 줄 후 78 |
+| 130 | 시그널 재전달 실패 (`128+2`) | `plugin-builder/build/core/lockfile.js:85` |
+| 141 | SIGPIPE (`128+13`) | `damon`·`damond` `outln`/`out` 4곳 |
+| 0 | EPIPE — 독자가 파이프를 닫음 | `livesay/src/cli.ts:63`, `sqlite-graph-mcp/bin/cli.ts:362` |
+
+**문서화**는 약합니다. README나 HELP에 종료 코드를 설명한 도구는 **8/22**(`agent-ball`·`agent-eye`·`agentleak`·`ballroom hook`·`livesay`·`mcp-dual`·`proofshot`·`streamscope`)이고, `sqlite-graph-mcp`는 README의 `--check` exit 3과 `find` exit 1만 짚어 **부분**입니다. HELP 안에 `Exit codes` 절을 둔 곳은 `agentleak`·`ballroom hook`·`mcp-dual`·`proofshot` 4곳입니다. README에 **종료 코드 표를 둔 리포는 0/29**이고, `proofshot/README.ko.md:180`의 표는 `--fail-on` 옵션 행에 종료 코드 1을 언급한 옵션 표입니다. 나머지 14개 도구(`acr`·`ballroomd`·`ballroom worker`·`harness-bench`·`sqlite-graph-mcp` 부분 제외·`plugin-builder`·`plugin-eval`·`damon`·`damond`·`damon-telegram`·`damon-discord`·`damon-slack`·`damon-relay`·`confluence-export-cli`)는 README에 숫자를 적지 않았습니다 — `confluence-export-cli`의 카테고리 코드 `1~5·10`은 `cli.py`의 `EXIT_BY_CATEGORY` 상수에만 있습니다.
+
+## 6. 스트림·파이프 친화성 — stdout/stderr.write 94/44, MCP stdio 오염 0, --json 노이즈 3곳
+
+테스트 밖 소스 전체에서 `process.stdout.write` 94회·`process.stderr.write` 44회, `console.log` 207회·`console.error` 58회입니다. 진입 파일 22개만 보면 `stdout.write` 76·`stderr.write` 37·`console.log` 11(`acr` 2·`ballroomd` 9)·`console.error` 6(`acr` 3·`ballroomd` 2·`plugin-eval` 래퍼 1)·`print` 2·`eprintln!` 19입니다. **오류를 stderr로 보내는 것**은 모든 CLI가 지킵니다 — `agent-ball`·`harness-bench`는 `io.out`/`io.err` 주입으로, `agentleak`·`mcp-dual`·`proofshot`·`streamscope`·`sqlite-graph-mcp`·`plugin-builder`는 `process.stderr.write`로, `damon` 계열은 `eprintln!`으로, `confluence-export-cli`는 `emit_json(..., stream=sys.stderr)`와 `print(..., file=sys.stderr)`로 보냅니다.
+
+**MCP stdio 서버의 stdout은 깨끗합니다.** `sqlite-graph-mcp`는 `src/`에 `console.log`·`process.stdout.write`가 **0개**이고 로그를 전부 `process.stderr.write`로 보냅니다(`src/mcp.ts:67`, 실행 시 `v0.4.0 ready`도 stderr). `mcp-dual`의 stdio shim은 `process.stdin`을 utf8 줄 단위로 읽어 `JSON.stringify(message) + '\n'`만 stdout에 쓰고, `[mcp-dual]` 로그는 `--verbose` 또는 `--stdio`일 때 `process.stderr.write`로 보냅니다(`bin/cli.ts:250`, `src/shim.ts:983`). stdio upstream의 stderr도 `stderrTail()`로 모아 오류 메시지에 붙입니다.
+
+**`--json` 순수성은 도구마다 다릅니다.** 깨끗한 쪽은 `harness-bench`(`--json`이면 `onProgress`를 끄고 터미널 표를 안 찍음), `streamscope`(`--json`은 JSON만, HTML 경로 안내는 stderr), `sqlite-graph-mcp`(`--json`은 JSON만), `agent-ball`(`--json`은 JSON만), `livesay`(`--json -`이면 사람용 콘솔 리포트를 **stderr로 돌리고** stdout에는 JSON만 — 22개 중 유일하게 `-`를 stdout 지시자로 씁니다), `mcp-dual`(`--format json`, 단 `--out`을 같이 주면 `Wrote <file> (exit N)`을 stdout에 찍음)입니다. 노이즈가 있는 곳은 이렇습니다 — **`proofshot compare --json`은 `--quiet`를 같이 주지 않으면 진행 로그 5줄(`compare.ts:102,103,138,196,200`)이 stdout에 먼저 찍힌 뒤 JSON이 나옵니다**(`log: ctx.quiet ? undefined : ctx.out`). `agentleak`에는 `--json` 플래그가 없고 `--format json`만 주면 JSON 파일을 쓰고 stdout에는 `JSON: <path>` 한 줄을 찍습니다(`--quiet`로 끌 수 있음). `agent-eye`는 터미널 리포트 뒤에 저장 경로 JSON 한 줄을 덧붙입니다(`--quiet`로 끌 수 있음).
+
+**색과 TTY**입니다. ANSI 색을 내는 CLI는 `agentleak`·`harness-bench`·`livesay` 3곳뿐이고 **3곳 모두 `isTTY`와 `NO_COLOR`를 확인**합니다(`agentleak`·`harness-bench`는 `--no-color` 추가). `FORCE_COLOR`를 존중하는 곳은 **0/29** — `harness-bench/src/testrun.ts:72`의 `FORCE_COLOR: '0'`은 자식 테스트 프로세스에 색을 끄라고 넘기는 값입니다. `isTTY`/`isatty`는 5파일에서 쓰입니다 — 위 3곳의 `process.stdout.isTTY`(색), `ballroom/src/hook/cli.ts:154`의 `process.stdin.isTTY`(TTY면 stdin을 읽지 않음), `confluence-export-cli`의 `sys.stdin.isatty()`(TTY일 때만 `getpass`로 토큰을 묻습니다).
+
+**stdin**은 5개 리포 16파일에서 읽습니다 — `assignment-map/collector` 12파일(파서 11개 + `canary.mjs`가 `fs.readFileSync(0)`로 stdin JSON을 파싱), `ballroom hook`(PreToolUse 이벤트 JSON을 stdin으로 받음), `mcp-dual`(stdio shim), `damon`(`chat` REPL과 일회성 프롬프트의 권한 응답), `confluence-export-cli`(`--token-stdin`으로 argv 노출 없이 토큰 입력, TTY면 `getpass`)입니다. `sqlite-graph-mcp`의 stdio 서버는 SDK 전송이 `process.stdin`을 직접 읽습니다. 파일 인자로 `-`를 받아 stdin을 읽는 도구는 **0곳**입니다.
+
+**EPIPE/SIGPIPE**는 5파일·4리포가 처리합니다 — `livesay/src/cli.ts:62-64`와 `sqlite-graph-mcp/bin/cli.ts:360-364`는 `process.stdout.on('error')`에서 `EPIPE`면 종료 코드를 보존하거나 0으로 끝내고, `damon.rs`·`damond.rs`의 `outln`/`out`은 `std::process::exit(141)`로 SIGPIPE 관례를 따르며, `assignment-map/pipeline/shorts/renderer.py`는 `BrokenPipeError`를 잡습니다. 나머지 17개 진입점에는 EPIPE 처리가 없어 `| head`에서 Node 기본 오류로 끝날 수 있습니다.
+
+## 7. 설정 파일·환경변수·우선순위 — 설정 파일 4곳, env 83종, 검증은 수동·zod·serde
+
+설정 파일을 읽는 CLI 도구는 **4곳**입니다. 형식은 JSON 3·TOML 1이고, `.rc` 파일·`.mjs`/`.js` 설정·YAML 설정은 **0곳**입니다(YAML은 `agent-eye`의 입력 spec `run <spec.yaml|json>`에만 `yaml` 패키지로 쓰입니다).
+
+| 도구 | 설정 파일 | 형식 | 경로 | 우선순위 | 검증 |
+| --- | --- | --- | --- | --- | --- |
+| `proofshot` | `.proofshot.json`, `proofshot.config.json` | JSON | cwd 또는 `--config <path>` | 플래그 → config → 기본 (`firstNonEmpty(options, config, default)`), README "the file only exists to override" | 수동 `normalizeConfig` — 키별 타입·양수·viewport 형태 검사 |
+| `ballroom hook` | `.ballroom/gate.json` | JSON | `<cwd>/.ballroom/gate.json` 또는 `BALLROOM_GATE_FILE` | **args → env → gate file** (config.ts 헤더 주석에 명시) | 수동 `readGateFile`(JSON 객체 확인) + 키별 문자열 검사 |
+| `damond` | `config.toml` | TOML | 플랫폼 설정 디렉터리(`ProjectDirs` `dev/damon/damon`, 예 `~/.config/damon/config.toml`) 또는 `--config`/`-c` | clap `env`·플래그 → `.env`(config 디렉터리 → cwd, 이미 있는 변수는 안 덮음) → config | serde + `toml` 파싱, `env:VAR` 참조 해석 |
+| `plugin-eval` | `.plugin-eval/benchmark.json` | JSON | 대상 루트 또는 `--config <path>` | 플래그 → 파일 → 생성(스타터) | 수동 `normalizeConfig` — `kind`·`schemaVersion`·`runner.type` 검사 |
+
+참고로 `agent-eye`의 입력 spec(YAML/JSON)은 zod `SpecSchema`로, `plugin-builder`의 UnifiedSpec(JSON)은 자체 6단계 validator로 검증합니다. `damon-agent-core`의 `mcp_inventory.rs`는 다른 에이전트 CLI의 MCP 설정 5종(Claude JSON, Codex TOML, Qwen JSON, Opencode JSON, Droid JSON)을 읽어 들이기도 합니다 — 이 리포 하나에 설정 형식 2종(TOML 자체 설정 + 남의 설정 5종)이 들어 있는 셈입니다.
+
+**경로**는 두 진영입니다. 프로젝트 상대(JSON)가 `proofshot`·`ballroom`·`plugin-eval`(대상 루트 `.plugin-eval/`)이고, 사용자 홈/플랫폼 디렉터리를 쓰는 곳은 5개 리포입니다 — `damon-agent-core`(`ProjectDirs` 설정·데이터, `~/.damon/daemon.json` 디스커버리 파일, `XDG_CONFIG_HOME`의 opencode 경로), `confluence-export-desktop`(`%APPDATA%/ConfluenceExportDesktop/app`의 `settings.json`·`jobs.json`·`scheduler_events.jsonl`, 없으면 `~/.config/...`, 로그는 `~/.local/state/...`), `plugin-tools`(`os.homedir()`의 `.codex`/베이스라인), `confluence-studio`(`BaseDirs` 홈, `jobs.json`은 app-data), `assignment-map`(`~/.kaggle/kaggle.json`). 나머지 CLI(`agent-ball`·`agentleak`·`livesay`·`mcp-dual`·`sqlite-graph-mcp`·`streamscope`·`harness-bench`·`agent-lounge`·`agent-eye`)은 홈/XDG 경로를 쓰지 않고 플래그·환경변수·cwd 상대 데이터 디렉터리(`.harness-bench`, `.sqlite-graph`, `.streams`)만 씁니다.
+
+**환경변수**는 테스트 밖 소스에서 리포별 고유 이름이 **83종, 19개 리포**에 있습니다. 많은 곳은 `ballroom` 15(`BALLROOM_*` + `PORT`·`DAMON_*`), `ksponco-goldentime` 13(워크플로 스크립트), `agent-lounge` 12(`ACR_*`), `damon-agent-core` 9(`DAMON_TOKEN`·`DAMON_RELAY_*`·`XDG_CONFIG_HOME` 등), `confluence-export-desktop` 6, `spec-studio` 6(`SPEC_STUDIO_*`), `assignment-map`·`proofshot` 5씩, `agent-ui-guard`·`damon-chat-desk` 4씩, `harness-bench`·`plugin-tools`·`sqlite-graph-mcp` 3씩, 나머지 `1~2`종입니다. 10개 리포는 환경변수를 하나도 읽지 않습니다.
+
+**우선순위를 글로 명시한 곳은 2곳**입니다 — `ballroom/src/hook/config.ts` 헤더의 `args > environment > $BALLROOM_GATE_FILE > <cwd>/.ballroom/gate.json`과 `proofshot/src/compare.ts`의 `firstNonEmpty(options.x, config.x, …)` + README 문장. `agent-ball`의 HELP(`default: $AGENT_BALL_REPO or the current checkout`)와 `agentleak`의 `--no-color`/`NO_COLOR`는 부분적입니다. `harness-bench`는 `--data-dir`가 없으면 현재 `.harness-bench`가 있으면 쓰고 없으면 `<repo>/.harness-bench`를 쓰는데, 이 판단은 코드 순서로만 읽힙니다.
+
+**스키마 검증**은 zod 4개 리포(`agent-eye`·`agent-lounge`·`spec-studio`·`sqlite-graph-mcp`)와 serde 3개 리포(`damon-agent-core`·`confluence-export-desktop`·`confluence-studio`), **JSON Schema 0**입니다. CLI 설정 4곳 중 검증을 제대로 하는 곳은 `damond`(serde/toml) 하나이고, 나머지 3곳(`proofshot`·`ballroom hook`·`plugin-eval`)은 손으로 쓴 타입 검사 + `try/catch` JSON 파싱입니다 — `proofshot`은 키별 타입 오류에 사람이 읽을 메시지를 주지만, 모르는 키는 조용히 무시합니다.
+
+## 8. 눈에 띄는 사례 — 긍정 7가지
+
+**1) `sqlite-graph-mcp` — MCP stdio 기본값을 지키며 깨끗한 stdout과 3번 코드를 둔 유일한 리포.** 인자 없는 실행이 `serve`(StdioServerTransport)인데도 `--help`/`--version`이 첫 인자면 서버 대신 사용법/버전을 찍게 가로챕니다(`bin/cli.ts:41-47` 주석이 이유를 적어 둠). `src/`에 stdout 출력이 0개, 로그는 `process.stderr.write`, EPIPE는 0으로 종료, `diff --check`는 breaking change가 있을 때만 3으로 끝납니다. `--json`은 모든 명령에서 JSON만 찍습니다.
+
+**2) `agentleak`·`mcp-dual`·`proofshot`·`ballroom hook` — HELP/README에 `Exit codes` 절을 둔 4곳.** `agentleak`은 HELP 끝의 `Exit codes` 표(0/1/2)와 README를 둘 다 두었고, `mcp-dual`은 `Exit codes for check: 0 compatible, 1 incompatible/partial, 2 unreachable or usage error`, `proofshot`은 `Exit codes: 0 ok · 1 failed capture / --fail-on triggered · 2 usage error`, `ballroom hook`은 `Exit codes: 0 allow · 2 block (stderr says why)`입니다.
+
+**3) `harness-bench` — manifest에서 버전을 읽고 `--json`에서 진행 로그를 끈다.** `readVersion()`이 `../../package.json`·`../package.json`을 읽어 0.1.1을 출력하고, `--json`이면 `onProgress`를 undefined로 막고 터미널 표도 건너뜁니다. `--no-color`·`NO_COLOR`·`isTTY`를 모두 확인하고, `--dry-run`은 `mine`·`run` 둘 다에서 mock 드라이버로 안전하게 돕니다.
+
+**4) `livesay` — `--json -`에서 사람용 출력을 stderr로 돌려 stdout을 JSON만으로 유지.** `jsonStdout = values.json === '-'`이면 콘솔 비교·리포트를 `(jsonStdout ? process.stderr : process.stdout).write`로 보내고 마지막에 JSON만 stdout에 씁니다. `process.stdout.on('error')` EPIPE에서 `process.exitCode`를 보존하고, `fail()` 기본 코드 2, 실패 판정 1, `--strict`로 경고 승격, `--baseline` 파일 덮어쓰기 방지(`protectInputs`)까지 있는 유일한 CLI입니다.
+
+**5) `proofshot` — `.proofshot.json` `--config`와 플래그 → config → 기본 우선순위, symlink 진입점 해결.** `loadConfig`가 `.proofshot.json` → `proofshot.config.json`을 찾고, `compare.ts`가 `firstNonEmpty(options.base, config.base, config.baseUrl)` 순으로 합칩니다. `bin/cli.ts`는 `realpathSync`로 `node_modules/.bin/proofshot` symlink을 풀어 `argv[1]`을 패키지 경로로 바꿉니다 — npx·전역 설치에서 `--version`과 상대 경로가 어긋나지 않기 위한 처리입니다.
+
+**6) `ballroom hook` — 우선순위를 코드 주석·구현·HELP에 모두 적었다.** `args > environment > $BALLROOM_GATE_FILE > <cwd>/.ballroom/gate.json` 순서를 `config.ts` 헤더에 적고 `pick()`이 같은 순서로 `arg` → `env` → `file`을 고릅니다. HELP 각 줄에 대응 env 이름을 병기했고, stdin의 PreToolUse 이벤트 JSON을 읽어 0/2 계약으로 답합니다.
+
+**7) `confluence-export-cli` — 유일하게 오류 카테고리별 종료 코드를 정의하고 `--token-stdin`·`getpass`를 쓴다.** `EXIT_BY_CATEGORY`(Config/Validation 1, Auth 2, Network/Confluence API 3, File System 4, Conflict 5, 미분류 10)로 오류 종류를 코드에 실었고, argparse의 `BooleanOptionalAction`으로 `--flag/--no-flag`를 만들었으며, `--token-stdin`은 argv 노출 없이 stdin에서 토큰을 읽고 TTY면 `getpass`로 묻습니다. `plugin-builder`는 Node 20 미만이면 stderr 한 줄과 함께 78(`EX_CONFIG`)로 끝나는 것도 눈에 띕니다.
+
+## 9. 개선 후보와 트레이드오프 10가지
+
+1. **버전 불일치 3곳을 먼저 고치십시오.** `agentleak` `VERSION '0.1.0'` vs package 0.1.1, `livesay` `PROBE_VERSION '0.1.0'` vs 0.1.1, `sqlite-graph-mcp` `SERVER_VERSION '0.4.0'` vs 0.5.0입니다. `harness-bench`·`mcp-dual`·`proofshot`·`streamscope`·`plugin-builder`처럼 package.json을 런타임에 읽게 하거나, `sqlite-graph-mcp/scripts/check-version-sync.mjs`의 검사 목록에 `SERVER_VERSION`을 추가하면 됩니다. 트레이드오프: 번들러가 package.json을 포함하도록 `resolveJsonModule`·ESM JSON import가 필요하고, 빌드 산출물 크기가 몇 KB 늘 수 있습니다.
+2. **종료 코드를 README·HELP에 표로 적으십시오(현재 8/22·표 0/29).** 0/1/2 3줄(`0 성공 · 1 실패/게이트 · 2 사용법 오류`)만 README에 표로 두고 HELP에도 `Exit codes:` 1줄을 넣으면, 17개 도구가 이미 지키는 관례가 문서 계약이 됩니다. 트레이드오프: 도구마다 예외(예: `sqlite-graph-mcp`의 3, `ballroom hook`의 2=차단)를 한 줄씩 추가해야 합니다.
+3. **사용법 오류 코드를 2로 통일하십시오.** `plugin-eval`은 모든 오류 1, `plugin-builder`는 플래그 파싱 오류 1, `acr`은 모르는 명령 0, `sqlite-graph-mcp`는 인자 누락 1입니다. 사용법 오류(`UsageError`)만 2로 끝내면 CI·스크립트가 "사용법이 틀렸다"와 "실행이 실패했다"를 구분할 수 있습니다. 트레이드오프: `plugin-eval` 래퍼(`scripts/plugin-eval.js`)와 `plugin-builder` catch의 기본 exit 1은 기존 소비자가 있을 수 있어 메이저 버전에서 바꾸는 게 안전합니다.
+4. **도움말에 없는 플래그 4곳을 정리하십시오.** `harness-bench --quiet`, `mcp-dual --verbose`, `sqlite-graph-mcp --quiet`, `plugin-builder` `-q`/`-V`(quiet/verbose)가 코드에는 있는데 도움말에는 없습니다. HELP에 한 줄씩 추가하거나 지원을 뺍니다. 트레이드오프: 플래그를 없애면 스크립트가 깨질 수 있으니 문서에 추가하는 쪽이 싸게 맞습니다.
+5. **`--json`이면 진행 로그를 자동으로 끄십시오.** `proofshot compare --json`은 `--quiet`가 없으면 `log`가 `ctx.out`(stdout)이라 진행 5줄이 JSON 앞에 섞입니다. `mcp-dual`은 `--out`과 `--format json`을 같이 주면 `Wrote <file> (exit N)`을 stdout에 찍습니다. `--json`일 때 사람용 로그는 stderr로 돌리거나 끄면 됩니다. 트레이드오프: 진행 로그가 안 보여 오래 걸리는 캡처에서 불안할 수 있으니 stderr로 영문을 남기는 게 낫습니다.
+6. **`--config`·우선순위를 4개 도구에 같은 말로 적으십시오.** 우선순위를 글로 적은 곳은 `ballroom hook`·`proofshot` 2곳뿐입니다. `flags > env > config > default` 네 단어를 각 도구 HELP의 `Configuration` 절에 적고, `damond`는 설정 경로·`--config`의 meaning(덮어쓰기 범위)을 한 줄 추가합니다. 트레이드오프: 문서만 바꾸는 것은 공짜이고, 실제 우선순위를 바꾸는 것은 호환성 위험이 있습니다.
+7. **`-V`/`-v` 관례 충돌을 없애십시오.** clap(`damon`·`damond`·`damon-relay`)은 `-V`가 버전, `plugin-builder`는 `-V`가 `--verbose`입니다. 버전은 항상 `--version`(긴 플래그)을 기준으로 문서화하고, 짧은 플래그는 `-v`=버전으로 통일합니다. 트레이드오프: clap은 기본이 `-V`라 `disable_version_flag`를 켜고 직접 `-v`를 달아야 합니다(작업 몇 줄).
+8. **`-` 파일 인자와 stdin 관례를 늘리십시오.** 지금은 `livesay --json -`(stdout)만 `-`를 씁니다. stdin으로 JSON/목록을 받는 `agentleak --urls -`, `streamscope diff -`, `sqlite-graph-mcp plan -`처럼 `-`를 열어 두면 파이프 조합이 쉬워집니다. 트레이드오프: `-`를 경로로 쓰는 기존 호출(드물지만)을 `./-`로 바꿔야 할 수 있고, 입력 크기 제한·타임아웃을 정해야 합니다.
+9. **EPIPE와 FORCE_COLOR를 나머지 도구에도 붙이십시오.** EPIPE/SIGPIPE 처리는 5파일·4리포(22개 중 4개)뿐이고 `FORCE_COLOR` 존중은 0곳입니다. `livesay`·`sqlite-graph-mcp`의 3줄(`process.stdout.on('error')` → `EPIPE`면 `exitCode` 보존)과 `damon`의 141은 복사해 붙이기 쉬운 패턴입니다. 트레이드오프: Node는 기본적으로 `| head`에서 스택을 찍고 죽지만 대부분의 소비자는 종료 코드만 보므로, 진정한 파이프(`jq`) 소비자를 위해 필요합니다.
+10. **설정 파일 검증을 zod·serde 수준으로 올리십시오.** `proofshot`(`.proofshot.json`), `ballroom hook`(gate.json), `plugin-eval`(benchmark.json)은 수동 검증이라 모르는 키를 조용히 무시합니다. `agent-eye`의 `SpecSchema`(zod)처럼 스키마를 두면 오타 난 키를 잡을 수 있습니다. 트레이드오프: `proofshot`·`ballroom hook`은 지금 의존성이 0개인데 zod를 넣으면 번들이 커지니, 작은 손수 작성 검증 함수에 `unknown key` 경고 한 줄을 더하는 정도가 먼저입니다.
+
+## 10. 개선 우선순위 10줄
+
+1. **버전 불일치 3곳부터 고치십시오** — `agentleak`·`livesay` `0.1.0`을 `0.1.1`로, `sqlite-graph-mcp` `SERVER_VERSION`을 `0.5.0`으로. `check-version-sync.mjs` 검사 대상에 `SERVER_VERSION` 한 줄을 추가하면 재발을 막습니다.
+2. **README에 종료 코드 표(0/1/2)를 넣으십시오** — 8/22만 설명·0/29만 표. 우선 `harness-bench`·`plugin-builder`·`plugin-eval`·`damon` 계열·`confluence-export-cli` 14개 도구.
+3. **사용법 오류를 exit 2로 통일하십시오** — `plugin-eval`(1)·`plugin-builder` 파싱(1)·`acr`(0)·`sqlite-graph-mcp` 인자 누락(1)을 2로.
+4. **도움말 밖 플래그 4곳을 HELP에 올리십시오** — `harness-bench --quiet`, `mcp-dual --verbose`, `sqlite-graph-mcp --quiet`, `plugin-builder` `-q`/`-V`.
+5. **`proofshot --json`에 `--quiet`를 자동 포함하고, `mcp-dual --out --format json`의 "Wrote" 줄을 stderr로 돌리십시오.**
+6. **`-V`/`-v` 관례를 정리하십시오** — 버전은 `--version`으로 문서화, 짧은 플래그는 `-v` 버전·`--verbose`는 긴 이름만.
+7. **EPIPE 처리 3줄을 나머지 CLI에 붙이십시오** — `livesay/src/cli.ts:62-64`·`sqlite-graph-mcp/bin/cli.ts:360-364` 패턴, Rust는 141.
+8. **설정 우선순위(`flags > env > config > default`)를 HELP `Configuration` 절에 적으십시오** — 지금 글로 적은 곳은 2곳(`ballroom hook`·`proofshot`).
+9. **`ballroom`·`agent-lounge`의 환경변수 15·12종을 HELP에 목록으로 두십시오** — `ballroomd`는 `--help`가 없어 env 이름을 README·HELP에서만 볼 수 있습니다.
+10. **`sqlite-graph-mcp`·`mcp-dual`의 stdio 위생을 문서화하십시오** — "stdout은 JSON-RPC 전용, 로그는 stderr" 한 줄이 새 MCP 서버의 기준선이 됩니다.
+
+## 11. 검증 방법과 한계
+
+- **범위**: 2026-12-22 3시 15분경 KST, `developjik` 공개·비포크 리포 29개 기본 브랜치 `HEAD` — `Classy` `eb87864`(아카이브) · `agent-ball` `95bc496` · `agent-eye` `dc86884` · `agent-lounge` `8aa0edd` · `agent-ui-guard` `86d511f` · `agentleak` `e6c19f5` · `assignment-map` `09466c0` · `ballroom` `a5b54f1` · `confluence-export-desktop` `4b1e054` · `confluence-studio` `f5e750d` · `damon-agent-core` `236f041` · `damon-chat-desk` `bbf0d74` · `developjik` `1391a69` · `developjik-bootcamp-archives` `adce651` · `developjik-examy-archives` `99fe03b` · `developjik.dev` `cf35c97` · `harness-bench` `00d4c26` · `homebrew-tap` `a12e9e9` · `ksponco-goldentime` `99d03f4` · `livesay` `d2d3ccf` · `mcp-dual` `04d2c82` · `notify-action-hub` `59c230f` · `plugin` `8ce937e` · `plugin-tools` `824245d` · `proofshot` `f5bb449` · `skelekit` `9743580` · `spec-studio` `6cebcbd` · `sqlite-graph-mcp` `45db35b` · `streamscope` `cab5e71`. 비공개 리포·포크는 제외했습니다.
+- **확인 방법**: 29개 리포를 §2의 `pinned-repos.txt` SHA로 얕게 클론해 체크아웃하고, 이 글 §2 코드 블록에서 `ep48_audit.py`를 그대로 추출해 실행해 아래 출력이 본문 수치와 일치함을 확인했습니다 — `scope repos 29 | tracked files 2927`, `bin packages 14 in 13 repos | bin names 20 | targets {'dist': 11, 'tree': 3, 'postinstall': 6}`, `shebang 90 files in 18 repos | node 50 python 20 bash 20 other 0`, `rust bins 6 (['damon-agent-core']) | [[bin]] sections 0 | tauri main.rs 2 | clap dep repos ['damon-agent-core']`, `python argparse files 6 in 3 repos | prod 3 script 2 test 1`, `parser deps hits []`, `node:util parseArgs files 3`, `mcp sdk deps ['agent-lounge', 'sqlite-graph-mcp'] | mcp stdio server [('sqlite-graph-mcp', 'src/mcp.ts')] | mcp http server [('agent-lounge', 'core/mcp.ts')]`, `[TOOLS] 22 tools | entry files exist True | total lines 8434`, `TOOLS literal check (curated reading vs source literals): mismatches 0 []`, `help 20 / 22 | version 13 | json/format 11 | quiet 8 | verbose 2 | dry-run 3 | config 4 | exit docs 8 | partial docs 1`, `version printed 13 | match 10 | mismatch ['agentleak 0.1.0 vs 0.1.1', 'livesay 0.1.0 vs 0.1.1', 'sqlite-graph-mcp 0.4.0 vs 0.5.0']`, `version source {'hardcoded': 5, 'manifest': 5, 'cargo': 3} | manifest matches 5 / 5 | hardcoded matches 2 / 5`, `js process.exit 56 {'prod': 31, 'test': 7, 'script': 18} | args {'0': 12, '1': 29, '130': 1, '2': 4, '3': 1, '78': 1, 'expr': 8}`, `js process.exitCode = 35 {'prod': 11, 'script': 19, 'test': 5}`, `rs process::exit 6 {'2': 1, '141': 4, '1': 1} | ExitCode mentions 0`, `py sys.exit 17 {'prod': 3, 'script': 4, 'test': 10} | args {'main': 14, '2': 1, '0': 2}`, `py SystemExit 60 {'prod': 11, 'script': 37, 'test': 12}`, `writes {'stdout.write': 94, 'stderr.write': 44, 'console.log': 207, 'console.error': 58}`, `isTTY 5`, `NO_COLOR 4`(파일 기준, 도구 3), `FORCE_COLOR 1`(자식에 0), `EPIPE/SIGPIPE 5`, `stdin readers 16 in 5 repos`, `env distinct names 83 | repos using env 19`, `zod repos ['agent-eye', 'agent-lounge', 'spec-studio', 'sqlite-graph-mcp'] | serde repos ['confluence-export-desktop', 'confluence-studio', 'damon-agent-core']`. 이 밖에 도구별 플래그 매트릭스(§4), 도움말 밖 플래그 4곳, `--json` 노이즈 3곳, 22개 진입점의 종료 코드 경로, `EXIT_BY_CATEGORY`·`SERVER_VERSION`·`PROBE_VERSION` 같은 상수는 같은 클론의 원문을 직접 읽어 확인했습니다.
+- **확인하지 못한 것·한계**: (1) **정적 텍스트 분석**입니다 — CLI를 실제로 실행해 종료 코드·stdout/stderr·도움말 출력을 확인한 것이 아닙니다(의존성 설치·dist 빌드 없이 클론한 원문만 읽음). `damon`·`damond`의 clap 인자 오류 2, Rust `main -> Result`의 오류 1, Python argparse의 사용법 오류 2는 프레임워크 기본 동작으로 판단한 값입니다. (2) **22개 도구 표는 경로 분류가 아니라 `TOOLS` 상수**입니다 — 제품 CLI 진입점(패키지 bin 실질 19개 + `ballroom hook`·`ballroom worker` + `confluence-export-cli`)으로 정의했고, 리포 안 일회성 스크립트(`assignment-map/collector/*.mjs` 24개, `spec-studio/eval/src/main.ts`, `ksponco-goldentime/scripts/*`, `plugin-tools` 빌드 도구)는 22개 표에서 뺐습니다. 셰뱅 90개·`process.exit` 56회 같은 리포 전체 집계에는 남아 있습니다. (3) **버킷 규칙**은 EP 46과 같은 경로 정규식이고, 진입점을 우연히 지나가는 `bin/cli.ts`는 `^bin/` 규칙 때문에 `script` 버킷으로 갑니다. `sqlite-graph-mcp/bin/cli.ts:362`의 EPIPE `process.exit(0)`도 리포 전체 집계에서는 `script`에 들어갑니다. (4) **플래그 유무**는 진입 파일 원문에서 확인한 것입니다 — `acr`은 `--help`로 실행하면 기본 분기에서 사용법을 찍지만 전용 처리가 없어 `H`를 빼 두었고, `--quiet`/`--verbose`가 도움말에 없어도 파서가 받으면 ✓로 셌습니다. `plugin-eval`의 `--dry-run`은 파싱되지만 실행하면 거절하므로 `D`를 빼고 표에 따로 적었습니다. `TOOLS`의 리터럴 검증은 각 기능의 플래그 문자열 존재만 확인하는 것이고, 종료 계약·문서 열과 clap·argparse 자동 help/version 2종은 사람이 코드를 읽어 판정한 값입니다. (5) **버전 일치**는 `package.json` 버전(또는 Rust 3개는 `Cargo.toml`·`npm/package.json` 0.9.0)과 CLI가 출력하는 값의 비교입니다 — 출력 값은 소스 상수(`VERSION`·`PROBE_VERSION`·`SERVER_VERSION`·`'agent-ball 0.1.1'`)를 읽은 것이고, 실제 바이너리를 실행해 확인하지 않았습니다. (6) **셰뱅 집계**는 `#!`으로 시작하고 경로/`env`가 오는 첫 줄만 셌고 `.md`·`.json`·`.lock` 같은 파일은 뺐습니다. 테스트 픽스처·스크립트·bash가 포함되므로 90개가 모두 제품 CLI는 아닙니다. (7) **`process.exit` 인자 분류**는 호출식 괄호를 짝 지어 안의 문자열이 리터럴 숫자인지만 봤고, `livesay`의 EPIPE 삼항식·`code` 변수는 `expr`로 묶었습니다. Rust 141·Python `sys.exit` 17·`SystemExit` 60은 별도로 셌습니다. 확장자 없는 Node 셰뱅 런처(`plugin-builder/bin/plugin-builder`)는 JS로 분류해 `process.exit(78)`과 `stderr.write` 1회를 포함했고, `process.exitCode === …` 비교식은 할당(`=(?!=)`)에서 제외했습니다. (8) **환경변수 83종**은 테스트 밖 소스에서 `process.env.*`/`process.env['…']`·`env::var`·`os.environ.get` 정규식으로 뽑은 리포별 고유 이름입니다 — 셸 스크립트(`$VAR`), GitHub Actions YAML의 `env:`, `.env` 파일 내용은 세지 않아 실제보다 적습니다. (9) **설정 파일 검출**은 소스 안의 파일명·경로 문자열 정규식이라 주석에만 나오는 이름도 걸립니다 — 그중 `daemon.json`은 `damon`의 디스커버리 파일, `settings.json`·`jobs.json`은 `confluence-export-desktop`·`confluence-studio` 앱 데이터로 실제로 읽는다는 것을 원문에서 확인했습니다. (10) 재현은 §2의 `pinned-repos.txt` SHA로 체크아웃해야 같은 값이 나옵니다. 이 글이 머지된 뒤 기본 브랜치 최신 팁을 클론하면 `developjik.dev`의 `HEAD`가 다시 전진하고 추적 파일이 1개 늘어납니다.
+
+이번 29개 리포의 CLI·설정·종료 코드를 가로지르면 그림이 또렷합니다. **도구는 직접 만들고 파서는 손으로 짰고, 도움말은 넓지만 버전은 5곳이 하드코딩이라 3곳이 어긋나 있고, 종료 코드 0/1/2는 관례로 굳었는데 문서에는 절반 남짓만 적혀 있고, 스트림 분리와 MCP stdio는 깨끗하지만 `--json` 노이즈와 EPIPE 처리는 아직 드문 예외입니다.** 반대로 `sqlite-graph-mcp`의 stdio 위생과 3번 코드, `agentleak`·`mcp-dual`·`proofshot`·`ballroom hook`의 `Exit codes` 절, `harness-bench`·`proofshot`·`streamscope`·`plugin-builder`의 manifest 버전 읽기, `livesay`의 `--json -`·EPIPE·덮어쓰기 방지, `ballroom hook`의 우선순위 명시, `confluence-export-cli`의 카테고리 코드는 다른 리포가 그대로 가져다 쓸 수 있는 작은 기준선입니다. 고칠 수 있는 곳은 대부분 한 줄입니다 — `SERVER_VERSION` 상수 하나, README의 `Exit codes` 3줄, HELP의 플래그 한 줄, `--json`에서 `quiet` 기본값 하나. 이 중에 어디부터 정하면 "CLI가 돌아간다"가 "CLI가 조합된다"에 가까워질 겁니다.
+
+- 함께 보기: [Git 커밋·PR·릴리스·용량 위생 횡단 실측기](/posts/git-commit-pr-release-cross-repo-audit) · [에러 처리·로깅·관측성 횡단 실측기](/posts/error-handling-logging-cross-repo-audit) · [의존성·락파일 위생 횡단 실측기](/posts/dependency-lockfile-hygiene-cross-repo-audit) · [시크릿·환경변수 위생 횡단 실측기](/posts/secrets-env-hygiene-cross-repo-audit) · [TypeScript·린트·빌드 툴체인 횡단 실측기](/posts/ts-lint-build-toolchain-cross-repo-audit) · [접근성(a11y) 횡단 실측기](/posts/a11y-cross-repo-audit) · [GitHub Actions 워크플로 위생 횡단 실측기](/posts/github-actions-workflow-hygiene-cross-repo-audit) · [README·문서 드리프트 횡단 실측기](/posts/readme-doc-drift-cross-repo-audit) · [테스트 스택·CI 게이트 횡단 실측기](/posts/test-stack-ci-gates-cross-repo-audit) · [npm 배포·패키징 횡단 실측기](/posts/npm-publish-packaging-cross-repo-audit) · [SQLite 4종 횡단 비교기](/posts/sqlite-four-ways-cross-repo-audit) · [공개 리포 29개 Dependabot·CI 횡단 실측기](/posts/dependabot-ci-cross-repo-audit) · [AI 코드 리뷰어 실전 성적표](/posts/ai-code-reviewers-field-report) · [sqlite-graph-mcp 구축기](/posts/sqlite-graph-mcp-build-log) · [mcp-dual 구축기](/posts/mcp-dual-build-log) · [streamscope 구축기](/posts/streamscope-build-log) · [spec-studio 후속 운영기](/posts/spec-studio-operations-build-log) · [confluence-export-desktop 구축기](/posts/confluence-export-desktop-build-log) · [confluence-studio 구축기](/posts/confluence-studio-build-log) · [damon-agent-core 구축기](/posts/damon-agent-core-build-log) · [agent-lounge 구축기](/posts/agent-lounge-build-log) · [ballroom 구축기](/posts/ballroom-build-log) · [assignment-map 한 달 운영기](/posts/assignment-map-operations-build-log)
