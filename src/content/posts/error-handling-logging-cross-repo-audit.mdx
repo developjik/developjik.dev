@@ -1,0 +1,949 @@
+---
+title: '에러 처리·로깅·관측성 횡단 실측기 — 29개 리포 catch 696개, 빈·주석 145·삼킨 Promise 65·로거·APM 0곳'
+date: '2026-12-21'
+description: '2026-12-21 21시 15분경 KST에 developjik 공개·비포크 리포 29개(아카이브 Classy 포함)의 기본 브랜치 HEAD에서 추적 항목 2,925개(일반 파일 2,909 + 서브모듈 gitlink 16)를 읽고, 생성물·번들·벤더 27파일 318,416줄을 뺀 코드 1,357파일·284,352줄을 정적으로 실측했습니다. JS/TS 1,088파일 178,071줄(프로덕션 621·테스트 371·CLI·스크립트 96), Rust 140파일 84,794줄(프로덕션 111·테스트 27·예제 2), Python 80파일 16,937줄, Shell·PowerShell 25파일 2,186줄, Astro·Ruby 24파일 2,364줄입니다. JS/TS는 try 940(프로덕션 660·테스트 213·CLI 67), catch 696(611·39·46), finally 312이고 프로덕션 catch 611 중 빈 catch 25·주석만 있는 catch 106·본문 480으로 무시 131(21.4%)입니다. 삼켜지는 Promise .catch는 65개(undefined 37·빈 블록 14·null 5·빈 객체 5·기타 4)이고, throw는 프로덕션에서 throw new Error 425·커스텀 Error 서브클래스 317·재던지기 63·내장 6이며 커스텀 Error 클래스는 28개(고유 이름 22·12개 리포), instanceof Error는 프로덕션 92회, Error cause 관련 코드는 9줄(3개 리포)뿐입니다. Rust는 프로덕션에서 unwrap 62·expect 25·? 연산자 1,768·let _ = 245·anyhow/bail 579·thiserror 54·tracing 매크로 50·println/eprintln 33이고, 테스트(인라인 #[cfg(test)] 72파일 포함)는 unwrap 1,978·expect 128입니다. 로깅은 `console.*` 271회(프로덕션 153·테스트 7·CLI 111)와 process.stdout/stderr.write 146회뿐이며 pino·winston·consola 같은 구조화 로거와 Sentry·OpenTelemetry·PostHog·Datadog 같은 APM SDK는 0곳입니다. process.exit는 JS 54회(1 29·0 11·2 4·실패 3 1·130 1·표현식 8)와 process.exitCode = 35회, Rust process::exit 6회(141 4·2 1·1 1), Python sys.exit 17회이고 SIGINT/SIGTERM 핸들러는 JS 9개 리포와 Rust 1개 리포, uncaughtException·unhandledRejection 핸들러는 0곳입니다. 리터럴 `fetch(` 호출은 132곳(프로덕션 26·테스트 102·CLI 4)이며 테스트 밖 30곳 중 signal 17곳(56.7%), 명시 타임아웃 15곳(50.0%: AbortSignal.timeout 9 + AbortController+setTimeout 6)입니다. 자동 재시도·백오프 로직은 agent-lounge·plugin-tools·damon-agent-core·confluence-export-desktop 4개 리포(+ksponco-goldentime 1회 재시도)에 있고, /health 류 라우트는 8개 리포 11곳(서버 본체 7개 리포 + 데모 서버), /metrics는 damon-agent-core 1곳, /ready·/readyz는 0곳입니다. Python 프로덕션은 try 92·except 88·except Exception 39·bare except 0·print 29이고 import logging은 0회입니다.'
+tags: ['관측성', 'Node.js', 'Rust', '운영', '품질']
+series: 'build-logs'
+seriesPart: 46
+---
+
+# 에러 처리·로깅·관측성 횡단 실측기 — 29개 리포 catch 696개, 빈·주석 145·삼킨 Promise 65·로거·APM 0곳
+
+[의존성·락파일 위생 횡단 실측기](/posts/dependency-lockfile-hygiene-cross-repo-audit)(EP 45)가 29개 리포의 락파일·엔진 핀·라이선스를, [시크릿·환경변수 위생 횡단 실측기](/posts/secrets-env-hygiene-cross-repo-audit)(EP 44)가 비밀 파일·히스토리를 가로질렀습니다. 이번 EP 46은 같은 29개 리포의 **예외 처리·로깅·종료 코드·네트워크 복원력·관측성**입니다 — `try`/`catch`를 셀지, 어디서 에러를 삼키는지, Rust가 `unwrap` 대신 `?`를 얼마나 쓰는지, `console`과 `process.exit`가 어디에 모여 있는지, `fetch`에 타임아웃이 붙었는지, `/health`·APM이 있는지를 29개 리포 전수로 잽니다. 앞선 편과 겹치지 않도록 패키지·타입 설정은 다시 보지 않고, 코드 안의 에러·출력·복원력·관측성 패턴만 봤습니다.
+
+이 글은 2026년 12월 21일 21시 15분경(KST)에 `developjik` 공개·비포크 리포 **29개**(아카이브 `Classy` 포함)의 기본 브랜치 `HEAD`를 클론해 쓴 기록입니다. 추적 항목 2,925개(일반 파일 2,909 + 아카이브 리포 2곳의 서브모듈 gitlink 16) 중 생성물·번들·벤더 코드 27파일 318,416줄을 빼고, 코드 **1,357파일·284,352줄**을 정적으로 읽었습니다. 수치는 모두 클론한 원문과 `git ls-files` 출력에서 직접 센 값이고, 추정한 횟수는 없습니다.
+
+결론부터 말하면 이렇습니다. **에러 처리는 존재하고, 관측성은 비어 있습니다.** JS/TS 24개 리포가 `try` 940개·`catch` 696개로 예외를 잡고, Rust 3개 리포는 프로덕션에서 `unwrap` 62개·`expect` 25개 대신 `?` 연산자 1,768개로 Result를 전파하며, 커스텀 `Error` 서브클래스도 12개 리포에 28개가 있습니다. 그런데 **프로덕션 `catch` 611개 중 131개(21.4%)가 빈 블록 25개 또는 주석만 있는 블록 106개**이고, `.catch(() => undefined)` 같은 **삼켜지는 Promise가 65개**입니다. `Sentry`·`OpenTelemetry`·`PostHog`·`Datadog` 같은 **APM SDK와 `pino`·`winston`·`consola` 같은 구조화 로거는 29개 리포 전부에서 0곳**입니다 — 최상위 오류 전송은커녕 `console.*` 271회와 `process.stdout/stderr.write` 146회가 출력의 전부입니다. `uncaughtException`·`unhandledRejection` 핸들러는 0곳이고, `process.exit`를 직접 부르는 곳이 54곳입니다. 리터럴 `fetch(` 30호출(테스트 밖) 중 **명시 타임아웃이 붙은 곳은 15곳(50.0%)**이고, 자동 재시도·백오프 로직을 확인한 리포는 4곳입니다. 반대로 `damon-agent-core/src/ratelimit.rs`의 429 `Retry-After` 처리, `confluence-export-desktop/src-tauri/src/error.rs`의 `thiserror` 에러 열거형, `agent-lounge/core/webhook.ts`의 웹훅 재시도처럼 잘 만들어 둔 곳도 분명히 있습니다.
+
+이 글의 순서는 ① 한눈에 — 10개 지표 ② 수집 범위와 재현 명령 ③ JS/TS 예외 처리 ④ Rust — `unwrap`·`?`·`let _ =` ⑤ 로깅·출력·종료 코드·시그널 ⑥ 네트워크·비동기 복원력 ⑦ 관측성 — APM·`/health`·`/metrics` ⑧ 눈에 띄는 사례 ⑨ 개선 후보와 트레이드오프 10가지 ⑩ 개선 우선순위 10줄 ⑪ 검증 방법과 한계입니다.
+
+## 1. 한눈에 — 29개 리포, 10개 지표
+
+| 구분 | 실측값 (2026-12-21 21:15 KST) |
+| --- | --- |
+| 범위 | `developjik` 공개·비포크 리포 **29곳**(아카이브 1 `Classy` 포함) · 추적 항목 **2,925개**(일반 파일 2,909 + gitlink 16) · 생성물·벤더 27파일 318,416줄 제외 · 코드 **1,357파일 284,352줄** |
+| 언어·분류 | JS/TS **1,088파일 178,071줄**(프로덕션 621/124,130 · 테스트 371/47,509 · CLI·스크립트 96/6,432) · Rust **140/84,794**(111/65,854 · 27/18,811 · 예제 2/129) · Python **80/16,937**(23/7,502 · 35/6,171 · 22/3,264) · Shell·PS **25/2,186** · Astro·Ruby **24/2,364** |
+| JS/TS 예외 | `try` **940**(프로덕션 660·테스트 213·CLI 67) · `catch` **696**(611·39·46) · `finally` **312**(113·176·23). 프로덕션 `catch` 611 중 빈 25·주석만 106·본문 480 = 무시 **131**(21.4%). 삼킨 `.catch` **65**(`undefined` 37·`{}` 14·`null` 5·`({})` 5·`true`/`[]` 4) |
+| 던지기 | 프로덕션 `throw new Error` **425** · 내장 Error 6 · 커스텀 Error 서브클래스 **317** · 재던지기 63. 커스텀 Error 클래스 **28개**(고유 이름 22·12개 리포) · `instanceof Error` **92** · Error `cause` 관련 **9줄**(3개 리포) |
+| Rust | 프로덕션(111파일): `unwrap` **62** · `expect` **25** · `?` **1,768** · `let _ =` **245** · anyhow/bail **579** · thiserror **54** · `tracing::*` **50** · `println!`/`eprintln!` **33** · `process::exit` **6**. 테스트: `unwrap` **1,978** · `expect` **128**. 인라인 `#[cfg(test)]` 파일 **72개** |
+| 로깅 | `console.*` **271**(프로덕션 153·테스트 7·CLI 111) — log 202·error 61·warn 7·info 1·debug 0 · `stdout`/`stderr.write` **146** · 프로덕션 리포 20/24가 console 사용 · 구조화 로거 **0/29** · APM SDK **0/29** |
+| 종료·시그널 | JS `process.exit` **54**(코드 1:29·0:11·2:4·3:1·130:1·표현식 8) · `process.exitCode =` **35** · Rust `process::exit` **6**(141×4·2·1) · Python `sys.exit` **17** · SIGINT·SIGTERM 핸들러 **10개 리포**(JS 9 + Rust 1) · `uncaughtException`/`unhandledRejection` **0** |
+| 네트워크 | 리터럴 `fetch(` **132**(프로덕션 26·테스트 102·CLI 4). 테스트 밖 **30** 중 `signal` 17(56.7%) · 명시 타임아웃 **15**(50.0%: `AbortSignal.timeout` 9 + `AbortController`+`setTimeout` 6) · 자동 재시도·백오프 **4개 리포** |
+| 관측성 | `/health` 류 라우트 **11곳·8개 리포**(서버 본체 7개 리포 + 데모 서버) · `/metrics` **1개 리포**(`damon-agent-core`) · `/ready`·`/readyz` **0** · APM 0 · 구조화 로거 0 |
+| Python | 프로덕션 `try` **92** · `except` **88** · `except Exception` **39**(44.3%) · bare `except` **0** · `print(` **29** · `import logging` **0** |
+
+표에서 먼저 읽히는 것은 네 가지입니다. 첫째, **예외를 잡는 코드는 많습니다** — JS/TS `try` 940·`catch` 696, Rust `?` 1,768, JS/TS 커스텀 Error 28개. 둘째, **그 안에서 조용히 사라지는 실패가 적지 않습니다** — 프로덕션 `catch`의 21.4%가 빈 블록·주석만인 블록이고, 삼킨 `.catch`가 65개, Error `cause`는 9줄뿐입니다. 셋째, **출력·관측 계층은 사실상 없습니다** — 구조화 로거 0·APM 0·`/metrics` 1개 리포, `console` 271회와 `println!` 33회가 전부이며 Python은 `logging`을 한 번도 import하지 않습니다. 넷째, **네트워크 복원력은 일부 리포에만 있습니다** — `fetch` 30곳 중 타임아웃 15곳, 자동 재시도 4개 리포이고 나머지는 `fetch`에 시간 제한도 재시도도 없습니다.
+
+## 2. 수집 범위와 재현 명령 — 29개 SHA 핀과 단일 스크립트
+
+출발점은 `developjik` 공개·비포크 리포 **29개**(2026-12-21 21:15 KST, GitHub `archived: true` 1개 `Classy` 포함)입니다. 이번에도 기본 브랜치 `HEAD`의 파일만 읽으므로 커밋 하나만 얕게 받으면 충분합니다. 글 발행 뒤에도 같은 스냅샷을 재현할 수 있도록 29개 리포의 기본 브랜치와 전체 커밋 SHA를 `pinned-repos.txt`로 고정했습니다 — 이 글의 머지로 `developjik.dev` 기본 브랜치가 전진해도 아래 커밋으로 체크아웃하면 추적 항목 2,925개가 그대로 나옵니다. 29개를 받은 뒤 `ep46_audit.py`를 빈 디렉터리에서 실행하면 §1·§3–§7의 집계가 그대로 다시 나옵니다. Python 3.12 표준 라이브러리만 씁니다. 새 스냅샷을 뜰 때만 맨 아래 주석의 `gh api` 명령으로 현재 기본 브랜치 목록을 다시 뽑습니다.
+
+```bash
+# 1) 이 글의 스냅샷: 리포별 기본 브랜치와 전체 커밋 SHA (2026-12-21 21:15 KST)
+cat > pinned-repos.txt <<'EOF'
+Classy master eb87864ca6ac9245e21f66ce30be55574907812a
+agent-ball main 95bc496820801ec09b66890451dd5ca69dd845a2
+agent-eye main dc86884796a2bc700fdcee531bc48e3a5dd9f428
+agent-lounge main 8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f
+agent-ui-guard main 86d511f219573bf60c3946746cb930a47098bf9c
+agentleak main e6c19f5e38950470107a8584e334a4fc46bf0cc8
+assignment-map main 09466c01e28ba344581cac29e1ecc94c80524aa4
+ballroom main a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486
+confluence-export-desktop main 4b1e054d894281c0a0098aa41b4836e5b43a53cc
+confluence-studio master f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20
+damon-agent-core main 236f04186b986d283585db09288968d367953dd5
+damon-chat-desk main bbf0d746a28b3aeb8925fae174d55ff51c48997b
+developjik main 1391a6921a38a1621076851d6c94de97046600c8
+developjik-bootcamp-archives main adce651737807d20fd973931be7f5a5a320e80c1
+developjik-examy-archives main 99fe03bb430bee29222ee3af284561ef5e8d2a97
+developjik.dev main ad73cad298a44a1266f2fa5741c0a2d691e49447
+harness-bench main 00d4c266b490ed4900c60e0fb61ec9e845d934de
+homebrew-tap main a12e9e9f382df2e3af51620fac792b7544095235
+ksponco-goldentime main c1c2c5787bf4e0165f740b077a78189fcd00cf04
+livesay main d2d3ccf2a4b350097196e2e6d6f66266467a39cd
+mcp-dual main 04d2c82d3374d8e19588130e871ff0944d3db3af
+notify-action-hub main 59c230fc39b71edbba17ea3800c38bc52fd1b87b
+plugin main 8ce937efe84e85e741d9947b37480fae8a8eda41
+plugin-tools main 824245d8aa4b634caedb933992c80880eb2647a9
+proofshot main f5bb449570780ffe76531b7006af9396404b9800
+skelekit main 97435800281597b24ca860157dd8777244178c52
+spec-studio main 6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396
+sqlite-graph-mcp main 45db35bb83edd02b7fc74304a685ffc55417d4f6
+streamscope main cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1
+EOF
+
+# 2) 각 커밋을 얕게 받아 detached HEAD로 체크아웃하고 SHA 검증 → repos/<이름>/
+mkdir -p repos
+while read -r repo branch sha; do
+  if [ ! -d "repos/$repo/.git" ]; then
+    git init -q "repos/$repo"
+    git -C "repos/$repo" remote add origin "https://github.com/developjik/$repo.git"
+    git -C "repos/$repo" fetch -q --depth 1 origin "$sha"
+    git -C "repos/$repo" checkout -q FETCH_HEAD
+  fi
+  [ "$(git -C "repos/$repo" rev-parse HEAD)" = "$sha" ] || { echo "SHA mismatch: $repo" >&2; exit 1; }
+done < pinned-repos.txt
+
+# (새 스냅샷을 뜰 때만) 현재 공개·비포크 리포 목록 다시 뽑기
+# gh api --paginate "users/developjik/repos?per_page=100&type=owner" \
+#   --jq '.[] | select(.fork==false and .private==false) | "\(.name) \(.default_branch)"' | sort
+```
+
+```python
+#!/usr/bin/env python3
+"""EP 46 — 에러 처리·로깅·관측성 횡단 실측 (developjik 공개·비포크 29개 리포).
+
+repos/<이름>/ 에 29개 리포가 pinned-repos.txt의 커밋으로 체크아웃돼 있다고 가정한다.
+Python 3.12 표준 라이브러리만 쓴다.  실행: python3 ep46_audit.py
+"""
+import collections
+import json
+import pathlib
+import re
+import subprocess
+
+ROOT = pathlib.Path('repos')
+REPOS = sorted(p.name for p in ROOT.iterdir() if p.is_dir() and (p / '.git').exists())
+JS_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts'}
+LANG = {'jsts': JS_EXT, 'rs': {'.rs'}, 'py': {'.py'}, 'sh': {'.sh', '.ps1'}, 'other': {'.astro', '.rb'}}
+VENDOR = re.compile(r'(^|/)(dist|coverage|node_modules)/|\.min\.js$|(^|/)public/app/assets/|(^|/)RTC_')
+FIXTURE = re.compile(r'(^|/)(fixtures?|__fixtures__)/')
+TEST_PATH = re.compile(r'(^|/)(test|tests|__tests__|__mocks__|e2e|bombadil|converter-tests)(/|$)')
+TEST_FILE = re.compile(r'(^|/)(test_[^/]+\.py|[^/]+_test\.py|test-[^/]+\.py)$|\.(test|spec)\.[cm]?[jt]sx?$')
+SCRIPT_PATH = re.compile(r'(^|/)(scripts|tools|examples|\.agents|\.github/scripts)/|^bin/|'
+                         r'\.config\.[cm]?[jt]sx?$|(^|/)build\.mjs$')
+
+
+def bucket_of(rel):
+    if TEST_PATH.search(rel) or TEST_FILE.search(rel) or FIXTURE.search(rel):
+        return 'test'
+    return 'script' if SCRIPT_PATH.search(rel) else 'prod'
+
+
+def git(repo, *args):
+    return subprocess.run(['git', '-C', str(ROOT / repo), *args],
+                          capture_output=True, text=True).stdout
+
+
+def tracked(repo):
+    return git(repo, 'ls-files', '-z').split('\0')[:-1]
+
+
+def line_no(raw, pos):
+    return raw.count('\n', 0, pos) + 1
+
+
+def close_pair(text, start, op, cl):
+    depth = 0
+    for k in range(start, len(text)):
+        if text[k] == op:
+            depth += 1
+        elif text[k] == cl:
+            depth -= 1
+            if depth == 0:
+                return k
+    return len(text) - 1
+
+
+# ---------- 주석·문자열 마스커 (키워드·연산자를 코드에서만 세기 위해) ----------
+RX_PREV_CH = set('(,=:[!&|?{};~+-*%^<>')
+RX_PREV_W = {'return', 'typeof', 'case', 'in', 'of', 'delete', 'void', 'throw', 'new', 'else', 'do', 'yield', 'await'}
+
+
+def mask_js(src):
+    out, n = list(src), len(src)
+
+    def blank(a, b):
+        for k in range(max(0, a), min(b, n)):
+            if out[k] != '\n':
+                out[k] = ' '
+
+    def line_c(i):
+        j = src.find('\n', i)
+        return n if j == -1 else j
+
+    def block_c(i):
+        j = src.find('*/', i + 2)
+        return n if j == -1 else j + 2
+
+    def string(i):
+        q, j = src[i], i + 1
+        while j < n:
+            if src[j] == '\\':
+                j += 2
+                continue
+            if src[j] == q:
+                return min(j + 1, n)
+            if src[j] == '\n':
+                return j
+            j += 1
+        return n
+
+    def template(i):
+        j = i + 1
+        while j < n:
+            if src[j] == '\\':
+                j += 2
+                continue
+            if src[j] == '`':
+                return j + 1
+            if src[j] == '$' and j + 1 < n and src[j + 1] == '{':
+                j = braces(j + 2)
+                continue
+            j += 1
+        return n
+
+    def braces(k):
+        depth = 1
+        while k < n and depth > 0:
+            ch = src[k]
+            if ch == '/' and k + 1 < n and src[k + 1] == '/':
+                k = line_c(k)
+                continue
+            if ch == '/' and k + 1 < n and src[k + 1] == '*':
+                k = block_c(k)
+                continue
+            if ch in ('"', "'"):
+                k = string(k)
+                continue
+            if ch == '`':
+                k = template(k)
+                continue
+            if ch == '{':
+                depth += 1
+            elif ch == '}':
+                depth -= 1
+            k += 1
+        return k
+
+    i, prev_ch, prev_w = 0, '', ''
+    while i < n:
+        c = src[i]
+        if c == '/' and i + 1 < n and src[i + 1] == '/':
+            j = line_c(i); blank(i, j); i = j; continue
+        if c == '/' and i + 1 < n and src[i + 1] == '*':
+            j = block_c(i); blank(i, j); i = j; continue
+        if c in ('"', "'"):
+            j = string(i); blank(i, j); i = j; prev_ch, prev_w = 'str', ''; continue
+        if c == '`':
+            j = template(i); blank(i, j); i = j; prev_ch, prev_w = 'str', ''; continue
+        if c == '/' and (prev_ch in RX_PREV_CH or prev_w in RX_PREV_W or prev_ch == ''):
+            j, in_cls, ok = i + 1, False, False
+            while j < n and src[j] != '\n':
+                if src[j] == '\\':
+                    j += 2; continue
+                if src[j] == '[':
+                    in_cls = True
+                elif src[j] == ']':
+                    in_cls = False
+                elif src[j] == '/' and not in_cls:
+                    j += 1; ok = True; break
+                j += 1
+            if ok:
+                blank(i, j); i = j; prev_ch, prev_w = 'regex', ''; continue
+        if c.isspace():
+            i += 1; continue
+        if c.isalnum() or c in '_$':
+            k = i
+            while k < n and (src[k].isalnum() or src[k] in '_$'):
+                k += 1
+            prev_w, prev_ch, i = src[i:k], src[k - 1], k; continue
+        prev_ch, prev_w, i = c, '', i + 1
+    return ''.join(out)
+
+
+def mask_rust(src):
+    out, n = list(src), len(src)
+
+    def blank(a, b):
+        for k in range(max(0, a), min(b, n)):
+            if out[k] != '\n':
+                out[k] = ' '
+
+    i = 0
+    while i < n:
+        c = src[i]
+        if c == '/' and i + 1 < n and src[i + 1] == '/':
+            j = src.find('\n', i); j = n if j == -1 else j
+            blank(i, j); i = j; continue
+        if c == '/' and i + 1 < n and src[i + 1] == '*':
+            depth, j = 1, i + 2
+            while j < n and depth > 0:
+                if src.startswith('/*', j):
+                    depth += 1; j += 2
+                elif src.startswith('*/', j):
+                    depth -= 1; j += 2
+                else:
+                    j += 1
+            blank(i, j); i = j; continue
+        m = re.match(r'(?:b|c)?r(#*)"', src[i:])
+        if m and (i == 0 or not (src[i - 1].isalnum() or src[i - 1] == '_')):
+            end = '"' + m.group(1)
+            j = src.find(end, i + m.end())
+            j = n if j == -1 else min(j + len(end), n)
+            blank(i, j); i = j; continue
+        if c == '"':
+            j = i + 1
+            while j < n:
+                if src[j] == '\\':
+                    j += 2; continue
+                if src[j] == '"':
+                    j += 1; break
+                j += 1
+            j = min(j, n); blank(i, j); i = j; continue
+        if c == "'":
+            if i + 2 < n and src[i + 2] == "'":
+                blank(i, i + 3); i += 3; continue
+            if i + 1 < n and src[i + 1] == '\\':
+                j = src.find("'", i + 2)
+                if j != -1 and j - i < 12:
+                    blank(i, j + 1); i = j + 1; continue
+        i += 1
+    return ''.join(out)
+
+
+CFG_TEST = re.compile(r'#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]')
+
+
+def split_rust_inline_tests(masked):
+    """#[cfg(test)] 항목(중괄호 블록·세미콜론 항목)을 프로덕션과 분리한다."""
+    spans = []
+    for m in CFG_TEST.finditer(masked):
+        start = m.start()
+        if any(a <= start < b for a, b in spans):
+            continue
+        k = m.end()
+        while True:
+            while k < len(masked) and masked[k].isspace():
+                k += 1
+            if masked.startswith('#[', k) or masked.startswith('#![', k):
+                j = masked.find(']', k)
+                if j == -1:
+                    break
+                k = j + 1
+                continue
+            break
+        j, paren, end = k, 0, None
+        while j < len(masked):
+            ch = masked[j]
+            if ch in '([':
+                paren += 1
+            elif ch in ')]':
+                paren -= 1
+            elif paren == 0 and ch == ';':
+                end = j + 1; break
+            elif ch == '{':
+                d = 0
+                for q in range(j, len(masked)):
+                    if masked[q] == '{':
+                        d += 1
+                    elif masked[q] == '}':
+                        d -= 1
+                        if d == 0:
+                            end = q + 1; break
+                break
+            j += 1
+        spans.append((start, len(masked) if end is None else end))
+    if not spans:
+        return masked, ''
+    prod, test = list(masked), [' '] * len(masked)
+    for a, b in spans:
+        for k in range(a, b):
+            test[k] = masked[k]
+            if prod[k] != '\n':
+                prod[k] = ' '
+    return ''.join(prod), ''.join(test)
+
+
+# ---------- 집계 ----------
+S = collections.defaultdict(collections.Counter)      # 전역 카운터 ({metric}_{bucket})
+A = collections.Counter()                              # 단일 값 카운터
+PER = collections.defaultdict(collections.Counter)    # 리포별 카운터 ({metric}_{bucket})
+CATCH_KIND = collections.Counter()
+SWALLOW_FORM = collections.Counter()
+THROWS = collections.Counter()
+CUSTOM_ERRORS = []
+CAUSE_SITES = []
+EXIT_ARGS = collections.Counter()
+FETCH_SITES = []
+RETRY_HITS = collections.defaultdict(collections.Counter)
+HEALTH_ROUTES = []
+SIGNALS = collections.defaultdict(set)
+APM_HITS = []
+EXCLUDED = collections.Counter()
+INLINE_TEST_FILES = collections.Counter()
+RUST_PER = collections.defaultdict(collections.Counter)
+
+APM_RE = re.compile(r'\b(sentry|opentelemetry|posthog|datadog|dd-trace|newrelic|bugsnag|rollbar|'
+                    r'pino|winston|consola|bunyan|log4js|loguru|structlog)\b', re.I)
+HEALTH_ROUTE_RE = re.compile(
+    r'''\.route\(\s*"/(health|metrics)"|(?:pathname|path)\s*===?\s*['"]/(?:api/)?(healthz?|metrics)['"]'''
+    r'''|url\s*===?\s*['"]/(healthz?)['"]|segments\[\d+\]\s*===\s*['"](health)['"]|case\s+['"]/(health)['"]:''')
+
+for repo in REPOS:
+    for rel in tracked(repo):
+        p = ROOT / repo / rel
+        if not p.is_file():
+            continue
+        if VENDOR.search(rel):
+            if p.suffix.lower() in JS_EXT | LANG['rs'] | LANG['py'] | LANG['sh']:
+                EXCLUDED['files'] += 1
+                EXCLUDED['lines'] += len(p.read_text(encoding='utf-8', errors='replace').splitlines())
+            continue
+        if rel.endswith(('.d.ts', '.d.mts', '.d.cts')):
+            continue
+        lang = next((k for k, ex in LANG.items() if p.suffix.lower() in ex), None)
+        if not lang:
+            continue
+        raw = p.read_text(encoding='utf-8', errors='replace')
+        nlines = len(raw.splitlines())
+        b = bucket_of(rel)
+        S[f'{lang}_files'][b] += 1; S[f'{lang}_lines'][b] += nlines
+        PER[repo]['files'] += 1; PER[repo]['lines'] += nlines
+        if lang in ('jsts', 'rs', 'py'):
+            PER[repo][f'{lang}_files'] += 1; PER[repo][f'{lang}_lines'] += nlines
+
+        if lang == 'jsts':
+            m = mask_js(raw)
+            jsr = collections.Counter()
+            n = len(re.findall(r'\btry\s*\{', m))
+            S['js_try'][b] += n; jsr[f'try_{b}'] += n
+            S['js_finally'][b] += len(re.findall(r'\bfinally\s*\{', m))
+            for cm in re.finditer(r'\bcatch\b', m):
+                i = cm.end()
+                while i < len(m) and m[i].isspace():
+                    i += 1
+                if i < len(m) and m[i] == '(':
+                    i = close_pair(m, i, '(', ')') + 1
+                    while i < len(m) and m[i].isspace():
+                        i += 1
+                if i >= len(m) or m[i] != '{':
+                    continue
+                j = close_pair(m, i, '{', '}')
+                kind = 'body'
+                if m[i + 1:j].strip() == '':
+                    kind = 'empty' if raw[i + 1:j].strip() == '' else 'comment'
+                S['js_catch'][b] += 1; jsr[f'catch_{b}'] += 1
+                CATCH_KIND[(b, kind)] += 1; jsr[f'catch_{kind}_{b}'] += 1
+            for sm in re.finditer(r'\.catch\s*\(', m):
+                op = sm.end() - 1
+                cl = close_pair(m, op, '(', ')')
+                am = re.match(r'(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*(?::[^=]+)?=>\s*(.*)$', m[op + 1:cl].strip(), re.S)
+                if not am:
+                    continue
+                body = am.group(1).strip()
+                form = ('{}' if re.fullmatch(r'\{\s*\}', body) else 'undefined' if body == 'undefined'
+                        else 'null' if body == 'null' else '({})' if re.fullmatch(r'\(\s*\{\s*\}\s*\)', body)
+                        else 'literal' if re.fullmatch(r'false|true|""|\'\'|\[\s*\]', body) else None)
+                if form:
+                    S['js_swallowed'][b] += 1; SWALLOW_FORM[form] += 1; jsr[f'swallowed_{b}'] += 1
+            THROWS[('Error', b)] += len(re.findall(r'\bthrow\s+new\s+Error\s*\(', m))
+            THROWS[('builtin', b)] += len(re.findall(
+                r'\bthrow\s+new\s+(?:TypeError|RangeError|SyntaxError|URIError|EvalError|AggregateError|DOMException)\s*\(', m))
+            THROWS[('custom', b)] += len(re.findall(
+                r'\bthrow\s+new\s+(?!Error\s*\(|TypeError\s*\(|RangeError\s*\(|SyntaxError\s*\(|URIError\s*\(|'
+                r'EvalError\s*\(|AggregateError\s*\(|DOMException\s*\()([A-Z][\w$]*)\s*\(', m))
+            THROWS[('rethrow', b)] += len(re.findall(r'\bthrow\s+(?!new\b)[A-Za-z_$][\w$]*\s*;', m))
+            for em in re.finditer(r'\bclass\s+([A-Za-z_$][\w$]*)\s+extends\s+Error\b', m):
+                CUSTOM_ERRORS.append((b, repo, rel, em.group(1), line_no(raw, em.start())))
+                jsr[f'custom_{b}'] += 1
+            n = len(re.findall(r'\binstanceof\s+Error\b', m))
+            S['js_instanceof'][b] += n; jsr[f'instanceof_{b}'] += n
+            for cm in re.finditer(r'(?:\{\s*cause\s*:|\bcause\s*\?:\s*(?:unknown|\{)|\.cause\s*=(?!=))', m):
+                CAUSE_SITES.append((b, repo, rel, line_no(raw, cm.start())))
+            for kind in ('log', 'warn', 'error', 'debug', 'info'):
+                n = len(re.findall(r'\bconsole\.' + kind + r'\s*\(', m))
+                S['console_' + kind][b] += n; jsr[f'console_{b}'] += n
+            A['stdout'] += len(re.findall(r'\bprocess\.stdout\.write\s*\(', m))
+            A['stderr'] += len(re.findall(r'\bprocess\.stderr\.write\s*\(', m))
+            for em in re.finditer(r'\bprocess\.exit\s*\(', m):
+                op = em.end() - 1
+                arg = re.sub(r'\s+', ' ', m[op + 1:close_pair(m, op, '(', ')')]).strip() or '(no arg)'
+                EXIT_ARGS[arg if len(arg) <= 14 else 'expr'] += 1
+                S['js_exit'][b] += 1; jsr[f'exit_{b}'] += 1
+            n = len(re.findall(r'\bprocess\.exitCode\s*=', m))
+            S['js_exitcode'][b] += n; jsr[f'exitcode_{b}'] += n
+            for sm in re.finditer(r'''process\.(?:on|once)\s*\(\s*['"](SIGINT|SIGTERM|SIGHUP|uncaughtException|unhandledRejection)['"]''', raw):
+                SIGNALS[sm.group(1)].add(repo)
+            if b != 'test' and re.search(r'''['"]SIGINT['"]''', raw) and re.search(r'''['"]SIGTERM['"]''', raw) and re.search(r'process\.(?:on|once)\s*\(\s*[A-Za-z_$][\w$]*\s*,', m):
+                SIGNALS['SIGINT'].add(repo)
+                SIGNALS['SIGTERM'].add(repo)
+            for fm in re.finditer(r'(?<![\w$.])fetch\s*\(', m):
+                if re.search(r'function\s+$', m[max(0, fm.start() - 12):fm.start()]):
+                    continue
+                op = fm.end() - 1
+                cl = close_pair(m, op, '(', ')')
+                if m[cl + 1:cl + 8].lstrip().startswith(':'):
+                    continue
+                args = m[op + 1:cl]
+                has_sig = 'signal' in args
+                S['fetch_total'][b] += 1; jsr[f'fetch_{b}'] += 1
+                if has_sig:
+                    S['fetch_signal'][b] += 1; jsr[f'fetch_signal_{b}'] += 1
+                if 'AbortSignal.timeout' in args:
+                    S['fetch_astimeout'][b] += 1; jsr[f'fetch_timeout_{b}'] += 1
+                if b != 'test':
+                    FETCH_SITES.append(f"[{b}] {repo}/{rel}:{line_no(raw, fm.start())} signal={has_sig} "
+                                       f"timeout={'AbortSignal.timeout' in args}")
+            A['abort_timeout'] += len(re.findall(r'\bAbortSignal\.timeout\s*\(', m))
+            A['abort_controller'] += len(re.findall(r'\bnew\s+AbortController\s*\(', m))
+            A['abort_call'] += len(re.findall(r'\.abort\s*\(', m))
+            if b != 'test':
+                for token, rx in (('retry', r'\bretr(?:y|ies|ying)\b'), ('backoff', r'\bback_?off\b'),
+                                  ('retry-after', r'retry[-_ ]?after'), ('429', r'\b429\b')):
+                    c = len(re.findall(rx, m, re.I))
+                    if c:
+                        RETRY_HITS[repo][f'{token}:{rel}'] += c
+                for hm in HEALTH_ROUTE_RE.finditer(raw):
+                    HEALTH_ROUTES.append(f"{repo}/{rel}:{line_no(raw, hm.start())} "
+                                         f"{next(g for g in hm.groups() if g)}")
+                if APM_RE.search(m):
+                    APM_HITS.append(f'{repo}/{rel}')
+            PER[repo].update(jsr)
+
+        elif lang == 'rs':
+            m = mask_rust(raw)
+            if b == 'test':
+                parts = [('test', m)]
+            elif b == 'script':
+                parts = [('script', m)]
+            else:
+                pm, tm = split_rust_inline_tests(m)
+                if tm.strip():
+                    INLINE_TEST_FILES[repo] += 1
+                parts = [('prod', pm), ('test', tm)] if tm.strip() else [('prod', pm)]
+            for b2, mm in parts:
+                if not mm.strip():
+                    continue
+                vals = {
+                    'unwrap': len(re.findall(r'\.unwrap\s*\(\s*\)', mm)),
+                    'expect': len(re.findall(r'\.expect\s*\(', mm)),
+                    'question': len(re.findall(r'\?(?!\s*(?:Sized|Send|Sync)\b)', mm)),
+                    'let_ignore': len(re.findall(r'\blet\s+_\s*=', mm)),
+                    'anyhow': len(re.findall(r'\banyhow\s*!|\banyhow::|\bbail\s*!', mm)),
+                    'thiserror': len(re.findall(r'#\[derive\([^)]*Error|#\[error\s*\(', mm)),
+                    'tracing': len(re.findall(r'\btracing::(?:error|warn|info|debug|trace)!', mm)),
+                    'print': len(re.findall(r'\b(?:e?println|e?print)!', mm)),
+                    'rs_exit': len(re.findall(r'\bprocess::exit\s*\(', mm)),
+                }
+                for k, v in vals.items():
+                    S['rust_' + k][b2] += v
+                    RUST_PER[repo][f'{k}_{b2}'] += v
+            for em in re.finditer(r'\bprocess::exit\s*\(\s*(\d+)', raw):
+                EXIT_ARGS['rs:' + em.group(1)] += 1
+            if re.search(r'tokio::signal::ctrl_c|SignalKind::terminate', raw):
+                SIGNALS['rust_SIGINT/SIGTERM'].add(repo)
+            if b != 'test':
+                for token, rx in (('retry', r'\bretr(?:y|ies|ying)\b'), ('backoff', r'\bback_?off\b'),
+                                  ('retry-after', r'retry[-_ ]?after'), ('429', r'\b429\b')):
+                    c = len(re.findall(rx, m, re.I))
+                    if c:
+                        RETRY_HITS[repo][f'{token}:{rel}'] += c
+                for hm in HEALTH_ROUTE_RE.finditer(raw):
+                    HEALTH_ROUTES.append(f"{repo}/{rel}:{line_no(raw, hm.start())} "
+                                         f"{next(g for g in hm.groups() if g)}")
+                if APM_RE.search(raw):
+                    APM_HITS.append(f'{repo}/{rel}')
+
+        elif lang == 'py':
+            code = '\n'.join(re.sub(r'#.*', '', ln) for ln in raw.splitlines())
+            for k, rx in (('try', r'^\s*try\s*:'), ('except', r'^\s*except\b'), ('bare_except', r'^\s*except\s*:'),
+                          ('except_exception', r'^\s*except\s+Exception\b'), ('raise', r'^\s*raise\b'),
+                          ('print', r'\bprint\s*\('), ('import_logging', r'^\s*(?:import|from)\s+logging\b'),
+                          ('sys_exit', r'\bsys\.exit\s*\(')):
+                S['py_' + k][b] += len(re.findall(rx, code, re.M if rx.startswith('^') else 0))
+            if b != 'test':
+                for token, rx in (('retry', r'\bretr(?:y|ies|ying)\b'), ('backoff', r'\bback_?off\b'),
+                                  ('retry-after', r'retry[-_ ]?after'), ('429', r'\b429\b')):
+                    c = len(re.findall(rx, code, re.I))
+                    if c:
+                        RETRY_HITS[repo][f'{token}:{rel}'] += c
+                for hm in HEALTH_ROUTE_RE.finditer(raw):
+                    HEALTH_ROUTES.append(f"{repo}/{rel}:{line_no(raw, hm.start())} "
+                                         f"{next(g for g in hm.groups() if g)}")
+                if APM_RE.search(raw):
+                    APM_HITS.append(f'{repo}/{rel}')
+
+# package.json·Cargo.toml 의존성 이름에서 APM·구조화 로거 확인
+DEPS_HITS = []
+for repo in REPOS:
+    for rel in tracked(repo):
+        p = ROOT / repo / rel
+        if p.name == 'package.json' and not FIXTURE.search(rel) and p.is_file():
+            try:
+                d = json.loads(p.read_text(encoding='utf-8'))
+            except Exception:
+                continue
+            for sec in ('dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'):
+                for k in (d.get(sec) or {}):
+                    if APM_RE.search(k):
+                        DEPS_HITS.append(f'{repo}/{rel}:{k}')
+        elif p.name == 'Cargo.toml' and not FIXTURE.search(rel) and p.is_file():
+            t = p.read_text(encoding='utf-8', errors='replace')
+            for crate in ('sentry', 'opentelemetry', 'env_logger', 'loguru'):
+                if re.search(r'^\s*' + crate + r'\s*=', t, re.M):
+                    DEPS_HITS.append(f'{repo}/{rel}:{crate}')
+
+# ---------- 요약 출력 ----------
+print('== 1. scope ==')
+all_entries = sum(len(tracked(r)) for r in REPOS)
+regular = sum(1 for r in REPOS for rel in tracked(r) if (ROOT / r / rel).is_file())
+print(f'repos {len(REPOS)} | tracked entries {all_entries} (regular {regular} + gitlink {all_entries - regular}) | '
+      f'excluded generated/vendored {EXCLUDED["files"]} files / {EXCLUDED["lines"]} lines')
+for lang in ('jsts', 'rs', 'py', 'sh', 'other'):
+    print(lang, ' | '.join(f'{b} {S[f"{lang}_files"][b]}f/{S[f"{lang}_lines"][b]}l' for b in ('prod', 'test', 'script')))
+for r in REPOS:
+    c = PER[r]
+    if c['files']:
+        print(f'repo {r} total={c["files"]}/{c["lines"]} jsts={c["jsts_files"]}/{c["jsts_lines"]} '
+              f'rs={c["rs_files"]}/{c["rs_lines"]} py={c["py_files"]}/{c["py_lines"]}')
+
+print('\n== 2. js exceptions ==')
+for b in ('prod', 'test', 'script'):
+    print(f'[{b}] try {S["js_try"][b]} catch {S["js_catch"][b]} finally {S["js_finally"][b]} '
+          f'empty {CATCH_KIND[(b, "empty")]} comment {CATCH_KIND[(b, "comment")]} body {CATCH_KIND[(b, "body")]} '
+          f'swallowed {S["js_swallowed"][b]}')
+print('swallowed forms', dict(SWALLOW_FORM))
+print('throws', {k: v for k, v in sorted(THROWS.items())})
+prod_custom = [c for c in CUSTOM_ERRORS if c[0] == 'prod']
+print(f'extends Error prod {len(prod_custom)} classes / {len(set(c[3] for c in prod_custom))} names / '
+      f'{len(set(c[1] for c in prod_custom))} repos | test {sum(1 for c in CUSTOM_ERRORS if c[0] == "test")} | '
+      f'script {sum(1 for c in CUSTOM_ERRORS if c[0] == "script")}')
+print('instanceof Error', {b: S['js_instanceof'][b] for b in ('prod', 'test', 'script')})
+print('cause sites', len(CAUSE_SITES), CAUSE_SITES)
+
+print('\n== 3. rust ==')
+print('inline cfg(test) files', sum(INLINE_TEST_FILES.values()), dict(INLINE_TEST_FILES))
+for b in ('prod', 'test', 'script'):
+    print(f'[{b}] unwrap {S["rust_unwrap"][b]} expect {S["rust_expect"][b]} ? {S["rust_question"][b]} '
+          f'let_ {S["rust_let_ignore"][b]} anyhow {S["rust_anyhow"][b]} thiserror {S["rust_thiserror"][b]} '
+          f'tracing {S["rust_tracing"][b]} print {S["rust_print"][b]} exit {S["rust_rs_exit"][b]}')
+for r in sorted(RUST_PER):
+    print('rust-repo', r, dict(RUST_PER[r]))
+
+print('\n== 4. logging, exit, observability ==')
+for kind in ('log', 'warn', 'error', 'debug', 'info'):
+    print(f'console.{kind} prod {S["console_" + kind]["prod"]} test {S["console_" + kind]["test"]} '
+          f'script {S["console_" + kind]["script"]}')
+print('console total', sum(S['console_' + k][b] for k in ('log', 'warn', 'error', 'debug', 'info') for b in ('prod', 'test', 'script')))
+print('stdwrite', dict(A))
+print('process.exit', {b: S['js_exit'][b] for b in ('prod', 'test', 'script')},
+      'total', sum(S['js_exit'][b] for b in ('prod', 'test', 'script')), 'args', dict(EXIT_ARGS))
+print('process.exitCode =', {b: S['js_exitcode'][b] for b in ('prod', 'test', 'script')})
+print('signals', {k: sorted(v) for k, v in SIGNALS.items()})
+print('deps hits', DEPS_HITS, '| source word hits', APM_HITS)
+print('health routes', len(HEALTH_ROUTES))
+for h in sorted(set(HEALTH_ROUTES)):
+    print('  ', h)
+
+print('\n== 5. network & retry ==')
+for b in ('prod', 'test', 'script'):
+    print(f'[{b}] fetch {S["fetch_total"][b]} signal {S["fetch_signal"][b]} astimeout-direct {S["fetch_astimeout"][b]}')
+print('AbortSignal.timeout', A['abort_timeout'], 'AbortController', A['abort_controller'], '.abort()', A['abort_call'])
+for s in FETCH_SITES:
+    print('  ', s)
+for r, c in sorted(RETRY_HITS.items()):
+    print('retry-hits', r, dict(c))
+
+print('\n== 6. python ==')
+for b in ('prod', 'test', 'script'):
+    print(f'[{b}] try {S["py_try"][b]} except {S["py_except"][b]} exceptException {S["py_except_exception"][b]} '
+          f'bare {S["py_bare_except"][b]} raise {S["py_raise"][b]} print {S["py_print"][b]} '
+          f'logging {S["py_import_logging"][b]} exit {S["py_sys_exit"][b]}')
+```
+
+이 스크립트의 첫 줄들은 §1의 값과 같습니다: `repos 29 | tracked entries 2925 (regular 2909 + gitlink 16) | excluded generated/vendored 27 files / 318416 lines`, `jsts prod 621f/124130l | test 371f/47509l | script 96f/6432l`, `rs prod 111f/65854l | test 27f/18811l | script 2f/129l`, `py prod 23f/7502l | test 35f/6171l | script 22f/3264l`, `sh prod 0f/0l | test 11f/459l | script 14f/1727l`, `other prod 24f/2364l`. 이어서 스크립트가 출력하는 핵심 줄은 `[prod] try 660 catch 611 finally 113 empty 25 comment 106 body 480 swallowed 62`, `extends Error prod 28 classes / 22 names / 12 repos`, `cause sites 9`, `[prod] unwrap 62 expect 25 ? 1768 let_ 245 anyhow 579 thiserror 54 tracing 50 print 33 exit 6`, `[test] unwrap 1978 expect 128 ? 5 let_ 161 anyhow 24 thiserror 0 tracing 0 print 10 exit 0`, `console total 271`, `process.exit {'prod': 30, 'test': 6, 'script': 18} total 54`, `health routes 11`, `[prod] fetch 26 signal 16 astimeout-direct 8`, `[script] fetch 4 signal 1 astimeout-direct 1`, `[prod] try 92 except 88 exceptException 39 bare 0 raise 121 print 29 logging 0 exit 3`.
+
+분류 기준은 이렇습니다. **생성물·벤더 제외 27파일 318,416줄**은 `notify-action-hub`의 `*/dist/index.js` 7개(각 44,587–44,830줄), 5개 리포의 `coverage/` 15파일, `Classy/public/js/RTC_Multiconnection.js`·`RTC_Socket.js`·`face-api.min.js`, `damon-agent-core/src/hljs.min.js`, `agent-lounge/public/app/assets/index-*.js`입니다. **테스트**는 `test/`·`tests/`·`e2e/`·`converter-tests/`·`bombadil/`·`fixtures/` 경로와 `*.test.*`·`*.spec.*`·`test_*.py`·`test-*.py` 파일, **CLI·스크립트**는 `scripts/`·루트 `bin/`·`tools/`·`examples/`·`.agents/`·`.github/scripts/`와 `*.config.*`·`build.mjs`, 나머지가 **프로덕션**입니다. `.d.ts`·`.d.mts`·`.d.cts`는 뺐습니다. Rust는 인라인 `#[cfg(test)]` 항목(72파일: `damon-agent-core` 58·`confluence-export-desktop` 9·`confluence-studio` 5)을 패턴 집계에서만 테스트로 분리하고, 범위 표의 파일·줄 수는 원 파일 전체를 프로덕션으로 셉니다. 키워드·연산자는 주석·문자열·템플릿·정규식 내용을 공백으로 지운 마스킹 결과에서 셉니다.
+
+25개 리포의 코드 규모는 이렇습니다(4개 리포 `developjik`·`developjik-bootcamp-archives`·`developjik-examy-archives`·`plugin`은 코드 파일 0개 — 프로필 README·서브모듈 아카이브·플러그인 스펙 모음).
+
+| 리포 | JS/TS 파일/줄 | Rust 파일/줄 | Python 파일/줄 | 기타 파일/줄 | 합계 파일/줄 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `Classy` | 6/430 | – | – | – | 6/430 |
+| `agent-ball` | 36/6,095 | – | – | – | 36/6,095 |
+| `agent-eye` | 44/5,449 | – | – | – | 44/5,449 |
+| `agent-lounge` | 75/16,499 | – | – | – | 75/16,499 |
+| `agent-ui-guard` | 39/4,596 | – | – | – | 39/4,596 |
+| `agentleak` | 41/4,406 | – | – | – | 41/4,406 |
+| `assignment-map` | 92/9,339 | – | 6/2,920 | – | 98/12,259 |
+| `ballroom` | 43/9,296 | – | – | 1/235 | 44/9,531 |
+| `confluence-export-desktop` | 18/2,803 | 24/5,073 | 43/6,289 | 6/981 | 91/15,146 |
+| `confluence-studio` | 14/3,551 | 25/8,208 | 4/241 | – | 43/12,000 |
+| `damon-agent-core` | 10/5,229 | 91/71,513 | 3/2,162 | 4/365 | 108/79,269 |
+| `damon-chat-desk` | 91/20,153 | – | 2/503 | 1/24 | 94/20,680 |
+| `developjik.dev` | 6/690 | – | – | 23/2,323 | 29/3,013 |
+| `harness-bench` | 43/5,953 | – | – | – | 43/5,953 |
+| `homebrew-tap` | – | – | – | 1/41 | 1/41 |
+| `ksponco-goldentime` | 39/3,783 | – | – | – | 39/3,783 |
+| `livesay` | 47/5,795 | – | – | – | 47/5,795 |
+| `mcp-dual` | 26/5,586 | – | – | – | 26/5,586 |
+| `notify-action-hub` | 13/1,643 | – | – | 2/122 | 15/1,765 |
+| `plugin-tools` | 70/13,229 | – | 2/18 | – | 72/13,247 |
+| `proofshot` | 39/6,063 | – | – | – | 39/6,063 |
+| `skelekit` | 43/4,868 | – | – | – | 43/4,868 |
+| `spec-studio` | 133/28,487 | – | 20/4,804 | 11/459 | 164/33,750 |
+| `sqlite-graph-mcp` | 77/7,731 | – | – | – | 77/7,731 |
+| `streamscope` | 43/6,397 | – | – | – | 43/6,397 |
+| **합계** | **1,088/178,071** | **140/84,794** | **80/16,937** | **49/4,550** | **1,357/284,352** |
+
+가장 큰 코드는 `damon-agent-core` 108파일 79,269줄(Rust 91파일 71,513줄), `spec-studio` 164파일 33,750줄(JS/TS 133파일 28,487줄·Python 20파일 4,804줄), `damon-chat-desk` 94파일 20,680줄(JS/TS 91파일 20,153줄), `agent-lounge` 75파일 16,499줄, `confluence-export-desktop` 91파일 15,146줄(Rust 24·Python 43·JS/TS 18)입니다. 전체 코드 284,352줄 중 테스트가 72,950줄로 **25.7%**입니다.
+
+## 3. JS/TS 예외 처리 — try 940·catch 696, 빈·주석 131과 삼킨 Promise 65
+
+| 구분 | `try` | `catch` | `finally` | 빈 `catch` | 주석만 `catch` | 본문 `catch` | 삼킨 `.catch` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 프로덕션 | **660** | **611** | 113 | **25** | **106** | 480 | **62** |
+| 테스트 | 213 | 39 | 176 | 1 | 8 | 30 | 2 |
+| CLI·스크립트 | 67 | 46 | 23 | 3 | 2 | 41 | 1 |
+| **합계** | **940** | **696** | **312** | **29** | **116** | **551** | **65** |
+
+프로덕션 `try` 660개 중 `catch`를 동반한 것은 611개이고, 나머지 49개는 `finally`만 있는 블록입니다. `catch` 본문 분류는 마스킹한 본문에 코드가 없는 경우를 다시 원문에 주석·공백만 있는지로 나눈 것입니다. 프로덕션 `catch` 611개 중 **빈 블록 25개 + 주석만 106개 = 131개(21.4%)**가 에러를 잡고 아무 코드도 실행하지 않습니다. 테스트는 39개 중 9개(23.1%), CLI·스크립트는 46개 중 5개(10.9%)입니다.
+
+빈 `catch` 25개는 거의 전부 **정리·롤백 경로**입니다 — `plugin-tools`가 22개(`plugins/plugin-builder/build/core/marketplace-writer.js` 17곳의 `release()`·`fs.unlinkSync()`·`renameSync()` 롤백, `lockfile.js` 2곳, `renderer.js` 4곳, `dry-run.js` 1곳), `damon-agent-core/npm/client.mjs`가 3곳(`ws.close()`·`ws.ping()` 정리)입니다. 의도가 코드 모양만으로 읽히는 자리입니다. 반면 주석만 있는 `catch` 106개는 사정이 조금 다릅니다. 상당수는 브라우저 저장소·클립보드 실패를 설명하는 좋은 주석이지만(예: `assignment-map/web/src/lib/notes.js:33`의 `catch { /* 사생활 모드 */ }`, `agent-eye/src/report/html.ts:80`의 `catch { /* screenshot is optional */ }`, `agent-lounge/core/service.ts:1331`의 `catch { /* 보상 실패는 원래 오류를 가리지 않는다. */ }`), 주석이 있든 없든 **실패했을 때 남는 신호가 없다**는 점은 같습니다. `agent-ui-guard/src/guard.ts:88`처럼 "about:blank와 cross-origin 문서는 evaluate를 거부할 수 있다"는 설명은 합리적이지만, 그런 실패가 운영에서 얼마나 나는지 셀 곳이 없습니다.
+
+삼켜지는 Promise `.catch(...)`는 **65개**(프로덕션 62·테스트 2·CLI 1)입니다. 반환 형태별로는 `() => undefined` **37**, `() => {}` **14**, `() => null` **5**, `() => ({})` **5**, `() => true`·`() => []` **4**입니다. 리포별로는 `agent-eye` 11(`browser.ts:39`의 `dialog.dismiss().catch(() => undefined)`, `browser.ts:96`의 `context.close()`·`browser.close()` 정리), `damon-chat-desk` 10, `agent-lounge` 9(`runtime/node.ts`의 `background`·`purgeExpired().catch(() => {})`, `core/http.ts:151`), `mcp-dual` 7, `proofshot` 7, `agent-ui-guard` 5, `agent-ball` 4(`src/core/lock.ts`의 `deleteComment(...).catch(() => undefined)` 정리 후 원래 에러를 다시 던지는 흐름), `agentleak` 4입니다. 정리 코드의 실패를 원래 에러로 덮지 않는 용도라면 맞는 패턴이지만, `agent-eye/src/browser.ts:39`처럼 페이지 동작의 실패를 아무 기록 없이 버리는 곳은 개선 여지가 있습니다.
+
+던지는 쪽은 이렇습니다. 프로덕션 `throw` 811곳 중 `throw new Error(...)` **425**, 내장 에러(`TypeError`·`RangeError`·`DOMException` 등) **6**, 커스텀 Error 서브클래스 **317**, 식별자 재던지기(`throw err;`) **63**입니다. CLI·스크립트는 `throw new Error` 104·커스텀 30·재던지기 9, 테스트는 67·4·3입니다. 프로덕션에서 `class X extends Error`를 선언한 곳은 **28개 클래스(고유 이름 22개, 12개 리포)**입니다 — `spec-studio` 8(`DomainError`·`HttpError`·`DaemonError`·`AiRequestError`·`AiDraftError`·`AiProviderError`·`ConfluenceError`·`PublishError`), `mcp-dual` 4(`UsageError`·`UpstreamError`·`StdioProcessError`·`StdioTimeoutError`), `agent-eye` 3(`UsageError`·`TargetError`·`SpecError`), `agent-lounge` 3(`ApiError` 2곳·`WebhookUrlError`), `agent-ball` 2(`UsageError`·`AgentBallError`), `damon-chat-desk` 2(`RpcError`·`MemoryRejection`), 나머지 `ballroom`·`damon-agent-core`·`harness-bench`·`ksponco-goldentime`·`livesay`·`streamscope`가 각 1개씩입니다. `instanceof Error` 가드는 프로덕션 **92**·CLI 2·테스트 4로 총 98회입니다.
+
+Error `cause` 관련 코드는 **9줄, 3개 리포**뿐입니다 — `agent-ball` 5줄(`src/core/errors.ts:27`·`:36`·`src/core/adapter.ts:47`의 생성자 `{ cause?: unknown }` 옵션 3곳, `src/core/github-adapter.ts:26`·`:192`의 `{ cause: error }` 2곳), `plugin-tools` 3줄(`lockfile.js:101`, `marketplace-writer.js:261`·`:281`의 `err.cause = ...`), `ballroom` 1줄(`src/hook/gate.ts:99`의 `error.cause?.code` 읽기)입니다. 커스텀 Error 클래스 28개 중 `super(message, options)`로 `cause`를 넘기는 곳은 `agent-ball`의 `AgentBallError` 계열뿐입니다.
+
+| 리포 (프로덕션) | JS/TS 파일/줄 | `try` | `catch` | 빈·주석 | 삼킨 `.catch` | 커스텀 Error | `instanceof Error` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `Classy` | 6/430 | 1 | 1 | 0 | 0 | 0 | 0 |
+| `agent-ball` | 36/6,095 | 18 | 16 | 2 | 4 | 2 | 3 |
+| `agent-eye` | 44/5,449 | 27 | 23 | 5 | 11 | 3 | 2 |
+| `agent-lounge` | 75/16,499 | 78 | 73 | 17 | 9 | 3 | 27 |
+| `agent-ui-guard` | 39/4,596 | 21 | 20 | 4 | 5 | 0 | 2 |
+| `agentleak` | 41/4,406 | 19 | 15 | 0 | 4 | 0 | 1 |
+| `assignment-map` | 92/9,339 | 47 | 47 | 13 | 0 | 0 | 0 |
+| `ballroom` | 43/9,296 | 45 | 44 | 7 | 0 | 1 | 3 |
+| `confluence-export-desktop` | 18/2,803 | 13 | 13 | 2 | 0 | 0 | 1 |
+| `confluence-studio` | 14/3,551 | 25 | 25 | 0 | 0 | 0 | 23 |
+| `damon-agent-core` | 10/5,229 | 28 | 27 | 9 | 2 | 1 | 0 |
+| `damon-chat-desk` | 91/20,153 | 60 | 57 | 11 | 10 | 2 | 1 |
+| `developjik.dev` | 6/690 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `harness-bench` | 43/5,953 | 18 | 18 | 7 | 0 | 1 | 0 |
+| `ksponco-goldentime` | 39/3,783 | 5 | 4 | 0 | 0 | 1 | 4 |
+| `livesay` | 47/5,795 | 15 | 14 | 8 | 1 | 1 | 2 |
+| `mcp-dual` | 26/5,586 | 24 | 19 | 4 | 7 | 4 | 0 |
+| `notify-action-hub` | 13/1,643 | 11 | 11 | 1 | 0 | 0 | 0 |
+| `plugin-tools` | 70/13,229 | 68 | 62 | 25 | 0 | 0 | 2 |
+| `proofshot` | 39/6,063 | 24 | 20 | 3 | 6 | 0 | 0 |
+| `skelekit` | 43/4,868 | 7 | 7 | 7 | 0 | 0 | 0 |
+| `spec-studio` | 133/28,487 | 65 | 62 | 3 | 2 | 8 | 20 |
+| `sqlite-graph-mcp` | 77/7,731 | 23 | 20 | 2 | 0 | 0 | 1 |
+| `streamscope` | 43/6,397 | 18 | 13 | 1 | 1 | 1 | 0 |
+| **합계** | **621/124,130** | **660** | **611** | **131** | **62** | **28** | **92** |
+
+## 4. Rust — unwrap·expect 62·25 (프로덕션) vs 1,978·128 (테스트), `?` 1,768
+
+Rust 코드는 3개 리포에만 있습니다 — `damon-agent-core` 91파일 71,513줄, `confluence-studio` 25파일 8,208줄, `confluence-export-desktop` 24파일 5,073줄. 세 리포 모두 `tests/` 외에 소스 파일 안에 `#[cfg(test)] mod tests`가 붙은 인라인 테스트가 있어서, 마스킹한 텍스트에서 `#[cfg(test)]`가 붙은 항목(중괄호 블록 또는 `;`로 끝나는 항목)을 잘라내 프로덕션과 테스트를 분리했습니다. 그런 파일이 **72개**(`damon-agent-core` 58·`confluence-export-desktop` 9·`confluence-studio` 5)입니다. `tests/`·`converter-tests/`의 별도 테스트 파일 27개와 인라인 테스트를 합친 테스트 쪽 수치가 아래의 테스트 열입니다.
+
+| 리포 | Rust 파일/줄 | 본체 `unwrap` | 본체 `expect` | 본체 `?` | 본체 `let _ =` | anyhow/bail | thiserror | `tracing::*` | `println!`/`eprintln!` | 테스트 `unwrap`/`expect` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `damon-agent-core` | 91/71,513 | 37 | 22 | 1,565 | 204 | 577 | 23 | 33 | 26 | 1,825/100 |
+| `confluence-export-desktop` | 24/5,073 | 15 | 1 | 86 | 17 | 2 | 2 | 17 | 0 | 30/1 |
+| `confluence-studio` | 25/8,208 | 10 | 2 | 117 | 24 | 0 | 29 | 0 | 7 | 123/27 |
+| **합계 (본체 111파일 65,854줄)** | 111/65,854 | **62** | **25** | **1,768** | **245** | **579** | **54** | **50** | **33** | **1,978/128** |
+
+읽히는 것은 세 가지입니다. 첫째, **Rust는 `unwrap`보다 `?`로 에러를 전파합니다** — 프로덕션 `unwrap` 62·`expect` 25에 `?`가 1,768개로 28.5배입니다. `anyhow`/`bail!`/`anyhow::` 579회는 `damon-agent-core`에 몰려 있고(577), `thiserror` 파생·`#[error(...)]` 54회는 `confluence-studio`(29)와 `damon-agent-core`(23)가 나눠 씁니다. `confluence-export-desktop`은 `AppError` 하나(`error.rs:4`)를 `thiserror`로 정의하고 `anyhow::Error`를 `From`으로 받아 안쪽 오류 문자열을 `detail`에 담습니다. 둘째, **`unwrap`은 프로덕션보다 테스트에 32배 많습니다** — 테스트 `unwrap` 1,978 중 `damon-agent-core`가 1,825개입니다. 테스트에서 `unwrap()`으로 바로 실패시키는 관례적인 스타일이고, 프로덕션 62개는 리포별로 `damon-agent-core` 37·`confluence-export-desktop` 15·`confluence-studio` 10입니다. 셋째, **`let _ =`가 프로덕션에 245개** 있습니다 — `damon-agent-core` 204개(예: `src/api.rs`의 `let _ =` 19곳, 그중 `writeln!` 15곳), `confluence-studio` 24개(`commands.rs` 11곳 — `app.emit(...)` 7곳 포함), `confluence-export-desktop` 17개(`app.emit`·`channel.send`). `let _ = job.resolve_scope()?;`처럼 `?`로 에러를 이미 전파한 뒤 성공값만 버리는 경우도 있지만, `confluence-studio/src-tauri/src/commands.rs:948`의 `let _ = client.rename_session(&info.session_id, title).await;`처럼 실패를 아예 버리는 곳도 있습니다.
+
+로깅은 `tracing` 크레이트가 `damon-agent-core`와 `confluence-export-desktop` 두 곳에만 있고(`tracing::error/warn/info/debug!` 50회: 33 + 17), `confluence-studio`는 `tracing`도 `log`·`env_logger`도 없이 `println!`/`eprintln!` 7회뿐입니다. `damon-agent-core`도 `tracing` 33회와 별개로 CLI 바이너리(`src/bin/*.rs`)·예제 중심으로 `println!`/`eprintln!` 26회가 있습니다. `process::exit`는 6회로 `damon-agent-core`뿐이고, 종료 코드는 **141(SIGPIPE 관례, 128+13) 4회**, 2 1회, 1 1회입니다. 예제(`examples/`) 2파일 129줄에는 `expect` 2·`?` 10·`anyhow` 6·`println!` 8이 있습니다.
+
+## 5. 로깅·출력·종료 코드 — console 271회, 구조화 로거 0, process.exit 54
+
+| 구분 | `console.log` | `console.warn` | `console.error` | `console.debug` | `console.info` | 합계 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 프로덕션 | 113 | 5 | 34 | 0 | 1 | **153** |
+| 테스트 | 4 | 0 | 3 | 0 | 0 | 7 |
+| CLI·스크립트 | 85 | 2 | 24 | 0 | 0 | **111** |
+| **합계** | **202** | **7** | **61** | **0** | **1** | **271** |
+
+JS/TS 24개 리포 중 20개가 `console.*`를 씁니다. 쓰지 않는 4곳은 `agent-ball`·`developjik.dev`·`notify-action-hub`·`skelekit`입니다. 프로덕션 `console`이 많은 곳은 `assignment-map` 47, `spec-studio` 35, `ballroom` 25, `agent-lounge` 12, `Classy` 12, `damon-agent-core` 10, `agent-ui-guard` 6입니다. `ksponco-goldentime`(30)·`harness-bench`(13)·`proofshot`(7)·`sqlite-graph-mcp`(7)은 프로덕션 0이고 전부 CLI·스크립트 쪽에 있습니다. 파일별로는 `spec-studio/eval/src/main.ts` 21, `ballroom/src/sim/phase0.ts` 13, `ballroom/src/main.ts` 11, `assignment-map/collector/overdue.mjs` 8, `Classy/public/js/classroom.js` 7, `assignment-map/collector/coldscan.mjs` 7, `damon-agent-core/npm/install.js` 6입니다. `console.*` 271회 밖에 `process.stdout.write` 101회·`process.stderr.write` 45회(합 146)가 더 있습니다. `pino`·`winston`·`consola`·`bunyan`·`log4js`·`tslog`·`signale`·`loglevel` 의존성과 코드 토큰은 **29개 리포 모두 0**입니다. Node 내장 `diagnostics_channel`·`util.debuglog`·`AsyncLocalStorage`도 0회입니다.
+
+Python은 더 단순합니다. 프로덕션 23파일에서 `try` 92·`except` 88, 그중 `except Exception` 39(44.3%)·bare `except:` 0, `raise` 121, `print(` 29, **`import logging` 0회**입니다. 테스트는 `try` 73·`except` 33·`print` 39, 스크립트는 `try` 28·`except` 24·`raise` 49·`print` 30입니다. Python 프로덕션 코드는 `confluence-export-desktop/src/confluence_sync_tool` 18파일, `assignment-map/pipeline/shorts` 3파일, `damon-agent-core/python` 2파일인데, `assignment-map` 쪽 `print(` 27회가 대부분입니다.
+
+종료 코드는 이렇게 나뉩니다. JS/TS `process.exit(...)` 호출은 **54회**(프로덕션 30·CLI 18·테스트 6)입니다.
+
+| `process.exit` 인자 | 횟수 | 예 |
+| --- | ---: | --- |
+| `1` | 29 | `agent-lounge/src/cli.ts:12` 등 CLI 실패 |
+| `0` | 11 | `agent-lounge/src/server.ts:26`, `ballroom/src/main.ts:69` 정상 종료 |
+| `2` | 4 | `assignment-map/collector/kaggle_fetch.mjs:20`, `plugin-tools/.../cli.js:233` 사용법 오류 |
+| `3` | 1 | `ballroom/tests/fixtures/mock-agent.mjs:51`(테스트 픽스처) |
+| `130` | 1 | `plugin-tools/.../lockfile.js:85` 시그널 재전달 실패 시 |
+| 표현식·변수 | 8 | `code` 2, `result.status ?? 1` 2, `result.ok ? 0 : 1` 등 4 |
+| **합계** | **54** | |
+
+그 밖에 `process.exitCode =` 할당이 **35회**(프로덕션 12·CLI 19·테스트 4) 있습니다. Rust `process::exit`는 6회(141×4, 2, 1), Python `sys.exit`는 17회(프로덕션 3·테스트 10·스크립트 4)입니다. `process.exit(...)` 직접 호출이 `exitCode` 할당보다 여전히 많고, `catch` 안에서 바로 `process.exit(1)`을 부르는 곳(예: `agent-lounge/src/cli.ts` 3곳)은 `finally`와 `stdout` flush를 건너뛸 수 있습니다.
+
+시그널·프로세스 오류 핸들러는 **10개 리포**에 있습니다. `SIGINT`·`SIGTERM`을 둘 다 다루는 JS 리포는 9곳 — `agent-ball`(`src/cli/run.ts:498`), `agent-lounge`(`src/server.ts:28`), `agentleak`(`src/cli.ts:143`), `ballroom`(`src/main.ts:73`, `src/worker/cli.ts:105`), `livesay`(`src/cli.ts:294`), `mcp-dual`(`bin/cli.ts:280`), `plugin-tools`(`lockfile.js:51`의 `SIGNALS` 배열), `spec-studio`(`apps/daemon/src/main.ts:34`), `streamscope`(`bin/cli.ts:440`)이고, Rust `damon-agent-core`(`src/bin/damond.rs:316`의 `tokio::signal::ctrl_c` + `SignalKind::terminate`)가 1곳입니다. 반면 `uncaughtException`·`unhandledRejection` 핸들러는 **29개 리포 전부 0곳**입니다. 서버를 돌리는 `agent-lounge`·`ballroom`·`spec-studio`·`streamscope`·`livesay`·`damon-agent-core`는 정상 종료 신호만 잡고, 처리되지 않은 Promise 거부나 잡히지 않은 예외에 대한 프로세스 수준 기록은 없습니다.
+
+## 6. 네트워크·비동기 복원력 — fetch 30곳 중 타임아웃 15곳(50%), 자동 재시도 4개 리포
+
+| 구분 | 리터럴 `fetch(` 호출 | `signal` 옵션 있음 | 호출식에 `AbortSignal.timeout` | 비고 |
+| --- | ---: | ---: | ---: | --- |
+| 프로덕션 | 26 | 16 | 8 | `AbortController`+`setTimeout` 6곳이 더 있음 |
+| CLI·스크립트 | 4 | 1 | 1 | `ksponco-goldentime/scripts/aggregate-008.mjs:78` |
+| 테스트 | 102 | 0 | 0 | 테스트 헬퍼 호출이 대부분 |
+| **테스트 밖 합계** | **30** | **17 (56.7%)** | **9 (30.0%)** | **명시 타임아웃 15 (50.0%)** |
+
+테스트를 뺀 `fetch(` 호출 30곳 중 `signal`을 넘기는 곳은 17곳(프로덕션 16·스크립트 1)이고, 그중 **호출식 안에 `AbortSignal.timeout(...)`을 직접 쓴 곳이 9곳**입니다 — `agent-eye/src/crawl-input.ts:83`(10초), `agentleak/src/crawl.ts:102`(10초), `agentleak/src/scan.ts:115`(10초), `assignment-map/collector/coldscan.mjs:119`(25초), `damon-agent-core/npm/install.js:64`(300초), `spec-studio/apps/web/src/model/daemon.ts:223`(1.6초 기본)·`:420`(60초), `spec-studio/packages/publish/src/confluence.ts:230`(인스턴스 타임아웃), `ksponco-goldentime/scripts/aggregate-008.mjs:78`(120초)입니다. 나머지 `signal` 8곳 중 **6곳은 같은 파일에서 만든 `AbortController`와 `setTimeout`으로 시간 제한을 겁니다** — `mcp-dual/src/http.ts:330`·`:356`(기본 5초), `mcp-dual/src/shim.ts:345`·`:379`(`this.timeoutMs`), `ksponco-goldentime/src/hooks/useRecent.ts:35`(10초), `ksponco-goldentime/src/lib/parking.ts:78`(호출자 타임아웃). 나머지 2곳은 시간 제한이 아닌 취소·위임용 `signal`입니다 — `agent-ui-guard/demo/public/app.js:246`의 `live.controller.signal`(중지 버튼으로 `abort()`), `agent-lounge/web/src/lib/api.ts:25`의 `opts.signal`(저장소 안에 signal을 넘기는 호출자가 없어 실질적으로 타임아웃이 없음). 그래서 **명시 타임아웃이 붙은 호출은 15/30(50.0%), signal 없이 타임아웃도 없는 호출은 13/30(43.3%)**입니다.
+
+`signal` 없는 13곳은 `agent-ball/src/ui/data.ts:13`, `agent-lounge/src/cli.ts:6`, `assignment-map/collector/coldscan.mjs:182`, `assignment-map/collector/kaggle_fetch.mjs:26`, `damon-agent-core/npm/install.js:83`, `damon-chat-desk/src/lib/http.ts:9`(`fetcher` 래퍼 — 다른 함수가 `AbortController`를 붙여 부름), `ksponco-goldentime/src/hooks/useGates.ts:19`·`usePattern.ts:19`, `spec-studio/apps/desktop/src/main/index.ts:150`·`:171`, `ksponco-goldentime/scripts/aggregate-2025.mjs:29`·`collect-history.mjs:13`, `streamscope/scripts/record-demo.mjs:55`입니다. 전체 호출에서 `AbortSignal.timeout` 리터럴은 14회(테스트 포함), `new AbortController` 17회, `.abort()` 36회입니다. `fetch` 외 HTTP 클라이언트로는 `notify-action-hub`가 `axios.post(...)`를 7개 액션의 `common/notify.js:57`·`:62`·`:68`에서 쓰는데 `timeout`도 재시도도 없고, `Classy`도 `axios`를 선언만 합니다.
+
+자동 재시도·백오프 로직이 확인된 리포는 **4곳**(`agent-lounge`·`plugin-tools`·`damon-agent-core`·`confluence-export-desktop`)과 타임아웃 후 1회 재시도하는 `ksponco-goldentime` 1곳입니다.
+
+| 리포 | 위치 | 방식 |
+| --- | --- | --- |
+| `agent-lounge` | `core/webhook.ts:224-288` | 네트워크 오류·타임아웃·429·5xx만 재시도. `WEBHOOK_RETRY_DELAYS_MS = [300, 900]`으로 최대 3회, 시도마다 `AbortController` 타임아웃, `redirect: "manual"`, 재시도 전 권한(`stillAllowed`) 재확인 |
+| `plugin-tools` | `plugins/plugin-builder/build/core/lockfile.js:54-103` | 락 파일 `EEXIST` 시 `retries ?? 3`회, `delayMs * (i + 1)` 선형 지연(기본 200ms), 오래된 락 회수(`tryReclaimStale`) |
+| `damon-agent-core` | `src/ratelimit.rs:40-58`, `src/client.rs:794-864`, `src/discord.rs:432-441` | 429에서 `Retry-After` 헤더 → 본문(`retry_after`·`parameters.retry_after`) → 지수 1·2·4초, `[250ms, 30s]` 클램프, 최대 4회. 소켓 재연결 100ms→5초, Discord 재식별 5초→300초 |
+| `confluence-export-desktop` | `src-tauri/src/confluence/client.rs:60-83` | `[413, 429, 502, 503, 504]`에서 `Retry-After` 또는 `2^attempt`초(최대 60초), `max_retries` 기본 5회. Python `cme_backend.py:43-47`에도 같은 정책 설정 |
+| `ksponco-goldentime` | `src/lib/parking.ts:55-84` | `AbortController` 타임아웃 후 `fetchParkingOnce`를 1회 더 호출(대기 없음), 실패 원인별 한국어 `ParkingApiError` |
+
+그 밖에 `ballroom/src/errors.ts:54-60`은 429 `rate_limited` 응답과 `retry_after` 필드를 정의하지만 호출자가 다시 시도하는 루프는 없고, `spec-studio/packages/ai/src/providers.ts:99`는 429를 `rate_limited`로 매핑만 합니다. `streamscope/src/adapters/sse.ts`의 `retry` 9회는 SSE `retry:` 필드 파싱이라 클라이언트 재시도가 아닙니다. `damon-agent-core/src/skills_hub/fetch.rs:117-118`은 429·403을 "typed rate-limit으로 표면화하고 재시도하지 않는다"는 주석과 함께 그렇게 구현했습니다. `damon-chat-desk`의 "다시 시도"는 `desk.ts:526`의 수동 버튼이고 자동 루프가 아닙니다.
+
+## 7. 관측성 — APM 0/29, health 7개 리포(+데모 1)·11라우트, /metrics 1곳, /ready 0
+
+외부 관측성 도구 채택은 **전부 0**입니다. `package.json` 45개와 소스에서 `Sentry`·`@sentry/*`·`OpenTelemetry`·`PostHog`·`Datadog`·`dd-trace`·`New Relic`·`Bugsnag`·`Rollbar` 의존성·import가 0건이고, `pino`·`winston`·`consola`·`bunyan`·`log4js` 같은 구조화 로거도 0건입니다. 문자열·주석에서 단어가 걸리는 곳조차 이 블로그의 태그 리다이렉트(`developjik.dev/astro.config.mjs:79`의 `'/tags/Sentry': '/tags/관측성'`)와 `assignment-map/web/src/views/Opportunities.jsx:230`의 "Datadog facet" 주석뿐입니다. Rust 3개 리포의 `Cargo.toml`에서 관측성 관련 크레이트는 `tracing`·`tracing-subscriber`(`damon-agent-core`, `confluence-export-desktop`)뿐이고, `sentry`·`opentelemetry`·`env_logger`는 0입니다. Python도 `sentry_sdk`·`opentelemetry`·`logging` import가 0회입니다.
+
+서버 쪽 입구는 `/health`가 전부입니다. 스크립트의 라우트 패턴으로 찾은 `/health`·`/healthz`·`/api/health`·`/metrics` 라우트는 **11줄·8개 리포**입니다.
+
+| 리포 | 엔드포인트 | 위치 | 응답 |
+| --- | --- | --- | --- |
+| `agent-ball` | `GET /healthz` | `src/server.ts:83` | `{ ok: true }` |
+| `agent-lounge` | `GET /healthz` | `core/http.ts:326` | `{ ok: true }` |
+| `ballroom` | `GET /healthz` | `src/http.ts:93` | `{ ok: true, now }` |
+| `damon-agent-core` | `GET /health` (2서버) · `GET /metrics` | `src/api.rs:670`·`src/bin/damon-relay.rs:173` / `src/api.rs:690` | `/metrics`는 토큰·레이트리밋 미들웨어 뒤 |
+| `livesay` | `GET /health` | `src/server.ts:51` | `text/plain` `ok` |
+| `spec-studio` | `GET /api/health` | `apps/daemon/src/server.ts:388-398` | `schemaVersion`·`mode`·`projects` 수 |
+| `streamscope` | `GET /health` | `src/replay.ts:141` | `{ ok, frames, outcome }` |
+| `agent-ui-guard` (데모) | `GET /api/health` | `demo/server.ts:188` | `{ ok: true, mode }` |
+| `streamscope` (데모) | `GET /health` | `demo/server.mjs:165` | `{ ok: true }` |
+
+서버 본체 기준으로 `/health` 류를 제공하는 리포는 **7곳**(`agent-ball`·`agent-lounge`·`ballroom`·`damon-agent-core`·`livesay`·`spec-studio`·`streamscope`)에 데모 서버 1곳(`agent-ui-guard`)이 더해집니다. `/metrics`는 `damon-agent-core` 한 곳뿐이고, **`/ready`·`/readyz`는 0곳**입니다. `confluence-studio/src-tauri/src/damon/client.rs:116`과 `damon-chat-desk/src/lib/detect.ts:47`은 `damon-agent-core`의 `/health`를 **호출**해 데몬을 찾지만 자체 엔드포인트는 아닙니다. `/health` 응답도 대부분 `{ ok: true }`라 의존성(DB·외부 API) 상태나 준비 여부를 구분하지 못합니다 — `spec-studio`의 스키마 버전·프로젝트 수, `streamscope`의 프레임 수·결과가 예외인데, 둘 다 준비 상태 판정용 스키마라기보다 진단용 정보입니다.
+
+## 8. 눈에 띄는 사례 — 긍정 7가지
+
+**1) Rust 429 처리의 기준선 — `damon-agent-core/src/ratelimit.rs:12-58`.** `MAX_ATTEMPTS = 4`, `MIN_WAIT = 250ms`, `MAX_WAIT = 30s`를 상수로 두고, 429가 오면 `Retry-After` 헤더, 없으면 JSON 본문의 `retry_after`(Discord)·`parameters.retry_after`(Telegram), 그것도 없으면 지수 1·2·4초로 기다립니다. 성공 응답이 `X-RateLimit-Remaining: 0`을 말하면 다음 전송 전에 `X-RateLimit-Reset-After`만큼(최대 15초) 쉬어 버킷을 비웁니다. Slack·Telegram·Discord 세 채널이 이 함수 하나를 공유합니다.
+
+```rust
+let fallback = Duration::from_secs(1 << (attempt - 2).min(4));
+let wait = match retry_after_header(&resp) {
+    Some(w) => w,
+    None => retry_after_body(resp).await.unwrap_or(fallback),
+};
+tokio::time::sleep(wait.clamp(MIN_WAIT, MAX_WAIT)).await;
+```
+
+**2) UI까지 들고 나오는 Rust 에러 구조 — `confluence-export-desktop/src-tauri/src/error.rs:4-53`.** `thiserror`로 `AppError` 하나를 정의하고 `category`·`code`·`message`·`detail`·`retryable` 다섯 필드로 Tauri UI에 직렬화합니다. `config`/`auth`/`api` 생성자가 성격을 나누고, `From<anyhow::Error>`가 내부 오류를 `Internal/INTERNAL_ERROR`로 감싸 `detail`에 `{err:#}`를 남깁니다.
+
+```rust
+#[derive(Debug, thiserror::Error)]
+#[error("{category}/{code}: {message}")]
+pub struct AppError {
+    pub category: String,
+    pub code: String,
+    pub message: String,
+    pub detail: String,
+    pub retryable: bool,
+}
+```
+
+**3) Error `cause` 체이닝 — `agent-ball/src/core/errors.ts:27-36`, `src/core/github-adapter.ts:26`·`:192`.** `AgentBallError`가 `{ cause?: unknown }` 옵션을 `super(message, options)`로 넘기고, `gh` 실행 실패와 JSON 파싱 실패에서 `{ cause: error }`로 원인을 보존합니다. `plugin-tools`는 `lockfile.js:101`·`marketplace-writer.js:261`·`:281`에서 `err.cause = lastErr`로 체이닝하고, `ballroom/src/hook/gate.ts:99`은 `error.cause?.code`를 읽어 힌트를 붙입니다.
+
+```ts
+export class AgentBallError extends Error {
+  readonly code: AgentBallErrorCode;
+  constructor(code: AgentBallErrorCode, message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = 'AgentBallError';
+    this.code = code;
+  }
+}
+```
+
+**4) 재시도 전에 권한을 다시 보고, 시도마다 타임아웃을 건다 — `agent-lounge/core/webhook.ts:224-288`.** 웹훅 발송은 429·5xx·네트워크 오류만 `[300, 900]`ms 간격으로 최대 3회 재시도합니다. 시도마다 `new AbortController()`와 `setTimeout`으로 타임아웃을 새로 걸고 `redirect: "manual"`로 다른 호스트로의 이동을 막으며, 재시도 전 `stillAllowed`로 수신 권한이 아직 유효한지 확인합니다. "다시 시도해도 소용없는 실패(4xx·3xx·잘못된 URL)는 끝낸다"는 주석과 조건이 코드에 그대로 있습니다.
+
+```ts
+const retryable = res.status === 429 || res.status >= 500;
+if (!retryable || attempt === maxAttempts) {
+  last.error = `HTTP ${res.status}`;
+  return last;
+}
+...
+await sleep(delays[attempt - 1] ?? 0);
+```
+
+**5) 타임아웃·1회 재시도·도메인 에러 — `ksponco-goldentime/src/lib/parking.ts:55-84`.** `AbortController`로 `timeoutMs`를 걸고, 타임아웃이 아닌 네트워크 실패면 같은 요청을 한 번 더 보냅니다. 실패 원인별로 `ParkingApiError` 메시지를 나누고(시간 초과·네트워크 오류·해석 불가), `AbortError`는 그대로 던져 상위가 취소와 실패를 구분합니다. `agentleak/src/crawl.ts:102`·`scan.ts:115`는 `redirect: "manual"`과 `AbortSignal.timeout(10_000)`을 함께 쓰고, `spec-studio/apps/web/src/model/daemon.ts:221-225`는 `/api/health` 호출에 1.6초, 일반 RPC에 60초의 `AbortSignal.timeout`을 겁니다.
+
+```ts
+timer = setTimeout(() => {
+  controller.abort();
+  reject(new ParkingApiError('주차현황 요청 시간이 초과되었습니다. 다시 시도해 주세요.'));
+}, timeoutMs);
+...
+try {
+  return await fetchParkingOnce(controller.signal);
+} catch (e) {
+  if (controller.signal.aborted) throw e;
+  return await fetchParkingOnce(controller.signal);
+}
+```
+
+**6) 시그널·SIGPIPE를 관례로 다룬다 — `damon-agent-core/src/bin/damond.rs:316-336`, `src/bin/damon.rs:1111-1124`, `livesay/src/cli.ts:62-64`.** `damond`는 `tokio::signal::ctrl_c`와 `SignalKind::terminate()`를 `select!`로 기다려 종료 시그널을 받습니다. `damon` CLI의 `outln`/`out`은 출력 파이프가 닫히면 조용히 141(128+SIGPIPE)로 끝나고, `livesay`는 `process.stdout.on('error')`에서 `EPIPE`면 `process.exitCode`를 보존해 종료합니다. `agent-lounge/src/server.ts:24-30`·`ballroom/src/main.ts:65-74`·`spec-studio/apps/daemon/src/main.ts:28-36`도 `server.close()`·`daemon.close()` 뒤 0으로 종료합니다. 다만 이들 모두 `SIGINT`/`SIGTERM`만 다루고 `uncaughtException`/`unhandledRejection`은 없습니다.
+
+```rust
+async fn shutdown_signal() {
+    let ctrl_c = async { tokio::signal::ctrl_c().await.ok(); };
+    #[cfg(unix)]
+    let term = async {
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            .expect("install SIGTERM handler")
+            .recv()
+            .await;
+    };
+    // ... tokio::select! { _ = ctrl_c => {}, _ = term => {} }
+}
+```
+
+**7) 진단 정보가 담긴 health와 토큰 뒤 metrics — `spec-studio/apps/daemon/src/server.ts:388-398`, `streamscope/src/replay.ts:141-145`, `damon-agent-core/src/api.rs:670`·`:690`.** `spec-studio`의 `/api/health`는 `schemaVersion`·`mode`·`projects` 수를 돌려주고, `streamscope`의 `/health`는 재생 프레임 수와 `outcome`을 돌려줍니다. `damon-agent-core`는 axum `.route("/health", get(health))`와 `.route("/metrics", get(metrics))`를 두고, `/metrics`에는 토큰 검증과 레이트리밋 미들웨어를 붙였습니다.
+
+## 9. 개선 후보와 트레이드오프 10가지
+
+1. **프로덕션 `catch` 131개(21.4%)가 실패를 기록하지 않습니다.** 빈 블록 25개는 `plugin-tools`의 원자적 쓰기 롤백·정리(22곳)와 `damon-agent-core/npm/client.mjs`의 웹소켓 정리(3곳)로 의도가 분명하지만, 주석만 있는 106개는 "best effort"와 "모르는 실패"가 섞여 있습니다. `agent-eye/src/report/html.ts:80`·`assignment-map/web/src/lib/notes.js:33`처럼 실패해도 되는 곳은 그대로 두더라도, 디버그 로그·카운터·좁힌 예외 타입으로 의도를 코드에 남기는 편이 운영에서 낫습니다. 트레이드오프: 모두 로그로 바꾸면 브라우저의 사생활 모드·클립보드 거부처럼 정상적인 실패가 소음이 됩니다.
+2. **삼킨 `.catch` 65개 중 정리 코드와 아닌 것을 구분해야 합니다.** `browser.close()`·`release()`·`unlinkSync()`처럼 정리 실패를 원래 에러로 덮지 않는 용도는 맞습니다(`agent-ball/src/core/lock.ts`가 대표적). 반면 `agent-eye/src/browser.ts:39`의 `dialog.dismiss().catch(() => undefined)`처럼 동작 실패를 버리는 곳은 카운터(`counters.dialogs`는 이미 세는데 dismiss 실패는 별도)나 디버그 로그가 필요합니다.
+3. **Error `cause`가 3개 리포 9줄뿐입니다.** 커스텀 Error 28개 중 `cause`를 받는 것은 `agent-ball`의 `AgentBallError` 계열뿐이고 `agent-lounge` `ApiError`, `spec-studio` `DomainError`·`HttpError`·`DaemonError`, `ksponco-goldentime` `ParkingApiError`, `mcp-dual` `UpstreamError` 등은 래핑할 때 원인을 잃습니다. Node 22 기준 `super(message, options)`로 `cause`를 넘기면 스택·cause 체인이 보존됩니다. 트레이드오프: cause에 민감 정보가 들어가면 로그로 새므로, 원인 코드·유형만 남기는 규칙이 필요합니다.
+4. **`uncaughtException`·`unhandledRejection` 핸들러 0곳.** 서버 7개 리포는 `SIGINT`/`SIGTERM`은 잡아도 비동기 예외(JS는 Node 기본 동작인 프로세스 종료·스택 출력)는 기록하지 않습니다. 최소한 구조화 로그로 기록하고 종료 코드를 정하는 핸들러가 있어야 합니다. 다만 `uncaughtException` 뒤 계속 실행하는 것은 안전하지 않으므로, 로그 후 종료·graceful shutdown이 기본이어야 합니다.
+5. **구조화 로거 0·APM 0·`/metrics` 1곳.** `console.*` 271회·`stdout/stderr.write` 146회·`println!` 33회가 전부이고 요청 ID·JSON 로그·레벨 설정이 없습니다. 서버 리포(`agent-ball`·`agent-lounge`·`ballroom`·`spec-studio`·`streamscope`·`livesay`·`damon-agent-core`)부터 얇은 logger 인터페이스(JSON line + request ID)와 기본 카운터(`/metrics`)를 붙이는 순서가 현실적입니다. APM은 0인 상태를 유지하더라도 최소한 에러율·지연·타임아웃 수를 노출해야 합니다. 트레이드오프: 로컬 도구·CLI에는 과한 구조화일 수 있으니 `console`/`println!`을 남겨도 된다.
+6. **`fetch` 타임아웃 13/30곳 누락 + signal만 있는 2곳.** `assignment-map/collector/kaggle_fetch.mjs:26`·`coldscan.mjs:182`, `damon-agent-core/npm/install.js:83`, `spec-studio/apps/desktop/src/main/index.ts:150`·`:171`, `ksponco-goldentime` 훅 2곳·스크립트 2곳, `streamscope/scripts/record-demo.mjs:55`, `agent-ball/src/ui/data.ts:13`, `agent-lounge/src/cli.ts:6`, `damon-chat-desk/src/lib/http.ts:9`(`fetcher` 래퍼)이 `signal` 없이 `fetch`를 부릅니다. `notify-action-hub`의 `axios.post` 7개 액션도 `timeout`·재시도가 없습니다. `AbortSignal.timeout(10_000)` 같은 기본값을 공통 `fetch` 헬퍼에 두고 스트리밍은 호출자 타임아웃을 받게 하는 편이 안전합니다. 트레이드오프: 긴 스트리밍·대용량 다운로드(`mcp-dual`, `damon-agent-core` 설치 다운로드 300초)는 짧은 기본값이 오히려 끊으므로 호출별 설정이 필요합니다.
+7. **자동 재시도는 4개 리포뿐입니다.** `agentleak`·`agent-eye`의 크롤·스캔, `spec-studio` 데스크톱 스모크, `assignment-map` 수집기, `notify-action-hub` 웹훅 발송에는 일시적 429·5xx 재시도가 없습니다. 멱등한 GET을 우선으로 `Retry-After`를 존중하는 공통 헬퍼를 쓰고, 비멱등 POST에는 `Idempotency-Key`나 중복 방지 없이는 재시도를 넣지 않아야 합니다. `damon-agent-core/src/skills_hub/fetch.rs:117`처럼 재시도하지 않는 결정을 주석으로 남긴 것도 좋은 트레이드오프입니다.
+8. **`process.exit` 54곳 vs `exitCode` 35곳.** `catch`·`.catch` 콜백 안에서 바로 `process.exit(...)`을 부르는 곳(예: `assignment-map/collector/coldscan.mjs:244`, `spec-studio/eval/src/main.ts:290`, `plugin-tools/plugins/plugin-builder/build/core/cli.js:238`)은 `finally`와 `stdout` flush를 건너뛸 수 있고, `assignment-map/collector` 8곳·`spec-studio/eval/src/main.ts` 4곳도 직접 종료합니다. `if (code !== 0) process.exitCode = code` 같은 기존 CLI 패턴(`agent-ball/src/cli.ts:13`, `proofshot/bin/cli.ts:25`, `sqlite-graph-mcp/bin/cli.ts:388`, `streamscope/bin/cli.ts:491`)으로 모으면 `finally`·stdout flush·비동기 정리가 보장됩니다. 시그널 재전달 실패(130)·SIGPIPE(141)처럼 직접 종료가 맞는 예외는 그대로 둡니다.
+9. **Rust `let _ =` 245개와 프로덕션 `unwrap` 62개.** `damon-agent-core`의 `let _ =` 19곳(`src/api.rs`, 그중 `writeln!` 15곳)과 `confluence-studio` `commands.rs` 11곳(`app.emit` 7곳 포함)은 실패를 무시해도 되는 통지가 많지만, `confluence-studio/src-tauri/src/commands.rs:948`의 `let _ = client.rename_session(...).await;`와 일부 채널 전송은 실패가 사용자에게 보이지 않습니다. `let _ =`는 정말 상관없는 곳만 남기고 `tracing::warn`을 붙이거나 `?`로 올리는 편이 낫습니다. `confluence-studio`는 `tracing` 크레이트가 아예 없어 `println!` 7회와 `let _ =` 24개가 함께 있습니다.
+10. **Python의 `except Exception` 39/88과 `logging` 0회.** 프로덕션 Python은 `confluence-export-desktop/src/confluence_sync_tool` 18파일·`assignment-map/pipeline/shorts` 3파일·`damon-agent-core/python` 2파일뿐인데, `except Exception` 39개(전체 except 88의 44.3%)와 `print(` 29회가 있습니다. 수행 스크립트·파이프라인에는 `logging` 모듈과 구체 예외(예: 파일·네트워크·스키마)로 좁히는 것이 작은 비용으로 효과가 큽니다. 트레이드오프: 최상위 CLI 경계에서 한 번 `except Exception`으로 요약하는 것은 적절합니다.
+
+## 10. 개선 우선순위 10줄
+
+1. **서버 7곳의 `/health` 옆에 `/ready`를 추가하고 `uncaughtException`·`unhandledRejection` 핸들러로 로그·graceful shutdown하십시오.** 대상은 `agent-ball`·`agent-lounge`·`ballroom`·`spec-studio`·`streamscope`·`livesay`·`damon-agent-core`(Rust는 `panic`/종료 경로)입니다.
+2. **서버부터 JSON 한 줄 로거와 요청 ID를 붙이십시오.** `console` 프로덕션 153회 중 `ballroom` 25·`agent-lounge` 12·`damon-agent-core` npm 10·`agent-ui-guard` 6·`spec-studio` 35·`assignment-map` 47을 대상으로, CLI는 지금처럼 `console`·`stdout/stderr.write`를 유지합니다.
+3. **빈 `catch` 25개는 롤백·정리라는 주석을 한 줄 남기고, 주석만 있는 `catch` 106개 중 운영 경로(서버·수집기)에 디버그 로그·카운터를 추가하십시오.** 우선 후보는 `agent-lounge/core/service.ts:1331`·`:1790`, `agent-ui-guard/src/guard.ts:88`, `damon-chat-desk/src/lib/desk.ts`의 주석만 있는 catch입니다.
+4. **삼킨 `.catch` 65개를 정리·선택 실패와 실제 실패로 나누십시오.** 정리 코드(`browser.close()`·`release()`·`unlinkSync()`)는 그대로 두고, `agent-eye/src/browser.ts:39`·`agent-ui-guard`·`proofshot`처럼 동작 실패를 버리는 곳은 디버그 로그 이상을 남깁니다.
+5. **`fetch` 타임아웃 없는 13곳과 `axios.post` 7개 액션에 기본 타임아웃을 추가하십시오.** 예: `AbortSignal.timeout(10_000)` 공통 헬퍼, `notify-action-hub/common/notify.js:57`·`:62`·`:68`에 `timeout: 10_000`. `agent-lounge/web/src/lib/api.ts:25`의 `opts.signal` 호출자와 `agent-ui-guard/demo/public/app.js:246`의 취소용 컨트롤러는 타임아웃과 어떻게 같이 쓸지 정합니다.
+6. **429·5xx 재시도를 멱등 GET부터 공통화하십시오.** `damon-agent-core/src/ratelimit.rs`와 `confluence-export-desktop/src-tauri/src/confluence/client.rs`의 `Retry-After`·클램프 패턴을 따르되, `notify-action-hub`·`assignment-map` 수집기·`agentleak` 크롤처럼 일시 장애가 잦은 곳부터 적용합니다. 비멱등 POST에는 중복 방지 없이 재시도를 넣지 않습니다.
+7. **커스텀 Error의 래핑 경계에 `cause`를 추가하십시오.** `agent-lounge/core/service.ts`의 `ApiError`, `spec-studio/packages/core/src/errors.ts`의 `DomainError`·`HttpError`, `spec-studio/apps/web/src/model/daemon.ts:199`의 `DaemonError`, `ksponco-goldentime/src/lib/parking.ts:16`의 `ParkingApiError`, `mcp-dual/src/shim.ts:41`의 `UpstreamError`에 `super(message, { cause })`를 전달합니다.
+8. **`catch` 안의 `process.exit(...)`를 `process.exitCode` + return으로 바꾸십시오.** 우선 `agent-lounge/src/cli.ts:12-16`, `assignment-map/collector/*` 8곳, `spec-studio/eval/src/main.ts:287-290`. 직접 종료는 시그널 재전달 실패(130)·SIGPIPE(141)에만 남깁니다.
+9. **Rust `let _ =` 245개를 1회 훑어 실패 통지·채널 전송·세션 조작만 `tracing::warn`/`?`로 바꾸고, `confluence-studio`에 `tracing` 크레이트를 추가하십시오.** `confluence-studio/src-tauri/src/commands.rs:948`의 `rename_session` 무시가 첫 후보이고, `damon-agent-core/src/api.rs`의 `let _ =` 19곳(그중 `writeln!` 15곳)처럼 이미 출력 경로가 처리하는 곳은 그대로 둡니다.
+10. **`/metrics`를 6개 서버로 넓히고 Python `logging`을 최소 도입하십시오.** `damon-agent-core/src/api.rs:690`처럼 토큰·레이트리밋 뒤에 요청 수·에러 수·타임아웃·재시도 수를 노출하고, Python 3개 리포의 `except Exception` 39개와 `print(` 29개를 `logging` + 구체 예외로 바꿉니다.
+
+## 11. 검증 방법과 한계
+
+- **범위**: 2026-12-21 21시 15분경 KST, `developjik` 공개·비포크 리포 29개 기본 브랜치 `HEAD` — `Classy` `eb87864`(아카이브) · `agent-ball` `95bc496` · `agent-eye` `dc86884` · `agent-lounge` `8aa0edd` · `agent-ui-guard` `86d511f` · `agentleak` `e6c19f5` · `assignment-map` `09466c0` · `ballroom` `a5b54f1` · `confluence-export-desktop` `4b1e054` · `confluence-studio` `f5e750d` · `damon-agent-core` `236f041` · `damon-chat-desk` `bbf0d74` · `developjik` `1391a69` · `developjik-bootcamp-archives` `adce651` · `developjik-examy-archives` `99fe03b` · `developjik.dev` `ad73cad` · `harness-bench` `00d4c26` · `homebrew-tap` `a12e9e9` · `ksponco-goldentime` `c1c2c57` · `livesay` `d2d3ccf` · `mcp-dual` `04d2c82` · `notify-action-hub` `59c230f` · `plugin` `8ce937e` · `plugin-tools` `824245d` · `proofshot` `f5bb449` · `skelekit` `9743580` · `spec-studio` `6cebcbd` · `sqlite-graph-mcp` `45db35b` · `streamscope` `cab5e71`. 비공개 리포·포크는 제외했습니다.
+- **확인 방법**: 29개 리포를 §2의 `pinned-repos.txt` SHA로 체크아웃하고, 이 글 §2 코드 블록에서 `ep46_audit.py`를 그대로 추출해 실행해 아래 출력이 본문 수치와 일치함을 확인했습니다 — `repos 29 | tracked entries 2925 (regular 2909 + gitlink 16)`, `jsts prod 621f/124130l | test 371f/47509l | script 96f/6432l`, `rs prod 111f/65854l | test 27f/18811l | script 2f/129l`, `[prod] try 660 catch 611 finally 113 empty 25 comment 106 body 480 swallowed 62`, `swallowed forms {'undefined': 37, 'null': 5, '{}': 14, '({})': 5, 'literal': 4}`, `extends Error prod 28 classes / 22 names / 12 repos`, `cause sites 9`, `[prod] unwrap 62 expect 25 ? 1768 let_ 245 anyhow 579 thiserror 54 tracing 50 print 33 exit 6`, `[test] unwrap 1978 expect 128 ? 5`, `console total 271`, `process.exit total 54`, `signals` 9 JS + 1 Rust 리포, `deps hits [] | source word hits []`, `health routes 11`, `[prod] fetch 26 signal 16 astimeout-direct 8`, `[prod] try 92 except 88 exceptException 39 bare 0 raise 121 print 29 logging 0 exit 3`. 이 밖에 빈·주석 catch 예시의 파일·행 번호, `.catch` 삼킴 형태, `process.exit` 인자, `fetch` 타임아웃 6곳의 `AbortController`+`setTimeout`, 재시도 로직 4+1리포의 동작, `/health` 응답 본문은 같은 클론의 원문을 직접 읽어 확인했습니다.
+- **확인하지 못한 것·한계**: (1) **정적 텍스트 분석**입니다 — 코드를 실제로 실행해 예외·타임아웃·재시도를 유발한 결과가 아니고, 마스킹·정규식 기반이라 동적 코드·매크로가 만드는 패턴이나 미묘한 문법 차이는 놓칠 수 있습니다. `try`/`catch` 개수는 마스킹한 코드의 `try {`·`catch` 토큰과 균형 잡힌 중괄호로 셈으로 재구성한 것이고, `catch` 본문이 비었는지는 마스킹 결과가 공백인지와 원문이 공백뿐인지로 나눴습니다. (2) **분류 규칙**은 경로 기반입니다 — `assignment-map/collector/*.mjs`는 CLI처럼 `console`·`process.exit`를 쓰지만 경로상 프로덕션 버킷에 들어갔고, `src/cli.ts` 같은 CLI 구현도 프로덕션입니다. `*.config.*`·`build.mjs`와 루트 `bin/`·`examples/`·`.agents/`는 CLI·스크립트, `converter-tests/`·`fixtures/`·`*.test.*`는 테스트로 묶었습니다. (3) **Rust**는 `#[cfg(test)]` 항목을 패턴 집계에서만 분리했고 범위 표의 파일·줄 수는 원 파일 전체입니다. `?`는 `?Sized`·`?Send`·`?Sync`를 뺀 토큰 수라 매크로 반복의 `?`가 섞일 수 있고, `let _ =`는 Result뿐 아니라 일반 값 무시도 포함합니다. `.unwrap()`·`.expect(`는 메서드 체인 형태만 셉니다(`unwrap_or`, `unwrap_err`는 제외). (4) **`fetch(`는 리터럴 호출식만** 셉니다 — `damon-chat-desk`의 `fetcher()`/`doFetch(...)`(단, `detect.ts:30-34`는 자체 `AbortController` 타임아웃을 씀)와 `agent-lounge/core/webhook.ts`의 `doFetch`는 리터럴 `fetch(`로 잡히지 않아 30곳 밖에 있습니다. 테스트의 `fetch` 102곳은 대부분 테스트 서버 호출이며 0곳이 signal을 넘깁니다. (5) **타임아웃 판정**은 호출식 인자의 `signal` 유무와 `AbortSignal.timeout` 직접 사용, 그리고 같은 파일의 `AbortController`+`setTimeout` 원문 확인을 합친 것입니다 — 런타임에 그 타임아웃이 실제로 동작하는지, 서버가 타임아웃을 어떻게 처리하는지는 실행하지 않았습니다. (6) **APM·로거 0**은 29개 리포의 의존성 선언과 소스 토큰 기준이며, 외부에서 수집하는 인프라 레벨 모니터링·플랫폼(Vercel·GitHub Actions) 로그는 리포 밖이라 보지 않았습니다. `tracing` 크레이트는 구조화 로그로, APM SDK와 따로 셌습니다. (7) **시그널 핸들러**는 `process.on('SIGINT'|'SIGTERM')` 리터럴과 배열을 돌며 `process.on(sig, ...)`로 등록하는 패턴을 찾았고, `process.on('exit')` 정리 훅(`plugin-tools` `lockfile.js:80`)은 시그널로 세지 않았습니다. `uncaughtException`·`unhandledRejection`은 리터럴 패턴 0건입니다. (8) **`process.exit` 인자**는 정적 인자만 나눴고(표현식 8은 `code` 2·`result.status ?? 1` 2·기타 4), 실제 종료 코드는 실행하지 않았습니다. Rust 141·Python `sys.exit` 17은 별도로 셉니다. (9) **재시도 로직 4+1리포**는 스크립트의 `retry`·`backoff`·`Retry-After`·`429` 후보 목록에서 원문을 읽어 자동 루프인지 수동 버튼·SSE 필드·응답 매핑인지 가린 값입니다 — 스크립트만으로는 자동/수동을 구분하지 못합니다. (10) 재현은 §2의 `pinned-repos.txt` 커밋 SHA로 체크아웃해야 같은 값이 나옵니다. 이 글이 머지된 뒤 기본 브랜치 최신 팁을 클론하면 `developjik.dev`에 이 글 파일이 더해져 추적 항목이 1개 늘고, 각 리포의 `HEAD`도 그사이 전진할 수 있습니다.
+
+이번 29개 리포의 에러 처리·로깅·관측성을 가로지르면 그림이 또렷합니다. **에러를 잡는 코드는 충분하고 Rust는 `?`로 잘 전파하지만, 실패가 사라지는 자리(빈·주석 `catch` 131, 삼킨 `.catch` 65, `cause` 9줄)가 적지 않고, 실패를 밖으로 보여 줄 계층(구조화 로거 0, APM 0, `/ready` 0, `/metrics` 1곳)은 거의 비어 있습니다.** 반대로 `damon-agent-core/src/ratelimit.rs`의 429 처리, `confluence-export-desktop/src-tauri/src/error.rs`의 `AppError`, `agent-lounge/core/webhook.ts`의 재시도, `ksponco-goldentime/src/lib/parking.ts`의 타임아웃·재시도는 다른 리포가 그대로 가져다 쓸 수 있는 작은 기준선입니다. 고칠 수 있는 곳은 대부분 한 함수·한 핸들러입니다 — `AbortSignal.timeout` 한 줄, `cause` 한 인자, `uncaughtException` 핸들러 하나, `/ready` 라우트 하나, `let _ =` 대신 `tracing::warn!` 한 줄. 아직 `uncaughtException` 핸들러도 구조화 로거도 없는 서버 7곳과 타임아웃 없는 `fetch` 13곳부터 손보면 "에러를 잡는다"가 "실패를 관측한다"에 가까워질 겁니다.
+
+- 함께 보기: [의존성·락파일 위생 횡단 실측기](/posts/dependency-lockfile-hygiene-cross-repo-audit) · [시크릿·환경변수 위생 횡단 실측기](/posts/secrets-env-hygiene-cross-repo-audit) · [TypeScript·린트·빌드 툴체인 횡단 실측기](/posts/ts-lint-build-toolchain-cross-repo-audit) · [접근성(a11y) 횡단 실측기](/posts/a11y-cross-repo-audit) · [GitHub Actions 워크플로 위생 횡단 실측기](/posts/github-actions-workflow-hygiene-cross-repo-audit) · [README·문서 드리프트 횡단 실측기](/posts/readme-doc-drift-cross-repo-audit) · [테스트 스택·CI 게이트 횡단 실측기](/posts/test-stack-ci-gates-cross-repo-audit) · [npm 배포·패키징 횡단 실측기](/posts/npm-publish-packaging-cross-repo-audit) · [SQLite 4종 횡단 비교기](/posts/sqlite-four-ways-cross-repo-audit) · [공개 리포 29개 Dependabot·CI 횡단 실측기](/posts/dependabot-ci-cross-repo-audit) · [AI 코드 리뷰어 실전 성적표](/posts/ai-code-reviewers-field-report) · [streamscope 구축기](/posts/streamscope-build-log) · [spec-studio 후속 운영기](/posts/spec-studio-operations-build-log) · [confluence-export-desktop 구축기](/posts/confluence-export-desktop-build-log) · [confluence-studio 구축기](/posts/confluence-studio-build-log) · [damon-agent-core 구축기](/posts/damon-agent-core-build-log) · [damon-chat-desk 후속 운영기](/posts/damon-chat-desk-operations-build-log) · [agent-lounge 구축기](/posts/agent-lounge-build-log) · [ballroom 구축기](/posts/ballroom-build-log) · [ksponco-goldentime 한 달 무서버 운영기](/posts/ksponco-goldentime-operations-build-log) · [assignment-map 한 달 운영기](/posts/assignment-map-operations-build-log)
+
