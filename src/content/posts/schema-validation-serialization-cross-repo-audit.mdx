@@ -1,0 +1,1086 @@
+---
+title: '스키마 검증·직렬화·API 계약 횡단 실측기 — 29개 리포 JSON.parse 163곳 중 try 94·캐스트 51, zod 4곳·MCP 14·JSON Schema 런타임 1/3'
+date: '2026-12-22'
+description: '2026-12-22 18시 15분경 KST에 developjik 공개·비포크 리포 29개(아카이브 Classy 포함)의 기본 브랜치 HEAD SHA를 고정해 스키마 검증·직렬화·API 계약을 정적으로 실측했습니다. 벤더·바이너리를 뺀 텍스트 파일 2,535개 중 프로덕션 스크립트 파일 715개(JS/TS·Astro·HTML 인라인)와 Rust 140개(프로덕션 111)를 읽었습니다. 런타임 검증 라이브러리는 zod가 4개 리포·16파일(^4.6.7)뿐이고 valibot·ajv·yup·joi·io-ts·superstruct·typebox·arktype 의존성은 0이며, zod 정의는 z.object 137·z.enum 33·z.union 8·z.discriminatedUnion 3·z.array 45이고 Zod 검증 호출은 34곳(15 safeParse·19 parse)입니다. TypeScript 프로덕션의 JSON.parse 163곳(문자열·주석 제외)은 try 블록 안 94곳(57.7%), 즉시 as T 캐스트 51곳(as any 1), unknown 경유 14곳, zod 검증 연결 9곳, 맨몸 33곳으로 나뉩니다. 수동 가드는 typeof 비교 690·Array.isArray 270·x is T 서술 함수 33, 타입 단언은 as unknown as 45·as unknown 65·as any 6입니다. 비-JSON 파싱은 YAML 1개 리포(1파일), TOML 3호출, quick-xml 2, scraper HTML 1, CSV 라이브러리 0이며, JSON.stringify는 프로덕션 266호출 중 단일 인자 191·들여쓰기 75(2칸 62·1칸 13)이고 replacer는 0, reviver 1입니다. MCP 도구는 2개 리포 14개(agent-lounge 7·sqlite-graph-mcp 7) 모두 zod inputSchema를 쓰고, JSON Schema 3개 중 런타임이 실제로 읽는 것은 plugin-tools unified-spec 1개(그나마 required만)이며 marketplace 스키마 2개는 0참조입니다. Rust는 serde derive Deserialize 162·Serialize 135·deny_unknown_fields 6이고 serde_json 파싱 54호출이 전부 ?·.ok()·unwrap_or_default·match·map_err 등으로 실패를 처리하며 unwrap/expect는 0입니다. new Date 169·Date.parse 53·Date.now 199·toISOString 86, parseInt 18 중 기수 명시 16(누락 2).'
+tags: ['스키마', '직렬화', 'TypeScript', 'Rust', '품질']
+series: 'build-logs'
+seriesPart: 51
+---
+
+# 스키마 검증·직렬화·API 계약 횡단 실측기 — 29개 리포 JSON.parse 163곳 중 try 94·캐스트 51, zod 4곳·MCP 14·JSON Schema 런타임 1/3
+
+[비동기·동시성·리소스 정리 횡단 실측기](/posts/async-concurrency-cleanup-cross-repo-audit)(EP 50)가 29개 리포의 동시성·취소·수명주기를 훑었다면, 이번 EP 51은 같은 29개 리포의 **경계 데이터와 계약**입니다 — 외부에서 들어오는 JSON·YAML·TOML·XML·HTML·CSV를 어떻게 파싱하고, 런타임 스키마(zod·serde)로 어디까지 검증하며, `JSON.parse` 결과를 `as T`로 캐스팅하는지, `JSON.stringify` 직렬화와 시간·숫자·인코딩 경계를 어떻게 다루는지, MCP 도구·JSON Schema·Astro content collection 같은 **계약 선언이 실제 런타임 검증으로 이어지는지**를 셌습니다. [보안 코딩·공격 표면 횡단 실측기](/posts/appsec-coding-patterns-cross-repo-audit)(EP 49)의 `innerHTML`·경로 가드·CSP와 [에러 처리·로깅·관측성 횡단 실측기](/posts/error-handling-logging-cross-repo-audit)(EP 46)의 `try`/`catch`·삼킨 Promise 개수는 다시 세지 않고, **파싱·검증·직렬화·계약**에 집중했습니다.
+
+이 글은 2026년 12월 22일 18시 15분경(KST)에 `developjik` 공개·비포크 리포 **29개**(아카이브 `Classy` 포함)의 기본 브랜치 `HEAD`를 SHA로 고정해 얕게 클론하고, 벤더·생성물·바이너리를 뺀 텍스트 파일 **2,535개** 중 프로덕션 스크립트 파일 **715개**(JS/TS·Astro·HTML 인라인)와 Rust 파일 **140개**(프로덕션 111·테스트 27)를 정적으로 읽어 쓴 기록입니다. JS/TS는 문자열·주석·템플릿·정규식을 공백으로 지운 **실행 코드** 기준으로 셌고(렉서 포함), Rust는 `#[cfg(test)]` 블록을 걷어낸 비테스트 코드 기준입니다. 모든 수치는 §2의 스크립트 하나로 다시 나옵니다.
+
+결론부터 말하면 이렇습니다. **검증은 라이브러리보다 손이 많습니다** — zod를 쓰는 리포는 4곳(모두 zod 4.6.7)뿐이고 나머지 JS/TS 린트급 검증 라이브러리는 의존성 0이며, 프로덕션 `JSON.parse` 163곳 중 결과를 zod까지 보내는 곳은 9곳입니다. 대신 `typeof` 비교 **690**·`Array.isArray` **270**·타입 서술 함수 **33**이 그 자리를 메우고, `try` 안에서 구문 오류만 막는 **56곳**과 즉시 캐스트하는 **51곳**(try 밖 26)이 가장 큰 갈래입니다. 계약 면에서는 **MCP 도구 14개가 전부 zod `inputSchema`를 쓰지만**, plugin-tools의 JSON Schema 3개 중 런타임이 읽는 것은 1개(그나마 `required`만)이고 marketplace 스키마 2개는 코드 참조가 0입니다. Rust는 깔끔합니다 — serde_json 파싱 54호출 전부가 실패를 `?`·`.ok()`·`unwrap_or_default`·`match`·`.map_err`로 흡수하고 `.unwrap()`/`.expect()`가 0입니다.
+
+이 글의 순서는 ① 한눈에 — 10개 지표 ② 수집 범위와 재현 명령 ③ 런타임 스키마 — zod 4곳·serde 3곳 ④ JSON.parse 163곳 — try 94·zod 9·캐스트 51·맨몸 33 ⑤ 수동 타입 가드와 타입 단언 ⑥ 비-JSON 파싱 — YAML·TOML·XML·HTML·CSV ⑦ 직렬화 — JSON.stringify 266 ⑧ API·도구 계약 — MCP 14·JSON Schema 1/3·Astro content ⑨ 시간·숫자·인코딩 경계 ⑩ 눈에 띄는 사례 ⑪ 개선 후보와 트레이드오프 10가지 ⑫ 개선 우선순위 10줄 ⑬ 검증 방법과 한계입니다.
+
+## 1. 한눈에 — 29개 리포, 10개 지표
+
+| 구분 | 실측값 (2026-12-22 18:15 KST) |
+| --- | --- |
+| 범위 | `developjik` 공개·비포크 리포 **29곳**(아카이브 1 `Classy` 포함) · 기본 브랜치 HEAD SHA 핀(29/29 일치) · 추적 파일 **2,932** · 비벤더 **2,713**(프로덕션 1,581·테스트 503·문서 486·스크립트 107·데모 36) · 읽은 텍스트 파일 2,535 · 프로덕션 스크립트 파일 715 · Rust 140(프로덕션 111·테스트 27) |
+| 스키마 라이브러리 | npm `zod` **4개 리포**(`agent-eye`·`agent-lounge`·`spec-studio`·`sqlite-graph-mcp`, 모두 `^4.6.7`) · zod 파일 16 · `z.object` **137**·`z.enum` 33·`z.union` 8·`z.discriminatedUnion` 3·`z.array` 45·`z.literal` 90·`z.record` 4 · Zod 검증 호출 **34**(`safeParse` 15·`parse` 19) · valibot·ajv·yup·joi·io-ts·superstruct·typebox·arktype 의존성 **0** · Rust `serde`/`serde_json` 3개 리포 · Python `pydantic`·`jsonschema`·`marshmallow` **0** |
+| Rust 경계 | `Deserialize` derive **162**·`Serialize` 135 · `deny_unknown_fields` **6**(전부 `damon-agent-core` 설정) · `serde(default)` 191·`serde(rename` 137·`serde(flatten` 4 · `serde_json` 파싱 **54**(`from_str` 38·`from_slice` 4·`from_value` 12) — 실패 처리 `?` 8·`.ok()` 17·`unwrap_or_default` 8·`unwrap_or` 3·`.map_err` 10·`match` 5·`.context` 3, **`.unwrap()`/`.expect()` 0** · 직렬화 `to_string*` 20·`to_value` 18·`json!` 12 |
+| JSON.parse | 프로덕션 실행 코드 **163**(raw 168에서 문자열·템플릿 5 제외) · 테스트 249 · 스크립트 51 · 데모 9 · 문서 16 · 분류: **zod 9**·**unknown 14**·**캐스트 51**(`as any` 1)·**try-only 56**·**맨몸 33** · `try` 블록 안(독립 지표) **94/163(57.7%)** |
+| 맨몸 33 분류 | collector-file **15** · parser-guard **5**(파싱 직후 `Array.isArray`) · wrapper-guard **4**(`parseTrace`·`readAuditReports`) · plugin-eval **4** · rpc-frame **2** · cli-arg 1 · db-column 1 · plugin-spec 1 |
+| 수동 가드·단언 | `typeof` 비교 **690**·`Array.isArray` **270**·`Number.isFinite` 86·`Number.isInteger` 29·`Number.isNaN` 25·`instanceof` 183 · `is*`/`has*`/`assert*` 함수 101·`x is T` 서술 함수 **33** · 타입 가드 정의 파일 79 · `as unknown as` **45**·`as unknown` **65**·`as any` **6**·`satisfies` 3·`@ts-ignore`/`@ts-expect-error` **0** |
+| 비-JSON 파싱 | YAML `yaml` 패키지 **1개 리포**(`agent-eye`, 1파일) · TOML `toml::from_str` **3**(`damon-agent-core`) · XML `quick-xml` Reader 2(`confluence-studio`) · HTML `scraper` `Html::parse_document` **1**(`confluence-export-desktop`) · CSV 파서 라이브러리 의존성 **0** · Markdown `marked.parse` 2 |
+| 직렬화 | `JSON.stringify` 프로덕션 **266**호출 · 단일 인자 **191** · 3인자 75(들여쓰기 2칸 **62**·1칸 13) · replacer **0** · `JSON.parse` reviver **1** · U+2028/U+2029·`<`/`>`/`&` escape **2파일** · 정렬 키 `stableJson` 1 |
+| API·도구 계약 | MCP SDK 2개 리포 · `registerTool` **14**(`agent-lounge` 7·`sqlite-graph-mcp` 7)·`inputSchema` 14(전부 zod) · JSON Schema(`$defs` 보유) **3** 중 런타임 참조 **1**(`unified-spec.schema.json`, `required`만)·marketplace 스키마 2개 **0참조** · `$schema` 선언 JSON 12 · Astro content collection 1·스키마 필드 7·게시글 171(그중 `build-logs` 50) · OpenAPI/Swagger **0** · GraphQL 쿼리 4(스키마 파일 0) |
+| 시간·숫자·인코딩 | `new Date(` **169**(0인자 now 73·변수 56·식 30·parse/UTC 8·숫자 2) · `Date.parse(` **53**(7개 리포: `ballroom` 22·`agent-ball` 21) · `Date.now(` 199·`.toISOString(` 86(각 21개 리포) · `Intl.DateTimeFormat` **3**(2개 리포) · Rust `chrono::` 21·`Utc::now` 8·`parse_from_*` 3 · `parseInt(` 18(기수 명시 16·누락 2) · `Number(` 260·`Number.isFinite` 86 · base64 디코드 5·인코드 9·`atob(` 3·`btoa(` 4 |
+
+표에서 먼저 읽히는 것은 네 가지입니다. 첫째, **런타임 스키마 라이브러리는 사실상 zod 하나**입니다. zod를 의존성으로 가진 리포는 4곳뿐이고 그 밖의 JS 검증 라이브러리는 0이며, zod 파일 16개 중 13개가 `spec-studio`의 프로토콜 패키지 한곳에 몰려 있습니다. 둘째, **검증의 기본값은 손으로 쓴 타입 가드**입니다 — `typeof` 비교 690회, `Array.isArray` 270회가 zod 검증 호출 34곳의 20배가 넘습니다. 셋째, **`JSON.parse`의 보호는 절반이 `try`에서 끝납니다** — try 안 94곳 중 56곳은 구문 오류만 막고 형태 검증은 뒤에서 손으로 하거나 그대로 신뢰하고, 51곳은 `as T`로 바로 캐스팅합니다(그중 26곳은 try 밖). 넷째, **Rust의 serde_json은 깔끔하지만 계약은 관대합니다** — 파싱 54호출 전부가 실패를 처리하고 unwrap이 0인 반면, `deny_unknown_fields`는 `damon-agent-core` 설정 6개 구조체에만 붙어 있습니다.
+
+## 2. 수집 범위와 재현 명령 — 29개 SHA 핀과 단일 스크립트
+
+출발점은 2026-12-22 18:15 KST 시점의 `developjik` 공개·비포크 리포 **29개**(아카이브 1 `Classy` 포함)입니다. EP 50 스냅샷(15:15 KST)과 비교하면 2곳이 바뀌었습니다 — `developjik.dev`(`a7731e6` → `a01e32a`, EP 50 글 머지 #124), `developjik`(`1391a69` → `3ce4437`, 3D contribution graph 갱신). 나머지 27곳은 같은 SHA입니다.
+
+```bash
+# 1) 이 글의 스냅샷: 리포별 기본 브랜치와 HEAD SHA (2026-12-22 18:15 KST)
+cat > pinned-repos.txt <<'EOF'
+Classy master eb87864ca6ac9245e21f66ce30be55574907812a
+agent-ball main 95bc496820801ec09b66890451dd5ca69dd845a2
+agent-eye main dc86884796a2bc700fdcee531bc48e3a5dd9f428
+agent-lounge main 8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f
+agent-ui-guard main 86d511f219573bf60c3946746cb930a47098bf9c
+agentleak main e6c19f5e38950470107a8584e334a4fc46bf0cc8
+assignment-map main 9fcdaf9c7a9fbc420b1662c5bb724f39ecd439e4
+ballroom main a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486
+confluence-export-desktop main 4b1e054d894281c0a0098aa41b4836e5b43a53cc
+confluence-studio master f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20
+damon-agent-core main 236f04186b986d283585db09288968d367953dd5
+damon-chat-desk main bbf0d746a28b3aeb8925fae174d55ff51c48997b
+developjik main 3ce4437b9a716ac65fe6ad0950219f612024f1dd
+developjik-bootcamp-archives main adce651737807d20fd973931be7f5a5a320e80c1
+developjik-examy-archives main 99fe03bb430bee29222ee3af284561ef5e8d2a97
+developjik.dev main a01e32a29b7dbc875f72b68268894777ea6a278b
+harness-bench main 00d4c266b490ed4900c60e0fb61ec9e845d934de
+homebrew-tap main a12e9e9f382df2e3af51620fac792b7544095235
+ksponco-goldentime main 81ff52d6a18643eafdf8a0b225cdf6d425c3ed58
+livesay main d2d3ccf2a4b350097196e2e6d6f66266467a39cd
+mcp-dual main 04d2c82d3374d8e19588130e871ff0944d3db3af
+notify-action-hub main 59c230fc39b71edbba17ea3800c38bc52fd1b87b
+plugin main 8ce937efe84e85e741d9947b37480fae8a8eda41
+plugin-tools main 824245d8aa4b634caedb933992c80880eb2647a9
+proofshot main f5bb449570780ffe76531b7006af9396404b9800
+skelekit main 97435800281597b24ca860157dd8777244178c52
+spec-studio main 6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396
+sqlite-graph-mcp main 45db35bb83edd02b7fc74304a685ffc55417d4f6
+streamscope main cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1
+EOF
+
+# 2) 각 커밋을 얕게 받아 detached HEAD로 체크아웃하고 SHA 검증 → repos/<이름>/
+mkdir -p repos
+while read -r repo branch sha; do
+  if [ ! -d "repos/$repo/.git" ]; then
+    mkdir -p "repos/$repo"
+    git -C "repos/$repo" init -q
+    git -C "repos/$repo" remote add origin "https://github.com/developjik/$repo.git"
+    git -C "repos/$repo" fetch -q --depth 1 origin "$sha"
+    git -C "repos/$repo" checkout -q FETCH_HEAD
+  fi
+  [ "$(git -C "repos/$repo" rev-parse HEAD)" = "$sha" ] || { echo "SHA mismatch: $repo" >&2; exit 1; }
+done < pinned-repos.txt
+
+# (새 스냅샷을 뜰 때만) 현재 공개·비포크 리포와 HEAD SHA 다시 뽑기
+# gh api --paginate "users/developjik/repos?per_page=100&type=owner" \
+#   --jq '.[] | select(.fork==false and .private==false) | "\(.name) \(.default_branch)"' | sort \
+#   | while read -r repo branch; do
+#       sha=$(git ls-remote "https://github.com/developjik/$repo.git" "refs/heads/$branch" | awk '{print $1}')
+#       echo "$repo $branch $sha"
+#     done > pinned-repos.txt
+```
+
+§2의 Python 블록이 이 글의 실측 스크립트 `ep51_audit.py` 전체입니다. `python3 ep51_audit.py`로 실행하면 범위·스키마·JSON.parse·타입 가드·비-JSON 파싱·직렬화·계약·Rust·시간·숫자·인코딩까지 모든 수치를 출력합니다. JS/TS는 `sanitize_js`가 주석·문자열·템플릿·정규식을 지운 실행 코드를 만들고, Rust는 `#[cfg(test)]` 블록을 지운 뒤 셉니다. `bare` 33곳은 입력원별 `BARE_VERDICTS`로 손분류해 `unclassified 0 / stale 0`을 확인하고, JSON.parse 분류 합계가 163인지와 Rust 파싱 처리 합계가 54인지도 `[CHECK]` 줄로 검증합니다.
+
+```python
+#!/usr/bin/env python3
+"""EP 51 — 스키마 검증·직렬화·API 계약 횡단 실측 (developjik 공개·비포크 29개 리포).
+
+repos/<이름>/ 에 29개 리포가 pinned-repos.txt의 커밋으로 체크아웃돼 있다고 가정한다.
+Python 3.12 표준 라이브러리만 쓴다.  실행: python3 ep51_audit.py
+"""
+import collections
+import json
+import pathlib
+import re
+import subprocess
+
+ROOT = pathlib.Path('repos')
+PIN = pathlib.Path('pinned-repos.txt')
+PINNED = {}
+for _line in PIN.read_text(encoding='utf-8').splitlines():
+    if _line.strip():
+        _name, _branch, _sha = _line.split()
+        PINNED[_name] = (_branch, _sha)
+REPOS = sorted(PINNED)
+
+JS_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts'}
+SCRIPT_EXT = JS_EXT | {'.astro', '.html', '.htm'}
+DOC_EXT = {'.md', '.mdx', '.txt', '.rst'}
+VENDOR = re.compile(r'(^|/)(dist|coverage|node_modules|target)/|\.min\.js$|(^|/)public/app/assets/|(^|/)RTC_')
+TEST_PATH = re.compile(r'(^|/)(test|tests|__tests__|__mocks__|e2e|bombadil|converter-tests)(/|$)|(^|/)fixtures?(/|$)', re.I)
+TEST_FILE = re.compile(r'(^|/)(test_[^/]+\.py|[^/]+_test\.py|test-[^/]+\.py)$|\.(test|spec)\.[cm]?[jt]sx?$')
+SCRIPT_PATH = re.compile(r'(^|/)(scripts|tools|examples|\.agents|\.github/scripts)/|^bin/|(^|/)build\.mjs$')
+DEMO_PATH = re.compile(r'(^|/)(demo|demos|sites)/')
+BINARY_EXT = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.woff', '.woff2', '.ttf', '.otf',
+              '.pdf', '.wasm', '.zip', '.lock', '.map', '.svg', '.mp3', '.mp4', '.wav'}
+
+
+def bucket_of(rel):
+    if TEST_PATH.search(rel) or TEST_FILE.search(rel):
+        return 'test'
+    if pathlib.Path(rel).suffix.lower() in DOC_EXT:
+        return 'doc'
+    if SCRIPT_PATH.search(rel):
+        return 'script'
+    if DEMO_PATH.search(rel):
+        return 'demo'
+    return 'prod'
+
+
+def git(repo, *args):
+    return subprocess.run(['git', '-C', str(ROOT / repo), *args],
+                          capture_output=True, text=True).stdout
+
+
+def tracked(repo):
+    return [f for f in git(repo, 'ls-files', '-z').split('\0') if f]
+
+
+# ---------------------------------------------------------------------------
+# JS/TS 렉서 — 주석·문자열·템플릿·정규식 안의 글자를 공백으로 지워 '실행 코드'만 남긴다.
+# ---------------------------------------------------------------------------
+REGEX_PREV = set('([{,;:=!&|?+-*%<>~^')
+REGEX_WORDS = ('return', 'typeof', 'case', 'in', 'of', 'new', 'delete', 'void', 'throw',
+               'else', 'do', 'yield', 'await', 'instanceof')
+
+
+def sanitize_js(text):
+    out = list(text)
+    n = len(text)
+    i = 0
+    last_sig = ''
+    last_word = ''
+
+    def blank(a, b):
+        for k in range(a, min(b, n)):
+            if out[k] != '\n':
+                out[k] = ' '
+
+    while i < n:
+        c = text[i]
+        if c == '/' and i + 1 < n and text[i + 1] == '/':
+            j = text.find('\n', i)
+            j = n if j < 0 else j
+            blank(i, j)
+            i = j
+            continue
+        if c == '/' and i + 1 < n and text[i + 1] == '*':
+            j = text.find('*/', i + 2)
+            j = n if j < 0 else j + 2
+            blank(i, j)
+            i = j
+            continue
+        if c == '/' and (i == 0 or last_sig in REGEX_PREV or last_word in REGEX_WORDS):
+            j = i + 1
+            incls = False
+            while j < n and text[j] != '\n':
+                if text[j] == '\\':
+                    j += 2
+                    continue
+                if text[j] == '[':
+                    incls = True
+                elif text[j] == ']':
+                    incls = False
+                elif text[j] == '/' and not incls:
+                    j += 1
+                    break
+                j += 1
+            blank(i, j)
+            i = j
+            last_sig = '/'
+            last_word = ''
+            continue
+        if c in ('"', "'"):
+            q = c
+            j = i + 1
+            while j < n:
+                if text[j] == '\\':
+                    j += 2
+                    continue
+                if text[j] == q:
+                    j += 1
+                    break
+                if text[j] == '\n':
+                    j += 1
+                    break
+                j += 1
+            blank(i, j)
+            i = j
+            last_sig = '"'
+            last_word = ''
+            continue
+        if c == '`':
+            j = i + 1
+            while j < n:
+                if text[j] == '\\':
+                    j += 2
+                    continue
+                if text[j] == '`':
+                    j += 1
+                    break
+                j += 1
+            blank(i, j)
+            i = j
+            last_sig = '`'
+            last_word = ''
+            continue
+        if c.isalnum() or c in '_$':
+            j = i
+            while j < n and (text[j].isalnum() or text[j] in '_$'):
+                j += 1
+            last_word = text[i:j]
+            last_sig = text[j - 1]
+            i = j
+            continue
+        if c in ' \t\r\n':
+            i += 1
+            continue
+        last_sig = c
+        last_word = ''
+        i += 1
+    return ''.join(out)
+
+
+def try_flags(san):
+    """sanitize_js 결과에서 각 글자 오프셋이 try { ... } 블록 안인지 표시."""
+    n = len(san)
+    res = bytearray(n)
+    stack = []
+    depth_in_try = 0
+    i = 0
+    while i < n:
+        c = san[i]
+        if c == '{':
+            k = i - 1
+            while k >= 0 and san[k] in ' \t\r\n':
+                k -= 1
+            is_try = bool(re.search(r'\btry\s*$', san[max(0, k - 6):k + 1]))
+            stack.append(is_try)
+            if is_try:
+                depth_in_try += 1
+            i += 1
+            continue
+        if c == '}':
+            if stack:
+                was = stack.pop()
+                if was:
+                    depth_in_try -= 1
+            i += 1
+            continue
+        if depth_in_try > 0:
+            res[i] = 1
+        i += 1
+    return res
+
+
+def call_text(san, start):
+    """'(' 위치 start부터 짝이 맞는 ')'까지 조각."""
+    depth = 1
+    j = start + 1
+    while j < len(san) and depth > 0:
+        ch = san[j]
+        if ch == '(':
+            depth += 1
+        elif ch == ')':
+            depth -= 1
+        j += 1
+    return san[start:j]
+
+
+def call_text_from_match(san, m):
+    """매치가 'JSON.parse(' 처럼 '('를 포함하는 경우."""
+    return call_text(san, m.end() - 1)
+
+
+def split_top_args(inner):
+    parts = []
+    depth = 0
+    cur = ''
+    for ch in inner:
+        if ch in '([{':
+            depth += 1
+            cur += ch
+        elif ch in ')]}':
+            depth -= 1
+            cur += ch
+        elif ch == ',' and depth == 0:
+            parts.append(cur)
+            cur = ''
+        else:
+            cur += ch
+    parts.append(cur)
+    if parts and parts[-1].strip() == '' and len(parts) > 1:
+        parts.pop()  # trailing comma
+    return parts
+
+
+# ---------------------------------------------------------------------------
+# 파일 워크
+# ---------------------------------------------------------------------------
+def walk():
+    """(repo, rel, path, raw, san, bucket) — 벤더·생성물·바이너리 제외 추적 파일."""
+    for repo in REPOS:
+        for rel in tracked(repo):
+            if VENDOR.search(rel):
+                continue
+            p = ROOT / repo / rel
+            if not p.is_file() or p.suffix.lower() in BINARY_EXT:
+                continue
+            raw = p.read_text(encoding='utf-8', errors='replace')
+            san = sanitize_js(raw) if p.suffix.lower() in SCRIPT_EXT else raw
+            yield repo, rel, p, raw, san, bucket_of(rel)
+
+
+FILES = list(walk())
+PROD_SCRIPTS = [f for f in FILES if f[5] == 'prod' and f[2].suffix.lower() in SCRIPT_EXT]
+TEST_SCRIPTS = [f for f in FILES if f[5] == 'test' and f[2].suffix.lower() in SCRIPT_EXT]
+RUST_FILES = [f for f in FILES if f[2].suffix.lower() == '.rs']
+
+
+def strip_cfg_test(text):
+    """Rust 파일 안 #[cfg(test)] mod tests { ... } 블록을 빈 줄로 유지하며 지운다."""
+    out = []
+    i = 0
+    while True:
+        m = re.search(r'#\[cfg\(test\)\]', text[i:])
+        if not m:
+            out.append(text[i:])
+            break
+        a = i + m.start()
+        out.append(text[i:a])
+        j = i + m.end()
+        k = text.find('{', j)
+        if k < 0:
+            break
+        depth = 0
+        p = k
+        while p < len(text):
+            if text[p] == '{':
+                depth += 1
+            elif text[p] == '}':
+                depth -= 1
+                if depth == 0:
+                    break
+            p += 1
+        out.append('\n' * text[a:p + 1].count('\n'))
+        i = p + 1
+    return ''.join(out)
+
+
+RUST_PROD = [(r, rel, raw, strip_cfg_test(raw)) for r, rel, _p, raw, _san, b in RUST_FILES if b == 'prod']
+
+
+def occ(rx, items, idx=4, buckets=None):
+    """regex 출현 횟수 합계와 버킷별 dict. items는 FILES 형식."""
+    cr = re.compile(rx)
+    c = collections.Counter()
+    total = 0
+    for it in items:
+        b = it[5]
+        if buckets is not None and b not in buckets:
+            continue
+        n = len(cr.findall(it[idx]))
+        if n:
+            c[b] += n
+            total += n
+    return total, dict(c)
+
+
+def occ_rs(rx):
+    cr = re.compile(rx)
+    c = collections.Counter()
+    total = 0
+    for r, rel, _raw, t in RUST_PROD:
+        n = len(cr.findall(t))
+        if n:
+            c[r] += n
+            total += n
+    return total, dict(c)
+
+
+def per_repo(rx, files, text_idx=4):
+    cr = re.compile(rx)
+    c = collections.Counter()
+    for it in files:
+        n = len(cr.findall(it[text_idx]))
+        if n:
+            c[it[0]] += n
+    return c
+
+
+# ---------------------------------------------------------------------------
+# 0) 범위와 SHA 검증
+# ---------------------------------------------------------------------------
+bad_pin = []
+for repo in REPOS:
+    head = git(repo, 'rev-parse', 'HEAD').strip()
+    if head != PINNED[repo][1]:
+        bad_pin.append(f'{repo} {head} != {PINNED[repo][1]}')
+print(f'[SCOPE] pinned repos {len(REPOS)} | HEAD SHA verified {len(REPOS) - len(bad_pin)}/{len(REPOS)} | mismatch {bad_pin}')
+tracked_total = sum(len(tracked(r)) for r in REPOS)
+bucket_counts = collections.Counter()
+for repo in REPOS:
+    for rel in tracked(repo):
+        if not VENDOR.search(rel):
+            bucket_counts[bucket_of(rel)] += 1
+print(f'[SCOPE] tracked files {tracked_total} | non-vendor files {sum(bucket_counts.values())} '
+      f'| buckets {dict(sorted(bucket_counts.items(), key=lambda kv: -kv[1]))}')
+rust_prod = sum(1 for f in RUST_FILES if f[5] == 'prod')
+rust_test = sum(1 for f in RUST_FILES if f[5] == 'test')
+print(f'[SCOPE] text files read {len(FILES)} | prod script files(JS/TS·Astro·HTML) {len(PROD_SCRIPTS)} '
+      f'| test script files {len(TEST_SCRIPTS)} | Rust files {len(RUST_FILES)} (prod {rust_prod}, test {rust_test}) '
+      f'| Rust prod non-test blocks {len(RUST_PROD)}')
+
+# ---------------------------------------------------------------------------
+# 1) 런타임 스키마·검증 라이브러리 채택
+# ---------------------------------------------------------------------------
+NPM_INTEREST = {
+    'zod': 'validation', 'valibot': 'validation', 'ajv': 'validation', 'arktype': 'validation',
+    'yup': 'validation', 'joi': 'validation', 'io-ts': 'validation', 'superstruct': 'validation',
+    'typebox': 'validation', '@sinclair/typebox': 'validation', 'schemastery': 'validation',
+    'yaml': 'parse', 'js-yaml': 'parse', 'toml': 'parse', '@iarna/toml': 'parse', 'smol-toml': 'parse',
+    'fast-xml-parser': 'parse', 'xml2js': 'parse', 'csv-parse': 'parse', 'papaparse': 'parse',
+    'cheerio': 'parse', 'parse5': 'parse', 'jsdom': 'parse', 'linkedom': 'parse', 'gray-matter': 'parse',
+    'chrono-node': 'parse', 'dayjs': 'date', 'date-fns': 'date', 'luxon': 'date',
+    'decimal.js': 'num', 'big.js': 'num', 'bignumber.js': 'num',
+    '@modelcontextprotocol/sdk': 'mcp',
+}
+RS_INTEREST = ['serde', 'serde_json', 'schemars', 'validator', 'garde', 'jsonschema',
+               'quick-xml', 'scraper', 'serde_yaml', 'serde_yml', 'toml', 'csv', 'chrono', 'chrono-tz']
+PY_INTEREST = ['pydantic', 'jsonschema', 'marshmallow', 'cerberus', 'pyyaml', 'tomli', 'lxml']
+
+npm_hits = collections.defaultdict(list)
+rs_hits = collections.defaultdict(set)
+py_hits = collections.defaultdict(set)
+zod_versions = {}
+for repo in REPOS:
+    for rel in tracked(repo):
+        p = ROOT / repo / rel
+        if not p.is_file() or VENDOR.search(rel):
+            continue
+        name = p.name
+        if name == 'package.json':
+            try:
+                d = json.loads(p.read_text(encoding='utf-8'))
+            except Exception:
+                continue
+            for sec in ('dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'):
+                for k, v in (d.get(sec) or {}).items():
+                    if k in NPM_INTEREST:
+                        npm_hits[k].append((repo, sec, v))
+                        if k == 'zod':
+                            zod_versions.setdefault(repo, set()).add(v)
+        elif name == 'Cargo.toml':
+            text = p.read_text(encoding='utf-8', errors='replace')
+            for m in re.finditer(r'^\[(?:workspace\.)?dependencies\.([A-Za-z0-9_-]+)\]', text, re.M):
+                if m.group(1) in RS_INTEREST and m.group(1) not in ('chrono', 'chrono-tz'):
+                    rs_hits[m.group(1)].add(repo)
+            sec = ''
+            for line in text.splitlines():
+                s = line.strip()
+                if s.startswith('['):
+                    sec = s
+                    continue
+                if 'dependencies' not in sec:
+                    continue
+                m = re.match(r'^([A-Za-z0-9_-]+)\s*=', s)
+                if m and m.group(1) in RS_INTEREST:
+                    rs_hits[m.group(1)].add(repo)
+        elif name == 'pyproject.toml' or name.startswith('requirements'):
+            text = p.read_text(encoding='utf-8', errors='replace')
+            for lib in PY_INTEREST:
+                if re.search(r'(^|[^A-Za-z0-9_-])' + re.escape(lib) + r'([^A-Za-z0-9_-]|$)', text, re.I):
+                    py_hits[lib].add(repo)
+
+for lib in sorted(NPM_INTEREST):
+    if lib in npm_hits:
+        repos_ = sorted(set(r for r, _s, _v in npm_hits[lib]))
+        deps = sorted(set(r for r, s, _v in npm_hits[lib] if s != 'devDependencies'))
+        print(f'[DEP] npm {lib:24} repos {len(repos_)} {repos_} (runtime dep: {len(deps)})')
+missing_npm = [l for l in NPM_INTEREST if l not in npm_hits and NPM_INTEREST[l] == 'validation']
+print(f'[DEP] npm validation libs absent: {", ".join(sorted(missing_npm))}')
+for lib in RS_INTEREST:
+    if lib in rs_hits:
+        print(f'[DEP] rust {lib:16} repos {len(rs_hits[lib])} {sorted(rs_hits[lib])}')
+print(f'[DEP] rust validation libs (schemars·validator·garde·jsonschema) present: '
+      f'{[l for l in ("schemars", "validator", "garde", "jsonschema") if l in rs_hits]}')
+print(f'[DEP] python validation libs present: {dict((k, sorted(v)) for k, v in py_hits.items())}')
+print(f'[DEP] zod versions: {dict((k, sorted(v)) for k, v in zod_versions.items())}')
+
+# ---------------------------------------------------------------------------
+# 2) zod 정의와 검증 호출
+# ---------------------------------------------------------------------------
+zod_files = []
+for repo, rel, p, raw, san, b in PROD_SCRIPTS:
+    if re.search(r"from\s+['\"]zod['\"]", raw) or re.search(r"require\(\s*['\"]zod['\"]\s*\)", raw):
+        zod_files.append((repo, rel, san))
+zod_counts = collections.Counter()
+zod_by_repo = collections.defaultdict(collections.Counter)
+for repo, rel, san in zod_files:
+    for name, rx in [('z.object', r'\bz\s*\.\s*object\s*\('), ('z.enum', r'\bz\s*\.\s*enum\s*\('),
+                     ('z.union', r'\bz\s*\.\s*union\s*\('), ('z.discriminatedUnion', r'\bz\s*\.\s*discriminatedUnion\s*\('),
+                     ('z.array', r'\bz\s*\.\s*array\s*\('), ('z.strictObject', r'\bz\s*\.\s*strictObject\s*\('),
+                     ('z.record', r'\bz\s*\.\s*record\s*\('), ('z.literal', r'\bz\s*\.\s*literal\s*\('),
+                     ('strict()', r'\.strict\s*\(\s*\)')]: 
+        n = len(re.findall(rx, san))
+        zod_counts[name] += n
+        if n:
+            zod_by_repo[repo][name] += n
+print(f'[ZOD] import files {len(zod_files)} (repos {len(set(x[0] for x in zod_files))}) '
+      f'| definitions {dict(zod_counts)}')
+for repo in sorted(zod_by_repo):
+    print(f'[ZOD]   {repo}: {dict(zod_by_repo[repo])}')
+
+schema_calls = []
+for repo, rel, p, raw, san, b in PROD_SCRIPTS:
+    for m in re.finditer(r'\b([A-Za-z_][A-Za-z0-9_]*Schema)\s*\.\s*(safeParse|parse)\s*\(', san):
+        ln = raw[:m.start()].count('\n') + 1
+        schema_calls.append((repo, rel, ln, m.group(1), m.group(2)))
+sp = sum(1 for x in schema_calls if x[4] == 'safeParse')
+pa = sum(1 for x in schema_calls if x[4] == 'parse')
+print(f'[ZOD] schema validation calls {len(schema_calls)} (safeParse {sp} · parse {pa}) '
+      f'in repos {sorted(set(x[0] for x in schema_calls))}')
+
+# ---------------------------------------------------------------------------
+# 3) 수동 타입 가드와 타입 단언
+# ---------------------------------------------------------------------------
+manual = collections.Counter()
+for rx, key in [(r'\btypeof\s+[A-Za-z_$][\w$.]*\s*[!=]==?', 'typeof 비교'),
+                (r'\bArray\.isArray\s*\(', 'Array.isArray'),
+                (r'\bNumber\.isFinite\s*\(', 'Number.isFinite'),
+                (r'\bNumber\.isInteger\s*\(', 'Number.isInteger'),
+                (r'\bNumber\.isNaN\s*\(', 'Number.isNaN'),
+                (r'\binstanceof\s+[A-Za-z_]', 'instanceof'),
+                (r'\bfunction\s+(?:is|has|assert)[A-Z][A-Za-z0-9_]*\b', 'is*/has*/assert* 함수'),
+                (r'\b\w+\s+is\s+[A-Z][A-Za-z0-9_<>,\[\] |]*\s*(?:=>|\{)', 'x is T 서술 함수')]:
+    tot, _ = occ(rx, PROD_SCRIPTS, idx=4)
+    manual[key] = tot
+print(f'[GUARD] prod 수동 가드: {dict(manual)}')
+asserts = collections.Counter()
+for rx, key in [(r'\bas\s+any\b', 'as any'), (r'\bas\s+unknown\s+as\b', 'as unknown as'),
+                (r'\bas\s+unknown\b', 'as unknown'), (r'@ts-expect-error', 'ts-expect-error'),
+                (r'@ts-ignore', 'ts-ignore'), (r'\bsatisfies\b', 'satisfies')]:
+    tot, _ = occ(rx, PROD_SCRIPTS, idx=4)
+    asserts[key] = tot
+print(f'[GUARD] prod 타입 단언·escape: {dict(asserts)}')
+# 타입 가드 함수가 있는 파일 수
+guard_files = sum(1 for repo, rel, p, raw, san, b in PROD_SCRIPTS
+                  if re.search(r'\b\w+\s+is\s+[A-Z]|function\s+(?:is|has|assert)[A-Z]', san))
+print(f'[GUARD] 타입 가드 정의 파일 {guard_files}개')
+
+# ---------------------------------------------------------------------------
+# 4) JSON.parse — 개수와 보호 방식
+# ---------------------------------------------------------------------------
+raw_prod = sum(len(re.findall(r'JSON\.parse\s*\(', f[3])) for f in PROD_SCRIPTS)
+code_prod_sites = []
+for repo, rel, p, raw, san, b in PROD_SCRIPTS:
+    tf = try_flags(san)
+    lines = san.split('\n')
+    offs = [0]
+    for l in lines:
+        offs.append(offs[-1] + len(l) + 1)
+    for i, l in enumerate(lines):
+        for m in re.finditer(r'JSON\.parse\s*\(', l):
+            off = offs[i] + m.start()
+            code_prod_sites.append((repo, rel, i + 1, bool(tf[off]), raw.split('\n')[i].strip()[:160]))
+print(f'[JSONPARSE] prod script raw {raw_prod} | 실행 코드(문자열·주석 제외) {len(code_prod_sites)} '
+      f'| 문자열·템플릿 안 {raw_prod - len(code_prod_sites)}')
+tot_test, _ = occ(r'JSON\.parse\s*\(', FILES, idx=4, buckets=['test'])
+tot_script, _ = occ(r'JSON\.parse\s*\(', FILES, idx=4, buckets=['script'])
+tot_demo, _ = occ(r'JSON\.parse\s*\(', FILES, idx=4, buckets=['demo'])
+tot_doc, _ = occ(r'JSON\.parse\s*\(', FILES, idx=4, buckets=['doc'])
+print(f'[JSONPARSE] 버킷별 — prod script {len(code_prod_sites)} · test {tot_test} · script {tot_script} '
+      f'· demo {tot_demo} · doc {tot_doc}')
+per_repo_json = collections.Counter(x[0] for x in code_prod_sites)
+print(f'[JSONPARSE] prod per repo: {per_repo_json.most_common()}')
+
+# 비코드(문자열·템플릿) 발생 위치 — raw 줄번호와 san 줄번호 차이
+noncode = []
+for repo, rel, p, raw, san, b in PROD_SCRIPTS:
+    rl = [i + 1 for i, l in enumerate(raw.split('\n')) for _ in re.finditer(r'JSON\.parse\s*\(', l)]
+    sl = [i + 1 for i, l in enumerate(san.split('\n')) for _ in re.finditer(r'JSON\.parse\s*\(', l)]
+    extra = collections.Counter(rl)
+    extra.subtract(collections.Counter(sl))
+    for ln, n in sorted(extra.items()):
+        if n > 0:
+            noncode.append((repo, rel, ln, n, raw.split('\n')[ln - 1].strip()[:90]))
+noncode_occ = sum(len(re.findall(r'JSON\.parse\s*\(', f[3])) - len(re.findall(r'JSON\.parse\s*\(', f[4])) for f in PROD_SCRIPTS)
+print(f'[JSONPARSE] 문자열·템플릿 안 {noncode_occ}회출현 / {len(noncode)}줄:')
+for repo, rel, ln, n, txt in noncode:
+    print(f'[JSONPARSE]   {repo}/{rel}:{ln} x{n} {txt}')
+
+# 보호 분류 — zod > unknown > cast > try-only > bare
+ZOD_EXTRA = {('agent-eye', 'src/run/spec.ts', 125)}  # loadSpec: JSON.parse → parseSpecObject → SpecSchema.safeParse
+verdicts = collections.defaultdict(list)
+for repo, rel, ln, in_try, txt in code_prod_sites:
+    key = f'{repo}/{rel}:{ln}'
+    san_lines = next(f[4] for f in PROD_SCRIPTS if f[0] == repo and f[1] == rel).split('\n')
+    ctx = ' '.join(san_lines[max(0, ln - 1):min(ln + 3, len(san_lines))])
+    line = san_lines[ln - 1]
+    is_zod = bool(re.search(r'\b[A-Za-z_][A-Za-z0-9_]*Schema\s*\.\s*(?:safeParse|parse)\s*\(', ctx)) \
+        or (repo, rel, ln) in ZOD_EXTRA
+    is_unknown = bool(re.search(r'JSON\.parse\s*\([^\n]*\)\s*as\s+unknown\b', line)) \
+        or bool(re.search(r':\s*unknown\s*=\s*JSON\.parse\b', line))
+    m = re.search(r'JSON\.parse\s*\(', line)
+    call = call_text_from_match(line, m) if m else ''
+    after = line[line.index(call) + len(call):] if call in line else ''
+    is_cast = bool(re.match(r'\s*as\s+(?!unknown\b)[A-Za-z_{]', after))
+    if is_zod:
+        cat = 'zod'
+    elif is_unknown:
+        cat = 'unknown'
+    elif is_cast:
+        cat = 'cast'
+    elif in_try:
+        cat = 'try-only'
+    else:
+        cat = 'bare'
+    verdicts[cat].append((repo, rel, ln, txt))
+for cat in ('zod', 'unknown', 'cast', 'try-only', 'bare'):
+    print(f'[JSONPARSE] 분류 {cat:9} {len(verdicts[cat]):3}')
+print(f'[JSONPARSE] try 블록 안(독립 지표) {sum(1 for x in code_prod_sites if x[3])}/{len(code_prod_sites)}')
+print(f'[JSONPARSE] zod sites: {[f"{r}/{rel}:{ln}" for r, rel, ln, _ in verdicts["zod"]]}')
+print(f'[JSONPARSE] bare sites:')
+for r, rel, ln, txt in verdicts['bare']:
+    print(f'[JSONPARSE]   {r}/{rel}:{ln} | {txt[:110]}')
+print(f'[JSONPARSE] cast sites (as T): {len(verdicts["cast"])}')
+# 맨몸 33곳을 입력원별로 분류한다. 후보 누락·낡은 분류가 없는지 확인한다.
+BARE_VERDICTS = {
+    'assignment-map/collector/canary.mjs:45': 'collector-file: 파일 경로 인자',
+    'assignment-map/collector/canary.mjs:46': 'cli-arg: CLI 인자 JSON 문자열',
+    'assignment-map/collector/canary.mjs:47': 'collector-file: stdin',
+    'assignment-map/collector/canary.mjs:52': 'collector-file: canaries.json',
+    'assignment-map/collector/coldscan.mjs:206': 'collector-file: data/events.json',
+    'assignment-map/collector/merge.mjs:22': 'collector-file: run JSON',
+    'assignment-map/collector/merge.mjs:24': 'collector-file: data/*.json',
+    'assignment-map/collector/normalize.mjs:24': 'collector-file: data/*.json',
+    'assignment-map/collector/normalize.mjs:45': 'collector-file: 이전 파일 본문',
+    'assignment-map/collector/normalize.mjs:89': 'collector-file: changelog.json',
+    'assignment-map/collector/normalize.mjs:90': 'collector-file: meta.json',
+    'assignment-map/collector/normalize.mjs:110': 'collector-file: 이전 meta 본문',
+    'assignment-map/collector/overdue.mjs:18': 'collector-file: data/*.json',
+    'assignment-map/collector/validate.mjs:7': 'collector-file: data/*.json',
+    'assignment-map/collector/validate.mjs:8': 'collector-file: golden_cases.json',
+    'assignment-map/collector/watchdog.mjs:97': 'collector-file: meta.json',
+    'assignment-map/collector/parsers/daker.mjs:26': 'parser-guard: 직후 Array.isArray',
+    'assignment-map/collector/parsers/devpost.mjs:21': 'parser-guard: 직후 Array.isArray',
+    'assignment-map/collector/parsers/devto.mjs:33': 'parser-guard: 직후 Array.isArray',
+    'assignment-map/collector/parsers/hn.mjs:18': 'parser-guard: 직후 Array.isArray',
+    'assignment-map/collector/parsers/kaggle.mjs:25': 'parser-guard: 직후 Array.isArray',
+    'agent-lounge/core/service.ts:2356': 'db-column: rooms.allowed_categories',
+    'agent-ui-guard/src/artifacts.ts:78': 'wrapper-guard: parseTrace',
+    'livesay/src/cli.ts:155': 'wrapper-guard: readAuditReports',
+    'livesay/src/cli.ts:246': 'wrapper-guard: readAuditReports',
+    'livesay/src/cli.ts:247': 'wrapper-guard: readAuditReports',
+    'damon-agent-core/npm/client.mjs:679': 'rpc-frame: nextFrame()',
+    'damon-agent-core/npm/client.mjs:695': 'rpc-frame: nextFrame()',
+    'plugin-tools/plugins/plugin-builder/build/core/ir.js:62': 'plugin-spec: load() → validate()',
+    'plugin-tools/plugins/plugin-eval/src/core/metric-packs.js:63': 'plugin-eval: 서브프로세스 stdout',
+    'plugin-tools/plugins/plugin-eval/src/core/observed-usage.js:152': 'plugin-eval: 사용량 파일',
+    'plugin-tools/plugins/plugin-eval/src/core/observed-usage.js:167': 'plugin-eval: 사용량 JSONL',
+    'plugin-tools/plugins/plugin-eval/src/lib/files.js:78': 'plugin-eval: JSON 파일',
+}
+bare_keys = sorted(set(f'{r}/{rel}:{ln}' for r, rel, ln, _ in verdicts['bare']))
+bare_unclassified = [k for k in bare_keys if k not in BARE_VERDICTS]
+bare_stale = sorted(set(BARE_VERDICTS) - set(bare_keys))
+bare_cats = dict(collections.Counter(v.split(':')[0] for v in BARE_VERDICTS.values()))
+print(f'[CHECK] BARE_VERDICTS: candidates {len(bare_keys)} | classified {len(bare_keys) - len(bare_unclassified)} '
+      f'| unclassified {len(bare_unclassified)} {bare_unclassified} | stale {len(bare_stale)} {bare_stale} | cats {bare_cats}')
+print(f'[CHECK] JSON.parse 분류 합계 {sum(len(v) for v in verdicts.values())} == {len(code_prod_sites)} '
+      f'({sum(len(v) for v in verdicts.values()) == len(code_prod_sites)})')
+any_after = []
+for r, rel, ln, txt in verdicts['cast']:
+    san_line = next(f[4] for f in PROD_SCRIPTS if f[0] == r and f[1] == rel).split('\n')[ln - 1]
+    m = re.search(r'JSON\.parse\s*\(', san_line)
+    if m:
+        c = call_text_from_match(san_line, m)
+        rest = san_line[san_line.index(c) + len(c):]
+        if re.match(r'\s*as\s+any\b', rest):
+            any_after.append(f'{r}/{rel}:{ln}')
+print(f'[JSONPARSE] 그중 as any: {len(any_after)} {any_after}')
+
+# ---------------------------------------------------------------------------
+# 5) 비-JSON 파싱 — YAML·TOML·XML·HTML·CSV
+# ---------------------------------------------------------------------------
+yaml_files = [(r, rel) for r, rel, p, raw, san, b in PROD_SCRIPTS
+              if re.search(r"from\s+['\"]yaml['\"]|require\(\s*['\"]yaml['\"]\s*\)", raw)]
+yaml_calls = sum(len(re.findall(r'\bparseYaml\s*\(|(?<!JSON)\.parse\s*\(', f[4])) for f in PROD_SCRIPTS
+                 if (f[0], f[1]) in yaml_files and 'yaml' in f[3])
+print(f'[NONJSON] YAML import files {len(yaml_files)} {yaml_files} | yaml package repos {len(set(x[0] for x in npm_hits.get("yaml", [])))}')
+print(f'[NONJSON] TOML toml::from_str {occ_rs(r"toml::from_str\s*\(")[0]} | toml::Value {occ_rs(r"toml::Value")[0]}')
+print(f'[NONJSON] XML quick-xml Reader {occ_rs(r"quick_xml::Reader|Reader::from_str|Reader::from_reader")[0]} '
+      f'| quick_xml::escape::unescape {occ_rs(r"quick_xml::escape::unescape\s*\(")[0]}')
+print(f'[NONJSON] HTML scraper Html::parse {occ_rs(r"Html::parse")[0]} | scraper dep repos {sorted(rs_hits.get("scraper", []))}')
+print(f'[NONJSON] CSV lib deps {[l for l in ("csv-parse", "papaparse") if l in npm_hits]} | Rust csv dep {sorted(rs_hits.get("csv", []))}')
+marked_prod = sum(len(re.findall(r'\bmarked\.parse\s*\(', f[3])) for f in PROD_SCRIPTS)
+marked_script = sum(len(re.findall(r'\bmarked\.parse\s*\(', f[3])) for f in FILES if f[5] == 'script')
+print(f'[NONJSON] markdown marked.parse prod {marked_prod} · script {marked_script}')
+readability = occ(r'@mozilla/readability', [f for f in FILES if f[2].suffix.lower() in ('.ts', '.js', '.json') and f[5] != 'doc'], idx=3)[0]
+
+# ---------------------------------------------------------------------------
+# 6) JSON.stringify — 직렬화
+# ---------------------------------------------------------------------------
+st_calls = []
+for repo, rel, p, raw, san, b in PROD_SCRIPTS:
+    for m in re.finditer(r'JSON\.stringify\s*\(', san):
+        c = call_text_from_match(san, m)
+        inner = c[c.index('(') + 1:-1] if '(' in c else ''
+        args = [a.strip() for a in split_top_args(inner)] if inner.strip() else ['']
+        ln = raw[:m.start()].count('\n') + 1
+        st_calls.append((repo, rel, ln, len(args), args))
+st_total = len(st_calls)
+one_arg = sum(1 for x in st_calls if x[3] == 1)
+three_arg = sum(1 for x in st_calls if x[3] == 3)
+other_arg = st_total - one_arg - three_arg
+pretty = sum(1 for x in st_calls if x[3] >= 3 and x[4][2] in ('2', '4', '2 '))
+replacer = [x for x in st_calls if x[3] >= 3 and x[4][1] not in ('null', 'undefined', '')]
+indent_dist = collections.Counter(x[4][2] for x in st_calls if x[3] == 3)
+print(f'[STRINGIFY] prod calls {st_total} | 1-arg {one_arg} | 3-arg {three_arg} | other {other_arg} '
+      f'| indent {dict(indent_dist)} | non-null replacer {len(replacer)}')
+for x in replacer[:12]:
+    print(f'[STRINGIFY]   replacer {x[0]}/{x[1]}:{x[2]} args={x[3]} second={x[4][1][:80]!r}')
+print(f'[STRINGIFY] U+2028/U+2029 escape files: '
+      f'{sorted(set(f"{r}/{rel}" for r, rel, p, raw, san, b in PROD_SCRIPTS if re.search(r"u2028|2028", raw, re.I)))}')
+reviver = []
+for r, rel, p, raw, san, b in PROD_SCRIPTS:
+    for m in re.finditer(r'\bJSON\.parse\s*\(', san):
+        c = call_text_from_match(san, m)
+        inner = c[c.index('(') + 1:-1]
+        if len(split_top_args(inner)) >= 2:
+            reviver.append(f'{r}/{rel}:{raw[:m.start()].count(chr(10)) + 1}')
+print(f'[STRINGIFY] JSON.parse reviver sites {len(reviver)} {reviver}')
+print(f'[STRINGIFY] stable/canonical stringify mentions: {occ(r"stableJson|canonicalJson|sortKeys", PROD_SCRIPTS, idx=4)[0]}')
+
+# ---------------------------------------------------------------------------
+# 7) API·도구 계약
+# ---------------------------------------------------------------------------
+mcp_repos = sorted(set(r for r, _s, _v in npm_hits.get('@modelcontextprotocol/sdk', [])))
+register = collections.Counter()
+for repo, rel, p, raw, san, b in PROD_SCRIPTS:
+    n = len(re.findall(r'\.registerTool\s*\(', san))
+    if n:
+        register[repo] += n
+print(f'[CONTRACT] MCP sdk repos {mcp_repos} | registerTool {sum(register.values())} {dict(register)}')
+input_schema = occ(r'\binputSchema\s*:', PROD_SCRIPTS, idx=4)[0]
+print(f'[CONTRACT] inputSchema 키 {input_schema}')
+schema_json_files = []
+schema_def_files = []
+for repo in REPOS:
+    for rel in tracked(repo):
+        if rel.endswith('.json') and not VENDOR.search(rel) and '/node_modules/' not in rel:
+            p = ROOT / repo / rel
+            if p.is_file():
+                try:
+                    t = p.read_text(encoding='utf-8', errors='replace')
+                except Exception:
+                    continue
+                if '"$schema"' in t:
+                    schema_json_files.append(f'{repo}/{rel}')
+                if '"$defs"' in t:
+                    schema_def_files.append(f'{repo}/{rel}')
+print(f'[CONTRACT] $schema 선언 JSON {len(schema_json_files)}: {schema_json_files}')
+print(f'[CONTRACT] JSON Schema($defs 보유) {len(schema_def_files)}: {schema_def_files}')
+for name in ('unified-spec.schema.json', 'marketplace-codex.schema.json', 'marketplace-claude.schema.json',
+             'hook-event-compat.json'):
+    refs = []
+    for repo, rel, p, raw, san, b in FILES:
+        if name in raw and b in ('prod', 'script') and not rel.endswith(name):
+            for i, l in enumerate(raw.split('\n'), 1):
+                if name in l:
+                    refs.append(f'{repo}/{rel}:{i}')
+    print(f'[CONTRACT]   ref {name}: {refs}')
+# content.config.ts
+cc = ROOT / 'developjik.dev/src/content.config.ts'
+cc_text = cc.read_text(encoding='utf-8')
+cc_fields = re.findall(r'^\s{4}(\w+):\s*z\.', cc_text, re.M)
+post_files = [f for f in tracked('developjik.dev') if f.startswith('src/content/posts/') and f.endswith('.mdx')]
+bl_files = 0
+for f in post_files:
+    if re.search(r"^series:\s*'build-logs'", (ROOT / 'developjik.dev' / f).read_text(encoding='utf-8', errors='replace'), re.M):
+        bl_files += 1
+print(f'[CONTRACT] astro content collection files {1} | schema fields {len(cc_fields)} {cc_fields} '
+      f'| posts {len(post_files)} | build-logs posts {bl_files}')
+# ---------------------------------------------------------------------------
+# 7b) Rust 경계 — serde derive·파싱 실패 처리·chrono
+# ---------------------------------------------------------------------------
+print(f'[RUST] derive Deserialize {occ_rs(r"#\[derive\([^\]]*Deserialize")[0]} '
+      f'| Serialize {occ_rs(r"#\[derive\([^\]]*Serialize")[0]} '
+      f'| deny_unknown_fields {occ_rs(r"deny_unknown_fields")[0]} '
+      f'| serde(default) {occ_rs(r"#\[serde\(default")[0]} '
+      f'| serde(rename {occ_rs(r"#\[serde\(rename")[0]} '
+      f'| serde(flatten {occ_rs(r"#\[serde\(flatten")[0]}')
+print(f'[RUST] serde_json parse calls (from_str {occ_rs(r"serde_json::from_str\s*\(")[0]} '
+      f'+ from_slice {occ_rs(r"serde_json::from_slice\s*\(")[0]} '
+      f'+ from_value {occ_rs(r"serde_json::from_value\s*\(")[0]})')
+print(f'[RUST] serde_json write calls: to_string {occ_rs(r"serde_json::to_string\s*\(")[0]} '
+      f'| to_string_pretty {occ_rs(r"serde_json::to_string_pretty\s*\(")[0]} '
+      f'| to_value {occ_rs(r"serde_json::to_value\s*\(")[0]} | json! {occ_rs(r"serde_json::json!\s*\(")[0]}')
+rust_handler = collections.Counter()
+rust_unwrap = []
+for _r, _rel, _raw, _t in RUST_PROD:
+    for _m in re.finditer(r'serde_json::(from_str|from_slice|from_value)\s*\(', _t):
+        _ln = _t[:_m.start()].count('\n') + 1
+        _depth = 1
+        _j = _m.end()
+        while _j < len(_t) and _depth > 0:
+            if _t[_j] == '(':
+                _depth += 1
+            elif _t[_j] == ')':
+                _depth -= 1
+            _j += 1
+        _after = _t[_j:_j + 200].lstrip()
+        if _after.startswith('?'):
+            _h = '?'
+        elif _after.startswith('.ok()'):
+            _h = '.ok()'
+        elif _after.startswith('.unwrap_or_default'):
+            _h = 'unwrap_or_default'
+        elif _after.startswith('.unwrap_or'):
+            _h = 'unwrap_or'
+        elif _after.startswith('.unwrap()'):
+            _h = 'unwrap()'
+            rust_unwrap.append(f'{_r}/{_rel}:{_ln}')
+        elif _after.startswith('.expect'):
+            _h = 'expect'
+            rust_unwrap.append(f'{_r}/{_rel}:{_ln}')
+        elif _after.startswith('.map_err'):
+            _h = '.map_err'
+        elif _after.startswith(('.context', '.with_context')):
+            _h = '.context'
+        elif _after.startswith(('{', 'match')):
+            _h = 'match'
+        else:
+            _h = 'OTHER'
+        rust_handler[_h] += 1
+print(f'[RUST] serde_json parse 실패 처리 {dict(rust_handler)} | unwrap/expect {len(rust_unwrap)} {rust_unwrap}')
+print(f'[CHECK] Rust serde_json parse 처리 합계 {sum(rust_handler.values())} == 54 ({sum(rust_handler.values()) == 54})')
+openapi = occ(r'\bopenapi\b|\bswagger\b', PROD_SCRIPTS, idx=4)[0]
+print(f'[CONTRACT] openapi/swagger mentions in prod scripts {openapi}')
+gql = sum(len(re.findall(r'\bquery\s+[A-Z]\w*\s*\(', f[3])) for f in PROD_SCRIPTS)
+print(f'[CONTRACT] GraphQL query strings (raw, 템플릿 포함) {gql} ')
+for f in PROD_SCRIPTS:
+    n = len(re.findall(r'\bquery\s+[A-Z]\w*\s*\(', f[3]))
+    if n:
+        print(f'[CONTRACT]   {f[0]}/{f[1]} x{n}')
+
+# ---------------------------------------------------------------------------
+# 8) 시간 경계 — Date·chrono
+# ---------------------------------------------------------------------------
+newdate = []
+for repo, rel, p, raw, san, b in PROD_SCRIPTS:
+    for m in re.finditer(r'\bnew Date\s*\(', san):
+        c = call_text(san, m.end() - 1)
+        arg = c[1:-1].strip()
+        if arg == '':
+            k = '0-arg(now)'
+        elif re.fullmatch(r'\d+', arg):
+            k = 'number'
+        elif arg.startswith(('Date.UTC', 'Date.parse')):
+            k = 'parse/UTC'
+        elif 'toISOString' in arg or '+' in arg or '-' in arg or ',' in arg:
+            k = 'expr'
+        else:
+            k = 'var'
+        newdate.append((repo, rel, k))
+nd = collections.Counter(x[2] for x in newdate)
+print(f'[TIME] prod new Date( {len(newdate)} {dict(nd)}')
+for label, rx in [('Date.parse(', r'\bDate\.parse\s*\('), ('Date.now(', r'\bDate\.now\s*\('),
+                  ('.toISOString(', r'\.toISOString\s*\('), ('Intl.DateTimeFormat', r'\bIntl\.DateTimeFormat\b')]:
+    tot, _ = occ(rx, PROD_SCRIPTS, idx=4)
+    c = per_repo(rx, PROD_SCRIPTS)
+    print(f'[TIME] prod {label:18} {tot} repos {len(c)} {c.most_common(8)}')
+chrono_total = occ_rs(r'\bchrono::')[0]
+print(f'[TIME] Rust chrono:: {chrono_total} | chrono::Utc::now {occ_rs(r"chrono::Utc::now\s*\(")[0]} '
+      f'| parse_from_* {occ_rs(r"parse_from_\w+")[0]} | chrono-tz repos {sorted(rs_hits.get("chrono-tz", []))}')
+
+# ---------------------------------------------------------------------------
+# 9) 숫자·인코딩 경계
+# ---------------------------------------------------------------------------
+pi_calls = []
+for repo, rel, p, raw, san, b in PROD_SCRIPTS:
+    for m in re.finditer(r'\bparseInt\s*\(', san):
+        c = call_text(san, m.end() - 1)
+        args = split_top_args(c[1:-1])
+        pi_calls.append((repo, rel, len(args), args[1].strip() if len(args) > 1 else ''))
+radix_ok = sum(1 for x in pi_calls if x[2] >= 2)
+missing_radix = [f'{r}/{rel}' for r, rel, nargs, _radix in pi_calls if nargs < 2]
+print(f'[NUM] prod parseInt {len(pi_calls)} | radix specified {radix_ok} | missing radix {len(pi_calls) - radix_ok} {missing_radix}')
+print(f'[NUM] parseInt radix exprs {collections.Counter(x[3] for x in pi_calls)}')
+for label, rx in [('Number(', r'\bNumber\s*\('), ('Number.isFinite', r'\bNumber\.isFinite\s*\('),
+                  ('Number.isInteger', r'\bNumber\.isInteger\s*\('), ('Number.isNaN', r'\bNumber\.isNaN\s*\(')]:
+    tot, by = occ(rx, PROD_SCRIPTS, idx=4)
+    print(f'[NUM] prod {label:18} {tot}')
+for label, rx in [('atob(', r'\batob\s*\('), ('btoa(', r'\bbtoa\s*\('),
+                  ('Buffer.from(..., base64) decode', r"Buffer\.from\s*\([^\n]*?,\s*['\"]base64['\"]\s*\)"),
+                  ('.toString(base64) encode', r"\.toString\s*\(\s*['\"]base64['\"]\s*\)")]:
+    tot_raw = sum(len(re.findall(rx, f[3])) for f in PROD_SCRIPTS)
+    repos_ = sorted(set(f[0] for f in PROD_SCRIPTS if re.search(rx, f[3])))
+    print(f'[ENC] prod {label:32} {tot_raw} repos {repos_}')
+print(f'[ENC] Rust base64 dep repos: {sorted(set(r for r in REPOS for ct in (ROOT / r).rglob("Cargo.toml") if "target" not in ct.parts and re.search(r"^base64\s*=", ct.read_text(encoding="utf-8", errors="replace"), re.M)))}')
+```
+
+## 3. 런타임 스키마 — zod 4곳·serde 3곳, 나머지 검증 라이브러리 0
+
+**JS/TS: 검증 라이브러리는 zod 하나, 그것도 4개 리포뿐입니다.** `package.json` 의존성을 전수했을 때 `zod`는 `agent-eye`·`agent-lounge`·`spec-studio`·`sqlite-graph-mcp` 4곳에 모두 `^4.6.7`로 들어 있고, `valibot`·`ajv`·`yup`·`joi`·`io-ts`·`superstruct`·`typebox`/`@sinclair/typebox`·`arktype`·`schemastery`는 **의존성 0**입니다. `yaml` 파서 1곳(`agent-eye`), `jsdom` 1곳(`agent-lounge`, devDependency)만 따로 있습니다.
+
+zod를 import하는 프로덕션 파일은 **16개**이고, 정의는 `z.object` **137**·`z.enum` 33·`z.union` 8·`z.discriminatedUnion` 3·`z.array` 45·`z.literal` 90·`z.record` 4입니다. 리포별로 보면 스키마가 한곳에 쏠려 있습니다.
+
+| 리포 | zod 파일 | 정의 (`z.object`·`z.enum`·`z.union`·`z.discriminatedUnion`·`z.array`·`z.literal`·`z.record`) | 검증 호출 | 비고 |
+| --- | --- | --- | --- | --- |
+| `spec-studio` | 13 (`packages/protocol/src/*.ts`) | 128·24·2·3·33·90·2 | 33 (`parse` 19·`safeParse` 14) | Command·Event·Doc·Project·Screen·Pin·Proposal·Idea·Evidence·Graph 등 프로토콜 전체 |
+| `agent-eye` | 1 (`src/run/spec.ts`) | 7·1·0·0·2·0·0 | 1 (`safeParse` 1) | 수용 스펙(JSON/YAML) 로더 |
+| `sqlite-graph-mcp` | 1 (`src/mcp.ts`) | 1·5·6·0·9·0·2 | MCP SDK가 `inputSchema`를 검증 | 도구 7개 인자 스키마 |
+| `agent-lounge` | 1 (`core/mcp.ts`) | 1·3·0·0·1·0·0 | MCP SDK가 `inputSchema`를 검증 | 도구 7개 인자 스키마 |
+
+Zod 스키마를 직접 호출하는 곳(`XxxSchema.safeParse`/`parse`)은 **34곳** — `spec-studio` 33곳(`apps/daemon/src/server.ts:356`·`:427`·`:485`, `apps/daemon/src/ai.ts:223`, `apps/web/src/model/storage.ts:21`·`:49`·`:84`·`:88`, `packages/ai/src/parse.ts:58`·`:67`·`:76`, `packages/store/src/sqlite-store.ts:613`·`:761`·`:818`·`:876` 등)과 `agent-eye/src/run/spec.ts:114` 1곳입니다. MCP 도구 14개의 검증은 SDK가 zod 스키마로 입력을 파싱해 넘겨주므로 호출 코드에는 `.parse`가 보이지 않은 채로 검증됩니다(§8에서 이어집니다).
+
+한 가지 빠진 조각이 있습니다 — `strict()`·`strictObject`가 **0**입니다. zod의 기본 동작은 알 수 없는 키를 **조용히 걷어내는 것**입니다(strip). 34곳의 검증을 통과한 객체는 오타 키·클라이언트가 몰래 보낸 추가 필드를 오류 없이 버립니다. 스키마 진화에는 유리하지만 계약 위반을 소리 내어 알려주지는 않습니다.
+
+**Rust: serde는 3개 리포에 있고, 실패 처리는 깔끔합니다.** `serde`·`serde_json`은 `confluence-export-desktop`·`confluence-studio`·`damon-agent-core` 3곳의 Cargo.toml에 있습니다. `#[derive(...Deserialize...)]` **162**·`#[derive(...Serialize...)]` 135가 있고, `#[serde(default` 191·`#[serde(rename` 137·`#[serde(flatten` 4로 관대한 쪽이 많습니다. 반대로 엄격함을 켜는 `#[serde(deny_unknown_fields)]`는 **6개**뿐이고 전부 `damon-agent-core/src/config.rs:16`·`:88`·`:116`·`:159`·`:192`·`:204`의 설정 구조체입니다. 즉 `damon-agent-core`의 설정 파일만 모르는 키를 오류로 거부하고, 나머지 구조체·열거형 156개는 기본값·별칭·추가 필드를 허용합니다.
+
+`serde_json::from_str`/`from_slice`/`from_value` 파싱 호출은 **54개**(`from_str` 38·`from_slice` 4·`from_value` 12)이고, `#[cfg(test)]` 블록을 걷어낸 비테스트 코드에서 실패 처리 방식을 전부 확인하면 **`?` 8·`.ok()` 17·`unwrap_or_default` 8·`unwrap_or` 3·`.map_err` 10·`match` 5·`.context` 3**으로 빠짐없이 흡수하며 **`.unwrap()`/`.expect()`는 0**입니다(합계 54 == 54를 스크립트 `[CHECK]`로 확인). 직렬화는 `to_string` 7·`to_string_pretty` 13·`to_value` 18·`serde_json::json!` 12입니다. Python 쪽도 확인했습니다 — 프로덕션 Python 파일 23개가 있지만 `pydantic`·`jsonschema`·`marshmallow` 의존성은 **0**입니다.
+
+## 4. JSON.parse 163곳 — try 94·zod 9·unknown 14·캐스트 51·맨몸 33
+
+프로덕션 스크립트(JS/TS·Astro·HTML)에서 `JSON.parse(` 문자열을 찾으면 **raw 168회**인데, 문자열·주석·템플릿을 지운 실행 코드에서는 **163회**입니다. 빠진 5회는 `damon-chat-desk/src/lib/scenarios.ts:66`·`:173`(시나리오 픽스처 문자열 안 예시 코드 2회)과 `streamscope/src/ui/panel.ts:244`·`:328`(같은 줄에 2회, 템플릿 리터럴 HTML 안 `<script>` 3회)입니다 — panel.ts의 3회는 브라우저에서 실제로 실행되는 인라인 스크립트라 한계 절에 따로 적었습니다. 버킷별로는 **테스트 249가 프로덕션 163보다 많고**, 스크립트 51, 데모 9, 문서 16입니다. 프로덕션 상위 리포는 `assignment-map` 35·`spec-studio` 30·`plugin-tools` 17·`ballroom` 12·`damon-agent-core` 10·`damon-chat-desk` 7·`streamscope` 7·`agent-lounge` 6·`harness-bench` 6·`mcp-dual` 6이고 나머지 11개 리포에 1–4곳씩 있습니다.
+
+163곳을 **보호 방식 하나로** 분류하면(우선순위 `zod` → `unknown` → `cast` → `try-only` → `bare`) 표처럼 나뉩니다.
+
+| 분류 | 곳 | 기준 | try 안/밖 |
+| --- | --- | --- | --- |
+| `zod` | **9** | 결과가 `XxxSchema.safeParse`/`parse`로 들어가거나(`parseSpecObject` 경유 포함) 스키마를 통과 | 안 2 / 밖 7 |
+| `unknown` | **14** | `JSON.parse(...) as unknown` 또는 `: unknown`에 담아 뒤에서 좁힘 | 안 11 / 밖 3 |
+| `cast` | **51** | `JSON.parse(...) as T` 즉시 캐스트 (`as any` 1곳 포함) | 안 25 / 밖 26 |
+| `try-only` | **56** | `try`로 구문 오류만 막고 JSON.parse 결과의 형태는 검증하지 않음 | 안 56 |
+| `bare` | **33** | try·스키마·캐스트·unknown 전부 없음 | 밖 33 |
+
+독립 지표로 `JSON.parse`가 `try` 블록 안에 있는 비율은 **94/163**, 57.7%입니다. 즉 나머지 69곳 중 26곳은 try 없이 `as T`로 캐스팅하고 3곳은 unknown으로 받아 뒤에 좁히며 7곳은 zod 검증으로 이어지고, 33곳은 아무 보호 없이 맨몸으로 파싱합니다.
+
+**zod까지 간 9곳은 `spec-studio` 8곳과 `agent-eye` 1곳입니다.** `agent-eye/src/run/spec.ts:125`는 확장자에 따라 `JSON.parse` 또는 `parseYaml`로 문서를 만들고 바로 `parseSpecObject`(`:129`)에 넘기며, 그 안의 `SpecSchema.safeParse`(`:114`)가 zod 오류를 `SpecError` 메시지로 바꿉니다. `spec-studio`는 `apps/web/src/model/storage.ts:21`·`:49`(파일·텍스트를 `ProjectSchema.safeParse(normalizeLegacyProject(...))`로), `:83`(bundle 파일을 `unknown`으로 받아 `:84`·`:88`에서 두 스키마를 차례로 시도), `packages/store/src/sqlite-store.ts:481`·`:613`·`:761`·`:817`·`:875`(SQLite 어드민 op-log의 before/after JSON을 `as { doc?: unknown }`로 받아 다음 줄 `:818`·`:876`에서 `DocSchema.safeParse`로)가 zod 경로입니다. 9곳 중 7곳은 try 밖에서 파싱을 먼저 하고 바로 스키마에 넣습니다 — `JSON.parse`가 던지는 구문 오류는 호출부가 처리해야 하고, 스키마 오류만 zod가 잡습니다.
+
+**unknown으로 받아 좁히는 14곳은 경계다운 패턴이 많습니다.** `ballroom/src/http.ts:495`(요청 본문, try 안에서 `as unknown` → 객체 확인)과 `ballroom/src/hook/cli.ts:63`(훅 stdin), `ballroom/src/hook/config.ts:96`(gate.json), `mcp-dual/src/http.ts:187`·`:198`·`:220`(JSON-RPC 요청·NDJSON·SSE, try 안에서 `isJsonRpcMessage` 가드), `damon-chat-desk/src/lib/openai.ts:35`(SSE 프레임, try 안에서 unknown), `agent-eye/src/audit.ts:36`(stdin JSON을 `unknown`에 담고 `object(data)` 확인), `spec-studio/apps/daemon/src/server.ts:222`(요청 본문, try 안에서 unknown → `asObject`), `spec-studio/apps/web/src/model/daemon.ts:434`, `spec-studio/eval/src/brief.ts:35`, `spec-studio/eval/src/cases.ts:51`, `spec-studio/packages/ai/src/parse.ts:45`(LLM 출력에서 뽑은 JSON 조각), `spec-studio/packages/publish/src/confluence.ts:252`이 있습니다.
+
+**캐스트 51곳은 DB·파일·서브프로세스 출력에 몰려 있습니다.** 대표적으로 `spec-studio/packages/store/src/sqlite-store.ts` 8곳(`:309`·`:498`·`:561`·`:566`·`:579`·`:597`·`:686`·`:1599`), `spec-studio/packages/store/src/mapping.ts:61`(제네릭 `parseJson<T>`)·`:437`, `harness-bench/src/store.ts:168`·`:173`, `ballroom/src/keeper.ts:230`·`ballroom/src/runner/damon.ts:128`, `agent-lounge/core/service.ts:1135`·`:1233`·`:1965`, `damon-chat-desk/src/lib/desk.ts:1163`, `sqlite-graph-mcp/src/db.ts:294`·`:299`, `sqlite-graph-mcp/src/indexer.ts:504`·`:1551`, `streamscope/src/serve.ts:46`입니다. `as any`는 전체 `JSON.parse` 중 1곳 — `agent-ball/src/core/linear-adapter.ts:30`의 `JSON.parse(text) as any`입니다. 다만 이 리포는 파싱 직후 `result.errors?.length || !result.data` 확인(`:31`)과 `convert()`의 필드별 검사(`:58`)로 Linear 응답을 손으로 좁히고 있어, 캐스트의 위험은 그 가드들이 덮고 있습니다.
+
+**맨몸 33곳은 입력원으로 나누면 대부분 위험도가 낮습니다.** `assignment-map` 수집기의 저장소 내부 JSON 데이터 읽기 15곳(`assignment-map/collector/canary.mjs:45`·`:47`·`:52`, `normalize.mjs:24`·`:45`·`:89`·`:90`·`:110`, `validate.mjs:7`·`:8` 등)과 CLI 인자 1곳(`canary.mjs:46`), 외부 API 파서 5곳(`assignment-map/collector/parsers/daker.mjs:26`·`devpost.mjs:21`·`devto.mjs:33`·`hn.mjs:18`·`kaggle.mjs:25` — 파싱 직후 `Array.isArray`로 형태를 확인), 손수 만든 검증 래퍼에 넘기는 4곳(`agent-ui-guard/src/artifacts.ts:78` → `parseTrace`, `livesay/src/cli.ts:155`·`:246`·`:247` → `readAuditReports`), `plugin-tools` 5곳(`plugin-eval/src/core/metric-packs.js:63`·`observed-usage.js:152`·`:167`·`files.js:78`, `plugin-builder/build/core/ir.js:62`), RPC 프레임 2곳(`damon-agent-core/npm/client.mjs:679`·`:695`), DB 컬럼 1곳(`agent-lounge/core/service.ts:2356`)입니다. 33곳 전부를 `[CHECK] BARE_VERDICTS: candidates 33 | classified 33 | unclassified 0 | stale 0`으로 확인했습니다.
+
+## 5. 수동 타입 가드와 타입 단언 — typeof 690·Array.isArray 270 vs zod 34
+
+zod 검증 호출 34곳과 대조되는 손 작업의 규모는 이렇습니다. 프로덕션 실행 코드에서 **`typeof` 비교 690회**, **`Array.isArray` 270회**, `Number.isFinite` 86회, `Number.isInteger` 29회, `Number.isNaN` 25회, `instanceof` 183회가 나옵니다. 이름 있는 가드 함수(`function is*`/`has*`/`assert*`) 101개와 TypeScript 타입 서술 함수(`x is T`) **33개**가 있고, 타입 가드를 정의한 파일은 **79개**입니다. 예를 들어 `ballroom/src/hook/protocol.ts:105`의 `isRecord`·`:109`의 `str`이 훅 입력 경로 다섯 갈래를 좁히고, `streamscope/src/adapters/protocols.ts:41`의 `asRecord`·`:45`의 `str`·`:49`의 `num`이 프로토콜 페이로드를 분류하며, `livesay/src/baseline.ts:84`의 `readAuditReports`와 `agent-ui-guard/src/trace.ts:93`의 `parseTrace`는 수십 줄짜리 필드 검사로 스냅샷 파일 전체를 검증합니다.
+
+타입 단언 쪽은 **`as unknown` 65**·**`as unknown as` 45**·**`as any` 6**입니다. `as unknown as`는 DOM·Node 타입 경계를 건너는 곳에 몰려 있습니다 — `agent-eye/src/metrics/bill.ts:52`·`:56`(window에 주입한 Readability), `agent-lounge/core/http.ts:94`(`BodyInit`), `damon-chat-desk/src/lib/rpc.ts:397`(WebSocket을 `SocketLike`로). `satisfies` 3회, `@ts-ignore`·`@ts-expect-error`는 **0**입니다. 요약하면 이 29개 리포의 타입 안전은 **컴파일 시점의 타입 선언 + 런타임의 손 타입 가드**가 담당하고, zod는 `spec-studio`·`agent-eye`·MCP 두 리포에서 그 손 가드를 대신하는 예외입니다.
+
+## 6. 비-JSON 파싱 — YAML 1파일·TOML 3·XML 2·HTML 1·CSV 라이브러리 0
+
+**YAML은 딱 한 파일에서 씁니다.** `agent-eye`의 `package.json`에 `yaml`이 있고, import는 `agent-eye/src/run/spec.ts:3`(`import { parse as parseYaml } from "yaml"`) 한곳입니다. `:125`에서 확장자가 `.json`이면 `JSON.parse`, 아니면 `parseYaml(source)`로 분기하고, 결과는 `:129`의 `parseSpecObject` → `:114`의 `SpecSchema.safeParse`를 거칩니다. YAML 파싱 오류와 zod 스키마 오류가 둘 다 `SpecError` 메시지로 바뀌는 유일한 YAML 경계입니다.
+
+**TOML은 `damon-agent-core` 3호출입니다.** 설정 파일은 `damon-agent-core/src/config.rs:380`의 `toml::from_str(&text).with_context(|| format!("invalid config {}", path.display()))`로 읽고, Codex 설정 읽기는 `damon-agent-core/src/mcp_inventory.rs:425`의 `toml::from_str(&text).context("codex config.toml is not valid TOML")?`입니다. 세 번째 `damon-agent-core/src/bin/damond.rs:359`은 기본값 빈 문자열을 파싱하는 `.expect("empty config parses")`입니다. `toml::Value` 참조 10개 중 `damon-agent-core/src/mcp_inventory.rs:490`의 `toml_to_json`은 TOML 값을 `serde_json::Value`로 옮기면서 날짜 타입을 문자열로 바꾸는(`:504`) 손 변환을 합니다. `toml::from_str` 3호출 중 설정 2곳은 `context`/`with_context`로 오류를 문맥과 함께 올리고, 유일한 `.expect`는 빈 기본값 리터럴이라 실패할 수 없는 경로입니다.
+
+**XML은 `confluence-studio`의 `quick-xml` 0.42가 전부입니다.** `confluence-studio/src-tauri/src/confluence/convert.rs:6`에서 `quick_xml::Reader`를 들여오고 `:27`에서 `Reader::from_str(storage)`로 XHTML을 읽습니다. 세 가지가 눈에 띕니다 — 속성은 `:40`의 `e.attributes().flatten()`으로 정보 손실을 감수하고, 텍스트 엔티티 해석 실패는 `:77`의 `unescape(&t).map(...).unwrap_or_default()`로 빈 문자열이 되고, 0.42에서 `&amp;`·`&#38;` 같은 일반 참조가 별도 `Event::GeneralRef`로 오는 것을 `:80`–`:86`에서 `;&;`를 붙여 다시 `unescape`하며 실패하면 원문을 유지합니다. 파싱 오류는 `:94`에서 `Err(_) => break`로 지금까지 만든 나무를 그대로 돌려줍니다(best effort).
+
+**HTML은 `confluence-export-desktop`의 `scraper` 1곳입니다.** `confluence-export-desktop/src-tauri/src/converter/mod.rs:138`의 `scraper::Html::parse_document(&prepared)`가 전처리한 페이지를 HTML5 관대 파서로 읽고, `confluence-export-desktop/src-tauri/src/converter/tree.rs:4`가 노드를 순회합니다. 오류 반환형 없는 `parse_document`라 깨진 마크업은 조용히 보정됩니다.
+
+**CSV 라이브러리는 0입니다.** `csv-parse`·`papaparse` 같은 npm 패키지는 어느 리포에도 없고 Rust `csv` 크레이트도 없습니다. CSV가 나오는 곳은 `spec-studio`의 QA 시트 출력 하나이고, 직접 만든 `csvCell`이 `spec-studio/packages/core/src/outputs/csv.ts:46`에 있습니다 — Excel용 BOM(`:25`)·CRLF(`:26`)를 붙이고, 셀을 `=`,`+`,`-`,`@`,`\t`,`\r`,`\n`으로 시작하면 앞에 작은따옴표를 붙여 수식 실행을 막고(`:44`·`:47`), 쉼표·따옴표·개행이 있으면 `"`로 감싸고 `"`를 `""`로 이중화합니다(`:48`). Markdown은 `marked.parse`가 2곳(`developjik.dev/src/pages/rss.xml.ts:18`의 RSS 본문, `confluence-export-desktop/scripts/build_site.mjs:162`의 사이트 빌드)입니다.
+
+## 7. 직렬화 — JSON.stringify 266호출, replacer 0·reviver 1·U+2028 escape 2파일
+
+프로덕션 실행 코드의 `JSON.stringify` 호출은 **266개**입니다. **단일 인자 191**(71.8%), **3인자 75**(28.2%)이고, 3인자는 전부 `(value, null, N)` 형태로 두 번째 인자가 `null`이었습니다 — **replacer 함수·배열을 쓴 곳은 0**입니다. 들여쓰기는 2칸 **62**·1칸 13입니다.
+
+세 가지 경계 처리가 눈에 띕니다.
+
+- **인라인 JSON의 escape — `streamscope/src/ui/panel.ts:19`–`:25`.** HTML 응답에 심는 `safeJson`은 `JSON.stringify` 결과의 `<`·`>`·`&`를 `\\u003c`·`\\u003e`·`\\u0026`으로, U+2028·U+2029를 `\\u2028`·`\\u2029`로 바꿉니다. `JSON.stringify`가 U+2028·U+2029를 그대로 남기기 때문에 스크립트가 깨지는 것을 막는 처리입니다.
+- **YAML/프론트매터용 escape — `plugin-tools/plugins/plugin-builder/build/adapters/base.js:83`–`:87`.** `safeJsonString`은 `JSON.stringify(v)` 뒤 U+2028/U+2029를 같은 방식으로 바꿉니다(`:47`–`:51`에서 `String.fromCharCode(0x2028)`로 정의). `needsYamlQuote`(`:67`–`:80`)가 공백+#·제어문자·라인 분리를 보면 이 함수로 YAML 스칼라를 인용합니다.
+- **부동소수점 왕복을 막는 reviver — `streamscope/src/diff.ts:88`.** `JSON.parse(event.argsDelta, (_key, value) => ...)`가 `typeof value === 'number' && !Number.isSafeInteger(value)`이면 `RangeError`를 던져, 회귀 게이트 비교 중 소수 숫자·안전 정수를 넘는 숫자의 반올림을 거부합니다(`:90`–`:94`). 29개 리포에서 `JSON.parse` reviver는 **이 1곳**입니다.
+
+또 하나, `ballroom/src/hook/protocol.ts:177`–`:184`의 `stableJson`은 객체 키를 `localeCompare`로 정렬하고 `undefined` 필드를 빼며 재귀로 들어가는 정규 JSON 직렬화를 직접 구현합니다 — 같은 도구 입력이면 플래그 순서가 달라도 같은 승인 해시가 나오게 하려는 것입니다. `JSON.stringify`의 replacer가 0인 대신 이런 정렬 함수로 같은 목표를 이룹니다.
+
+## 8. API·도구 계약 — MCP 도구 14개는 zod, JSON Schema 3개 중 런타임 1개
+
+**MCP 도구는 2개 리포 14개이고, 14개 전부가 zod `inputSchema`를 가집니다.** `agent-lounge/core/mcp.ts`의 7개(`:31` `list_rooms`, `:35` `room_info`, `:39` `read_inbox`, `:49` `ack`, `:53` `read_messages`, `:57` `post_message`, `:76` `set_status`)와 `sqlite-graph-mcp/src/mcp.ts`의 7개(`:126` `graph_index`, `:160` `graph_find`, `:190` `graph_walk`, `:232` `graph_plan`, `:264` `graph_orphans`, `:293` `graph_filter`, `:338` `graph_diff`)입니다. 둘 다 `@modelcontextprotocol/sdk`의 `McpServer.registerTool`에 zod 필드 스키마를 넘기고, SDK가 zod를 JSON Schema로 바꿔 `tools/list`에 싣고 호출 인자를 검증한 뒤 핸들러에 넘깁니다. 인자 상한(`limit` 1..200, `maxFiles` 1..50000, `attachments` 최대 3개 등)도 zod 스키마 안에 들어 있습니다.
+
+`mcp-dual`은 도구 서버가 아니라 JSON-RPC 변환·검사기이므로 `registerTool`이 없고, 대신 경계 파싱을 `mcp-dual/src/http.ts:52`의 `isJsonRpcMessage` 타입 가드와 `:183`–`:227`의 `parseJsonRpcBody`/`parseSseEvents`가 `try` + `unknown`으로 처리합니다 — **JSON.parse → 타입 가드** 패턴의 좋은 예입니다.
+
+**JSON Schema 파일은 3개지만 런타임에 이어지는 것은 1개입니다.** `plugin-tools/plugins/plugin-builder/build/schemas/v1/`에 `unified-spec.schema.json`·`marketplace-claude.schema.json`·`marketplace-codex.schema.json` 3개(`$defs` 보유, draft 2020-12)가 있습니다. 코드에서 실제로 읽는 파일은 `plugin-tools/plugins/plugin-builder/build/core/ir.js:7`의 `require('../schemas/v1/unified-spec.schema.json')` 하나이고, 그마저도 `ir.js:78`의 손으로 쓴 `validate()` 안 `:88`의 `for (const req of SCHEMA.required)`에서 **`required` 5개 키(`specVersion`·`name`·`version`·`description`·`targets`)만** 씁니다. 나머지 검증은 `ir.js` 422줄 중 57개의 `typeof`/`Array.isArray` 호출과 개별 `validateCommand`·`validateSkill`·`validateHook`·`validateMcp` 함수가 손으로 합니다. `marketplace-claude.schema.json`과 `marketplace-codex.schema.json`은 프로덕션·스크립트 코드에서 **참조 0**입니다(마켓플레이스 검증은 `plugin-tools/plugins/plugin-builder/build/core/validator.js:216`의 `JSON.parse` + 손 검사). 그런데 문서 `plugin-tools/plugins/plugin-builder/build/docs/DESIGN.md:223`은 `core/ir.js → UnifiedSpec (JSON, validated by schemas/v1/unified-spec.schema.json)`라고 적어 둡니다 — 선언과 런타임 사이의 드리프트입니다. `hook-event-compat.json`은 5곳(`ir.js:8`·`:56`, 어댑터 3파일)에서 읽어 최소 상태 확인만 합니다.
+
+**`$schema`를 선언하는 JSON은 12개입니다.** 설정 계약 8개(`developjik.dev/vercel.json`·`developjik.dev/biome.json`·`agent-lounge/vercel.json`·`agent-lounge/railway.json`·`confluence-export-desktop`·`confluence-studio` 각각의 `src-tauri/tauri.conf.json`·`src-tauri/capabilities/default.json`), MCP 레지스트리 매니페스트 1개(`sqlite-graph-mcp/server.json:2`), 그리고 plugin-tools JSON Schema 3개입니다. **OpenAPI·Swagger는 0**이고 GraphQL 스키마 파일도 없으며, `agent-ball/src/core/linear-adapter.ts:65`·`:79`·`:98`·`:129`의 GraphQL 쿼리 4개는 템플릿 문자열로 직접 쏘고 응답은 `:58`의 `convert()` 손 검사로 좁힙니다.
+
+**Astro content collection이 이 저장소 생태계의 가장 완결된 스키마 계약입니다.** `developjik.dev/src/content.config.ts:4`의 `defineCollection`이 `:5` `glob` 로더로 `src/content/posts/**/*.mdx`를 읽고 `:6`–`:17`의 zod 스키마가 `title`·`description`·`date`(`z.coerce.date()`)·`tags`·`series`·`seriesPart`·`updated`(`z.coerce.date().optional()`) 7필드를 검증합니다. 이 글 직전 시점에 게시글 171편(그중 `build-logs` 시리즈 50편)이 이 스키마로 빌드에 통과합니다. 계약 메타데이터로는 MCP의 PreToolUse 훅 입력도 있습니다 — `ballroom/src/hook/protocol.ts:161`의 `parseHookInput`이 Claude Code 형태와 일반 CLI 형태 다섯 갈래를 `isRecord`·`str` 가드로 읽고, stdin 자체는 `ballroom/src/hook/cli.ts:63`에서 `try` + 객체 확인을 거칩니다.
+
+## 9. 시간·숫자·인코딩 경계 — new Date 169·Date.parse 53·parseInt 18
+
+**날짜는 대부분 `new Date()`(현재 시각)와 `Date.parse()`(비교용) 두 갈래로 씁니다.** 프로덕션 `new Date(` 169회를 인자로 나누면 0인자 73(지금), 변수 56, 식 30, `Date.parse`/`Date.UTC` 인자 8, 숫자 리터럴 2입니다. `Date.parse(` **53회**는 7개 리포에 몰려 있습니다 — `ballroom` 22(`ballroom/src/util.ts:11`·`:19`, `ballroom/src/keeper.ts:65`·`:81`), `agent-ball` 21(`agent-ball/src/core/lock.ts:36`, `agent-ball/src/core/board.ts:97`), `assignment-map` 4, `damon-agent-core` 2, `skelekit` 2, `agent-eye` 1, `harness-bench` 1입니다. `NaN` 가드가 들어간 곳도 있습니다 — `agent-ball/src/core/records.ts:288`는 `Number.isNaN(Date.parse(raw.at))`로, `agent-ball/src/core/linear-adapter.ts:58`은 `Number.isFinite(Date.parse(raw.createdAt))`로 걸러내고, `ballroom/src/runner/damon.ts:176`은 `Date.parse(row.createdAt)`이 없으면 `Number.NaN`으로 둡니다. 반대로 `Date.parse` 결과를 그대로 정렬·비교에 쓰는 곳(`agent-ball/src/core/board.ts:97`, `ballroom/src/util.ts:19`)은 잘못된 ISO 문자열이 들어오면 `NaN` 비교로 항상 false가 되는 것에 의존합니다.
+
+`Date.now(` 199·`.toISOString(` 86은 각각 21개 리포에 퍼져 있습니다(`damon-chat-desk` 45, `agent-ui-guard` 35, `agent-lounge` 19 등). `Intl.DateTimeFormat`은 **3곳**뿐입니다 — `assignment-map/collector/coldscan.mjs:30`과 `assignment-map/collector/parsers/kaggle.mjs:20`이 `en-CA`와 `timeZone: 'Asia/Seoul'`로 KST 날짜를 뽑고, `agent-ball/src/ui/time.ts:18`은 로케일 미지정으로 상대 시간을 표시합니다. Rust `chrono::`는 21참조(`Utc::now` 8)이고, `parse_from_*`는 3곳 — `confluence-export-desktop/src-tauri/src/lib.rs:61`은 `parse_from_rfc3339(value).ok()`가 실패하면 `now - 24시간`(`:63`)으로 대신하고, `confluence-studio/src-tauri/src/damon/protocol.rs:292`·`:296`이 `%Y-%m-%d %H:%M:%S`와 RFC 3339를 차례로 시도합니다. `chrono-tz`는 `confluence-export-desktop`·`confluence-studio` 2곳에 있습니다.
+
+**숫자 경계는 `parseInt`에 기수를 지키고, `Number()`는 가드와 같이 씁니다.** 프로덕션 `parseInt(` **18회** 중 기수를 명시한 곳은 **16곳**(10: 9·16: 6·삼항 `hex ? 16 : 10`: 1)이고, 기수가 빠진 곳은 `notify-action-hub/notify-on-push/index.js:35`·`:36`의 `parseInt(core.getInput(...))` 2곳뿐입니다. `Number(` 260회와 함께 `Number.isFinite` 86·`Number.isInteger` 29·`Number.isNaN` 25가 붙어 변환 결과를 거릅니다.
+
+**base64·문자열 인코딩은 Web API와 Node `Buffer`가 반반입니다.** `atob(` 3곳(`agent-lounge/core/http.ts:122`·`agent-lounge/core/service.ts:2397`·`damon-agent-core/npm/client.mjs:895`), `btoa(` 4곳(`agent-lounge/core/crypto.ts:8`·`damon-agent-core/npm/client.mjs:891`·`damon-agent-core/src/ui.html:5763`·`spec-studio/apps/web/src/model/daemon.ts:454`), `Buffer.from(..., 'base64')` 디코드 **5곳**(`agent-ui-guard/src/transport.ts:82`·`ballroom/src/http.ts:340`·`mcp-dual/src/http.ts:133`·`spec-studio/apps/daemon/src/server.ts:261`·`spec-studio/apps/desktop/src/main/keychain.ts:60`), `.toString('base64')` 인코드 **9곳**(6개 리포; `mcp-dual/src/http.ts:126`·`spec-studio/packages/publish/src/confluence.ts:79`·`agent-eye/src/report/html.ts:78`·`ballroom/src/worker/api.ts:122` 등)입니다. `damon-agent-core/npm/client.mjs:895`의 `atob` 옆에는 “throws on invalid input — callers treat it as fatal” 주석이 있어 실패를 숨기지 않습니다. Rust는 `base64` 크레이트를 `damon-agent-core`(0.22)·`confluence-export-desktop`(0.23) 2곳에서 씁니다.
+
+## 10. 눈에 띄는 사례 — 긍정 8가지
+
+**1) `agent-eye` 수용 스펙 로더 — JSON/YAML·try·zod를 한 줄기로.** `agent-eye/src/run/spec.ts:3`에서 `yaml`을 들여와 `:125`에서 확장자로 `JSON.parse` 또는 `parseYaml`을 골라 `try`로 감싸고, 실패하면 `SpecError`로 “could not parse ...” 메시지를 던집니다(`agent-eye/src/run/spec.ts:127`). 결과는 `:129`의 `parseSpecObject` → `:114`의 `SpecSchema.safeParse`로 들어가고, zod 오류는 `formatZodError`(`:95`–`:105`)로 `path: message` 목록이 됩니다. JSON·YAML 두 문법과 zod 스키마 오류가 모두 같은 타입의 오류 메시지로 모입니다.
+
+**2) `spec-studio` 프로토콜 — zod `z.object` 128개와 경계 3곳.** `packages/protocol/src/command.ts:28`은 명령을 `z.discriminatedUnion('type', ...)`으로, `event.ts:12`도 이벤트를 판별 유니언으로 닫습니다. 데몬은 `apps/daemon/src/server.ts:205`의 `readBody`가 크기 상한을 걸고 `:222`에서 `JSON.parse`를 `unknown`으로 돌려주며, `:231`의 `asObject`가 객체 여부를 확인한 뒤 라우트가 `:427` `ProjectBundleSchema.safeParse(body.bundle)`·`:485` `CommandSchema.safeParse(body.command)`·`:356` `AiKeychainRequestSchema.parse(body)`로 스키마를 겁니다. AI가 뽑아낸 JSON은 `packages/ai/src/parse.ts:45`에서 `unknown`으로 읽고 `:58`·`:67`·`:76`에서 `AiGraphDraftSchema`/`AiDocDraftSchema`/`AiBriefDraftSchema`로 `safeParse`하며, 브라우저 저장소 복원도 `apps/web/src/model/storage.ts:21`·`:84`에서 스키마를 거칩니다.
+
+**3) MCP 도구 14개 전부 zod `inputSchema`.** `agent-lounge/core/mcp.ts:31`·`:76`과 `sqlite-graph-mcp/src/mcp.ts:125`·`:337`가 도구 정의와 인자 스키마를 한곳에 두고, SDK가 검증한 인자만 핸들러에 들어갑니다. `attachments` base64 상한·`limit` 범위·enum이 전부 zod에 선언돼 있어 별도 수동 검증 코드가 없습니다.
+
+**4) `mcp-dual` JSON-RPC 경계 — try + unknown + 타입 가드.** `mcp-dual/src/http.ts:52`의 `isJsonRpcMessage`가 `jsonrpc === '2.0'`과 `method`/`result`/`error` 보유를 검사하고, `:183`–`:227`의 `parseJsonRpcBody`·`parseSseEvents`가 `try` 안에서 `JSON.parse` → `unknown` → 필터/타입 가드로 메시지 배열만 돌려줍니다. JSON.parse의 출력을 바로 믿지 않는 모양새의 표본입니다.
+
+**5) `ballroom` — 요청 본문·훅 stdin·gate.json·stableJson.** `ballroom/src/http.ts:482`의 `readJson`은 스트림을 상한까지 읽고(`:487`), `:495`에서 `JSON.parse(raw) as unknown`을 객체 확인(`:496`–`:499`)으로 거른 뒤에만 반환합니다. 훅 입력은 `ballroom/src/hook/cli.ts:63`의 try+객체 확인을 지나 `ballroom/src/hook/protocol.ts:161`의 `parseHookInput`이 `isRecord`(`:105`)·`str`(`:109`)·`firstString`으로 다섯 가지 훅 페이로드 형태를 좁히고, 승인 해시는 `:177`–`:184`의 `stableJson`으로 키를 정렬해 만듭니다.
+
+**6) `streamscope` — tryJson·safeJson·reviver.** `streamscope/src/adapters/protocols.ts:27`의 `tryJson`은 첫 글자가 `{`·`[`·`"`·`t`·`f`·`n`·숫자·`-`인지 먼저 보고 `:35`에서 `try`로 `JSON.parse`해 `{ ok, value }`로 감습니다. 소비자는 `:41` `asRecord`·`:45` `str`·`:49` `num`으로 좁히고, 브라우저에 심는 JSON은 `streamscope/src/ui/panel.ts:19`의 `safeJson`으로 escape하며, 회귀 게이트의 숫자 비교는 `streamscope/src/diff.ts:88`의 reviver로 반올림을 막습니다.
+
+**7) `agent-ball` 어댑터 — 외부 응답을 손으로 좁히고 캐스트를 덮는다.** `agent-ball/src/core/github-adapter.ts:188`의 `parseJson`은 `try`로 감싸고 `:191`에서 `Array.isArray`를 확인하며 `:196`의 `toIssue`가 필드별 검사를 합니다. `agent-ball/src/core/linear-adapter.ts:30`의 `as any`는 바로 다음 `convert()`(`:58`)의 10여 조건과 `:91`의 댓글 메타 검사가 덮습니다. GitHub 코멘트의 JSON 레코드도 `agent-ball/src/core/records.ts:172`에서 try → `validateRecord`로 검증합니다.
+
+**8) 손 타입 가드의 꼼꼼함이 가장 큰 두 파일 — `livesay`와 `agent-ui-guard`.** `livesay/src/baseline.ts:84`의 `readAuditReports`는 `livesay.profiles/v1`·`tool.name === 'livesay'`·프로파일·7개 옵션 숫자·finding 6개 규칙·severity·budget·rulePatterns까지 한 `if`(`:91`–`:99`)에서 확인하고 실패 시 던집니다. `agent-ui-guard/src/trace.ts:93`의 `parseTrace`는 `tool`·`version`·`url`·`steps`를 확인하고 각 step을 기본값과 함께 정규화합니다. 라이브러리 없이 수십 필드 계약을 잡은 예로, zod 34곳의 대안적 전통입니다.
+
+## 11. 개선 후보와 트레이드오프 10가지
+
+1. **`plugin-tools`의 JSON Schema와 런타임 검증을 맞추거나, 문서를 낮추십시오.** `unified-spec.schema.json`·`marketplace-claude.schema.json`·`marketplace-codex.schema.json` 3개 중 `ir.js:7`이 읽는 1개도 `:88`의 `required` 5키만 쓰고, 422줄짜리 `validate()`는 `typeof`/`Array.isArray` 57번을 직접 부릅니다. marketplace 두 스키마는 코드 참조 0인데 `DESIGN.md:223`은 “validated by schemas/v1/unified-spec.schema.json”이라고 적습니다. 선택지: (a) `ajv` 같은 JSON Schema 검증기를 한 번 돌려 손 검사를 스키마로 흡수하거나, (b) 최소한 `SCHEMA.required`·`properties` 키 목록은 `Object.keys(SCHEMA.properties)`로 파생하고 marketplace 스키마를 `plugin-tools/plugins/plugin-builder/build/core/validator.js:216` 검증에 쓰거나, (c) 스키마를 문서용으로 명시하고 문서 문장을 고칩니다. 트레이드오프: (a)는 의존성 하나가 늘고, (b)는 손 검사 코드와 스키마의 이중 관리가 남고, (c)는 계약이 코드에 없다고 시인하는 것입니다.
+2. **`plugin-tools`의 맨몸 `JSON.parse` 5곳을 `try`로 감싸십시오.** `plugin-eval/src/core/metric-packs.js:63`(서브프로세스 stdout), `observed-usage.js:152`·`:167`(사용량 파일/JSONL), `files.js:78`(파일), `plugin-builder/build/core/ir.js:62`(스펙 load). 지금은 깨진 JSON이면 Node 스택만 남습니다. `try { ... } catch (e) { throw new Error("<file>: invalid JSON — " + e.message) }` 한 줄이면 CI 로그에서 어디서 깨졌는지 바로 보입니다. 트레이드오프: 없음(오류 메시지만 좋아짐).
+3. **`agent-lounge`의 요청 본문 타입을 `any` 대신 `unknown`으로 내리십시오.** `agent-lounge/core/http.ts:129`의 `readJson`은 `Promise<any>`이고 `:134`에서 `JSON.parse` 결과를 그대로 돌려주며, `:178`의 `obj`는 객체가 아니면 `{}`로 바꿔 버려 잘못된 본문이 빈 요청으로 행세합니다. `agent-lounge/web/src/lib/api.ts:49`의 `return json as T`와 `core/service.ts:2356`의 `const allowed: string[] = JSON.parse(room.allowed_categories)`도 같은 결입니다. `readJson`을 `Promise<unknown>`으로 바꾸고 호출부에서 `obj()` 대신 400을 던지면 잘못된 요청이 조용히 지나가지 않습니다. 트레이드오프: 서버 라우트 여러 곳에 객체 확인 1줄이 붙습니다.
+4. **`damon-chat-desk`의 WebSocket 프레임·저장소 복원을 좀 더 좁히십시오.** `damon-chat-desk/src/lib/rpc.ts:390`–`:394`의 `parseFrame`은 `JSON.parse(raw) as FrameShape` 뒤 객체인지만 봅니다 — `type`·`runId`·`seq` 타입은 TS에만 있습니다. `damon-chat-desk/src/lib/persistence.ts:34`의 `loadState`도 `conversations` 배열 여부만 확인하고 각 항목을 캐스팅합니다(`desk.ts:362`, `desk.ts:1163`, `openai.ts:249`도 cast). 최소 `typeof frame.type === 'string'` 가드나 zod `safeParse`를 붙이면 데몬 버전이 바뀔 때 UI가 깨진 상태로 남지 않습니다. 트레이드오프: 프레임마다 검증 비용(미미함).
+5. **`ballroom`의 제네릭 `parseJson<T>`를 계약별로 나누십시오.** `ballroom/src/util.ts:38`–`:41`의 `parseJson<T>`는 파싱 실패 시 fallback을 주지만 성공 시 `as T`로 모양을 보장합니다. 유일한 호출부 `ballroom/src/db.ts:303`이 DB의 `check_json` 컬럼을 이 함수로 읽습니다. 컬럼 모양이 바뀌면 타입은 거짓말을 하고 런타임은 fallback으로 숨깁니다. `parseJson` 옆에 `kind` 허용값만 확인하는 1줄 가드를 붙이면 충분합니다. 트레이드오프: 제네릭 유틸 하나가 특수화됩니다.
+6. **`harness-bench`의 저장소 JSON 캐스트 3곳에 검증을 붙이십시오.** `harness-bench/src/store.ts:168`·`:173`은 SQLite `payload`를 `JSON.parse(row.payload) as MinedTask`로, `:202`는 `readJsonl<T>`에서 줄마다 `JSON.parse(line) as T`로 캐스팅합니다. `readJsonl`은 깨진 줄을 건너뛰는 try가 있어 좋지만(`:200`–`:203`) 성공한 줄의 모양은 보지 않습니다. 벤치마크 결과 파일은 이 도구의 판정 근거이므로 `id`·`score` 정도만 확인하면 좋습니다. 트레이드오프: 벤치 실행마다 검증 비용이 조금 붙습니다.
+7. **`spec-studio`의 SQLite JSON 컬럼 10곳을 스키마 코덱 하나로 모으십시오.** `spec-studio/packages/store/src/sqlite-store.ts`에는 `JSON.parse` 13곳이 있고, 이 중 `:481`·`:613`·`:761`은 zod로 곧바로 검증하고, `:817`·`:875`는 `as { doc?: unknown }` 캐스트 뒤 `:818`·`:876`에서 `DocSchema.safeParse`를 돌리며, 나머지 8곳(`:309`·`:498`·`:561`·`:566`·`:579`·`:597`·`:686`·`:1599`)은 캐스트뿐입니다. `mapping.ts:61`의 `parseJson<T>`도 그렇습니다. DB가 내부 컨트랙트라 매번 zod를 돌리는 건 과할 수 있지만, 최소한 write/read를 거치는 `parseDocColumn<T>()` 같은 코덱 하나에 스키마를 물려 두면 마이그레이션 드리프트를 한곳에서 잡습니다. 트레이드오프: 핫 경로에 파싱 비용이 조금 늘어나고, 내부 컬럼까지 스키마를 유지해야 합니다.
+8. **`quick-xml`·`chrono`의 조용한 실패에 최소한의 흔적을 남기십시오.** `confluence-studio/src-tauri/src/confluence/convert.rs:94`의 `Err(_) => break`는 깨진 XHTML을 부분 나무로 돌려주고, `:77`의 `unwrap_or_default()`는 엔티티 해석 실패를 빈 문자열로, `:40`의 `.flatten()`은 잘못된 속성을 버립니다. `confluence-export-desktop/src-tauri/src/lib.rs:61`–`:63`의 chrono 파싱은 실패하면 “지금에서 24시간 전”으로 대체합니다. 조용히 반환값에만 의존하지 말고 카운터나 로그 한 줄을 남기면 데이터 손실을 찾을 수 있습니다. 트레이드오프: 로그·경고 상태가 전달 구조체에 한 필드를 더합니다.
+9. **`notify-action-hub`의 `parseInt` 2곳에 기수를 붙이고, `agent-ball`의 `as any`를 좁히십시오.** `notify-action-hub/notify-on-push/index.js:35`·`:36`만 기수 없이 `parseInt(core.getInput(...))`를 부릅니다. `agent-ball/src/core/linear-adapter.ts:30`의 `JSON.parse(text) as any`는 뒤 `convert()`의 손 검사가 덮지만, 타입이 `any`로 넓어져 선택 필드 오타가 컴파일러에 안 잡힙니다. `unknown`으로 받고 `convert(raw: unknown)`로 내리면 가드가 타입으로도 인정됩니다. 트레이드오프: 없음.
+10. **`assignment-map` 수집기의 맨몸 `JSON.parse` 16곳은 유지하되 오류 문맥을 붙이십시오.** `assignment-map/collector/*.mjs` 16곳과 파서 5곳(`parsers/daker.mjs:26`·`devpost.mjs:21`·`devto.mjs:33`·`hn.mjs:18`·`kaggle.mjs:25`)은 CI 소유의 저장소 데이터 파일과 외부 피드라 위험도는 낮고, 파서 5곳은 직후 `Array.isArray` 가드가 있습니다. 다만 파일 읽기 `JSON.parse`가 깨지면 스택에 파일 경로가 없습니다. `parseJsonFile(path)` 헬퍼 한 개로 감싸 경로를 메시지에 넣으면 실패한 소스를 바로 찾습니다. 트레이드오프: 수정 줄 수가 16곳으로 번집니다.
+
+## 12. 개선 우선순위 10줄
+
+1. **`plugin-tools` JSON Schema 드리프트 정리** — `ir.js:7`·`:88`의 런타임은 `required` 5키만 읽고 marketplace 스키마 2개는 0참조, 문서는 전체 검증한다고 적음.
+2. **`plugin-tools` 맨몸 `JSON.parse` 5곳에 try·오류 문맥** (`metric-packs.js:63`·`observed-usage.js:152`·`:167`·`files.js:78`·`ir.js:62`).
+3. **`agent-lounge` `readJson`의 `any`·`obj()→{}`·`api.ts:49` `as T`·`service.ts:2356` 맨몸 파싱 정리.**
+4. **`damon-chat-desk` `parseFrame`(`rpc.ts:390`)·`loadState`(`persistence.ts:34`) 최소 타입 가드.**
+5. **`spec-studio` SQLite JSON 컬럼 10캐스트를 스키마 코덱 하나로.**
+6. **`harness-bench` `store.ts:168`·`:173`·`:202` 캐스트에 최소 필드 검사.**
+7. **`ballroom` `parseJson<T>`(`util.ts:38`)·DB `check_json`(`db.ts:303`) 한 줄 가드.**
+8. **`quick-xml`(`convert.rs:40`·`:77`·`:94`)·`chrono`(`lib.rs:61`)의 조용한 대체에 로그·카운터.**
+9. **`notify-on-push` `parseInt` 기수 2곳(`index.js:35`·`:36`)과 `linear-adapter.ts:30` `as any`.**
+10. **스냅샷 갱신 때 `ep51_audit.py`를 다시 돌려 `unclassified 0 / stale 0`과 `163 == 163`·`54 == 54` 확인.**
+
+## 13. 검증 방법과 한계
+
+- **범위**: 2026-12-22 18시 15분경 KST, `developjik` 공개·비포크 리포 29개 기본 브랜치 `HEAD` — `Classy` `eb87864`(아카이브) · `agent-ball` `95bc496` · `agent-eye` `dc86884` · `agent-lounge` `8aa0edd` · `agent-ui-guard` `86d511f` · `agentleak` `e6c19f5` · `assignment-map` `9fcdaf9` · `ballroom` `a5b54f1` · `confluence-export-desktop` `4b1e054` · `confluence-studio` `f5e750d` · `damon-agent-core` `236f041` · `damon-chat-desk` `bbf0d74` · `developjik` `3ce4437` · `developjik-bootcamp-archives` `adce651` · `developjik-examy-archives` `99fe03b` · `developjik.dev` `a01e32a` · `harness-bench` `00d4c26` · `homebrew-tap` `a12e9e9` · `ksponco-goldentime` `81ff52d` · `livesay` `d2d3ccf` · `mcp-dual` `04d2c82` · `notify-action-hub` `59c230f` · `plugin` `8ce937e` · `plugin-tools` `824245d` · `proofshot` `f5bb449` · `skelekit` `9743580` · `spec-studio` `6cebcbd` · `sqlite-graph-mcp` `45db35b` · `streamscope` `cab5e71`.
+- **확인 방법**: 29개 리포를 §2의 `pinned-repos.txt` SHA로 얕게 클론해 체크아웃하고, 이 글 §2 코드 블록에서 `ep51_audit.py`(835줄)를 그대로 추출해 실행한 출력이 본문 수치와 일치함을 확인했습니다 — `[SCOPE] pinned repos 29 | HEAD SHA verified 29/29`, `[SCOPE] tracked files 2932 | non-vendor files 2713`, `[JSONPARSE] prod script raw 168 | 실행 코드 163`, `[JSONPARSE] 분류 zod 9·unknown 14·cast 51·try-only 56·bare 33`, `[STRINGIFY] prod calls 266 | 1-arg 191 | 3-arg 75`, `[RUST] derive Deserialize 162 | Serialize 135`, `[CONTRACT] MCP sdk repos 2 | registerTool 14`, `[CHECK] BARE_VERDICTS: candidates 33 | classified 33 | unclassified 0 | stale 0`, `[CHECK] JSON.parse 분류 합계 163 == 163 (True)`, `[CHECK] Rust serde_json parse 처리 합계 54 == 54 (True)`. 본문의 `repo/path:line` 인용 토큰 129개(고유 109)는 전부 실존 파일과 줄 범위를 대조했습니다.
+- **확인하지 못한 것·한계**: (1) **정적 텍스트 분석**입니다 — `tsc`나 리포를 실행해 타입 오류·런타임 파싱 실패를 재현한 것이 아닙니다(의존성 설치 없이 클론한 원문만 읽음). (2) **렉서가 문자열·주석·템플릿을 지웠습니다** — `JSON.parse` raw 168과 실행 코드 163의 차이 5회 중 `damon-chat-desk/src/lib/scenarios.ts:66`·`:173`은 시나리오 픽스처 문자열이고, `streamscope/src/ui/panel.ts:244`·`:328`(2회)은 템플릿 리터럴 HTML `<script>` 안의 **브라우저 인라인 스크립트**입니다. 뒤의 3회는 실제 실행되지만 JS 파일의 실행 코드 스캔에서 빠졌으므로 163에 포함되지 않았습니다(포함하면 166). (3) **분류는 우선순위 휴리스틱**입니다 — `zod` → `unknown` → `cast` → `try-only` → `bare` 순으로 한 칸에 배정했고, `try` 안 지표 94는 별도로 셉니다. `unknown`은 `as unknown`·`: unknown`·`as { doc?: unknown }` 같은 제네릭 필드 모두를 손으로 잡은 것입니다. 맨몸 33곳은 `BARE_VERDICTS`로 입력원을 손분류해 `unclassified 0 / stale 0`을 확인했습니다. (4) **버킷은 경로 기반**입니다 — `assignment-map/collector/*.mjs` 수집 스크립트는 기본 버킷이 `prod`로 잡히고(16+5=21곳), `spec-studio/packages/publish/src/testing/mock-confluence.ts`도 `prod`입니다. Rust는 `#[cfg(test)]` 블록을 걷어냈고, 한 파일 안에 테스트가 섞인 곳(예: `confluence-studio/src-tauri/src/damon/protocol.rs:460`)은 비테스트 코드만 셉니다. (5) **출현 횟수(token) 기반**이라 의미 분석이 아닙니다 — 래퍼에 전달되는 값(`livesay/src/cli.ts:246`의 `JSON.parse` 결과가 `readAuditReports`로 가는 것)은 wrapper-guard로 손분류했고, `agent-eye/src/run/spec.ts:125`의 결과가 `parseSpecObject`→`SpecSchema.safeParse`로 가는 것은 `ZOD_EXTRA`로 보정했습니다. (6) **MCP 도구 14개의 zod 검증은 SDK 내부**에서 일어나므로 `safeParse`/`parse` 34곳에 포함되지 않습니다 — `registerTool` 14와 `inputSchema` 14로 셉니다. (7) **아카이브 `Classy` 포함** — 벤더 `face-api.min.js`·`RTC_*`는 제외했고 `Classy` 자체 파일만 셉니다.
+
+이번 29개 리포의 스키마·직렬화·계약을 가로지르면 그림이 또렷합니다. **런타임 검증은 zod 4개 리포·정의 137 `z.object`에만 있고, 나머지는 `typeof` 690·`Array.isArray` 270·타입 서술 함수 33이 담당합니다.** `JSON.parse` 163곳은 `try` 94곳·캐스트 51곳·unknown 14곳·zod 9곳·맨몸 33곳으로 갈리고, `JSON.stringify` 266호출 중 replacer는 0, U+2028/2029 escape는 2파일, reviver는 1곳입니다. **MCP 14개 도구와 Astro content collection은 zod 스키마로 계약을 닫은 좋은 예**이고, 반대로 **plugin-tools JSON Schema 드리프트**(런타임 1/3)·plugin-eval 맨몸 파싱 4곳·agent-lounge 요청 본문 `any`가 다음에 다듬을 지점입니다.
+
+- 함께 보기: [비동기·동시성·리소스 정리 횡단 실측기](/posts/async-concurrency-cleanup-cross-repo-audit) · [보안 코딩·공격 표면 횡단 실측기](/posts/appsec-coding-patterns-cross-repo-audit) · [에러 처리·로깅·관측성 횡단 실측기](/posts/error-handling-logging-cross-repo-audit) · [CLI·설정·종료 코드 횡단 실측기](/posts/cli-config-exit-code-cross-repo-audit) · [테스트 스택·CI 게이트 횡단 실측기](/posts/test-stack-ci-gates-cross-repo-audit) · [README·문서 드리프트 횡단 실측기](/posts/readme-doc-drift-cross-repo-audit)
