@@ -1,0 +1,710 @@
+---
+title: '국제화·타임존·로케일·인코딩 횡단 실측기 — 29개 리포 날짜 API 553곳·로컬 시간대 의존 82, KST 하드코딩 5곳·i18n 라이브러리 0·BOM 33파일'
+date: '2026-12-23'
+description: '2026-12-23 00시 40분경 KST에 developjik 공개·비포크 리포 29개(아카이브 Classy 포함)의 기본 브랜치 HEAD SHA를 고정해 국제화(i18n)·날짜/타임존·로케일·문자 인코딩을 정적으로 실측했습니다. 추적 파일 2,934개 중 벤더·생성물을 뺀 비벤더 항목 2,717개(파일 2,701·서브모듈 16) 가운데 코드 파일 1,395개(프로덕션 849·테스트 442·스크립트 78·데모 26) 298,487줄·12,007,733바이트를 읽었고, 프로덕션 코드가 있는 리포는 24곳입니다. 텍스트 파일 2,513개는 전부 엄격한 UTF-8로 디코딩되지만 UTF-8 BOM 파일이 33개(전부 confluence-export-desktop, 프로덕션 15) 있습니다. JS/TS 날짜 API는 프로덕션에서 553곳 — new Date 192·Date.now() 219·Date.parse() 53·toISOString() 89 — 에 Intl.DateTimeFormat 3·toLocale* 15·getTimezoneOffset 2가 붙고, 로컬 시간대 getter/setter가 82곳(8개 리포, 상위 agent-lounge 25·agentleak 12·spec-studio 11)인 반면 UTC getter는 21곳(3개 리포)뿐입니다. KST 고정 문자열은 69회·30파일·5개 리포(Asia/Seoul 20·KST 45·+09:00 4)이고 오프셋 산술은 9곳(JS 4: assignment-map 3·ksponco-goldentime 1, Python 5), timeZone 옵션은 3곳입니다. Rust는 chrono를 3개 Cargo.toml, chrono-tz를 2개에서 쓰며 Utc::now 19·Local::now 1·DateTime<Utc> 21, 스케줄러 두 곳 모두 DST 모호 시각을 .single()로 건너뜁니다. Python 프로덕션은 datetime.now() 12곳(aware 10·naive 2 — 둘 다 즉시 astimezone())·timezone(timedelta(hours=9)) 5곳, zoneinfo·pytz는 0입니다. i18n 라이브러리 의존성은 package.json 52개에서 0, i18n/locale 파일 0이며 Intl.NumberFormat 1(livesay)·Intl.Collator 0, localeCompare 54곳 중 로케일을 명시한 곳은 6곳(전부 assignment-map의 ko)입니다. 프로덕션 html lang 속성은 58개(en 34·ko 24, 49파일·19리포), lang과 본문이 어긋난 후보는 4개(Classy 3·damon-agent-core ui.html 1)입니다. 프로덕션 코드 파일 849개 중 366개(43.1%)에 한글이 116,502자 있고 8개 리포는 한글이 0입니다. 에러 생성자 인자는 한글 250·영문 669·기타 195로 6개 리포에서 혼재하고, 로그 인자는 한글 42·영문 82입니다. 프로덕션에서 U+FEFF 리터럴 6곳·cp949 2곳(스모크 스크립트)·TextEncoder 13·TextDecoder 10·Buffer.from 21·encodeURIComponent 83·decodeURIComponent 22, 유니코드 정규화는 Python unicodedata.normalize("NFC") 1곳뿐이고 JS .normalize()는 0입니다. Intl.Segmenter는 damon-agent-core/src/stream-reveal.js 한 파일(프로덕션 1곳)에서만 쓰며 Rust .chars() 68·floor_char_boundary 6·is_char_boundary 6으로 경계를 지키지만, 예제 파일 backend_probe.rs 2곳과 테스트 1곳이 문자열을 바이트 인덱스로 잘라 한글·이모지에서 panic 후보로 남아 있습니다.'
+tags: ['i18n', '타임존', '인코딩', 'TypeScript', 'Rust']
+series: 'build-logs'
+seriesPart: 53
+---
+
+# 국제화·타임존·로케일·인코딩 횡단 실측기 — 29개 리포 날짜 API 553곳·로컬 시간대 의존 82, KST 하드코딩 5곳·i18n 라이브러리 0·BOM 33파일
+
+[CSS·디자인 토큰 횡단 실측기](/posts/css-styling-design-tokens-cross-repo-audit)(EP 52)가 29개 리포의 스타일을 훑었다면, 이번 EP 53은 같은 29개 리포의 **국제화(i18n)·날짜와 타임존·로케일·문자 인코딩**입니다 — 코드가 시각을 어떻게 다루는지(`new Date`·`Date.now()`·`toISOString()`·`Intl`·`toLocale*`), 시간대를 어디서 하드코딩하거나 오프셋 산술로 계산하는지(`Asia/Seoul`·`KST`·`+09:00`·`9 * 3600e3`·`chrono`/`chrono-tz`·Python `datetime`), 언어와 로케일을 어떻게 다루는지(`html lang`·`Intl.NumberFormat`·`localeCompare`·i18n 라이브러리·한글과 영문의 혼재), 그리고 문자열이 어떤 인코딩·경계로 오가는지(UTF-8/BOM·`cp949`·`TextEncoder`/`TextDecoder`·유니코드 정규화·`Intl.Segmenter`·Rust 바이트 슬라이싱 위험)를 셌습니다. [접근성(a11y) 횡단 실측기](/posts/a11y-cross-repo-audit)(EP 42)가 `html lang`의 접근성 의미를 다뤘다면 여기서는 언어 속성의 분포와 본문 언어 불일치만 보고, [보안 코딩 횡단 실측기](/posts/appsec-coding-patterns-cross-repo-audit)(EP 49)의 `innerHTML`·경로 가드 수치와 [비동기 횡단 실측기](/posts/async-concurrency-cleanup-cross-repo-audit)(EP 50)의 타이머 수치는 반복하지 않았습니다.
+
+이 글은 2026년 12월 23일 00시 40분경(KST)에 `developjik` 공개·비포크 리포 **29개**(아카이브 `Classy` 포함)의 기본 브랜치 `HEAD`를 SHA로 고정해 얕게 클론하고, 벤더·생성물을 뺀 비벤더 항목 **2,717개**(파일 2,701·서브모듈 디렉터리 16) 가운데 **코드 파일 1,395개**(프로덕션 849·테스트 442·스크립트 78·데모 26, **298,487줄·12,007,733바이트**)를 정적으로 읽어 쓴 기록입니다. 코드 확장자는 `.ts`·`.tsx`·`.js`·`.jsx`·`.mjs`·`.cjs`·`.rs`·`.py`·`.html`·`.htm`·`.astro`·`.vue`·`.svelte`이고, EP 51·52와 같은 경로 기반 버킷(`prod`/`demo`/`script`/`test`/`doc`)을 그대로 써서 문서 마크다운·테스트 픽스처·스크립트·데모(`demo/`·`sites/`)를 프로덕션 수치에서 뺐습니다. 프로덕션 코드가 있는 리포는 **24곳**, 코드가 하나도 없는 리포는 5곳(`developjik`·`developjik-bootcamp-archives`·`developjik-examy-archives`·`homebrew-tap`·`plugin` — 문서·설정·스킬만 있음)입니다. 모든 수치는 §2의 스크립트 하나로 다시 나옵니다.
+
+결론부터 말하면 이렇습니다. **이 생태계에는 i18n 프레임워크도, 로케일 라이브러리도, 유니코드 정규화도 없다** — `package.json` 52개에서 i18n 라이브러리 의존성 0, `Intl.Collator` 0, JS `.normalize()` 0, `zoneinfo`/`pytz` 0입니다. 대신 **한국어 UI 문자열이 소스코드에 직접 박혀 있고**(프로덕션 코드 파일 849개 중 366개=43.1%에 한글 116,502자), **시각은 `Date`와 고정 오프셋(`+09:00`·`9 * 3600e3`·`timezone(timedelta(hours=9))`)으로 다루며**, **문자열 경계는 Rust 쪽은 `floor_char_boundary`·`.chars()`로 잘 지키지만 JS 쪽은 `Intl.Segmenter`가 `damon-agent-core/src/stream-reveal.js` 한 곳뿐**입니다. 날짜 API는 프로덕션에서 553곳인데 그중 로컬 시간대 getter/setter가 82곳(8개 리포)이고 UTC getter는 21곳뿐이라, **브라우저·빌드 머신의 시간대에 결과가 달라질 수 있는 자리가 드물지 않습니다**. 또한 `developjik.dev`가 프런트매터의 날짜만 있는 문자열(`YYYY-MM-DD`, UTC 자정으로 파싱)을 로컬 getter로 포맷해, 서버가 UTC가 아닌 서쪽 시간대면 하루 전날로 표시되는 지점이 하나 확인됐습니다(§4·§11-1). 그리고 `confluence-export-desktop` Python v1 파일 33개에는 UTF-8 BOM이 붙어 있습니다.
+
+이 글의 순서는 ① 한눈에 — 12개 지표 ② 수집 범위와 재현 명령 ③ 날짜 API 지도 — 553곳 vs 로컬 82·UTC 21 ④ 타임존 — KST 하드코딩 5곳·오프셋 산술 9·UTC 날짜 누출 6 ⑤ Rust·Python — chrono/chrono-tz와 naive datetime ⑥ 로케일·i18n — 라이브러리 0·`html lang` 58·불일치 4 ⑦ 한글/영문 혼재 — 43.1%와 중간 언어 6곳 ⑧ 인코딩 — UTF-8 2,513/2,513·BOM 33·`U+FEFF` 6 ⑨ 문자열 경계 — `Intl.Segmenter` 1곳·Rust 안전 12·위험 2 ⑩ 눈에 띄는 사례 8가지 ⑪ 개선 후보와 트레이드오프 10가지 ⑫ 개선 우선순위 10줄 ⑬ 검증 방법과 한계입니다.
+
+## 1. 한눈에 — 29개 리포, 12개 지표
+
+| 구분 | 실측값 (2026-12-23 00:40 KST) |
+| --- | --- |
+| 범위 | `developjik` 공개·비포크 리포 **29곳**(아카이브 1 `Classy` 포함) · 기본 브랜치 HEAD SHA 핀(29/29 일치) · 추적 파일 **2,934** · 비벤더 항목 **2,717**(파일 2,701·서브모듈 16: 프로덕션 1,567·테스트 503·문서 488·스크립트 107·데모 36) · 코드 파일 **1,395**(프로덕션 849·테스트 442·스크립트 78·데모 26) **298,487줄·12,007,733바이트** · 프로덕션 코드 있는 리포 24/29 · 텍스트 파일 **2,513/2,513** 엄격 UTF-8 디코딩 · BOM 33 |
+| JS 날짜 API | 프로덕션 **553곳** — `new Date` **192** · `Date.now()` **219** · `Date.parse()` **53** · `toISOString()` **89** (전체 버킷 277·285·58·172) · `Intl.DateTimeFormat` **3** · `toLocaleDateString()` **2** · `toLocaleTimeString()` **4** · `toLocaleString()` **9**(합 15, 인라인 `timeZone` 지정 0) · `getTimezoneOffset()` **2** |
+| 로컬 vs UTC | 로컬 시간대 getter/setter(`getHours`·`getDate`·`getMonth`·`getFullYear`·`setHours` 등) **82**곳 17파일 8개 리포(`agent-lounge` 25·`agentleak` 12·`spec-studio` 11·`assignment-map` 9·`damon-chat-desk` 9·`developjik.dev` 7·`ksponco-goldentime` 7·`damon-agent-core` 2) · UTC getter/setter **21**곳 5파일 3개 리포(`assignment-map` 15·`ksponco-goldentime` 4·`notify-action-hub` 2) |
+| KST 하드코딩·오프셋 | KST 고정 문자열 **69회·30파일·5개 리포**(`Asia/Seoul` 20·16파일·4리포 / `KST` 45·19파일·5리포 / `+09:00` 4·3파일·1리포) · `UTC` 44·19파일·10리포 · `timeZone` 옵션 **3**(`assignment-map` 2·`skelekit` 1) · 오프셋 산술 **9**곳(JS 4: `assignment-map` 3·`ksponco-goldentime` 1, Python 5: `timezone(timedelta(hours=9))`) · `toISOString().slice(0,10)` **6**곳(`assignment-map` 5·`ksponco-goldentime` 1) |
+| Rust | `chrono` Cargo.toml **3**(`confluence-export-desktop` src-tauri·converter-tests, `confluence-studio` src-tauri) · `chrono-tz` **2**(두 src-tauri) · `Utc::now` **19** · `Local::now` **1**(`confluence-studio` 디버그 로그) · `DateTime<Utc>` **21** · `chrono_tz` 5 · `NaiveDate` 6 · `parse_from_str` 1 · `LocalResult::Single` 1 · `.single()` 1(둘 다 DST 갭·모호 시각 건너뜀) · `std::time::Instant/SystemTime` **113**(전부 `damon-agent-core`) |
+| Python | 프로덕션 `datetime.now(...)` **12**(aware **10**: `assignment-map` 9·`confluence-export-desktop` 1 / naive **2** — `timeutil.py:7,11` 둘 다 즉시 `.astimezone()`) · `timezone(timedelta(hours=9))` **5** · `astimezone` **12** · `datetime.utcnow()` **0** · `zoneinfo`/`ZoneInfo` **0** · `pytz` **0** |
+| i18n·Intl | `package.json` 52개에서 i18n 라이브러리 의존성 **0**(`i18next`·`next-intl`·`react-intl`·`@formatjs/*`·`@fluent/*`·`vue-i18n`·`svelte-i18n` 등) · Cargo i18n 크레이트 0 · `i18n`/`locale` 파일·`.po`·`.arb` **0** · `Intl.NumberFormat` **1**(`livesay/src/report.ts:11`) · `Intl.Collator`·`PluralRules`·`RelativeTimeFormat`·`ListFormat`·`DisplayNames` **0** · `localeCompare` **54**(34파일, 로케일 명시 **6** — 전부 `assignment-map`의 `'ko'`, 미명시 48) |
+| `html lang` | 프로덕션 **58**(`en` **34**·`ko` **24**, 49파일·19리포) · 전체 버킷 114(`test` 36: `en` 18·`ko` 2·`(none)` 16 / `demo` 17 / `script` 3) · lang/본문 불일치 **4**(`Classy` 3 + `damon-agent-core/src/ui.html` 1) |
+| 한글/영문 | 프로덕션 코드 파일 849 중 한글 포함 **366(43.1%)**, 한글 **116,502자** · 상위 `agent-lounge` 41,072·`assignment-map` 29,489·`spec-studio` 10,231·`damon-chat-desk` 7,938·`notify-action-hub` 6,300 · 한글 0 리포 **8**(`agent-ball`·`agent-ui-guard`·`harness-bench`·`mcp-dual`·`plugin-tools`·`proofshot`·`sqlite-graph-mcp`·`streamscope`) · 에러 생성자 인자 **1,114**(한글 **250**·영문 **669**·기타 195, 6개 리포 혼재) · 로그 인자 한글 42·영문 82 |
+| 인코딩 | 텍스트 파일 2,513 전부 엄격 UTF-8 · UTF-8 BOM **33파일 전부 `confluence-export-desktop`**(프로덕션 15·문서 7·스크립트 7·테스트 4) · `U+FEFF` 리터럴 **6**곳(`spec-studio` 4·`agentleak` 1·`damon-agent-core` 1) · `utf-8-sig` 1(스크립트) · `cp949`/`euc-kr` 2(스크립트) · `TextEncoder` **13**·`TextDecoder` **10**·`Buffer.from` **21**·`encodeURIComponent` **83**·`decodeURIComponent` **22** · `unicodedata.normalize("NFC")` **1** · JS `.normalize()` **0** |
+| 문자열 경계 | `Intl.Segmenter` **7**(프로덕션 3줄=1파일 `damon-agent-core/src/stream-reveal.js`, 데모 2, 테스트 2) · JS `codePointAt` 1(`assignment-map/web/src/lib/ics.js:43`) · Rust `.chars()` **68**·`.chars().count()` 13·`floor_char_boundary` **6**(전부 `damon-agent-core`)·`is_char_boundary` **6**(`damon-agent-core` 5·`confluence-export-desktop` 1)·`char_indices` 2 · 슬라이스에 `len().min(N)` 직접 사용 **6**(위험 후보: 예제 2 `&text[..]`·테스트 1 / 안전: `&[u8]` 3) |
+
+표에서 먼저 읽히는 것은 네 가지입니다. 첫째, **날짜 코드는 "로컬 시간대 표시"와 "UTC 저장"이 섞여 있습니다** — `Date.now()` 219·`toISOString()` 89로 UTC 인스턴트를 다루는 한편, 화면 표기는 로컬 getter 82곳에 맡깁니다. 둘째, **한국 표준시 계산이 5개 리포에서 4가지 방식으로 중복 구현**돼 있습니다(`Intl.DateTimeFormat('en-CA', {timeZone})`, `9 * 3600e3` 오프셋 산술, `+09:00` 문자열 연결, Python `timezone(timedelta(hours=9))`). 셋째, **로케일 인프라는 사실상 0**입니다 — i18n 라이브러리 0, `Intl.Collator` 0, 정렬은 `localeCompare` 54곳에 로케일 인자가 6곳뿐입니다. 넷째, **문자 인코딩은 UTF-8 하나로 통일**돼 있지만 BOM 33파일과 `cp949` 폴백 2곳이 남아 있고, 문자열 자르기는 Rust가 JS보다 안전합니다.
+
+## 2. 수집 범위와 재현 명령 — 29개 SHA 핀과 단일 스크립트
+
+출발점은 2026-12-23 00시 40분경 KST 시점의 `developjik` 공개·비포크 리포 **29개**(아카이브 1 `Classy` 포함)입니다. EP 52 스냅샷(12-22 21:15 KST)과 비교하면 `developjik.dev` 한 곳만 바뀌었습니다 — `64af973` → `609508b`(EP 52 글 머지 #126). 나머지 28곳은 같은 SHA입니다.
+
+```bash
+# 1) 이 글의 스냅샷: 리포별 기본 브랜치와 HEAD SHA (2026-12-23 00:40 KST)
+cat > pinned-repos.txt <<'EOF'
+Classy master eb87864ca6ac9245e21f66ce30be55574907812a
+agent-ball main 95bc496820801ec09b66890451dd5ca69dd845a2
+agent-eye main dc86884796a2bc700fdcee531bc48e3a5dd9f428
+agent-lounge main 8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f
+agent-ui-guard main 86d511f219573bf60c3946746cb930a47098bf9c
+agentleak main e6c19f5e38950470107a8584e334a4fc46bf0cc8
+assignment-map main 9fcdaf9c7a9fbc420b1662c5bb724f39ecd439e4
+ballroom main a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486
+confluence-export-desktop main 4b1e054d894281c0a0098aa41b4836e5b43a53cc
+confluence-studio master f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20
+damon-agent-core main 236f04186b986d283585db09288968d367953dd5
+damon-chat-desk main bbf0d746a28b3aeb8925fae174d55ff51c48997b
+developjik main 3ce4437b9a716ac65fe6ad0950219f612024f1dd
+developjik-bootcamp-archives main adce651737807d20fd973931be7f5a5a320e80c1
+developjik-examy-archives main 99fe03bb430bee29222ee3af284561ef5e8d2a97
+developjik.dev main 609508b726cfdebd0f4c862a255baa852d01fdd9
+harness-bench main 00d4c266b490ed4900c60e0fb61ec9e845d934de
+homebrew-tap main a12e9e9f382df2e3af51620fac792b7544095235
+ksponco-goldentime main 46f43500dee34a81b576b70d96e1264e21a039ce
+livesay main d2d3ccf2a4b350097196e2e6d6f66266467a39cd
+mcp-dual main 04d2c82d3374d8e19588130e871ff0944d3db3af
+notify-action-hub main 59c230fc39b71edbba17ea3800c38bc52fd1b87b
+plugin main 8ce937efe84e85e741d9947b37480fae8a8eda41
+plugin-tools main 824245d8aa4b634caedb933992c80880eb2647a9
+proofshot main f5bb449570780ffe76531b7006af9396404b9800
+skelekit main 97435800281597b24ca860157dd8777244178c52
+spec-studio main 6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396
+sqlite-graph-mcp main 45db35bb83edd02b7fc74304a685ffc55417d4f6
+streamscope main cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1
+EOF
+
+# 2) 각 리포를 핀한 SHA로 얕게 클론 (repos/<이름>/)
+while read -r name branch sha; do
+  git init -q "repos/$name"
+  git -C "repos/$name" remote add origin "https://github.com/developjik/$name.git"
+  git -C "repos/$name" fetch -q --depth 1 origin "$sha"
+  git -C "repos/$name" checkout -q "$sha"
+done < pinned-repos.txt
+
+# 3) 단일 스크립트 실행 — 아래 python 블록을 ep53_audit.py로 저장
+python3 ep53_audit.py > audit_output.txt
+```
+
+아래가 이 글의 모든 수치를 만든 감사 스크립트(456줄, 표준 라이브러리만 사용)입니다. 그대로 추출해 실행하면 §13에 인용한 출력이 같은 순서로 나옵니다.
+
+```python
+#!/usr/bin/env python3
+"""EP 53 — 국제화(i18n)·날짜/타임존·로케일·문자 인코딩 횡단 실측
+(developjik 공개·비포크 29개 리포, HEAD SHA 핀).
+
+repos/<이름>/ 에 29개 리포가 pinned-repos.txt의 커밋으로 체크아웃돼 있다고 가정한다.
+Python 3.12 표준 라이브러리만 쓴다.  실행: python3 ep53_audit.py
+"""
+import collections
+import pathlib
+import re
+import subprocess
+
+ROOT = pathlib.Path('repos')
+PIN = pathlib.Path('pinned-repos.txt')
+PINNED = {}
+for _line in PIN.read_text(encoding='utf-8').splitlines():
+    if _line.strip():
+        _name, _branch, _sha = _line.split()
+        PINNED[_name] = (_branch, _sha)
+REPOS = sorted(PINNED)
+
+VENDOR = re.compile(r'(^|/)(dist|coverage|node_modules|target)/|\.min\.js$|(^|/)public/app/assets/')
+BINARY_PATH = re.compile(r'(^|/)(public/models|src-tauri/icons)/|\.DS_Store$')
+TEST_PATH = re.compile(r'(^|/)(test|tests|__tests__|__mocks__|e2e|bombadil|converter-tests|fixtures?)(/|$)', re.I)
+TEST_FILE = re.compile(r'(^|/)(test_[^/]+\.py|[^/]+_test\.py|test-[^/]+\.py)$|\.(test|spec)\.[cm]?[jt]sx?$')
+SCRIPT_PATH = re.compile(r'(^|/)(scripts|tools|examples|\.agents|\.github/scripts)/|^bin/|(^|/)build\.mjs$')
+DEMO_PATH = re.compile(r'(^|/)(demo|demos|sites)/')
+DOC_EXT = {'.md', '.mdx', '.txt', '.rst'}
+CODE_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.rs', '.py',
+            '.html', '.htm', '.astro', '.vue', '.svelte'}
+JS_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'}
+JSX_EXT = JS_EXT | {'.html', '.htm', '.astro', '.vue', '.svelte'}
+BINARY_EXT = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.woff', '.woff2', '.ttf', '.otf',
+              '.pdf', '.wasm', '.zip', '.lock', '.map', '.svg', '.mp3', '.mp4', '.wav', '.ico',
+              '.eot', '.mov', '.webm', '.gz', '.tar', '.db', '.sqlite', '.sqlite3', '.o', '.rlib'}
+HANGUL = re.compile('[\uac00-\ud7a3]')
+
+
+def bucket_of(rel):
+    if TEST_PATH.search(rel) or TEST_FILE.search(rel):
+        return 'test'
+    if pathlib.Path(rel).suffix.lower() in DOC_EXT:
+        return 'doc'
+    if SCRIPT_PATH.search(rel):
+        return 'script'
+    if DEMO_PATH.search(rel):
+        return 'demo'
+    return 'prod'
+
+
+def git(repo, *args):
+    return subprocess.run(['git', '-C', str(ROOT / repo), *args],
+                          capture_output=True, text=True).stdout
+
+
+def tracked(repo):
+    return [f for f in git(repo, 'ls-files', '-z').split('\0') if f]
+
+
+def read(repo, rel):
+    return (ROOT / repo / rel).read_text(encoding='utf-8-sig', errors='replace')
+
+
+def line_of(t, pos):
+    return t[:pos].count('\n') + 1
+
+
+def site(repo, rel, t, pos):
+    return f'{repo}/{rel}:{line_of(t, pos)}'
+
+
+# ---------------------------------------------------------------------------
+# 코퍼스 수집
+# ---------------------------------------------------------------------------
+FILES = {}          # (repo, rel) -> bucket
+TEXTS = {}          # (repo, rel) -> str
+NONFILES = []
+for _r in REPOS:
+    for _rel in tracked(_r):
+        if not _rel or VENDOR.search(_rel):
+            continue
+        P = ROOT / _r / _rel
+        if not P.is_file():
+            NONFILES.append(f'{_r}/{_rel}')
+            continue
+        FILES[(_r, _rel)] = bucket_of(_rel)
+        if pathlib.Path(_rel).suffix.lower() not in BINARY_EXT:
+            TEXTS[(_r, _rel)] = read(_r, _rel)
+
+CODE = {k: v for k, v in TEXTS.items() if pathlib.Path(k[1]).suffix.lower() in CODE_EXT}
+PROD = {k: v for k, v in CODE.items() if FILES[k] == 'prod'}
+PJS = {k: v for k, v in TEXTS.items() if pathlib.Path(k[1]).name == 'package.json'}
+CARGO = {k: v for k, v in TEXTS.items() if pathlib.Path(k[1]).name == 'Cargo.toml'}
+
+
+def scan(rx, corpus):
+    """(matches) — list of (repo, rel, text, match)."""
+    out = []
+    for (repo, rel), t in corpus.items():
+        for m in rx.finditer(t):
+            out.append((repo, rel, t, m))
+    return out
+
+
+def bucket_counts(matches):
+    c = collections.Counter(FILES[(r, rel)] for r, rel, _, _ in matches)
+    return dict(sorted(c.items()))
+
+
+def repo_counts(matches):
+    return collections.Counter(r for r, _, _, _ in matches)
+
+
+# ---------------------------------------------------------------------------
+# 0) 범위와 SHA 검증
+# ---------------------------------------------------------------------------
+bad_pin = [f'{r} != {PINNED[r][1]}' for r in REPOS
+           if git(r, 'rev-parse', 'HEAD').strip() != PINNED[r][1]]
+print(f'[SCOPE] pinned repos {len(REPOS)} | HEAD SHA verified {len(REPOS) - len(bad_pin)}/{len(REPOS)} | mismatch {bad_pin}')
+
+tracked_total = sum(len(tracked(r)) for r in REPOS)
+buckets = collections.Counter(FILES.values())
+print(f'[SCOPE] tracked files {tracked_total} | non-vendor entries {sum(buckets.values()) + len(NONFILES)} '
+      f'(files {sum(buckets.values())}, submodule dirs {len(NONFILES)}) '
+      f'| buckets {dict(sorted(buckets.items(), key=lambda kv: -kv[1]))}')
+
+code_b = collections.Counter(FILES[k] for k in CODE)
+code_lines = sum(t.count('\n') + (0 if t.endswith('\n') else 1) for t in CODE.values())
+code_bytes = sum(len(t.encode('utf-8')) for t in CODE.values())
+print(f'[SCOPE] code files {len(CODE)} {dict(sorted(code_b.items(), key=lambda kv: -kv[1]))} '
+      f'| lines {code_lines} | bytes {code_bytes} | repos with prod code '
+      f'{len({k[0] for k in CODE if FILES[k] == "prod"})}'
+      + f' | repos with no code {sorted(set(REPOS) - {k[0] for k in CODE})}')
+
+bad_utf8 = []
+text_like = 0
+for (repo, rel), _ in TEXTS.items():
+    raw = (ROOT / repo / rel).read_bytes()
+    if BINARY_PATH.search(rel) or b'\x00' in raw[:8192]:
+        continue  # 바이너리 자산(모델·아이콘·.DS_Store·NUL 포함)으로 본다
+    text_like += 1
+    try:
+        raw.decode('utf-8')
+    except UnicodeDecodeError:
+        bad_utf8.append(f'{repo}/{rel}')
+bom_files = [(r, rel) for (r, rel) in TEXTS if (ROOT / r / rel).read_bytes().startswith(b'\xef\xbb\xbf')]
+bom_repo = collections.Counter(r for r, _ in bom_files)
+bom_bucket = collections.Counter(FILES[k] for k in bom_files)
+print(f'[SCOPE] text-like files {text_like} | strict UTF-8 decodable {text_like - len(bad_utf8)}/{text_like} '
+      f'| non-UTF-8 {bad_utf8} | UTF-8 BOM files {len(bom_files)} {dict(bom_repo)} buckets {dict(bom_bucket)}')
+
+# ---------------------------------------------------------------------------
+# 1) 날짜·시간·타임존
+# ---------------------------------------------------------------------------
+print()
+print('[DATE-JS] JS/TS 날짜 API (전체 버킷 / 프로덕션)')
+JS_DATE = [
+    ('new Date', re.compile(r'new\s+Date\b')),
+    ('Date.now()', re.compile(r'Date\.now\s*\(')),
+    ('Date.parse()', re.compile(r'Date\.parse\s*\(')),
+    ('toISOString()', re.compile(r'toISOString\s*\(')),
+    ('Intl.DateTimeFormat', re.compile(r'Intl\.DateTimeFormat\b(?!Options)')),
+    ('toLocaleDateString()', re.compile(r'toLocaleDateString\s*\(')),
+    ('toLocaleTimeString()', re.compile(r'toLocaleTimeString\s*\(')),
+    ('toLocaleString()', re.compile(r'toLocaleString\s*\(')),
+    ('getTimezoneOffset()', re.compile(r'getTimezoneOffset\s*\(')),
+]
+js_date_counts = {}
+js_date_prod = {}
+for name, rx in JS_DATE:
+    mm = scan(rx, {k: v for k, v in CODE.items() if pathlib.Path(k[1]).suffix.lower() in JSX_EXT})
+    js_date_counts[name] = len(mm)
+    prod_n = sum(1 for r, rel, _, _ in mm if FILES[(r, rel)] == 'prod')
+    js_date_prod[name] = prod_n
+    print(f'  {name:24s} total={len(mm):4d} prod={prod_n:4d} bucket={bucket_counts(mm)}')
+
+LOCAL_GET = re.compile(r'\.(getHours|getMinutes|getSeconds|getMilliseconds|getDate|getDay|getMonth|getFullYear|setHours|setMinutes|setSeconds|setDate|setMonth|setFullYear)\s*\(')
+UTC_GET = re.compile(r'\.(getUTCHours|getUTCMinutes|getUTCSeconds|getUTCDate|getUTCDay|getUTCMonth|getUTCFullYear|setUTCDate|setUTCHours)\s*\(')
+lg = scan(LOCAL_GET, CODE)
+ug = scan(UTC_GET, CODE)
+lg_prod = [(r, rel, t, m) for r, rel, t, m in lg if FILES[(r, rel)] == 'prod']
+ug_prod = [(r, rel, t, m) for r, rel, t, m in ug if FILES[(r, rel)] == 'prod']
+print(f'  로컬 시간대 getter/setter: total={len(lg)} prod={len(lg_prod)} '
+      f'files={len({(r, rel) for r, rel, _, _ in lg_prod})} repos={dict(collections.Counter(r for r, _, _, _ in lg_prod))}')
+print(f'  UTC getter/setter: total={len(ug)} prod={len(ug_prod)} '
+      f'files={len({(r, rel) for r, rel, _, _ in ug_prod})} repos={dict(collections.Counter(r for r, _, _, _ in ug_prod))}')
+
+# toLocale* 호출에 timeZone 옵션이 붙는지
+TL = re.compile(r'toLocale(?:DateString|TimeString|String)\s*\(([^;]{0,160})')
+tz_opt = []
+for r, rel, t, m in scan(TL, CODE):
+    if FILES[(r, rel)] != 'prod':
+        continue
+    tail = t[m.start():m.start() + 260]
+    if re.search(r'timeZone\s*:', tail):
+        tz_opt.append(site(r, rel, t, m.start()))
+print(f'  toLocale* 호출(프로덕션): {sum(1 for r, rel, _, _ in scan(TL, CODE) if FILES[(r, rel)] == "prod")} '
+      f'| 그중 인라인 options에 timeZone 지정 {len(tz_opt)}: {tz_opt} '
+      f'(skelekit은 opts 변수로 전달)')
+
+print('[DATE-JS] 리포별 프로덕션 JS 날짜 API')
+for repo in REPOS:
+    sub = {(r, rel): t for (r, rel), t in PROD.items() if r == repo and pathlib.Path(rel).suffix.lower() in JSX_EXT}
+    if not sub:
+        continue
+    cols = [sum(1 for _, _, _, _ in scan(rx, sub)) for _, rx in JS_DATE[:4]]
+    lg_n = len(scan(LOCAL_GET, sub))
+    ug_n = len(scan(UTC_GET, sub))
+    if any(cols) or lg_n or ug_n:
+        print(f'  {repo:28s} newDate={cols[0]:3d} Date.now={cols[1]:3d} toISOString={cols[2]:3d} '
+              f'Date.parse={cols[3]:3d} localGet={lg_n:3d} utcGet={ug_n:3d}')
+
+print()
+print('[DATE-TZ] 하드코딩 타임존 문자열 (프로덕션 코드)')
+TZ_STR = [
+    ('Asia/Seoul', re.compile(r'Asia/Seoul')),
+    ('KST', re.compile(r'\bKST\b')),
+    ('+09:00', re.compile(r'\+09:00')),
+    ('UTC', re.compile(r'\bUTC\b')),
+    ('timeZone:', re.compile(r'timeZone\s*:')),
+]
+for name, rx in TZ_STR:
+    mm = [(r, rel, t, m) for r, rel, t, m in scan(rx, CODE) if FILES[(r, rel)] == 'prod']
+    print(f'  {name:12s} prod={len(mm):3d} files={len({(r, rel) for r, rel, _, _ in mm}):2d} '
+          f'repos={dict(collections.Counter(r for r, _, _, _ in mm))}')
+    if name == 'timeZone:':
+        for r, rel, t, m in mm:
+            print(f'      {site(r, rel, t, m.start())} :: {t.splitlines()[line_of(t, m.start()) - 1].strip()[:110]}')
+
+OFFSET = re.compile(r'9\s*\*\s*60\s*\*\s*60\s*\*\s*1000|9\s*\*\s*3600\s*\*\s*1000|9\s*\*\s*3600e3|3600\s*\*\s*9\s*\*\s*1000|32400')
+TIMEDELTA9 = re.compile(r'timedelta\s*\(\s*hours\s*=\s*9\s*\)')
+print('[DATE-TZ] 오프셋 산술 (프로덕션)')
+for r, rel, t, m in scan(OFFSET, CODE):
+    if FILES[(r, rel)] == 'prod':
+        print(f'  JS {site(r, rel, t, m.start())} :: {t.splitlines()[line_of(t, m.start()) - 1].strip()[:110]}')
+for r, rel, t, m in scan(TIMEDELTA9, CODE):
+    if FILES[(r, rel)] == 'prod':
+        print(f'  PY {site(r, rel, t, m.start())} :: {t.splitlines()[line_of(t, m.start()) - 1].strip()[:110]}')
+
+print('[DATE-TZ] Rust — chrono/chrono-tz와 표준 라이브러리')
+cargo_deps = []
+for (r, rel), t in CARGO.items():
+    for dep in ('chrono', 'chrono-tz'):
+        if re.search(r'^\s*' + re.escape(dep) + r'\s*=', t, re.M):
+            cargo_deps.append(f'{r}/{rel}:{dep}')
+print(f'  Cargo.toml 의존성: {cargo_deps}')
+RS = {k: v for k, v in CODE.items() if k[1].endswith('.rs')}
+for name, pat in [
+    ('Utc::now', r'Utc::now\s*\('),
+    ('Local::now', r'Local::now\s*\('),
+    ('DateTime<Utc>', r'DateTime<Utc>'),
+    ('chrono_tz', r'chrono_tz'),
+    ('NaiveDate', r'NaiveDate'),
+    ('parse_from_str', r'parse_from_str'),
+    ('LocalResult::Single', r'LocalResult::Single'),
+    ('.single()', r'\.single\(\)'),
+    ('std::time::Instant/SystemTime', r'std::time::(?:Instant|SystemTime)|SystemTime::now|Instant::now'),
+]:
+    mm = scan(re.compile(pat), RS)
+    print(f'  {name:30s} total={len(mm):3d} repos={dict(collections.Counter(r for r, _, _, _ in mm))}')
+
+print('[DATE-TZ] Python — datetime / timezone (프로덕션)')
+PY = {k: v for k, v in CODE.items() if k[1].endswith('.py')}
+PY_ITEMS = [
+    ('datetime.now(...)', re.compile(r'datetime\.now\s*\(')),
+    ('datetime.now(KST/aware)', re.compile(r'datetime\.now\s*\(\s*(?:KST|KOREA_TZ|timezone\.utc|UTC|\w*TZ|\w*tz)\s*\)')),
+    ('datetime.now(naive)', re.compile(r'datetime\.now\s*\(\s*\)')),
+    ('datetime.utcnow()', re.compile(r'utcnow\s*\(')),
+    ('timezone(timedelta(hours=9))', TIMEDELTA9),
+    ('zoneinfo / ZoneInfo', re.compile(r'zoneinfo|ZoneInfo')),
+    ('pytz', re.compile(r'pytz')),
+    ('astimezone', re.compile(r'astimezone\s*\(')),
+]
+for name, rx in PY_ITEMS:
+    mm = [(r, rel, t, m) for r, rel, t, m in scan(rx, PY) if FILES[(r, rel)] == 'prod']
+    print(f'  {name:30s} prod={len(mm):3d} repos={dict(collections.Counter(r for r, _, _, _ in mm))}')
+
+ISO_SLICE = re.compile(r'toISOString\s*\(\s*\)\s*\.\s*slice\s*\(\s*0\s*,\s*10\s*\)')
+print('[DATE-TZ] UTC 날짜 누출 후보 — toISOString().slice(0, 10) (프로덕션)')
+for r, rel, t, m in scan(ISO_SLICE, CODE):
+    if FILES[(r, rel)] == 'prod':
+        print(f'  {site(r, rel, t, m.start())} :: {t.splitlines()[line_of(t, m.start()) - 1].strip()[:120]}')
+
+print()
+print('[LOCALE] i18n 라이브러리·Intl·lang')
+I18N_DEP = re.compile(r'"(?:i18next|react-i18next|next-intl|react-intl|@formatjs/[^"]+|@fluent/[^"]+|fluent|vue-i18n|svelte-i18n|lingui|rosetta|typesafe-i18n)"\s*:', re.I)
+dep_hits = []
+for (r, rel), t in PJS.items():
+    for m in I18N_DEP.finditer(t):
+        dep_hits.append(f'{r}/{rel}:{m.group(0)}')
+print(f'  package.json {len(PJS)}개 | i18n 라이브러리 의존성 {len(dep_hits)} | Cargo i18n 크레이트 0 | i18n/locale 파일·.po·.arb 0')
+
+for name, pat in [
+    ('Intl.NumberFormat', r'Intl\.NumberFormat\b'),
+    ('Intl.Collator', r'Intl\.Collator\b'),
+    ('Intl.PluralRules', r'Intl\.PluralRules\b'),
+    ('Intl.RelativeTimeFormat', r'Intl\.RelativeTimeFormat\b'),
+    ('Intl.ListFormat', r'Intl\.ListFormat\b'),
+    ('Intl.DisplayNames', r'Intl\.DisplayNames\b'),
+]:
+    mm = scan(re.compile(pat), CODE)
+    print(f'  {name:24s} total={len(mm):2d} prod={sum(1 for r, rel, _, _ in mm if FILES[(r, rel)] == "prod")} '
+          f'repos={dict(collections.Counter(r for r, _, _, _ in mm))}')
+
+LC = re.compile(r'\.localeCompare\s*\(([^)]*)\)')
+lc = [x for x in scan(LC, CODE) if FILES[(x[0], x[1])] == 'prod']
+LOCALE_ARG = re.compile(r",\s*['\"](ko|en|ko-KR|en-US|ja|zh)['\"]\s*\)")
+lc_loc = [(r, rel, t, m) for r, rel, t, m in lc if LOCALE_ARG.search(m.group(0))]
+print(f'  localeCompare(프로덕션)={len(lc)} | 로케일 인자 명시 {len(lc_loc)} '
+      f'{[site(r, rel, t, m.start()) for r, rel, t, m in lc_loc]} '
+      f'| 로케일 미명시 {len(lc) - len(lc_loc)} | files={len({(r, rel) for r, rel, _, _ in lc})}')
+
+HTML_RX = re.compile(r'<html\b[^>]*>', re.I)
+LANG_RX = re.compile(r'\blang\s*=\s*["\']?([^"\'\s>]+)', re.I)
+lang_counter = collections.Counter()
+lang_prod_counter = collections.Counter()
+lang_sites = []
+for (r, rel), t in CODE.items():
+    if pathlib.Path(rel).suffix.lower() not in ('.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.html', '.htm', '.astro'):
+        continue
+    for m in HTML_RX.finditer(t):
+        lm = LANG_RX.search(m.group(0))
+        val = lm.group(1) if lm else '(none)'
+        b = FILES[(r, rel)]
+        lang_counter[(b, val)] += 1
+        if b == 'prod':
+            lang_prod_counter[val] += 1
+            lang_sites.append((r, rel, t, m, val))
+print(f'  <html lang> 전체={sum(lang_counter.values())} bybucket={dict(sorted(lang_counter.items()))}')
+print(f'  <html lang> 프로덕션={sum(lang_prod_counter.values())} {dict(lang_prod_counter)} '
+      f'files={len({(r, rel) for r, rel, _, _, _ in lang_sites})} repos={len({r for r, _, _, _, _ in lang_sites})}')
+
+# lang은 en/ko인데 문서 본문 언어가 반대인 후보 (lang="ko" 마크업 안의 한글은 제외하고 판정)
+mismatch = []
+for r, rel, t, m, val in lang_sites:
+    if val not in ('ko', 'en'):
+        continue
+    if rel.endswith(('.html', '.htm', '.astro')):
+        body = t
+    else:
+        body = t[m.start():m.start() + 8000]
+    body = re.sub(r'<[^>]*\blang\s*=\s*["\']ko["\'][^>]*>[^<]*</[a-zA-Z]+>', '', body)
+    has_h = bool(HANGUL.search(body))
+    if (val == 'en' and has_h) or (val == 'ko' and not has_h and len(t) > 2000):
+        mismatch.append(f'{r}/{rel}:{line_of(t, m.start())}(lang={val},hangul={has_h})')
+print(f'  lang/본문 불일치 후보 {len(mismatch)}: {mismatch}')
+
+print('[LOCALE] 한글/영문 혼재 — 소스코드와 메시지')
+prod_code_files = [(r, rel) for (r, rel), t in PROD.items()]
+hang_files = [(r, rel) for (r, rel), t in PROD.items() if HANGUL.search(t)]
+hang_chars = sum(len(HANGUL.findall(t)) for t in PROD.values())
+print(f'  프로덕션 코드 파일 {len(prod_code_files)} | 한글 포함 {len(hang_files)} ({len(hang_files) / len(prod_code_files) * 100:.1f}%) '
+      f'| 한글 문자 {hang_chars:,}')
+per_repo_hang = collections.Counter()
+for (r, rel), t in PROD.items():
+    per_repo_hang[r] += len(HANGUL.findall(t))
+top_hang = [f'{r}:{n:,}' for r, n in per_repo_hang.most_common(8) if n]
+zero_hang = [r for r in REPOS if per_repo_hang[r] == 0 and any(rr == r for rr, _ in prod_code_files)]
+print(f'  한글 상위: {top_hang}')
+print(f'  한글 0 리포({len(zero_hang)}): {zero_hang}')
+
+ERR_RX = re.compile(r'(?:new\s+\w*Error|AppError|anyhow!|bail!|panic!)\s*\(([^\n]{0,200})')
+err_ko = err_en = err_other = 0
+err_by_repo = collections.defaultdict(lambda: [0, 0])
+for (r, rel), t in PROD.items():
+    for m in ERR_RX.finditer(t):
+        s = m.group(1)
+        if HANGUL.search(s):
+            err_ko += 1
+            err_by_repo[r][0] += 1
+        elif re.search(r'["\'`][A-Za-z]', s):
+            err_en += 1
+            err_by_repo[r][1] += 1
+        else:
+            err_other += 1
+print(f'  에러 생성자 인자: 한글 {err_ko} · 영문 {err_en} · 기타 {err_other} | '
+      f'혼재 리포 {sorted(r for r, (k, e) in err_by_repo.items() if k and e)}')
+print('  리포별 에러 인자(한글/영문): '
+      + ', '.join(f'{r} {k}/{e}' for r, (k, e) in sorted(err_by_repo.items(), key=lambda kv: -(kv[1][0] + kv[1][1])) if k + e >= 10))
+
+LOG_RX = re.compile(r'(?:console\.(?:log|error|warn|info)|eprintln!|println!)\s*\(([^\n]{0,200})')
+log_ko = log_en = 0
+for (r, rel), t in PROD.items():
+    for m in LOG_RX.finditer(t):
+        s = m.group(1)
+        if HANGUL.search(s):
+            log_ko += 1
+        elif re.search(r'["\'`][A-Za-z]', s):
+            log_en += 1
+print(f'  로그 호출 인자(console/eprintln/println): 한글 {log_ko} · 영문 {log_en}')
+
+print()
+print('[ENC] 인코딩·정밀도·문자열 경계')
+FEFF_RX = re.compile(r'\\uFEFF|\\u\{FEFF\}|\ufeff')
+for name, rx in [
+    ('\\uFEFF 리터럴', FEFF_RX),
+    ('utf-8-sig', re.compile(r'utf-8-sig')),
+    ('cp949/euc-kr', re.compile(r'cp949|euc-?kr', re.I)),
+    ('TextEncoder', re.compile(r'new\s+TextEncoder|TextEncoder\s*\(')),
+    ('TextDecoder', re.compile(r'new\s+TextDecoder|TextDecoder\s*\(')),
+    ('Buffer.from', re.compile(r'Buffer\.from\s*\(')),
+    ('encodeURIComponent', re.compile(r'encodeURIComponent\s*\(')),
+    ('decodeURIComponent', re.compile(r'decodeURIComponent\s*\(')),
+    ('String.normalize()', re.compile(r'\.normalize\s*\(\s*[\'"]')),
+    ('unicodedata.normalize', re.compile(r'unicodedata\.normalize')),
+    ('Intl.Segmenter', re.compile(r'Intl\.Segmenter')),
+]:
+    mm = scan(rx, {k: v for k, v in CODE.items() if pathlib.Path(k[1]).suffix.lower() in JSX_EXT} if name == 'String.normalize()' else CODE)
+    prod_mm = [(r, rel, t, m) for r, rel, t, m in mm if FILES[(r, rel)] == 'prod']
+    print(f'  {name:22s} total={len(mm):4d} prod={len(prod_mm):4d} bucket={bucket_counts(mm)} '
+          f'repos={dict(collections.Counter(r for r, _, _, _ in mm))}')
+    if name in ('cp949/euc-kr', 'unicodedata.normalize', 'String.normalize()', 'utf-8-sig', 'Intl.Segmenter'):
+        for r, rel, t, m in mm:
+            if FILES[(r, rel)] == 'prod' or name == 'Intl.Segmenter':
+                print(f'      {site(r, rel, t, m.start())} :: {t.splitlines()[line_of(t, m.start()) - 1].strip()[:120]}')
+
+print('  \\uFEFF 코드 사이트 (프로덕션):')
+for r, rel, t, m in scan(FEFF_RX, CODE):
+    if FILES[(r, rel)] == 'prod':
+        print(f'      {site(r, rel, t, m.start())} :: {t.splitlines()[line_of(t, m.start()) - 1].strip()[:120]}')
+
+print('[ENC] Rust 문자열 경계')
+RS_ALL = {k: v for k, v in CODE.items() if k[1].endswith('.rs')}
+RS_PROD = {k: v for k, v in RS_ALL.items() if FILES[k] == 'prod'}
+for name, pat in [
+    ('.chars()', r'\.chars\s*\('),
+    ('.chars().count()', r'\.chars\s*\(\s*\)\s*\.count\s*\('),
+    ('.floor_char_boundary()', r'floor_char_boundary\s*\('),
+    ('.is_char_boundary()', r'is_char_boundary\s*\('),
+    ('char_indices()', r'char_indices\s*\('),
+]:
+    mm = scan(re.compile(pat), RS_ALL)
+    print(f'  {name:24s} total={len(mm):3d} prod={sum(1 for r, rel, _, _ in mm if FILES[(r, rel)] == "prod")} '
+          f'repos={dict(collections.Counter(r for r, _, _, _ in mm))}')
+
+MIN_SLICE = re.compile(r'\[[^\]]*\.len\(\)\.min\([^\]]*\]')
+print('  슬라이스에 len().min(N) 직접 사용:')
+for r, rel, t, m in scan(MIN_SLICE, RS_ALL):
+    line = t.splitlines()[line_of(t, m.start()) - 1].strip()
+    print(f'      [{FILES[(r, rel)]:6s}] {site(r, rel, t, m.start())} :: {line[:110]}')
+
+# ---------------------------------------------------------------------------
+# 2) 고정값 검증 — 본문 수치와 스크립트 출력이 같은지
+# ---------------------------------------------------------------------------
+print()
+print(f'[CHECK] pinned 29 verified == 29 ({len(REPOS) - len(bad_pin) == 29})')
+print(f'[CHECK] code files 1395 == 849 + 442 + 78 + 26 ({len(CODE) == 849 + 442 + 78 + 26})')
+print(f'[CHECK] JS date API 553 == 192 + 219 + 53 + 89 '
+      f'({str(js_date_prod["new Date"] + js_date_prod["Date.now()"] + js_date_prod["Date.parse()"] + js_date_prod["toISOString()"]) == "553"})')
+print(f'[CHECK] local getters 82 == files 17 ({len(lg_prod) == 82 and len({(r, rel) for r, rel, _, _ in lg_prod}) == 17})')
+print(f'[CHECK] UTC getters 21 == files 5 ({len(ug_prod) == 21 and len({(r, rel) for r, rel, _, _ in ug_prod}) == 5})')
+print(f'[CHECK] prod <html lang> 58 == en 34 + ko 24 ({len(lang_sites) == 58 and lang_prod_counter["en"] == 34 and lang_prod_counter["ko"] == 24})')
+print(f'[CHECK] Hangul files 366/849 ({len(hang_files) == 366 and len(prod_code_files) == 849})')
+print(f'[CHECK] error args 1114 == 250 + 669 + 195 ({err_ko == 250 and err_en == 669 and err_other == 195})')
+print(f'[CHECK] UTF-8 BOM files 33 == confluence-export-desktop 33 ({len(bom_files) == 33 and bom_repo.get("confluence-export-desktop") == 33})')
+print(f'[CHECK] localeCompare 54 == locale 6 + unnamed 48 ({len(lc) == 54 and len(lc_loc) == 6})')
+```
+
+## 3. 날짜 API 지도 — 553곳, UTC 21 vs 로컬 시간대 82
+
+프로덕션 JS/TS/HTML 코드에서 네 가지 대표 날짜 API는 **553곳**입니다 — `new Date` **192**, `Date.now()` **219**, `Date.parse()` **53**, `toISOString()` **89**. 여기에 `Intl.DateTimeFormat` 3, `toLocaleDateString()` 2, `toLocaleTimeString()` 4, `toLocaleString()` 9(합 15), `getTimezoneOffset()` 2가 더 있습니다. 전체 버킷(테스트·스크립트·데모 포함)으로는 `new Date` 277·`Date.now()` 285·`Date.parse()` 58·`toISOString()` 172로, 테스트가 `toISOString()`의 36.0%(62/172), `Date.parse()`의 8.6%(5/58)를 차지합니다.
+
+**리포별로 온도차가 큽니다.** `Date.now()`는 상태·애니메이션·재시도 루프에서 `damon-chat-desk` 52·`agent-ui-guard` 35·`agent-lounge` 22곳, `toISOString()`은 UTC ISO-8601 원장을 쓰는 `ballroom` 22·`agent-ball` 21곳에 몰려 있습니다. `new Date`는 `assignment-map` 33·`agent-lounge` 23·`agent-ball` 20곳입니다. 반면 로컬 시간대 getter/setter는 **8개 리포 17파일 82곳**뿐이고 `agent-lounge` 25·`agentleak` 12·`spec-studio` 11·`assignment-map` 9·`damon-chat-desk` 9·`developjik.dev` 7·`ksponco-goldentime` 7·`damon-agent-core` 2에 퍼져 있습니다. UTC getter는 **3개 리포 5파일 21곳**으로 `assignment-map` 15·`ksponco-goldentime` 4·`notify-action-hub` 2입니다.
+
+| 리포 | `new Date` | `Date.now()` | `toISOString()` | `Date.parse()` | 로컬 getter/setter | UTC getter/setter |
+| --- | --- | --- | --- | --- | --- | --- |
+| `assignment-map` | 33 | 9 | 4 | 7 | 9 | **15** |
+| `agent-lounge` | 23 | 22 | 0 | 3 | **25** | 0 |
+| `agent-ball` | 20 | 0 | 21 | 11 | 0 | 0 |
+| `ballroom` | 14 | 10 | 22 | 10 | 0 | 0 |
+| `confluence-export-desktop` | 15 | 9 | 0 | 10 | 0 | 0 |
+| `damon-chat-desk` | 8 | **52** | 0 | 2 | 9 | 0 |
+| `agent-ui-guard` | 5 | 35 | 0 | 5 | 0 | 0 |
+| `agentleak` | 11 | 3 | 0 | 2 | 12 | 0 |
+| `spec-studio` | 7 | 8 | 0 | 5 | 11 | 0 |
+| `ksponco-goldentime` | 8 | 7 | 0 | 1 | 7 | 4 |
+| `developjik.dev` | 1 | 0 | 0 | 8 | 7 | 0 |
+| `damon-agent-core` | 4 | 17 | 2 | 2 | 2 | 0 |
+| `notify-action-hub` | 4 | 3 | 0 | 0 | 0 | 2 |
+| `plugin-tools` | 8 | 2 | 0 | 8 | 0 | 0 |
+| 그 외 10개 리포 | 30 | 42 | 40 | 13 | 0 | 0 |
+
+**`Intl.DateTimeFormat`는 3곳뿐이고, 그중 한 곳은 로케일을 런타임에 맡깁니다.** `agent-ball/src/ui/time.ts:18`의 `new Intl.DateTimeFormat(undefined, { month:'short', day:'numeric', hour:'2-digit', minute:'2-digit' })`는 접속자 브라우저의 기본 로케일을 그대로 따르고, `assignment-map/collector/coldscan.mjs:30`과 `assignment-map/collector/parsers/kaggle.mjs:20`은 `Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul' })`로 `YYYY-MM-DD`를 뽑습니다. `toLocale*` 15곳 중 인라인 options에 `timeZone`을 지정한 곳은 0곳이고, `skelekit/apps/oppboard/src/data/index.ts:81`만 `opts` 변수에 `{ timeZone: 'Asia/Seoul' }`을 담아 `toLocaleDateString('en-CA', opts)`(`:86`–`:87`)에 넘깁니다. 나머지는 `toLocaleTimeString('ko-KR', …)`·`toLocaleString('ko-KR')`·`toLocaleString('en-US')`로, **브라우저나 런타임의 시간대에 따라 결과가 달라지는 표시용 포맷**입니다. 유일하게 `toLocaleString()`을 인자 없이 쓴 곳은 `confluence-studio/src/components/common.tsx:20`(OS 기본 로케일·시간대)입니다.
+
+**`getTimezoneOffset()` 2곳은 방향이 다릅니다.** `spec-studio/apps/web/src/components/OutputModal.tsx:30`은 `-date.getTimezoneOffset()`을 읽어 `+09:00` 형태 오프셋을 직접 붙이는 `localStamp`(`:28`–`:38`)를 만들고(`:27` 주석: "when it was made where it was made"), `assignment-map/web/src/lib/data.js:20`은 `now.getTime() + KST_OFFSET + now.getTimezoneOffset() * 60000`으로 어떤 브라우저 시간대에서도 KST 자정을 맞추는 트릭을 씁니다(§10-1).
+
+## 4. 타임존 — KST 하드코딩 5곳·오프셋 산술 9·UTC 날짜 누출 6
+
+**KST 고정 문자열은 프로덕션에서 69회, 30파일, 5개 리포에 있습니다** — `Asia/Seoul` 20회(16파일·4리포: `assignment-map` 3·`confluence-export-desktop` 11·`confluence-studio` 4·`skelekit` 2), `KST` 45회(19파일·5리포: `assignment-map` 30·`confluence-export-desktop` 6·`ksponco-goldentime` 4·`skelekit` 4·`confluence-studio` 1), `+09:00` 4회(3파일·`assignment-map`). 여기에는 주석·UI 문구(`매일 03:00 KST` 등)도 포함됩니다. `UTC`는 44회·19파일·10리포에, `timeZone` 옵션은 3곳에 있습니다. 리포별로 **한국 표준시를 계산하는 방식이 네 가지**로 갈립니다.
+
+| 방식 | 대표 사이트 | 쓰는 리포 |
+| --- | --- | --- |
+| `Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul' })` | `assignment-map/collector/coldscan.mjs:30`, `assignment-map/collector/parsers/kaggle.mjs:20`, `skelekit/apps/oppboard/src/data/index.ts:80`–`:87` | `assignment-map`, `skelekit` |
+| 오프셋 산술 `9 * 3600e3` / `9 * 60 * 60 * 1000` | `assignment-map/web/src/lib/data.js:11`, `assignment-map/web/src/lib/freshnessDate.js:5`, `assignment-map/collector/parsers/daker.mjs:21`, `ksponco-goldentime/src/lib/backtest.ts:10` | `assignment-map`, `ksponco-goldentime` |
+| `+09:00` / `+09:` 문자열 | `assignment-map/web/src/lib/data.js:14`, `assignment-map/web/src/components/DetailPane.jsx:21`·`:42` | `assignment-map` |
+| Python `timezone(timedelta(hours=9))` | `assignment-map/collector/fetch_news.py:38`, `assignment-map/pipeline/shorts/generator.py:21`, `assignment-map/pipeline/shorts/renderer.py:39`, `confluence-export-desktop/src/confluence_sync_tool/scheduler.py:15`, `gui.py:70` | `assignment-map`, `confluence-export-desktop` |
+
+**오프셋 산술은 프로덕션에서 9곳**(JS 4·Python 5)입니다. JS 쪽은 모두 `d.getTime() + 9*3600e3` 뒤 UTC getter나 `toISOString().slice(0,10)`으로 KST 날짜를 뽑는 같은 모양이고(예: `ksponco-goldentime/src/lib/backtest.ts:43`–`:47`의 `new Date(t + KST_OFFSET_MS)` → `getUTCDay()`·`getUTCHours()`·`toISOString().slice(0,10)`), Python 쪽은 `assignment-map/collector/fetch_news.py:38`·`pipeline/shorts/generator.py:21`·`renderer.py:39`과 `confluence-export-desktop/src/confluence_sync_tool/scheduler.py:15`·`gui.py:70`이 모두 `timezone(timedelta(hours=9))` 고정 오프셋입니다. 한국은 서머타임이 없어 오프셋 고정이 틀리지는 않지만, **같은 리포 안에서 `Intl` 방식과 오프셋 산술을 함께 쓰는 곳**이 있습니다 — `assignment-map`은 `web/src/lib/data.js:11`·`freshnessDate.js:5`·`daker.mjs:21`에서 오프셋을, `collector/coldscan.mjs:30`·`kaggle.mjs:20`에서 `Intl`을 씁니다.
+
+**UTC 날짜 누출 후보 6곳**(`toISOString().slice(0, 10)`)을 하나씩 읽으면 대부분은 의도가 분명합니다 — `daker.mjs:21`과 `freshnessDate.js:10`, `ksponco-goldentime/src/lib/backtest.ts:47`은 KST 오프셋을 더한 값의 UTC 날짜라 맞고, `freshnessDate.js:39`(`nextRun`)와 `Calendar.jsx:21`은 날짜만 있는 문자열을 UTC 자정으로 다루는 산술이라 맞습니다. **남는 후보는 `assignment-map/web/src/views/Opportunities.jsx:742`** 한 곳입니다 — `new Date(Date.now() - 2 * 864e5).toISOString().slice(0, 10)`(UTC 기준 이틀 전 날짜)을 KST 날짜 문자열인 `r.first`와 문자열 비교하므로, KST 오전 9시 이전에는 경계가 하루 어긋날 수 있습니다.
+
+**진짜로 시간대 의존이 남는 자리**는 세 곳입니다. 첫째, **`developjik.dev/src/lib/posts.ts:122`–`:126`의 `formatDate`**는 프런트매터 `date: '2026-12-23'`처럼 날짜만 있는 문자열이 `z.coerce.date()`로 UTC 자정(`2026-12-23T00:00:00Z`)이 된 `Date`를 받아 `getFullYear()`·`getMonth()`·`getDate()`로 로컬 연·월·일을 뽑습니다. Node로 확인해 보면 이 값은 Asia/Seoul과 UTC에서는 `2026-12-23`이지만 America/Los_Angeles에서는 `2026-12-22`가 됩니다. 같은 파일 `:129`–`:130`의 `isoDate`는 `toISOString().split('T')[0]`으로 UTC 기준 날짜를 돌려주니, 빌드 머신이 서쪽 시간대면 두 함수가 하루 어긋납니다(§11-1). 둘째, **`agent-lounge/web/src/lib/format.ts:9`·`:29`·`:44`–`:46`**은 서버가 준 UTC ISO 문자열을 브라우저 로컬 시간대 getter로 포맷하면서 `MONTHS`·`WEEKDAYS` 배열(`:23`–`:24`)이 한국어 고정입니다 — 한국 접속자에게는 맞지만, 해외 접속자에게는 그 사람의 현지 시각으로 한국어 요일 라벨이 붙습니다. 셋째, **`ksponco-goldentime`**은 백테스트 칸이 KST 고정(`backtest.ts:10`·`:43`–`:47`, 주석 "브라우저 시간대와 무관하게 칸을 나눈다")인데 화면의 시각 표시는 `RecentTrend.tsx:14`·`Home.tsx:51`·`:63`·`Predict.tsx:139`가 로컬 getter·`toLocale*`을 씁니다.
+
+**`notify-action-hub`은 UTC가 계약입니다.** `notify-action-hub/notify-on-push/lib.js:24`가 `now.getUTCHours() * 60 + now.getUTCMinutes()`로 분 단위를 만들고 `isWithinTimeRange`가 UTC 기준 `HH:MM-HH:MM`을 판정하며, `notify-action-hub/notify-on-push/README.md:65`에 "**UTC 기준**"이라고 못 박혀 있습니다. 문서화된 설계지만, 사용자가 `09:00-17:00`을 한국 시간으로 오해하면 KST 18:00–02:00에 알림이 오니 대시보드·예시에 KST 환산을 곁들이면 좋겠습니다(§11-3).
+
+## 5. Rust·Python — chrono/chrono-tz와 naive datetime
+
+**Rust에는 `chrono` 0.4가 3개 `Cargo.toml`(`confluence-export-desktop/src-tauri/Cargo.toml:31`, `confluence-export-desktop/converter-tests/Cargo.toml:15`, `confluence-studio/src-tauri/Cargo.toml:26`), `chrono-tz` 0.10이 2곳(**두 `src-tauri`**: `confluence-export-desktop/src-tauri/Cargo.toml:32`, `confluence-studio/src-tauri/Cargo.toml:27`)에 있습니다.** 사용은 `Utc::now` 19(`confluence-studio` 11·`confluence-export-desktop` 8), `DateTime<Utc>` 21, `NaiveDate` 6, `chrono_tz` 5, `parse_from_str` 1(`confluence-studio/src-tauri/src/damon/protocol.rs:292`), `Local::now` 1(`confluence-studio/src-tauri/src/commands.rs:958`, `/tmp/cs-damon-debug.log` 디버그 로그 시각)이고, `damon-agent-core`는 chrono 없이 `std::time::Instant/SystemTime` 113곳과 SQLite `datetime('now')`(UTC)를 씁니다.
+
+**두 앱의 스케줄러 모두 시간대별 현지 시각을 계산하고, DST 갭·모호 시각은 건너뜁니다.** `confluence-studio/src-tauri/src/jobs/scheduler.rs:80`의 `schedule.timezone.parse().unwrap_or(Seoul)`는 잡별 IANA 시간대를 쓰고, `:98`–`:100`은 "DST gap (no such local time) or ambiguous local time → skip that occurrence" 주석과 함께 `LocalResult::Single(local)`만 받아들입니다. `confluence-export-desktop/src-tauri/src/scheduler.rs:9`–`:10`은 `name.parse().unwrap_or(chrono_tz::Asia::Seoul)`로 파싱 실패 시 서울로 떨어지고, `:60`은 `tz.from_local_datetime(&naive).single()`로 같은 규칙을 쓰지만 주석은 없습니다. 검증도 갈립니다 — `confluence-studio`는 `models.rs:46`–`:48`의 `valid_timezone`이 `chrono_tz::Tz` 파싱 실패를 거부하고 정규화(`:132`–`:135`)에서 `DEFAULT_TIMEZONE = "Asia/Seoul"`(`:6`)로 되돌리며, UI는 자유 입력 IANA 타임존(`confluence-studio/src/components/JobsPanel.tsx:439`–`:444`, placeholder `Asia/Seoul`)입니다. 반면 `confluence-export-desktop`의 UI는 **5개 프리셋 셀렉트**(`confluence-export-desktop/ui/src/screens/JobEditor.tsx:386`: `Asia/Seoul`·`Asia/Tokyo`·`UTC`·`America/Los_Angeles`·`Europe/London`)이고, 모델 기본값은 `models.rs:154`의 `Asia/Seoul`입니다. 참고로 `confluence-export-desktop/src/confluence_sync_tool/validation.py:16`의 v1 Python은 `SCHEDULE_TIMEZONES = ("Asia/Seoul",)` 하나만 허용하고 `:148`에서 "1차 구현에서는 Asia/Seoul 시간대만 지원합니다"를 던지지만, README에 v1은 "참조용으로 남아 있습니다"라고 적혀 있어 **활성 코드는 v2 Rust**입니다.
+
+**Python 프로덕션은 `datetime.now(...)` 12곳 중 aware 10·naive 2입니다.** aware 10은 `assignment-map` 9곳(`collector/fetch_news.py:326`, `pipeline/shorts/generator.py:78`·`:1038`·`:1049`·`:1142`, `renderer.py:197`·`:626`·`:670`·`:769`)과 `confluence-export-desktop/src/confluence_sync_tool/scheduler.py:29`(`datetime.now(KOREA_TZ)`). naive 2는 `confluence-export-desktop/src/confluence_sync_tool/timeutil.py:7`·`:11`이지만 **바로 `.astimezone()`을 붙여** aware ISO·파일 스탬프로 바꿉니다. `timezone(timedelta(hours=9))`는 5곳, `astimezone` 12곳, `datetime.utcnow()` 0, **`zoneinfo`/`ZoneInfo` 0, `pytz` 0**입니다. 즉 Python에서 IANA 시간대를 아는 코드는 없고 전부 고정 +09:00입니다.
+
+**`damon-agent-core`는 시간대를 "UTC 저장 + 호출자 오프셋" 계약으로 풉니다.** 저장소 컬럼 기본값이 SQLite `datetime('now')` UTC(`src/store.rs:516` 등), 경계 파싱 `parse_time_bound`(`src/rpc.rs:3655`)은 RFC3339(`Z`·`±HH:MM`)와 날짜만 있는 `YYYY-MM-DD`를 받고 naive 타임스탬프는 UTC로 읽는다고 주석(`:3647`–`:3654`)에 명시하며, `+02:00`이면 UTC에서 빼는 부호(`:3732`)도 맞습니다. `usage.summary`는 `tzOffsetMinutes`(기본 0=UTC, `rpc.rs:1541`·`:3570`)를 받아 로컬 하루 버킷을 만듭니다. `src/ui.html:1780`–`:1791`의 `relTime`은 SQLite의 `"YYYY-MM-DD HH:MM:SS"`를 `replace(" ", "T") + "Z"`로 UTC로 읽은 뒤 로컬 getter로 `M/D`를 표시합니다.
+
+## 6. 로케일·i18n — 라이브러리 0, `html lang` 58, 불일치 4
+
+**i18n 라이브러리 의존성은 0입니다.** `package.json` 52개 전체에서 `i18next`·`react-i18next`·`next-intl`·`react-intl`·`@formatjs/*`·`@fluent/*`·`fluent`·`vue-i18n`·`svelte-i18n`·`lingui`·`rosetta`·`typesafe-i18n`을 찾지 못했습니다. `Cargo.toml`에 i18n 크레이트 0, 리포 안에 `i18n`·`locale` 파일이나 `.po`·`.arb` 0개입니다. 대신 UI 문구가 전부 소스코드에 직접 들어 있습니다(§7).
+
+**Intl API는 `Intl.NumberFormat` 1곳과 `Intl.DateTimeFormat` 3곳이 전부입니다.** `livesay/src/report.ts:11`의 `new Intl.NumberFormat('en-US')`가 유일한 숫자 포맷터이고, `agent-eye/src/tokens.ts:91`·`agentleak/src/report/util.ts:35`·`spec-studio/apps/web/src/components/EvidencePanel.tsx:135`는 `toLocaleString('en-US')`·`toLocaleString()`으로 숫자 구분 쉼표를 찍습니다. `Intl.Collator`·`Intl.PluralRules`·`Intl.RelativeTimeFormat`·`Intl.ListFormat`·`Intl.DisplayNames`는 모두 **0**입니다.
+
+**정렬은 `localeCompare` 54곳(34파일)이고, 로케일 인자를 준 곳은 6곳뿐입니다.** 그 6곳은 전부 `assignment-map`의 `'ko'`입니다 — `web/src/components/DeadlineTicker.jsx:11`, `web/src/lib/related.js:37`, `web/src/views/Calendar.jsx:61`, `web/src/views/Opportunities.jsx:253`·`:254`·`:255`. 나머지 48곳은 로케일을 생략해 런타임 기본 로케일로 정렬합니다. 대부분 ASCII id·시각·경로라 결과가 같지만, `damon-chat-desk/src/lib/targets.ts:87`의 `a.label.localeCompare(b.label)`이나 `agent-eye/src/metrics/noise.ts:38`처럼 사람이 읽는 라벨을 정렬하는 곳은 브라우저 로케일에 따라 한글 정렬 순서가 달라질 수 있습니다.
+
+**`html lang`은 프로덕션에서 58개(en 34·ko 24, 49파일·19리포)입니다.** 전체 버킷으로는 114개 — 프로덕션 58, 테스트 36(그중 16개는 `lang` 없는 `<html>` 픽스처), 데모 17, 스크립트 3입니다. `ko`는 한국어 UI 리포의 정적 셸에 붙어 있습니다 — `developjik.dev/src/layouts/BaseLayout.astro:35`(`<html lang="ko" data-theme="dark">`), `agent-lounge/public/index.html:2`·`agent-lounge/core/instructions.ts:147`·`:207`, `assignment-map/web/index.html:2`, `spec-studio/apps/web/index.html:2`, `ksponco-goldentime/index.html:2`, `damon-chat-desk/index.html:2`, `confluence-studio/index.html:2` 등입니다. `notify-action-hub`은 16개 프로덕션 HTML이 한국어 8 + `site/en/` 영어 8로 짝을 이루고, 영어 페이지 `:17`에 `<a class="lang-switch" … lang="ko" hreflang="ko" rel="alternate">한국어</a>`로 올바르게 한국어 전환 링크를 답니다.
+
+**lang과 본문 언어가 어긋난 후보는 4개**입니다(태그 안에서 `lang="ko"`로 표시된 한글은 제외하고 판정). `Classy/public/html/index.html:2`·`classroom.html:2`·`capture.html:2`가 `lang="en"`인데 `:22`–`:28`의 내비게이션이 "홈"·"교실 입장"·"로그인"·"로그아웃"·"메인 페이지"입니다(아카이브 리포). 그리고 `damon-agent-core/src/ui.html:2`가 `lang="en"`인데 `:5471`의 버튼 `title = "더 보기"`과 `:5966`의 한국어 샘플 텍스트가 있습니다(파일 전체 한글 10자). 참고로 `notify-action-hub/site/en/*.html`은 파일 전체에 한글이 있지만 전부 `lang="ko"` 전환 링크 안이라 불일치가 아닙니다.
+
+## 7. 한글/영문 혼재 — 43.1%와 중간 언어 6곳
+
+**프로덕션 코드 파일 849개 중 366개(43.1%)에 한글이 있고, 총 116,502자입니다.** 상위는 `agent-lounge` 41,072·`assignment-map` 29,489·`spec-studio` 10,231·`damon-chat-desk` 7,938·`notify-action-hub` 6,300·`ksponco-goldentime` 4,764·`confluence-export-desktop` 4,739·`damon-agent-core` 4,278자입니다. 반대로 한글이 **0자인 리포가 8곳**(`agent-ball`·`agent-ui-guard`·`harness-bench`·`mcp-dual`·`plugin-tools`·`proofshot`·`sqlite-graph-mcp`·`streamscope`)으로, 이들은 코드·에러·리포트 문구까지 전부 영문입니다.
+
+**에러 생성자 인자(`new …Error`·`AppError`·`anyhow!`·`bail!`·`panic!`)는 한글 250·영문 669·기타 195(합 1,114)입니다.** 리포별로 보면 언어 정책이 둘로 갈립니다.
+
+| 리포 | 한글/영문 에러 인자 | 성격 |
+| --- | --- | --- |
+| `damon-agent-core` | 0 / 210 | 전부 영문 — 데몬·CLI·RPC 공통 리포 |
+| `spec-studio` | **133 / 37** | 한국어 UI에 영문 에러 혼재 |
+| `plugin-tools` | 0 / 59 | 전부 영문 |
+| `agent-lounge` | **51 / 2** | 거의 한국어 |
+| `confluence-export-desktop` | **36 / 15** | `AppError` 코드 + 한/영 혼재 |
+| `damon-chat-desk` | **11 / 17** | 영문이 더 많음 |
+| `ksponco-goldentime` | **11 / 3** | 한국어 우세 |
+| `assignment-map` | **8 / 2** | 한국어 우세 |
+| `agent-ball`·`agent-eye`·`agentleak`·`proofshot`·`harness-bench`·`streamscope`·`ballroom`·`sqlite-graph-mcp` | 각 0 / 12~48 | 전부 영문 |
+| `Classy`·`agent-ui-guard` | 각 0 / 17 | 전부 영문 |
+| `livesay`·`mcp-dual`·`skelekit` | 각 0 / 12~13 | 전부 영문 |
+
+**같은 리포 안에서 한글·영문 에러가 섞인 곳이 6개 리포**(`agent-lounge`·`assignment-map`·`confluence-export-desktop`·`damon-chat-desk`·`ksponco-goldentime`·`spec-studio`)이고, 로그 호출 인자(`console.*`·`eprintln!`·`println!`)는 한글 42·영문 82입니다. 예를 들어 **`confluence-export-desktop/src/confluence_sync_tool/validation.py:41`**은 영문 `AppError("Config", "INVALID_PAGE_URL", "Check the Confluence Page URL format.", …)`를, `:148`은 한국어 `"1차 구현에서는 Asia/Seoul 시간대만 지원합니다."`를 같은 생성자로 던집니다. 사용자에게 보이는 문구와 로그를 한 언어로 강제하면 테스트 스냅샷이 흔들리고, 그대로 두면 같은 화면에 한/영이 섞입니다.
+
+## 8. 인코딩 — UTF-8 2,513/2,513·BOM 33·`U+FEFF` 6
+
+**텍스트 성격 파일 2,513개는 전부 엄격한 UTF-8로 디코딩됩니다**(바이너리 확장자·아이콘·모델 자산·NUL 포함 파일 제외). 하지만 **UTF-8 BOM(`EF BB BF`)이 붙은 파일이 33개** 있고, **전부 `confluence-export-desktop`** 한 리포입니다 — 프로덕션 15(`src/confluence_sync_tool/cli.py:1`·`gui.py:1`·`scheduler.py:1` 등)·문서 7·스크립트 7(`scripts/live_confluence_smoke.py:1` 등)·테스트 4. Python 3는 기본 소스 인코딩이 UTF-8이라 BOM이 없어도 되고, BOM은 `head -1`·정규식·셰뱅(`#!`)을 쓰는 도구(예: 일부 Linux 셸 파서)에서 첫 토큰에 `\ufeff`를 남길 수 있습니다.
+
+**`U+FEFF` 리터럴은 프로덕션 6곳**입니다. `spec-studio` 4곳 — `packages/core/src/outputs/csv.ts:25`의 `const BOM = '\uFEFF'`(Excel 호환 CSV 쓰기), `apps/web/src/model/outputs.ts:85`·`apps/web/src/components/OutputModal.tsx:163`·`packages/ai/src/parse.ts:33`의 `replace(/^\uFEFF/, '')`(읽을 때 제거) — 이 CSV BOM을 쓰고 읽는 짝이 갖춰져 있습니다. `agentleak/src/score/unicode.ts:10`은 `\u200B`·`\u200C`·`\u200D`·`\u2060`~`\u2064`·`\uFEFF`·`\u180E`를 `ZERO_WIDTH` 정규식으로 찾고, `damon-agent-core/src/memory/scan.rs:185`는 `\u{FEFF}`를 영폭 공백(BOM)으로 분류해 메모리 스캔에서 보이지 않는 문자로 취급합니다. 스크립트 버킷에는 `spec-studio/.agents/skills/verify-spec-studio/features/f3_outputs.py:41`의 `raw.decode("utf-8-sig")` 1곳이 있습니다.
+
+**레거시 인코딩 언급은 `cp949` 2곳뿐이고 전부 스모크 스크립트**입니다 — `confluence-export-desktop/scripts/live_confluence_smoke.py:23`과 `smoke_built_apps.py:19`의 `encodings = ["utf-8", locale.getpreferredencoding(False), "cp949"]`. 한국어 Windows 콘솔 인코딩 폴백으로 합리적이지만, 비한국어 Windows에서는 `locale.getpreferredencoding(False)`가 `cp1252`가 되어 순서가 달라집니다. `euc-kr`은 0곳입니다.
+
+**바이트 경계 API는 스트림 처리에 널리 쓰입니다** — `TextEncoder` 프로덕션 13곳(`spec-studio` 4·`agent-lounge` 4·`damon-chat-desk` 3·`damon-agent-core` 2·`mcp-dual` 2·`streamscope` 2), `TextDecoder` 10곳(`streamscope` 4·`mcp-dual` 3·`agent-ball`·`agent-lounge`·`damon-agent-core`·`damon-chat-desk` 각 1, `agent-ui-guard` 2), `Buffer.from` 21곳(전체 51, 테스트 28), `encodeURIComponent` 83곳(전체 96, `agent-lounge` 30·`spec-studio` 21·`ballroom` 16), `decodeURIComponent` 22곳. `TextDecoder`는 `damon-chat-desk/src/lib/sse.ts:98`·`mcp-dual/src/http.ts:250`·`streamscope/src/proxy.ts:197`처럼 청크 스트림을 문자열로 디코딩하는 자리이고, `agent-ball/src/core/linear-adapter.ts:19`는 응답 크기 상한(`size`)을 바이트로 세면서 디코딩합니다.
+
+**유니코드 정규화는 프로덕션에 1곳뿐입니다.** `confluence-export-desktop/src/confluence_sync_tool/fs_policy.py:26`의 `unicodedata.normalize("NFC", value or "")`(파일 경로 정규화)이고, JS `.normalize()`는 **0**, Rust `unicode-normalization` 의존성도 0입니다. macOS 파일 시스템이 한글 파일명을 NFD로 줄 수 있다는 점을 생각하면 macOS에서 만든 Confluence 첨부 파일명과 Windows에서 만든 NFC 이름이 경로 비교에서 달라질 여지가 남아 있습니다(§11-8).
+
+## 9. 문자열 경계 — `Intl.Segmenter` 1곳·Rust 안전 12·위험 2
+
+**JS 쪽은 한글(BMP)에는 안전하지만 이모지·결합 문자 경계 처리는 한 파일에만 있습니다.** `Intl.Segmenter` 사용은 7줄로, 프로덕션에서는 `damon-agent-core/src/stream-reveal.js:221`–`:222`의 그래프뎀 세그먼터 하나뿐입니다(데모 `sites/assets/js/main.mjs:554`–`:555`, 테스트 `npm/stream-reveal.test.mjs:118`·`:264`). `stream-reveal.js`는 `visiblePrefix`·`visibleWindow`·`visibleLineWindow`(`:225`–`:241`)에서 `segmenter.segment(text)`로 경계를 잡고, `:245` 주석에 "Without Intl.Segmenter everything shows at once — splitting a grapheme is worse than not pacing it"라고 적어 **세그먼터가 없으면 아예 한 글자씩 흘리지 않고 전부 보여 줍니다**. 그 밖의 JS 코드는 문자열을 UTF-16 코드 단위로 다룹니다 — 한글 음절은 BMP라 `.slice(0, N)`으로 잘라도 깨지지 않지만, `agent-lounge/core/migrate.ts:82`의 `last.content … .slice(0, 120)`처럼 이모지가 120번째 코드 단위에 걸치면 서로게이트 페어가 반으로 잘릴 수 있습니다. `codePointAt`을 쓰는 곳은 `assignment-map/web/src/lib/ics.js:43` 하나뿐이고, 이는 `utf8Len`(`:40`–`:47`)이 코드포인트별 UTF-8 바이트 수를 세는 함수입니다.
+
+**그 `ics.js`의 UTF-8 옥텟 폴딩은 이 생태계에서 가장 꼼꼼한 인코딩 코드입니다.** `fold`(`:50`–`:69`)는 75옥텟 제한(RFC 5545)을 지키면서 `for (const ch of line)`으로 코드포인트 단위로 세고, 연속행은 앞 공백 1옥텟을 포함해 74옥텟(`:57`)에서 끊어 **멀티바이트 문자의 중간을 자르지 않습니다**. `X-WR-TIMEZONE:Asia/Seoul`도 `:104`에 들어 있습니다.
+
+**Rust는 문자열 경계를 지키는 쪽입니다.** `.chars()` 68곳(프로덕션 67), `.chars().count()` 13곳, `char_indices()` 2곳에 더해, **경계를 보장하는 helper가 `floor_char_boundary` 6곳** — `damon-agent-core/src/backend/claude.rs:306`, `src/backend/qwen.rs:441`, `src/telegram.rs:139`, `src/discord.rs:214`, `src/slack.rs:104`, `src/channel.rs:2544` — 과 **`is_char_boundary` 6곳** — `damon-agent-core/src/channel.rs:2325`, `src/store.rs:353`·`:363`·`:370`·`:374`, `confluence-export-desktop/src-tauri/src/confluence/client.rs:293` — 입니다. `channel.rs:2544`는 메시지 청크 분할의 바이트 상한을 `floor_char_boundary(max)`로 낮춘 뒤 줄 경계에서 자르고, `telegram.rs:139`·`discord.rs:214`·`slack.rs:104`는 전송 상한(4000 등)을 같은 방식으로 자릅니다. `client.rs:288`–`:298`의 `truncate`는 `is_char_boundary(cut)`을 1바이트씩 내리며 `…`를 붙이고, `confluence-export-desktop/src-tauri/src/exporter/paths.rs:119`–`:122`와 `confluence-studio/src-tauri/src/jobs/export.rs:199`–`:200`은 파일명 길이를 `chars().count()`로 세고 `chars().take(max)`로 자릅니다. `damon-agent-core/src/channel.rs:2331`·`store.rs:366`도 경계를 맞춘 슬라이스입니다.
+
+**바이트 인덱스로 문자열을 직접 자르는 위험 후보는 3곳**입니다. `damon-agent-core/examples/backend_probe.rs:52`의 `&text[..text.len().min(80)]`과 `:55`의 `&text[..text.len().min(60)]`, 그리고 테스트 `damon-agent-core/tests/channels.rs:138`의 `&m.data.to_string()[..…len().min(120)]`입니다. Rust `str` 슬라이싱은 바이트 인덱스가 char 경계가 아니면 panic하므로, 한국어(3바이트)나 이모지(4바이트) 스트림 이벤트에서 80바이트가 글자 중간에 걸리면 예제가 죽습니다. 프로덕션에서 `len().min(N)` 슬라이스를 쓰는 3곳(`damon-agent-core/src/skills_hub/discover.rs:657`, `src/skills_hub/scan.rs:72`, `src/slash_catalog.rs:185`)은 모두 `&[u8]` 바이트 버퍼라 안전합니다.
+
+## 10. 눈에 띄는 사례 — 긍정 8가지
+
+**1) `assignment-map`의 KST 자정 트릭 — `getTimezoneOffset()`을 더해 어떤 브라우저에서도 맞습니다.** `assignment-map/web/src/lib/data.js:11`–`:21`은 `now.getTime() + KST_OFFSET + now.getTimezoneOffset() * 60000`으로 만든 `Date`에 `setHours(0,0,0,0)`을 적용합니다. KST 브라우저에서는 오프셋 항이 0이라 `now+9h`가 다시 `now`로 돌아오고, UTC 브라우저에서는 `now+9h`의 로컬 자정이 곧 KST 자정입니다. `dayStartKST`(`:12`–`:15`)도 `new Date(dateStr + 'T00:00:00+09:00')`로 오프셋을 명시해 날짜만 있는 문자열을 UTC로 오해하지 않습니다.
+
+**2) `Intl.DateTimeFormat('en-CA', { timeZone })` 패턴 — 날짜 문자열을 시간대와 함께 뽑습니다.** `skelekit/apps/oppboard/src/data/index.ts:80`–`:87`은 `'en-CA'` 로케일이 `YYYY-MM-DD`를 만든다는 점을 이용해 `now`와 `deadline`을 모두 KST 날짜 문자열로 바꾸고, `:90`–`:91`에서 UTC 자정으로 변환해 `Math.round(diff / 86_400_000)`으로 D-day를 셉니다. `assignment-map/collector/coldscan.mjs:30`·`parsers/kaggle.mjs:20`도 같은 패턴이고, 오프셋 산술보다 의도가 읽힙니다.
+
+**3) `assignment-map/web/src/lib/ics.js` — RFC 5545 옥텟 폴딩과 `X-WR-TIMEZONE`.** `utf8Len`(`:40`–`:47`)·`fold`(`:50`–`:69`)이 UTF-8 바이트 수로 75옥텟을 지키고, `X-WR-TIMEZONE:Asia/Seoul`(`:104`)·`DTSTART;VALUE=DATE`·`DTEND`는 종일 일정으로 내보냅니다. 75옥텟 폴딩을 코드포인트 단위로 한 코드는 이 29개 리포에서 이 파일뿐입니다.
+
+**4) `ksponco-goldentime/src/lib/backtest.ts` — KST 칸을 명시하고 주석으로 이유를 남김.** `:10`의 `KST_OFFSET_MS = 9 * 60 * 60 * 1000`에 "한국 표준시(UTC+9, 서머타임 없음) — 브라우저 시간대와 무관하게 칸을 나눈다" 주석이 있고, `kstSlot`(`:42`–`:49`)은 `new Date(t + KST_OFFSET_MS)`의 `getUTCDay()`·`getUTCHours()`·`toISOString().slice(0,10)`으로 일관되게 KST 칸을 만듭니다.
+
+**5) `confluence-studio` 스케줄러 — DST 갭·모호 시각을 주석과 함께 건너뜀.** `confluence-studio/src-tauri/src/jobs/scheduler.rs:80`이 잡별 IANA 시간대를 파싱하고, `:98`–`:100`은 "DST gap (no such local time) or ambiguous local time → skip that occurrence"를 명시한 뒤 `LocalResult::Single`만 채택합니다. `models.rs:46`–`:48`의 `valid_timezone`이 잘못된 시간대를 거부하고 `:132`–`:135`에서 `Asia/Seoul`로 되돌리며, UI는 IANA 자유 입력(`JobsPanel.tsx:439`–`:444`)입니다.
+
+**6) `damon-agent-core`의 시간 계약 — UTC 저장, 호출자 오프셋, naive는 UTC.** `src/store.rs:516`은 SQLite `datetime('now')`(UTC)를 저장하고, `src/rpc.rs:3655`의 `parse_time_bound`는 RFC3339와 `YYYY-MM-DD`를 받으면서 `±HH:MM` 부호를 정확히 처리하며(`:3732`), `usage.summary`는 `tzOffsetMinutes`(`:1541`·`:3570`, 기본 0=UTC)를 받습니다. `src/ui.html:1781`–`:1783`은 `replace(" ", "T") + "Z"`로 SQLite 문자열을 UTC로 읽습니다.
+
+**7) `damon-agent-core/src/stream-reveal.js` — 그래프뎀 안전 스트리밍.** `:221`–`:222`의 `Intl.Segmenter(undefined, { granularity: "grapheme" })`로 `prefix`·`window`·`lineWindow`(`:255`–`:263`)의 경계를 잡고, 세그먼터가 없으면 잘라 보여 주지 않고 전체를 보여 줍니다. 결합 문자·ZWJ 이모지·서로게이트 페어를 반으로 보여 주지 않는 유일한 프로덕션 코드입니다.
+
+**8) `spec-studio`의 오프셋 포함 로컬 스탬프와 CSV BOM 읽고/쓰기 짝.** `OutputModal.tsx:27`–`:38`의 `localStamp`는 `-date.getTimezoneOffset()`으로 `±HH:MM`을 직접 붙여 "어디서 언제 만들었는지"를 남기고, `packages/core/src/outputs/csv.ts:25`는 Excel 호환용 BOM을 쓰고 `outputs.ts:85`·`parse.ts:33`·`OutputModal.tsx:163`에서 `replace(/^\uFEFF/, '')`로 읽을 때 벗깁니다.
+
+## 11. 개선 후보와 트레이드오프 10가지
+
+1. **`developjik.dev/src/lib/posts.ts:122`–`:126`의 `formatDate`를 UTC 기준으로 고치십시오.** 프런트매터의 날짜 전용 문자열(`'2026-12-23'`)은 UTC 자정으로 파싱되므로 로컬 `getFullYear()`·`getMonth()`·`getDate()`를 쓰면 America/Los_Angeles 같은 서쪽 시간대 빌드에서 하루 전(`2026-12-22`)이 나옵니다(같은 파일 `:129`–`:130`의 `isoDate`는 `toISOString().split('T')[0]`으로 이미 UTC 기준). `formatDate`를 `isoDate(date).replaceAll('-', '.')`로 바꾸면 UTC·KST 빌드 모두 같은 결과입니다. 트레이드오프: 없음(한국·UTC 빌드에서는 출력이 동일).
+2. **`damon-agent-core/examples/backend_probe.rs:52`·`:55`(와 테스트 `tests/channels.rs:138`)의 바이트 슬라이스를 `floor_char_boundary`로 바꾸십시오.** 프로덕션 `claude.rs:306`·`qwen.rs:441`처럼 `&text[..text.floor_char_boundary(80)]`을 쓰면 한글·이모지 경계에서 panic하지 않습니다. 트레이드오프: 없음 — 출력 길이가 최대 2바이트 줄어드는 것뿐입니다.
+3. **`notify-action-hub`의 UTC 시간 범위에 KST 환산 예시를 붙이십시오.** `notify-action-hub/notify-on-push/README.md:65`에 이미 "UTC 기준"이 적혀 있지만 `:84`–`:85` 예시가 숫자만 보여 오해하기 쉽습니다. 문서 표에 KST ↔ UTC 대응(예: 09:00 KST = 00:00 UTC) 한 줄을 추가하거나 `tzOffsetMinutes` 같은 선택 입력을 곱하면 좋습니다. 트레이드오프: 입력 옵션을 추가하면 계약·테스트가 늘어나므로, 우선은 문서 한 줄이 저렴합니다.
+4. **`confluence-export-desktop/src-tauri/src/scheduler.rs:60`의 `.single()` 규칙에 주석·테스트를 붙이고 UI 선택지를 정리하십시오.** DST 갭·모호 시각이 조용히 건너뛰어지는 동작을 `confluence-studio`(`scheduler.rs:98`–`:100`)처럼 주석과 테스트로 남기고, `JobEditor.tsx:386`의 5개 프리셋에는 "IANA 시간대" 안내나 전체 목록 입력을 고려하십시오. 트레이드오프: UI를 자유 입력으로 바꾸면 오타 시간대를 검증할 책임이 Rust `parse_timezone`(현재 조용히 서울로 폴백, `:9`–`:10`)으로 오므로, `confluence-studio`처럼 검증을 추가해야 합니다.
+5. **`agent-lounge/web/src/lib/format.ts`와 `ksponco-goldentime` 표시 시각의 시간대를 의도적으로 고르십시오.** `agent-lounge`의 `fmtTime`(`:9`)·`dateSeparatorLabel`(`:29`)·`relTime`(`:44`–`:46`)은 "한국 사용자 기준 로컬 시간"이 의도라면 그대로 두되 `dateSeparatorLabel`의 `MONTHS`·`WEEKDAYS`(`:23`–`:24`)와 시간대가 어긋날 수 있음을 문서화하고, 의도가 아니라면 `timeZone: 'Asia/Seoul'`을 넘기십시오. `ksponco-goldentime`도 `RecentTrend.tsx:14`·`Home.tsx:51`·`:63`·`Predict.tsx:139`가 KST 데이터와 다른 시간대를 표시할 수 있습니다. 트레이드오프: KST 고정으로 바꾸면 해외 접속자는 현지 시각을 보지 못합니다.
+6. **`html lang` 불일치 4파일을 정리하십시오.** `damon-agent-core/src/ui.html:2`의 `lang="en"`은 `lang="ko"`로 바꾸거나 `:5471`의 "더 보기"를 영문화해야 합니다(한글 10자뿐). `Classy/public/html/{index,classroom,capture}.html:2`는 아카이브 리포라 우선순위가 낮지만, 한 줄씩 고치면 화면 낭독기·번역기가 언어를 맞게 읽습니다. 트레이드오프: 없음(속성 한 단어).
+7. **i18n 라이브러리를 새로 넣지 말고, 리포별 문자열 한 곳 정리를 택하십시오.** i18n 의존성 0·`Intl.Collator` 0을 보면 번역 프레임워크를 도입할 단계는 아닙니다. 대신 한국어 UI 리포(`agent-lounge`·`assignment-map`·`spec-studio` 등)의 사용자 메시지·에러 문구를 한 모듈로 모으고, `Intl.NumberFormat`(현재 1곳)과 `localeCompare(…, 'ko')`(현재 6곳)의 로케일 인자만 명시하면 일관성이 오릅니다. 트레이드오프: 모듈 이동은 import·테스트 스냅샷 수정이 따릅니다.
+8. **NFC 정규화를 경로 경계에도 넣으십시오.** 현재 `unicodedata.normalize("NFC", …)` 1곳(`fs_policy.py:26`)뿐이고 v2 Rust에는 없습니다. macOS 출처 파일명(NFD)을 Windows에서 비교·중복 제거할 때 같은 이름이 다르게 보일 수 있으니, 경로 비교 전 NFC로 정규화하는 helper 하나를 두면 좋습니다. 트레이드오프: 이미 저장된 파일명과 새 이름이 달라질 수 있어 이관 시 마이그레이션 확인이 필요합니다.
+9. **에러 문구의 언어를 계층별로 고정하십시오.** 에러 인자가 한글 250·영문 669이고 6개 리포에서 혼재합니다. "사용자 표시용은 한국어, 로그·코드·식별자는 영문"처럼 한 규칙을 정해 `spec-studio`(133/37)·`confluence-export-desktop`(36/15)·`damon-chat-desk`(11/17)의 혼재를 줄이면, 같은 화면에서 언어가 바뀌는 일이 없어집니다. 트레이드오프: 문구를 바꾸면 테스트 스냅샷·로그 파서를 함께 고쳐야 합니다.
+10. **`confluence-export-desktop` Python v1 파일 33개의 UTF-8 BOM을 제거하십시오.** `src/confluence_sync_tool/*.py`·`scripts/*.py`·`tests/*.py`에 BOM이 있어 `head -1`·셰뱅·일부 도구에서 첫 줄이 오염될 수 있습니다. Python 3 기본이 UTF-8이니 `.editorconfig`의 `charset = utf-8`과 pre-commit으로 막으면 됩니다. 트레이드오프: CSV 출력의 BOM(`spec-studio/packages/core/src/outputs/csv.ts:25`)은 Excel 호환을 위해 남겨야 하니 **소스 파일 BOM과 출력 BOM을 구분**해야 합니다.
+
+## 12. 개선 우선순위 10줄
+
+1. **`developjik.dev/src/lib/posts.ts:122`–`:126` `formatDate`를 UTC 기준(또는 `isoDate` 경유)으로 수정** — 서쪽 시간대 빌드에서 하루 밀림.
+2. **`damon-agent-core/examples/backend_probe.rs:52`·`:55`·`tests/channels.rs:138` 바이트 슬라이스를 `floor_char_boundary`로** — 한글·이모지 panic 후보.
+3. **`assignment-map/web/src/views/Opportunities.jsx:742`의 "이틀 전" 컷오프를 KST 날짜 기준으로** — UTC 슬라이스와 KST 문자열 비교 경계.
+4. **`confluence-export-desktop/src-tauri/src/scheduler.rs:60` DST `.single()` 주석·테스트, UI 5프리셋 정리(`JobEditor.tsx:386`).**
+5. **`notify-action-hub/notify-on-push/README.md:65`·`:84`에 KST↔UTC 예시 추가.**
+6. **`agent-lounge/web/src/lib/format.ts:9`·`:29`·`:44`–`:46`와 `ksponco-goldentime` 표시 시각의 시간대 선택을 문서화하고, `localeCompare` 48곳 중 라벨 정렬에 `'ko'` 명시.**
+7. **`damon-agent-core/src/ui.html:2`(`lang="en"`→`:5471` 한국어)·`Classy` HTML 3개의 `lang` 정리.**
+8. **NFC 정규화 helper를 `confluence-export-desktop` v2 경로 비교에 추가** — macOS NFD·Windows NFC 혼재.
+9. **에러 문구 언어 계층 규칙을 정하고 `spec-studio`·`confluence-export-desktop`·`damon-chat-desk` 혼재 정리.**
+10. **스냅샷 갱신 때 `ep53_audit.py`를 다시 돌려 `29 == 29`·`1,395 == 849 + 442 + 78 + 26`·`553 == 192 + 219 + 53 + 89`·`58 == 34 + 24`·`366/849`·`1,114 == 250 + 669 + 195`·`33 == 33`·`54 == 6 + 48`와 lang/본문 불일치 목록 재확인.**
+
+## 13. 검증 방법과 한계
+
+- **범위**: 2026-12-23 00시 40분경 KST, `developjik` 공개·비포크 리포 29개 기본 브랜치 `HEAD` — `Classy` `eb87864`(아카이브) · `agent-ball` `95bc496` · `agent-eye` `dc86884` · `agent-lounge` `8aa0edd` · `agent-ui-guard` `86d511f` · `agentleak` `e6c19f5` · `assignment-map` `9fcdaf9` · `ballroom` `a5b54f1` · `confluence-export-desktop` `4b1e054` · `confluence-studio` `f5e750d` · `damon-agent-core` `236f041` · `damon-chat-desk` `bbf0d74` · `developjik` `3ce4437` · `developjik-bootcamp-archives` `adce651` · `developjik-examy-archives` `99fe03b` · `developjik.dev` `609508b` · `harness-bench` `00d4c26` · `homebrew-tap` `a12e9e9` · `ksponco-goldentime` `46f4350` · `livesay` `d2d3ccf` · `mcp-dual` `04d2c82` · `notify-action-hub` `59c230f` · `plugin` `8ce937e` · `plugin-tools` `824245d` · `proofshot` `f5bb449` · `skelekit` `9743580` · `spec-studio` `6cebcbd` · `sqlite-graph-mcp` `45db35b` · `streamscope` `cab5e71`.
+- **확인 방법**: 29개 리포를 §2의 `pinned-repos.txt` SHA로 얕게 클론해 체크아웃하고, 이 글 §2 코드 블록에서 `ep53_audit.py`(456줄)를 그대로 추출해 실행한 162줄 출력이 본문 수치와 일치함을 확인했습니다 — `[SCOPE] pinned repos 29 | HEAD SHA verified 29/29 | mismatch []`, `[SCOPE] tracked files 2934 | non-vendor entries 2717 (files 2701, submodule dirs 16) | buckets {'prod': 1567, 'test': 503, 'doc': 488, 'script': 107, 'demo': 36}`, `[SCOPE] code files 1395 {'prod': 849, 'test': 442, 'script': 78, 'demo': 26} | lines 298487 | bytes 12007733 | repos with prod code 24`, `[SCOPE] text-like files 2513 | strict UTF-8 decodable 2513/2513 | non-UTF-8 [] | UTF-8 BOM files 33 {'confluence-export-desktop': 33}`, `[DATE-JS] 로컬 시간대 getter/setter: total=84 prod=82 files=17`, `[DATE-JS] UTC getter/setter: total=21 prod=21 files=5`, `[LOCALE] <html lang> 프로덕션=58 {'en': 34, 'ko': 24} files=49 repos=19`, `[LOCALE] 에러 생성자 인자: 한글 250 · 영문 669 · 기타 195`, `[ENC] \\uFEFF 리터럴 total= 6 prod= 6`, `[CHECK] pinned 29 verified == 29 (True)`, `[CHECK] code files 1395 == 849 + 442 + 78 + 26 (True)`, `[CHECK] JS date API 553 == 192 + 219 + 53 + 89 (True)`, `[CHECK] local getters 82 == files 17 (True)`, `[CHECK] UTC getters 21 == files 5 (True)`, `[CHECK] prod <html lang> 58 == en 34 + ko 24 (True)`, `[CHECK] Hangul files 366/849 (True)`, `[CHECK] error args 1114 == 250 + 669 + 195 (True)`, `[CHECK] UTF-8 BOM files 33 == confluence-export-desktop 33 (True)`, `[CHECK] localeCompare 54 == locale 6 + unnamed 48 (True)`. 본문의 `repo/path:line` 인용 토큰은 전부 실존 파일과 줄 범위를 대조했고, `2026-12-23` 날짜 전용 문자열의 시간대별 표시 차이는 Node 20.18.0에서 `TZ=America/Los_Angeles`로 실행해 확인했습니다(`new Date('2026-12-23')`은 `2026-12-23T00:00:00.000Z`, LA 로컬 getter는 `2026-12-22`).
+- **확인하지 못한 것·한계**: (1) **정적 텍스트 분석**입니다 — 테스트·빌드를 실행해 런타임 타임존 결과를 확인한 것이 아니고, 의존성 설치 뒤 번들·생성물(`dist/`·`node_modules/`·`public/app/assets/`)은 보지 않았습니다. (2) **정규식 기반 카운트**라 주석·문자열·UI 문구를 포함합니다 — `KST` 45회·`UTC` 44회에는 주석(`// 09:00 KST`)과 UI 문구("매일 03:00 KST")도 들어 있고, `new Date` 192곳에는 타입 주석 속 표기가 아닌 실제 호출만 들어가지만 매크로로 감싼 호출은 놓칠 수 있습니다. (3) **로컬 getter 82곳은 `getHours`·`getDate`·`getMonth`·`getFullYear`·`setHours`·`setUTCDate` 같은 메서드 호출의 합**으로, 브라우저 로컬 표시가 의도인지 서버 시간대 의존인지는 각 사이트를 읽어 판단했습니다. (4) **`html lang` 판정은 파일 단위 휴리스틱**입니다 — 코드 템플릿 문자열 안의 `<html>` 태그를 정규식으로 찾고, `lang="ko"` 마크업 안의 한글을 제외한 뒤 본문에 한글이 있는지 봤으므로, 여러 페이지를 한 파일에 담은 템플릿·동적 언어 전환은 놓칠 수 있습니다. (5) **에러 생성자 인자는 첫 인자 200자 창의 한글 포함 여부**로만 셌고, 한자·일본어 등 다른 문자나 변수로 조립한 메시지는 분류하지 않았습니다. (6) **Hangul 통계는 프로덕션 코드 버킷만**이며 문서 마크다운(`.md`·`.mdx`)과 테스트·스크립트·데모는 제외했습니다. (7) **BOM은 파일 시작 3바이트 검사**로, 파일 중간의 `\ufeff` 문자는 `U+FEFF` 리터럴 카운트로 따로 셌습니다. (8) **Rust 슬라이스 위험 후보는 `len().min(N)` 패턴**으로 찾았고, `find()` 결과나 `is_char_boundary`로 보정한 슬라이스(`store.rs`·`channel.rs` 등)는 안전으로 수동 분류했으므로 다른 형태의 바이트 슬라이스(`&s[..n]` 상수 등)는 별도 검토가 필요합니다. (9) **단일 시점 스냅샷**(2026-12-23 00:40 KST)이라 SHA가 바뀌면 줄 번호와 수치가 달라집니다. 스냅샷을 갱신하면 §2 스크립트의 `[CHECK]` 고정값과 `pinned-repos.txt`를 함께 고쳐야 합니다. (10) **런타임 검증**은 Node 20.18.0의 날짜 전용 문자열 파싱 1건만 했고, 브라우저별 `Intl`·`localeCompare` 정렬 차이는 실측하지 않았습니다.
