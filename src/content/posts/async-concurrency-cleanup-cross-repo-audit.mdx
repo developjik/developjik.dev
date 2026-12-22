@@ -1,0 +1,853 @@
+---
+title: '비동기·동시성·리소스 정리 횡단 실측기 — 29개 리포 Promise.all 24·setInterval 28 중 해제 22·AbortController 13·Rust spawn 71'
+date: '2026-12-22'
+description: '2026-12-22 15시 15분경 KST에 developjik 공개·비포크 리포 29개(아카이브 Classy 포함)의 기본 브랜치 HEAD SHA를 고정해 비동기·동시성·리소스 정리를 정적으로 실측했습니다. 벤더·바이너리를 뺀 텍스트 파일 2,534개 중 프로덕션 스크립트 파일 717개(JS/TS·Astro·HTML 인라인)와 Rust 140개(프로덕션 111)를 읽었습니다. 프로덕션 Promise.all 24곳은 고정 12·데이터 크기 9·동시성 제한기 경유 3곳이고 p-limit 같은 제한 라이브러리 의존성은 0, 자체 제한기는 6종입니다. Promise.race 11곳은 전부 타임아웃·마감 경합이고 Promise.any는 0입니다. AbortController 생성 13곳은 전부 abort 경로가 있고 프로덕션 fetch 32개 중 15개가 signal을 동반하며 AbortSignal.timeout 13곳·AbortSignal.any는 0입니다. setInterval 28곳은 22곳이 해제 경로를 갖고 2곳은 페이지 수명, 1곳은 계측, 3곳은 아카이브 Classy에 해제 없이 남습니다. addEventListener 208 대 removeEventListener 62·once:true 23·signal 옵션 10이며, 해제 없는 후보 파일 30개는 원문 판독으로 분류했습니다. using 선언·Symbol.dispose는 0이고 DB 4·브라우저 4·WebSocket 3·서버 12곳 모두 닫는 경로가 있습니다. Rust는 tokio::spawn 71곳(핸들 바인딩 17·분리 54)·select! 24·lock().await 288·CancellationToken 24·impl Drop 11곳입니다.'
+tags: ['비동기', '동시성', 'Node.js', 'Rust']
+series: 'build-logs'
+seriesPart: 50
+---
+
+# 비동기·동시성·리소스 정리 횡단 실측기 — 29개 리포 Promise.all 24·setInterval 28 중 해제 22·AbortController 13·Rust spawn 71
+
+[보안 코딩·공격 표면 횡단 실측기](/posts/appsec-coding-patterns-cross-repo-audit)(EP 49)가 29개 리포의 정적 보안 표면을 훑었다면, 이번 EP 50은 같은 29개 리포의 **비동기·동시성·리소스 수명주기**입니다 — `Promise.all`/`allSettled`/`race`/`any`와 자체 동시성 제한기, `AbortController`/`AbortSignal` 취소 전파, `setTimeout`/`setInterval`과 `clear*`·`unref`, `addEventListener`/`removeEventListener`·`{ once: true }`·`{ signal }`, DB·브라우저·서버·소켓·파일 핸들의 `close`/`destroy`/`dispose`, 그리고 Rust의 `tokio::spawn`·`select!`·`Mutex`/`RwLock`·`CancellationToken`·채널·`Drop`입니다. [에러 처리·로깅·관측성 횡단 실측기](/posts/error-handling-logging-cross-repo-audit)(EP 46)가 다룬 `try`/`catch`·삼킨 `.catch`·`fetch` 타임아웃 개수는 다시 세지 않고, **동시성 제어·취소 전파·타이머·리스너·핸들의 수명주기**에 집중했습니다.
+
+이 글은 2026년 12월 22일 15시 15분경(KST)에 `developjik` 공개·비포크 리포 **29개**(아카이브 `Classy` 포함)의 기본 브랜치 `HEAD`를 SHA로 고정해 얕게 클론하고, 벤더·생성물·바이너리를 뺀 텍스트 파일 **2,534개** 중 프로덕션 스크립트 파일 **717개**(JS/TS·Astro·HTML 인라인)와 Rust 파일 **140개**(프로덕션 111·테스트 27)를 정적으로 읽어 쓴 기록입니다. GitHub API도 필요 없습니다 — 클론한 파일과 `git ls-files`·정규식만으로 모든 수치가 나오고, 판독이 필요한 프로덕션 호출부는 원문을 열어 분류했습니다.
+
+결론부터 말하면 이렇습니다. **이 29개 리포는 비동기·리소스 정리가 꽤 disciplined합니다** — 프로덕션 `Promise.all` 24곳은 전부 고정 목록·제한기·데이터 크기의 작은 팬아웃이고, `AbortController` 13곳 전부에 abort 경로가 있으며, `setInterval` 28곳 중 22곳이 해제 경로를 갖고 2곳은 페이지 수명, 1곳은 계측용이며, DB·브라우저·서버·소켓 23개 생성 지점 모두 닫는 경로가 있습니다. 실제 누수 후보는 **아카이브 `Classy`의 미해제 `setInterval` 3곳**과 **`agent-ui-guard` 계측 interval 1곳**뿐이고, 개선 후보로 남는 것은 `ballroom` 보드 페이지의 in-flight 없는 3초 폴링, `ksponco-goldentime` 훅 2곳의 signal 없는 단발 fetch, Rust의 분리 태스크 54개·`std::sync::Mutex` `.lock().unwrap()` 25줄·`JoinSet` 0입니다.
+
+이 글의 순서는 ① 한눈에 — 10개 지표 ② 수집 범위와 재현 명령 ③ JS/TS 동시성 — Promise 결합자와 제한기 ④ 취소 전파 — AbortController·AbortSignal·fetch ⑤ 타이머 수명주기 ⑥ 이벤트 리스너 정리 ⑦ 리소스 정리 — using·close·핸들 ⑧ Rust 동시성 ⑨ 눈에 띄는 사례 ⑩ 개선 후보와 트레이드오프 10가지 ⑪ 개선 우선순위 10줄 ⑫ 검증 방법과 한계입니다.
+
+## 1. 한눈에 — 29개 리포, 10개 지표
+
+| 구분 | 실측값 (2026-12-22 15:15 KST) |
+| --- | --- |
+| 범위 | `developjik` 공개·비포크 리포 **29곳**(아카이브 1 `Classy` 포함) · 기본 브랜치 HEAD SHA 핀 · 추적 파일 **2,931** · 비벤더 **2,712**(프로덕션 1,581·테스트 503·문서 485·스크립트 107·데모 36) · 읽은 텍스트 파일 2,534 · 프로덕션 스크립트 파일(JS/TS·Astro·HTML) 717 · Rust 140(프로덕션 111) |
+| Promise 결합자 | 프로덕션 `Promise.all` **24**(고정 12·데이터 9·제한기 3) · `Promise.allSettled` **1** · `Promise.race` **11**(timeout 9·deadline 1·close-wait 1) · `Promise.any` **0** — 전체(문서 포함) 68/3/23/2 |
+| 동시성 제한 | 제한 라이브러리(`p-limit`·`p-queue`·`bottleneck`·`async-sema`·`p-throttle`) 의존성 **0** · 자체 제한기 6종(원문 대조 7줄): `mapLimit(…, 6)` · 크롤러 `concurrency` 기본 2(1..4) 2곳 · `clamp(1, 64)` · `Semaphore::const_new(64)` · `map_with_concurrency` |
+| 취소 전파 | 프로덕션 `new AbortController(` **13**(전부 abort 경로) · 프로덕션 `.abort()` **44**(JS 21·Rust 23) · `AbortSignal.timeout` **13** · `AbortSignal.any` **0** · 프로덕션 `fetch` **32** 중 signal 동반 **15** · 미동반 17(페이지 9·데스크톱 3·CLI 2·스크립트 2·래퍼 1) |
+| 타이머 | 프로덕션 `setTimeout` **104** / `clearTimeout` **80** · `setInterval` **28** / `clearInterval` **23** · `unref` **8** · setInterval 분류: 해제 22·페이지 수명 2·계측 1·아카이브 미해제 3 |
+| 리스너 | 프로덕션 `addEventListener` **208** / `removeEventListener` **62** · `once: true` **23** · `{ signal }` **10** · 해제 없이 남는 후보 파일 **30** 분류(페이지 17·가드 3·signal 2·짝 3·아카이브 3·연결 1·SW 1) · `__*Bound` 싱글톤 가드 13줄 |
+| 리소스 정리 | `using` 선언 **0** · `Symbol.dispose` **0** · 프로덕션 `.close()` **113** · `.destroy()` **7** · `.terminate()` **1** · 생성 지점 23(DB 4·브라우저 4·WebSocket 3·서버 12) 전부 닫기 경로 · `fs.open`/`openSync` 7 |
+| Rust 태스크 | 프로덕션 `tokio::spawn` **71**(핸들 바인딩 17·분리 54) · `spawn_blocking` **38**(tokio 33·tauri 5) · `JoinSet` **0** · `tokio::select!` **24** · `CancellationToken` **24**(생성 11·`cancel()` 12) · `thread::spawn` 3 |
+| Rust 잠금·채널 | `tokio::sync::Mutex` 24·`RwLock` 1 · `std::sync::Mutex` 8 · `parking_lot` 39 · `.lock().await` **288** · `.lock().unwrap()` 25줄(동기 20·짧은 스코프 2·스레드 3) · `mpsc` 66·`broadcast` 68·`watch` 13·`oneshot` 13 · `impl Drop` **11** |
+| 실제 후보 | 아카이브 `Classy` `setInterval` 3곳 미해제·async 재진입 · `agent-ui-guard` 150ms 계측 interval 해제 경로 없음 · 그 외 프로덕션 누수·경쟁 실결함 0 |
+
+표에서 먼저 읽히는 것은 네 가지입니다. 첫째, **동시성은 작고 수동으로 제한합니다.** 프로덕션 `Promise.all` 24곳 중 12곳은 인자 2–4개의 고정 목록이고, 3곳은 자체 제한기(`mapLimit`·크롤 워커 풀)를 거치고, 나머지 9곳은 방 멤버·에셋 매니페스트 같은 데이터 크기 목록입니다. `p-limit` 같은 라이브러리 의존성은 0이고, 제한이 필요한 6가지 장치는 직접 구현했습니다. 둘째, **취소는 `AbortController` 13곳 전부에 `abort()` 경로가 있고**, 프로덕션 `fetch` 32개 중 15개가 `signal`을 동반합니다. 나머지 17개도 페이지 단발 요청·로컬 데스크톱 데몬·CLI·래퍼라서 실제로 남는 개선 지점은 `ksponco-goldentime` 훅 2곳 정도입니다. 셋째, **타이머는 `setInterval` 28곳 중 25곳이 해제 경로·페이지 수명·계측 중 하나**이고 미해제 3곳은 전부 아카이브 `Classy`입니다. 넷째, **Rust 비동기는 `damon-agent-core`에 몰려 있습니다** — `tokio::spawn` 71곳 중 68곳, `select!` 24곳 중 22곳이 이 리포이고, `JoinSet`은 0이라 새 코드가 쓰는 도구가 될 수 있습니다.
+
+## 2. 수집 범위와 재현 명령 — 29개 SHA 핀과 단일 스크립트
+
+출발점은 2026-12-22 15:15 KST 시점의 `developjik` 공개·비포크 리포 **29개**(아카이브 1 `Classy` 포함)입니다. EP 49 스냅샷(12:15 KST)과 비교하면 2곳이 바뀌었습니다 — `developjik.dev`(`3f1b0e1` → `a7731e6`, EP 49 글 머지 #123), `ksponco-goldentime`(`e5568b3` → `81ff52d`, 실시간 주차현황 스냅샷 갱신). 나머지 27곳은 같은 SHA입니다.
+
+```bash
+# 1) 이 글의 스냅샷: 리포별 기본 브랜치와 HEAD SHA (2026-12-22 15:15 KST)
+cat > pinned-repos.txt <<'EOF'
+Classy master eb87864ca6ac9245e21f66ce30be55574907812a
+agent-ball main 95bc496820801ec09b66890451dd5ca69dd845a2
+agent-eye main dc86884796a2bc700fdcee531bc48e3a5dd9f428
+agent-lounge main 8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f
+agent-ui-guard main 86d511f219573bf60c3946746cb930a47098bf9c
+agentleak main e6c19f5e38950470107a8584e334a4fc46bf0cc8
+assignment-map main 9fcdaf9c7a9fbc420b1662c5bb724f39ecd439e4
+ballroom main a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486
+confluence-export-desktop main 4b1e054d894281c0a0098aa41b4836e5b43a53cc
+confluence-studio master f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20
+damon-agent-core main 236f04186b986d283585db09288968d367953dd5
+damon-chat-desk main bbf0d746a28b3aeb8925fae174d55ff51c48997b
+developjik main 1391a6921a38a1621076851d6c94de97046600c8
+developjik-bootcamp-archives main adce651737807d20fd973931be7f5a5a320e80c1
+developjik-examy-archives main 99fe03bb430bee29222ee3af284561ef5e8d2a97
+developjik.dev main a7731e63fb03b97b93d90f382e858b195e30b8a5
+harness-bench main 00d4c266b490ed4900c60e0fb61ec9e845d934de
+homebrew-tap main a12e9e9f382df2e3af51620fac792b7544095235
+ksponco-goldentime main 81ff52d6a18643eafdf8a0b225cdf6d425c3ed58
+livesay main d2d3ccf2a4b350097196e2e6d6f66266467a39cd
+mcp-dual main 04d2c82d3374d8e19588130e871ff0944d3db3af
+notify-action-hub main 59c230fc39b71edbba17ea3800c38bc52fd1b87b
+plugin main 8ce937efe84e85e741d9947b37480fae8a8eda41
+plugin-tools main 824245d8aa4b634caedb933992c80880eb2647a9
+proofshot main f5bb449570780ffe76531b7006af9396404b9800
+skelekit main 97435800281597b24ca860157dd8777244178c52
+spec-studio main 6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396
+sqlite-graph-mcp main 45db35bb83edd02b7fc74304a685ffc55417d4f6
+streamscope main cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1
+EOF
+
+# 2) 각 커밋을 얕게 받아 detached HEAD로 체크아웃하고 SHA 검증 → repos/<이름>/
+mkdir -p repos
+while read -r repo branch sha; do
+  if [ ! -d "repos/$repo/.git" ]; then
+    mkdir -p "repos/$repo"
+    git -C "repos/$repo" init -q
+    git -C "repos/$repo" remote add origin "https://github.com/developjik/$repo.git"
+    git -C "repos/$repo" fetch -q --depth 1 origin "$sha"
+    git -C "repos/$repo" checkout -q FETCH_HEAD
+  fi
+  [ "$(git -C "repos/$repo" rev-parse HEAD)" = "$sha" ] || { echo "SHA mismatch: $repo" >&2; exit 1; }
+done < pinned-repos.txt
+
+# (새 스냅샷을 뜰 때만) 현재 공개·비포크 리포와 HEAD SHA 다시 뽑기
+# gh api --paginate "users/developjik/repos?per_page=100&type=owner" \
+#   --jq '.[] | select(.fork==false and .private==false) | "\(.name) \(.default_branch)"' | sort \
+#   | while read -r repo branch; do
+#       sha=$(git ls-remote "https://github.com/developjik/$repo.git" "refs/heads/$branch" | awk '{print $1}')
+#       echo "$repo $branch $sha"
+#     done > pinned-repos.txt
+```
+
+§2의 Python 블록이 이 글의 실측 스크립트 `ep50_audit.py` 전체입니다. `python3 ep50_audit.py`로 실행하면 범위·동시성·취소·타이머·리스너·리소스·Rust·검증까지 모든 수치를 출력합니다.
+
+```python
+#!/usr/bin/env python3
+"""EP 50 — 비동기·동시성·리소스 정리 횡단 실측 (developjik 공개·비포크 29개 리포).
+
+repos/<이름>/ 에 29개 리포가 pinned-repos.txt의 커밋으로 체크아웃돼 있다고 가정한다.
+Python 3.12 표준 라이브러리만 쓴다.  실행: python3 ep50_audit.py
+"""
+import collections
+import pathlib
+import re
+import subprocess
+
+ROOT = pathlib.Path('repos')
+PIN = pathlib.Path('pinned-repos.txt')
+PINNED = {}
+for line in PIN.read_text(encoding='utf-8').splitlines():
+    if line.strip():
+        name, branch, sha = line.split()
+        PINNED[name] = (branch, sha)
+REPOS = sorted(PINNED)
+
+JS_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts'}
+# JS 패턴 실측 범위: JS/TS + Astro 컴포넌트 <script> + HTML 인라인 스크립트
+SCRIPT_EXT = JS_EXT | {'.astro', '.html', '.htm'}
+DOC_EXT = {'.md', '.mdx', '.txt', '.rst'}
+VENDOR = re.compile(r'(^|/)(dist|coverage|node_modules|target)/|\.min\.js$|(^|/)public/app/assets/|(^|/)RTC_')
+TEST_PATH = re.compile(r'(^|/)(test|tests|__tests__|__mocks__|e2e|bombadil|converter-tests)(/|$)|(^|/)fixtures?(/|$)', re.I)
+TEST_FILE = re.compile(r'(^|/)(test_[^/]+\.py|[^/]+_test\.py|test-[^/]+\.py)$|\.(test|spec)\.[cm]?[jt]sx?$')
+SCRIPT_PATH = re.compile(r'(^|/)(scripts|tools|examples|\.agents|\.github/scripts)/|^bin/|(^|/)build\.mjs$')
+DEMO_PATH = re.compile(r'(^|/)(demo|demos|sites)/')
+BINARY_EXT = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.woff', '.woff2', '.ttf', '.otf',
+              '.pdf', '.wasm', '.zip', '.lock', '.map', '.svg', '.mp3', '.mp4', '.wav'}
+
+
+def bucket_of(rel):
+    if TEST_PATH.search(rel) or TEST_FILE.search(rel):
+        return 'test'
+    if pathlib.Path(rel).suffix.lower() in DOC_EXT:
+        return 'doc'
+    if SCRIPT_PATH.search(rel):
+        return 'script'
+    if DEMO_PATH.search(rel):
+        return 'demo'
+    return 'prod'
+
+
+def git(repo, *args):
+    return subprocess.run(['git', '-C', str(ROOT / repo), *args],
+                          capture_output=True, text=True).stdout
+
+
+def tracked(repo):
+    return [f for f in git(repo, 'ls-files', '-z').split('\0') if f]
+
+
+def node_launcher(p):
+    if p.suffix != '' or not p.is_file():
+        return False
+    first = p.read_text(encoding='utf-8', errors='replace').split('\n', 1)[0]
+    return first.startswith('#!') and 'node' in first
+
+
+def is_script(p):
+    return p.suffix.lower() in SCRIPT_EXT or node_launcher(p)
+
+
+def walk():
+    """(repo, rel, path, text, bucket) — 벤더·생성물·바이너리를 뺀 추적 파일."""
+    for repo in REPOS:
+        for rel in tracked(repo):
+            if VENDOR.search(rel):
+                continue
+            p = ROOT / repo / rel
+            if not p.is_file() or p.suffix.lower() in BINARY_EXT:
+                continue
+            yield repo, rel, p, p.read_text(encoding='utf-8', errors='replace'), bucket_of(rel)
+
+
+FILES = list(walk())
+SCRIPTS = [f for f in FILES if f[4] == 'prod' and is_script(f[2])]
+RUST = [f for f in FILES if f[2].suffix == '.rs']
+
+
+def grep(rx, scope, buckets=None):
+    """(repo, rel, line_no, stripped_line) 목록."""
+    cr = re.compile(rx)
+    rows = []
+    for repo, rel, _, text, bucket in scope:
+        if buckets is not None and bucket not in buckets:
+            continue
+        for i, line in enumerate(text.split('\n')):
+            if cr.search(line):
+                rows.append((repo, rel, i + 1, line.strip()))
+    return rows
+
+
+def occ(rx, scope, buckets=None):
+    """패턴 출현 횟수 합계와 버킷별 dict."""
+    cr = re.compile(rx)
+    c = collections.Counter()
+    for repo, rel, _, text, bucket in scope:
+        if buckets is not None and bucket not in buckets:
+            continue
+        n = len(cr.findall(text))
+        if n:
+            c[bucket] += n
+    return sum(c.values()), dict(c)
+
+
+def sites(rx, scope, buckets=None):
+    """'repo/rel:line' 키 목록."""
+    return [f'{r}/{rel}:{ln}' for r, rel, ln, _ in grep(rx, scope, buckets)]
+
+
+def calls(text, start_rx):
+    """괄호 짝을 맞춘 호출식 전체 조각과 시작 위치."""
+    out = []
+    for m in re.finditer(start_rx, text):
+        i = m.end()
+        depth = 1
+        j = i
+        while j < len(text) and depth > 0:
+            ch = text[j]
+            if ch == '(':
+                depth += 1
+            elif ch == ')':
+                depth -= 1
+            j += 1
+        out.append((m.start(), text[m.start():j]))
+    return out
+
+
+def verify_sites(rows):
+    """(repo, rel, line, needle) 각 행이 실제 원문 줄에 needle을 담고 있는지 확인."""
+    bad = []
+    for repo, rel, ln, needle in rows:
+        p = ROOT / repo / rel
+        if not p.is_file():
+            bad.append(f'{repo}/{rel}: missing file')
+            continue
+        lines = p.read_text(encoding='utf-8', errors='replace').splitlines()
+        if ln < 1 or ln > len(lines) or needle not in lines[ln - 1]:
+            bad.append(f'{repo}/{rel}:{ln} missing {needle!r}')
+    return bad
+
+
+def verdict_check(name, candidate_keys, verdicts):
+    """후보 전체가 분류됐고 낡은 분류가 없는지 — unclassified 0 / stale 0."""
+    cand = sorted(set(candidate_keys))
+    unclassified = [k for k in cand if k not in verdicts]
+    stale = sorted(set(verdicts) - set(cand))
+    print(f'[CHECK] {name}: candidates {len(cand)} | classified {len(cand) - len(unclassified)} '
+          f'| unclassified {len(unclassified)} {unclassified} | stale {len(stale)} {stale}')
+    return not unclassified and not stale
+
+
+def cats(verdicts):
+    """분류 앞머리(콜론 앞)별 개수."""
+    return dict(collections.Counter(v.split(':')[0] for v in verdicts.values()))
+
+
+# ---------------------------------------------------------------------------
+# 0) 범위
+# ---------------------------------------------------------------------------
+tracked_total = sum(len(tracked(r)) for r in REPOS)
+ALL_BUCKET_FILES = collections.Counter()
+for repo in REPOS:
+    for rel in tracked(repo):
+        if not VENDOR.search(rel):
+            ALL_BUCKET_FILES[bucket_of(rel)] += 1
+buckets_sorted = dict(sorted(ALL_BUCKET_FILES.items(), key=lambda kv: -kv[1]))
+print(f'[SCOPE] repos {len(REPOS)} | tracked files {tracked_total} | non-vendor files '
+      f'{sum(ALL_BUCKET_FILES.values())} | buckets {buckets_sorted}')
+rust_prod = sum(1 for f in RUST if f[4] == 'prod')
+rust_test = sum(1 for f in RUST if f[4] == 'test')
+print(f'[SCOPE] text files read {len(FILES)} (vendor·binary 제외) | prod script files(JS/TS·Astro·HTML) '
+      f'{len(SCRIPTS)} | Rust files {len(RUST)} (prod {rust_prod}, test {rust_test})')
+
+# ---------------------------------------------------------------------------
+# 1) JS/TS 동시성 — Promise 결합자와 자체 동시성 제한
+# ---------------------------------------------------------------------------
+for label, rx in [('Promise.all', r'\bPromise\.all\s*\('), ('Promise.allSettled', r'\bPromise\.allSettled\s*\('),
+                  ('Promise.race', r'\bPromise\.race\s*\('), ('Promise.any', r'\bPromise\.any\s*\(')]:
+    tot, by = occ(rx, FILES)
+    print(f'[CONC] {label:18} 전체 {tot:4} {by}')
+p_all = len(sites(r'\bPromise\.all\s*\(', SCRIPTS, ['prod']))
+p_settled = len(sites(r'\bPromise\.allSettled\s*\(', SCRIPTS, ['prod']))
+p_race = len(sites(r'\bPromise\.race\s*\(', SCRIPTS, ['prod']))
+print(f'[CONC] prod 호출 사이트 — Promise.all {p_all} · allSettled {p_settled} · race {p_race}')
+
+PROMISE_VERDICTS = {
+    'Classy/public/js/classroom.js:8': 'fixed: 모델 4개 로드 고정 배열',
+    'Classy/public/js/classroom.js:194': 'data: 라벨 이미지 목록(아카이브)',
+    'agent-ball/src/core/engine.ts:104': 'fixed: issue·comments 2개',
+    'agent-ball/src/core/engine.ts:395': 'limiter: mapLimit(…, 6) 워커 6개 대기',
+    'agent-eye/src/crawl.ts:58': 'limiter: batch = queue.splice(0, concurrency≤4)',
+    'agent-lounge/core/service.ts:1748': 'data: 방 활성 웹훅 대상 수(방 멤버 수)',
+    'agent-lounge/web/src/hooks/useWorkspace.ts:170': 'fixed: overview·room 2개',
+    'agent-lounge/web/src/hooks/useWorkspace.ts:177': 'fixed: agents·joinRequests 2개',
+    'agentleak/src/crawl.ts:161': 'limiter: Math.min(concurrency, urls.length) 워커≤4',
+    'damon-chat-desk/src/lib/daemon.ts:473': 'data: 데몬 backend 목록',
+    'damon-chat-desk/src/lib/desk.ts:467': 'fixed: 갱신 3개',
+    'damon-chat-desk/src/lib/desk.ts:1420': 'data: route target(슬롯) 수',
+    'damon-chat-desk/src/lib/pwa-build.ts:73': 'fixed: 셸 매니페스트 파일 목록(빌드 시)',
+    'damon-chat-desk/src/lib/sw.ts:127': 'data: 오래된 캐시 키 목록',
+    'developjik.dev/src/components/CommandPalette.astro:150': 'fixed: 상위 글 목록(map)',
+    'plugin-tools/plugins/plugin-eval/src/core/benchmark-workspace.js:119': 'fixed: 파일 2개 복사',
+    'proofshot/src/capture.ts:244': 'data: 화면에 보이는 document.images 수',
+    'proofshot/src/compare.ts:105': 'fixed: base·head 2장',
+    'skelekit/apps/grave-dash/src/core/assets.ts:44': 'data: 에셋 매니페스트(앱 로드 시 1회)',
+    'skelekit/apps/oppboard/src/core/assets.ts:44': 'data: 에셋 매니페스트(앱 로드 시 1회)',
+    'skelekit/template/src/core/assets.ts:44': 'data: 에셋 매니페스트(앱 로드 시 1회)',
+    'spec-studio/apps/daemon/src/ai.ts:81': 'fixed: AI_PRESETS 상수',
+    'sqlite-graph-mcp/src/ast.ts:53': 'fixed: wasm 문법 2개',
+    'streamscope/src/serve.ts:34': 'fixed: lstat 2개',
+}
+promise_candidates = sites(r'\bPromise\.all\s*\(', SCRIPTS, ['prod'])
+ok1 = verdict_check('PROMISE.all', promise_candidates, PROMISE_VERDICTS)
+
+RACE_VERDICTS = {
+    'agent-lounge/runtime/node.ts:201': 'timeout: waitUntil 잔여 작업 대기 상한(drainMs, timer unref)',
+    'agent-ui-guard/src/shrink.ts:71': 'close-wait: context.close()에 250ms 상한',
+    'agent-ui-guard/src/shrink.ts:74': 'timeout: shrink 작업 시간 상한',
+    'damon-agent-core/npm/client.mjs:203': 'timeout: 재연결 대기 10초',
+    'damon-agent-core/src/relay-client.js:592': 'timeout: handshake 제한 시간',
+    'ksponco-goldentime/src/hooks/useRecent.ts:35': 'timeout: fetch 대신 deadline',
+    'ksponco-goldentime/src/hooks/useRecent.ts:40': 'timeout: res.json() 대신 deadline',
+    'ksponco-goldentime/src/lib/parking.ts:70': 'timeout: stopped(타이머) 대신 request',
+    'mcp-dual/src/http.ts:273': 'deadline: reader.read() 대신 공유 deadline',
+    'mcp-dual/src/http.ts:365': 'timeout: 첫 read 1초 대기',
+    'proofshot/src/capture.ts:244': 'timeout: 이미지 decode 완료 3초 상한',
+}
+race_candidates = sites(r'\bPromise\.race\s*\(', SCRIPTS, ['prod'])
+ok2 = verdict_check('PROMISE.race', race_candidates, RACE_VERDICTS)
+print(f'[CONC] Promise.all 분류 {cats(PROMISE_VERDICTS)} | Promise.race 분류 {cats(RACE_VERDICTS)}')
+
+# 자체 동시성 제한기 — 수동 판독 목록(원문 줄 토큰으로 재대조한다)
+LIMITERS = [
+    ('agent-ball', 'src/core/engine.ts', 110, 'mapLimit(issues, 6'),
+    ('agent-ball', 'src/core/engine.ts', 383, 'async function mapLimit<T, R>'),
+    ('agent-eye', 'src/crawl.ts', 57, 'queue.splice(0, concurrency)'),
+    ('agentleak', 'src/crawl.ts', 161, 'Math.min(concurrency, urls.length)'),
+    ('damon-agent-core', 'src/mission.rs', 1043, '.clamp(1, 64)'),
+    ('damon-agent-core', 'src/rpc.rs', 90, 'Semaphore::const_new(64)'),
+    ('damon-agent-core', 'src/skills_hub/discover.rs', 46, 'pub fn map_with_concurrency'),
+]
+bad_lim = verify_sites(LIMITERS)
+print(f'[CONC] 자체 동시성 제한기 대조 {len(LIMITERS)}줄 | 원문 대조 불일치 {len(bad_lim)} {bad_lim}')
+CONC_LIBS = re.compile(r'p-limit|p-queue|p-map|p-throttle|bottleneck|async-sema|tiny-async-pool|fastq|limiter')
+lib_hits = []
+for repo, rel, p, text, b in FILES:
+    if p.name in ('package.json', 'Cargo.toml') and CONC_LIBS.search(text):
+        lib_hits.append(f'{repo}/{rel}')
+print(f'[CONC] 동시성 제한 라이브러리 의존성(p-limit·p-queue·bottleneck·async-sema…) {len(lib_hits)} {lib_hits}')
+
+# ---------------------------------------------------------------------------
+# 2) 취소 전파 — AbortController / AbortSignal / fetch signal
+# ---------------------------------------------------------------------------
+for label, rx in [('new AbortController(', r'new\s+AbortController\s*\('), ('AbortSignal(단어)', r'\bAbortSignal\b'),
+                  ('AbortSignal.timeout(', r'AbortSignal\.timeout\s*\('), ('AbortSignal.any(', r'AbortSignal\.any\s*\('),
+                  ('.abort( 호출', r'\.abort\s*\('), ('signal 옵션', r'\bsignal\s*[:},]')]:
+    tot, by = occ(rx, FILES)
+    print(f'[CANCEL] {label:22} 전체 {tot:4} {by}')
+ac_sites = sites(r'new\s+AbortController\s*\(', SCRIPTS, ['prod'])
+timeout_sites = sites(r'AbortSignal\.timeout\s*\(', SCRIPTS, ['prod'])
+any_count = occ(r'AbortSignal\.any\s*\(', FILES)[0]
+abort_calls = len(sites(r'\.abort\s*\(', SCRIPTS, ['prod']))
+print(f'[CANCEL] prod AbortController 생성 {len(ac_sites)} · AbortSignal.timeout {len(timeout_sites)} '
+      f'· AbortSignal.any {any_count} · .abort() 호출 {abort_calls}')
+
+ABORT_VERDICTS = {
+    'agent-lounge/core/webhook.ts:261': 'timeout: setTimeout → abort, finally clearTimeout',
+    'ballroom/src/worker/cli.ts:104': 'shutdown: SIGINT/SIGTERM → abort → worker.loop(signal)',
+    'damon-chat-desk/src/lib/desk.ts:1559': 'user-stop: aborters 맵(slotId)에 보관, stop()이 abort',
+    'damon-chat-desk/src/lib/detect.ts:31': 'timeout: setTimeout → abort, finally clearTimeout',
+    'developjik.dev/src/components/BookStage.astro:179': 'unmount: astro:before-swap → ac.abort() (signal 리스너 6개)',
+    'developjik.dev/src/pages/posts/[...slug].astro:192': 'navigation: before-swap에서 이전 페이지 ac.abort()',
+    'ksponco-goldentime/src/hooks/useParking.ts:31': 'unmount: effect cleanup·요청 교체 시 abort',
+    'ksponco-goldentime/src/hooks/useRecent.ts:30': 'timeout+unmount: deadline 타이머 abort, cleanup pending.abort',
+    'ksponco-goldentime/src/lib/parking.ts:45': 'timeout: 타이머 → abort, finally clearTimeout·removeAbort',
+    'mcp-dual/src/http.ts:318': 'timeout: 타이머 abort + 호출자 signal을 once 리스너로 연결',
+    'mcp-dual/src/http.ts:353': 'timeout: setTimeout → abort, finally clearTimeout',
+    'mcp-dual/src/shim.ts:339': 'timeout+close: 스트림 aborter를 Set에 보관, close()가 일괄 abort',
+    'streamscope/src/replay.ts:195': 'client-close: req/res close → abort → 스트림 중단',
+}
+ok3 = verdict_check('AbortController', ac_sites, ABORT_VERDICTS)
+print(f'[CANCEL] AbortController 분류 {cats(ABORT_VERDICTS)}')
+
+# fetch 호출의 signal 동반 여부 (정의·주석·빈 호출 제외)
+FETCH_DEF = re.compile(r'fetch\s*\(\s*(?:request\s*:|input\s*:|\)\s*\{)')
+fetch_total, fetch_signal, fetch_no = 0, 0, {}
+for repo, rel, _, text, b in SCRIPTS:
+    lines = text.split('\n')
+    for pos, call in calls(text, r'(?<![\w$.])fetch\s*\('):
+        ln = text.count('\n', 0, pos) + 1
+        stripped = lines[ln - 1].strip()
+        if stripped.startswith(('//', '*', '/*')) or FETCH_DEF.match(call) or '=>' in call[:40]:
+            continue
+        if call.startswith('fetch()'):
+            continue
+        fetch_total += 1
+        if re.search(r'\bsignal\b', call):
+            fetch_signal += 1
+        else:
+            fetch_no[f'{repo}/{rel}:{ln}'] = stripped[:110]
+
+NO_SIGNAL_VERDICTS = {
+    'agent-ball/src/ui/data.ts:13': 'page: 정적 UI 페이지 로드 1회 GET',
+    'agent-lounge/src/cli.ts:6': 'cli: CLI 요청(단발, Ctrl-C로 종료)',
+    'assignment-map/collector/coldscan.mjs:182': 'script: GitHub Actions 배치 수집기',
+    'assignment-map/collector/kaggle_fetch.mjs:26': 'script: Kaggle 목록 수집기(단발)',
+    'ballroom/public/index.html:189': 'page: 버튼 클릭 시 단발 POST',
+    'ballroom/public/index.html:278': 'page: 3초 폴링 보드 GET(중복 요청은 in-flight 없음)',
+    'damon-agent-core/npm/install.js:83': 'cli: 설치 스크립트, curl 실패 시 대체 fetch(300s timeout은 있음)',
+    'damon-agent-core/src/ui.html:1834': 'page: ws_ticket POST 1회',
+    'damon-agent-core/src/ui.html:1850': 'page: ws_ticket POST 1회',
+    'damon-agent-core/src/ui.html:1865': 'page: ws_ticket 상태 확인',
+    'damon-agent-core/src/ui.html:3794': 'page: /v1/pair POST 1회',
+    'damon-chat-desk/src/lib/http.ts:9': 'wrapper: fetcher()가 init을 그대로 넘겨 호출자 signal 전달',
+    'ksponco-goldentime/src/hooks/useGates.ts:19': 'page: 정적 JSON 1회성 조회',
+    'ksponco-goldentime/src/hooks/usePattern.ts:19': 'page: 정적 JSON 1회성 조회',
+    'spec-studio/apps/desktop/src/main/index.ts:150': 'desktop: 로컬 데몬 프로젝트 생성 POST',
+    'spec-studio/apps/desktop/src/main/index.ts:171': 'desktop: 로컬 데몬 프로젝트 목록 GET',
+    'spec-studio/apps/desktop/src/main/index.ts:276': 'desktop: 로컬 데몬 /api/health 확인',
+}
+ok4 = verdict_check('fetch without signal', list(fetch_no), NO_SIGNAL_VERDICTS)
+print(f'[CANCEL] prod fetch 호출 {fetch_total}개 | signal 동반 {fetch_signal} | 미동반 {len(fetch_no)} '
+      f'| 미동반 분류 {cats(NO_SIGNAL_VERDICTS)}')
+for k in sorted(fetch_no):
+    if k not in NO_SIGNAL_VERDICTS:
+        print('  [미분류 fetch]', k, fetch_no[k])
+
+# ---------------------------------------------------------------------------
+# 3) 타이머 수명주기 — setTimeout/setInterval vs clear*/unref
+# ---------------------------------------------------------------------------
+for label, rx in [('setTimeout(', r'\bsetTimeout\s*\('), ('setInterval(', r'\bsetInterval\s*\('),
+                  ('clearTimeout(', r'\bclearTimeout\s*\('), ('clearInterval(', r'\bclearInterval\s*\('),
+                  ('.unref()', r'\.unref\s*(?:\?\.)?\s*\(')]:
+    tot, by = occ(rx, FILES)
+    print(f'[TIMER] {label:16} 전체 {tot:4} {by}')
+t_st = len(sites(r'\bsetTimeout\s*\(', SCRIPTS, ['prod']))
+t_ct = len(sites(r'\bclearTimeout\s*\(', SCRIPTS, ['prod']))
+t_si = len(sites(r'\bsetInterval\s*\(', SCRIPTS, ['prod']))
+t_ci = len(sites(r'\bclearInterval\s*\(', SCRIPTS, ['prod']))
+t_unref = len(sites(r'\.unref\s*(?:\?\.)?\s*\(', SCRIPTS, ['prod']))
+print(f'[TIMER] prod setTimeout {t_st} · clearTimeout {t_ct} · setInterval {t_si} · clearInterval {t_ci} '
+      f'· unref {t_unref}')
+
+INTERVAL_VERDICTS = {
+    'Classy/public/js/classroom.js:166': 'leak-archive: clearInterval 없음, 3초마다 async 재진입 가능(아카이브)',
+    'Classy/public/js/classroom.js:211': 'leak-archive: clearInterval 없음, 3초마다 classify(아카이브)',
+    'Classy/public/js/classroom.js:236': 'leak-archive: clearInterval 없음, 3초마다 detect(아카이브)',
+    'agent-lounge/runtime/node.ts:237': 'clear: runtime.close()에서 clearInterval + unref',
+    'agent-lounge/web/src/components/RoomPanel.tsx:248': 'clear: useEffect cleanup',
+    'agent-ui-guard/src/runtime.ts:353': 'instr: 계측용 150ms 샘플링, 해제 경로 없음(페이지 수명)',
+    'assignment-map/web/src/components/DeadlineTicker.jsx:44': 'clear: useEffect cleanup',
+    'assignment-map/web/src/components/DetailPane.jsx:38': 'clear: useEffect cleanup',
+    'assignment-map/web/src/lib/freshness.js:12': 'clear: 반환 함수에서 clearInterval + 리스너 해제',
+    'ballroom/public/index.html:288': 'page: 보드 3초 폴링, document.hidden 가드, 페이지 수명',
+    'ballroom/src/main.ts:49': 'clear: shutdown(SIGINT/SIGTERM)에서 clearInterval',
+    'ballroom/src/worker/loop.ts:373': 'clear: startHeartbeat() 타이머 unref + finally clearInterval',
+    'confluence-export-desktop/ui/src/store.tsx:98': 'clear: clearInterval 경로 있음',
+    'damon-agent-core/npm/client.mjs:593': 'clear: close 경로 clearInterval + unref',
+    'damon-agent-core/src/relay-client.js:799': 'clear: 끊김 처리에서 clearInterval',
+    'damon-agent-core/src/ui.html:1764': 'clear: busy 해제 시 clearInterval',
+    'damon-agent-core/src/ui.html:3887': 'clear: setPanel 닫기·재열기에서 clearInterval',
+    'damon-agent-core/src/ui.html:3991': 'clear: flash 종료 시 clearInterval',
+    'damon-agent-core/src/ui.html:4634': 'clear: missions 중지 시 clearInterval',
+    'damon-chat-desk/src/components/Transcript.tsx:171': 'clear: useEffect cleanup',
+    'damon-chat-desk/src/lib/desk.ts:617': 'clear: clearInterval + unref',
+    'damon-chat-desk/src/lib/pwa.ts:132': 'page: 서비스워커 업데이트 30분 폴링, 앱 수명',
+    'ksponco-goldentime/src/components/Gauge.tsx:37': 'clear: useEffect cleanup',
+    'ksponco-goldentime/src/hooks/useParking.ts:62': 'clear: useEffect cleanup',
+    'ksponco-goldentime/src/hooks/useRecent.ts:55': 'clear: useEffect cleanup',
+    'ksponco-goldentime/src/hooks/useRecent.ts:56': 'clear: useEffect cleanup',
+    'mcp-dual/src/shim.ts:531': 'clear: dispose()에서 clearInterval + unref',
+    'streamscope/src/ui/panel.ts:366': 'clear: stop()에서 clearInterval',
+}
+interval_candidates = sites(r'\bsetInterval\s*\(', SCRIPTS, ['prod'])
+ok5 = verdict_check('setInterval', interval_candidates, INTERVAL_VERDICTS)
+print(f'[TIMER] setInterval 분류 {cats(INTERVAL_VERDICTS)}')
+
+# ---------------------------------------------------------------------------
+# 4) 이벤트 리스너 — addEventListener vs remove/once/signal
+# ---------------------------------------------------------------------------
+add_tot, add_by = occ(r'\baddEventListener\s*\(', FILES)
+rem_tot, rem_by = occ(r'\bremoveEventListener\s*\(', FILES)
+print(f'[LISTEN] addEventListener 전체 {add_tot} {add_by} | removeEventListener 전체 {rem_tot} {rem_by}')
+l_add = l_rem = l_once = l_sig = 0
+listener_candidates = {}
+for repo, rel, _, text, b in SCRIPTS:
+    adds = calls(text, r'\baddEventListener\s*\(')
+    rem = len(re.findall(r'\bremoveEventListener\s*\(', text))
+    once = sum(1 for _, c in adds if re.search(r'\bonce\s*:\s*true\b', c))
+    sig = sum(1 for _, c in adds if re.search(r'\bsignal\b', c))
+    l_add += len(adds)
+    l_rem += rem
+    l_once += once
+    l_sig += sig
+    if adds and len(adds) - once - sig > rem:
+        listener_candidates[f'{repo}/{rel}'] = (len(adds), rem, once, sig)
+print(f'[LISTEN] prod add {l_add} | remove {l_rem} | once:true {l_once} | signal 옵션 {l_sig} '
+      f'| 해제 없이 남는 후보 파일 {len(listener_candidates)}')
+for k in sorted(listener_candidates):
+    print('   ', k, listener_candidates[k])
+
+LISTENER_VERDICTS = {
+    'Classy/public/js/capture.js': 'archive: DOMContentLoaded 1회 리스너(아카이브)',
+    'Classy/public/js/classroom.js': 'archive: DOMContentLoaded 1회 리스너(아카이브)',
+    'Classy/public/js/index.js': 'archive: DOMContentLoaded 1회 리스너(아카이브)',
+    'agent-lounge/public/join-assets/join.js': 'page: 문서 클릭 위임 1개',
+    'agent-ui-guard/src/runtime.ts': 'page: start() 1회, once 2개 포함 계측 리스너',
+    'ballroom/public/index.html': 'page: 토큰 입력·버튼은 렌더마다 새 요소에 부착',
+    'damon-agent-core/npm/client.mjs': 'conn: 소켓마다 부착, 소켓과 함께 폐기(once 2개)',
+    'damon-agent-core/src/ui.html': 'page: 단일 HTML 앱 로드 시 모듈 레벨 부착',
+    'damon-chat-desk/src/lib/pwa.ts': 'page: 앱 부팅 1회 등록',
+    'damon-chat-desk/src/lib/sw.ts': 'sw: 서비스워커 수명 리스너(install·activate·message·fetch)',
+    'developjik.dev/src/components/BookStage.astro': 'signal: 8개 중 6개가 AbortSignal, 문서 훅은 before-swap 정리',
+    'developjik.dev/src/components/CommandPalette.astro': 'guard: 문서 keydown은 __paletteBound로 1회, 요소는 현재 DOM',
+    'developjik.dev/src/components/Giscus.astro': 'page: astro:page-load마다 현재 DOM 버튼에 부착',
+    'developjik.dev/src/layouts/BaseLayout.astro': 'guard: 문서 keydown·click은 __behaviorsBound로 1회',
+    'developjik.dev/src/pages/index.astro': 'page: astro:page-load 1개',
+    'developjik.dev/src/pages/posts/[...slug].astro': 'signal: 8개 중 4개가 AbortSignal(스크롤·리사이즈), before-swap abort',
+    'developjik.dev/src/pages/posts/index.astro': 'guard: 문서 키는 __postsSlashBound로 1회',
+    'developjik.dev/src/pages/tags/index.astro': 'page: 입력 1개 + astro:page-load',
+    'livesay/src/probe/runtime.ts': 'page: 프로브 런타임 문서 리스너 + once',
+    'notify-action-hub/site/assets/site.js': 'page: 정적 사이트 문서 위임',
+    'skelekit/apps/grave-dash/src/core/router.ts': 'page: hashchange 1개(SPA)',
+    'skelekit/apps/grave-dash/src/core/ui.ts': 'page: 위젯 헬퍼 1개',
+    'skelekit/apps/grave-dash/src/game.ts': 'paired: 5개 중 4개 removeEventListener, 익명 touchstart만 잔류',
+    'skelekit/apps/grave-dash/src/main.ts': 'paired: 전역 keydown add/remove 짝(중복 등록 방지)',
+    'skelekit/apps/oppboard/src/core/router.ts': 'page: hashchange 1개(SPA)',
+    'skelekit/apps/oppboard/src/core/ui.ts': 'page: 위젯 헬퍼 1개',
+    'skelekit/apps/oppboard/src/views/board.ts': 'paired: 4개 중 2개 removeEventListener',
+    'skelekit/template/src/core/router.ts': 'page: hashchange 1개(SPA)',
+    'skelekit/template/src/core/ui.ts': 'page: 위젯 헬퍼 1개',
+    'streamscope/src/ui/panel.ts': 'page: 패널 로드 시 1회 부착',
+}
+ok6 = verdict_check('listener files', list(listener_candidates), LISTENER_VERDICTS)
+print(f'[LISTEN] 분류 {cats(LISTENER_VERDICTS)}')
+GUARD_SITES = sites(r'__(?:paletteBound|behaviorsBound|postsSlashBound|postAbortBound|bookStageSwapBound)\b', SCRIPTS, ['prod'])
+print(f'[LISTEN] 문서 단위 싱글톤 가드(__*Bound) {len(GUARD_SITES)}줄 {GUARD_SITES}')
+
+# ---------------------------------------------------------------------------
+# 5) 리소스 정리 — using/dispose, close/destroy/terminate, 핸들 열고 닫기
+# ---------------------------------------------------------------------------
+# 선언 위치(줄 안에서 따옴표·백틱이 앞서지 않은 자리)의 using만 센다 — 문자열 속 'using'을 뺀다
+using_rows = []
+for repo, rel, _, text, b in SCRIPTS:
+    for i, line in enumerate(text.split('\n')):
+        m = re.search(r'(?<![\w$.])(?:await\s+)?using\s+[A-Za-z_$]', line)
+        if m and not line.strip().startswith(('//', '*')) and not re.search(r'''["'`<]''', line[:m.start()]):
+            using_rows.append((repo, rel, i + 1, line.strip()))
+disp = occ(r'Symbol\.(?:async)?[Dd]ispose', FILES)[0]
+await_using = occ(r'await\s+using\s', FILES)[0]
+c_tot, c_by = occ(r'\.close\s*\(', FILES)
+d_tot, d_by = occ(r'\.destroy\s*\(', FILES)
+tm_tot, tm_by = occ(r'\.terminate\s*\(', FILES)
+print(f'[RES] using 선언 {len(using_rows)} | Symbol.dispose/asyncDispose {disp} | await using {await_using}')
+print(f'[RES] .close( 전체 {c_tot} {c_by} | .destroy( 전체 {d_tot} {d_by} | .terminate( 전체 {tm_tot} {tm_by}')
+
+RESOURCE_VERDICTS = {
+    'agent-lounge/runtime/node-sqlite.ts:69': 'db: NodeSqliteDb.close() → raw.close()',
+    'ballroom/src/db.ts:193': 'db: close()에서 db.close()',
+    'spec-studio/packages/store/src/sqlite-store.ts:205': 'db: close()에서 #db.close()',
+    'sqlite-graph-mcp/src/db.ts:108': 'db: close()에서 db.close()',
+    'agent-eye/src/browser.ts:73': 'browser: finally·catch에서 context/browser.close()',
+    'agentleak/src/scan.ts:296': 'browser: finally에서 browser.close()',
+    'livesay/src/capture.ts:50': 'browser: capture() 끝에 browser.close()',
+    'proofshot/src/capture.ts:87': 'browser: finally에서 context·browser.close()',
+    'damon-agent-core/src/relay-client.js:696': 'ws: close 처리에서 ws.close()',
+    'damon-agent-core/src/ui.html:1895': 'ws: onclose 후 재연결, 이전 소켓은 이미 닫힘',
+    'damon-chat-desk/src/lib/rpc.ts:401': 'ws: close()에서 socket.close()',
+    'agent-ball/src/server.ts:40': 'server: close() 존재',
+    'agent-lounge/runtime/node.ts:291': 'server: 반환 객체의 caller(src/server.ts:24)가 close()',
+    'ballroom/src/http.ts:39': 'server: main.ts:67 shutdown에서 close()',
+    'livesay/src/server.ts:80': 'server: close()에서 server.close()',
+    'mcp-dual/src/shim.ts:831': 'server: close()에서 server.close()',
+    'proofshot/src/serve.ts:49': 'server: close()에서 server.close()',
+    'spec-studio/apps/daemon/src/server.ts:626': 'server: close()에서 server.close()',
+    'spec-studio/apps/desktop/src/main/daemon.ts:29': 'server: close()에서 server.close()',
+    'spec-studio/packages/publish/src/testing/mock-confluence.ts:115': 'server: close()에서 server.close()(테스트 헬퍼)',
+    'streamscope/src/proxy.ts:269': 'server: close()에서 server.close()',
+    'streamscope/src/replay.ts:112': 'server: close()에서 server.close()',
+    'streamscope/src/serve.ts:26': 'server: close()에서 closeAllConnections·server.close()',
+}
+RES_RX = (r'new\s+(?:Database|DatabaseSync)\s*\(|(?:chromium|firefox|webkit)\.launch\s*\(|'
+          r'new\s+WebSocket\s*\(|\bcreateServer\s*\(')
+res_candidates = sites(RES_RX, SCRIPTS, ['prod'])
+ok7 = verdict_check('resource open', res_candidates, RESOURCE_VERDICTS)
+n_db = len(sites(r'new\s+(?:Database|DatabaseSync)\s*\(', SCRIPTS, ['prod']))
+n_launch = len(sites(r'(?:chromium|firefox|webkit)\.launch\s*\(', SCRIPTS, ['prod']))
+n_ws = len(sites(r'new\s+WebSocket\s*\(', SCRIPTS, ['prod']))
+n_srv = len(sites(r'\bcreateServer\s*\(', SCRIPTS, ['prod']))
+n_fd = len(sites(r'fs\.(?:promises\.)?open\s*\(|\bopenSync\s*\(', SCRIPTS, ['prod']))
+print(f'[RES] 리소스 생성-정리 분류 {cats(RESOURCE_VERDICTS)}')
+print(f'[RES] prod Database {n_db} · 브라우저 launch {n_launch} · WebSocket {n_ws} · createServer {n_srv} '
+      f'· fs.open/openSync {n_fd}')
+
+# ---------------------------------------------------------------------------
+# 6) Rust 동시성 — tokio::spawn·select!·Mutex·CancellationToken·Drop
+# ---------------------------------------------------------------------------
+for label, rx in [('tokio::spawn', r'\btokio::spawn\s*\('), ('spawn_blocking', r'\bspawn_blocking\s*\('),
+                  ('JoinSet', r'\bJoinSet\b'), ('tokio::select!', r'tokio::select!\s*\{'),
+                  ('tokio::sync::Mutex', r'tokio::sync::Mutex\b'), ('tokio::sync::RwLock', r'tokio::sync::RwLock\b'),
+                  ('std::sync::Mutex', r'std::sync::Mutex\b'), ('parking_lot', r'parking_lot::'),
+                  ('lock().await', r'\.lock\s*\(\s*\)\s*\.\s*await'),
+                  ('lock().unwrap', r'\.lock\s*\(\s*\)\s*\.\s*(?:unwrap|expect)'),
+                  ('CancellationToken', r'CancellationToken\b'), ('.cancel()', r'\.cancel\s*\(\s*\)'),
+                  ('mpsc::', r'\bmpsc::'), ('broadcast::', r'\bbroadcast::'), ('watch::', r'\bwatch::'),
+                  ('oneshot::', r'\boneshot::'), ('impl Drop', r'impl\s+Drop\s+for'), ('JoinHandle', r'\bJoinHandle\b'),
+                  ('std thread::spawn', r'(?:std::)?thread::spawn\s*\(')]:
+    tot, by = occ(rx, RUST)
+    print(f'[RUST] {label:20} 전체 {tot:4} {by}')
+
+spawn_forms = collections.Counter()
+spawn_handle_sites = []
+for repo, rel, _, text, b in RUST:
+    if b != 'prod':
+        continue
+    for m in re.finditer(r'tokio::spawn\s*\(', text):
+        ls = text.rfind('\n', 0, m.start()) + 1
+        line = text[ls:text.find('\n', m.start())].strip()
+        ln = text.count('\n', 0, m.start()) + 1
+        if re.search(r'let\s+_\s*=', line):
+            spawn_forms['detached:let_'] += 1
+        elif re.search(r'let\s+[\w.]+\s*=|=\s*tokio::spawn', line):
+            spawn_forms['handle'] += 1
+            spawn_handle_sites.append(f'{repo}/{rel}:{ln}')
+        else:
+            spawn_forms['detached:bare'] += 1
+print(f'[RUST] tokio::spawn prod {sum(spawn_forms.values())} | {dict(spawn_forms)}')
+print(f'[RUST] JoinHandle 바인딩 {len(spawn_handle_sites)}곳: {spawn_handle_sites}')
+sb_tokio = occ(r'tokio::task::spawn_blocking\s*\(', RUST)[0]
+sb_tauri = occ(r'tauri::async_runtime::spawn_blocking\s*\(', RUST)[0]
+cancel_new = occ(r'CancellationToken::new\s*\(', RUST)[0]
+cancel_fire = occ(r'\.cancel\s*\(\s*\)', RUST)[0]
+spawn_repos = dict(collections.Counter(r for r, _, _, _ in grep(r'\btokio::spawn\s*\(', RUST, ['prod'])))
+print(f'[RUST] spawn_blocking 형태 — tokio::task {sb_tokio} · tauri::async_runtime {sb_tauri}')
+print(f'[RUST] CancellationToken::new() {cancel_new} · .cancel() {cancel_fire} | per-repo tokio::spawn {spawn_repos}')
+
+MUTEX_VERDICTS = {
+    'confluence-export-desktop/src-tauri/src/commands.rs:220': 'sync: 동기 is_job_running 명령',
+    'confluence-export-desktop/src-tauri/src/commands.rs:225': 'sync: 동기 cancel_run 명령',
+    'confluence-export-desktop/src-tauri/src/commands.rs:325': 'scoped: await 전에 블록으로 가드 해제',
+    'confluence-export-desktop/src-tauri/src/commands.rs:423': 'sync: 문장 끝에서 가드 해제',
+    'confluence-export-desktop/src-tauri/src/commands.rs:435': 'sync: 문장 끝에서 가드 해제',
+    'confluence-studio/src-tauri/src/damon/client.rs:176': 'sync: abort() 호출 전에 take()로 가드 해제',
+    'confluence-studio/src-tauri/src/damon/client.rs:265': 'sync: 문장 끝에서 가드 해제',
+    'confluence-studio/src-tauri/src/damon/client.rs:269': 'sync: 문장 끝에서 가드 해제',
+    'confluence-studio/src-tauri/src/damon/client.rs:288': 'sync: 문장 끝에서 가드 해제',
+    'confluence-studio/src-tauri/src/damon/client.rs:480': 'scoped: await 없는 구간',
+    'confluence-studio/src-tauri/src/damon/client.rs:486': 'sync: drain() 반복',
+    'confluence-studio/src-tauri/src/damon/client.rs:509': 'sync: drain() 반복',
+    'confluence-studio/src-tauri/src/damon/client.rs:525': 'sync: 문장 끝에서 가드 해제',
+    'damon-agent-core/src/sandbox/bwrap.rs:59': 'sync: 동기 status()',
+    'damon-agent-core/src/skills_hub/discover.rs:67': 'thread: std::thread::scope 워커',
+    'damon-agent-core/src/skills_hub/discover.rs:72': 'thread: std::thread::scope 워커',
+    'damon-agent-core/src/skills_hub/discover.rs:568': 'thread: 동기 맵 갱신',
+    'damon-agent-core/src/skills_hub/lifecycle.rs:914': 'sync: 동기 install()',
+    'damon-agent-core/src/skills_hub/lifecycle.rs:919': 'sync: 동기 uninstall()',
+    'damon-agent-core/src/skills_hub/lifecycle.rs:924': 'sync: 동기 restore()',
+    'damon-agent-core/src/skills_hub/lifecycle.rs:933': 'sync: 동기 메서드',
+    'damon-agent-core/src/skills_hub/lifecycle.rs:942': 'sync: 동기 메서드',
+    'damon-agent-core/src/skills_hub/lifecycle.rs:951': 'sync: 동기 메서드',
+    'damon-agent-core/src/skills_hub/lifecycle.rs:956': 'sync: 동기 메서드',
+    'damon-agent-core/src/skills_hub/lifecycle.rs:961': 'sync: 동기 메서드',
+}
+mutex_candidates = sites(r'\.lock\s*\(\s*\)\s*\.\s*(?:unwrap|expect)', RUST, ['prod'])
+ok8 = verdict_check('lock().unwrap', mutex_candidates, MUTEX_VERDICTS)
+print(f'[RUST] lock().unwrap 분류 {cats(MUTEX_VERDICTS)}')
+DROP_SITES = [(r, rel, ln, re.search(r'impl\s+Drop\s+for\s+(\w+)', s).group(1))
+              for r, rel, ln, s in grep(r'impl\s+Drop\s+for', RUST, ['prod'])]
+drop_names = ', '.join(f'{n}({rel.rsplit("/", 1)[-1]}:{ln})' for _, rel, ln, n in DROP_SITES)
+print(f'[RUST] impl Drop prod {len(DROP_SITES)}: {drop_names}')
+
+# ---------------------------------------------------------------------------
+# 7) 검증 — 모든 판독 분류가 자동 후보 전체를 덮고, 원문 대조 불일치 0
+# ---------------------------------------------------------------------------
+ALL_OK = all([ok1, ok2, ok3, ok4, ok5, ok6, ok7, ok8]) and not bad_lim
+print(f'[VERIFY] 판독 분류 8종 unclassified 0 / stale 0 = {ALL_OK} | LIMITERS 대조 불일치 {len(bad_lim)}')
+```
+
+**버킷 분류 기준**은 EP 49와 같은 경로 기반입니다 — 테스트(`test/`·`tests/`·`__tests__/`·`e2e/`·`fixtures/`·`*.test.*`·`*.spec.*`·`test_*.py`·`*_test.py`) → `test`, `.md`/`.mdx`/`.txt`/`.rst` → `doc`, 스크립트(`scripts/`·`tools/`·`examples/`·`.agents/`·`.github/scripts/`·`bin/`·`build.mjs`) → `script`, 데모(`demo/`·`sites/`) → `demo`, 나머지 → `prod`입니다. 생성물·벤더(`dist/`·`coverage/`·`node_modules/`·`target/`·`*.min.js`·`public/app/assets/`·Classy의 외부 WebRTC 라이브러리 `RTC_*`)는 모든 집계에서 제외했습니다. **JS 패턴 실측 범위**는 JS/TS 확장자에 Astro 컴포넌트(`.astro` 23개)와 HTML 인라인 스크립트(`.html`)를 더한 프로덕션 스크립트 파일 717개이고, Rust 패턴은 `.rs` 140개(프로덕션 111·테스트 27)입니다. 스크립트의 판독 분류는 8종 **171개 키**입니다 — `Promise.all` 24 · `Promise.race` 11 · `AbortController` 13 · signal 없는 `fetch` 17 · `setInterval` 28 · 해제 없는 리스너 후보 파일 30 · 리소스 생성 23 · Rust `.lock().unwrap()` 25. 각 분류는 자동으로 뽑은 후보 전체를 덮고 오래된 키가 없는지 스크립트가 검사해 `unclassified 0 / stale 0`으로 끝나며, `LIMITERS` 7줄은 원문 줄 토큰과 재대조해 불일치 0을 출력합니다.
+
+## 3. JS/TS 동시성 — Promise.all 24곳 전부 작은 팬아웃, 제한 라이브러리 0·자체 제한기 6종
+
+프로덕션 스크립트에서 Promise 결합자를 세면 이렇습니다(전체 수치는 문서·테스트의 언급까지 포함한 원문 grep입니다).
+
+| 결합자 | 전체 | 프로덕션 | 테스트 | 문서 | 기타 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `Promise.all` | 68 | **24** | 23 | 19 | 스크립트 1·데모 1 |
+| `Promise.allSettled` | 3 | **1** | 0 | 2 | — |
+| `Promise.race` | 23 | **11** | 2 | 10 | — |
+| `Promise.any` | 2 | **0** | 0 | 2 | — |
+
+**프로덕션 `Promise.all` 24곳을 하나씩 열어 분류하면 고정 12·데이터 9·제한기 3입니다.** 제한 없이 동적 배열을 그대로 `Promise.all`에 넣는 곳은 없습니다.
+
+| 분류 | 곳 | 위치 |
+| --- | ---: | --- |
+| 고정 길이(`fixed`) | 12 | `agent-ball/src/core/engine.ts:104`(2) · `agent-lounge/web/src/hooks/useWorkspace.ts:170·177`(2) · `damon-chat-desk/src/lib/desk.ts:467`(3) · `damon-chat-desk/src/lib/pwa-build.ts:73`(빌드 시 셸 파일 목록) · `developjik.dev/src/components/CommandPalette.astro:150`(상위 글) · `plugin-tools/plugins/plugin-eval/src/core/benchmark-workspace.js:119`(2) · `proofshot/src/compare.ts:105`(2) · `spec-studio/apps/daemon/src/ai.ts:81`(`AI_PRESETS`) · `sqlite-graph-mcp/src/ast.ts:53`(wasm 2) · `streamscope/src/serve.ts:34`(lstat 2) · `Classy/public/js/classroom.js:8`(모델 4, 아카이브) |
+| 동시성 제한기 경유(`limiter`) | 3 | `agent-ball/src/core/engine.ts:395`(`mapLimit(…, 6)` 워커 6개 대기) · `agent-eye/src/crawl.ts:58`(`batch = queue.splice(0, concurrency≤4)`) · `agentleak/src/crawl.ts:161`(`Math.min(concurrency, urls.length)` 워커≤4) |
+| 데이터 크기(`data`) | 9 | `agent-lounge/core/service.ts:1748`(방 활성 웹훅 대상 수) · `damon-chat-desk/src/lib/daemon.ts:473`(백엔드 목록) · `damon-chat-desk/src/lib/desk.ts:1420`(route target 슬롯) · `damon-chat-desk/src/lib/sw.ts:127`(오래된 캐시 키) · `proofshot/src/capture.ts:244`(보이는 `document.images`, 3초 상한 경합) · `skelekit` 3앱 `src/core/assets.ts:44`(에셋 매니페스트) · `Classy/public/js/classroom.js:194`(라벨 이미지, 아카이브) |
+
+**`Promise.race` 11곳은 전부 동시성 경합이 아니라 타임아웃·마감 경합입니다** — timeout 9·deadline 1·close-wait 1입니다. `ksponco-goldentime/src/hooks/useRecent.ts:35·40`은 `fetch`와 `res.json()`에 각각 10초 deadline을 걸고 `finally`에서 `clearTimeout`하고, `mcp-dual/src/http.ts:273`은 `reader.read()`와 공유 deadline을 경합시켜 5초가 지나면 `reader.cancel()`합니다. `agent-ui-guard/src/shrink.ts:71`은 `context.close()`에 250ms 상한을 두고, `agent-lounge/runtime/node.ts:201`은 `waitUntil` 잔여 작업을 `Promise.allSettled`와 unref 타이머로 경합시켜 drain 시간만큼만 기다립니다. `Promise.any`는 0입니다.
+
+**자체 동시성 제한기는 6종, 원문 대조 7줄입니다.** 외부 라이브러리는 하나도 쓰지 않습니다(`p-limit`·`p-queue`·`p-map`·`p-throttle`·`bottleneck`·`async-sema`·`fastq`를 `package.json`·`Cargo.toml`에서 찾으면 0). 구현은 두 계열입니다 — JS는 워커 N개를 띄워 큐에서 꺼내는 패턴, Rust는 `Semaphore`나 스레드 풀입니다.
+
+| 위치 | 방식 | 상한 |
+| --- | --- | --- |
+| `agent-ball/src/core/engine.ts:110` `mapLimit(issues, 6, …)` · `:383` 정의 | 인덱스 포인터를 공유하는 워커 `limit`개 | 6 |
+| `agent-eye/src/crawl.ts:57` `queue.splice(0, concurrency)` | 큐를 배치씩 꺼내 `Promise.all` | 기본 2, CLI `--concurrency` 1..4 |
+| `agentleak/src/crawl.ts:161` `Array.from({ length: Math.min(concurrency, urls.length) })` | 큐 인덱스를 공유하는 워커 풀 | 기본 2, 1..4 |
+| `damon-agent-core/src/mission.rs:1043` `.clamp(1, 64)` | 미션 노드 실행 중 개수가 예산 미만일 때만 스폰 | 설정 `concurrency`, 1..64 |
+| `damon-agent-core/src/rpc.rs:90` `PROMPT_SLOTS` · `:3100` `acquire().await` | 전역 `tokio::sync::Semaphore::const_new(64)` | 64 |
+| `damon-agent-core/src/skills_hub/discover.rs:46` `map_with_concurrency` | `std::thread::scope` 워커 + `Mutex` 큐(디스커버리) | 호출부 2·`DISCOVER_CONCURRENCY` |
+
+## 4. 취소 전파 — AbortController 13곳 전부 abort 경로, fetch 32개 중 signal 15개
+
+프로덕션 `new AbortController(`는 **13곳**이고, 13곳 모두에 `abort()`를 부르는 경로가 있습니다. 트리거별로 나누면 타임아웃 타이머 5곳, 타임아웃에 화면 정리나 스트림 close가 더해진 2곳, 언마운트·페이지 전환 3곳, 종료·중단 3곳입니다.
+
+| 분류 | 곳 | 위치 |
+| --- | ---: | --- |
+| 타임아웃 | 5 | `agent-lounge/core/webhook.ts:261`(`setTimeout` → abort, `286` `finally` `clearTimeout`) · `damon-chat-desk/src/lib/detect.ts:31` · `ksponco-goldentime/src/lib/parking.ts:45` · `mcp-dual/src/http.ts:318` · `mcp-dual/src/http.ts:353` |
+| 타임아웃 + 화면 정리 | 1 | `ksponco-goldentime/src/hooks/useRecent.ts:30`(deadline 타이머가 `33`에서 abort, cleanup이 `pending?.abort()`) |
+| 타임아웃 + 스트림 close | 1 | `mcp-dual/src/shim.ts:339`(aborter를 `streamAborters` Set에 넣고 `400` `close()`가 일괄 abort) |
+| 언마운트·페이지 전환 | 3 | `developjik.dev/src/components/BookStage.astro:179`(`astro:before-swap`에서 `258` `ac.abort()`) · `developjik.dev/src/pages/posts/[...slug].astro:192`(`198` before-swap abort) · `ksponco-goldentime/src/hooks/useParking.ts:31`(effect cleanup에서 `73` abort) |
+| 종료·중단 | 3 | `ballroom/src/worker/cli.ts:104`(`SIGINT`/`SIGTERM` → abort → `worker.loop(signal)`) · `damon-chat-desk/src/lib/desk.ts:1559`(`aborters` 맵, `1872` `stop()`이 abort) · `streamscope/src/replay.ts:195`(`req`/`res` close → abort) |
+
+**`AbortSignal.timeout(`은 프로덕션 13곳**이고 `AbortSignal.any(`는 0입니다. 시간 상한이 한 줄이면 컨트롤러를 직접 만들지 않고 `AbortSignal.timeout`을 씁니다 — `agent-ball/src/core/linear-adapter.ts:12`, `agent-eye/src/crawl-input.ts:83`, `agentleak/src/crawl.ts:102`·`src/scan.ts:118`, `assignment-map/collector/coldscan.mjs:119`, `ballroom/src/client.ts:60`, `damon-agent-core/npm/client.mjs:921`·`npm/install.js:64`, `spec-studio/apps/desktop/src/main/daemon.ts:154`·`apps/web/src/model/daemon.ts:225`·`424`·`packages/ai/src/providers.ts:148`·`packages/publish/src/confluence.ts:234`입니다. 호출자 signal과 자체 타임아웃을 합칠 때는 `AbortSignal.any` 대신 `mcp-dual/src/http.ts:322`처럼 `options.signal.addEventListener("abort", () => controller.abort(), { once: true })`로 잇습니다(`321`은 이미 abort된 signal을 먼저 확인). 29개 리포에서 `AbortSignal.any`는 한 번도 쓰지 않았습니다.
+
+**프로덕션 `fetch` 호출은 32개**이고, 그중 **15개가 `signal`을 동반**합니다. 나머지 17개를 하나씩 열어 보면 위험한 장기 요청은 없습니다 — 페이지 9(`damon-agent-core/src/ui.html`의 `ws_ticket` 3곳 `:1834·1850·1865`·`pair` 1곳 `:3794`, `ballroom/public/index.html:189·278`, `agent-ball/src/ui/data.ts:13`, `ksponco-goldentime/src/hooks/useGates.ts:19`·`usePattern.ts:19`)·데스크톱 3(`spec-studio/apps/desktop/src/main/index.ts:150·171·276`, 로컬 데몬)·CLI 2(`agent-lounge/src/cli.ts:6`, `damon-agent-core/npm/install.js:83` — 후자는 `curl` 실패 시 대체 경로)·스크립트 2(`assignment-map/collector/coldscan.mjs:182`·`kaggle_fetch.mjs:26`)·래퍼 1(`damon-chat-desk/src/lib/http.ts:9`, 호출자 `init`을 그대로 넘김)입니다. 참고로 `ballroom/public/index.html:278`의 3초 폴링은 in-flight 가드가 없어 느린 응답에서 요청이 겹칠 수 있고, 이 점은 §10에 올렸습니다.
+
+## 5. 타이머 수명주기 — setInterval 28곳 중 해제 22, 페이지 수명 2, 계측 1, 아카이브 미해제 3
+
+프로덕션 스크립트의 타이머 호출을 세면 `setTimeout` 104 / `clearTimeout` 80, `setInterval` 28 / `clearInterval` 23, `unref` 8입니다. `setTimeout`과 `clearTimeout`은 수로 짝을 맞추기 어렵습니다(한 번 발화하면 끝나는 타이머는 비울 필요가 없음). `finally`에서 비우는 대표 예는 `agent-lounge/core/webhook.ts:262` → `286`과 `mcp-dual/src/http.ts:319` → `finally`입니다.
+
+**`setInterval` 28곳은 전부 원문을 열어 분류했습니다 — 해제 22·페이지 수명 2·계측 1·아카이브 미해제 3.**
+
+| 분류 | 곳 | 위치 |
+| --- | ---: | --- |
+| 해제 경로 있음(`clear`) | 22 | React `useEffect` cleanup 10곳(`RoomPanel.tsx:248`·`DeadlineTicker.jsx:44`·`DetailPane.jsx:38`·`Transcript.tsx:171`·`Gauge.tsx:37`·`useParking.ts:62`·`useRecent.ts:55·56`·`store.tsx:98`·`freshness.js:12`) · 서버·런타임 `close()`/`shutdown()` 4곳(`agent-lounge/runtime/node.ts:237`·`ballroom/src/main.ts:49`·`streamscope/src/ui/panel.ts:366`·`mcp-dual/src/shim.ts:531`) · 소켓·UI 상태 정리 8곳(`damon-agent-core/npm/client.mjs:593`·`src/relay-client.js:799`·`src/ui.html:1764·3887·3991·4634`·`damon-chat-desk/src/lib/desk.ts:617`·`ballroom/src/worker/loop.ts:373`) |
+| 페이지 수명(`page`) | 2 | `ballroom/public/index.html:288`(보드 3초 폴링, `document.hidden` 가드, 페이지 언로드 시 소멸) · `damon-chat-desk/src/lib/pwa.ts:132`(서비스워커 업데이트 30분 확인, 앱 수명) |
+| 계측(`instr`) | 1 | `agent-ui-guard/src/runtime.ts:353`(150ms `sample` 주기, 해제 함수 없음) |
+| 아카이브 미해제(`leak-archive`) | 3 | `Classy/public/js/classroom.js:166·211·236`(3초 간격 async 콜백, `clearInterval` 없음) |
+
+`unref` 8곳은 서버 프로세스 종료를 막지 않도록 타이머를 풀어 주는 자리입니다 — `agent-lounge/runtime/node.ts:203`(drain 타이머)·`:238`(purge interval), `ballroom/src/worker/loop.ts:378`(heartbeat), `damon-agent-core/npm/client.mjs:155`(backoff sleep)·`:599`(ping), `damon-chat-desk/src/lib/desk.ts:621`, `mcp-dual/src/shim.ts:537`(cleanupTimer)·`src/stdio.ts:168`입니다. `agent-lounge`·`ballroom`·`mcp-dual`·`damon-chat-desk`는 interval을 `unref`하는 동시에 종료 경로에서 `clearInterval`까지 합니다.
+
+아카이브 `Classy/public/js/classroom.js`의 3곳은 호출부(`257`·`258`·`259`)가 **모두 주석 처리돼 있어 지금 실행되는 코드는 아닙니다.** 그래도 코드로 남아 있는 이상, 세 함수를 다시 켜면 (1) 페이지 수명 동안 interval 3개가 해제되지 않고, (2) 콜백이 `async`인데 3초 주기마다 이전 `faceapi` 추론이 끝나지 않았을 수 있어 재진입합니다. `agent-ui-guard/src/runtime.ts:353`의 150ms interval은 `MutationObserver`가 놓친 순간 상태를 샘플링하기 위한 의도된 계측이지만, `reset()`(`:314`)도 `start()`를 한 번 더 부르면 또 하나 생기는 구조라 중지 핸들이 없는 점이 유일하게 아쉽습니다.
+
+## 6. 이벤트 리스너 정리 — addEventListener 208 대 removeEventListener 62, once 23·signal 10
+
+프로덕션 `addEventListener` 208개, `removeEventListener` 62개, 옵션에 `once: true` 23개, `{ signal }` 10개입니다(전체 수치는 데모 53·문서 42·테스트 2를 포함해 305개). 파일 단위로 `add - once - signal > remove`인 **해제 없이 남는 후보 파일 30개**를 골라 전부 원문을 열어 분류했습니다.
+
+| 분류 | 파일 수 | 파일과 근거 |
+| --- | ---: | --- |
+| 페이지 수명(`page`) | 17 | 단일 페이지·정적 사이트·앱 부팅 1회에 모듈 레벨로 붙는 리스너 — `damon-agent-core/src/ui.html`(add 38·remove 1, 단일 HTML 앱), `ballroom/public/index.html` 4, `damon-chat-desk/src/lib/pwa.ts` 9, `agent-lounge/public/join-assets/join.js`, `notify-action-hub/site/assets/site.js`, `streamscope/src/ui/panel.ts`, `skelekit` 3앱의 `core/router.ts`·`core/ui.ts`·태그 페이지(`developjik.dev` `pages/index.astro`·`pages/tags/index.astro`·`Giscus.astro`), `livesay/src/probe/runtime.ts`, `agent-ui-guard/src/runtime.ts`(start 1회) |
+| 문서 단위 싱글톤 가드(`guard`) | 3 | `developjik.dev/src/layouts/BaseLayout.astro:103`(`__behaviorsBound`), `src/components/CommandPalette.astro:206`(`__paletteBound`), `src/pages/posts/index.astro:136`(`__postsSlashBound`) — `ClientRouter` 전환에도 문서 리스너를 한 번만 등록 |
+| `AbortSignal`(`signal`) | 2 | `developjik.dev/src/components/BookStage.astro`(add 8 중 `{ signal }` 6), `src/pages/posts/[...slug].astro`(add 8 중 4) — 스크롤·리사이즈·포인터·가시성 리스너를 컨트롤러 하나로 정리 |
+| add/remove 짝(`paired`) | 3 | `skelekit/apps/grave-dash/src/game.ts`(5 중 4 제거, 익명 `touchstart`만 잔류)·`src/main.ts`(5 중 4), `skelekit/apps/oppboard/src/views/board.ts`(4 중 2) |
+| 아카이브(`archive`) | 3 | `Classy/public/js/capture.js`·`classroom.js`·`index.js`의 `DOMContentLoaded` 1회 리스너 |
+| 소켓·연결 수명(`conn`) | 1 | `damon-agent-core/npm/client.mjs`(소켓마다 부착, 소켓과 함께 폐기, `once: true` 2) |
+| 서비스워커(`sw`) | 1 | `damon-chat-desk/src/lib/sw.ts`(`install`·`activate`·`message`·`fetch` 수명 리스너) |
+
+`developjik.dev`는 Astro `ClientRouter` 전환에서 스크립트가 중복 실행돼도 문서 리스너가 쌓이지 않도록 `window.__paletteBound`·`__behaviorsBound`·`__postsSlashBound`·`__postAbortBound`·`__bookStageSwapBound` 다섯 플래그를 `13줄`에 걸쳐 둡니다. `{ signal }` 옵션 10개는 전부 이 블로그의 두 템플릿(`BookStage.astro` 6·`[...slug].astro` 4)에 있고, `astro:before-swap`에서 `AbortController.abort()` 한 번으로 함께 해제됩니다.
+
+## 7. 리소스 정리 — using 0, 생성 지점 23곳 전부 닫기 경로
+
+JavaScript의 명시적 리소스 관리 문법은 쓰지 않습니다 — `using` 선언 0, `await using` 0, `Symbol.dispose`/`Symbol.asyncDispose` 0입니다. 프로덕션 `.close(` 호출 113, `.destroy(` 7, `.terminate(` 1이고, 리소스를 여는 **프로덕션 생성 지점 23곳**(DB 4·브라우저 4·WebSocket 3·서버 12)을 전부 열어 닫는 경로를 확인했습니다.
+
+| 자원 | 생성 | 위치 | 닫기 경로 |
+| --- | ---: | --- | --- |
+| SQLite DB | 4 | `agent-lounge/runtime/node-sqlite.ts:69` · `ballroom/src/db.ts:193` · `spec-studio/packages/store/src/sqlite-store.ts:205` · `sqlite-graph-mcp/src/db.ts:108` | 각각 `node-sqlite.ts:64` · `db.ts:238` · `sqlite-store.ts:672` · `db.ts:132`의 `close()` |
+| 브라우저(Playwright `chromium.launch`) | 4 | `agent-eye/src/browser.ts:73` · `agentleak/src/scan.ts:296` · `livesay/src/capture.ts:50` · `proofshot/src/capture.ts:87` | `browser.ts:96·97·100` · `scan.ts:357` · `capture.ts:75` · `capture.ts:122·130` (finally·catch) |
+| WebSocket | 3 | `damon-agent-core/src/relay-client.js:696` · `src/ui.html:1895` · `damon-chat-desk/src/lib/rpc.ts:401` | `relay-client.js:658·675` · `ui.html`는 `onclose` 후 재연결 · `rpc.ts:368` |
+| Node HTTP 서버 | 12 | `agent-ball/src/server.ts:40` · `agent-lounge/runtime/node.ts:291` · `ballroom/src/http.ts:39` · `livesay/src/server.ts:80` · `mcp-dual/src/shim.ts:831` · `proofshot/src/serve.ts:49` · `spec-studio/apps/daemon/src/server.ts:626` · `spec-studio/apps/desktop/src/main/daemon.ts:29` · `spec-studio/packages/publish/src/testing/mock-confluence.ts:115` · `streamscope/src/proxy.ts:269` · `src/replay.ts:112` · `src/serve.ts:26` | 각각 `server.ts:64` · `agent-lounge/src/server.ts:24` · `main.ts:67` · `server.ts:98` · `shim.ts:866` · `serve.ts:87` · `server.ts:672` · `daemon.ts:34` · `mock-confluence.ts` close · `proxy.ts:291` · `replay.ts:128` · `serve.ts:29`(`closeAllConnections`+`close`) |
+
+`.destroy()` 7곳은 전부 `streamscope`의 응답·업스트림·소켓 정리(`src/proxy.ts:241·243·281`, `src/replay.ts:113·210`, `src/serve.ts:26`)와 `spec-studio` 요청 정리(`apps/daemon/src/server.ts:213`)입니다. `.terminate()` 1곳은 Web Worker가 아니라 `ballroom/src/runner/cli.ts:185`의 자체 메서드(`:364` `terminate`)로 자식 프로세스를 내리는 줄입니다. 같은 이유로 `ballroom/src/worker/cli.ts:91`의 `new Worker(`는 브라우저 Worker가 아니라 자체 `Worker` 클래스 인스턴스입니다. 파일 핸들 `fs.open`/`openSync` 프로덕션 7곳은 모두 닫습니다(`agent-eye/src/audit.ts:35` → `:38` finally `closeSync`, `agentleak/src/crawl.ts:235` → `131` finally `handle.close()`, `plugin-builder` `lockfile.js:61` → `65`, `marketplace-writer.js:318` → `322`·`361` → `363`, `streamscope/src/serve.ts:23` → `guard.close()`, `:37` → `44` finally `fd.close()`).
+
+## 8. Rust 동시성 — tokio::spawn 71(핸들 17·분리 54)·select! 24·impl Drop 11
+
+Rust의 비동기·동시성 코드는 사실상 세 리포에만 있습니다. 프로덕션 기준 `tokio::spawn` 71곳 중 68곳·`tokio::select!` 24곳 중 22곳이 `damon-agent-core`이고, 나머지는 `confluence-studio`(spawn 2·select 1·spawn_blocking 6)와 `confluence-export-desktop`(spawn 1·select 1)입니다.
+
+| 항목 | 전체 | 프로덕션 | 테스트 | 비고 |
+| --- | ---: | ---: | ---: | --- |
+| `tokio::spawn(` | 106 | **71** | 35 | 핸들 바인딩 17 · 분리(bare) 54 |
+| `spawn_blocking(` | 38 | **38** | 0 | `tokio::task::` 33 · `tauri::async_runtime::` 5 |
+| `JoinSet` | 0 | **0** | 0 | — |
+| `tokio::select!` | 24 | **24** | 0 | damon 22 · studio 1 · export-desktop 1 |
+| `tokio::sync::Mutex` | 29 | **24** | 5 | `RwLock` 프로덕션 1 |
+| `std::sync::Mutex` | 8 | **8** | 0 | `parking_lot` 프로덕션 39 · 테스트 63 |
+| `.lock().await` | 326 | **288** | 38 | 비동기 락 사용이 압도적 |
+| `.lock().unwrap()` | 35 | **26** | 9 | 25줄: 동기 20·짧은 스코프 2·스레드 3 |
+| `CancellationToken` | 32 | **24** | 8 | 생성 11·`cancel()` 12 |
+| `mpsc::` · `broadcast::` | 80 · 76 | **66 · 68** | 14 · 8 | `watch::` 13 · `oneshot::` 13 |
+| `impl Drop` | 14 | **11** | 3 | 아래 목록 |
+| `thread::spawn` | 4 | **3** | 1 | `config.rs:295`·`bwrap.rs:278·284` |
+
+**`tokio::spawn` 71곳은 핸들을 잡는 17곳과 분리하는 54곳으로 나뉩니다.** `let handle = tokio::spawn(…)` 17곳에는 `damon-agent-core/src/bin/damon-relay.rs:323·336·519·537`, `src/cli_lifecycle.rs:106·107`(stdout·stderr 캡처 태스크), `src/discord.rs:493`(heartbeat), `src/relay.rs:551·739`, `src/rpc.rs:505·591`(writer), `src/worktree.rs:194·195`, `confluence-studio/src-tauri/src/damon/client.rs:210`(receive_loop), `confluence-export-desktop/src-tauri/src/commands.rs:365`가 있습니다. 나머지 54곳은 `tokio::spawn(async move { … });`로 결과를 버리는 분리 태스크로, 연결·세션 단위 작업을 `CancellationToken`(`mission.rs:772·801` `self.cancel.cancelled()`)·`select!`·`JoinHandle::abort()`(`rpc.rs:468`·`571`·`628`, `channel.rs`의 `typing_tick.abort()` 등 프로덕션 23곳)로 거두는 구조입니다. `JoinSet`은 0이라 분리 태스크를 일괄로 기다리거나 취소하는 자리가 없고, 각 소유자가 개별 핸들을 들고 있습니다.
+
+**`tokio::sync::Mutex` 24곳과 `.lock().await` 288회**로 보아 비동기 구간은 거의 전부 tokio 락입니다. `std::sync::Mutex` 8곳과 parking_lot는 동기 함수(`skills_hub/lifecycle.rs` `install`/`uninstall`/`restore`, `sandbox/bwrap.rs:59`, `skills_hub/discover.rs`의 `std::thread::scope`)에만 쓰였고, `.lock().unwrap()` 25줄은 `confluence-export-desktop` 5줄·`confluence-studio` 8줄·`damon-agent-core` 12줄(`sandbox/bwrap.rs:59` 1·`skills_hub/discover.rs:67·72·568` 3·`skills_hub/lifecycle.rs` 8)로 나뉘고, 25줄 전부 `await` 전에 가드가 끝나는 스코프(동기 20·짧은 블록 2·스레드 3)였습니다. 그중 9줄(`bwrap.rs:59`·`lifecycle.rs:914` 이후 8줄)은 `unwrap_or_else(|e| e.into_inner())`로 독성을 회수하고, 나머지 16줄(`commands.rs` 5·`client.rs` 8·`discover.rs` 3)은 `unwrap()`입니다. **`CancellationToken`은 `damon-agent-core`만 씁니다** — 미션 취소(`mission.rs:584`·`772`), 연결별 턴 소유권 맵(`rpc.rs:327` `owned_turns: Mutex<HashMap<String, CancellationToken>>`), 업데이트 레지스트리(`cli_lifecycle.rs:460`).
+
+**`impl Drop` 11곳은 전부 소유권 가드**입니다 — `GatewayConn`(`discord.rs:394`, heartbeat `JoinHandle::abort()`), `BusyGuard`(`rpc.rs:3472`, 세션 클레임 반환), `Guard`(`rpc.rs:3486`, 연결 종료 시 `owned_turns` 제거), `Job`(`backend/transport.rs:118`, Windows Job Object `CloseHandle`), `TurnGuard`(`channel.rs:802`), `Inner`(`confluence-studio/src-tauri/src/damon/client.rs:174`, receive_loop abort), `RunGuard`(`confluence-studio/src-tauri/src/jobs/export.rs:164`, 실행 중 맵 제거), `Guard`(`discovery.rs:132`·`mcp_inventory.rs:1212`), `Scratch`(`sandbox/mod.rs:797`), `Fixture`(`backend/omp.rs:1110`, 테스트 정리). 이 중 `rpc.rs:3486`의 `Guard`는 `Drop` 안에서 `tokio::spawn`으로 `owned_turns.lock().await.remove(&id)`를 지웁니다 — 런타임 밖에서 드롭되면 무거운 패턴이라 부록으로 적었습니다.
+
+## 9. 눈에 띄는 사례 — 긍정 7가지
+
+**1) `ksponco-goldentime` 훅 — 요청 하나·컨트롤러 하나·정리 한 줄.** `useParking.ts:30-31`은 `inFlight`에 컨트롤러가 있으면 새 요청을 보내지 않고, `useEffect` cleanup(`:69-76`)에서 `request?.abort()`·`clearInterval`·`removeEventListener`를 한 번에 합니다. `useRecent.ts:30-63`은 10초 deadline 타이머(`:33`)와 `visibilitychange` 리스너·30분 interval 2개(`:55·56`)를 같은 cleanup에서 거두고, `parking.ts:45-72`는 재시도 경합 중에도 `finally`에서 `clearTimeout`·`removeAbort`를 합니다. 29개 리포에서 React 훅의 취소·정리가 가장 촘촘한 곳입니다.
+
+**2) `mcp-dual` — 호출자 signal을 once 리스너로 잇고, 스트림 aborter를 Set으로 관리.** `src/http.ts:318-322`는 자체 타임아웃 컨트롤러를 만들고 호출자 `signal`이 이미 abort면 바로 abort, 아니면 `addEventListener("abort", …, { once: true })`로 잇습니다. `src/shim.ts:341·360·384·387·400-401`은 열린 listen 스트림의 aborter를 Set에 넣고 끝나면 지우며, `close()`는 남은 것을 전부 abort·clear합니다. `cleanupTimer`는 `unref`(`:537`)하고 `dispose()`(`:717-719`)에서 비우며, `stdio.ts:168`의 타이머도 `unref`합니다.
+
+**3) `developjik.dev` — 문서 단위 싱글톤과 `AbortSignal`로 `ClientRouter` 전환을 정리.** `BookStage.astro:255-261`의 정리 함수는 `disposed = true`·`cancelAnimationFrame`·`ac.abort()`·`ro.disconnect()`·`renderer.dispose()`를 한 묶음으로 실행하고, `:270-272`의 `__bookStageSwapBound`로 전환 훅을 문서당 한 번만 등록합니다. 컨트롤러는 포인터·휠·`visibilitychange` 리스너 6개(`:187`–`:237`)에 `{ signal }`을 넘기고, 글 페이지도 `[...slug].astro:196-198`의 `__postAbortBound`로 before-swap abort를 한 번만 겁니다.
+
+**4) `agent-lounge` — drain 경합과 웹훅 타임아웃이 모두 unref·clear·cancel로 끝난다.** `runtime/node.ts:201-203`은 `waitUntil` 잔여 작업을 `Promise.allSettled`와 `t.unref?.()` 타이머로 경합하고, purge interval은 `timer.unref?.()`(`:238`) 후 `close()`에서 `clearInterval`(`:248`)합니다. `core/webhook.ts:262-286`은 재시도마다 컨트롤러와 타이머를 새로 만들어 `finally`에서 비우고, 응답 본문은 읽지 않고 `res.body?.cancel()`(`:273`)로 버려 소켓을 붙잡지 않습니다.
+
+**5) Rust RAII 가드 11곳 — Drop이 abort·반환·해제를 보장한다.** `discord.rs:394-396`은 `GatewayConn`을 드롭할 때 heartbeat `JoinHandle`을 abort하고(주석에 "detached JoinHandle이면 죽은 소켓에 계속 심장박동한다"고 적어 둠), `rpc.rs:3472`의 `BusyGuard`는 이벤트 경계가 없어도 세션 클레임을 실패로 정리합니다. `backend/transport.rs:118`은 Windows Job Object 핸들을 닫고, `confluence-studio`의 `Inner`(`client.rs:174-178`)는 `reader` 핸들을 abort합니다.
+
+**6) 동시성 제한기를 라이브러리 없이 6종.** `agent-ball/src/core/engine.ts:383`의 `mapLimit`은 인덱스 포인터를 `workers`개가 나눠 먹는 12줄짜리 헬퍼이고, `agentleak/src/crawl.ts:161`은 `Math.min(concurrency, urls.length)`개의 워커가 `next++` 인덱스를 나눠 씁니다. Rust 쪽은 `rpc.rs:90` 전역 `Semaphore::const_new(64)`로 프롬프트 동시 실행을 64개로 캡하고 `mission.rs:1043`은 설정 `concurrency`(1..64)를 실행 중 개수와 비교하며, `skills_hub/discover.rs:46`은 `std::thread::scope` 워커 큐를 씁니다.
+
+**7) 종료·DB·서버 정리 경로가 몸통에 들어 있다.** `ballroom/src/main.ts:64-70`은 `SIGINT`/`SIGTERM`에서 `clearInterval(timer)` → `server.close` → `ballroom.close()`(DB `db.close()` `db.ts:238`) 순으로 내려가고, `streamscope/src/serve.ts:29`는 `closeAllConnections()` 뒤 `server.close()`와 잠금 파일 해제를 묶습니다. `damon-chat-desk/src/lib/desk.ts`는 스트림 슬롯마다 `aborters` 맵에 컨트롤러를 두고 `finally`에서 맵을 비우며(`:1559`·`1872`), `agent-lounge/runtime/node.ts:291`이 돌려주는 서버는 `src/server.ts:24`에서 닫습니다.
+
+## 10. 개선 후보와 트레이드오프 10가지
+
+1. **아카이브 `Classy`의 미해제 `setInterval` 3곳을 정리하십시오.** `classroom.js:166·211·236`은 `clearInterval`이 없고 콜백이 `async`라 3초마다 `faceapi` 추론이 겹칠 수 있습니다. 지금은 호출부(`257-259`)가 주석이라 실행되지 않지만, 다시 켤 일이 있다면 `if (busy) return` 가드와 모드 전환 시 `clearInterval`을 한 묶음으로 넣어야 합니다. 트레이드오프: 없음(동작은 그대로, 누수만 사라짐).
+2. **`agent-ui-guard`의 150ms 계측 interval을 멈출 수 있게 하십시오.** `runtime.ts:353`의 interval은 `reset()`이나 공개 API에 `stop()`이 없어 페이지가 살아 있는 한 계속 돕니다. `window.__AGENT_UI_GUARD__.stop()`을 추가하고 `reset()`에서 함께 부르면 좋습니다. 트레이드오프: 계측 도구의 공개 API가 한 줄 늘어납니다.
+3. **`ballroom/public/index.html:278`의 3초 폴링에 in-flight 가드를 넣으십시오.** 지금은 `setInterval`이 3초마다 `load()`를 부르는데 이전 `fetch`가 끝나지 않았는지 보지 않아 느린 보드에서 요청이 겹칩니다. `let loading = false` 플래그 한 줄이나 `ballroom/src/client.ts:60`처럼 타임아웃을 건 `AbortSignal.timeout`을 추가하면 됩니다. 트레이드오프: 없음.
+4. **`ksponco-goldentime` 훅 2곳에 AbortController를 추가하십시오.** `useGates.ts:19`·`usePattern.ts:19`는 정적 JSON을 한 번 가져오는 훅이라 언마운트 시 abort도, `AbortSignal.timeout`도 없습니다. 같은 파일 `useParking.ts:31`의 패턴을 복사하면 세 훅이 같은 규칙을 갖습니다. 트레이드오프: 훅마다 상태 1개가 늘어납니다.
+5. **`damon-chat-desk/src/lib/pwa.ts:132`의 정리 핸들을 반환하십시오.** `registerShell()`은 30분 interval과 `visibilitychange`·`controllerchange`·`online`/`offline` 리스너 9개를 한 번에 붙이는데 중지·재등록 경로가 없습니다. 서비스워커 등록 해제나 테스트 재호출을 고려하면 `() => void` cleanup을 돌려주는 편이 안전합니다. 트레이드오프: 호출부 한 곳이 반환값을 받아야 합니다.
+6. **`spec-studio` 데스크톱과 `agent-lounge` CLI의 로컬 fetch에 타임아웃을 붙이십시오.** `spec-studio/apps/desktop/src/main/index.ts:150·171·276`과 `agent-lounge/src/cli.ts:6`은 `signal` 없이 `fetch`를 부릅니다. 같은 리포의 다른 데몬 호출은 `AbortSignal.timeout`(`spec-studio/apps/desktop/src/main/daemon.ts:154` 등)을 쓰므로, 이것만 맞추면 로컬 데몬이 응답하지 않을 때 창이 멈추지 않습니다. 트레이드오프: 아주 느린 로컬 빌드에서 상한을 크게 잡아야 합니다.
+7. **Rust 새 코드에서는 `JoinSet`이나 `CancellationToken`을 기본으로 쓰십시오.** `tokio::spawn` 71곳 중 54곳이 분리 태스크이고 `JoinSet`은 0입니다. 새 작업을 추가할 때 `JoinSet` 또는 `tokio_util::task::TaskTracker`를 쓰면 종료 시 일괄 대기·abort가 쉬워집니다. 트레이드오프: 구조체마다 태스크 소유 필드가 하나 늘어납니다.
+8. **`rpc.rs:3486` `Drop` 안의 `tokio::spawn`을 바꾸십시오.** `Guard::drop`이 `tokio::spawn`으로 `owned_turns`를 지우는데, 런타임이 종료 중이거나 없으면 패닉·미실행이 됩니다. `owned_turns`를 짧게 잠그는 동기 `std::sync::Mutex`로 바꾸거나 `try_write`로 지우면 드롭 문맥에서 안전합니다. 트레이드오프: 잠금 종류가 하나 늘어납니다.
+9. **`std::sync::Mutex`의 `.lock().unwrap()` 16줄에 독성 처리 헬퍼를 적용하십시오.** 25줄 중 9줄(`damon-agent-core` `sandbox/bwrap.rs:59`·`skills_hub/lifecycle.rs` 8줄)은 이미 `unwrap_or_else(|e| e.into_inner())`로 회수하지만, 나머지 16줄 — `confluence-export-desktop` `commands.rs` 5줄(`:220` 등), `confluence-studio` `client.rs` 8줄(`:176` 등), `damon-agent-core` `skills_hub/discover.rs:67·72·568` 3줄 — 은 poison이 나면 패닉입니다. 같은 리포의 기존 패턴(`bwrap.rs:59`·`lifecycle.rs:914`)으로 맞추면 데몬이 한 스레드의 패닉으로 멈추지 않습니다. 트레이드오프: 독성을 숨기므로 로그를 한 줄 남기는 편이 좋습니다.
+10. **`agent-lounge/core/service.ts:1748`의 웹훅 팬아웃에 상한을 두십시오.** 방 활성 멤버 수만큼 `Promise.all`로 웹훅을 동시에 보내므로 방이 커지면 순간 버스트가 생깁니다. `agent-ball/src/core/engine.ts:383`의 `mapLimit`처럼 4–8개 워커로 제한하면 수신자·아웃바운드 소켓을 묶을 수 있습니다. 트레이드오프: 늦은 멤버에게 알림이 몇 초 늦게 갑니다.
+
+## 11. 개선 우선순위 10줄
+
+1. **`Classy` 아카이브 `classroom.js:166·211·236`의 `setInterval` 3곳 정리** — 유일하게 해제 없이 남은 반복 타이머입니다.
+2. **`agent-ui-guard/src/runtime.ts:353`의 150ms 계측 interval에 `stop()` 경로 추가.**
+3. **`ballroom/public/index.html:278` 3초 폴링에 in-flight 가드(또는 abort·타임아웃).**
+4. **`ksponco-goldentime` `useGates.ts:19`·`usePattern.ts:19` fetch에 `AbortController`·타임아웃.**
+5. **`damon-chat-desk/src/lib/pwa.ts` `registerShell()`에 cleanup 반환.**
+6. **`spec-studio` 데스크톱 `main/index.ts:150·171·276`과 `agent-lounge/src/cli.ts:6`에 `AbortSignal.timeout`.**
+7. **Rust 새 비동기 작업의 기본을 `JoinSet`/`TaskTracker`로, 분리 `tokio::spawn` 54곳은 유지보수 지도에 표시.**
+8. **`damon-agent-core/src/rpc.rs:3486` `Drop` 안 `tokio::spawn` 제거.**
+9. **`std::sync::Mutex` `.lock().unwrap()` 25줄에 독성 회수 헬퍼(`unwrap_or_else(into_inner)`) 통일.**
+10. **`agent-lounge` 웹훅 팬아웃에 4–8개 제한기, 그리고 스냅샷 갱신 때 `ep50_audit.py`를 다시 돌려 `unclassified 0 / stale 0` 확인.**
+
+## 12. 검증 방법과 한계
+
+- **범위**: 2026-12-22 15시 15분경 KST, `developjik` 공개·비포크 리포 29개 기본 브랜치 `HEAD` — `Classy` `eb87864`(아카이브) · `agent-ball` `95bc496` · `agent-eye` `dc86884` · `agent-lounge` `8aa0edd` · `agent-ui-guard` `86d511f` · `agentleak` `e6c19f5` · `assignment-map` `9fcdaf9` · `ballroom` `a5b54f1` · `confluence-export-desktop` `4b1e054` · `confluence-studio` `f5e750d` · `damon-agent-core` `236f041` · `damon-chat-desk` `bbf0d74` · `developjik` `1391a69` · `developjik-bootcamp-archives` `adce651` · `developjik-examy-archives` `99fe03b` · `developjik.dev` `a7731e6` · `harness-bench` `00d4c26` · `homebrew-tap` `a12e9e9` · `ksponco-goldentime` `81ff52d` · `livesay` `d2d3ccf` · `mcp-dual` `04d2c82` · `notify-action-hub` `59c230f` · `plugin` `8ce937e` · `plugin-tools` `824245d` · `proofshot` `f5bb449` · `skelekit` `9743580` · `spec-studio` `6cebcbd` · `sqlite-graph-mcp` `45db35b` · `streamscope` `cab5e71`.
+- **확인 방법**: 29개 리포를 §2의 `pinned-repos.txt` SHA로 얕게 클론해 체크아웃하고, 이 글 §2 코드 블록에서 `ep50_audit.py`(580줄)를 그대로 추출해 실행해 출력이 본문 수치와 일치함을 확인했습니다 — `[SCOPE] repos 29 | tracked files 2931 | non-vendor files 2712 | buckets {'prod': 1581, 'test': 503, 'doc': 485, 'script': 107, 'demo': 36}`, `[CONC] prod 호출 사이트 — Promise.all 24 · allSettled 1 · race 11`, `[CONC] Promise.all 분류 {'fixed': 12, 'data': 9, 'limiter': 3} | Promise.race 분류 {'timeout': 9, 'close-wait': 1, 'deadline': 1}`, `[CANCEL] prod AbortController 생성 13 · AbortSignal.timeout 13 · AbortSignal.any 0 · .abort() 호출 21`, `[CANCEL] prod fetch 호출 32개 | signal 동반 15 | 미동반 17`, `[TIMER] prod setTimeout 104 · clearTimeout 80 · setInterval 28 · clearInterval 23 · unref 8`, `[TIMER] setInterval 분류 {'leak-archive': 3, 'clear': 22, 'instr': 1, 'page': 2}`, `[LISTEN] addEventListener 전체 305 {'prod': 208, 'test': 2, 'demo': 53, 'doc': 42} | removeEventListener 전체 67 {'prod': 62, 'test': 1, 'doc': 4}`, `[LISTEN] prod add 208 | remove 62 | once:true 23 | signal 옵션 10 | 해제 없이 남는 후보 파일 30`, `[RES] using 선언 0 | Symbol.dispose/asyncDispose 0 | await using 0`, `[RES] .close( 전체 486 {'prod': 113, 'test': 303, 'demo': 5, 'script': 29, 'doc': 36}`, `[RUST] tokio::spawn prod 71 | {'handle': 17, 'detached:bare': 54}`, `[RUST] lock().unwrap 분류 {'sync': 20, 'scoped': 2, 'thread': 3}`, `[CHECK] ... unclassified 0 [] | stale 0 []` 8종 모두, `[VERIFY] 판독 분류 8종 unclassified 0 / stale 0 = True | LIMITERS 대조 불일치 0`. 판독 분류 8종 171개 키와 `LIMITERS` 7줄은 원문 줄 토큰과 재대조해 불일치 0입니다.
+- **확인하지 못한 것·한계**: (1) **정적 텍스트 분석**입니다 — 리포를 실행해 타이머·소켓을 실제로 열고 닫으며 프로파일링한 것이 아닙니다(의존성 설치 없이 클론한 원문만 읽음). (2) **버킷 분류는 경로 기반 휴리스틱**입니다 — `assignment-map/collector/*.mjs`처럼 경로 규칙에 없는 수집 스크립트는 기본 버킷이 `prod`로 잡혀 fetch 목록에 섞였고 표에서 `script`로 따로 적었습니다. `spec-studio/packages/publish/src/testing/mock-confluence.ts`도 `prod` 버킷이지만 테스트 헬퍼입니다. (3) **`fetch`의 signal 판정은 호출식 텍스트 기준**이라 래퍼(`damon-chat-desk/src/lib/http.ts:9`)처럼 인자로 넘기는 경우는 `wrapper`로 분류했습니다. (4) **리스너 후보는 파일 단위 휴리스틱**(`add - once - signal > remove`)이라 파일 안 모든 리스너를 한 줄씩 짝지은 것은 아닙니다 — 30개 파일은 원문을 열어 분류했습니다. (5) **아카이브 `Classy` 포함** — `face-api.min.js`·`RTC_*` 같은 벤더는 제외했고 `Classy` 자체 파일만 셌습니다. (6) Rust `.abort()` 23곳은 `JoinHandle`·reader abort이지 `AbortController`와 같은 API가 아니어서 JS 21곳과 나눠 적었습니다.
+
+이번 29개 리포의 비동기·동시성·리소스 정리를 가로지르면 그림이 또렷합니다. **`Promise.all` 24곳은 전부 작은 팬아웃이고 제한 라이브러리 없이 직접 만든 제한기 6종이 그 일을 하며, `AbortController` 13곳·`setInterval` 22곳·리스너 파일 대부분·DB·브라우저·서버 23곳에 닫기·취소 경로가 들어 있고, Rust는 `Drop` 11곳과 `CancellationToken`·`select!`로 소유자 단위로 정리합니다.** 반대로 **아카이브 `Classy`의 `setInterval` 3곳과 `agent-ui-guard` 계측 interval 1곳, `ballroom` 보드 폴링 1곳, `ksponco-goldentime` 훅 fetch 2곳, Rust 분리 태스크 54곳·`JoinSet` 0·`Drop` 안 `tokio::spawn` 1곳**이 다음에 다듬을 지점입니다.
+
+- 함께 보기: [보안 코딩·공격 표면 횡단 실측기](/posts/appsec-coding-patterns-cross-repo-audit) · [에러 처리·로깅·관측성 횡단 실측기](/posts/error-handling-logging-cross-repo-audit) · [CLI·설정·종료 코드 횡단 실측기](/posts/cli-config-exit-code-cross-repo-audit) · [의존성·락파일 위생 횡단 실측기](/posts/dependency-lockfile-hygiene-cross-repo-audit) · [SQLite 4종 횡단 비교기](/posts/sqlite-four-ways-cross-repo-audit) · [시크릿·환경변수 위생 횡단 실측기](/posts/secrets-env-hygiene-cross-repo-audit)
