@@ -30,7 +30,7 @@ seriesPart: 54
 | 프로덕션 비동기 메서드 | `writeFile` **18** · `mkdir` **17** · `readFile` **15** · `stat` **8** · `realpath` **8** · `readdir` **6** · `lstat` **5** · `open` **3** · `unlink` **3** · `mkdtemp` **2** · `rm` **2** · `access` **2** · 그 외 3종 3 |
 | 원자적 쓰기 | rename 계열 **29** = JS `renameSync` **14**(프로덕션 13: `assignment-map` 3·`plugin-tools` 8·`ballroom` 1·`harness-bench` 1; 스크립트 1) + Rust `fs::rename` **12** + Python `os.replace` **3** · fsync 계열 **10** = JS `fsyncSync` **3**(전부 `plugin-tools`) + Rust `sync_all` **5** + Python `os.fsync` **2** · 프로덕션 write 파일 **31** 중 `renameSync` 함께 쓰는 파일 **7** |
 | 임시파일 | JS `mkdtemp`(+`Sync`) **123**(프로덕션 **9**=7+2, 8파일·테스트 92·스크립트 22) · `tmpdir()` **122**(프로덕션 **5**) · `/tmp` 리터럴 JS **7**(프로덕션 1: `types-smoke.ts` 타입 스모크)·Rust **137**(프로덕션 버킷 38, 테스트 밖 **4**)·Python **10**(프로덕션 **0**) · Rust `tempfile` 크레이트 **0** · `std::env::temp_dir` 64(테스트 밖 **1**) |
-| mkdir | JS 프로덕션 **55** 전부 `recursive: true`(비재귀 0; 전체 127 vs 27) · Rust `create_dir_all` **103**(테스트 밖 35) vs `create_dir` **0** · Python prod `mkdir(parents=True)`·`os.makedirs` 16곳(재귀 옵션 누락 1: `assignment-map/pipeline/shorts/renderer.py:703`) |
+| mkdir | JS 프로덕션 **55** 전부 `recursive: true`(비재귀 0; 전체 127 vs 27) · Rust `create_dir_all` **103**(테스트 밖 35) vs `create_dir` **0** · Python prod `os.makedirs` 5·`Path.mkdir(parents=True)` 14 = **19곳**(`exist_ok` 누락 1: `assignment-map/pipeline/shorts/renderer.py:703`) |
 | JS 권한 | `0o` 리터럴 **13**(프로덕션 **8**: `ballroom` 5·`install.js` 1·`renderer.js` 1·`serve.ts` 1) · `chmod(Sync)` **5**(프로덕션 **3**) · options의 `mode` **3** · 프로덕션 파일 모드: `0o600` 5·`0o700` 1·`0o644` 1·`0o755` 1 · `open(…, 'wx')` 3곳 중 mode 지정은 `streamscope` 1곳 |
 | Rust 권한·경로 | `PermissionsExt` **11**(프로덕션 10)·`set_permissions` **9**(프로덕션 8)·`.mode(0o600)` **2**·`0o` 리터럴 **28**(프로덕션 버킷 23, 테스트 밖 **14**) 전부 `damon-agent-core` · `dirs = "7"` 1곳(`confluence-export-desktop`)·`directories = "6"` 2곳(`confluence-studio`·`damon-agent-core`) |
 | 경로 이식성 | JS 프로덕션: `path.join` **139**(전체 507) · `path.resolve` **57**(93) · `path.dirname` **29** · `path.basename` **22** · `fileURLToPath` **52**(135) · `os.homedir()` **4** · `path.sep` **6** · `__dirname` **12** · `import.meta.dirname` **7** · `process.cwd()` **38** · 백슬래시→슬래시 정규화 **7** · `split('/')` **26** · win32 분기 **6** · fs 인자에서 템플릿 경로 결합 **3** |
@@ -88,7 +88,7 @@ done < pinned-repos.txt
 python3 ep54_audit.py > audit_output.txt
 ```
 
-아래가 이 글의 모든 수치를 만든 감사 스크립트(535줄, 표준 라이브러리만 사용)입니다. `import`/`require` 바인딩을 해석해 어떤 별칭이 동기 `fs`인지 `fs/promises`인지 구분하고, `*Sync` 호출과 비동기 호출을 파일·버킷별로 셉니다. 그대로 추출해 실행하면 §13에 인용한 119줄 출력이 같은 순서로 나옵니다.
+아래가 이 글의 모든 수치를 만든 감사 스크립트(560줄, 표준 라이브러리만 사용)입니다. `import`/`require` 바인딩을 해석해 어떤 별칭이 동기 `fs`인지 `fs/promises`인지 구분하고, `*Sync` 호출과 비동기 호출을 파일·버킷별로 셉니다. 그대로 추출해 실행하면 §13에 인용한 121줄 출력이 같은 순서로 나옵니다.
 
 ```python
 #!/usr/bin/env python3
@@ -599,6 +599,28 @@ print(f'  read_text/write_text prod={len(rw_text_prod)} encoding= 지정 {len(rw
 fsync_py = scan(re.compile(r'os\.fsync\s*\('), PY)
 print(f'  os.fsync total={len(fsync_py)} prod={sum(1 for r, rel, _, _ in fsync_py if FILES[(r, rel)] == "prod")} '
       f'sites={[site(r, rel, t, m.start()) for r, rel, t, m in fsync_py]}')
+def call_args(t, pos):
+    depth = 0
+    for i in range(pos, min(len(t), pos + 400)):
+        if t[i] == '(':
+            depth += 1
+        elif t[i] == ')':
+            depth -= 1
+            if depth == 0:
+                return t[pos + 1:i]
+    return t[pos + 1:pos + 400]
+
+
+py_mkdir_all = [(r, rel, t, m, 'makedirs') for r, rel, t, m in scan(re.compile(r'\bos\.makedirs\s*\('), PY)]
+py_mkdir_all += [(r, rel, t, m, 'mkdir') for r, rel, t, m in scan(re.compile(r'\.mkdir\s*\('), PY)]
+py_mkdir_prod = [x for x in py_mkdir_all if FILES[(x[0], x[1])] == 'prod']
+py_mkdir_exist = [x for x in py_mkdir_prod if 'exist_ok' not in call_args(x[2], x[3].end() - 1)]
+py_mkdir_parents = [x for x in py_mkdir_prod if x[4] == 'mkdir' and 'parents' not in call_args(x[2], x[3].end() - 1)]
+print(f'  mkdir·makedirs total={len(py_mkdir_all)} prod={len(py_mkdir_prod)} '
+      f'(os.makedirs {sum(1 for x in py_mkdir_prod if x[4] == "makedirs")}·Path.mkdir {sum(1 for x in py_mkdir_prod if x[4] == "mkdir")}) '
+      f'bucket={dict(sorted(collections.Counter(FILES[(x[0], x[1])] for x in py_mkdir_all).items()))} '
+      f'| parents 없음 {len(py_mkdir_parents)} · exist_ok 없음 {len(py_mkdir_exist)} '
+      f'sites={[site(r, rel, t, m.start()) for r, rel, t, m, _ in py_mkdir_exist]}')
 print(f'  os.chmod total={len(scan(re.compile(r"os\\.chmod"), PY))} | /tmp 리터럴 total={len(scan(re.compile(r"[\"\']/tmp"), PY))} '
       f'prod={sum(1 for r, rel, _, _ in scan(re.compile(r"[\"\']/tmp"), PY) if FILES[(r, rel)] == "prod")}')
 
@@ -627,6 +649,8 @@ print(f'[CHECK] Rust fs::rename 12 == 1+3+8, sync_all 5 == 2+3, create_dir_all 1
       f'({rs_counts["fs::rename("][1] == 12 and rs_counts["sync_all"][1] == 5 and rs_counts["create_dir_all"][1] == 103 and rs_counts["create_dir("][1] == 0})')
 print(f'[CHECK] Python open prod 7 == encoding 7, os.replace prod 3 == fs_policy 3 '
       f'({len(builtin_open_prod) == 7 and len(open_enc_prod) == 7 and len(replace_prod) == 3 and all(r == "confluence-export-desktop" for r, _, _, _ in replace_prod)})')
+print(f'[CHECK] Python prod mkdir/makedirs 19 == 5 makedirs + 14 Path.mkdir, exist_ok 없음 1 == renderer.py:703 '
+      f'({len(py_mkdir_prod) == 19 and len(py_mkdir_exist) == 1 and sum(1 for x in py_mkdir_prod if x[4] == "makedirs") == 5 and sum(1 for x in py_mkdir_prod if x[4] == "mkdir") == 14})')
 ```
 
 ## 3. Node/TS I/O 지도 — 동기 309 vs 비동기 92, 95파일
@@ -698,7 +722,7 @@ Rust는 세 리포가 각자 구현합니다. **`damon-agent-core/src/patch/atom
 
 ## 6. mkdir 재귀 55/55와 권한 — 0o 리터럴 8·chmod 3
 
-**JS `mkdir` 호출은 프로덕션 55곳 전부 `recursive: true`입니다**(비재귀 0; 동기 38 + 비동기 17). 전체 버킷으로는 recursive 127 vs 비재귀 27(스크립트 8·테스트 19)이라 프로덕션만 유독 일관됩니다. Rust도 **`create_dir_all` 103(테스트 밖 35) vs `create_dir` 0**입니다. Python 프로덕션의 `os.makedirs`·`Path.mkdir` 16곳은 거의 `parents=True`·`exist_ok=True` 조합이고, 예외는 `assignment-map/pipeline/shorts/renderer.py:703`의 `work.mkdir(parents=True)`(exist_ok 없음)입니다.
+**JS `mkdir` 호출은 프로덕션 55곳 전부 `recursive: true`입니다**(비재귀 0; 동기 38 + 비동기 17). 전체 버킷으로는 recursive 127 vs 비재귀 27(스크립트 8·테스트 19)이라 프로덕션만 유독 일관됩니다. Rust도 **`create_dir_all` 103(테스트 밖 35) vs `create_dir` 0**입니다. Python 프로덕션의 `os.makedirs` 5·`Path.mkdir` 14 = **19곳**은 전부 재귀(`Path.mkdir` 14곳 모두 `parents=True`)이고 `exist_ok=True`는 18곳, 예외는 `assignment-map/pipeline/shorts/renderer.py:703`의 `work.mkdir(parents=True)`(`exist_ok` 없음)입니다.
 
 **JS 프로덕션의 `0o` 리터럴은 8곳, `chmod`는 3곳입니다.** 개별 사이트로 세면 이렇습니다.
 - `ballroom/src/hook/install.ts:118`–`127`: `writeFileSync(temporary, …, { mode: 0o600 })` → rename → `chmodSync(settingsPath, 0o600)`(`:120`); `mkdirSync(dirname(path), { recursive: true, mode: 0o700 })`(`:125`) → `writeFileSync(path, …, { mode: 0o600 })`(`:126`) → `chmodSync(path, 0o600)`(`:127`). Claude 설정(`settings.json`)과 게이트 파일을 0600으로 조입니다.
@@ -780,10 +804,10 @@ Python 코드 파일은 80개(프로덕션 23·테스트 35·스크립트 22)로
 7. **`confluence-studio/src-tauri/src/commands.rs:962` `/tmp` → `std::env::temp_dir()`** — Windows 경로 깨짐.
 8. **`assignment-map/pipeline/shorts/generator.py:1105`–`1107` temp+`os.replace`, `assignment-map/pipeline/shorts/renderer.py:703` `exist_ok=True`** — 반쯤 쓰인 산출물 방지.
 9. **`ballroom/src/sim/phase0.ts:43` `mkdtempSync` 정리(`finally` `rmSync`)**, `damon-chat-desk/src/lib/pwa-build.ts:73` `path.join`.
-10. **스냅샷 갱신 때 `ep54_audit.py`를 다시 돌려 `29 == 29`·`1,395 == 849 + 442 + 78 + 26`·`935 == 309 + 459 + 167`·`444 == 92 + 275 + 74 + 3`·`309 == sum`·`92 == sum`·`renameSync 13`·`fsyncSync 3`·`writeFileSync 35 / writeFile 18`·`mkdtemp 9 == 8파일`·`mkdir 55 / 0`·`0o 8`·`path.join 139`·`path.resolve 57`·`std::fs 376 / tokio::fs 25 / spawn_blocking 42`·`fs::rename 12 / sync_all 5 / create_dir_all 103 / create_dir 0`·`Python open 7 / encoding 7 / os.replace 3`의 `[CHECK]` 15개와 고정값을 재확인.**
+10. **스냅샷 갱신 때 `ep54_audit.py`를 다시 돌려 `29 == 29`·`1,395 == 849 + 442 + 78 + 26`·`935 == 309 + 459 + 167`·`444 == 92 + 275 + 74 + 3`·`309 == sum`·`92 == sum`·`renameSync 13`·`fsyncSync 3`·`writeFileSync 35 / writeFile 18`·`mkdtemp 9 == 8파일`·`mkdir 55 / 0`·`0o 8`·`path.join 139`·`path.resolve 57`·`std::fs 376 / tokio::fs 25 / spawn_blocking 42`·`fs::rename 12 / sync_all 5 / create_dir_all 103 / create_dir 0`·`Python open 7 / encoding 7 / os.replace 3`·`Python mkdir 19 == 5 + 14`의 `[CHECK]` 16개와 고정값을 재확인.**
 
 ## 13. 검증 방법과 한계
 
 - **범위**: 2026-12-23 03시 20분경 KST, `developjik` 공개·비포크 리포 29개 기본 브랜치 `HEAD` — `Classy` `eb87864`(아카이브) · `agent-ball` `95bc496` · `agent-eye` `dc86884` · `agent-lounge` `8aa0edd` · `agent-ui-guard` `86d511f` · `agentleak` `e6c19f5` · `assignment-map` `9fcdaf9` · `ballroom` `a5b54f1` · `confluence-export-desktop` `4b1e054` · `confluence-studio` `f5e750d` · `damon-agent-core` `236f041` · `damon-chat-desk` `bbf0d74` · `developjik` `3ce4437` · `developjik-bootcamp-archives` `adce651` · `developjik-examy-archives` `99fe03b` · `developjik.dev` `7533c25` · `harness-bench` `00d4c26` · `homebrew-tap` `a12e9e9` · `ksponco-goldentime` `6f6ef57` · `livesay` `d2d3ccf` · `mcp-dual` `04d2c82` · `notify-action-hub` `59c230f` · `plugin` `8ce937e` · `plugin-tools` `824245d` · `proofshot` `f5bb449` · `skelekit` `9743580` · `spec-studio` `6cebcbd` · `sqlite-graph-mcp` `45db35b` · `streamscope` `cab5e71`.
-- **확인 방법**: 29개 리포를 §2의 `pinned-repos.txt` SHA로 얕게 클론해 체크아웃하고, 이 글 §2 코드 블록에서 `ep54_audit.py`(535줄)를 그대로 추출해 실행한 **119줄 출력**이 본문 수치와 일치함을 확인했습니다 — `[SCOPE] pinned repos 29 | HEAD SHA verified 29/29 | mismatch []`, `[SCOPE] tracked files 2935 | non-vendor entries 2718 (files 2702, submodule dirs 16) | buckets {'prod': 1567, 'test': 503, 'doc': 489, 'script': 107, 'demo': 36}`, `[SCOPE] code files 1395 {'prod': 849, 'test': 442, 'script': 78, 'demo': 26} | lines 298487 | bytes 12007733 | repos with prod code 24`, `[JS-FS] [prod  ] files= 95 sync=309 async= 92`, `프로덕션 파일 성향: sync만 73 · async만 19 · 혼용 2`, `[JS-ATOMIC] renameSync total=14 prod=13`, `fsyncSync total=3 prod=3`, `[JS-TEMP] mkdtemp(Sync 포함) total=123 prod=9`, `[JS-MKDIR] whole buckets recursive={'prod': 55, 'script': 24, 'test': 48} nonrecursive={'script': 8, 'test': 19}`, `[JS-PERM] 0o 리터럴 total=13 prod=8`, `[RS] std::fs total= 556 prod= 376 prod-test밖= 152`, `tokio::fs total= 25 prod= 25`, `spawn_blocking total= 42 prod= 42`, `fs::rename( total= 12 prod= 12`, `sync_all total= 5 prod= 5`, `create_dir_all total= 137 prod= 103 prod-test밖= 35`, `[PY] 내장 open() total=10 prod=7 | encoding= 지정 10 (prod 7)`, `os.replace total=3 prod=3`, `os.fsync total=2 prod=2`, 그리고 `[CHECK]` 15개가 모두 True였습니다(`pinned 29 == 29`, `1395 == 849+442+78+26`, `JS fs files 258 total == 95 prod`, `JS all buckets sync 935 == 309+459+167, async 444 == 92+275+74+3`, `JS prod sync 309 / async 92`, `renameSync prod 13`, `fsyncSync 3`, `writeFileSync prod 35 / writeFile 18`, `mkdtemp prod 9 == 8 files`, `mkdir prod 55 / 0`, `0o prod 8`, `path.join 139 / path.resolve 57`, `std::fs 376 / tokio::fs 25 / spawn_blocking 42`, `fs::rename 12 / sync_all 5 / create_dir_all 103 / create_dir 0`, `Python open 7 / encoding 7 / os.replace 3`). 본문의 `repo/path:line` 인용 토큰은 전부 실존 파일과 줄 범위를 대조했습니다. 모드 동작은 Node 22.20.0과 Python 3.12에서 umask 022로 직접 실행해 확인했습니다 — `openSync('wx')` 기본 생성 파일 644, `os.open(..., 0o666)` 644, `mkdtempSync` 디렉터리 700, `writeFileSync(..., { mode: 0o600 })` 600.
+- **확인 방법**: 29개 리포를 §2의 `pinned-repos.txt` SHA로 얕게 클론해 체크아웃하고, 이 글 §2 코드 블록에서 `ep54_audit.py`(560줄)를 그대로 추출해 실행한 **121줄 출력**이 본문 수치와 일치함을 확인했습니다 — `[SCOPE] pinned repos 29 | HEAD SHA verified 29/29 | mismatch []`, `[SCOPE] tracked files 2935 | non-vendor entries 2718 (files 2702, submodule dirs 16) | buckets {'prod': 1567, 'test': 503, 'doc': 489, 'script': 107, 'demo': 36}`, `[SCOPE] code files 1395 {'prod': 849, 'test': 442, 'script': 78, 'demo': 26} | lines 298487 | bytes 12007733 | repos with prod code 24`, `[JS-FS] [prod  ] files= 95 sync=309 async= 92`, `프로덕션 파일 성향: sync만 73 · async만 19 · 혼용 2`, `[JS-ATOMIC] renameSync total=14 prod=13`, `fsyncSync total=3 prod=3`, `[JS-TEMP] mkdtemp(Sync 포함) total=123 prod=9`, `[JS-MKDIR] whole buckets recursive={'prod': 55, 'script': 24, 'test': 48} nonrecursive={'script': 8, 'test': 19}`, `[JS-PERM] 0o 리터럴 total=13 prod=8`, `[RS] std::fs total= 556 prod= 376 prod-test밖= 152`, `tokio::fs total= 25 prod= 25`, `spawn_blocking total= 42 prod= 42`, `fs::rename( total= 12 prod= 12`, `sync_all total= 5 prod= 5`, `create_dir_all total= 137 prod= 103 prod-test밖= 35`, `[PY] 내장 open() total=10 prod=7 | encoding= 지정 10 (prod 7)`, `os.replace total=3 prod=3`, `os.fsync total=2 prod=2`, `[PY] mkdir·makedirs total=71 prod=19 (os.makedirs 5·Path.mkdir 14) bucket={'prod': 19, 'script': 11, 'test': 41} | parents 없음 0 · exist_ok 없음 1 sites=['assignment-map/pipeline/shorts/renderer.py:703']`, 그리고 `[CHECK]` 16개가 모두 True였습니다(`pinned 29 == 29`, `1395 == 849+442+78+26`, `JS fs files 258 total == 95 prod`, `JS all buckets sync 935 == 309+459+167, async 444 == 92+275+74+3`, `JS prod sync 309 / async 92`, `renameSync prod 13`, `fsyncSync 3`, `writeFileSync prod 35 / writeFile 18`, `mkdtemp prod 9 == 8 files`, `mkdir prod 55 / 0`, `0o prod 8`, `path.join 139 / path.resolve 57`, `std::fs 376 / tokio::fs 25 / spawn_blocking 42`, `fs::rename 12 / sync_all 5 / create_dir_all 103 / create_dir 0`, `Python open 7 / encoding 7 / os.replace 3`, `Python prod mkdir/makedirs 19 == 5+14, exist_ok 없음 1`). 본문의 `repo/path:line` 인용 토큰은 전부 실존 파일과 줄 범위를 대조했습니다. 모드 동작은 Node 22.20.0과 Python 3.12에서 umask 022로 직접 실행해 확인했습니다 — `openSync('wx')` 기본 생성 파일 644, `os.open(..., 0o666)` 644, `mkdtempSync` 디렉터리 700, `writeFileSync(..., { mode: 0o600 })` 600.
 - **확인하지 못한 것·한계**: (1) **정적 분석**입니다 — 테스트·빌드를 실행해 동작을 확인한 것이 아니고, 의존성 설치 뒤 생성물(`dist/`·`node_modules/`)은 보지 않았습니다. (2) **JS 호출 수는 import/require 바인딩을 해석한 휴리스틱**입니다 — `import { readFileSync } from 'node:fs'`, `import fs from 'node:fs'`, `import { promises as fs } from 'node:fs'`, `require('fs').promises`, `await import('node:fs/promises')`와 구조 분해 동적 import까지 처리했지만, `require('node:fs').readFileSync(...)`처럼 import 없이 체이닝하는 호출과 별칭이 재할당되는 경우는 놓칠 수 있습니다(그래서 원시 정규식으로는 `writeFileSync` 167회지만 바인딩 기준 전체 165회·프로덕션 35회로, §4는 바인딩 기준을 썼습니다). (3) **`*Sync` 카운트는 서로 다른 객체의 동명 메서드를 섞지 않도록 fs 바인딩에 한정**했지만, 같은 파일에서 fs가 아닌 변수에 별칭을 재사용하면 오염될 수 있고, 문자열·주석 안의 호출은 일부 포함됩니다. (4) **Rust `#[cfg(test)]` 판정은 파일 안 첫 테스트 속성 이후를 테스트로 보는 근사**입니다 — 그래서 `std::fs` 376의 "테스트 밖 152"·`/tmp` "테스트 밖 4"·`env::temp_dir` "테스트 밖 1"은 근사치입니다. (5) **`renameSync` 14 중 일부는 원자적 교체가 아니라 백업 회전·롤백 rename**입니다(`plugin-tools/plugins/plugin-builder/build/core/marketplace-writer.js:335`·`:339`·`:347`·`:350`, `plugin-tools/plugins/plugin-builder/build/core/renderer.js:69`·`:75`·`:87`). §1의 "rename 계열 29"는 이들을 포함한 rename 계열 호출 총수이며, 순수한 대상 교체 rename은 그보다 적습니다. (6) **`mkdtemp` 정리 판정은 같은 파일 안 `rm`/`unlink` 문자열 유무**라, 다른 모듈에서 정리하거나 `finally`가 아닌 곳에서 지우는 경우를 구분하지 못합니다. (7) **`/tmp`·`0o`·`std::fs` 수치는 버킷(prod/test/script/demo) 판정에 의존**합니다 — `damon-agent-core/npm/types-smoke.ts`처럼 `npm/` 아래 타입 스모크가 프로덕션 버킷에 잡히고, Rust `src/` 안 `#[cfg(test)]`도 버킷은 prod입니다. (8) **Python `Path.open` 수는 `os.open`·PIL `Image.open`을 제외**했고, `open()` 10곳의 인코딩 판정은 호출 뒤 200자 창에서 `encoding=`을 찾는 방식입니다. (9) **런타임 검증은 umask 022에서 Node 22.20.0·Python 3.12의 기본 생성 모드 확인만** 했고, Windows NTFS ACL·`\\?\` 긴 경로·실제 크래시 후 파일 상태는 재현하지 않았습니다. (10) **단일 시점 스냅샷**(2026-12-23 03:20 KST)이라 SHA가 바뀌면 줄 번호와 수치가 달라집니다. 스냅샷을 갱신하면 §2 스크립트의 `[CHECK]` 고정값과 `pinned-repos.txt`를 함께 고쳐야 합니다.
