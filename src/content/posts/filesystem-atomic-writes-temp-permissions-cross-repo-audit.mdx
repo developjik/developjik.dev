@@ -1,0 +1,826 @@
+---
+title: '파일시스템·원자적 쓰기·권한·경로 이식성 횡단 실측기 — 29개 리포 동기 fs 호출 935 vs 비동기 444, rename·replace 29·fsync 10, mkdir 재귀 55/55·path.join 139'
+date: '2026-12-23'
+description: '2026-12-23 03시 20분경 KST에 developjik 공개·비포크 리포 29개(아카이브 Classy 포함)의 기본 브랜치 HEAD SHA를 고정해 파일시스템 I/O·원자적 쓰기·임시파일·권한·경로 이식성을 정적으로 실측했습니다. 추적 파일 2,935개 중 벤더·생성물을 뺀 비벤더 항목 2,718개(파일 2,702·서브모듈 16) 가운데 코드 파일 1,395개(프로덕션 849·테스트 442·스크립트 78·데모 26) 298,487줄·12,007,733바이트를 읽었고, 프로덕션 코드가 있는 리포는 24곳입니다. JS/TS 1,094개 중 258개(프로덕션 95개)가 fs 모듈을 쓰며, 파일시스템 호출은 동기 935 vs 비동기 444(프로덕션 309 vs 92, 77.1% 동기)입니다. 프로덕션 메서드는 readFileSync 79·existsSync 62·mkdirSync 38·writeFileSync 35·renameSync 13·fsyncSync 3·statSync 13·readdirSync 12·unlinkSync 11·mkdtempSync 7·openSync 5·rmSync 5, 비동기는 writeFile 18·mkdir 17·readFile 15·stat 8·realpath 8입니다. 모듈 표기는 node:fs 211·node:fs/promises 58·bare fs 4로 node: 접두사가 273개 중 269개(98.5%)입니다. 원자적 쓰기는 프로덕션 renameSync 13곳(assignment-map 3·ballroom 1·harness-bench 1·plugin-tools 8)과 Rust fs::rename 12·Python os.replace 3으로 총 29곳이며, fsync 계열은 JS fsyncSync 3(전부 plugin-tools)·Rust sync_all 5·Python os.fsync 2로 10곳뿐입니다. 프로덕션 write 파일 31개 중 renameSync를 함께 쓰는 파일은 7개, rm 없이 mkdtemp만 쓰는 프로덕션 mkdtemp 파일은 8개 중 4개입니다. JS mkdir 호출은 프로덕션 55개 전부 recursive: true(전체 127/27), Rust create_dir_all 103 vs create_dir 0입니다. JS 0o 권한 리터럴은 프로덕션 8곳(chmod 3), Rust PermissionsExt 10·set_permissions 8·0o 리터럴 23은 전부 damon-agent-core에만 있습니다. Rust는 std::fs 376(그중 #[cfg(test)] 밖 152) vs tokio::fs 25·spawn_blocking 42이고 tempfile 크레이트 의존성은 0, /tmp 하드코딩 137곳 중 테스트 밖은 4곳입니다. 경로는 path.join 139·path.resolve 57·fileURLToPath 52·os.homedir 4·path.sep 6·백슬래시 정규화 7, Python은 내장 open() 7곳과 read_text/write_text 12곳 모두 encoding=utf-8을 지정하고 os.chmod는 0입니다. 대표 위험 후보로 spec-studio keychain.json 직접 writeFileSync(손상 시 전체 항목 소실), fs_policy.atomic_replace_file의 fsync 누락, lockfile openSync의 mode 미지정, /tmp 디버그 로그 하드코딩을 정리했습니다.'
+tags: ['파일시스템', 'Node.js', 'Rust', '이식성', '품질']
+series: 'build-logs'
+seriesPart: 54
+---
+
+# 파일시스템·원자적 쓰기·권한·경로 이식성 횡단 실측기 — 29개 리포 동기 fs 호출 935 vs 비동기 444, rename·replace 29·fsync 10, mkdir 재귀 55/55·path.join 139
+
+[국제화·타임존·로케일·인코딩 횡단 실측기](/posts/i18n-timezone-locale-encoding-cross-repo-audit)(EP 53)가 같은 29개 리포의 시각과 문자열을 훑었다면, 이번 EP 54는 코드가 **디스크를 어떻게 만지는지**를 셉니다 — `node:fs`를 어떻게 불러오고(`node:fs` vs `node:fs/promises`), 동기 호출로 이벤트 루프를 막는지(`readFileSync` 79 vs `readFile` 15), 파일을 어떻게 바꿔치기하는지(`writeFileSync` vs temp+`renameSync`·`fsync`), 임시 디렉터리를 만들고 지우는지(`mkdtemp`·`tmpdir()`·`/tmp`), 디렉터리를 재귀로 만드는지(`mkdir recursive`·`create_dir_all`), 권한을 어떻게 조이는지(`0o600`·`0o700`·`chmod`·`PermissionsExt`), 그리고 경로를 OS 중립으로 조립하는지(`path.join`·`path.resolve`·`path.sep`·`os.homedir()`·백슬래시 정규화)입니다.
+
+[보안 코딩 횡단 실측기](/posts/appsec-coding-patterns-cross-repo-audit)(EP 49)가 경로 탐색 가드(`realpath`·`startsWith` 경계)와 `innerHTML`·셸 이스케이프를 다뤘고, [비동기·동시성 횡단 실측기](/posts/async-concurrency-cleanup-cross-repo-audit)(EP 50)가 `Promise.all`·타이머 해제를 셌다면, 여기서는 **파일 I/O의 생명주기**만 봅니다. 경로 가드 수치는 반복하지 않고, `fsync`가 없는 원자적 쓰기가 크래시·전원 손실에서 각각 무엇을 지키는지, `mkdtemp`와 `rm`이 짝을 이루는지, `0o600`이 어느 파일에 실려 있는지를 실측으로 정리했습니다.
+
+이 글은 2026년 12월 23일 03시 20분경(KST)에 `developjik` 공개·비포크 리포 **29개**(아카이브 `Classy` 포함)의 기본 브랜치 `HEAD`를 SHA로 고정해 얕게 클론하고, 벤더·생성물을 뺀 비벤더 항목 **2,718개**(파일 2,702·서브모듈 디렉터리 16) 가운데 **코드 파일 1,395개**(프로덕션 849·테스트 442·스크립트 78·데모 26, **298,487줄·12,007,733바이트**)를 정적으로 읽어 쓴 기록입니다. 코드 확장자와 경로 기반 버킷(`prod`/`demo`/`script`/`test`/`doc`)은 EP 51~53과 같은 규칙을 그대로 써서 문서·테스트 픽스처·스크립트·데모를 프로덕션 수치에서 뺐습니다. 프로덕션 코드가 있는 리포는 **24곳**이고, EP 53 스냅샷(12-23 00:40 KST)과 비교하면 `developjik.dev`(EP 53 글 머지 `609508b→7533c25`)와 `ksponco-goldentime`(실시간 주차현황 스냅샷 `46f4350→6f6ef57`) 두 곳의 SHA가 바뀌었습니다. 모든 수치는 §2의 스크립트 하나로 다시 나옵니다.
+
+결론부터 말하면 이렇습니다. **이 생태계의 파일 I/O는 대체로 동기다** — JS/TS 파일시스템 호출 1,379개 중 **935개(67.8%)가 동기**이고, 프로덕션만 보면 **309 vs 92(77.1% 동기)**로 95개 파일 중 73개가 동기만 씁니다(비동기만 19개·혼용 2개·호출 없음 1개). 정적 자산을 읽는 빌드 스크립트·CLI라면 문제없지만, `agent-lounge/runtime/node.ts:66`·`ballroom/src/http.ts:86`·`ballroom/src/ballroom.ts:1563`처럼 서버 코드에도 `readFileSync`가 들어 있습니다. **원자적 쓰기는 "temp+rename"까지는 흔한데 "fsync"가 드뭅니다** — rename·replace 계열 **29곳**(JS `renameSync` 14·Rust `fs::rename` 12·Python `os.replace` 3)에 비해 `fsync` 계열은 **10곳**(JS `fsyncSync` 3·Rust `sync_all` 5·Python `os.fsync` 2)이고, 그 JS `fsyncSync` 3곳은 전부 `plugin-tools` 한 리포 — 락 파일(`plugin-tools/plugins/plugin-builder/build/core/lockfile.js:63`)과 가장 꼼꼼한 `atomicWrite` 구현(`plugin-tools/plugins/plugin-builder/build/core/marketplace-writer.js:312`–`365`, tmp·파일 fsync·백업 스왑·디렉터리 fsync)에 있습니다. **디렉터리 재귀 생성은 100%** — 프로덕션 `mkdir` 55곳 전부 `recursive: true`, Rust `create_dir_all` 103 vs `create_dir` 0입니다. **권한은 Rust 한 리포에만** — 프로덕션 기준 `PermissionsExt` 10·`set_permissions` 8·`0o` 리터럴 23곳이 전부 `damon-agent-core`에 있고, JS는 `0o` 리터럴 8곳·`chmod` 3곳뿐이며 Python은 `os.chmod` 0입니다. **경로는 `path` API가 우세** — 프로덕션 `path.join` 139·`path.resolve` 57·`fileURLToPath` 52, `os.homedir()` 4·`path.sep` 6·백슬래시 정규화 7곳이고 Python도 전부 `pathlib`입니다. 반면 `spec-studio/apps/desktop/src/main/keychain.ts:52`의 직접 `writeFileSync`는 파일이 반쯤 쓰이면 다음 읽기에서 **빈 키체인으로 읽혀 다른 키까지 덮어쓸 수 있습니다**(§10·§11-1).
+
+이 글의 순서는 ① 한눈에 — 12개 지표 ② 수집 범위와 재현 명령 ③ Node/TS I/O 지도 — 동기 935 vs 비동기 444 ④ 원자적 쓰기 — rename 29·fsync 10과 직접 덮어쓰기 ⑤ 임시파일·디렉터리 — mkdtemp 9·tmpdir 5·`/tmp` 하드코딩 ⑥ mkdir 재귀 55/55와 권한 0o 8·chmod 3 ⑦ Rust — std::fs 376 vs tokio::fs 25·spawn_blocking 42 ⑧ 경로 이식성 — path.join 139·path.sep 6·백슬래시 7 ⑨ Python — open 7/7 인코딩·os.replace 3 ⑩ 눈에 띄는 사례 8가지 ⑪ 개선 후보와 트레이드오프 10가지 ⑫ 개선 우선순위 10줄 ⑬ 검증 방법과 한계입니다.
+
+## 1. 한눈에 — 29개 리포, 12개 지표
+
+| 구분 | 실측값 (2026-12-23 03:20 KST) |
+| --- | --- |
+| 범위 | `developjik` 공개·비포크 리포 **29곳**(아카이브 1 `Classy` 포함) · 기본 브랜치 HEAD SHA 핀(29/29 일치) · 추적 파일 **2,935** · 비벤더 항목 **2,718**(파일 2,702·서브모듈 16: 프로덕션 1,567·테스트 503·문서 489·스크립트 107·데모 36) · 코드 파일 **1,395**(프로덕션 849·테스트 442·스크립트 78·데모 26) **298,487줄·12,007,733바이트** · 프로덕션 코드 있는 리포 24/29 · 텍스트 파일 2,514/2,514 엄격 UTF-8(BOM 33) |
+| JS fs 모듈 | `node:fs` **211**·`node:fs/promises` **58**·bare `fs` **4**(합 273, `node:` 접두사 269=98.5%) · fs를 참조하는 JS/TS 파일 **258**(프로덕션 **95**·테스트 113·스크립트 48·데모 2) |
+| 동기 vs 비동기 | 전체 호출 **1,379** = 동기 **935**(67.8%) + 비동기 **444** · 프로덕션 **309 vs 92**(77.1% 동기, 95파일) · 테스트 459 vs 275 · 스크립트 167 vs 74 · 데모 0 vs 3 · 프로덕션 파일 성향: 동기만 **73**·비동기만 **19**·혼용 **2** |
+| 프로덕션 동기 메서드 | `readFileSync` **79** · `existsSync` **62** · `mkdirSync` **38** · `writeFileSync` **35** · `renameSync` **13** · `statSync` **13** · `readdirSync` **12** · `unlinkSync` **11** · `mkdtempSync` **7** · `lstatSync` **6** · `closeSync` **6** · `openSync` **5** · `rmSync` **5** · `chmodSync` **3** · `fsyncSync` **3** · 그 외 8종 11 |
+| 프로덕션 비동기 메서드 | `writeFile` **18** · `mkdir` **17** · `readFile` **15** · `stat` **8** · `realpath` **8** · `readdir` **6** · `lstat` **5** · `open` **3** · `unlink` **3** · `mkdtemp` **2** · `rm` **2** · `access` **2** · 그 외 3종 3 |
+| 원자적 쓰기 | rename 계열 **29** = JS `renameSync` **14**(프로덕션 13: `assignment-map` 3·`plugin-tools` 8·`ballroom` 1·`harness-bench` 1; 스크립트 1) + Rust `fs::rename` **12** + Python `os.replace` **3** · fsync 계열 **10** = JS `fsyncSync` **3**(전부 `plugin-tools`) + Rust `sync_all` **5** + Python `os.fsync` **2** · 프로덕션 write 파일 **31** 중 `renameSync` 함께 쓰는 파일 **7** |
+| 임시파일 | JS `mkdtemp`(+`Sync`) **123**(프로덕션 **9**=7+2, 8파일·테스트 92·스크립트 22) · `tmpdir()` **122**(프로덕션 **5**) · `/tmp` 리터럴 JS **7**(프로덕션 1: `types-smoke.ts` 타입 스모크)·Rust **137**(프로덕션 버킷 38, 테스트 밖 **4**)·Python **10**(프로덕션 **0**) · Rust `tempfile` 크레이트 **0** · `std::env::temp_dir` 64(테스트 밖 **1**) |
+| mkdir | JS 프로덕션 **55** 전부 `recursive: true`(비재귀 0; 전체 127 vs 27) · Rust `create_dir_all` **103**(테스트 밖 35) vs `create_dir` **0** · Python prod `os.makedirs` 5·`Path.mkdir(parents=True)` 14 = **19곳**(`exist_ok` 누락 1: `assignment-map/pipeline/shorts/renderer.py:703`) |
+| JS 권한 | `0o` 리터럴 **13**(프로덕션 **8**: `ballroom` 5·`install.js` 1·`renderer.js` 1·`serve.ts` 1) · `chmod(Sync)` **5**(프로덕션 **3**) · options의 `mode` **3** · 프로덕션 파일 모드: `0o600` 5·`0o700` 1·`0o644` 1·`0o755` 1 · `open(…, 'wx')` 3곳 중 mode 지정은 `streamscope` 1곳 |
+| Rust 권한·경로 | `PermissionsExt` **11**(프로덕션 10)·`set_permissions` **9**(프로덕션 8)·`.mode(0o600)` **2**·`0o` 리터럴 **28**(프로덕션 버킷 23, 테스트 밖 **14**) 전부 `damon-agent-core` · `dirs = "7"` 1곳(`confluence-export-desktop`)·`directories = "6"` 2곳(`confluence-studio`·`damon-agent-core`) |
+| 경로 이식성 | JS 프로덕션: `path.join` **139**(전체 507) · `path.resolve` **57**(93) · `path.dirname` **29** · `path.basename` **22** · `fileURLToPath` **52**(135) · `os.homedir()` **4** · `path.sep` **6** · `__dirname` **12** · `import.meta.dirname` **7** · `process.cwd()` **38** · 백슬래시→슬래시 정규화 **7** · `split('/')` **26** · win32 분기 **6** · fs 인자에서 템플릿 경로 결합 **3** |
+| Rust·Python | Rust: `std::fs` **376**(전체 556, 테스트 밖 **152**) vs `tokio::fs` **25**·`spawn_blocking` **42**(`damon-agent-core` 34·`confluence-studio` 8) · `fs::rename` 12·`sync_all` 5·`sync_data` 0 · Python: 내장 `open()` **10**(프로덕션 **7**, `encoding=` 7/7) · `Path.open()` 프로덕션 3(텍스트 2 모두 encoding) · `read_text`/`write_text` 12/12 encoding · `os.replace` **3**·`os.fsync` **2**·`tempfile` 프로덕션 **2** · `os.chmod` **0** |
+
+표에서 먼저 읽히는 것은 다섯 가지입니다. 첫째, **동기 호출이 3분의 2를 넘습니다** — 935/1,379, 프로덕션은 77.1%입니다. 둘째, **원자적 쓰기는 있지만 durable하지 않은 경우가 많습니다** — rename 계열 29 중 `fsync`가 동반된 것은 `plugin-tools`의 `atomicWrite`(파일+디렉터리 fsync), Rust `patch/atomic.rs`·`jobs/mod.rs`·`mcp_inventory.rs`, Python `fs_policy.atomic_write_*` 정도입니다. 셋째, **`mkdir`는 모두 재귀**이고 `create_dir`는 한 번도 쓰지 않습니다. 넷째, **`0o600` 같은 권한 조이기는 Rust `damon-agent-core`와 JS `ballroom`·`streamscope` 몇 곳에 집중**돼 있고 Python에는 `chmod`가 없습니다. 다섯째, **경로는 `path.join`·`pathlib`로 통일**돼 있지만 `split('/')` 26곳·템플릿 결합 3곳·`/tmp` 하드코딩 5곳(JS 1·Rust 4)이 남아 있습니다.
+
+## 2. 수집 범위와 재현 명령 — 29개 SHA 핀과 단일 스크립트
+
+출발점은 2026-12-23 03시 20분경 KST 시점의 `developjik` 공개·비포크 리포 **29개**(아카이브 1 `Classy` 포함)입니다. EP 53 스냅샷(12-23 00:40 KST)과 비교하면 `developjik.dev`와 `ksponco-goldentime` 두 곳이 바뀌었습니다 — `developjik.dev`는 `609508b` → `7533c25`(EP 53 글 머지 #127), `ksponco-goldentime`은 `46f4350` → `6f6ef57`(실시간 주차현황 스냅샷 `public/data/realtime-history.json` 갱신). 나머지 27곳은 같은 SHA입니다. 코드 파일 수(1,395)·줄(298,487)·바이트(12,007,733)는 EP 53과 같습니다 — 바뀐 두 파일은 코드 확장자가 아니기 때문입니다.
+
+```bash
+# 1) 이 글의 스냅샷: 리포별 기본 브랜치와 HEAD SHA (2026-12-23 03:20 KST)
+cat > pinned-repos.txt <<'EOF'
+Classy master eb87864ca6ac9245e21f66ce30be55574907812a
+agent-ball main 95bc496820801ec09b66890451dd5ca69dd845a2
+agent-eye main dc86884796a2bc700fdcee531bc48e3a5dd9f428
+agent-lounge main 8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f
+agent-ui-guard main 86d511f219573bf60c3946746cb930a47098bf9c
+agentleak main e6c19f5e38950470107a8584e334a4fc46bf0cc8
+assignment-map main 9fcdaf9c7a9fbc420b1662c5bb724f39ecd439e4
+ballroom main a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486
+confluence-export-desktop main 4b1e054d894281c0a0098aa41b4836e5b43a53cc
+confluence-studio master f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20
+damon-agent-core main 236f04186b986d283585db09288968d367953dd5
+damon-chat-desk main bbf0d746a28b3aeb8925fae174d55ff51c48997b
+developjik main 3ce4437b9a716ac65fe6ad0950219f612024f1dd
+developjik-bootcamp-archives main adce651737807d20fd973931be7f5a5a320e80c1
+developjik-examy-archives main 99fe03bb430bee29222ee3af284561ef5e8d2a97
+developjik.dev main 7533c254405633c8fac7975f0320e33139c0d869
+harness-bench main 00d4c266b490ed4900c60e0fb61ec9e845d934de
+homebrew-tap main a12e9e9f382df2e3af51620fac792b7544095235
+ksponco-goldentime main 6f6ef57e5550a3d33fa05020c68fe70626f180f2
+livesay main d2d3ccf2a4b350097196e2e6d6f66266467a39cd
+mcp-dual main 04d2c82d3374d8e19588130e871ff0944d3db3af
+notify-action-hub main 59c230fc39b71edbba17ea3800c38bc52fd1b87b
+plugin main 8ce937efe84e85e741d9947b37480fae8a8eda41
+plugin-tools main 824245d8aa4b634caedb933992c80880eb2647a9
+proofshot main f5bb449570780ffe76531b7006af9396404b9800
+skelekit main 97435800281597b24ca860157dd8777244178c52
+spec-studio main 6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396
+sqlite-graph-mcp main 45db35bb83edd02b7fc74304a685ffc55417d4f6
+streamscope main cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1
+EOF
+
+# 2) 각 리포를 핀한 SHA로 얕게 클론 (repos/<이름>/)
+while read -r name branch sha; do
+  git init -q "repos/$name"
+  git -C "repos/$name" remote add origin "https://github.com/developjik/$name.git"
+  git -C "repos/$name" fetch -q --depth 1 origin "$sha"
+  git -C "repos/$name" checkout -q "$sha"
+done < pinned-repos.txt
+
+# 3) 단일 스크립트 실행 — 아래 python 블록을 ep54_audit.py로 저장
+python3 ep54_audit.py > audit_output.txt
+```
+
+아래가 이 글의 모든 수치를 만든 감사 스크립트(573줄, 표준 라이브러리만 사용)입니다. `import`/`require` 바인딩을 해석해 어떤 별칭이 동기 `fs`인지 `fs/promises`인지 구분하고, `*Sync` 호출과 비동기 호출을 파일·버킷별로 셉니다. 그대로 추출해 실행하면 §13에 인용한 121줄 출력이 같은 순서로 나옵니다.
+
+```python
+#!/usr/bin/env python3
+"""EP 54 — 파일시스템 I/O·원자적 쓰기·임시파일·권한·경로 이식성 횡단 실측
+(developjik 공개·비포크 29개 리포, HEAD SHA 핀).
+
+repos/<이름>/ 에 29개 리포가 pinned-repos.txt의 커밋으로 체크아웃돼 있다고 가정한다.
+Python 3.12 표준 라이브러리만 쓴다.  실행: python3 ep54_audit.py
+"""
+import ast
+import collections
+import pathlib
+import re
+import subprocess
+
+ROOT = pathlib.Path('repos')
+PIN = pathlib.Path('pinned-repos.txt')
+PINNED = {}
+for _line in PIN.read_text(encoding='utf-8').splitlines():
+    if _line.strip():
+        _name, _branch, _sha = _line.split()
+        PINNED[_name] = (_branch, _sha)
+REPOS = sorted(PINNED)
+
+VENDOR = re.compile(r'(^|/)(dist|coverage|node_modules|target)/|\.min\.js$|(^|/)public/app/assets/')
+BINARY_PATH = re.compile(r'(^|/)(public/models|src-tauri/icons)/|\.DS_Store$')
+TEST_PATH = re.compile(r'(^|/)(test|tests|__tests__|__mocks__|e2e|bombadil|converter-tests|fixtures?)(/|$)', re.I)
+TEST_FILE = re.compile(r'(^|/)(test_[^/]+\.py|[^/]+_test\.py|test-[^/]+\.py)$|\.(test|spec)\.[cm]?[jt]sx?$')
+SCRIPT_PATH = re.compile(r'(^|/)(scripts|tools|examples|\.agents|\.github/scripts)/|^bin/|(^|/)build\.mjs$')
+DEMO_PATH = re.compile(r'(^|/)(demo|demos|sites)/')
+DOC_EXT = {'.md', '.mdx', '.txt', '.rst'}
+CODE_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.rs', '.py',
+            '.html', '.htm', '.astro', '.vue', '.svelte'}
+JS_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'}
+BINARY_EXT = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.woff', '.woff2', '.ttf', '.otf',
+              '.pdf', '.wasm', '.zip', '.lock', '.map', '.svg', '.mp3', '.mp4', '.wav',
+              '.eot', '.mov', '.webm', '.gz', '.tar', '.db', '.sqlite', '.sqlite3', '.o', '.rlib'}
+
+
+def bucket_of(rel):
+    if TEST_PATH.search(rel) or TEST_FILE.search(rel):
+        return 'test'
+    if pathlib.Path(rel).suffix.lower() in DOC_EXT:
+        return 'doc'
+    if SCRIPT_PATH.search(rel):
+        return 'script'
+    if DEMO_PATH.search(rel):
+        return 'demo'
+    return 'prod'
+
+
+def git(repo, *args):
+    return subprocess.run(['git', '-C', str(ROOT / repo), *args],
+                          capture_output=True, text=True).stdout
+
+
+def tracked(repo):
+    return [f for f in git(repo, 'ls-files', '-z').split('\0') if f]
+
+
+def read(repo, rel):
+    return (ROOT / repo / rel).read_text(encoding='utf-8-sig', errors='replace')
+
+
+def line_of(t, pos):
+    return t[:pos].count('\n') + 1
+
+
+def site(repo, rel, t, pos):
+    return f'{repo}/{rel}:{line_of(t, pos)}'
+
+
+# ---------------------------------------------------------------------------
+# 코퍼스 수집
+# ---------------------------------------------------------------------------
+FILES = {}
+TEXTS = {}
+NONFILES = []
+for _r in REPOS:
+    for _rel in tracked(_r):
+        if not _rel or VENDOR.search(_rel):
+            continue
+        P = ROOT / _r / _rel
+        if not P.is_file():
+            NONFILES.append(f'{_r}/{_rel}')
+            continue
+        FILES[(_r, _rel)] = bucket_of(_rel)
+        if pathlib.Path(_rel).suffix.lower() not in BINARY_EXT:
+            TEXTS[(_r, _rel)] = read(_r, _rel)
+
+CODE = {k: v for k, v in TEXTS.items() if pathlib.Path(k[1]).suffix.lower() in CODE_EXT}
+PROD = {k: v for k, v in CODE.items() if FILES[k] == 'prod'}
+JS = {k: v for k, v in CODE.items() if pathlib.Path(k[1]).suffix.lower() in JS_EXT}
+JS_PROD = {k: v for k, v in JS.items() if FILES[k] == 'prod'}
+RS = {k: v for k, v in CODE.items() if k[1].endswith('.rs')}
+RS_PROD = {k: v for k, v in RS.items() if FILES[k] == 'prod'}
+PY = {k: v for k, v in CODE.items() if k[1].endswith('.py')}
+
+
+def scan(rx, corpus):
+    out = []
+    for (repo, rel), t in corpus.items():
+        for m in rx.finditer(t):
+            out.append((repo, rel, t, m))
+    return out
+
+
+def bucket_counts(matches):
+    c = collections.Counter(FILES[(r, rel)] for r, rel, _, _ in matches)
+    return dict(sorted(c.items()))
+
+
+# ---------------------------------------------------------------------------
+# 0) 범위와 SHA 검증
+# ---------------------------------------------------------------------------
+bad_pin = [f'{r} != {PINNED[r][1]}' for r in REPOS
+           if git(r, 'rev-parse', 'HEAD').strip() != PINNED[r][1]]
+print(f'[SCOPE] pinned repos {len(REPOS)} | HEAD SHA verified {len(REPOS) - len(bad_pin)}/{len(REPOS)} | mismatch {bad_pin}')
+
+tracked_total = sum(len(tracked(r)) for r in REPOS)
+buckets = collections.Counter(FILES.values())
+print(f'[SCOPE] tracked files {tracked_total} | non-vendor entries {sum(buckets.values()) + len(NONFILES)} '
+      f'(files {sum(buckets.values())}, submodule dirs {len(NONFILES)}) '
+      f'| buckets {dict(sorted(buckets.items(), key=lambda kv: -kv[1]))}')
+
+code_b = collections.Counter(FILES[k] for k in CODE)
+code_lines = sum(t.count('\n') + (0 if t.endswith('\n') else 1) for t in CODE.values())
+code_bytes = sum(len(t.encode('utf-8')) for t in CODE.values())
+print(f'[SCOPE] code files {len(CODE)} {dict(sorted(code_b.items(), key=lambda kv: -kv[1]))} '
+      f'| lines {code_lines} | bytes {code_bytes} | repos with prod code '
+      f'{len({k[0] for k in CODE if FILES[k] == "prod"})}')
+
+bad_utf8 = []
+text_like = 0
+for (repo, rel), _ in TEXTS.items():
+    raw = (ROOT / repo / rel).read_bytes()
+    if BINARY_PATH.search(rel) or b'\x00' in raw[:8192]:
+        continue
+    text_like += 1
+    try:
+        raw.decode('utf-8')
+    except UnicodeDecodeError:
+        bad_utf8.append(f'{repo}/{rel}')
+bom_files = [(r, rel) for (r, rel) in TEXTS if (ROOT / r / rel).read_bytes().startswith(b'\xef\xbb\xbf')]
+print(f'[SCOPE] text-like files {text_like} | strict UTF-8 decodable {text_like - len(bad_utf8)}/{text_like} '
+      f'| UTF-8 BOM files {len(bom_files)}')
+
+# ---------------------------------------------------------------------------
+# 1) Node/TS — fs 모듈 결합(binding)과 동기 vs 비동기 호출
+# ---------------------------------------------------------------------------
+print()
+print('[JS-FS] 파일시스템 모듈 import·require와 호출 수')
+
+SPEC_RX = re.compile(r'''(?:from\s+|require\s*\(\s*|import\s*\(\s*)['"](node:fs/promises|node:fs|fs/promises|fs)['"]''')
+spec_counts = collections.Counter()
+spec_files = collections.defaultdict(set)
+for (r, rel), t in JS.items():
+    for m in SPEC_RX.finditer(t):
+        spec_counts[m.group(1)] += 1
+        spec_files[(r, rel)].add(m.group(1))
+spec_bucket = collections.Counter()
+for (r, rel), s in spec_files.items():
+    spec_bucket[FILES[(r, rel)]] += 1
+print(f'  모듈 참조 문 총 {sum(spec_counts.values())} {dict(spec_counts)} | fs를 참조하는 파일 {len(spec_files)} '
+      f'bucket={dict(sorted(spec_bucket.items()))}')
+
+SYNC_METHODS = ['readFileSync', 'writeFileSync', 'existsSync', 'mkdirSync', 'rmSync', 'unlinkSync',
+                'readdirSync', 'statSync', 'lstatSync', 'renameSync', 'openSync', 'appendFileSync',
+                'copyFileSync', 'chmodSync', 'mkdtempSync', 'realpathSync', 'closeSync', 'writeSync',
+                'readSync', 'fstatSync', 'accessSync', 'cpSync', 'symlinkSync', 'truncateSync',
+                'fsyncSync', 'fdatasyncSync']
+ASYNC_METHODS = ['readFile', 'writeFile', 'mkdir', 'rm', 'unlink', 'readdir', 'stat', 'lstat',
+                 'rename', 'open', 'appendFile', 'copyFile', 'chmod', 'mkdtemp', 'realpath',
+                 'rmdir', 'close', 'write', 'read', 'access', 'cp', 'symlink', 'link', 'truncate']
+FS_SPEC = r'(?:node:fs/promises|node:fs|fs/promises|fs)'
+IMPORT_RX = re.compile(r'^[ \t]*import\s+(?P<clause>[^;]+?)\s+from\s+[\'"](?P<spec>' + FS_SPEC + r')[\'"]', re.M)
+DYN_RX = re.compile(r'(?:const|let|var)\s+(?P<name>[\w$]+)\s*=\s*\(?\s*(?:await\s+)?import\(\s*[\'"](?P<spec>' + FS_SPEC + r')[\'"]')
+REQ_RX = re.compile(r'(?:const|let|var)\s+(?P<lhs>[^=;{}]+?)\s*=\s*require\(\s*[\'"](?P<spec>' + FS_SPEC + r')[\'"]\s*\)(?P<tail>\s*\.\s*promises)?')
+REQ_DESTRUCT_RX = re.compile(r'(?:const|let|var)\s*\{(?P<names>[^}]+)\}\s*=\s*require\(\s*[\'"](?P<spec>' + FS_SPEC + r')[\'"]\s*\)')
+DYN_DESTRUCT_RX = re.compile(r'(?:const|let|var)\s*\{(?P<names>[^}]+)\}\s*=\s*\(?\s*(?:await\s+)?import\(\s*[\'"](?P<spec>' + FS_SPEC + r')[\'"]')
+
+
+def parse_fs_bindings(t):
+    """import/require 바인딩에서 (동기 ns, 비동기 ns, 동기 named, 비동기 named)를 뽑는다."""
+    sync_ns, async_ns, sync_named, async_named = set(), set(), set(), set()
+    for m in IMPORT_RX.finditer(t):
+        is_promises = m.group('spec').endswith('promises')
+        clause = m.group('clause').strip()
+        default, brace = None, None
+        if clause.startswith('{'):
+            brace = clause
+        elif '{' in clause:
+            head, brace = clause.split('{', 1)
+            default = head.strip().rstrip(',')
+        elif clause.startswith('*'):
+            mm = re.search(r'\*\s+as\s+([\w$]+)', clause)
+            if mm:
+                (async_ns if is_promises else sync_ns).add(mm.group(1))
+            continue
+        else:
+            default = clause
+        if default:
+            mm = re.match(r'([\w$]+)', default)
+            if mm:
+                (async_ns if is_promises else sync_ns).add(mm.group(1))
+        if brace:
+            for part in brace.strip()[1:-1].split(','):
+                part = part.strip()
+                if not part:
+                    continue
+                as_m = re.match(r'([\w$]+)\s+as\s+([\w$]+)', part)
+                name = as_m.group(1) if as_m else part
+                alias = as_m.group(2) if as_m else part
+                if name == 'promises':
+                    async_ns.add(alias)
+                else:
+                    (async_named if is_promises else sync_named).add(alias)
+    for m in DYN_RX.finditer(t):
+        (async_ns if m.group('spec').endswith('promises') else sync_ns).add(m.group('name'))
+    for m in REQ_RX.finditer(t):
+        is_promises = m.group('spec').endswith('promises') or bool(m.group('tail'))
+        mm = re.match(r'([\w$]+)', m.group('lhs').strip())
+        if mm:
+            (async_ns if is_promises else sync_ns).add(mm.group(1))
+    for m in REQ_DESTRUCT_RX.finditer(t):
+        is_promises = m.group('spec').endswith('promises')
+        for part in m.group('names').split(','):
+            part = part.strip()
+            if not part:
+                continue
+            as_m = re.match(r'([\w$]+)\s*:\s*([\w$]+)', part)
+            name = as_m.group(1) if as_m else part
+            alias = as_m.group(2) if as_m else part
+            if name == 'promises':
+                async_ns.add(alias)
+            else:
+                (async_named if is_promises else sync_named).add(alias)
+    for m in DYN_DESTRUCT_RX.finditer(t):
+        is_promises = m.group('spec').endswith('promises')
+        for part in m.group('names').split(','):
+            part = part.strip()
+            if not part:
+                continue
+            as_m = re.match(r'([\w$]+)\s*:\s*([\w$]+)', part)
+            name = as_m.group(1) if as_m else part
+            alias = as_m.group(2) if as_m else part
+            (async_named if is_promises else sync_named).add(alias)
+    return sync_ns, async_ns, sync_named, async_named
+
+
+def count_fs_calls(t, bindings):
+    sync_ns, async_ns, sync_named, async_named = bindings
+    sc = ac = 0
+    for meth in SYNC_METHODS:
+        for ns in sync_ns:
+            sc += len(re.findall(r'\b' + re.escape(ns) + r'\s*\.\s*' + meth + r'\s*\(', t))
+        if meth in sync_named:
+            sc += len(re.findall(r'(?<![\w$.])' + meth + r'\s*\(', t))
+    for meth in ASYNC_METHODS:
+        for ns in async_ns:
+            ac += len(re.findall(r'\b' + re.escape(ns) + r'\s*\.\s*' + meth + r'\s*\(', t))
+        if meth in async_named:
+            ac += len(re.findall(r'(?<![\w$.])' + meth + r'\s*\(', t))
+    return sc, ac
+
+
+fs_files = collections.defaultdict(int)      # bucket -> files with fs binding
+fs_calls = collections.defaultdict(lambda: [0, 0])  # bucket -> [sync, async]
+sync_by_method = collections.Counter()
+async_by_method = collections.Counter()
+sync_by_repo = collections.Counter()
+async_by_repo = collections.Counter()
+prod_sync_files = prod_async_files = prod_mixed_files = 0
+prod_write_files = set()
+prod_rename_files = set()
+prod_sync_sites = []
+for (r, rel), t in JS.items():
+    bindings = parse_fs_bindings(t)
+    if not any(bindings):
+        continue
+    b = FILES[(r, rel)]
+    sc, ac = count_fs_calls(t, bindings)
+    fs_files[b] += 1
+    fs_calls[b][0] += sc
+    fs_calls[b][1] += ac
+    if b == 'prod':
+        if sc and ac:
+            prod_mixed_files += 1
+        elif sc:
+            prod_sync_files += 1
+        elif ac:
+            prod_async_files += 1
+        sync_by_repo[r] += sc
+        async_by_repo[r] += ac
+        if re.search(r'\bwriteFileSync\s*\(|\bwriteFile\s*\(', t):
+            prod_write_files.add((r, rel))
+        if re.search(r'\brenameSync\s*\(', t):
+            prod_rename_files.add((r, rel))
+    for meth in SYNC_METHODS:
+        if b == 'prod':
+            n = sum(len(re.findall(r'\b' + re.escape(ns) + r'\s*\.\s*' + meth + r'\s*\(', t)) for ns in bindings[0])
+            if meth in bindings[2]:
+                n += len(re.findall(r'(?<![\w$.])' + meth + r'\s*\(', t))
+            if n:
+                sync_by_method[meth] += n
+                prod_sync_sites.append((r, rel, meth, n))
+    for meth in ASYNC_METHODS:
+        if b == 'prod':
+            n = sum(len(re.findall(r'\b' + re.escape(ns) + r'\s*\.\s*' + meth + r'\s*\(', t)) for ns in bindings[1])
+            if meth in bindings[3]:
+                n += len(re.findall(r'(?<![\w$.])' + meth + r'\s*\(', t))
+            if n:
+                async_by_method[meth] += n
+
+tot_sync = sum(v[0] for v in fs_calls.values())
+tot_async = sum(v[1] for v in fs_calls.values())
+print(f'  fs 호출이 잡힌 파일 {sum(fs_files.values())} bucket={dict(sorted(fs_files.items()))} '
+      f'| 호출 sync={tot_sync} async={tot_async}')
+for b in ('prod', 'test', 'script', 'demo'):
+    print(f'  [{b:6s}] files={fs_files.get(b, 0):3d} sync={fs_calls[b][0]:3d} async={fs_calls[b][1]:3d}')
+print(f'  프로덕션 파일 성향: sync만 {prod_sync_files} · async만 {prod_async_files} · 혼용 {prod_mixed_files}')
+print('  프로덕션 동기 메서드: ' + ', '.join(f'{k} {v}' for k, v in sync_by_method.most_common()))
+print('  프로덕션 비동기 메서드: ' + ', '.join(f'{k} {v}' for k, v in async_by_method.most_common()))
+print('  프로덕션 리포 상위(동기/비동기): '
+      + ', '.join(f'{r} {sync_by_repo[r]}/{async_by_repo[r]}'
+                  for r in sorted(set(sync_by_repo) | set(async_by_repo),
+                                  key=lambda x: (-(sync_by_repo[x] + async_by_repo[x]), x))[:12]))
+
+# ---------------------------------------------------------------------------
+# 2) 원자적 쓰기 — rename·fsync·writeFile
+# ---------------------------------------------------------------------------
+print()
+print('[JS-ATOMIC] 원자적 쓰기 — temp+rename·fsync·직접 write')
+JS_ALL = {k: v for k, v in CODE.items() if pathlib.Path(k[1]).suffix.lower() in JS_EXT}
+rename_sync = scan(re.compile(r'\brenameSync\s*\('), JS_ALL)
+rename_sync_prod = [x for x in rename_sync if FILES[(x[0], x[1])] == 'prod']
+fsync = scan(re.compile(r'\bfsyncSync\s*\('), JS_ALL)
+write_sync = scan(re.compile(r'\bwriteFileSync\s*\('), JS_ALL)
+print(f'  renameSync total={len(rename_sync)} prod={len(rename_sync_prod)} '
+      f'repos={dict(collections.Counter(r for r, _, _, _ in rename_sync_prod))}')
+print(f'  fsyncSync total={len(fsync)} prod={sum(1 for r, rel, _, _ in fsync if FILES[(r, rel)] == "prod")} '
+      f'sites={[site(r, rel, t, m.start()) for r, rel, t, m in fsync]}')
+print(f'  writeFileSync(바인딩 기준) prod={sync_by_method["writeFileSync"]} total={len(write_sync)} '
+      f'| writeFile async(바인딩 기준) prod={async_by_method["writeFile"]}')
+print(f'  프로덕션 write 파일 {len(prod_write_files)} 중 renameSync를 함께 쓰는 파일 {len(prod_write_files & prod_rename_files)}')
+print('  프로덕션 renameSync 사이트:')
+for r, rel, t, m in rename_sync_prod:
+    print(f'      {site(r, rel, t, m.start())} :: {t.splitlines()[line_of(t, m.start()) - 1].strip()[:110]}')
+
+# ---------------------------------------------------------------------------
+# 3) 임시파일·디렉터리와 정리
+# ---------------------------------------------------------------------------
+print()
+print('[JS-TEMP] 임시파일·디렉터리 — mkdtemp·tmpdir·/tmp 하드코딩·정리 짝')
+mkdtemp = scan(re.compile(r'\bmkdtemp(?:Sync)?\s*\('), JS_ALL)
+mkdtemp_prod = [x for x in mkdtemp if FILES[(x[0], x[1])] == 'prod']
+tmpdir = scan(re.compile(r'\btmpdir\s*\('), JS_ALL)
+tmp_lit = scan(re.compile(r'["\'`]/tmp(?:/|["\'`])'), JS_ALL)
+print(f'  mkdtemp(Sync 포함) total={len(mkdtemp)} prod={len(mkdtemp_prod)} '
+      f'bucket={bucket_counts(mkdtemp)} | 파일 {len({(r, rel) for r, rel, _, _ in mkdtemp_prod})}')
+print(f'  tmpdir() total={len(tmpdir)} bucket={bucket_counts(tmpdir)} | /tmp 리터럴 total={len(tmp_lit)} bucket={bucket_counts(tmp_lit)}')
+prod_mkd_files = sorted({(r, rel) for r, rel, _, _ in mkdtemp_prod})
+with_cleanup = []
+without_cleanup = []
+for r, rel in prod_mkd_files:
+    t = JS_PROD[(r, rel)]
+    if re.search(r'\b(rmSync|rm|unlinkSync|unlink)\s*\(', t):
+        with_cleanup.append(f'{r}/{rel}')
+    else:
+        without_cleanup.append(f'{r}/{rel}')
+print(f'  프로덕션 mkdtemp 파일 {len(prod_mkd_files)} | 같은 파일에서 rm/unlink 호출 {len(with_cleanup)} '
+      f'· 없음 {len(without_cleanup)}')
+print(f'    정리 있음: {with_cleanup}')
+print(f'    정리 없음: {without_cleanup}')
+
+# ---------------------------------------------------------------------------
+# 4) 디렉터리 생성 — mkdir recursive
+# ---------------------------------------------------------------------------
+print()
+print('[JS-MKDIR] mkdir 재귀 옵션')
+MK = re.compile(r'\bmkdir(?:Sync)?\s*\(([^;]{0,200})')
+rec = collections.Counter()
+nonrec = collections.Counter()
+for r, rel, t, m in scan(MK, JS_ALL):
+    b = FILES[(r, rel)]
+    if 'recursive' in m.group(1):
+        rec[b] += 1
+    else:
+        nonrec[b] += 1
+print(f'  whole buckets recursive={dict(sorted(rec.items()))} nonrecursive={dict(sorted(nonrec.items()))}')
+
+# ---------------------------------------------------------------------------
+# 5) 파일 권한 — chmod·mode 리터럴
+# ---------------------------------------------------------------------------
+print()
+print('[JS-PERM] 파일 권한 — chmod·mode/0o 리터럴')
+chmod = scan(re.compile(r'\bchmod(?:Sync)?\s*\('), JS_ALL)
+chmod_prod = [x for x in chmod if FILES[(x[0], x[1])] == 'prod']
+oct_lit = scan(re.compile(r'\b0o[0-7]{3}\b'), JS_ALL)
+oct_prod = [x for x in oct_lit if FILES[(x[0], x[1])] == 'prod']
+mode_opt = scan(re.compile(r'\bmode\s*:\s*0o[0-7]{3}'), JS_ALL)
+print(f'  chmod(Sync 포함) total={len(chmod)} prod={len(chmod_prod)} sites={[site(r, rel, t, m.start()) for r, rel, t, m in chmod_prod]}')
+print(f'  0o 리터럴 total={len(oct_lit)} prod={len(oct_prod)} bucket={bucket_counts(oct_lit)}')
+print(f'  write/mkdir options의 mode: total={len(mode_opt)} prod={sum(1 for r, rel, _, _ in mode_opt if FILES[(r, rel)] == "prod")}')
+print('  프로덕션 0o 리터럴 사이트:')
+for r, rel, t, m in oct_prod:
+    print(f'      {site(r, rel, t, m.start())} :: {t.splitlines()[line_of(t, m.start()) - 1].strip()[:110]}')
+
+# ---------------------------------------------------------------------------
+# 6) 경로 이식성
+# ---------------------------------------------------------------------------
+print()
+print('[PATH] 경로 이식성 — path API·homedir·구분자')
+PATH_PATS = [
+    ('path.join(', r'path\.join\s*\('),
+    ('path.resolve(', r'path\.resolve\s*\('),
+    ('path.dirname(', r'path\.dirname\s*\('),
+    ('path.basename(', r'path\.basename\s*\('),
+    ('path.sep', r'path\.sep'),
+    ('fileURLToPath', r'\bfileURLToPath\b'),
+    ('os.homedir()', r'\bhomedir\s*\('),
+    ('__dirname', r'\b__dirname\b'),
+    ('import.meta.dirname', r'import\.meta\.dirname'),
+    ('process.cwd()', r'process\.cwd\s*\('),
+    ('백슬래시→슬래시 정규화', r"\.replace\(\s*/\\\\/g\s*,\s*['\"]/['\"]\s*\)"),
+    ("split('/')", r"\.split\(\s*['\"]/['\"]\s*\)"),
+    ('win32 분기', r"platform\s*(?:===|!==)\s*['\"]win32['\"]"),
+]
+path_counts = {}
+for name, pat in PATH_PATS:
+    mm = scan(re.compile(pat), JS_ALL)
+    prod_n = sum(1 for r, rel, _, _ in mm if FILES[(r, rel)] == 'prod')
+    path_counts[name] = (len(mm), prod_n)
+    print(f'  {name:22s} total={len(mm):4d} prod={prod_n:4d} repos={dict(collections.Counter(r for r, rel, _, _ in mm if FILES[(r, rel)] == "prod"))}')
+
+# ---------------------------------------------------------------------------
+# 7) Rust — std::fs vs tokio::fs, 원자적 쓰기, 권한, temp
+# ---------------------------------------------------------------------------
+print()
+print('[RS] Rust 파일 I/O — std::fs/tokio::fs·rename·sync·권한·temp')
+
+
+def rust_test_span(t, pos):
+    """I/O 히트가 테스트 코드(#cfg(test..) 모듈, tests/ 파일)인지 근사 판정."""
+    last = None
+    for m in re.finditer(r'#\[cfg\([^\]]*\btest\b', t):
+        if m.start() < pos:
+            last = m.start()
+        else:
+            break
+    return last is not None
+
+
+rs_counts = {}
+for name, pat in [
+    ('std::fs', r'std::fs\b'),
+    ('tokio::fs', r'tokio::fs\b'),
+    ('spawn_blocking', r'spawn_blocking'),
+    ('fs::rename(', r'\bfs::rename\s*\('),
+    ('sync_all', r'\.sync_all\s*\('),
+    ('create_dir_all', r'create_dir_all'),
+    ('create_dir(', r'\bcreate_dir\s*\('),
+    ('PermissionsExt', r'PermissionsExt'),
+    ('set_permissions', r'set_permissions'),
+    ('.mode(0o', r'\.mode\s*\(\s*0o'),
+    ('0o 리터럴', r'\b0o[0-7]{3}\b'),
+    ('env::temp_dir', r'env::temp_dir'),
+    ('/tmp 리터럴', r'["\']/tmp'),
+    ('canonicalize', r'canonicalize'),
+    ('remove_file', r'remove_file'),
+    ('remove_dir_all', r'remove_dir_all'),
+]:
+    mm = scan(re.compile(pat), RS)
+    prod = [x for x in mm if FILES[(x[0], x[1])] == 'prod']
+    prod_nontest = [x for x in prod if not rust_test_span(x[2], x[3].start())]
+    rs_counts[name] = (len(mm), len(prod), len(prod_nontest))
+    print(f'  {name:16s} total={len(mm):4d} prod={len(prod):4d} prod-test밖={len(prod_nontest):4d} '
+          f'repos={dict(collections.Counter(r for r, _, _, _ in prod))}')
+print('  Cargo.toml 드라이버/경로 크레이트: '
+      + ', '.join(f'{r}:{line.strip()}' for (r, rel), t in TEXTS.items()
+                  if pathlib.Path(rel).name == 'Cargo.toml'
+                  for line in t.splitlines()
+                  if re.match(r'\s*(tempfile|dirs|directories)\s*=', line)))
+
+# ---------------------------------------------------------------------------
+# 8) Python — open encoding·tempfile·os.replace
+# ---------------------------------------------------------------------------
+print()
+print('[PY] Python 파일 I/O — open encoding·tempfile·os.replace')
+builtin_open = scan(re.compile(r'(?<![\w.])(?<!\.)open\s*\('), PY)
+builtin_open_prod = [x for x in builtin_open if FILES[(x[0], x[1])] == 'prod']
+open_enc = [x for x in builtin_open if re.search(r'encoding\s*=', x[2][x[3].start():x[3].start() + 200])]
+open_enc_prod = [x for x in open_enc if FILES[(x[0], x[1])] == 'prod']
+path_open = scan(re.compile(r'(?<!os)(?<!Image)\.open\s*\('), PY)
+path_open_prod = [x for x in path_open if FILES[(x[0], x[1])] == 'prod']
+replace_calls = scan(re.compile(r'\bos\.replace\s*\('), PY)
+replace_prod = [x for x in replace_calls if FILES[(x[0], x[1])] == 'prod']
+tempfile_uses = scan(re.compile(r'tempfile\.\w+'), PY)
+print(f'  내장 open() total={len(builtin_open)} prod={len(builtin_open_prod)} | encoding= 지정 {len(open_enc)} (prod {len(open_enc_prod)})')
+print(f'  Path.open() total={len(path_open)} prod={len(path_open_prod)} sites={[site(r, rel, t, m.start()) for r, rel, t, m in path_open_prod]}')
+print(f'  os.replace total={len(replace_calls)} prod={len(replace_prod)} '
+      f'sites={[site(r, rel, t, m.start()) for r, rel, t, m in replace_prod]}')
+print(f'  tempfile.* total={len(tempfile_uses)} prod={sum(1 for r, rel, _, _ in tempfile_uses if FILES[(r, rel)] == "prod")} '
+      f'bucket={bucket_counts(tempfile_uses)}')
+rw_text = scan(re.compile(r'\.(?:read_text|write_text)\s*\(([^\n]{0,100})'), PY)
+rw_text_prod = [x for x in rw_text if FILES[(x[0], x[1])] == 'prod']
+rw_text_enc = [x for x in rw_text_prod if 'encoding' in x[3].group(1)]
+print(f'  read_text/write_text prod={len(rw_text_prod)} encoding= 지정 {len(rw_text_enc)}')
+fsync_py = scan(re.compile(r'os\.fsync\s*\('), PY)
+print(f'  os.fsync total={len(fsync_py)} prod={sum(1 for r, rel, _, _ in fsync_py if FILES[(r, rel)] == "prod")} '
+      f'sites={[site(r, rel, t, m.start()) for r, rel, t, m in fsync_py]}')
+def py_dir_calls():
+    """Python AST로 os.makedirs·*.mkdir 호출만 센다(문자열·주석 안은 제외)."""
+    rows = []
+    for (r, rel), t in PY.items():
+        try:
+            tree = ast.parse(t)
+        except SyntaxError:
+            continue
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+                continue
+            f = node.func
+            kind = None
+            if f.attr == 'makedirs' and isinstance(f.value, ast.Name) and f.value.id == 'os':
+                kind = 'makedirs'
+            elif f.attr == 'mkdir':
+                kind = 'mkdir'
+            if not kind:
+                continue
+            kw = {k.arg for k in node.keywords}
+            rows.append((r, rel, node.lineno, kind, 'exist_ok' in kw,
+                         ('parents' in kw) if kind == 'mkdir' else True))
+    return rows
+
+
+py_mkdir_all = py_dir_calls()
+py_mkdir_prod = [x for x in py_mkdir_all if FILES[(x[0], x[1])] == 'prod']
+py_mkdir_exist_sites = [f'{x[0]}/{x[1]}:{x[2]}' for x in py_mkdir_prod if not x[4]]
+print(f'  mkdir·makedirs(AST) total={len(py_mkdir_all)} prod={len(py_mkdir_prod)} '
+      f'(os.makedirs {sum(1 for x in py_mkdir_prod if x[3] == "makedirs")}·Path.mkdir {sum(1 for x in py_mkdir_prod if x[3] == "mkdir")}) '
+      f'bucket={dict(sorted(collections.Counter(FILES[(x[0], x[1])] for x in py_mkdir_all).items()))} '
+      f'| parents 없음 {sum(1 for x in py_mkdir_prod if not x[5])} · exist_ok 없음 {len(py_mkdir_exist_sites)} '
+      f'sites={py_mkdir_exist_sites}')
+print(f'  os.chmod total={len(scan(re.compile(r"os\\.chmod"), PY))} | /tmp 리터럴 total={len(scan(re.compile(r"[\"\']/tmp"), PY))} '
+      f'prod={sum(1 for r, rel, _, _ in scan(re.compile(r"[\"\']/tmp"), PY) if FILES[(r, rel)] == "prod")}')
+
+# ---------------------------------------------------------------------------
+# 9) 고정값 검증
+# ---------------------------------------------------------------------------
+print()
+print(f'[CHECK] pinned 29 verified == 29 ({len(REPOS) - len(bad_pin) == 29})')
+print(f'[CHECK] code files 1395 == 849 + 442 + 78 + 26 ({len(CODE) == 849 + 442 + 78 + 26})')
+print(f'[CHECK] JS fs files 258 total == 95 prod ({sum(fs_files.values()) == 258 and fs_files.get("prod") == 95})')
+print(f'[CHECK] JS all buckets sync 935 == 309+459+167, async 444 == 92+275+74+3 '
+      f'({tot_sync == 935 and tot_async == 444 and fs_calls["prod"][0] + fs_calls["test"][0] + fs_calls["script"][0] == 935})')
+print(f'[CHECK] JS prod sync 309 == sum({sum(sync_by_method.values())}), async 92 == sum({sum(async_by_method.values())}) '
+      f'({fs_calls["prod"][0] == 309 and fs_calls["prod"][1] == 92 and sum(sync_by_method.values()) == 309 and sum(async_by_method.values()) == 92})')
+print(f'[CHECK] renameSync prod 13 == 3+1+1+8 ({sum(1 for r, rel, _, _ in rename_sync_prod) == 13})')
+print(f'[CHECK] fsyncSync 3 == plugin-tools 3 ({len(fsync) == 3 and all(r == "plugin-tools" for r, _, _, _ in fsync)})')
+print(f'[CHECK] writeFileSync prod 35, writeFile async prod 18 ({sync_by_method["writeFileSync"] == 35 and async_by_method["writeFile"] == 18})')
+print(f'[CHECK] mkdtemp prod 9 == 8 files ({len(mkdtemp_prod) == 9 and len({(r, rel) for r, rel, _, _ in mkdtemp_prod}) == 8})')
+print(f'[CHECK] mkdir prod recursive 55 nonrecursive 0 ({rec.get("prod") == 55 and nonrec.get("prod", 0) == 0})')
+print(f'[CHECK] JS prod 0o literals 8 == ballroom 5 + install 1 + renderer 1 + serve 1 ({len(oct_prod) == 8})')
+print(f'[CHECK] path.join prod 139, path.resolve prod 57 '
+      f'({path_counts["path.join("][1] == 139 and path_counts["path.resolve("][1] == 57})')
+print(f'[CHECK] Rust std::fs 376, tokio::fs 25, spawn_blocking 42 '
+      f'({rs_counts["std::fs"][1] == 376 and rs_counts["tokio::fs"][1] == 25 and rs_counts["spawn_blocking"][1] == 42})')
+print(f'[CHECK] Rust fs::rename 12 == 1+3+8, sync_all 5 == 2+3, create_dir_all 103, create_dir 0 '
+      f'({rs_counts["fs::rename("][1] == 12 and rs_counts["sync_all"][1] == 5 and rs_counts["create_dir_all"][1] == 103 and rs_counts["create_dir("][1] == 0})')
+print(f'[CHECK] Python open prod 7 == encoding 7, os.replace prod 3 == fs_policy 3 '
+      f'({len(builtin_open_prod) == 7 and len(open_enc_prod) == 7 and len(replace_prod) == 3 and all(r == "confluence-export-desktop" for r, _, _, _ in replace_prod)})')
+expected_mkdir = 'assignment-map/pipeline/shorts/renderer.py:703'
+print(f'[CHECK] Python prod mkdir/makedirs 19 == 5 makedirs + 14 Path.mkdir, exist_ok 없음 1 == renderer.py:703 '
+      f'({len(py_mkdir_prod) == 19 and len(py_mkdir_exist_sites) == 1 and py_mkdir_exist_sites == [expected_mkdir] and sum(1 for x in py_mkdir_prod if x[3] == "makedirs") == 5 and sum(1 for x in py_mkdir_prod if x[3] == "mkdir") == 14})')
+```
+
+## 3. Node/TS I/O 지도 — 동기 309 vs 비동기 92, 95파일
+
+JS/TS 코드 파일은 전체 **1,094개**이고 그중 **258개**가 fs 모듈을 참조합니다 — 프로덕션 JS/TS 655개 중 **95개(14.5%)**, 테스트 442개 중 113개, 스크립트 78개 중 48개, 데모 26개 중 2개입니다. 모듈 참조 문은 **273개**로 `node:fs` **211**·`node:fs/promises` **58**·bare `fs` **4**이고, `node:` 접두사가 269개(98.5%)입니다. bare `fs` 4곳은 `Classy/index.js:5`(아카이브), `damon-agent-core/npm/install.js:4`, `notify-action-hub/notify-on-push/index.js:6`(`require('fs').promises`), 그리고 `harness-bench/test/selection.test.ts:54`의 `node -e` 문자열 안 `require('fs')`입니다.
+
+**바인딩을 해석해 세면 파일시스템 호출은 동기 935 vs 비동기 444(67.8% 동기)입니다.** 버킷별로는 프로덕션 **309 vs 92**(77.1% 동기), 테스트 459 vs 275(62.5%), 스크립트 167 vs 74(69.3%), 데모 0 vs 3입니다. 프로덕션 95개 파일 중 **73개가 동기만**, 19개가 비동기만, 2개가 혼용이며 1개(`Classy/index.js`)는 fs를 불러오지만 호출은 없습니다. 같은 작업의 동기·비동기 비율도 다릅니다 — 읽기는 `readFileSync` 79 vs `readFile` 15로 **84.0% 동기**, 쓰기는 `writeFileSync` 35 vs `writeFile` 18로 66.0%, `mkdir`는 `mkdirSync` 38 vs `mkdir` 17로 69.1%입니다. `existsSync` 62·`statSync` 13·`lstatSync` 6같은 메타데이터 조회는 비동기 짝(`stat` 8·`lstat` 5·`access` 2)보다 훨씬 많습니다.
+
+| 리포 | 동기 | 비동기 | 파일 | 성격 |
+| --- | --- | --- | --- | --- |
+| `plugin-tools` | **102** | 26 | 12 | 빌더·평가 CLI와 빌드 산출물 |
+| `assignment-map` | 39 | 0 | 19 | 수집기·파서 배치 스크립트 |
+| `harness-bench` | 37 | 0 | 8 | CLI·채점기 |
+| `agent-eye` | 27 | 0 | 7 | CLI 감사 리포트 |
+| `ballroom` | 21 | 0 | 8 | 서버·훅·시뮬레이션 |
+| `damon-agent-core` | 15 | 0 | 1 | `npm/install.js` 설치 스크립트 |
+| `sqlite-graph-mcp` | 15 | 0 | 5 | 인덱서·diff CLI |
+| `proofshot` | 13 | **16** | 8 | CLI는 동기, 서버·리포트는 비동기 |
+| `agentleak` | 13 | 1 | 3 | CLI |
+| `spec-studio` | 12 | 1 | 8 | 데몬·데스크톱 메인·eval |
+| `mcp-dual` | 8 | 0 | 2 | codemod CLI |
+| `livesay` | 2 | 10 | 3 | CLI·서버 |
+| `streamscope` | **0** | **24** | 3 | 서버·레코더 전부 비동기 |
+| `agent-ui-guard` | 0 | 7 | 1 | 아티팩트 작성 |
+| `notify-action-hub` | 0 | 4 | 1 | GitHub Action |
+| `agent-ball` | 1 | 2 | 2 | CLI·서버 |
+| `agent-lounge` | 2 | 0 | 1 | Node 런타임(`runtime/node.ts`) |
+| `developjik.dev` | 2 | 0 | 1 | OG 이미지 생성 시 폰트 읽기 |
+| `damon-chat-desk` | 0 | 1 | 1 | `vite` 빌드 플러그인 |
+| `Classy` | 0 | 0 | 1 | 아카이브 — `require('fs')`만 있는 레거시 서버 |
+
+**동기가 문제인지 아닌지는 실행 위치가 가릅니다.** CLI·빌드 스크립트는 프로세스가 끝날 때까지 기다리는 게 일이라 동기가 대부분 합리적입니다 — `assignment-map` 39/0, `harness-bench` 37/0, `agent-eye` 27/0, `sqlite-graph-mcp` 15/0은 전부 프로세스형 CLI입니다. 반면 상시 프로세스 쪽은 갈립니다. `streamscope`(0/24)·`agent-ui-guard`(0/7)·`livesay`(2/10)·`notify-action-hub`(0/4)는 거의 비동기만 쓰지만, **`agent-lounge/runtime/node.ts:66`의 `readFileSync(join(dir, name))`은 정적 자산을 캐시 미스마다 동기로 읽고**(`makeAssets`의 `read`, 캐시되므로 자산당 첫 요청만), **`ballroom` 21곳 중 배포물(`artifactsDir`) 작성은 `writeFileSync`**입니다(`ballroom/src/ballroom.ts:1514` — 새 랜덤 id 파일이라 덮어쓰기는 아님). `plugin-tools` 102/26은 12개 파일 중 대부분이 빌더 CLI(`plugins/plugin-builder/build/core/*.js`)이고, `plugin-eval`는 `node:fs/promises`를 씁니다.
+
+**`existsSync` 62곳은 대부분 "있으면 읽는다"는 확인입니다.** 그중 `damon-agent-core/npm/install.js:161`–`171`은 `existsSync(launcher)`·`existsSync(cmd)`를 보고 없을 때만 `writeFileSync`로 런처를 쓰는 방식이라 확인과 쓰기 사이에 경쟁 창이 있습니다 — 설치 스크립트라 경쟁이 드물지만, `flag: 'wx'`로 바꾸면 TOCTOU와 절반 쓰기를 같이 줄입니다(§11-8). `harness-bench/src/cli.ts:369`는 이미 `writeFileSync(resolve(out), json, { flag: 'wx' })`로 배타 생성을 씁니다.
+
+## 4. 원자적 쓰기 — rename 29·fsync 10과 직접 덮어쓰기
+
+**rename 계열 교체는 총 29곳, fsync 계열은 10곳입니다.** rename 계열은 JS `renameSync` **14**(프로덕션 13: `assignment-map` 3·`plugin-tools` 8·`ballroom` 1·`harness-bench` 1; 스크립트 1 `ksponco-goldentime/scripts/aggregate-008.mjs:117`), Rust `fs::rename` **12**, Python `os.replace` **3**입니다. fsync 계열은 JS `fsyncSync` **3**(전부 `plugin-tools`: `plugin-tools/plugins/plugin-builder/build/core/lockfile.js:63`·`plugin-tools/plugins/plugin-builder/build/core/marketplace-writer.js:320`·`plugin-tools/plugins/plugin-builder/build/core/marketplace-writer.js:362`), Rust `sync_all` **5**(`confluence-studio/src-tauri/src/jobs/mod.rs:67`·`:93`, `damon-agent-core/src/mcp_inventory.rs:691`, `damon-agent-core/src/patch/atomic.rs:53`·`:75`), Python `os.fsync` **2**(`confluence-export-desktop/src/confluence_sync_tool/fs_policy.py:133`·`:149`)입니다. Rust `sync_data`는 0입니다.
+
+**프로덕션 JS 쓰기는 31파일에서 일어나고, 그중 `renameSync`를 함께 쓰는 파일은 7개뿐입니다.** `writeFileSync` 35회·비동기 `writeFile` 18회에 비해 temp+rename 짝이 적다는 뜻입니다. 7개 파일은 `assignment-map/collector/{coldscan,merge,normalize}.mjs`(3), `ballroom/src/hook/install.ts`, `harness-bench/src/store.ts`, `plugin-tools/plugins/plugin-builder/build/core/{marketplace-writer,renderer}.js`입니다. 나머지 24개 파일의 쓰기는 대상이 새 파일(랜덤 id 아티팩트·리포트 출력)이거나 직접 덮어쓰기입니다.
+
+**패턴 A — temp+rename, fsync 없음.** 가장 흔한 원자적 쓰기입니다.
+- `assignment-map/collector/coldscan.mjs:73`–`75`: `${file}.tmp`에 `writeFileSync` → `renameSync(tmp, file)`.
+- `assignment-map/collector/merge.mjs:25`–`30`·`assignment-map/collector/normalize.mjs:26`–`30`: 주석에 "반쪽 쓰기 방지(F5): 임시 파일에 쓴 뒤 바꿔치기한다"라고 이유를 남기고 `path.join(repo, 'data', '.${f}.tmp')` → rename.
+- `ballroom/src/hook/install.ts:115`–`121`: `${settingsPath}.${process.pid}.tmp`에 `{ mode: 0o600 }`로 쓰고 `renameSync` → `chmodSync(settingsPath, 0o600)`.
+- `harness-bench/src/store.ts:210`–`214`: `writeFileAtomic` — `${path}.${process.pid}.tmp` → `writeFileSync` → `renameSync`.
+
+이 패턴은 **프로세스가 쓰기 도중 죽으면 원본이 남는 것**을 보장합니다(rename은 같은 파일시스템에서 원자적). 다만 `fsync`가 없으니 **전원 손실·커널 패닉에서는 새 파일이 0바이트로 보일 수 있습니다**. 이 트레이드오프를 문서에 남긴 곳이 `damon-agent-core/src/session.rs:352`–`356`입니다 — "No `fsync`: the failure this document guards against is the daemon process dying, after which the page cache still holds the write. A machine losing power loses the last transitions too — the turn ledger in SQLite is the durable record"라고 적어 **프로세스 크래시만 막고 전원 손실은 SQLite 원장에 맡긴다**는 경계를 명시합니다.
+
+**패턴 B — fsync까지 하는 곳.** `plugin-tools/plugins/plugin-builder/build/core/marketplace-writer.js:312`–`365`의 `atomicWrite`가 이 생태계에서 가장 완전합니다. `openSync(tmp, 'w')` → `writeFileSync(fd, content)` → `fsyncSync(fd)`(`:320`) → `closeSync` → 기존 대상은 `.bak`으로, tmp는 `renameSync`로 교체(`:344`) → 실패 시 백업 복원 → 마지막에 디렉터리를 열어 `fsyncSync(dfd)`(`:362`)까지 합니다. `plugin-tools/plugins/plugin-builder/build/core/lockfile.js:60`–`64`도 락 파일을 `openSync(lock, 'wx')` → `writeSync(pid)` → `fsyncSync(fd)` → `closeSync`로 씁니다.
+
+Rust는 세 리포가 각자 구현합니다. **`damon-agent-core/src/patch/atomic.rs:42`–`77`**은 `create_new(true)`(O_EXCL)로 temp를 만들고 원본 권한을 복사(`:50`) → `write_all` → `sync_all`(`:53`) → `rename`(`:55`) → 디렉터리 `sync_all`(`:75`)까지 한 뒤, 실패 시 자기가 만든 temp만 지웁니다(`:58`–`65`). **`confluence-studio/src-tauri/src/jobs/mod.rs:58`–`102`**의 `fs_util`은 동기(`atomic_write_bytes`)와 비동기(`atomic_write_bytes_async`)를 각각 두고 uuid temp → `sync_all` → `rename` → 실패 시 `remove_file`로 정리합니다. **`confluence-export-desktop/src/confluence_sync_tool/fs_policy.py:126`–`155`**는 `os.open(..., O_CREAT|O_EXCL)` temp → `os.fdopen(fd, "w", encoding="utf-8", newline="\n")` → `flush` → `os.fsync` → `os.replace` → 예외 시 temp 삭제입니다. 반면 `confluence-export-desktop/src-tauri/src/storage.rs:21`–`32`의 `atomic_write`와 `damon-agent-core/src/skills_hub/fsutil.rs:262`–`277`은 temp+rename만 하고 `sync_all`은 없습니다.
+
+**직접 덮어쓰기 중 눈에 띄는 곳**은 `spec-studio/apps/desktop/src/main/keychain.ts:52`입니다 — `writeFileSync(this.#file, JSON.stringify({ version: 1, entries }), 'utf8')`로 `keychain.json`을 통째로 덮어씁니다. 이 파일의 `#read`는 JSON 파싱 실패를 **빈 키체인(`{ version: 1, entries: {} }`)으로 삼키고**(`:45`–`48`) `store()`는 그 결과를 다시 통째로 씁니다(`:66`–`72`). 반쯤 쓰인 파일이 남으면 다음 저장에서 **다른 프리셋의 암호화 키까지 함께 사라질 수 있는 구조**입니다(§11-1). 비슷한 직접 쓰기로 `ballroom/src/hook/install.ts:126`(게이트 파일 — 같은 파일의 `writeSettings`는 temp+rename인데 `writeGateFile`은 아님), `mcp-dual/src/codemod.ts:479`, `livesay/src/cli.ts:81`, `agentleak/src/cli.ts:207`·`:211`·`:270`, `proofshot/src/report.ts:255`–`256`, `streamscope/src/recorder.ts:105`, `agent-ui-guard/src/artifacts.ts:43`–`45`가 있습니다. 리포트·아티팩트처럼 새 출력 파일이거나 재생성 가능한 데이터가 대부분이고, 키체인·게이트 파일이 예외입니다.
+
+## 5. 임시파일·디렉터리 — mkdtemp 9·tmpdir 5·`/tmp` 리터럴 7
+
+**JS `mkdtemp`(+`Sync`)는 123곳이지만 프로덕션은 9곳(8파일)에 불과합니다** — 테스트 92·스크립트 22·프로덕션 9(`mkdtempSync` 7 + 비동기 `mkdtemp` 2). `os.tmpdir()` 호출도 122곳 중 프로덕션 5곳, 스크립트 22, 테스트 95입니다. 프로덕션 `mkdtemp` 8파일을 용도별로 나누면 셋입니다.
+
+- **출력 디렉터리(정리 대상 아님)**: `agent-eye/src/audit.ts:59`·`agent-eye/src/crawl.ts:86`은 `options.outDir` 아래에 `audit-*`·`crawl-*` 폴더를 만들어 리포트를 남기고, `agent-ui-guard/src/artifacts.ts:37`은 `outputDir` 아래에 실행별 폴더를 만듭니다. 지우지 않는 게 의도입니다.
+- **진짜 임시 디렉터리 + 정리 짝**: `plugin-tools/plugins/plugin-builder/build/core/dry-run.js:31`·`plugin-tools/plugins/plugin-builder/build/core/renderer.js:40`(스테이징 → `rmSync`), `plugin-tools/plugins/plugin-eval/src/core/benchmark-workspace.js:141`(비동기 `mkdtemp` → `rm`), `sqlite-graph-mcp/src/diff.ts:236`·`:255`(스냅샷·스크래치 → `finally`에서 `rmSync(scratch, { recursive: true, force: true })`, `:295`).
+- **정리 없는 임시 디렉터리**: `ballroom/src/sim/phase0.ts:43`은 `mkdtempSync(join(tmpdir(), 'ballroom-phase0-'))`를 만들고 시뮬레이션용 `artifactsDir`로 넘기지만 같은 파일에 `rm`/`unlink` 호출이 없습니다.
+
+같은 파일에서 `rm`/`rmSync`/`unlink`를 부르는 프로덕션 `mkdtemp` 파일은 8개 중 **4개**입니다. `tmpdir()`를 쓰는 5곳은 전부 `os.tmpdir()`를 경유해 OS별 임시 경로를 따릅니다(하드코딩 `/tmp` 아님).
+
+**`/tmp` 하드코딩은 JS 7곳(프로덕션 버킷 1·테스트 6), Rust 137곳(프로덕션 버킷 38·테스트 밖 4), Python 10곳(전부 테스트)입니다.** JS의 프로덕션 버킷 1곳 `damon-agent-core/npm/types-smoke.ts:10`은 파일 머리말에 "compiled by `npm run typecheck`; runtime never imports this file"라고 적힌 타입 스모크라 실행되지 않습니다. 테스트 6곳은 `ballroom/tests/hook.process.test.ts:118`, `harness-bench/test/store.test.ts:19`, `livesay/e2e/audit.spec.ts:110`, `plugin-tools/plugins/plugin-builder/build/tests/dry-run.test.js:67`, `proofshot/test/scenes.test.ts:52`–`53`입니다. Rust 137곳 중 **133곳은 테스트 파일이거나 `#[cfg(test)]` 모듈 안**이고, 테스트 밖은 4곳입니다 — `confluence-studio/src-tauri/src/commands.rs:962`의 `/tmp/cs-damon-debug.log`(디버그 로그)와 `damon-agent-core/src/sandbox/bwrap.rs:133`–`134`·`:215`(bubblewrap 샌드박스의 `--tmpfs /tmp`과 프로브)입니다. `confluence-studio/src-tauri/src/commands.rs:962`은 Windows에서 `/tmp`가 현재 드라이브 루트의 `\tmp`로 해석되고 공유 임시 경로에 디버그 로그를 남깁니다(§11-10). `std::env::temp_dir()` 64곳도 테스트 밖은 **1곳**뿐 — `damon-agent-core/src/backend/droid.rs:122`가 모델 목록 프로브 세션의 cwd로 씁니다. **`tempfile` 크레이트 의존성은 0**이고 `NamedTempFile`도 0입니다 — `damon-agent-core/src/discovery.rs:163`에 "No tempfile dependency; uuid (v4) is already a main dependency", `damon-agent-core/src/backend/omp.rs:1082`에 "removed on drop (no tempfile dep)"라는 주석이 남아 있습니다.
+
+**임시 파일을 안전하게 만드는 장치도 있습니다.** `damon-agent-core/src/patch/atomic.rs:17`–`21`은 "temp 파일을 `create_new`(O_EXCL)로 만든다 — 예측 가능한 이름은 다른 로컬 사용자가 심은 심링크로 쓰기가 새는 공격"이라고 설명합니다. `streamscope/src/serve.ts:37`–`43`은 `fs.open(file, O_RDONLY | O_NOFOLLOW)` 뒤 `fstat`·`lstat`으로 dev/ino를 재확인하고, Linux에서는 `/proc/self/fd/...`의 실제 경로까지 봅니다. `agent-eye/src/audit.ts:35`–`38`도 `O_NOFOLLOW` + `before/stat/after` dev·ino 비교로 입력 파일을 엽니다.
+
+## 6. mkdir 재귀 55/55와 권한 — 0o 리터럴 8·chmod 3
+
+**JS `mkdir` 호출은 프로덕션 55곳 전부 `recursive: true`입니다**(비재귀 0; 동기 38 + 비동기 17). 전체 버킷으로는 recursive 127 vs 비재귀 27(스크립트 8·테스트 19)이라 프로덕션만 유독 일관됩니다. Rust도 **`create_dir_all` 103(테스트 밖 35) vs `create_dir` 0**입니다. Python 프로덕션의 `os.makedirs` 5·`Path.mkdir` 14 = **19곳**(AST로 문자열 안 호출 제외, 전체 67=19+11+37)은 전부 재귀(`Path.mkdir` 14곳 모두 `parents=True`)이고 `exist_ok=True`는 18곳, 예외는 `assignment-map/pipeline/shorts/renderer.py:703`의 `work.mkdir(parents=True)`(`exist_ok` 없음)입니다.
+
+**JS 프로덕션의 `0o` 리터럴은 8곳, `chmod`는 3곳입니다.** 개별 사이트로 세면 이렇습니다.
+- `ballroom/src/hook/install.ts:118`–`127`: `writeFileSync(temporary, …, { mode: 0o600 })` → rename → `chmodSync(settingsPath, 0o600)`(`:120`); `mkdirSync(dirname(path), { recursive: true, mode: 0o700 })`(`:125`) → `writeFileSync(path, …, { mode: 0o600 })`(`:126`) → `chmodSync(path, 0o600)`(`:127`). Claude 설정(`settings.json`)과 게이트 파일을 0600으로 조입니다.
+- `damon-agent-core/npm/install.js:180`: Windows가 아닐 때 `bin/` 아래 바이너리에 `chmodSync(path.join(bin, f), 0o755)`.
+- `plugin-tools/plugins/plugin-builder/build/core/renderer.js:46`: `writeFileSync(target, f.content, { mode: f.mode ?? 0o644 })` — 산출물 기본값 0644.
+- `streamscope/src/serve.ts:23`: `await fs.open(lock, 'wx', 0o600)` — 락 파일을 0600으로 배타 생성.
+
+**`open(…, 'wx')` 배타 생성 3곳 중 mode를 준 곳은 `streamscope` 하나입니다.** `plugin-tools/plugins/plugin-builder/build/core/lockfile.js:61`의 `fs.openSync(lock, 'wx')`와 `agentleak/src/crawl.ts:235`의 `openSync(file, 'wx')`는 mode를 생략해 기본 `0o666 & umask`를 받습니다. `writeFileSync(..., { flag: 'wx' })` 2곳(`harness-bench/src/cli.ts:369`·`harness-bench/scripts/export-selection-graph.mjs:49`)도 mode를 생략합니다. 이 환경(umask 022)에서 Node 22.20.0으로 재보면 **`openSync('wx')` 기본 생성 파일이 `644`**, `writeFileSync(..., { mode: 0o600 })`은 `600`이었습니다(§13). 락 파일엔 PID만 들어가지만 크롤 결과 JSON은 644로 읽힐 수 있어 `0o600`을 넘기는 편이 일관됩니다(§11-3).
+
+**Rust 권한은 `damon-agent-core`가 거의 독점합니다** — `PermissionsExt` 11(프로덕션 10, 테스트 밖 6)·`set_permissions` 9(프로덕션 8, 테스트 밖 5)·`.mode(0o600)` 2·`0o` 리터럴 28(프로덕션 버킷 23, 테스트 밖 **14**)이 전부 이 리포입니다. 구현은 `damon-agent-core/src/store.rs:418`–`436`의 `tighten_permissions(path, mode)` 하나로 모여 있습니다 — 현재 모드에서 목표 밖 비트가 켜져 있었는지 보고(`:422`), `set_permissions`로 조인 뒤 원래 느슨했으면 경고합니다. 적용처는 데이터 디렉터리 0700·SQLite 파일 0600(`damon-agent-core/src/store.rs:500`·`:508`), 스냅샷 0600(`damon-agent-core/src/store.rs:4471`), 세션 체크포인트 디렉터리 0700·tmp 0600(`damon-agent-core/src/session.rs:364`·`:376`), 디스커버리 디렉터리 0700(`damon-agent-core/src/discovery.rs:82`)과 `daemon.json` 0600(`damon-agent-core/src/discovery.rs:102`·`:105`), skills_hub 임시 JSON 0600(`damon-agent-core/src/skills_hub/fsutil.rs:274`), 설정 파일은 `create_new` + `.mode(0o600)`(`damon-agent-core/src/config.rs:422`), 실행 스크립트 0755는 테스트에서만 씁니다(`damon-agent-core/src/backend/transport.rs:617`·`:682` — `#[cfg(test)]` 모듈 안). `confluence-export-desktop`과 `confluence-studio`의 Rust 코드에는 권한 조이기가 0입니다. Python은 `os.chmod`가 **0**이고, `confluence-export-desktop/src/confluence_sync_tool/fs_policy.py:113`의 `os.open(..., 0o666)`이 유일한 mode 인자입니다(§11-5).
+
+## 7. Rust — std::fs 376 vs tokio::fs 25·spawn_blocking 42, sync_all 5
+
+Rust 코드 파일은 140개(프로덕션 버킷 111), Rust가 있는 리포는 `damon-agent-core`·`confluence-studio`·`confluence-export-desktop` 세 곳입니다. `std::fs` 556회 중 프로덕션 버킷 **376**(damon 351·studio 13·export 12), `tokio::fs` **25**(studio 12·damon 11·export 2), `spawn_blocking` **42**(damon 34·studio 8)입니다. 다만 376에는 같은 `src/` 파일 안의 `#[cfg(test)]` 모듈이 포함되어 있어, 테스트 모듈 밖 실제 코드만 세면 **`std::fs` 152 vs `tokio::fs` 25**입니다. `spawn_blocking` 42곳은 `damon-agent-core/src/rpc.rs:1977`–`2191`처럼 skills_hub 목록·검색·설치를 통째로 오프로드하는 데 씁니다(`damon-agent-core/src/rpc.rs:1977`·`:1994`·`:2048` 등). `confluence-studio`도 `confluence-studio/src-tauri/src/commands.rs:76`·`:629`·`:640`과 `confluence-studio/src-tauri/src/jobs/export.rs:628`에서 `spawn_blocking`을 씁니다. `confluence-export-desktop`에는 `spawn_blocking`이 0입니다.
+
+**둘의 경계가 한 함수 안에서 섞인 곳이 있습니다.** `confluence-export-desktop/src-tauri/src/exporter/mod.rs:49`의 `pub async fn run_export`는 페이지 루프에서 파일 쓰기를 `tokio::fs::write`(`:345`·`:415`)로 하면서 디렉터리 생성은 `std::fs::create_dir_all`(`:62`·`:341`·`:413`)로 합니다. 한 번의 호출은 짧지만 async 런타임 워커에서 동기 시스템 콜을 부르는 셈이라 `tokio::fs::create_dir_all`로 바꾸는 게 일관됩니다(§11-6). `confluence-studio/src-tauri/src/jobs/mod.rs:83`–`102`는 반대로 `tokio::fs::create_dir_all`·`File::create`·`write_all`·`sync_all`·`rename`·`remove_file`을 전부 비동기로 맞춰 두었습니다.
+
+**삭제·정리 호출**은 `canonicalize` 31(테스트 밖 23), `remove_file` 19(테스트 밖 18), `remove_dir_all` 60(테스트 밖 4)입니다. `confluence-studio/src-tauri/src/jobs/store.rs:58`–`62`는 `jobs.json` 파싱이 깨졌을 때 파일을 `jobs.json.corrupt-<ts>`로 rename해 격리합니다 — 반쯤 쓰인 상태를 다음 저장으로 덮지 않는 좋은 처리입니다.
+
+**의존성**은 `dirs = "7"`이 `confluence-export-desktop/src-tauri/Cargo.toml`에 1곳, `directories = "6"`이 `confluence-studio/src-tauri/Cargo.toml`·`damon-agent-core/Cargo.toml`에 2곳이고 `tempfile`은 0입니다(§5).
+
+## 8. 경로 이식성 — path.join 139·resolve 57·path.sep 6·백슬래시 7
+
+**JS 프로덕션은 `path` API를 기본으로 씁니다.** `path.join` **139**(전체 507; `plugin-tools` 94·`assignment-map` 21·`streamscope` 9·`agent-ui-guard` 6·`damon-agent-core` 4·`developjik.dev` 3·`agent-eye` 1·`spec-studio` 1), `path.resolve` **57**(93), `path.dirname` 29, `path.basename` 22, `fileURLToPath` **52**(135), `__dirname` 12(23), `import.meta.dirname` 7(13, 전부 `assignment-map`), `process.cwd()` 38(67)입니다. `os.homedir()`는 **4곳** — `assignment-map/collector/kaggle_fetch.mjs:14`(`~/.kaggle/kaggle.json`), `plugin-tools/plugins/plugin-eval/src/core/baseline.js:105`, `plugin-tools/plugins/plugin-eval/src/core/benchmark-workspace.js:116`(`~/.codex`), `plugin-tools/plugins/plugin-eval/src/lib/files.js:106`입니다. `path.sep` 6곳 중 4곳은 경계 검사(`plugin-tools/plugins/plugin-builder/build/core/renderer.js:33`, `streamscope/src/serve.ts:36`, `damon-agent-core/npm/install.js:158`·`:167`)이고, 나머지 둘은 `plugin-tools/plugins/plugin-eval/src/lib/files.js:94`–`96`의 `toPosixPath`와 `streamscope/src/serve.ts:42`입니다.
+
+**Windows 구분자 대응은 양방향으로 갖춰져 있습니다.** 백슬래시→슬래시 정규화 `.replace(/\\/g, '/')`가 프로덕션 7곳 — `proofshot/src/util.ts:4`–`6`의 `toPosix`, `sqlite-graph-mcp/src/util.ts:4`–`6`의 `toPosix`, `harness-bench/src/detect.ts:111`·`:117`, `ballroom/src/util.ts:72`, `plugin-tools/plugins/plugin-builder/build/adapters/base.js:22`입니다. `plugin-tools/plugins/plugin-eval/src/lib/files.js:94`–`96`는 `filePath.split(path.sep).join("/")`로 한 겹 더 정확합니다. `win32` 분기는 프로덕션 6곳 — `damon-agent-core/npm/install.js:24`·`:41`·`:153`·`:178`(Windows용 `.cmd`·`sh` 런처 생성과 chmod 건너뛰기)과 `plugin-tools/plugins/plugin-builder/build/core/dry-run.js:20`–`21`(`where` vs `command -v`)입니다.
+
+**상대 경로를 문자열로 잇는 곳은 드뭅니다.** fs 호출 인자에서 템플릿·`+ '/'` 결합을 쓰는 프로덕션 사이트는 스크립트까지 넓혀도 **3곳**이고, 그중 실제 파일 경로 결합은 `damon-chat-desk/src/lib/pwa-build.ts:73`의 `` `${publicDir}/${fileName}` `` 하나입니다. 나머지 둘은 `damon-agent-core/npm/install.js:162`의 셸 런처 문자열 안 `${f}`와 `streamscope/src/serve.ts:42`의 Linux 전용 `'/proc/self/fd/' + fd.fd`입니다. `split('/')` 26곳은 대부분 URL 경로(라우터·HTTP 핸들러)이고, 파일 경로에 쓰는 곳은 `proofshot/src/util.ts:9`·`harness-bench/src/detect.ts:102`·`sqlite-graph-mcp/src/indexer.ts:1475`처럼 이미 POSIX 정규화된 상대 경로를 전제합니다.
+
+**Python 경로는 전부 `pathlib`입니다** — `Path(` 157회 중 프로덕션 23, `from pathlib import` 58(프로덕션 11), `os.path.join`은 10회 중 프로덕션 7회(`assignment-map`의 `assignment-map/pipeline/shorts/generator.py:1105`·`:1107` 등). `confluence-export-desktop/src/confluence_sync_tool/paths.py:11`–`22`는 `APPDATA`가 있으면 쓰고 없으면 `Path.home() / ".config"`·`".local/state"`로 떨어집니다. Windows 긴 경로는 `confluence-export-desktop/src/confluence_sync_tool/fs_policy.py:64`–`73`의 `filesystem_path`가 `\\?\` 접두사(UNC는 `\\?\UNC\`)를 붙여 처리합니다.
+
+## 9. Python — open 7/7 인코딩·os.replace 3·tempfile 2
+
+Python 코드 파일은 80개(프로덕션 23·테스트 35·스크립트 22)로 `confluence-export-desktop`(v1 `src/confluence_sync_tool`), `assignment-map`(collector·shorts), `damon-agent-core/python`, `spec-studio` 테스트가 있습니다. **인코딩은 100% 명시**입니다 — 내장 `open()` 10곳(프로덕션 7·스크립트 3) 모두 `encoding=`을 주고, `read_text`/`write_text` 프로덕션 12곳도 전부 `encoding="utf-8"`입니다. `Path.open()` 프로덕션 3곳은 `confluence-export-desktop/src/confluence_sync_tool/hashing.py:23`(바이너리 `"rb"`)과 `confluence-export-desktop/src/confluence_sync_tool/storage.py:144`·`:162`(로그 append, `encoding="utf-8"`)로 텍스트 호출은 모두 인코딩을 명시합니다. Windows 기본 cp949에서도 한글 입출력이 깨지지 않는 형태입니다.
+
+**원자적 쓰기는 `confluence-export-desktop/src/confluence_sync_tool/fs_policy.py`가 전담합니다.** `atomic_write_text`(`:126`–`139`)·`atomic_write_bytes`(`:142`–`155`)는 `_open_short_temp`(`:106`–`116`)로 `O_CREAT|O_EXCL` temp를 만들고(이름 `.tmp-<uuid8>.tmp`) `os.fdopen` → `flush` → `os.fsync`(`:133`·`:149`) → `os.replace`(`:134`·`:150`), 예외 시 temp 삭제(`:137`·`:153`)입니다. `confluence-export-desktop/src/confluence_sync_tool/fs_policy.py:158`–`169`의 `atomic_replace_file`은 `shutil.copy2`로 temp를 채운 뒤 `os.replace`(`:164`)만 하며 **`os.fsync`가 없습니다** — 같은 파일의 다른 두 함수와 비대칭입니다(§11-5). `tempfile`은 프로덕션 2곳(`confluence-export-desktop/src/confluence_sync_tool/cme_backend.py:180`·`:198`의 `TemporaryDirectory`, CME 설정 파일을 임시 폴더에 씀)과 테스트 18곳입니다. `os.chmod`는 **0**이고 `/tmp` 리터럴 10곳은 전부 테스트입니다(§5).
+
+**직접 쓰기와 로그 회전.** `assignment-map/pipeline/shorts/generator.py:1105`–`1107`은 `open(..., "w", encoding="utf-8")`로 md/json 산출물을 직접 씁니다(원자적 쓰기 아님). `confluence-export-desktop/src/confluence_sync_tool/storage.py:127`–`137`의 `rotate_log_if_needed`는 `Path.replace`로 로그를 `.1`→`.2`→`.3` 로테이션하고, `append_log_line`(`:140`–`145`)은 `path.open("a", encoding="utf-8", newline="\n")`로 append합니다.
+
+## 10. 눈에 띄는 사례 — 긍정 8가지
+
+**1) `damon-agent-core/src/patch/atomic.rs` — 가장 완전한 `replace`.** `:42`–`45`에서 `create_new(true)`로 temp를 배타 생성하고, 원본 `metadata`가 있으면 `set_permissions(metadata.permissions())`(`:50`)로 권한을 보존하며, `write_all` → `sync_all`(`:53`) → `rename`(`:55`) → 디렉터리 `sync_all`(`:74`–`75`)까지 한 뒤 실패 시 자기가 만든 temp만 `remove_file`(`:63`)합니다. 모듈 주석(`:1`–`21`)이 "롤백이 아니라 반쯤 적용된 상태에 들어가지 않는 것", "`create_new`가 심링크 temp 공격을 막는다"까지 적어 두었습니다.
+
+**2) `confluence-studio/src-tauri/src/jobs/mod.rs:58`–`102` — 동기·비동기 두 벌의 `fs_util`.** `atomic_write_bytes`(동기)와 `atomic_write_bytes_async`(비동기) 모두 uuid temp(`:54`) → `sync_all` → `rename` → 실패 시 temp 삭제를 지키고, `:47`–`48`의 문서 주석이 "port of `fs_policy.atomic_write_text`"라고 출처를 밝힙니다.
+
+**3) `plugin-tools/plugins/plugin-builder/build/core/marketplace-writer.js:312`–`365`의 `atomicWrite` — 백업 스왑과 디렉터리 fsync.** `openSync(tmp, 'w')` → `writeFileSync(fd)` → `fsyncSync(fd)`(`:320`) → 기존 대상을 `.bak`으로 밀고(`:339`) tmp를 `renameSync`(`:344`) → 실패 시 `.bak` 복원(`:347`) → 디렉터리 `fsyncSync`(`:362`). 백업 2세대(`.bak.prev`)까지 굴리며 복구 경로를 남깁니다.
+
+**4) `confluence-export-desktop/src/confluence_sync_tool/fs_policy.py:106`–`155` — Python 원자적 쓰기와 Windows 긴 경로.** `O_EXCL` temp + `utf-8`·`newline="\n"` 고정 + `flush` + `os.fsync` + `os.replace`. `filesystem_path`(`:64`–`73`)는 Windows에서 `\\?\` 접두사를 붙여 260자 경로 제한을 피합니다.
+
+**5) `streamscope/src/serve.ts:21`–`29`·`:37`–`44` — 락 파일 0600과 `O_NOFOLLOW` 재확인.** `fs.mkdir(root, { recursive: true })` → `fs.open(lock, 'wx', 0o600)`(`:23`) → 실패 시 메시지에 "stale lock이면 확인 후 제거" 안내, 종료 시 `guard.close()` + `fs.unlink(lock)`(`:29`). 세션 파일은 `O_RDONLY|O_NOFOLLOW`로 열고 `fstat`·`lstat`의 dev/ino를 재확인합니다(`:40`–`41`).
+
+**6) `damon-agent-core`의 권한 헬퍼 — 0700 디렉터리·0600 파일을 umask와 무관하게.** `damon-agent-core/src/store.rs:418`–`436`의 `tighten_permissions`가 조인 뒤 원래 느슨했으면 경고하고, 데이터 디렉터리 0700·SQLite 0600(`damon-agent-core/src/store.rs:500`·`:508`), 체크포인트 0700/0600(`damon-agent-core/src/session.rs:364`·`:376`), 디스커버리 0700/0600(`damon-agent-core/src/discovery.rs:82`·`:102`·`:105`), 설정 `create_new` + `.mode(0o600)`(`damon-agent-core/src/config.rs:422`)에 일관되게 적용됩니다. `damon-agent-core/src/config.rs:447`–`457`은 기존 설정이 느슨하면 조이지 않고 경고만 합니다 — 사용자 파일을 멋대로 바꾸지 않는 선택입니다.
+
+**7) `damon-agent-core/src/session.rs:352`–`378` — "no fsync"를 이유와 함께 적은 체크포인트 쓰기.** 프로세스 크래시는 page cache가 지켜 주고, 전원 손실은 SQLite 턴 원장이 durable record라며 체크포인트에는 fsync를 뺐다는 결정을 주석 두 문장으로 남겼습니다. temp는 `0600`, 부모 디렉터리는 `0700`으로 조이고 `rename`(`:377`)으로 교체합니다.
+
+**8) JS `mkdir` 재귀 55/55와 경로 정규화 헬퍼.** 프로덕션 `mkdir` 55곳 전부 `recursive: true`라 "상위 폴더 없음" 오류가 없고, `proofshot/src/util.ts:4`–`6`·`sqlite-graph-mcp/src/util.ts:4`–`6`·`plugin-tools/plugins/plugin-eval/src/lib/files.js:94`–`96`의 `toPosix`/`toPosixPath`가 Windows 백슬래시를 POSIX 슬래시로 맞춥니다. `damon-agent-core/npm/install.js:153`–`180`은 Windows에서만 `.cmd`·`sh` 런처를 만들고 `chmod`는 건너뜁니다.
+
+## 11. 개선 후보와 트레이드오프 10가지
+
+1. **`spec-studio/apps/desktop/src/main/keychain.ts:52`의 직접 `writeFileSync`를 temp+rename으로 바꾸십시오.** 지금은 `keychain.json`을 통째로 덮어쓰고, 반쯤 쓰인 파일은 `#read`(`:45`–`48`)가 빈 키체인으로 삼킨 뒤 `store()`(`:66`–`72`)가 다른 프리셋의 키까지 지워 버립니다. 이미 있는 temp+rename 패턴(다른 리포의 `writeFileAtomic`류)을 붙이면 사라집니다. 트레이드오프: 없음(파일 하나, 0600 `chmod` 추가 권장).
+2. **`ballroom/src/hook/install.ts:126`–`127`의 `writeGateFile`도 temp+rename으로.** 같은 파일의 `writeSettings`(`:115`–`121`)는 temp+rename+0o600인데 게이트 파일만 직접 `writeFileSync`입니다. 한 줄짜리 변경으로 크래시 시 빈 게이트 파일이 남는 창을 없앱니다. 트레이드오프: 없음.
+3. **`plugin-tools/plugins/plugin-builder/build/core/lockfile.js:61`·`agentleak/src/crawl.ts:235`의 `openSync(..., 'wx')`에 mode를 넘기십시오.** 생략 시 `0o666 & umask`(이 환경 644)입니다. `streamscope/src/serve.ts:23`처럼 `0o600`을 주면 락·크롤 JSON이 같은 머신의 다른 사용자에게 읽히지 않습니다. 트레이드오프: 없음.
+4. **`confluence-export-desktop/src-tauri/src/storage.rs:27`–`29`의 `atomic_write`에 `sync_all`을 추가하십시오.** `confluence-studio/src-tauri/src/jobs/mod.rs:65`–`67`의 짝 구현은 파일 `sync_all`을 합니다. 설정·잡 저장은 작으니 비용이 작고, 전원 손실에서 빈 설정이 남는 창을 닫습니다. 트레이드오프: 저장마다 syscall 1~2회(작은 파일 1회 수ms 미만).
+5. **`confluence-export-desktop/src/confluence_sync_tool/fs_policy.py:158`–`169`의 `atomic_replace_file`에 `os.fsync`를 넣고, `_open_short_temp`(`:113`)의 `0o666`을 용도별로 나누십시오.** 같은 파일의 `atomic_write_text`(`:132`–`134`)는 `flush`+`os.fsync`를 하는데 `atomic_replace_file`은 `copy2` 후 바로 `os.replace`입니다. 또 설정·상태 파일도 0o666&umask로 만들어집니다. 트레이드오프: 워크스페이스 콘텐츠는 공유 읽기가 필요할 수 있어, 설정만 0o600으로 조이고 콘텐츠는 그대로 두는 분리가 좋습니다.
+6. **`confluence-export-desktop/src-tauri/src/exporter/mod.rs:62`·`:341`·`:413`의 `std::fs::create_dir_all`을 `tokio::fs::create_dir_all`(또는 `spawn_blocking`)로.** `run_export`(`:49`)는 async인데 디렉터리 생성만 동기입니다. 같은 함수의 파일 쓰기(`:345`·`:415`)는 이미 `tokio::fs::write`입니다. 트레이드오프: 없음.
+7. **temp+rename에 fsync가 없는 곳(`assignment-map/collector/coldscan.mjs:73`–`75`·`assignment-map/collector/merge.mjs:28`–`30`·`assignment-map/collector/normalize.mjs:28`–`30`, `harness-bench/src/store.ts:210`–`214`)과 정리 없는 `mkdtemp`(`ballroom/src/sim/phase0.ts:43`)를 정리하십시오.** 전자는 `damon-agent-core/src/session.rs:352`–`356`처럼 "프로세스 크래시만 막는다"고 문서화하거나 상태 파일에만 `fsyncSync`를 붙이고, 후자는 `finally`에서 `rmSync`를 부릅니다. 트레이드오프: `fsync`는 쓰기마다 디스크 flush를 기다리므로 수집기 루프의 처리량이 줄 수 있습니다 — 데이터가 재수집 가능하면 안 붙여도 됩니다.
+8. **`damon-chat-desk/src/lib/pwa-build.ts:73`을 `path.join(publicDir, fileName)`으로.** 템플릿 결합 `` `${publicDir}/${fileName}` ``은 Windows에서도 동작하지만, `path.join`이 더 명확하고 `publicDir`에 후행 슬래시가 있을 때의 중복도 없앱니다. 트레이드오프: 없음. (`damon-agent-core/npm/install.js:161`–`171`의 `existsSync` → `writeFileSync`도 `flag: 'wx'`로 합치면 TOCTOU가 줄어듭니다.)
+9. **`assignment-map/pipeline/shorts/generator.py:1105`–`1107`의 직접 `open(..., "w")`와 `assignment-map/pipeline/shorts/renderer.py:703`의 `mkdir(parents=True)`.** 산출물 md/json이 반쯤 쓰이면 다음 단계가 깨질 수 있으니 temp+`os.replace`로 쓰고, `mkdir`에는 `exist_ok=True`를 붙입니다. 트레이드오프: temp 파일명 규칙이 하나 늘어납니다.
+10. **`confluence-studio/src-tauri/src/commands.rs:962`의 `/tmp/cs-damon-debug.log`를 `std::env::temp_dir()`로.** Windows에서는 `/tmp`가 드라이브 루트 `\tmp`로 해석되고, Linux·macOS에서는 공유 `/tmp`에 디버그 로그가 남습니다. `damon-agent-core/src/backend/droid.rs:122`처럼 `std::env::temp_dir()`를 쓰거나 `#[cfg(debug_assertions)]`로 묶으십시오. 트레이드오프: 없음(디버그 헬퍼).
+
+## 12. 개선 우선순위 10줄
+
+1. **`spec-studio/apps/desktop/src/main/keychain.ts:52` 직접 쓰기 → temp+rename** — 손상 시 다른 키까지 소실될 수 있는 가장 뚜렷한 데이터 손실 경로.
+2. **`confluence-export-desktop/src/confluence_sync_tool/fs_policy.py:158`–`169` `atomic_replace_file`에 `os.fsync`** — 같은 파일의 다른 원자적 쓰기와 비대칭.
+3. **`ballroom/src/hook/install.ts:126`–`127` 게이트 파일 temp+rename** — 위 1번과 같은 패턴, 3줄.
+4. **`confluence-export-desktop/src-tauri/src/storage.rs:27`–`29` `sync_all` 추가** — `confluence-studio`의 짝 구현과 맞추기.
+5. **`plugin-tools/plugins/plugin-builder/build/core/lockfile.js:61`·`agentleak/src/crawl.ts:235` `openSync(..., 'wx', 0o600)`** — umask 기본 644 노출 제거.
+6. **`confluence-export-desktop/src-tauri/src/exporter/mod.rs:62`·`:341`·`:413` `tokio::fs::create_dir_all`** — async 안 동기 `create_dir_all` 제거.
+7. **`confluence-studio/src-tauri/src/commands.rs:962` `/tmp` → `std::env::temp_dir()`** — Windows 경로 깨짐.
+8. **`assignment-map/pipeline/shorts/generator.py:1105`–`1107` temp+`os.replace`, `assignment-map/pipeline/shorts/renderer.py:703` `exist_ok=True`** — 반쯤 쓰인 산출물 방지.
+9. **`ballroom/src/sim/phase0.ts:43` `mkdtempSync` 정리(`finally` `rmSync`)**, `damon-chat-desk/src/lib/pwa-build.ts:73` `path.join`.
+10. **스냅샷 갱신 때 `ep54_audit.py`를 다시 돌려 `29 == 29`·`1,395 == 849 + 442 + 78 + 26`·`935 == 309 + 459 + 167`·`444 == 92 + 275 + 74 + 3`·`309 == sum`·`92 == sum`·`renameSync 13`·`fsyncSync 3`·`writeFileSync 35 / writeFile 18`·`mkdtemp 9 == 8파일`·`mkdir 55 / 0`·`0o 8`·`path.join 139`·`path.resolve 57`·`std::fs 376 / tokio::fs 25 / spawn_blocking 42`·`fs::rename 12 / sync_all 5 / create_dir_all 103 / create_dir 0`·`Python open 7 / encoding 7 / os.replace 3`·`Python mkdir 19 == 5 + 14`의 `[CHECK]` 16개와 고정값을 재확인.**
+
+## 13. 검증 방법과 한계
+
+- **범위**: 2026-12-23 03시 20분경 KST, `developjik` 공개·비포크 리포 29개 기본 브랜치 `HEAD` — `Classy` `eb87864`(아카이브) · `agent-ball` `95bc496` · `agent-eye` `dc86884` · `agent-lounge` `8aa0edd` · `agent-ui-guard` `86d511f` · `agentleak` `e6c19f5` · `assignment-map` `9fcdaf9` · `ballroom` `a5b54f1` · `confluence-export-desktop` `4b1e054` · `confluence-studio` `f5e750d` · `damon-agent-core` `236f041` · `damon-chat-desk` `bbf0d74` · `developjik` `3ce4437` · `developjik-bootcamp-archives` `adce651` · `developjik-examy-archives` `99fe03b` · `developjik.dev` `7533c25` · `harness-bench` `00d4c26` · `homebrew-tap` `a12e9e9` · `ksponco-goldentime` `6f6ef57` · `livesay` `d2d3ccf` · `mcp-dual` `04d2c82` · `notify-action-hub` `59c230f` · `plugin` `8ce937e` · `plugin-tools` `824245d` · `proofshot` `f5bb449` · `skelekit` `9743580` · `spec-studio` `6cebcbd` · `sqlite-graph-mcp` `45db35b` · `streamscope` `cab5e71`.
+- **확인 방법**: 29개 리포를 §2의 `pinned-repos.txt` SHA로 얕게 클론해 체크아웃하고, 이 글 §2 코드 블록에서 `ep54_audit.py`(573줄)를 그대로 추출해 실행한 **121줄 출력**이 본문 수치와 일치함을 확인했습니다 — `[SCOPE] pinned repos 29 | HEAD SHA verified 29/29 | mismatch []`, `[SCOPE] tracked files 2935 | non-vendor entries 2718 (files 2702, submodule dirs 16) | buckets {'prod': 1567, 'test': 503, 'doc': 489, 'script': 107, 'demo': 36}`, `[SCOPE] code files 1395 {'prod': 849, 'test': 442, 'script': 78, 'demo': 26} | lines 298487 | bytes 12007733 | repos with prod code 24`, `[JS-FS] [prod  ] files= 95 sync=309 async= 92`, `프로덕션 파일 성향: sync만 73 · async만 19 · 혼용 2`, `[JS-ATOMIC] renameSync total=14 prod=13`, `fsyncSync total=3 prod=3`, `[JS-TEMP] mkdtemp(Sync 포함) total=123 prod=9`, `[JS-MKDIR] whole buckets recursive={'prod': 55, 'script': 24, 'test': 48} nonrecursive={'script': 8, 'test': 19}`, `[JS-PERM] 0o 리터럴 total=13 prod=8`, `[RS] std::fs total= 556 prod= 376 prod-test밖= 152`, `tokio::fs total= 25 prod= 25`, `spawn_blocking total= 42 prod= 42`, `fs::rename( total= 12 prod= 12`, `sync_all total= 5 prod= 5`, `create_dir_all total= 137 prod= 103 prod-test밖= 35`, `[PY] 내장 open() total=10 prod=7 | encoding= 지정 10 (prod 7)`, `os.replace total=3 prod=3`, `os.fsync total=2 prod=2`, `mkdir·makedirs(AST) total=67 prod=19 (os.makedirs 5·Path.mkdir 14) bucket={'prod': 19, 'script': 11, 'test': 37} | parents 없음 0 · exist_ok 없음 1 sites=['assignment-map/pipeline/shorts/renderer.py:703']`, 그리고 `[CHECK]` 16개가 모두 True였습니다(`pinned 29 == 29`, `1395 == 849+442+78+26`, `JS fs files 258 total == 95 prod`, `JS all buckets sync 935 == 309+459+167, async 444 == 92+275+74+3`, `JS prod sync 309 / async 92`, `renameSync prod 13`, `fsyncSync 3`, `writeFileSync prod 35 / writeFile 18`, `mkdtemp prod 9 == 8 files`, `mkdir prod 55 / 0`, `0o prod 8`, `path.join 139 / path.resolve 57`, `std::fs 376 / tokio::fs 25 / spawn_blocking 42`, `fs::rename 12 / sync_all 5 / create_dir_all 103 / create_dir 0`, `Python open 7 / encoding 7 / os.replace 3`, `Python prod mkdir/makedirs 19 == 5 makedirs + 14 Path.mkdir, exist_ok 없음 1 == renderer.py:703`). 본문의 `repo/path:line` 인용 토큰은 전부 실존 파일과 줄 범위를 대조했습니다. 모드 동작은 Node 22.20.0과 Python 3.12에서 umask 022로 직접 실행해 확인했습니다 — `openSync('wx')` 기본 생성 파일 644, `os.open(..., 0o666)` 644, `mkdtempSync` 디렉터리 700, `writeFileSync(..., { mode: 0o600 })` 600.
+- **확인하지 못한 것·한계**: (1) **정적 분석**입니다 — 테스트·빌드를 실행해 동작을 확인한 것이 아니고, 의존성 설치 뒤 생성물(`dist/`·`node_modules/`)은 보지 않았습니다. (2) **JS 호출 수는 import/require 바인딩을 해석한 휴리스틱**입니다 — `import { readFileSync } from 'node:fs'`, `import fs from 'node:fs'`, `import { promises as fs } from 'node:fs'`, `require('fs').promises`, `await import('node:fs/promises')`와 구조 분해 동적 import까지 처리했지만, `require('node:fs').readFileSync(...)`처럼 import 없이 체이닝하는 호출과 별칭이 재할당되는 경우는 놓칠 수 있습니다(그래서 원시 정규식으로는 `writeFileSync` 167회지만 바인딩 기준 전체 165회·프로덕션 35회로, §4는 바인딩 기준을 썼습니다). (3) **`*Sync` 카운트는 서로 다른 객체의 동명 메서드를 섞지 않도록 fs 바인딩에 한정**했지만, 같은 파일에서 fs가 아닌 변수에 별칭을 재사용하면 오염될 수 있고, 문자열·주석 안의 호출은 일부 포함됩니다. (4) **Rust `#[cfg(test)]` 판정은 파일 안 첫 테스트 속성 이후를 테스트로 보는 근사**입니다 — 그래서 `std::fs` 376의 "테스트 밖 152"·`/tmp` "테스트 밖 4"·`env::temp_dir` "테스트 밖 1"은 근사치입니다. (5) **`renameSync` 14 중 일부는 원자적 교체가 아니라 백업 회전·롤백 rename**입니다(`plugin-tools/plugins/plugin-builder/build/core/marketplace-writer.js:335`·`:339`·`:347`·`:350`, `plugin-tools/plugins/plugin-builder/build/core/renderer.js:69`·`:75`·`:87`). §1의 "rename 계열 29"는 이들을 포함한 rename 계열 호출 총수이며, 순수한 대상 교체 rename은 그보다 적습니다. (6) **`mkdtemp` 정리 판정은 같은 파일 안 `rm`/`unlink` 문자열 유무**라, 다른 모듈에서 정리하거나 `finally`가 아닌 곳에서 지우는 경우를 구분하지 못합니다. (7) **`/tmp`·`0o`·`std::fs` 수치는 버킷(prod/test/script/demo) 판정에 의존**합니다 — `damon-agent-core/npm/types-smoke.ts`처럼 `npm/` 아래 타입 스모크가 프로덕션 버킷에 잡히고, Rust `src/` 안 `#[cfg(test)]`도 버킷은 prod입니다. (8) **Python `Path.open` 수는 `os.open`·PIL `Image.open`을 제외**했고, `open()` 10곳의 인코딩 판정은 호출 뒤 200자 창에서 `encoding=`을 찾는 방식입니다. Python 디렉터리 생성(`mkdir`·`makedirs`)만은 `ast.Call`로 세어 문자열 안 호출을 뺐고, 나머지 Python 수치는 정규식입니다. (9) **런타임 검증은 umask 022에서 Node 22.20.0·Python 3.12의 기본 생성 모드 확인만** 했고, Windows NTFS ACL·`\\?\` 긴 경로·실제 크래시 후 파일 상태는 재현하지 않았습니다. (10) **단일 시점 스냅샷**(2026-12-23 03:20 KST)이라 SHA가 바뀌면 줄 번호와 수치가 달라집니다. 스냅샷을 갱신하면 §2 스크립트의 `[CHECK]` 고정값과 `pinned-repos.txt`를 함께 고쳐야 합니다.
