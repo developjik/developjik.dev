@@ -1,0 +1,1000 @@
+---
+title: 'HTTP 클라이언트·네트워크 회복성·서버 경계 횡단 실측기 — 29개 리포 fetch 149곳(프로덕션 37·타임아웃 신호 22), listen 13곳 중 전면 바인드 3·CORS * 2, reqwest 59·axum 2리포'
+date: '2026-12-23'
+description: '2026-12-23 12시 30분경 KST에 developjik 공개·비포크 리포 29개(아카이브 Classy 포함)의 기본 브랜치 HEAD SHA를 고정해 HTTP 클라이언트·네트워크 회복성·서버 경계를 정적으로 실측했습니다. 추적 파일 2,937개 중 벤더·생성물을 뺀 비벤더 항목 2,720개(파일 2,704·서브모듈 16) 가운데 코드 파일 1,395개(프로덕션 849·테스트 442·스크립트 78·데모 26) 298,487줄·12,007,733바이트를 읽었고(Classy 의 vendored 브라우저 번들 2파일은 HTTP 실측에서 제외), 프로덕션 코드가 있는 리포는 24곳입니다. JS/TS HTTP 클라이언트 호출 지점은 global fetch 137개(프로덕션 25·테스트 107·스크립트 4·데모 1)와 주입 fetch 12개(전부 프로덕션)로 총 149개이고, 프로덕션 37곳이 11개 리포에 흩어져 있습니다(damon-chat-desk 8·spec-studio 7·ksponco-goldentime 4·mcp-dual 4·agent-lounge 3·assignment-map 3·damon-agent-core 3·agentleak 2·agent-ball 1·agent-eye 1·ballroom 1). node:http(s) import는 45줄·43파일, http.request·get 직접 호출은 프로덕션 1곳(streamscope 프록시), axios 호출 4곳(Classy 1·notify-action-hub 3), undici·got·node-fetch·ky 0곳입니다. 프로덕션 호출 37곳 중 signal/timeout을 넘기는 곳은 22곳(fetch 14/25·주입 8/12)이고 AbortSignal.timeout 14곳(프로덕션 13·스크립트 1)·new AbortController 17곳(프로덕션 11)이며, 호출 뒤 20줄 안에 응답 상태(.ok·.status)를 참조하는 곳은 36/37(유일한 제외는 fetcher 래퍼)입니다. 스크립트 4곳은 signal 1/4·상태 참조 4/4, 테스트 107곳은 signal 0/107·상태 참조 97/107입니다. for-let-attempt 재시도 루프는 7곳 중 HTTP 재시도가 4곳(agent-lounge 웹훅 3회·ksponco 스크립트 3곳 3~5회)이고 JS에서 Retry-After 헤더를 읽는 코드는 0곳(ballroom 은 응답 본문에 retry_after 를 발급만), 명시 user-agent 헤더는 5사이트(3개 리포)입니다. TLS 검증을 끄는 코드는 프로덕션 1곳(agent-lounge/runtime/pg.ts:73 의 Postgres rejectUnauthorized: false), test 1곳이고 danger_accept_invalid_certs·NODE_TLS_REJECT_UNAUTHORIZED·verify=False 는 0곳입니다. 비-localhost http:// 리터럴은 프로덕션·스크립트 9건 모두 주석·UA 문자열·플레이스홀더라 실제 아웃바운드 URL은 0건이지만, 사용자 입력 base URL에서 http: 를 허용하는 클라이언트가 Confluence 3곳·AI endpoint·프록시 타깃·크롤러에 있고, https 만 허용하는 곳은 agent-lounge 웹훅 1곳입니다. Rust는 reqwest 참조 63(프로덕션 59)·Client::builder 12·Client::new 프로덕션 4(실사용 1 + 폴백 3)·.timeout( 설정 13·.connect_timeout( 5·.user_agent( 1·error_for_status 17·.send().await 33(프로덕션 29)이고 rustls-tls 3리포, Retry-After 파싱은 damon-agent-core/src/ratelimit.rs 와 confluence-export-desktop client.rs 두 곳입니다. axum 서버는 damon-agent-core 의 damond(axum_server 경로 2: TLS·평문)와 damon-relay(axum::serve 1)이고, confluence-studio 의 axum 은 dev-dependency(테스트 목)입니다. Python 은 urllib.request.urlopen 14곳(프로덕션 1·스크립트 1·테스트 12) 중 timeout 지정 12곳, http.client 연결 1곳(timeout=15), aiohttp 목 서버 2파일, requests·httpx 0곳입니다. JS 서버는 createServer 11곳(프로덕션 HTTP)과 .listen 13곳 중 기본 바인드가 루프백인 곳 10·전면(0.0.0.0 또는 host 생략) 3곳(agent-lounge runtime/node.ts:289·ballroom main.ts:41·Classy index.js:47)이고, CORS 는 프로덕션 헤더 3곳 중 와일드카드 * 2곳(ballroom·streamscope replay)과 화이트리스트 에코 1곳(spec-studio daemon), 요청 본문 상한은 서버 구현 4곳(agent-lounge 64KB·4MB, ballroom 256KB, mcp-dual 8MB, spec-studio 40MB)이고, 웹훅 HMAC 서명은 agent-lounge 의 발송 1곳뿐이며 수신 검증 엔드포인트는 0곳입니다. SIGINT/SIGTERM 핸들러는 9파일(프로덕션 14줄·스크립트 8줄)이고 closeAllConnections 는 프로덕션 3곳(streamscope), Host·Origin 검증은 프로덕션 6사이트(spec-studio daemon 의 DNS 리바인딩 방어·agent-lounge crossSite)입니다. 대표 주의 후보로 confluence-studio 기본 reqwest 클라이언트의 무타임아웃(미사용 with_timeout), confluence-export-desktop 의 413 재시도·무제한 Retry-After 대기, agent-lounge pg.ts 의 인증서 검증 해제, streamscope 프록시의 본문 무제한 버퍼링을 정리했습니다.'
+tags: ['HTTP', '네트워크', '보안', 'TypeScript', 'Rust']
+series: 'build-logs'
+seriesPart: 55
+---
+
+# HTTP 클라이언트·네트워크 회복성·서버 경계 횡단 실측기 — 29개 리포 fetch 149곳(프로덕션 37·타임아웃 신호 22), listen 13곳 중 전면 바인드 3·CORS * 2, reqwest 59·axum 2리포
+
+[파일시스템·원자적 쓰기·권한·경로 이식성 횡단 실측기](/posts/filesystem-atomic-writes-temp-permissions-cross-repo-audit)(EP 54)가 같은 29개 리포의 디스크를 훑었다면, 이번 EP 55는 코드가 **네트워크 너머와 어떻게 이야기하는지**를 셉니다 — `fetch` 를 몇 곳에서 부르고(`fetch` 137 + 주입 fetch 12), 시간 제한을 붙였는지(`signal` 22/37), 응답 상태를 보는지(36/37), 실패하면 다시 보내는지(HTTP 재시도 4곳), 전송 계층을 믿는지(TLS 검증 해제 1·`http://` 아웃바운드 0), 서버가 어디에 바인드되고(`listen` 13곳 중 전면 3) 어떤 요청을 받아들이는지(CORS·본문 상한·서명·graceful shutdown)를 소스에서 직접 잽니다.
+
+[에러 처리·로깅·관측성 횡단 실측기](/posts/error-handling-logging-cross-repo-audit)(EP 46)가 `fetch` 132곳·타임아웃 15곳을 한 줄 요약으로 지나갔고, [보안 코딩 횡단 실측기](/posts/appsec-coding-patterns-cross-repo-audit)(EP 49)가 CSP·`innerHTML`·동적 SQL·`Access-Control-Allow-Origin` 3곳을 응답 헤더 관점에서 셌다면, 여기서는 **요청과 응답의 생명주기**만 봅니다. EP 46은 `signal` 의 존재만 세었지만 여기서는 주입 `fetch` 래퍼까지 포함해 호출 지점 149곳을 전수 분류하고, EP 49가 이미 센 CORS 3곳은 같은 값을 서버 경계 맥락에서 다시 확인하는 데만 씁니다(와일드카드 `*` 2·화이트리스트 1로 동일).
+
+이 글은 2026년 12월 23일 12시 30분경(KST)에 `developjik` 공개·비포크 리포 **29개**(아카이브 `Classy` 포함)의 기본 브랜치 `HEAD`를 SHA로 고정해 얕게 클론하고, 벤더·생성물을 뺀 비벤더 항목 **2,720개**(파일 2,704·서브모듈 16) 가운데 **코드 파일 1,395개**(프로덕션 849·테스트 442·스크립트 78·데모 26, **298,487줄·12,007,733바이트**)를 정적으로 읽어 쓴 기록입니다. 분류 규칙(`prod`/`test`/`script`/`demo`/`doc`)과 벤더 제외는 EP 51~54와 같고, 여기에만 **Classy 의 vendored 브라우저 번들 2파일**(`Classy/public/js/RTC_Socket.js` = Socket.IO v2.2.0, `Classy/public/js/RTC_Multiconnection.js` = RTCMultiConnection v3.6.9)을 HTTP 클라이언트 집계에서 추가로 뺐습니다 — 이 둘은 직접 작성한 코드가 아니라 번들된 서드파티라 `fetch`·`XMLHttpRequest`·`rejectUnauthorized` 문자열이 섞여 들어옵니다. 프로덕션 코드가 있는 리포는 **24곳**이고, EP 54 스냅샷(12-23 03:20 KST)과 비교하면 `assignment-map`(콜드스탠바이 데이터·런 로그 `9fcdaf9→fe4c1e9`)·`ksponco-goldentime`(실시간 주차현황 스냅샷 `6f6ef57→94fb31a`)·`developjik.dev`(EP 54 글 머지 `7533c25→462e8b3`) 세 곳의 SHA가 바뀌었습니다. 바뀐 파일은 JSON·MDX 뿐이라 코드 1,395파일·298,487줄·12,007,733바이트는 EP 54와 같습니다. 모든 수치는 §2의 스크립트 하나로 다시 나옵니다.
+
+결론부터 말하면 이렇습니다. **JS 생태계의 HTTP 클라이언트는 대체로 상태는 보고, 시간 제한과 재시도는 반씩 갑니다.** 프로덕션 `fetch` 호출 37곳 중 **22곳(59.5%)이 `signal`/타임아웃을 넘기고**, 36곳(97.3%)이 응답의 `.ok`·`.status`를 읽습니다(남은 1곳은 `damon-chat-desk/src/lib/http.ts:9` 의 fetcher 래퍼). 타임아웃의 표준은 **`AbortSignal.timeout` 14곳**(프로덕션 13)이고 `new AbortController` 17곳(프로덕션 11)이 뒤를 잇습니다. 반면 **재시도는 드뭅니다** — HTTP 재시도 루프는 `agent-lounge/core/webhook.ts:256`(3회, 300ms·900ms)과 `ksponco-goldentime` 수집 스크립트 3곳뿐이고, JS에서 `Retry-After` 헤더를 해석하는 코드는 **0곳**, `429` 대응도 대부분 서버가 429를 **내주는** 쪽(`agent-lounge`·`ballroom`)이지 클라이언트가 다시 보내는 쪽이 아닙니다. **Rust 3개 리포는 훨씬 촘촘합니다** — `reqwest` 참조 59, `Client::builder` 12, `.timeout(` 설정 13, `.connect_timeout(` 5, `error_for_status` 17이고, `damon-agent-core/src/ratelimit.rs` 는 429의 `Retry-After` 헤더·본문(`retry_after`, `parameters.retry_after`)을 읽어 [250ms, 30s]로 자르고 `X-RateLimit-Remaining: 0`이면 다음 전송을 미리 페이싱합니다. 그런데 **`confluence-studio/src-tauri/src/confluence/client.rs:54` 의 기본 `reqwest::Client::new()` 는 타임아웃도 재시도도 없고**, 타임아웃을 붙이는 `with_timeout`(`:59`–`67`)은 어디서도 호출되지 않습니다(§10·§11-1). **서버 쪽은 경계가 선명한 곳과 아닌 곳이 갈립니다** — `listen` 13곳 중 10곳이 127.0.0.1 로 고정되고 3곳만 전면(전체 인터페이스) 바인드이며, 요청 본문 상한은 서버 4곳이 두고(`agent-lounge` 64KB·4MB, `ballroom` 256KB, `mcp-dual` 8MB, `spec-studio` 40MB) `streamscope` 프록시는 상한도 업스트림 타임아웃도 없습니다. `Host` 헤더로 DNS 리바인딩을 막는 곳은 `spec-studio` 데몬 하나, `Access-Control-Allow-Origin: *` 는 `ballroom`·`streamscope` replay 둘, 웹훅 HMAC 서명은 `agent-lounge` 발송 1곳뿐이고 수신 검증 엔드포인트는 0곳입니다.
+
+이 글의 순서는 ① 한눈에 — 15개 지표 ② 수집 범위와 재현 명령 ③ JS/TS HTTP 클라이언트 — fetch 149곳 ④ 회복성 — 타임아웃 22/37, 상태 참조 36/37, 재시도 4곳 ⑤ 전송 보안과 URL 위생 — TLS 해제 1, 아웃바운드 http 0 ⑥ Rust — reqwest 59·timeout 13·error_for_status 17 ⑦ Python — urlopen 14·timeout 12 ⑧ 서버 — createServer 11·listen 13·전면 바인드 3 ⑨ 경계 — CORS 2·본문 상한 4·HMAC·종료 ⑩ 눈에 띄는 사례 — 긍정 8가지 ⑪ 개선 후보와 트레이드오프 10가지 ⑫ 개선 우선순위 10줄 ⑬ 검증 방법과 한계입니다.
+
+## 1. 한눈에 — 29개 리포, 15개 지표
+
+| 구분 | 실측값 (2026-12-23 12:30 KST) |
+| --- | --- |
+| 범위 | `developjik` 공개·비포크 리포 **29곳**(아카이브 1 `Classy` 포함) · 기본 브랜치 HEAD SHA 핀(29/29 일치) · 추적 파일 **2,937** · 비벤더 항목 **2,720**(파일 2,704·서브모듈 16: 프로덕션 1,568·테스트 503·문서 490·스크립트 107·데모 36) · 코드 파일 **1,395**(프로덕션 849·테스트 442·스크립트 78·데모 26) **298,487줄·12,007,733바이트** · 프로덕션 코드 있는 리포 24/29 · HTTP 스캔에서 vendored 번들 2파일 제외 |
+| JS fetch 호출 | global `fetch` **137**(프로덕션 **25**·테스트 107·스크립트 4·데모 1) + 주입 fetch(`doFetch`·`fetchImpl`·`#fetch`·`fetchFn`) **12**(전부 프로덕션) = **149** · 프로덕션 **37곳**이 11개 리포 · HTTP 클라이언트 호출이 있는 JS/TS 파일 51(프로덕션 24) |
+| HTTP 모듈·axios | `node:http(s)` import/require **45줄·43파일**(프로덕션 12줄) · `http.request`/`get` 직접 호출 프로덕션 **1**(`streamscope/src/proxy.ts:136`) · `axios` **4**(Classy `classroom.js:17` 1 + `notify-action-hub/common/notify.js` 3) · undici·got·node-fetch·ky **0** |
+| 타임아웃 | 프로덕션 호출 37 중 `signal`/타임아웃 포함 **22**(fetch 14/25·주입 8/12, 59.5%) · 스크립트 1/4 · 데모 1/1 · 테스트 0/107 · `AbortSignal.timeout` **14**(프로덕션 13·스크립트 1) · `new AbortController` **17**(프로덕션 11·테스트 5·데모 1) |
+| 상태 참조 | 호출 뒤 20줄 안에 `.ok`·`.status` 참조: 프로덕션 **36/37**(fetch 24·주입 12) · 스크립트 4/4 · 데모 1/1 · 테스트 97/107 · 참조 없는 프로덕션 1곳은 `damon-chat-desk/src/lib/http.ts:9` 래퍼 |
+| 재시도·Retry-After | `for (let attempt)` 루프 7곳 중 HTTP 재시도 **4곳** — `agent-lounge` 웹훅 3회(300/900ms, 429·5xx만) + `ksponco` 스크립트 3곳(3~5회, 8s·5s 선형) · JS `Retry-After` 해석 **0**(`ballroom/src/errors.ts:54`–`57` 은 본문에 `retry_after` 발급만) · 명시 `user-agent` 헤더 **5사이트**(3리포) |
+| 전송 보안 | TLS 검증 해제: 프로덕션 **1**(`agent-lounge/runtime/pg.ts:73` Postgres `rejectUnauthorized: false`) · 테스트 1 · `danger_accept_invalid_certs`·`NODE_TLS_REJECT_UNAUTHORIZED`·`verify=False` **0** · 비-localhost `http://` 리터럴 9건 중 실제 아웃바운드 **0**(주석·UA·플레이스홀더) · 사용자 입력 URL `http:` 규칙: `https:`만 1곳(`agent-lounge` 웹훅) · `http:` 도 허용(Confluence 3·AI·프록시·크롤러) |
+| Rust reqwest | `reqwest::` 참조 **63**(프로덕션 59) · `Client::builder` **12** · `Client::new` 프로덕션 4(실사용 1 + 빌드 실패 폴백 3) · `.timeout(` **14**(설정 13 + `req.timeout()` 접근자 1) · `.connect_timeout(` **5** · `.user_agent(` 1 · `error_for_status` **17** · `.send().await` 33(프로덕션 29) · `rustls-tls` 3리포 · `Retry-After` 파싱 2파일 |
+| Rust 서버 | `axum_server::from_tcp` **2**(`damond.rs:270` TLS·`:295` 평문) · `axum::serve` 프로덕션 6 = `damon-relay.rs:190` 1 + `#[cfg(test)]` 모듈 5 · `confluence-studio` axum 은 dev-dependency(테스트 목) · `danger_accept_invalid_certs` 0 |
+| Python | `urllib.request.urlopen` **14**(프로덕션 1·스크립트 1·테스트 12) 중 `timeout=` 지정 **12**(지정 안 한 2곳은 e2e 테스트) · `http.client` 연결 클래스 1사이트(`client.py:135`, `HTTPConnection`·`HTTPSConnection` 두 이름이 한 줄, `timeout=15` 은 `:144`) · `aiohttp` 목 서버 2파일(스크립트) · `requests`·`httpx` **0** |
+| JS 서버·바인딩 | `createServer`(HTTP) 프로덕션 **11**(+ `node:net` 포트 탐색 1) · `.listen` 프로덕션 **13** = 루프백 **10**(리터럴 6·기본값 3·인자 1) + 전면 **3**(`agent-lounge/runtime/node.ts:289` `ACR_HOST` 기본 `0.0.0.0`·`ballroom/src/main.ts:41` host 생략·`Classy/index.js:47` host 생략) · 데모·스크립트 5곳 전부 루프백 |
+| CORS | 프로덕션 `access-control-allow-origin` 헤더 **3** — `*` **2**(`ballroom/src/http.ts:476`·`streamscope/src/replay.ts:179`) + 허용 출처 에코 **1**(`spec-studio/apps/daemon/src/server.ts:629`–`634`, 허용 목록 밖이면 `null`·403) |
+| 본문 상한 | 상한 상수·검사가 있는 서버 구현 **4곳**(`agent-lounge` 64KB/4MB, `ballroom` 256KB, `mcp-dual` 8MB, `spec-studio` 40MB) + 런타임 어댑터 1 · 상한 없음: `streamscope` 프록시(`collectBody` 무제한) · `Classy` express `body-parser.json()` 기본 100KB |
+| 서명·종료 | 웹훅 HMAC-SHA256 **발송 1곳**(`agent-lounge/core/webhook.ts`, `X-AgentLounge-Signature`) · 수신 검증 엔드포인트 **0** · `SIGINT`/`SIGTERM` 핸들러 9파일(프로덕션 14줄·스크립트 8줄) + `damond.rs` `shutdown_signal` · `closeAllConnections` 프로덕션 3(`streamscope`) · `Host`·`Origin` 검증 프로덕션 6사이트 |
+
+표에서 먼저 읽히는 것은 네 가지입니다. 첫째, **호출 수는 적고 래퍼가 많습니다** — 프로덕션 37곳 중 12곳이 주입 fetch(`doFetch`/`fetchImpl`/`#fetch`/`fetchFn`)라 테스트가 가짜 fetch 를 끼우기 쉽게 만들어져 있고, `damon-chat-desk` 한 리포가 8곳을 차지합니다. 둘째, **타임아웃은 "붙으면 붙는 대로"입니다** — `AbortSignal.timeout` 14곳의 값은 대체로 1.5~15초이고 예외는 `coldscan` 25초(`assignment-map/collector/coldscan.mjs:119`)·`aggregate-008` 120초·`install.js` 300초(`damon-agent-core/npm/install.js:64`)인데, 서버·CLI의 fetch 18곳에는 여전히 `signal` 이 없습니다. 셋째, **재시도와 `Retry-After` 는 JavaScript 에서 거의 비어 있습니다** — 재시도 루프 4곳 모두 `Retry-After` 를 읽지 않고 고정·선형 대기입니다(`300/900ms`, `8000×(n+1)`, `5000×(n+1)`). 넷째, **경계는 루프백에 기대고 있습니다** — `listen` 13곳 중 10곳이 127.0.0.1 이고, 본문 상한 4곳·Host 검증 1곳·허용 출처 1곳이 그 신뢰를 함께 받칩니다. 기본이 전면 바인드인 3곳 중 `ballroom` 은 README 에서 "The server is public and you run it"이라고 밝힌 설계이고, `agent-lounge` 는 `ACR_HOST` 기본 `0.0.0.0` 을 문서화한 PaaS 용이며, `Classy` 는 아카이브된 학원 프로젝트입니다.
+
+## 2. 수집 범위와 재현 명령 — 29개 SHA 핀과 단일 스크립트
+
+출발점은 2026-12-23 12시 30분경 KST 시점의 `developjik` 공개·비포크 리포 **29개**(아카이브 1 `Classy` 포함)입니다. EP 54 스냅샷(12-23 03:20 KST)과 비교하면 `assignment-map`·`ksponco-goldentime`·`developjik.dev` 세 곳이 바뀌었습니다 — `assignment-map` 은 `9fcdaf9` → `fe4c1e9`(콜드스탠바이 데이터 `data/*.json`·`runs/2026-12-23.json`), `ksponco-goldentime` 은 `6f6ef57` → `94fb31a`(실시간 주차현황 스냅샷 `public/data/realtime-history.json`), `developjik.dev` 는 `7533c25` → `462e8b3`(EP 54 글 머지 #128). 바뀐 것은 JSON·MDX 뿐이라 코드 파일 수(1,395)·줄(298,487)·바이트(12,007,733)는 EP 54와 같습니다. 추적 파일은 2,935 → 2,937 로 2개 늘었습니다(새 MDX 1·새 런 JSON 1).
+
+```bash
+# 1) 이 글의 스냅샷: 리포별 기본 브랜치와 HEAD SHA (2026-12-23 12:30 KST)
+cat > pinned-repos.txt <<'EOF'
+Classy master eb87864ca6ac9245e21f66ce30be55574907812a
+agent-ball main 95bc496820801ec09b66890451dd5ca69dd845a2
+agent-eye main dc86884796a2bc700fdcee531bc48e3a5dd9f428
+agent-lounge main 8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f
+agent-ui-guard main 86d511f219573bf60c3946746cb930a47098bf9c
+agentleak main e6c19f5e38950470107a8584e334a4fc46bf0cc8
+assignment-map main fe4c1e962b45a8c61377dd90510772cc85bf82f0
+ballroom main a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486
+confluence-export-desktop main 4b1e054d894281c0a0098aa41b4836e5b43a53cc
+confluence-studio master f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20
+damon-agent-core main 236f04186b986d283585db09288968d367953dd5
+damon-chat-desk main bbf0d746a28b3aeb8925fae174d55ff51c48997b
+developjik main 3ce4437b9a716ac65fe6ad0950219f612024f1dd
+developjik-bootcamp-archives main adce651737807d20fd973931be7f5a5a320e80c1
+developjik-examy-archives main 99fe03bb430bee29222ee3af284561ef5e8d2a97
+developjik.dev main 462e8b3a3511ac4f1c9a9384d8acad5a9193a990
+harness-bench main 00d4c266b490ed4900c60e0fb61ec9e845d934de
+homebrew-tap main a12e9e9f382df2e3af51620fac792b7544095235
+ksponco-goldentime main 94fb31ac34868055b47aeef7494bb04e4005d9d1
+livesay main d2d3ccf2a4b350097196e2e6d6f66266467a39cd
+mcp-dual main 04d2c82d3374d8e19588130e871ff0944d3db3af
+notify-action-hub main 59c230fc39b71edbba17ea3800c38bc52fd1b87b
+plugin main 8ce937efe84e85e741d9947b37480fae8a8eda41
+plugin-tools main 824245d8aa4b634caedb933992c80880eb2647a9
+proofshot main f5bb449570780ffe76531b7006af9396404b9800
+skelekit main 97435800281597b24ca860157dd8777244178c52
+spec-studio main 6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396
+sqlite-graph-mcp main 45db35bb83edd02b7fc74304a685ffc55417d4f6
+streamscope main cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1
+EOF
+
+# 2) 각 리포를 핀한 SHA로 얕게 클론 (repos/<이름>/)
+while read -r name branch sha; do
+  git init -q "repos/$name"
+  git -C "repos/$name" remote add origin "https://github.com/developjik/$name.git"
+  git -C "repos/$name" fetch -q --depth 1 origin "$sha"
+  git -C "repos/$name" checkout -q "$sha"
+done < pinned-repos.txt
+
+# 3) 단일 스크립트 실행 — 아래 python 블록을 ep55_audit.py로 저장
+python3 ep55_audit.py > audit_output.txt
+```
+
+아래가 이 글의 모든 수치를 만든 감사 스크립트(626줄, 표준 라이브러리만 사용)입니다. JS 호출 지점은 **따옴표·주석 안의 문자열과 함수 정의를 제외한 뒤 괄호 균형으로 호출 본문을 잘라** 그 안에 `signal`/`AbortSignal.timeout` 이 있는지, 호출 뒤 20줄 안에 `.ok`·`.status` 가 있는지 판정합니다. `import`/`require` 바인딩은 따로 해석하지 않고 `node:http(s)` 모듈 import 와 호출 형태(`fetch`·`http.request`·`axios.*`·`transport.request`)를 셉니다. 그대로 추출해 실행하면 §13에 인용한 93줄 출력이 같은 순서로 나옵니다.
+
+```python
+#!/usr/bin/env python3
+"""EP 55 — HTTP 클라이언트·네트워크 회복성·서버 경계 횡단 실측
+(developjik 공개·비포크 29개 리포, HEAD SHA 핀).
+
+repos/<이름>/ 에 29개 리포가 pinned-repos.txt의 커밋으로 체크아웃돼 있다고 가정한다.
+Python 3.12 표준 라이브러리만 쓴다.  실행: python3 ep55_audit.py
+"""
+import collections
+import pathlib
+import re
+import subprocess
+
+ROOT = pathlib.Path('repos')
+PIN = pathlib.Path('pinned-repos.txt')
+PINNED = {}
+for _line in PIN.read_text(encoding='utf-8').splitlines():
+    if _line.strip():
+        _name, _branch, _sha = _line.split()
+        PINNED[_name] = (_branch, _sha)
+REPOS = sorted(PINNED)
+
+VENDOR = re.compile(r'(^|/)(dist|coverage|node_modules|target)/|\.min\.js$|(^|/)public/app/assets/')
+TEST_PATH = re.compile(r'(^|/)(test|tests|__tests__|__mocks__|e2e|bombadil|converter-tests|fixtures?)(/|$)', re.I)
+TEST_FILE = re.compile(r'(^|/)(test_[^/]+\.py|[^/]+_test\.py|test-[^/]+\.py)$|\.(test|spec)\.[cm]?[jt]sx?$')
+SCRIPT_PATH = re.compile(r'(^|/)(scripts|tools|examples|\.agents|\.github/scripts)/|^bin/|(^|/)build\.mjs$')
+DEMO_PATH = re.compile(r'(^|/)(demo|demos|sites)/')
+DOC_EXT = {'.md', '.mdx', '.txt', '.rst'}
+CODE_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.rs', '.py',
+            '.html', '.htm', '.astro', '.vue', '.svelte'}
+JS_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'}
+BINARY_EXT = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.woff', '.woff2', '.ttf', '.otf',
+              '.pdf', '.wasm', '.zip', '.lock', '.map', '.svg', '.mp3', '.mp4', '.wav',
+              '.eot', '.mov', '.webm', '.gz', '.tar', '.db', '.sqlite', '.sqlite3', '.o', '.rlib'}
+
+# Classy 의 두 파일은 자체 작성 코드가 아니라 vendored 브라우저 번들이다
+# (RTC_Socket.js = Socket.IO v2.2.0, RTC_Multiconnection.js = RTCMultiConnection v3.6.9).
+# EP 54 까지의 코퍼스 수(1,395 파일)에는 포함되어 있으므로, HTTP 실측에서만 따로 뺀다.
+HTTP_VENDOR = {
+    'Classy/public/js/RTC_Socket.js',
+    'Classy/public/js/RTC_Multiconnection.js',
+}
+
+
+def bucket_of(rel):
+    if TEST_PATH.search(rel) or TEST_FILE.search(rel):
+        return 'test'
+    if pathlib.Path(rel).suffix.lower() in DOC_EXT:
+        return 'doc'
+    if SCRIPT_PATH.search(rel):
+        return 'script'
+    if DEMO_PATH.search(rel):
+        return 'demo'
+    return 'prod'
+
+
+def git(repo, *args):
+    return subprocess.run(['git', '-C', str(ROOT / repo), *args],
+                          capture_output=True, text=True).stdout
+
+
+def tracked(repo):
+    return [f for f in git(repo, 'ls-files', '-z').split('\0') if f]
+
+
+def read(repo, rel):
+    return (ROOT / repo / rel).read_text(encoding='utf-8-sig', errors='replace')
+
+
+def line_of(t, pos):
+    return t[:pos].count('\n') + 1
+
+
+def site(repo, rel, t, pos):
+    return f'{repo}/{rel}:{line_of(t, pos)}'
+
+
+# ---------------------------------------------------------------------------
+# 코퍼스 수집 (EP 54 와 같은 규칙)
+# ---------------------------------------------------------------------------
+FILES = {}
+TEXTS = {}
+NONFILES = []
+for _r in REPOS:
+    for _rel in tracked(_r):
+        if not _rel or VENDOR.search(_rel):
+            continue
+        P = ROOT / _r / _rel
+        if not P.is_file():
+            NONFILES.append(f'{_r}/{_rel}')
+            continue
+        FILES[(_r, _rel)] = bucket_of(_rel)
+        if pathlib.Path(_rel).suffix.lower() not in BINARY_EXT:
+            TEXTS[(_r, _rel)] = read(_r, _rel)
+
+CODE = {k: v for k, v in TEXTS.items() if pathlib.Path(k[1]).suffix.lower() in CODE_EXT}
+JS = {k: v for k, v in CODE.items() if pathlib.Path(k[1]).suffix.lower() in JS_EXT}
+JS_HTTP = {k: v for k, v in JS.items() if f'{k[0]}/{k[1]}' not in HTTP_VENDOR}
+RS = {k: v for k, v in CODE.items() if k[1].endswith('.rs')}
+PY = {k: v for k, v in CODE.items() if k[1].endswith('.py')}
+
+
+def scan(rx, corpus):
+    out = []
+    for (repo, rel), t in corpus.items():
+        for m in rx.finditer(t):
+            out.append((repo, rel, t, m))
+    return out
+
+
+def bucket_counts(matches):
+    c = collections.Counter(FILES[(r, rel)] for r, rel, _, _ in matches)
+    return dict(sorted(c.items()))
+
+
+# ---------------------------------------------------------------------------
+# 0) 범위와 SHA 검증
+# ---------------------------------------------------------------------------
+bad_pin = [f'{r} != {PINNED[r][1]}' for r in REPOS
+           if git(r, 'rev-parse', 'HEAD').strip() != PINNED[r][1]]
+print(f'[SCOPE] pinned repos {len(REPOS)} | HEAD SHA verified {len(REPOS) - len(bad_pin)}/{len(REPOS)} | mismatch {bad_pin}')
+
+tracked_total = sum(len(tracked(r)) for r in REPOS)
+buckets = collections.Counter(FILES.values())
+print(f'[SCOPE] tracked files {tracked_total} | non-vendor entries {sum(buckets.values()) + len(NONFILES)} '
+      f'(files {sum(buckets.values())}, submodule dirs {len(NONFILES)}) '
+      f'| buckets {dict(sorted(buckets.items(), key=lambda kv: -kv[1]))}')
+
+code_b = collections.Counter(FILES[k] for k in CODE)
+code_lines = sum(t.count('\n') + (0 if t.endswith('\n') else 1) for t in CODE.values())
+code_bytes = sum(len(t.encode('utf-8')) for t in CODE.values())
+print(f'[SCOPE] code files {len(CODE)} {dict(sorted(code_b.items(), key=lambda kv: -kv[1]))} '
+      f'| lines {code_lines} | bytes {code_bytes} | repos with prod code '
+      f'{len({k[0] for k in CODE if FILES[k] == "prod"})}')
+print(f'[SCOPE] HTTP scan excludes {len(HTTP_VENDOR)} vendored browser bundles: '
+      + ' · '.join(sorted(HTTP_VENDOR)))
+
+# ---------------------------------------------------------------------------
+# 1) JS/TS HTTP 클라이언트 — fetch·주입 fetch·node:http·axios
+# ---------------------------------------------------------------------------
+
+
+def quote_open_at(line, pos):
+    """line[:pos] 까지 따옴표가 열린 상태인가(문자열 안의 호출 제외)."""
+    q = None
+    i = 0
+    while i < pos:
+        ch = line[i]
+        if ch == '\\':
+            i += 2
+            continue
+        if q:
+            if ch == q:
+                q = None
+        elif ch in '"\'`':
+            q = ch
+        i += 1
+    return q is not None
+
+
+def scan_call(text, open_idx):
+    """'(' 에서 시작해 괄호 균형이 닫히는 지점까지의 호출 텍스트(주석·문자열 무시)."""
+    depth = 0
+    i = open_idx
+    n = len(text)
+    quote = None
+    while i < n:
+        ch = text[i]
+        if quote:
+            if ch == '\\':
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+        elif ch == '/' and i + 1 < n and text[i + 1] == '/':
+            j = text.find('\n', i)
+            i = n if j < 0 else j
+            continue
+        elif ch == '/' and i + 1 < n and text[i + 1] == '*':
+            j = text.find('*/', i)
+            i = n if j < 0 else j + 2
+            continue
+        elif ch in '"\'`':
+            quote = ch
+        elif ch == '(':
+            depth += 1
+        elif ch == ')':
+            depth -= 1
+            if depth == 0:
+                return text[open_idx:i + 1]
+        i += 1
+    return text[open_idx:open_idx + 400]
+
+
+FETCH_RX = re.compile(r'(?<![\w.$#])(?:globalThis\.|window\.)?fetch\s*\(')
+INJECTED_RX = re.compile(r'(?<![\w.$])(?:this\.)?(?:#fetch|doFetch|fetchImpl|fetchFn)\s*\(')
+SIGNAL_RX = re.compile(r'AbortSignal\.timeout|controller\.signal|aborter\.signal|signal\s*[:),]')
+STATUS_RX = re.compile(r'\.ok\b|\.status\b')
+
+
+def js_call_sites():
+    rows = []
+    for (r, rel), text in JS_HTTP.items():
+        b = FILES[(r, rel)]
+        lines = text.split('\n')
+        offs = []
+        o = 0
+        for ln in lines:
+            offs.append(o)
+            o += len(ln) + 1
+        for i, ln in enumerate(lines, 1):
+            s = ln.strip()
+            if s.startswith('//') or s.startswith('*') or s.startswith('/*'):
+                continue
+            for kind, rx in (('fetch', FETCH_RX), ('injected', INJECTED_RX)):
+                for m in rx.finditer(ln):
+                    if quote_open_at(ln, m.start()):
+                        continue
+                    before = ln[:m.start()].rstrip()
+                    if re.search(r'(?:function|async)$', before):
+                        continue  # 함수 선언·메서드 정의
+                    if re.search(r'\)\s*:\s*(?:typeof\s+fetch|Promise\s*(?:<[^>]*>)?\s*;)', ln):
+                        continue  # 타입 선언·인터페이스 시그니처
+                    pos = offs[i - 1] + m.end() - 1  # '(' 위치
+                    call = scan_call(text, pos)
+                    has_signal = bool(SIGNAL_RX.search(call))
+                    endline = text[:pos + len(call)].count('\n') + 1
+                    nxt = '\n'.join(lines[endline - 1:endline + 20])
+                    has_status = bool(STATUS_RX.search(nxt))
+                    rows.append({'bucket': b, 'repo': r, 'rel': rel, 'line': i,
+                                 'kind': kind, 'signal': has_signal, 'status': has_status})
+    return rows
+
+
+CALLS = js_call_sites()
+fetch_calls = [c for c in CALLS if c['kind'] == 'fetch']
+inj_calls = [c for c in CALLS if c['kind'] == 'injected']
+
+
+def bcount(rows):
+    c = collections.Counter(x['bucket'] for x in rows)
+    return {k: c.get(k, 0) for k in ('prod', 'test', 'script', 'demo') if c.get(k, 0)}, sum(c.values())
+
+
+fb, ftot = bcount(fetch_calls)
+ib, itot = bcount(inj_calls)
+print()
+print('[JS-CLIENT] fetch 호출 지점 (Classy vendored 번들 2파일 제외)')
+print(f'  global fetch {ftot} {fb} | 주입 fetch(doFetch·fetchImpl·#fetch·fetchFn) {itot} {ib}'
+      f' | 합 {ftot + itot}')
+prod_by_repo = collections.Counter(c['repo'] for c in CALLS if c['bucket'] == 'prod')
+print(f'  프로덕션 호출 지점 {sum(prod_by_repo.values())}곳 · 리포 {len(prod_by_repo)}곳: '
+      + ', '.join(f'{k} {v}' for k, v in sorted(prod_by_repo.items(), key=lambda kv: (-kv[1], kv[0]))))
+
+http_imp = scan(re.compile(r'''(?:from\s+['"](?:node:)?(https?)['"]|require\(\s*['"](?:node:)?(https?)['"]\s*\))'''), JS_HTTP)
+http_files = {(r, rel) for r, rel, _, _ in http_imp}
+print(f'  node:http(s) 모듈 import/require {len(http_imp)}줄·{len(http_files)}파일 {bucket_counts(http_imp)}')
+http_req = scan(re.compile(r'\b(?:http|https)\.(?:request|get)\s*\(|\btransport\.request\s*\('), JS_HTTP)
+print(f'  http.request·get 호출 {len(http_req)} {bucket_counts(http_req)} '
+      f'sites={[site(r, rel, t, m.start()) for r, rel, t, m in http_req if FILES[(r, rel)] != "test"]}')
+
+axios_call = scan(re.compile(r'\baxios\.(?:get|post|put|patch|delete|request)\s*\('), JS_HTTP)
+axios_mod = scan(re.compile(r'''(?:require\(\s*['"]axios['"]\s*\)|from\s+['"]axios['"])'''), JS_HTTP)
+print(f'  axios 호출 {len(axios_call)} {bucket_counts(axios_call)} '
+      f'sites={[site(r, rel, t, m.start()) for r, rel, t, m in axios_call]}'
+      f' | axios 모듈 참조 {len(axios_mod)} {bucket_counts(axios_mod)}')
+third = scan(re.compile(r'''(?:from|require\()\s*['"](?:undici|got|node-fetch|ky)['"]'''), JS_HTTP)
+print(f'  undici·got·node-fetch·ky 모듈 참조 {len(third)}')
+http_any = re.compile(r'(?<![\w.$#])(?:globalThis\.|window\.)?fetch\s*\(|\b(?:http|https)\.(?:request|get)\s*\(|\baxios\.|transport\.request\s*\(')
+client_files = {k for k, t in JS_HTTP.items() if http_any.search(t)}
+cc = collections.Counter(FILES[k] for k in client_files)
+print(f'  HTTP 클라이언트 호출이 있는 JS/TS 파일 {len(client_files)} {dict(sorted(cc.items(), key=lambda kv: -kv[1]))}')
+
+# ---------------------------------------------------------------------------
+# 2) JS/TS 회복성 — 타임아웃·상태 검사·재시도·User-Agent
+# ---------------------------------------------------------------------------
+
+
+sig_prod_fetch = sum(1 for c in fetch_calls if c['bucket'] == 'prod' and c['signal'])
+sig_prod_inj = sum(1 for c in inj_calls if c['bucket'] == 'prod' and c['signal'])
+sig_test = sum(1 for c in fetch_calls if c['bucket'] == 'test' and c['signal'])
+sig_script = sum(1 for c in fetch_calls if c['bucket'] == 'script' and c['signal'])
+sig_demo = sum(1 for c in fetch_calls if c['bucket'] == 'demo' and c['signal'])
+sta_prod_fetch = sum(1 for c in fetch_calls if c['bucket'] == 'prod' and c['status'])
+sta_prod_inj = sum(1 for c in inj_calls if c['bucket'] == 'prod' and c['status'])
+sta_script = sum(1 for c in fetch_calls if c['bucket'] == 'script' and c['status'])
+sta_demo = sum(1 for c in fetch_calls if c['bucket'] == 'demo' and c['status'])
+sta_test = sum(1 for c in fetch_calls if c['bucket'] == 'test' and c['status'])
+
+ast_sites = scan(re.compile(r'AbortSignal\.timeout\s*\('), JS_HTTP)
+ac_sites = scan(re.compile(r'new AbortController\s*\('), JS_HTTP)
+nostop = [f'{c["repo"]}/{c["rel"]}:{c["line"]}' for c in CALLS
+          if c['bucket'] in ('prod', 'script') and not c['signal']]
+nostatus = [f'{c["repo"]}/{c["rel"]}:{c["line"]}' for c in CALLS
+            if c['bucket'] in ('prod', 'script', 'demo') and not c['status']]
+
+print()
+print('[JS-RESILIENCE] 타임아웃·상태 참조·재시도·User-Agent')
+print(f'  호출 지점에 signal/timeout 포함: prod {sig_prod_fetch + sig_prod_inj}/{len([c for c in CALLS if c["bucket"] == "prod"])} '
+      f'(fetch {sig_prod_fetch}/{len(fetch_calls) and sum(1 for c in fetch_calls if c["bucket"] == "prod")}, '
+      f'주입 {sig_prod_inj}/{sum(1 for c in inj_calls if c["bucket"] == "prod")}) '
+      f'· script {sig_script}/4 · demo {sig_demo}/1 · test {sig_test}/107')
+print(f'  AbortSignal.timeout {len(ast_sites)} {bucket_counts(ast_sites)} '
+      f'sites={[site(r, rel, t, m.start()) for r, rel, t, m in ast_sites if FILES[(r, rel)] != "test"]}')
+ac_prod = [(r, rel, t, m) for r, rel, t, m in ac_sites if FILES[(r, rel)] != 'test']
+print(f'  new AbortController {len(ac_sites)} {bucket_counts(ac_sites)}')
+print(f'  호출 뒤 20줄 안에 응답 상태(.ok·.status) 참조: prod {sta_prod_fetch + sta_prod_inj}/{len([c for c in CALLS if c["bucket"] == "prod"])} '
+      f'(fetch {sta_prod_fetch}, 주입 {sta_prod_inj}) · script {sta_script}/4 · demo {sta_demo}/1 · test {sta_test}/107')
+print(f'  signal 없는 prod/script 호출 {len(nostop)}: {nostop}')
+print(f'  상태 참조 없는 prod/script/demo 호출 {len(nostatus)}: {nostatus}')
+retry_loops = scan(re.compile(r'for\s*\(\s*let attempt'), JS_HTTP)
+retry_loops_nt = [(r, rel, t, m) for r, rel, t, m in retry_loops if FILES[(r, rel)] != 'test']
+print(f'  for (let attempt) 루프 {len(retry_loops)} {bucket_counts(retry_loops)} '
+      f'sites={[site(r, rel, t, m.start()) for r, rel, t, m in retry_loops_nt]}')
+ra_js = scan(re.compile(r'retry-after|retryAfter', re.I), JS_HTTP)
+print(f'  JS Retry-After 언급 {len(ra_js)} {bucket_counts(ra_js)} '
+      f'sites={[site(r, rel, t, m.start()) for r, rel, t, m in ra_js if FILES[(r, rel)] != "test"]}')
+ua_js = scan(re.compile(r'''['"](?:user-agent|User-Agent)['"]\s*:'''), JS_HTTP)
+print(f'  명시 user-agent 헤더 {len(ua_js)} {bucket_counts(ua_js)} '
+      f'sites={[site(r, rel, t, m.start()) for r, rel, t, m in ua_js if FILES[(r, rel)] != "test"]}')
+js429 = scan(re.compile(r'\b429\b'), JS_HTTP)
+print(f'  429 등장 {len(js429)} {bucket_counts(js429)} '
+      f'files(prod)={sorted({f"{r}/{rel}" for r, rel, _, _ in js429 if FILES[(r, rel)] == "prod"})}')
+
+# ---------------------------------------------------------------------------
+# 3) 전송 보안·외부 URL 위생
+# ---------------------------------------------------------------------------
+TLS_OFF_RX = re.compile(r'rejectUnauthorized|NODE_TLS_REJECT_UNAUTHORIZED|danger_accept_invalid_certs|verify\s*=\s*False|InsecureSkipVerify')
+ALL_CODE = dict(JS_HTTP)
+ALL_CODE.update({k: v for k, v in RS.items()})
+ALL_CODE.update({k: v for k, v in PY.items()})
+tls_off_all = scan(TLS_OFF_RX, ALL_CODE)
+tls_off_prod = [(r, rel, t, m) for r, rel, t, m in tls_off_all if FILES[(r, rel)] != 'test']
+tls_off_test = [(r, rel, t, m) for r, rel, t, m in tls_off_all if FILES[(r, rel)] == 'test']
+
+HTTP_LIT_RX = re.compile(r'http://[A-Za-z0-9][A-Za-z0-9.\-]*[A-Za-z0-9]')
+NS_HOST = re.compile(r'^(localhost|127\.0\.0\.1|0\.0\.0\.0|www\.w3\.org|schemas?\.|purl\.org|json-schema\.org|ns\.adobe\.com|'
+                     r'creativecommons|xmlns|validator\.w3\.org|web\.w3\.org|llvm\.org|opensource\.org|www\.apple\.com|'
+                     r'www\.sitemaps\.org|www\.mozilla\.org|github\.com)', re.I)
+lit_nonlocal = []
+for (r, rel), t in ALL_CODE.items():
+    for ln_no, ln in enumerate(t.split('\n'), 1):
+        for m in HTTP_LIT_RX.finditer(ln):
+            host = m.group(0)[7:]
+            if NS_HOST.match(host):
+                continue
+            lit_nonlocal.append((FILES[(r, rel)], f'{r}/{rel}:{ln_no}', m.group(0), ln.strip()[:90]))
+lit_prod = [x for x in lit_nonlocal if x[0] != 'test']
+print()
+print('[TRANSPORT] TLS 검증 비활성·http:// 리터럴·사용자 입력 URL')
+print(f'  TLS 검증 끄기(HTTP·DB 포함) total {len(tls_off_all)} prod/script/demo {len(tls_off_prod)} test {len(tls_off_test)}')
+for r, rel, t, m in tls_off_prod:
+    ln = t[t.rfind('\n', 0, m.start()) + 1:t.find('\n', m.start())]
+    print(f'    {FILES[(r, rel)]} {site(r, rel, t, m.start())}  {m.group(0)}  | {ln.strip()[:70]}')
+print(f'    test sites={[site(r, rel, t, m.start()) for r, rel, t, m in tls_off_test]}')
+print(f'  비-localhost http:// 리터럴 total {len(lit_nonlocal)} prod/script/demo {len(lit_prod)} '
+      f'test {len(lit_nonlocal) - len(lit_prod)}')
+for b, s, u, ln in lit_prod:
+    print(f'    {b} {s}  {u}')
+print(f'  http:// 리터럴 test sites={[x[1] for x in lit_nonlocal if x[0] == "test"]}')
+http_accept = scan(re.compile(r"""protocol\s*!==\s*['"]https:['"]|starts_with\("http://"\)|=== ['"]http:['"]"""), ALL_CODE)
+print(f'  사용자 입력 URL에서 http: 허용/거부 지점 {len(http_accept)} '
+      f'sites={[site(r, rel, t, m.start()) for r, rel, t, m in http_accept if FILES[(r, rel)] != "test"]}')
+
+# ---------------------------------------------------------------------------
+# 4) Rust — reqwest 클라이언트·axum/axum_server 서버
+# ---------------------------------------------------------------------------
+rs_reqwest = scan(re.compile(r'\breqwest::'), RS)
+rs_builder = scan(re.compile(r'reqwest::(?:blocking::)?Client::builder\s*\('), RS)
+rs_new = scan(re.compile(r'reqwest::(?:blocking::)?Client::new\s*\('), RS)
+rs_timeout = scan(re.compile(r'\.timeout\s*\('), RS)
+rs_connect = scan(re.compile(r'\.connect_timeout\s*\('), RS)
+rs_ua = scan(re.compile(r'\.user_agent\s*\('), RS)
+rs_efs = scan(re.compile(r'error_for_status'), RS)
+rs_status = scan(re.compile(r'\.status\(\)\.(?:is_success|is_client_error|is_server_error)|status\(\)\s*==\s*reqwest::StatusCode'), RS)
+rs_send = scan(re.compile(r'\.send\(\)\s*\.await'), RS)
+rs_ra = scan(re.compile(r'RETRY_AFTER|Retry-After|retry_after'), RS)
+rs_429 = scan(re.compile(r'TOO_MANY_REQUESTS|\b429\b'), RS)
+rs_tls_off = scan(re.compile(r'danger_accept_invalid_certs|danger_accept_invalid_hostnames'), RS)
+rs_axum_server = scan(re.compile(r'axum_server::from_tcp'), RS)
+rs_axum_serve = scan(re.compile(r'\baxum::serve\s*\('), RS)
+rs_rustls = []
+for (r, rel), t in TEXTS.items():
+    if rel.endswith('Cargo.toml') and 'rustls-tls' in t:
+        for i, ln in enumerate(t.split('\n'), 1):
+            if 'rustls-tls' in ln:
+                rs_rustls.append((r, rel, i, ln.strip()))
+rs_axum_dep = []
+for (r, rel), t in TEXTS.items():
+    if rel.endswith('Cargo.toml') and re.search(r'^axum\s*=', t, re.M):
+        for i, ln in enumerate(t.split('\n'), 1):
+            if re.match(r'axum\s*=', ln):
+                rs_axum_dep.append((r, rel, i, ln.strip()))
+
+
+def prod_only(rows):
+    return [(r, rel, t, m) for r, rel, t, m in rows if FILES[(r, rel)] == 'prod']
+
+
+rs_prod = lambda rows: len(prod_only(rows))
+rs_timeout_cfg = [x for x in prod_only(rs_timeout) if not x[2][max(0, x[3].start() - 3):x[3].start()].endswith('req')]
+print()
+print('[RUST] reqwest·axum — 설정·상태 검사·재시도·서버')
+print(f'  reqwest:: 참조 {len(rs_reqwest)} {bucket_counts(rs_reqwest)} (prod {rs_prod(rs_reqwest)})')
+print(f'  Client::builder {len(rs_builder)} {bucket_counts(rs_builder)} | Client::new {len(rs_new)} {bucket_counts(rs_new)} '
+      f'sites={[site(r, rel, t, m.start()) for r, rel, t, m in rs_new if FILES[(r, rel)] == "prod"]}')
+print(f'  .timeout( {len(rs_timeout)} {bucket_counts(rs_timeout)} (빌더·요청 설정 {len(rs_timeout_cfg)}, 그 외 req.timeout() 1) '
+      f'| .connect_timeout( {len(rs_connect)} {bucket_counts(rs_connect)} | .user_agent( {len(rs_ua)} {bucket_counts(rs_ua)}')
+print(f'  .send().await {len(rs_send)} {bucket_counts(rs_send)} | error_for_status {len(rs_efs)} {bucket_counts(rs_efs)} '
+      f'| status() 검사 {len(rs_status)} {bucket_counts(rs_status)}')
+ra_prod = prod_only(rs_ra)
+print(f'  Retry-After·retry_after 참조 {len(rs_ra)} {bucket_counts(rs_ra)} '
+      f'sites(고유 파일)={sorted({f"{r}/{rel}" for r, rel, _, _ in ra_prod})}')
+print(f'  TOO_MANY_REQUESTS·429 {len(rs_429)} {bucket_counts(rs_429)} '
+      f'sites={[site(r, rel, t, m.start()) for r, rel, t, m in rs_429 if FILES[(r, rel)] != "test"]}')
+print(f'  danger_accept_invalid_certs {len(rs_tls_off)} | rustls-tls feature {len(rs_rustls)}줄 '
+      f'repos={sorted({x[0] for x in rs_rustls})}')
+print(f'  axum_server::from_tcp {len(rs_axum_server)} {bucket_counts(rs_axum_server)} '
+      f'sites={[site(r, rel, t, m.start()) for r, rel, t, m in rs_axum_server]}')
+print(f'  axum::serve {len(rs_axum_serve)} {bucket_counts(rs_axum_serve)} '
+      f'sites={[site(r, rel, t, m.start()) for r, rel, t, m in rs_axum_serve if FILES[(r, rel)] != "test"]}')
+print(f'  axum Cargo 의존성: {[(r, rel, ln) for r, rel, i, ln in rs_axum_dep]}')
+
+# ---------------------------------------------------------------------------
+# 5) Python — urllib·http.client·aiohttp
+# ---------------------------------------------------------------------------
+
+
+def urlopen_calls():
+    out = []
+    for (r, rel), t in PY.items():
+        for m in re.finditer(r'urllib\.request\.urlopen\s*\(', t):
+            call = scan_call(t, m.end() - 1)
+            out.append((r, rel, t, m, 'timeout' in call))
+    return out
+
+
+uopen = urlopen_calls()
+uopen_to = [x for x in uopen if x[4]]
+py_imports = scan(re.compile(r'^\s*(?:import|from)\s+(urllib\.request|requests|httpx|aiohttp|http\.client)\b', re.M), PY)
+py_httpclient_raw = scan(re.compile(r'http\.client\.(?:HTTP|HTTPS)Connection'), PY)
+py_httpclient_sites = sorted({(r, rel, line_of(t, m.start())) for r, rel, t, m in py_httpclient_raw})
+py_aiohttp = scan(re.compile(r'from\s+aiohttp\s+import|aiohttp\.'), PY)
+print()
+print('[PYTHON] urllib·http.client·aiohttp')
+print(f'  urllib.request.urlopen {len(uopen)} {dict(sorted(collections.Counter(FILES[(r, rel)] for r, rel, *_ in uopen).items()))} '
+      f'| timeout= 지정 {len(uopen_to)} '
+      f'| timeout 없음 sites={[site(r, rel, t, m.start()) for r, rel, t, m, h in uopen if not h]}')
+print(f'  모듈 import {len(py_imports)} {bucket_counts(py_imports)} '
+      f'| http.client 연결 클래스 {len(py_httpclient_sites)}사이트 '
+      f'sites={[f"{r}/{rel}:{ln}" for r, rel, ln in py_httpclient_sites]}'
+      f' (등장 {len(py_httpclient_raw)}회)')
+print(f'  aiohttp 참조 {len(py_aiohttp)} {bucket_counts(py_aiohttp)} '
+      f'sites={[site(r, rel, t, m.start()) for r, rel, t, m in py_aiohttp]}')
+print(f'  requests·httpx import 0 확인: {not any("requests" in m.group(1) or "httpx" in m.group(1) for r, rel, t, m in py_imports)}')
+
+# ---------------------------------------------------------------------------
+# 6) 서버 — 생성·바인딩·CORS·본문 상한·서명·종료
+# ---------------------------------------------------------------------------
+
+
+def split_call_args(call):
+    inner = call[1:-1] if call.endswith(')') else call[1:]
+    args = []
+    depth = 0
+    quote = None
+    i = 0
+    cur = ''
+    while i < len(inner):
+        ch = inner[i]
+        if quote:
+            cur += ch
+            if ch == '\\':
+                cur += inner[i + 1:i + 2]
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+        else:
+            if inner[i:i + 2] == '//':
+                j = inner.find('\n', i)
+                j = len(inner) if j < 0 else j
+                cur += inner[i:j]
+                i = j
+                continue
+            if inner[i:i + 2] == '/*':
+                j = inner.find('*/', i)
+                j = len(inner) if j < 0 else j + 2
+                cur += inner[i:j]
+                i = j
+                continue
+            if ch in '"\'`':
+                quote = ch
+                cur += ch
+            elif ch in '([{':
+                depth += 1
+                cur += ch
+            elif ch in ')]}':
+                depth -= 1
+                cur += ch
+            elif ch == ',' and depth == 0:
+                args.append(cur.strip())
+                cur = ''
+            else:
+                cur += ch
+        i += 1
+    if cur.strip():
+        args.append(cur.strip())
+    return args
+
+
+NET_IMPORT_RX = re.compile(r'''import\s*\{[^}]*\bcreateServer\b[^}]*\}\s*from\s*['"](?:node:)?net['"]''')
+CS_RX = re.compile(r'\bcreateServer\s*\(')
+LISTEN_RX = re.compile(r'\.listen\s*\(')
+
+
+def js_servers():
+    creates = []
+    listens = []
+    for (r, rel), t in JS_HTTP.items():
+        b = FILES[(r, rel)]
+        net_file = bool(NET_IMPORT_RX.search(t))
+        for m in CS_RX.finditer(t):
+            creates.append((b, r, rel, line_of(t, m.start()), 'net' if net_file else 'http'))
+        for m in LISTEN_RX.finditer(t):
+            open_idx = m.end() - 1
+            call = scan_call(t, open_idx)
+            args = split_call_args(call)
+            host_expr = ''
+            if len(args) >= 2:
+                a2 = args[1]
+                if '=>' in a2 or a2.startswith('function') or a2 in ('resolve', 'resolveReady', 'r', 'ready'):
+                    host_expr = ''
+                else:
+                    host_expr = a2
+            kind = 'no-host'
+            if host_expr:
+                if '127.0.0.1' in host_expr:
+                    kind = 'loopback'
+                elif '0.0.0.0' in host_expr:
+                    kind = 'any-default'
+                else:
+                    cands = [x for x in re.finditer(r'(?:const|let|var)\s+' + re.escape(host_expr) + r'\s*=\s*([^\n;]+)', t)
+                             if x.start() < m.start()]
+                    mm = cands[-1] if cands else None
+                    if mm and '127.0.0.1' in mm.group(1):
+                        kind = 'loopback-default'
+                    elif mm and '0.0.0.0' in mm.group(1):
+                        kind = 'any-default'
+                    elif re.search(r'listen\([^\n]*\'127\.0\.0\.1\'', t):
+                        kind = 'loopback-arg'
+                    else:
+                        kind = 'unresolved'
+            listens.append((b, r, rel, line_of(t, m.start()), kind, host_expr.replace('\n', ' ')[:50]))
+    return creates, listens
+
+
+creates, listens = js_servers()
+creates_prod = [x for x in creates if x[0] == 'prod' and x[4] == 'http']
+creates_prod_net = [x for x in creates if x[0] == 'prod' and x[4] == 'net']
+listen_prod = [x for x in listens if x[0] == 'prod' and x[4] != 'net']
+listen_demo_script = [x for x in listens if x[0] in ('demo', 'script')]
+print()
+print('[JS-SERVER] node:http 서버 생성·.listen 바인딩')
+print(f'  createServer(HTTP) prod {len(creates_prod)} '
+      f'sites={[f"{r}/{rel}:{ln}" for _, r, rel, ln, _ in creates_prod]}'
+      f' | net 포트 탐색 {len(creates_prod_net)} '
+      f'sites={[f"{r}/{rel}:{ln}" for _, r, rel, ln, _ in creates_prod_net]}')
+print(f'  createServer 전체 {len(creates)} {dict(sorted(collections.Counter(x[0] for x in creates).items()))}')
+print(f'  .listen prod {len(listen_prod)} 분류 {dict(sorted(collections.Counter(x[4] for x in listen_prod).items()))}')
+for b, r, rel, ln, kind, he in listen_prod:
+    if kind in ('no-host', 'any-default', 'unresolved'):
+        print(f'    {kind:14} {r}/{rel}:{ln}  host={he}')
+print(f'  .listen demo/script {len(listen_demo_script)} 분류 '
+      f'{dict(sorted(collections.Counter(x[4] for x in listen_demo_script).items()))}')
+
+cors_hdr = scan(re.compile(r'access-control-allow-origin'), JS_HTTP)
+cors_star = scan(re.compile(r'''access-control-allow-origin['"]?\s*[:,]\s*['"]\*['"]'''), JS_HTTP)
+body_cap = scan(re.compile(r'BODY_LIMIT|MAX_BODY|maxBody|maxBodyBytes|body_too_large|payload_too_large|request body too large'), JS_HTTP)
+hmac_js = scan(re.compile(r'hmacSha256|HMAC'), JS_HTTP)
+sig_hdr = scan(re.compile(r'x-agentlounge-signature|X-AgentLounge-Signature'), JS_HTTP)
+shutdown_js = scan(re.compile(r'''process\.(?:on|once)\(\s*['"]SIG(?:INT|TERM)'''), JS_HTTP)
+close_js = scan(re.compile(r'\.closeAllConnections'), JS_HTTP)
+hostchk_js = scan(re.compile(r'isLoopbackHostname|hostnameOf\(|function crossSite|crossSite\(req\)'), JS_HTTP)
+print(f'  CORS 헤더 {len(cors_hdr)} {bucket_counts(cors_hdr)} | allow-origin * {len(cors_star)} '
+      f'sites={[site(r, rel, t, m.start()) for r, rel, t, m in cors_star]}')
+print(f'  본문 상한 상수·검사 {len(body_cap)} {bucket_counts(body_cap)} '
+      f'files={sorted({f"{r}/{rel}" for r, rel, _, _ in body_cap})}')
+print(f'  HMAC 서명 코드 {len(hmac_js)} {bucket_counts(hmac_js)} files={sorted({f"{r}/{rel}" for r, rel, _, _ in hmac_js})} '
+      f'| X-AgentLounge-Signature 헤더 {len(sig_hdr)}')
+print(f'  SIGINT/SIGTERM 핸들러 {len(shutdown_js)} {bucket_counts(shutdown_js)} '
+      f'files={sorted({f"{r}/{rel}" for r, rel, _, _ in shutdown_js})}')
+print(f'  closeAllConnections {len(close_js)} {bucket_counts(close_js)} '
+      f'sites={[site(r, rel, t, m.start()) for r, rel, t, m in close_js]}')
+print(f'  Host·Origin 검증 코드 {len(hostchk_js)} {bucket_counts(hostchk_js)} '
+      f'sites={[site(r, rel, t, m.start()) for r, rel, t, m in hostchk_js]}')
+
+# ---------------------------------------------------------------------------
+# 7) 고정값 검증
+# ---------------------------------------------------------------------------
+print()
+print(f'[CHECK] pinned 29 verified == 29 ({len(REPOS) - len(bad_pin) == 29})')
+print(f'[CHECK] code files 1395 == 849 + 442 + 78 + 26 ({len(CODE) == 849 + 442 + 78 + 26})')
+print(f'[CHECK] JS fetch 137 == 25 + 107 + 4 + 1, injected 12 == 12 prod, sum 149 '
+      f'({ftot == 137 and fb == {"prod": 25, "test": 107, "script": 4, "demo": 1} and itot == 12 and ib == {"prod": 12} and ftot + itot == 149})')
+print(f'[CHECK] prod call sites 37 == 25 fetch + 12 injected ({len([c for c in CALLS if c["bucket"] == "prod"]) == 37})')
+print(f'[CHECK] signal coverage prod fetch 14, injected 8 (sum 22); script 1, demo 1, test 0 '
+      f'({sig_prod_fetch == 14 and sig_prod_inj == 8 and sig_prod_fetch + sig_prod_inj == 22 and sig_script == 1 and sig_demo == 1 and sig_test == 0})')
+print(f'[CHECK] status reference prod 36 == 24 + 12; script 4, demo 1, test 97 '
+      f'({sta_prod_fetch == 24 and sta_prod_inj == 12 and sta_prod_fetch + sta_prod_inj == 36 and sta_script == 4 and sta_demo == 1 and sta_test == 97})')
+print(f'[CHECK] AbortSignal.timeout 14 == 13 prod + 1 script ({len(ast_sites) == 14 and len(ast_sites) - 1 == 13})')
+print(f'[CHECK] new AbortController 17 == 11 prod + 5 test + 1 demo ({len(ac_sites) == 17})')
+print(f'[CHECK] http.request prod 1 == streamscope proxy ({len(http_req) == 7 and sum(1 for r, rel, _, _ in http_req if FILES[(r, rel)] == "prod") == 1})')
+print(f'[CHECK] axios 4 == Classy 1 + notify-action-hub 3 ({len(axios_call) == 4})')
+print(f'[CHECK] JS HTTP servers prod 11; listen prod 13 == loopback 10 + any-default/no-host 3 '
+      f'({len(creates_prod) == 11 and len([x for x in listen_prod if x[4] not in ("no-host", "any-default")]) == 10 and len([x for x in listen_prod if x[4] in ("no-host", "any-default")]) == 3})')
+print(f'[CHECK] CORS * 2 == ballroom + streamscope replay; allowlist 1 == spec-studio daemon ({len(cors_star) == 2 and sum(1 for r, rel, _, _ in cors_hdr if FILES[(r, rel)] == "prod") == 3})')
+print(f'[CHECK] TLS 검증 끄기 prod 1 == agent-lounge pg.ts:73; test 1 == streamscope proxy.test '
+      f'({len(tls_off_prod) == 1 and len(tls_off_test) == 1})')
+print(f'[CHECK] Rust reqwest 참조 prod 59, Client::builder prod 12, .timeout( 14(설정 13), .connect_timeout( 5, error_for_status 17 '
+      f'({rs_prod(rs_reqwest) == 59 and rs_prod(rs_builder) == 12 and len(prod_only(rs_timeout)) == 14 and len(rs_timeout_cfg) == 13 and rs_prod(rs_connect) == 5 and rs_prod(rs_efs) == 17})')
+print(f'[CHECK] Rust axum_server::from_tcp 2 == damond.rs; axum::serve prod 6 == damon-relay 1 + cfg(test) 5; danger_accept_invalid_certs 0 '
+      f'({len(rs_axum_server) == 2 and rs_prod(rs_axum_serve) == 6 and len(rs_tls_off) == 0})')
+print(f'[CHECK] Python urlopen 14 == 1 prod + 1 script + 12 test; timeout 12 == 1 + 1 + 10 '
+      f'({len(uopen) == 14 and len(uopen_to) == 12})')
+print(f'[CHECK] JS retry loops: for-let-attempt HTTP 4 == webhook 1 + ksponco 3 (전체 7 중 ballroom catchUp·sqlite-graph-mcp load 2 제외) '
+      f'({len(retry_loops) == 7 and len(retry_loops_nt) == 6})')
+```
+
+
+
+## 3. JS/TS HTTP 클라이언트 — fetch 149곳, 프로덕션 37곳
+
+JavaScript/TypeScript 쪽 HTTP 클라이언트는 사실상 **전역 `fetch` 하나**입니다. 29개 리포 코드에서 `axios` 호출은 4곳뿐이고(`Classy/public/js/classroom.js:17` 의 `axios.get("/images")`, `notify-action-hub/common/notify.js:57`·`:62`·`:68` 의 `axios.post`), `undici`·`got`·`node-fetch`·`ky` 를 import 하는 코드는 **0곳**입니다. `notify-action-hub` 의 7개 액션 `package.json` 이 `axios` 1.21.1 을 선언하지만 실제 호출은 공통 모듈 3곳에 모여 있습니다. HTTP 클라이언트 호출이 있는 JS/TS 파일은 **51개**(프로덕션 24·테스트 21·스크립트 5·데모 1)입니다.
+
+### 3-1. 호출 지점 149곳 — global fetch 137 + 주입 fetch 12
+
+| 버킷 | global `fetch(` | 주입 fetch(`doFetch`·`fetchImpl`·`#fetch`·`fetchFn`) | 합 |
+| --- | ---: | ---: | ---: |
+| 프로덕션 | 25 | 12 | **37** |
+| 테스트 | 107 | 0 | 107 |
+| 스크립트 | 4 | 0 | 4 |
+| 데모 | 1 | 0 | 1 |
+| **합** | **137** | **12** | **149** |
+
+프로덕션 37곳은 **11개 리포**에 흩어져 있습니다 — `damon-chat-desk` 8, `spec-studio` 7, `ksponco-goldentime` 4, `mcp-dual` 4, `agent-lounge` 3, `assignment-map` 3, `damon-agent-core` 3, `agentleak` 2, `agent-ball` 1, `agent-eye` 1, `ballroom` 1.
+
+리포별로 어떤 호출인지가 이 생태계의 성격을 보여 줍니다.
+
+- **`damon-chat-desk` 8곳** — 데스크 UI 가 데몬과 말하는 4개(`src/lib/daemon.ts:367` `/health`, `:376` `/v1/pair`, `:393` `/v1/pair/status`, `:415` `/v1/ws_ticket`)가 `this.doFetch(...)` 주입 호출입니다. 나머지는 `src/lib/detect.ts:34`(2.5초 `AbortController`), `src/lib/openai.ts:69`·`:137`(SSE 스트림), 그리고 주입된 fetch 를 그대로 부르는 래퍼 `src/lib/http.ts:9` 입니다.
+- **`spec-studio` 7곳** — `apps/web/src/model/daemon.ts:223`(`/api/health`, 1.6초), `:420`(`/api/*`, 60초), `packages/publish/src/confluence.ts:230`(`#fetch`, 기본 30초), `packages/ai/src/providers.ts:144`(`fetchImpl`, 60초), `apps/desktop/src/main/index.ts:150`·`:171`·`:276`(스모크 프로브 — 타임아웃 없음).
+- **`ksponco-goldentime` 4곳** — 브라우저 훅 `src/hooks/useGates.ts:19`·`usePattern.ts:19`·`useRecent.ts:35`(10초 데드라인 레이스)와 실시간 주차 API `src/lib/parking.ts:78`(`signal` 주입).
+- **`mcp-dual` 4곳** — `src/http.ts:330`(POST)·`:356`(GET SSE)와 `src/shim.ts:345`(현대 `subscriptions/listen`)·`:379`(레거시 GET 스트림). 두 파일 모두 `AbortController`+`setTimeout` 으로 데드라인을 걸고 스트림 리더까지 `Promise.race` 로 끊습니다.
+- **`agent-lounge` 3곳** — `core/webhook.ts:264`(웹훅 발송, `doFetch`), `src/cli.ts:6`(관리 CLI), `web/src/lib/api.ts:25`(브라우저 UI, `credentials: "same-origin"`, 호출자 `signal`).
+- **`assignment-map` 3곳** — `collector/coldscan.mjs:119`(25초)·`:182`(Kaggle, 타임아웃 없음), `collector/kaggle_fetch.mjs:26`(타임아웃 없음).
+- **`damon-agent-core` 3곳** — `npm/install.js:64`(300초)·`:83`(체크섬 텍스트, 타임아웃 없음), `npm/client.mjs:916`(`fetchFn`, 15초).
+- **`agentleak` 2곳** — `src/scan.ts:115`(robots.txt, 10초), `src/crawl.ts:102`(사이트맵, 10초·`redirect: "manual"`).
+- **`agent-ball` 1곳** — `src/ui/data.ts:13`(로컬 `/api/board`), **`agent-eye` 1곳** — `src/crawl-input.ts:83`(사이트맵), **`ballroom` 1곳** — `src/client.ts:56`(`RoomHttp` 공용 클라이언트, 기본 10초).
+
+`node:http(s)` 모듈 import/require 는 **45줄·43파일**(프로덕션 12줄·테스트 28·데모 4·스크립트 1)이고, 그중 프로덕션의 직접 `http.request`/`get` 호출은 **1곳**뿐입니다 — `streamscope/src/proxy.ts:136` 의 녹화 리버스 프록시 `transport.request(...)`(http/https 를 프로토콜에 따라 고름, `:135`). 나머지 `node:http` 사용은 전부 서버 쪽입니다(§8).
+
+테스트 107곳은 대부분 `createServer` 로 띄운 로컬 서버에 붙는 `fetch` 이고(사설 IP·임시 포트), signal 이 붙은 곳은 0곳입니다 — 테스트 러너 타임아웃에 기대는 구조입니다. 호출 지점 판정에서 제외한 것은 함수 정의(`async fetch(request: Request, ...)` — `agent-lounge/worker/index.ts:47` 의 Workers 진입점), 타입 선언(`damon-chat-desk/src/lib/sw.ts:98` 의 `fetch(request: Request): Promise<Response>;`), 문자열·주석 안의 `fetch(` 입니다.
+
+### 3-2. 래퍼 구조 — 왜 주입 fetch 12곳인가
+
+프로덕션 12곳의 주입 fetch 는 두 부류입니다.
+
+1. **테스트 더블용 `fetchImpl` 옵션** — `ballroom/src/client.ts:18`·`:43`, `damon-chat-desk/src/lib/daemon.ts:102`·`detect.ts:26`·`openai.ts:23`, `spec-studio/packages/ai/src/providers.ts:26`, `spec-studio/packages/publish/src/confluence.ts:51`, `damon-agent-core/npm/client.mjs:83`(`globalThis.fetch` 폴백). 옵션이 없으면 전역 `fetch` 를 그대로 씁니다.
+2. **바인딩 보존 래퍼** — `damon-chat-desk/src/lib/http.ts:7`–`10` 의 `fetcher()` 는 주석에 "전역 `fetch` 를 떼어내 넘기지 말 것 — 브라우저는 전역에 바인딩된다"고 적어 `(input, init) => fetch(input, init)` 로 감쌉니다. 이런 래퍼가 있으면 호출 지점 자체에는 `signal` 이 없어 보이므로, §4의 "signal 없는 18곳" 목록에 `http.ts:9` 가 1곳 들어 있습니다.
+
+## 4. 회복성 — 타임아웃 신호 22/37, 상태 참조 36/37, 재시도 4곳
+
+### 4-1. 타임아웃 — `AbortSignal.timeout` 14, `AbortController` 17
+
+프로덕션 호출 지점 37곳 중 **22곳(59.5%)이 `signal` 이나 `AbortSignal.timeout(...)` 을 인자에 담아 넘깁니다** — global fetch 14/25, 주입 fetch 8/12 입니다. 스크립트는 1/4(`ksponco-goldentime/scripts/aggregate-008.mjs:78`), 데모 1/1, 테스트 0/107 입니다.
+
+타임아웃 수단의 분포는 이렇습니다.
+
+- **`AbortSignal.timeout(` 14곳** (프로덕션 13·스크립트 1): `agent-ball/src/core/linear-adapter.ts:12`(15초), `agent-eye/src/crawl-input.ts:83`(10초), `agentleak/src/crawl.ts:102`(10초), `agentleak/src/scan.ts:118`(10초), `assignment-map/collector/coldscan.mjs:119`(25초), `ballroom/src/client.ts:60`(기본 10초, 호출별 override), `damon-agent-core/npm/client.mjs:921`(15초), `damon-agent-core/npm/install.js:64`(300초), `ksponco-goldentime/scripts/aggregate-008.mjs:78`(120초), `spec-studio/apps/desktop/src/main/daemon.ts:154`(1.5초 `/api/health`), `spec-studio/apps/web/src/model/daemon.ts:225`(1.6초)·`:424`(60초), `spec-studio/packages/ai/src/providers.ts:148`(60초), `spec-studio/packages/publish/src/confluence.ts:234`(기본 30초).
+- **`new AbortController(` 17곳** (프로덕션 11·테스트 5·데모 1): `agent-lounge/core/webhook.ts:261`(4초), `ballroom/src/worker/cli.ts:104`(SIGINT/SIGTERM abort), `damon-chat-desk/src/lib/detect.ts:31`(2.5초), `damon-chat-desk/src/lib/desk.ts:1559`(턴 정지), `ksponco-goldentime/src/hooks/useParking.ts:31`·`useRecent.ts:30`·`src/lib/parking.ts:45`, `mcp-dual/src/http.ts:318`·`:353`, `mcp-dual/src/shim.ts:339`, `streamscope/src/replay.ts:195`(클라이언트 종료 시 리플레이 중단).
+
+값을 보면 **10~15초대가 지배적**입니다. 1.5~2.5초는 로컬 데몬 헬스 프로브, 10초는 스크래퍼·사이트맵·로컬 룸 클라이언트, 15초는 외부 API(Linear·ws_ticket), 25~30초는 수집기·Confluence, 60초는 AI 모델 호출·데몬 장기 요청, 300초는 바이너리 다운로드입니다. `agent-eye/src/crawl-input.ts:83` 과 `agentleak/src/crawl.ts:102` 는 같은 사이트맵 수집 코드를 각자 들고 있어 둘 다 10초·`redirect: "manual"`·5회 리다이렉트 상한·5MB 본문 상한·`<!DOCTYPE`/`<!ENTITY` 거부를 같은 모양으로 씁니다(§10-8).
+
+**signal 이 없는 프로덕션·스크립트 호출 18곳**은 다음과 같습니다.
+
+| 부류 | 호출 지점 | 비고 |
+| --- | --- | --- |
+| 래퍼 통과 | `damon-chat-desk/src/lib/http.ts:9` | 호출자가 `init` 을 그대로 넘김 |
+| 브라우저 훅 | `ksponco-goldentime/src/hooks/useGates.ts:19`·`usePattern.ts:19`, `agent-ball/src/ui/data.ts:13` | 같은 리포의 `useRecent.ts:30`–`35` 는 10초 데드라인을 걸지만 이 셋은 없음 |
+| CLI·스모크 | `agent-lounge/src/cli.ts:6`, `spec-studio/apps/desktop/src/main/index.ts:150`·`:171`·`:276` | CLI·데스크톱 스모크 프로브 |
+| 데몬 클라이언트 | `damon-chat-desk/src/lib/daemon.ts:367`·`:376`·`:393`·`:415` | `detect.ts:30`–`34` 는 2.5초 `AbortController` 를 쓰는데 `daemon.ts` 는 맨 `doFetch` |
+| 수집기·스크립트 | `assignment-map/collector/coldscan.mjs:182`·`kaggle_fetch.mjs:26`, `damon-agent-core/npm/install.js:83`, `ksponco-goldentime/scripts/aggregate-2025.mjs:29`·`collect-history.mjs:13`, `streamscope/scripts/record-demo.mjs:55` | 일부는 재시도 루프·`cache: no-store` 만 있음 |
+
+### 4-2. 상태 참조 — 36/37, 그 1곳은 래퍼
+
+호출 뒤 20줄 안에 `res.ok`·`response.ok`·`.status` 가 나오는 곳은 프로덕션 **36/37** 입니다 — global fetch 24/25, 주입 12/12, 스크립트 4/4, 데모 1/1, 테스트 97/107 입니다. 남은 한 곳은 `damon-chat-desk/src/lib/http.ts:9` 의 래퍼(호출자가 상태를 봅니다)뿐입니다. 패턴은 네 갈래로 갈립니다.
+
+- **`if (!res.ok) throw`** — `agent-ball/src/ui/data.ts:14`, `damon-agent-core/npm/install.js:65`·`:84`, `mcp-dual` 상위(`exchange.status`), `ksponco` 훅 `res.status === 404` 특별 처리(`useGates.ts:21`), `spec-studio/packages/publish/src/confluence.ts:242`, `spec-studio/packages/ai/src/providers.ts:156`(429 → `rate_limited` 코드로 매핑, `:99`).
+- **`status` 를 값으로 돌려주고 호출자가 판단** — `ballroom/src/client.ts:75`–`80`(`expect()` 가 2xx 가 아니면 `ApiError` 로), `mcp-dual/src/http.ts:339`(`{status, headers, messages, ...}`).
+- **상태 코드 분기** — `ballroom/src/hook/gate.ts:68`–`94`(200 허용·428 승인 대기·409 미읽음·그 외 차단, 닿지 않으면 fail-closed `exit 2`), `agentleak/src/crawl.ts:103`–`107`(301/302/303/307/308 만 같은 출처로 따라감).
+- **리다이렉트 금지** — `agent-ball/src/core/linear-adapter.ts:12`(`redirect: 'error'`), `agent-lounge/core/webhook.ts:269`(`redirect: "manual"`), `agentleak`/`agent-eye` 사이트맵(`redirect: 'manual'`).
+
+### 4-3. 재시도 — HTTP 재시도 루프 4곳, JS `Retry-After` 0곳
+
+`for (let attempt` 로 찾은 루프 7곳 중 HTTP 재시도를 하는 곳은 **4곳**입니다.
+
+1. **`agent-lounge/core/webhook.ts:254`–`289`** — `retryDelaysMs` 길이 + 1 = 기본 **3회**(간격 `[300, 900]`ms, `:20`–`21`). 재시도 대상은 **429와 5xx(네트워크 오류 포함)**뿐이고 4xx·3xx 는 즉시 실패(`:276`–`279`)입니다. 재시도 직전 `stillAllowed` 로 권한 재확인(`:258`–`259`), 리다이렉트 미추적(`:269`), 본문 즉시 취소(`:273`)까지 붙어 있습니다. 다만 대기는 고정값이고 `Retry-After` 를 읽지 않습니다.
+2. **`ksponco-goldentime/scripts/aggregate-008.mjs:75`–`92`** — 최대 5회, 실패 시 `cooldown(8000 × (attempt + 1))` 선형 대기, 동시 요청 사이 전역 간격 `MIN_INTERVAL_MS`.
+3. **`ksponco-goldentime/scripts/aggregate-2025.mjs:26`–`45`** — 최대 5회, `8000 × (attempt + 1)`ms, `!res.ok`·네트워크 오류 모두 재시도 후 마지막에 페이지 건너뜀.
+4. **`ksponco-goldentime/scripts/collect-history.mjs:11`–`24`** — 3회, `5000 × (attempt + 1)`ms.
+
+나머지 3곳은 HTTP 재시도가 아닙니다 — `ballroom/src/worker/loop.ts:361` 은 인박스 커서를 따라잡는 폴링 루프, `sqlite-graph-mcp/src/ast.ts:73` 은 파일 로드 재시도, 테스트 1곳은 리트라이 검증용입니다. **지수 백오프·지터를 쓰는 JS HTTP 재시도는 0곳**이고, `Retry-After` 헤더를 읽는 JS 코드도 **0곳**입니다 — `ballroom/src/errors.ts:54`–`57` 은 서버가 429 응답 본문에 `retry_after` 초를 넣어 주는 쪽입니다. `429` 자체는 JS 프로덕션 24회(11파일) 등장하는데 대부분 **서버가 내는 429** 입니다: `agent-lounge/core/http.ts:237`(관리자 키 시도 제한)·`:335`(bootstrap), `agent-lounge/core/service.ts:376`·`:547`(로그인 시도)·`:1265`(대기 요청 상한)·`:2478`(답장 체인 깊이)·`:2492`·`:2505`(메시지 빈도 상한), `ballroom/src/errors.ts:55`–`62`(`rate_limited`·`budget_exhausted`·`loop_detected`). `streamscope/src/faults.ts:12` 은 리플레이에 `error(429)` 를 주입하는 시나리오 문법입니다.
+
+### 4-4. User-Agent — 명시 5사이트, 3개 리포
+
+명시적으로 `user-agent` 헤더를 넣는 곳은 5사이트뿐입니다 — `agent-lounge/core/webhook.ts:234`(`AgentLounge-Webhook/1.0`), `agentleak/src/scan.ts:116`(UA 벡터별로 일부러 바꿔 끼우는 값 — 이 도구의 기능), `assignment-map/collector/coldscan.mjs:119`(Chrome UA 문자열), `assignment-map/collector/coldscan.mjs:182`·`kaggle_fetch.mjs:27`(`assignment-map/1.0`). 나머지는 런타임 기본값(undici 의 `node`, 브라우저 UA, Python `Python-urllib`, `reqwest` 는 기본 UA 없음)에 맡깁니다. Rust 에서 `.user_agent(` 를 쓰는 곳은 `damon-agent-core/src/skills_hub/fetch.rs:100`(`damon-skills/<버전>`) 하나입니다.
+
+## 5. 전송 보안과 URL 위생 — TLS 해제 1, 아웃바운드 http 0
+
+### 5-1. TLS 검증 비활성화 — 프로덕션 1곳, 그것도 HTTP 가 아닌 Postgres
+
+`rejectUnauthorized`·`NODE_TLS_REJECT_UNAUTHORIZED`·`danger_accept_invalid_certs`·`InsecureSkipVerify`·`verify=False` 를 코드 전체에서 찾으면 **2곳**입니다.
+
+- **프로덕션 1곳 — `agent-lounge/runtime/pg.ts:66`–`73`**: `poolConfig()` 가 접속 URL 이 `localhost`·`127.0.0.1`·`::1` 이 아니고 URL 에 `sslmode=` 가 없으면 `ssl: { rejectUnauthorized: false }` 를 켭니다(`:73`). 즉 **HTTP 클라이언트가 아니라 Postgres 연결**이지만, 원격 DB 링크의 인증서 검증을 끄는 동작이라 목록에 남깁니다. 같은 설정에 `connectionTimeoutMillis: 10_000`·`idleTimeoutMillis: 10_000` 은 있습니다.
+- **테스트 1곳 — `streamscope/test/proxy.test.ts:323`**: 자체 서명 HTTPS 업스트림 테스트용 `new https.Agent({ rejectUnauthorized: false })`.
+
+Rust `reqwest` 에 `danger_accept_invalid_certs` 는 0곳이고, 3리포 모두 `default-features = false, features = [..., "rustls-tls", ...]` 로 TLS 백엔드를 rustls 로 고정합니다(`confluence-export-desktop/src-tauri/Cargo.toml:22`, `confluence-studio/src-tauri/Cargo.toml:24`, `damon-agent-core/Cargo.toml:24`). `NODE_TLS_REJECT_UNAUTHORIZED`, Python `verify=False` 도 0곳입니다.
+
+### 5-2. 비-localhost `http://` 리터럴 — 9건 전부 주석·UA·플레이스홀더
+
+프로덕션·스크립트에서 `http://` 리터럴(네임스페이스·라이선스 제외)은 **9건**입니다 — `Classy/public/js/toKorChars.js:5`·`:6`(참조 링크 주석), `agentleak/src/ua.ts:53`(bingbot UA 문자열 안의 `+http://www.bing.com/bingbot.htm`), `ballroom/src/client.ts:28`(오류 메시지 `http://host:port`), `proofshot/src/util.ts:118`(상대 경로 파싱용 `http://proofshot.invalid`), `damon-agent-core/src/mcp_inventory.rs:1188`·`:1189`(`#[cfg(test)]` 모듈 안의 `http://example.com`), `damon-agent-core/src/skills_hub/fetch.rs:345`(`#[cfg(test)]` 안의 `http://plain/http`), `spec-studio/.agents/skills/verify-spec-studio/verifylib.py:308`(테스트용 `Origin: http://evil.example:1`). **실제 요청에 쓰이는 아웃바운드 `http://` 하드코딩은 0건**입니다. 테스트 코드에는 11건이 있고 대부분 로컬 목 서버의 `http://x`·`http://evil.example` 같은 가짜 호스트입니다.
+
+### 5-3. 사용자 입력 URL 에서 `http:` 를 허용하는 지점
+
+하드코딩은 0건이지만, **사용자가 입력한 주소**를 받아 요청을 보내는 쪽은 `http:` 를 허용하는 곳이 있습니다.
+
+- **`https://` 만 허용(올바른 예)** — `agent-lounge/core/webhook.ts:118`. `http:` 는 로컬 개발 예외 `ACR_WEBHOOK_ALLOW_INSECURE=1`(`:117`)일 때만 허용하고, 그때도 사설·루프백 규칙을 다시 적용합니다.
+- **`http:`·`https:` 모두 허용** — `spec-studio/packages/publish/src/confluence.ts:75`(그리고 `:79` 에서 `Basic base64(email:apiToken)` 를 만들고 `:216` 에서 `authorization` 헤더로 보냄), `spec-studio/packages/ai/src/providers.ts:73`(그리고 `x-api-key`/`authorization` 헤더), `confluence-export-desktop/src-tauri/src/confluence/urls.rs:14`(`normalize_base_url` 이 `http://` 를 그대로 유지, `client.rs:38`–`41` Basic 인증), `confluence-studio/src-tauri/src/confluence/client.rs:33`–`39`(스킴 검사 없이 정규화, `:72` `basic_auth`), `streamscope/src/proxy.ts:125`·`:266`(프록시 타깃 — 로컬 앱 녹화용이라 `http:` 가 정상), `agentleak/src/scan.ts:36`·`agentleak/src/crawl.ts:28`(크롤 대상 — `http:` 사이트를 스캔하는 도구라 정상).
+- **`proofshot/examples/livesay-pack/run.mjs:79`** — `http:` 는 `127.0.0.1`·`localhost`·`[::1]` 일 때만 라우트 허용.
+
+즉 **Confluence 클라이언트 3곳과 AI endpoint** 는 사용자가 `http://` 를 입력하면 API 토큰·이메일·API 키가 평문 HTTP 헤더로 나갈 수 있습니다. `spec-studio` 의 오류 문구는 "`https://사이트.atlassian.net` 형식이어야 합니다"라고 안내(`confluence.ts:73`)하지만 코드는 `http:` 도 통과시킵니다. 대부분이 클라우드 Confluence(HTTPS 강제)라 실제 사고 가능성은 낮지만, 규칙을 코드로 한 줄 더 조이면 닫히는 구멍입니다(§11-7).
+
+## 6. Rust — reqwest 59, timeout 설정 13, error_for_status 17
+
+Rust 코드는 3개 리포에 있습니다 — `damon-agent-core`(요청량 대부분), `confluence-studio`, `confluence-export-desktop`. 나머지 20여 리포에는 Rust 가 없습니다.
+
+### 6-1. reqwest 클라이언트 설정
+
+`reqwest::` 참조 **63곳**(프로덕션 59·테스트 4), `reqwest::Client::builder` **12곳**(전부 프로덕션), `reqwest::Client::new` **8곳**(프로덕션 4·테스트 4), `.timeout(` **14** (빌더·요청 설정 13 + `damon-agent-core/src/rpc.rs:3107` 의 `req.timeout()` 접근자 1), `.connect_timeout(` **5**, `.user_agent(` 1, `.send().await` **33**(프로덕션 29), `error_for_status` **17**, `.status()` 검사 **9**(프로덕션 8)입니다.
+
+빌더 12곳의 설정을 나란히 놓으면 이렇습니다.
+
+| 위치 | timeout | connect_timeout | 비고 |
+| --- | --- | --- | --- |
+| `confluence-export-desktop/src-tauri/src/confluence/client.rs:42`–`45` | 30초(최소 5) | **15초** | `max_retries` 5 |
+| `damon-agent-core/src/slack.rs:43`–`47` | 30초 | 10초 | 빌드 실패 시 `Client::new()` 폴백 |
+| `damon-agent-core/src/discord.rs:45`–`49` | 30초 | 10초 | 〃 |
+| `damon-agent-core/src/telegram.rs:90`–`94` | 30초 | 10초 | `getUpdates` 는 `timeout_secs + 10`(`:111`) |
+| `damon-agent-core/src/client.rs:682`–`686` | 15초 | 10초 | `/v1/ws_ticket` 단발 요청 |
+| `damon-agent-core/src/backend/opencode.rs:81`–`84` | 30초 | — | 로컬 opencode 서버 |
+| `damon-agent-core/src/backend/opencode_server.rs:84`–`86` | 5초 | — | 헬스 프로브 |
+| `damon-agent-core/src/bin/damon.rs:301`–`304` | 5초 | — | `damon` CLI 헬스 체크 |
+| `damon-agent-core/src/mcp_inventory.rs:1036`–`1038` | `HTTP_PROBE_TIMEOUT` | — | MCP HTTP 프로브 |
+| `damon-agent-core/src/skills_hub/fetch.rs:99`–`105` | 20초(`FETCH_TIMEOUT_SECS`) | — | `blocking` + `user_agent` |
+| `confluence-studio/src-tauri/src/confluence/client.rs:60`–`62` | 인자 `secs` | — | `with_timeout()` — **호출부 0** |
+| `confluence-studio/src-tauri/src/damon/client.rs:111`–`116` | 1.5초 | — | `/health` 프로브 |
+
+여기에 `confluence-studio/src-tauri/src/confluence/client.rs:54` 의 `reqwest::Client::new()` 가 있습니다 — 타임아웃 없는 기본 클라이언트이고, 그걸 고치는 `with_timeout`(`:59`–`67`)이 정의만 있고 호출되지 않아 **실제 Confluence 요청은 무제한 대기**입니다(§11-1). `damon-agent-core` 의 `Client::new` 3곳(`discord.rs:49`·`slack.rs:47`·`telegram.rs:94`)은 빌더 실패 시 폴백이라 실사용은 아닙니다.
+
+상태 검사는 **`error_for_status()` 17곳**(damon 의 slack·discord·telegram·opencode·damon CLI)과 **`.status()` 직접 검사 8곳**(`confluence-export-desktop` 의 4xx/5xx 분기 `:85`, `confluence-studio` 의 `is_success` `:85`·401/403/404 분기 `:90`–`97`, damon 의 `is_success`/`UNAUTHORIZED`/`TOO_MANY_REQUESTS` 등)입니다. `error_for_status` 를 쓰지 않고 응답 상태를 전혀 보지 않는 `.send().await` 는 남아 있지 않습니다 — 29곳의 `.send().await` 모두 뒤에 `error_for_status` 나 상태 분기가 붙습니다.
+
+### 6-2. 재시도와 `Retry-After` — 두 파일
+
+Rust 에서 `Retry-After`/`retry_after` 를 참조하는 곳은 25줄·3파일(`confluence-export-desktop/src-tauri/src/confluence/client.rs`, `damon-agent-core/src/ratelimit.rs`, 주석 1줄이 있는 `discord.rs:219`)이고, `TOO_MANY_REQUESTS`/`429` 는 21곳입니다.
+
+1. **`damon-agent-core/src/ratelimit.rs:40`–`61`** — 채널 어댑터 공용 `send_with_rate_limit`. `MAX_ATTEMPTS` 4(`:12`), `429` 이면 `Retry-After` 헤더를 `f64` 초로 읽고(`:65`–`75`), 없으면 본문의 `retry_after`(Discord)·`parameters.retry_after`(Telegram)를 읽고(`:78`–`87`), 둘 다 없으면 `1<<(attempt-2)`(1·2·4초, 16초 상한) 폴백(`:50`). 대기는 **`[250ms, 30s]` 로 자릅니다**(`:55`, `:16`·`:20`) — 거대한 `Retry-After` 로 턴이 멈추지 않게. 성공 응답이 `x-ratelimit-remaining: 0` 이면 `x-ratelimit-reset-after` 만큼(최대 15초) **다음 전송을 미리 쉬어** 연속 429 를 줄입니다(`:91`–`104`). 단위 테스트 4개가 헤더·본문 형태·상한·재시도 횟수를 고정합니다(`:117`–`186`).
+2. **`confluence-export-desktop/src-tauri/src/confluence/client.rs:60`–`95`** — `send_with_retry`. 재시도 상태 `RETRY_STATUS = [413, 429, 502, 503, 504]`(`:14`), `max_retries` 5, `Retry-After` 정수 초(`:73`–`79`), 없으면 `2^attempt` 초(최대 60초, `:273`–`276`). **다만 413(요청 과다)이 재시도 목록에 있고, `Retry-After` 에 상한이 없어** 서버가 큰 값을 보내면 오래 잡아둘 수 있습니다(§11-2). 지터도 없습니다.
+3. **`confluence-studio/src-tauri/src/confluence/client.rs`** — 재시도 없음. `429` 도 `ConfluenceError::Api` 로 바로 실패합니다.
+4. **`damon-agent-core/src/skills_hub/fetch.rs:109`–`124`** — GitHub 익명 한도(403·429)를 `FetchError::RateLimited` 로 **타입화**해 재시도하지 않고 알립니다.
+5. **`confluence-export-desktop` 외 `confluence-studio`·damon 클라이언트** — 위의 `send_with_rate_limit` 을 쓰는 채널(slack/discord/telegram)과 `opencode` 백엔드의 일부 조회만 429 를 다룹니다.
+
+### 6-3. Rust 서버 — `damond` 와 `damon-relay`
+
+- **`damon-agent-core/src/bin/damond.rs`** — `axum_server::from_tcp_rustls`(`:270`)와 `axum_server::from_tcp`(`:295`) 두 경로, 즉 TLS(선택)와 평문 둘 다 같은 `Handle` 로 graceful drain 합니다. 기본 바인드는 `127.0.0.1:9470`(`config.rs:385`)이고, **비루프백 바인드면 해결 가능한 `auth_token` 이 없을 때 부팅을 거부**합니다(`damond.rs:160`–`177`). SIGTERM/`ctrl_c` → `graceful_shutdown(5초)` → `cancel_live_turns`(`:262`–`275`, `:286`–`303`, `:306`–`334`). `api.rs` 쪽은 `check_auth` 가 토큰 미설정 + 비루프백이면 fail-closed(`:604`–`610`), Bearer 비교는 `constant_time_eq`(`:620`–`625`), 비루프백에서만 IP 당 토큰 버킷(`:892`–`915`), `/health` 는 비루프백이면 `{"status":"ok"}` 만 노출(`:706`–`716`). `require_token` 도 토큰이 사라진 비루프백이면 503(`:942`–`945`).
+- **`damon-agent-core/src/bin/damon-relay.rs`** — 공개 릴레이. 기본 바인드 `0.0.0.0:8080`(`:154`–`156`), `axum::serve`(`:190`–`194`). IP 당 동시 연결 8·전체 1,024 상한(`:59`–`62`, `:218`–`246`), 등록 첫 프레임 `{"auth": secret}` 10초 제한(`:268`), 터널·클라이언트 유휴 120초, 채널 send 10초·5초 상한(`:66`–`80`), 이름은 영숫자·`.`·`_`·`-` 64자(`:83`–`91`), `DAMON_RELAY_SECRET` 은 선택(`:168`–`170`). 공개 서버인 만큼 표면을 정면으로 다룹니다.
+- **`confluence-studio/src-tauri/Cargo.toml:41`** — `axum` 은 `[dev-dependencies]` 이고 `tests/damon_client.rs:45`–`52` 의 WS 목 서버에만 씁니다.
+- `confluence-export-desktop` 에는 HTTP 서버가 없습니다(Tauri 명령 계층만).
+
+## 7. Python — urlopen 14곳 중 timeout 12, http.client 1곳
+
+Python 코드에서 HTTP 클라이언트는 `urllib.request` 와 `http.client` 뿐입니다. `requests`·`httpx` import 는 **0곳**입니다.
+
+- **`urllib.request.urlopen` 14곳** — 프로덕션 1(`assignment-map/collector/fetch_news.py:87`, `timeout=25`, `User-Agent` 는 `:86` 의 `assignment-map-news/1.0 (+https://github.com/developjik/assignment-map)`), 스크립트 1(`spec-studio/.agents/skills/verify-spec-studio/verifylib.py:103`, 기본 `timeout=2.0`), 테스트 12(`spec-studio/test/e2e/w_*.py`). **`timeout=` 지정은 12/14** 이고, 지정 안 한 2곳은 테스트 `spec-studio/test/e2e/w_queue.py:11`·`w_screens.py:14` 입니다(로컬 127.0.0.1:8787 데몬 목 호출).
+- **`http.client` 1곳** — `damon-agent-core/python/src/damon_agent/client.py:135`–`144`: `ws` URL 을 `http(s)://host/v1/ws_ticket` 로 바꿔 `HTTPSConnection`/`HTTPConnection(..., timeout=15)` 로 POST 합니다. 같은 주석(`:141`–`143`)이 "그 호스트에만 http(s) 로 나가며 http.client 의 소켓 경계가 그 보장을 기계적으로 지킨다"고 적어 두었습니다.
+- **서버 쪽 Python** — `damon-chat-desk/tools/mock-daemon.py:438`·`mock-openai.py:54` 의 `aiohttp` `web.TCPSite(runner, "127.0.0.1", ...)` 두 곳(`tools/` 라 스크립트 버킷), `spec-studio` 검증 스킬의 `python -m http.server ... --bind 127.0.0.1`(`verify.py:356`). 모두 테스트·검증용 루프백 서버입니다.
+- TLS 검증을 끄는 Python 코드(`verify=False` 등)는 0곳입니다.
+
+## 8. 서버 — createServer 11, listen 13, 전면 바인드 3
+
+### 8-1. 서버 생성
+
+`node:http` 의 `createServer(` 로 찾은 HTTP 서버는 프로덕션 **11곳**입니다 — `agent-ball/src/server.ts:40`, `agent-lounge/runtime/node.ts:291`, `ballroom/src/http.ts:39`, `livesay/src/server.ts:80`, `mcp-dual/src/shim.ts:831`, `proofshot/src/serve.ts:49`, `spec-studio/apps/daemon/src/server.ts:626`, `spec-studio/packages/publish/src/testing/mock-confluence.ts:115`, `streamscope/src/proxy.ts:269`, `streamscope/src/replay.ts:112`, `streamscope/src/serve.ts:26`. 여기에 `node:net` 의 포트 탐색 `createServer()` 1곳(`spec-studio/apps/desktop/src/main/daemon.ts:29`, 빈 포트를 찾기만 하고 닫음)과 `Classy/index.js:47` 의 express `app.listen` 이 있습니다. 전체 `createServer(` 는 53곳(프로덕션 12·테스트 36·데모 4·스크립트 1)이고, 테스트가 36곳입니다 — 이 생태계에서 HTTP 서버 코드의 대부분은 테스트 목입니다. `spec-studio/packages/publish/src/testing/mock-confluence.ts` 는 `testing/` 아래라 테스트 버킷 규칙(`test`/`tests`/`e2e`/`fixtures`)에 걸리지 않아 프로덕션으로 잡혔으니, 이 한 곳은 테스트 헬퍼로 읽으면 됩니다.
+
+### 8-2. `listen` 13곳의 바인드 호스트
+
+| 분류 | 수 | 지점 |
+| --- | ---: | --- |
+| 루프백 리터럴 | 6 | `proofshot/src/serve.ts:73`, `mcp-dual/src/shim.ts:847`(`options.host ?? "127.0.0.1"`), `spec-studio/packages/publish/src/testing/mock-confluence.ts:257`, `streamscope/src/proxy.ts:282`, `streamscope/src/replay.ts:116`, `spec-studio/apps/desktop/src/main/daemon.ts:31`(net) |
+| 루프백 기본값 | 3 | `agent-ball/src/server.ts:51`(`:38` `options.host ?? '127.0.0.1'`), `livesay/src/server.ts:86`(`:79`), `spec-studio/apps/daemon/src/server.ts:657`(`:273`) |
+| 루프백 인자 | 1 | `streamscope/src/serve.ts:15` 헬퍼 — 호출부 `:67` 이 `'127.0.0.1'` |
+| 전면(`0.0.0.0`) 기본값 | 1 | `agent-lounge/runtime/node.ts:294` — `:289` `opts.host ?? process.env.ACR_HOST ?? "0.0.0.0"` |
+| host 생략(전면) | 2 | `ballroom/src/main.ts:41`(`server.listen(port, ...)`) · `Classy/index.js:47`(`app.listen(port, ...)`) |
+
+Node.js 는 `host` 를 생략하면 IPv6 가용 시 `::`, 아니면 `0.0.0.0` 에 바인드해 **모든 인터페이스**를 듣습니다. `ballroom/src/main.ts:41` 은 로그에 `http://localhost:${port}` 를 찍지만 실제로는 전면 바인드이고, `agent-lounge/runtime/node.ts:289` 는 기본값이 `0.0.0.0` 인 것을 README(`ACR_HOST` / `PORT` 표)에 그대로 적어 두었습니다(PaaS 배포 용). `Classy/index.js:47` 은 아카이브된 학원 프로젝트입니다. 데모·스크립트의 `listen` 5곳은 전부 `127.0.0.1` 리터럴입니다.
+
+`agent-ball/src/server.ts:75`–`78` 는 `GET`/`HEAD` 만 허용하고, `proofshot/src/serve.ts:117`–`146` 는 `realpath` 로, `livesay/src/server.ts:38`–`45` 는 `normalize` + 허용 루트 prefix 검사로 정적 루트 이탈을 막습니다(EP 49 경로 가드와 같은 코드). `streamscope/src/serve.ts:20` 은 패널 경로 앞에 `randomBytes(24)` 토큰 prefix(`/[토큰]/`)를 붙여 로컬 패널 URL 을 추측 불가로 만듭니다.
+
+## 9. 경계 — CORS 2, 본문 상한 4, Host 검증 1, HMAC 발송 1, graceful shutdown 9파일
+
+### 9-1. CORS — 와일드카드 2, 허용 목록 1
+
+프로덕션 `access-control-allow-origin` 헤더는 **3곳**입니다. EP 49가 응답 헤더 관점에서 센 값(`*` 2 + 화이트리스트 1)과 그대로 같습니다.
+
+- **`ballroom/src/http.ts:474`–`479`** — 모든 JSON 응답과 `OPTIONS` 에 `access-control-allow-origin: *`, `allow-headers: authorization, content-type`. 인증은 `Authorization: Bearer <토큰>`(`:425`–`438`)이라 쿠키가 아니므로 브라우저 교차 출처 호출에 토큰이 자동 전송되지는 않지만, 토큰을 가진 어떤 오리진의 페이지도 API 를 부를 수 있고, 전면 바인드(§8-2)와 겹치면 LAN 에서도 응답합니다.
+- **`streamscope/src/replay.ts:179`** — 리플레이 스트림 응답에 `*`. 리플레이 서버는 기본 127.0.0.1(`:116`)이고 녹화 데이터를 재생만 합니다.
+- **`spec-studio/apps/daemon/src/server.ts:629`–`634`** — 요청 `Origin` 이 허용 목록(`DEFAULT_ORIGINS` 4개 `:44`–`49` + `SPEC_STUDIO_ORIGINS` `main.ts:13`–`17`)에 있을 때만 그 값을 되돌리고 아니면 `null`, `vary: origin`. 허용 목록 밖 `Origin` 은 `:298`–`300`·`:636`–`641` 에서 403 입니다.
+
+### 9-2. 요청 본문 상한 — 서버 4곳 + 런타임 1
+
+| 위치 | 상한 | 방식 |
+| --- | --- | --- |
+| `agent-lounge/core/http.ts:55`·`:60` | 64KB(기본)·4MB(메시지·MCP) | `content-length` 사전 검사(`:130`) + 스트림 상한 `readBounded`(`:140`–`158`) → 413, `reader.cancel()` |
+| `agent-lounge/runtime/node.ts:13`–`15`·`:92`–`115` | 64KB·4MB | Node 어댑터 쪽 별도 상한 — 413 을 먼저 쓰려고 스트림을 이벤트로 멈춤(`:97`–`98` 주석) |
+| `ballroom/src/http.ts:36`·`:482`–`495` | 256KB(`maxBodyBytes` 옵션) | 합계 `size > limit` → 413 `payload_too_large` |
+| `mcp-dual/src/shim.ts:742`–`752` | 8MB | `size > limit` → 413 JSON-RPC 오류 |
+| `spec-studio/apps/daemon/src/server.ts:50`·`:205`–`218` | 40MB | `BODY_LIMIT` 초과 → 413 + `req.destroy()` |
+| `streamscope/src/proxy.ts:72`–`79` | **없음** | `collectBody` 가 청크를 전부 `Buffer.concat` — 상한도 업스트림 타임아웃도 없음 |
+| `Classy/index.js:8`–`9` | `body-parser.json()` 기본 100KB | `multer` 업로드는 `limits` 없음(아카이브) |
+
+`agent-ui-guard/demo/server.ts:86`–`90` 의 `/api/chat` `readBody` 도 상한이 없지만 데모 버킷입니다. 프로덕션 API 중 **본문을 읽고 상한을 두지 않는 곳은 `streamscope` 프록시 하나**입니다(§11-4).
+
+### 9-3. Host·Origin 검증과 DNS 리바인딩
+
+- **`spec-studio/apps/daemon/src/server.ts:52`–`82`·`:291`–`296`** — `Host` 헤더의 호스트 이름을 떼어(`hostnameOf`, 포트 제거) `isLoopbackHostname` 으로 검사하고 아니면 403. 주석이 이유를 정확히 적습니다 — "DNS 리바인딩은 이름이 **무엇으로 해석되는지**만 바꾸지, 브라우저가 보내는 `Host` 는 바꾸지 않는다". `127.0.0.0/8` 과 `*.localhost` 까지 루프백으로 봅니다(`:61`–`67`). 추가로 `x-daemon-token`(`:316`–`320`)과 Origin 허용 목록(`:298`–`300`)을 함께 씁니다.
+- **`agent-lounge/core/http.ts:211`–`226`·`:274`** — 쿠키 인증(`viaCookie`) 상태 변경 요청에 한해 `Sec-Fetch-Site`·`Origin` 을 현재 URL 과 비교하는 `crossSite()` 를 걸어 403. Bearer 요청에는 교차 출처 컨텍스트가 없으므로 적용하지 않습니다.
+- **`agent-lounge/runtime/node.ts:78`–`82`** — `Host` 헤더를 URL 에 넣기 전에 문자 집합(`[A-Za-z0-9.:\-\[\]]`)으로 검증하고 실패 시 `localhost`.
+- **`ballroom/src/http.ts:50`** — `Host` 헤더를 URL 조립에만 쓰고 검증하지 않습니다.
+- `mcp-dual/src/shim.ts` 와 `streamscope` 서버는 Host·Origin 검사를 하지 않지만 기본 바인드가 127.0.0.1 이고, `mcp-dual` 은 세션 ID 외 인증이 없습니다(로컬 stdio 대체용).
+
+### 9-4. 웹훅 HMAC 서명 — 발송 1곳, 수신 검증 0곳
+
+이 29개 리포는 **수신 웹훅 엔드포인트가 하나도 없습니다**(Slack·Discord·Telegram 은 챗봇이 아웃바운드로 API 를 부르거나 텔레그램 `getUpdates` 폴링). 그래서 인바운드 서명 검증 코드는 0곳입니다. 대신 **`agent-lounge` 가 보내는 웹훅에 HMAC-SHA256 서명을 붙입니다**: `X-AgentLounge-Signature: sha256=<hex>`, 메시지는 `` `${X-AgentLounge-Timestamp}.${rawBody}` `` (`core/webhook.ts:215`–`217`·`:238`), 키는 `crypto.subtle` HMAC(`core/crypto.ts:47`–`50`), 비밀은 24~128자(`webhook.ts:161`–`169`), 수신자용 검증 규격은 `core/service.ts:1705` 에 문자열로 문서화되어 있습니다. 수신 측 서명 비교에 쓰라고 `safeEqualHex`(`core/crypto.ts:36`–`41`, 길이 비교 + XOR 누적)를 내보내지만, 이 생태계 안에 그걸 부르는 수신 핸들러는 없습니다. 같은 `safeEqualHex` 는 `/api/cron` 의 `CRON_SECRET` 비교(`core/http.ts:361`)와 관리자 키·오너 코드·참여 요청 비밀 비교(`core/service.ts:247`–`249`, `:372`, `:545`, `:1544`)에 쓰입니다. 반면 `ballroom/src/ballroom.ts:183`–`187` 의 오너 토큰 검사는 sha256 해시를 `===` 로 비교됩니다(해시 비교라 실위험은 낮지만 상수 시간 비교가 아님).
+
+### 9-5. graceful shutdown — 9파일, `closeAllConnections` 3곳
+
+`process.on/once('SIGINT'|'SIGTERM')` 가 있는 파일은 **9개**(프로덕션 14줄·스크립트 8줄)입니다 — `agent-ball/src/cli/run.ts:498`–`499`(`server.close()` 후 exit), `agent-lounge/src/server.ts:28`–`29`(`server.close()` + `runtime.close()`), `agentleak/src/cli.ts:143`–`144`, `ballroom/src/main.ts:73`–`74`(타이머 정리 + `server.close` + `ballroom.close`), `livesay/src/cli.ts:294`–`295`, `spec-studio/apps/daemon/src/main.ts:34`–`35`(`daemon.close()` = `server.close` + store close), `spec-studio/packages/publish/src/testing/mock-confluence-main.ts:14`–`15`, 스크립트 `mcp-dual/bin/cli.ts:280`–`281`(`shim.close()` = `server.close` + `upstream.close`), `streamscope/bin/cli.ts:440`–`441`·`:467`–`472`. `ballroom/src/worker/cli.ts:105`–`110` 는 `['SIGINT','SIGTERM']` 배열을 돌며 `AbortController.abort()` 로 루프를 정리합니다. Rust 는 `damond.rs:314`–`334` 의 `shutdown_signal`(ctrl_c + SIGTERM)이 `graceful_shutdown(5초)` 로 이어집니다. `server.closeAllConnections` 는 프로덕션 3곳 — `streamscope/src/proxy.ts:290`, `replay.ts:127`, `serve.ts:29` — 으로, keep-alive 연결 때문에 종료가 늦어지지 않게 먼저 끊습니다. `damon-relay` 와 `agent-eye` 데모 서버 쪽은 신호 핸들러 없이 프로세스 기본 동작에 맡깁니다.
+
+## 10. 눈에 띄는 사례 — 긍정 8가지
+
+**1) `agent-lounge/core/webhook.ts` — 웹훅 한 건에 SSRF 방어·타임아웃·재시도·서명이 다 붙어 있습니다.** URL 검증 `validateWebhookUrl`(`:106`–`145`)은 `https:` 만 허용하고(`:118`, 로컬 예외는 `allowInsecure` 뿐), 사용자 정보·프래그먼트·한 글자 호스트를 거부하며, IPv4 사설·루프백·CGNAT·링크로컬(클라우드 메타데이터 169.254.169.254 포함)·멀티캐스트 대역(`:39`–`54`)과 IPv6 고유 로컬·링크로컬·NAT64·문서 대역(`:83`–`100`)을 막습니다. 발송 `sendWebhook`(`:224`–`291`)은 `AbortController` + 4초 타이머(`:226`, `:261`–`262`), `redirect: "manual"`(`:269`), 응답 본문 즉시 취소(`:273`), 2xx 만 성공(`:274`), **429·5xx 만** `[300, 900]`ms 간격으로 재시도(`:20`–`21`, `:276`–`288`), 재시도 직전 권한 재확인(`:258`–`259`), 발송 직전 DNS 재해석으로 사설 IP 차단(`:240`–`253`), `X-AgentLounge-Signature` HMAC-SHA256(`:231`, `:238`), `user-agent`(`:234`)까지 들어 있습니다. 빠진 것은 `Retry-After` 해석과 지터뿐입니다(§11-9).
+
+**2) `agent-lounge/core/http.ts` — 요청 본문 상한을 "헤더 + 스트림" 두 겹으로, 인증 비교는 상수 시간으로.** `MAX_BODY` 64KB·`MAX_MESSAGE_BODY` 4MB(`:55`, `:60`)로 `content-length` 를 먼저 보고(`:130`) 아니면 스트림을 상한까지만 읽어 넘치면 `reader.cancel()` 후 413(`:140`–`158`)입니다. `CRON_SECRET` 은 해시를 `safeEqualHex` 로 비교(`:361`, `crypto.ts:36`–`41`), 쿠키 인증 상태 변경 요청에는 `crossSite()` (`:211`–`226`, `:274`)로 CSRF 를 막고, 관리자 키 실패는 IP 당 세어 429(`:227`–`242`, `:335`), 클라이언트 IP 는 프록시 헤더에서 문자 집합을 검증해 뽑습니다(`:179`–`185`). 같은 코어를 Node(`runtime/node.ts`)·Cloudflare Worker(`worker/index.ts`)·프리뷰 배포(`worker/index.ts:47`–`70` 자격 증명 검사)가 공유합니다.
+
+**3) `spec-studio/apps/daemon/src/server.ts` — `Host` 헤더로 DNS 리바인딩을 막고 CORS 를 허용 목록으로 좁힙니다.** `:52`–`58` 주석이 "리바인딩은 이름이 **무엇으로 해석되는지**만 바꾸고 브라우저가 보내는 `Host` 는 `evil.example:8787` 그대로"라는 이유를 적어 두었고, `hostnameOf`(`:74`–`83`)와 `isLoopbackHostname`(`:61`–`67`)로 요청 처리 첫머리에 403(`:293`–`296`). Origin 허용 목록(`:44`–`49`, `:274`)은 응답 `access-control-allow-origin`(`:629`–`634`)과 403(`:298`–`300`) 양쪽에 쓰고 `vary: origin` 을 붙입니다. `x-daemon-token`(`:316`–`320`), 본문 40MB 상한(`:50`, `:205`–`218`), SIGINT/SIGTERM 정리(`main.ts:34`–`35`)가 같은 테두리입니다.
+
+**4) `mcp-dual/src/http.ts`·`shim.ts` — 스트림 응답 리더까지 데드라인으로 끊습니다.** `postJsonRpc`(`http.ts:318`–`350`)는 `AbortController` + `setTimeout` 으로 요청 전체를 제한하고, `readResponseBody`(`:264`–`320`)는 SSE 읽기마다 `Promise.race` 로 같은 데드라인을 갈라 타임아웃 시 `reader.cancel()` 후 `timedOut: true` 를 돌려줍니다. `getEndpoint`(`:353`–`373`)는 첫 청크만 1초 안에 받고 바로 취소합니다. shim 서버는 `readBody` 8MB 상한(`shim.ts:742`–`752`)→ 413 JSON-RPC 오류, 기본 바인드 `127.0.0.1`(`:847`), `close()` 에서 `server.close` + `upstream.close`(`:864`–`868`), 종료 신호 처리(`bin/cli.ts:280`–`281`)입니다.
+
+**5) `damon-agent-core/src/ratelimit.rs` — 429 의 `Retry-After` 를 헤더·본문·폴백 세 갈래로 읽고 상한을 겁니다.** 채널 공용 `send_with_rate_limit`(`:40`–`61`)은 `Retry-After` 헤더(f64 초, `:65`–`75`) → 본문 `retry_after`·`parameters.retry_after`(`:78`–`87`) → 지수 1·2·4초(`:50`, 최대 16초) 순으로 기다리고 `[250ms, 30s]` 로 자릅니다(`:55`, `:16`·`:20`). `x-ratelimit-remaining: 0` 이면 `reset-after` 만큼(최대 15초) 다음 전송을 미리 쉽니다(`:91`–`104`). Slack·Discord·Telegram 클라이언트는 모두 `connect_timeout 10초` + `timeout 30초`(`slack.rs:43`–`47`, `discord.rs:45`–`49`, `telegram.rs:90`–`94`; 텔레그램 폴링은 `timeout_secs + 10` `:111`)이고 주석이 이유("멈춘 TCP 연결이 send 를 영원히 붙잡으면 채팅 브리지가 죽는다")를 남깁니다.
+
+**6) `damon-agent-core/src/bin/damond.rs`·`api.rs` — 원격 바인드를 스스로 거부합니다.** 비루프백 바인드는 해결 가능한 `auth_token` 이 없으면 부팅을 거부(`damond.rs:160`–`177`)하고, TLS 는 rustls(`:249`–`254`)로 선택, SIGTERM/ctrl_c 는 `graceful_shutdown(5초)` 후 진행 중 턴 정리(`:262`–`275`, `:306`–`334`). `api.rs` 는 WS 인증을 Bearer 또는 1회용 티켓으로 하고(`:594`–`630`, 티켓은 `remove` 로 소비해 재사용 불가), 비루프백인데 토큰이 사라진 경우 fail-closed(`:609`, `:942`–`945`), 비루프백에서만 IP 당 토큰 버킷(`:892`–`915`), `/health` 는 비루프백이면 버전·백엔드 목록을 숨깁니다(`:706`–`716`).
+
+**7) `damon-agent-core/src/bin/damon-relay.rs` — 공개 릴레이가 자기 표면을 수치로 묶습니다.** 기본 `0.0.0.0:8080`(`:154`–`156`)이지만 IP 당 동시 연결 8·전체 1,024 상한(`:59`–`62`)을 `/register`·`/connect` 양쪽에서 확인하고, 등록 첫 프레임 `{"auth": secret}` 은 10초 안에(`:268`), 터널·클라이언트 유휴는 120초(`:75`–`80`)에 끊으며, 채널 send 는 10초/5초 상한(`:66`–`71`), 이름은 64자 문자 집합으로 제한(`:83`–`91`)합니다. 등록 비밀 `DAMON_RELAY_SECRET` 은 선택이고, 없으면 경고 대신 로그 한 줄만 남깁니다(`:168`–`170`) — E2E 핸드셰이크가 별도로 인증하기 때문입니다.
+
+**8) 작은 외부 호출을 좁게 잠근 세 곳.** `agent-ball/src/core/linear-adapter.ts:7`–`35` 은 엔드포인트를 `https://api.linear.app/graphql` 로 고정하고, `redirect: 'error'`·15초 타임아웃(`:12`)·8MB 스트림 상한(`:25`)·`!response.ok` 검사(`:16`)·"쓰기는 재시도하지 않는다" 주석(`:6`)·토큰 CRLF 거부(`:8`)를 한 함수에 모았습니다. `agentleak/src/crawl.ts:100`–`110`(그리고 같은 코드를 가진 `agent-eye/src/crawl-input.ts:81`–`91`)는 사이트맵을 `redirect: 'manual'` 로 받아 **같은 출처만** 5회까지 따라가고, 10초 타임아웃·5MB 상한·`<!DOCTYPE`/`<!ENTITY` 거부를 겁니다. `streamscope/src/proxy.ts:125`–`131`·`:266`–`270` 은 타깃 프로토콜을 `http:`·`https:` 로 제한하고 `clientError` 에 소켓을 끊으며(`:281`), 클라이언트가 닫으면 업스트림을 파괴(`:241`–`243`)하고, 녹화본 헤더에서 `authorization`·`cookie`·`x-api-key` 를 마스킹(`:82`–`97`)합니다. `streamscope/src/serve.ts:20` 의 세션 토큰 prefix(`randomBytes(24)`)도 같은 결입니다.
+
+## 11. 개선 후보와 트레이드오프 10가지
+
+1. **`confluence-studio/src-tauri/src/confluence/client.rs:54` 의 `reqwest::Client::new()` 를 `with_timeout` 이 실제로 쓰는 클라이언트로 바꾸십시오.** `with_timeout`(`:59`–`67`)이 정의만 있고 호출부가 없어 모든 Confluence 요청이 타임아웃 0(무한)입니다. 같은 함수의 `_links.next` 처리(`:101`–`109`, `:120`)도 절대 URL 을 그대로 받아 `basic_auth`(`:72`)를 실어 보내므로, **같은 사이트 오리진일 때만 따라가도록** 검사하면 같이 닫힙니다. 트레이드오프: 호출부마다 `with_timeout(30)` 을 넘기는 대신 `ConfluenceClient::new` 에서 기본 `connect_timeout 10초 + timeout 30초` 를 두면 실수할 여지가 없습니다.
+2. **`confluence-export-desktop/src-tauri/src/confluence/client.rs:14` 의 `RETRY_STATUS` 에서 413 을 빼고 `Retry-After` 에 상한·지터를 두십시오.** 413 Payload Too Large 는 재시도해도 변하지 않는데 최대 5회(1+2+4+8+16초, 31초)를 더 기다립니다. `:73`–`79` 는 `Retry-After` 를 `u64` 초로만 읽고 상한이 없어 큰 값이 오면 오래 잠듭니다 — `damon-agent-core/src/ratelimit.rs:55` 처럼 `60초` 정도로 clamp 하고, HTTP-date 형식은 폴백으로 넘기고, 지터 ±20% 를 더하는 편이 좋습니다. 트레이드오프: 상한을 걸면 서버가 요구한 시간보다 일찍 재시도할 수 있어 429 를 한 번 더 받을 수 있습니다.
+3. **`agent-lounge/runtime/pg.ts:66`–`73` 의 `ssl: { rejectUnauthorized: false }` 를 없애거나 `sslmode` 로 넘기십시오.** 지금은 원격 Postgres URL 에 `sslmode=` 가 없으면 인증서 검증을 끈 TLS 를 켭니다(암호화는 되지만 MITM 을 구분하지 못함). `PGSSLMODE=verify-full`·CA 환경변수를 기본으로 하고, 검증을 끄는 것은 명시적 옵션으로 두십시오. 트레이드오프: 관리형 Postgres 는 대부분 시스템 CA 로 검증되지만, 사설 CA 를 쓰는 곳은 CA 파일을 넘겨야 연결됩니다.
+4. **`streamscope/src/proxy.ts:72`–`79` 의 `collectBody` 에 상한을, `:136`–`146` 의 업스트림 요청에 타임아웃을 두십시오.** 요청 본문을 상한 없이 `Buffer.concat` 하고 업스트림 응답도 `setTimeout` 없이 기다립니다(클라이언트가 끊으면 `:241`–`243` 가 정리). `agent-lounge` 의 64KB·`mcp-dual` 의 8MB 처럼 상한을 두고 초과 시 413, 업스트림엔 스트리밍 응답을 고려해 유휴 타임아웃(`setTimeout` 60~120초)을 거는 편이 좋습니다. 트레이드오프: 큰 업로드를 녹화하려면 상한을 옵션으로 열어야 하고, 스트리밍 응답이 긴 LLM 호출은 유휴 기준이어야 합니다.
+5. **`damon-chat-desk/src/lib/daemon.ts:366`–`422` 의 네 fetch(`/health`·`/v1/pair`·`/v1/pair/status`·`/v1/ws_ticket`)에 signal 을 붙이십시오.** 같은 리포 `detect.ts:30`–`34` 는 `AbortController` + 2.5초를 쓰는데 `daemon.ts` 쪽은 맨 `doFetch` 라 데몬이 응답을 멈추면 페어링·티켓 발급이 멈춥니다. 헬스 2.5초, 페어·티켓 10~15초면 충분합니다. 트레이드오프: 없음.
+6. **`notify-action-hub/common/notify.js:56`–`69` 의 `axios.post` 에 `{ timeout: 10_000 }` 을 넘기십시오.** axios 기본 타임아웃은 0(무한)이라 웹훅 수신지가 응답을 안 주면 GitHub Actions 잡이 러너 타임아웃까지 붙잡힙니다. 세 호출 모두 같은 옵션 한 줄이면 됩니다. 트레이드오프: 아주 느린 Slack·Discord 응답(수 초)은 그대로 통과하므로 실패율 영향은 작습니다.
+7. **사용자 입력 base URL 에서 `http:` 를 루프백이 아니면 거부하십시오.** `spec-studio/packages/publish/src/confluence.ts:75`(Basic 이메일:토큰), `spec-studio/packages/ai/src/providers.ts:73`(API 키 헤더), `confluence-export-desktop/src-tauri/src/confluence/urls.rs:14`, `confluence-studio/src-tauri/src/confluence/client.rs:33`–`39` 이 모두 `http://` 를 받아 자격 증명을 평문으로 보낼 수 있습니다. `agent-lounge/core/webhook.ts:118` 이 이미 쓰는 패턴(`https:` 만, 로컬만 예외)을 그대로 옮기면 됩니다. 트레이드오프: 사내 Confluence Server 가 평문 HTTP 로 돌면 막히므로 `localhost`·`127.0.0.1` 예외 또는 명시 옵션을 두십시오.
+8. **기본 바인드와 로그를 맞추십시오.** `ballroom/src/main.ts:41` 은 host 를 생략해 전면(`::`/`0.0.0.0`)에 바인드하면서 `http://localhost` 를 찍고, `agent-lounge/runtime/node.ts:289` 는 `ACR_HOST` 기본 `0.0.0.0`(문서화됨), `Classy/index.js:47` 도 host 를 생략합니다. `BALLROOM_HOST` 기본 `127.0.0.1`(전면은 `0.0.0.0` 명시)로 바꾸거나 최소한 실제 바인드 주소를 로그에 찍으십시오. `ballroom/src/http.ts:474`–`479` 의 `access-control-allow-origin: *` 도 Bearer 토큰 API 에 그대로 붙어 있으니, 공개 배포가 아니라면 허용 오리진 옵션(`spec-studio` 데몬처럼)을 두는 편이 낫습니다. 트레이드오프: 공개 서버로 쓰는 사용자는 `0.0.0.0` 을 명시해야 합니다(설계 의도가 "public server you run"이므로 문서에 그대로 적으면 됨).
+9. **남은 무타임아웃 fetch 와 고정 대기를 정리하십시오.** `agent-lounge/src/cli.ts:6`, `spec-studio/apps/desktop/src/main/index.ts:150`·`:171`·`:276`, `ksponco-goldentime/scripts/aggregate-2025.mjs:29`·`collect-history.mjs:13`, `ksponco-goldentime/src/hooks/useGates.ts:19`·`usePattern.ts:19`, `agent-ball/src/ui/data.ts:13`, `damon-agent-core/npm/install.js:83` 에 `AbortSignal.timeout`(또는 훅은 `useRecent.ts:30`–`35` 처럼 `AbortController`+데드라인)을, `webhook.ts:20`–`21` 과 `ksponco` 스크립트의 고정·선형 대기에 `Retry-After`(clamp)와 지터를 더하십시오. 트레이드오프: 다시 보내는 시점이 흩어져 로그 정렬이 흐려지지만, 429 가 몰리는 순간을 줄입니다. (`spec-studio/test/e2e/w_queue.py:11`·`w_screens.py:14` 의 `urlopen` 은 로컬 데몬 목이고 테스트라 낮은 우선순위.)
+10. **상수 시간 비교를 한 줄씩 더: `ballroom/src/ballroom.ts:186`·`spec-studio/apps/daemon/src/server.ts:318`.** 토큰·해시를 `===`·`!==` 로 비교합니다. 해시 끼리 비교(ballroom)이고 로컬 데몬(spec-studio)이라 실위험은 낮지만, `agent-lounge` 의 `safeEqualHex` 같은 함수를 쓰면 비용이 거의 없습니다. 트레이드오프: 없음.
+
+## 12. 개선 우선순위 10줄
+
+1. **`confluence-studio/src-tauri/src/confluence/client.rs:54` 무타임아웃 `Client::new` → `connect_timeout`+`timeout` — `with_timeout` 미사용.** 요청 하나가 멈추면 Tauri 명령이 무한 대기하는 유일한 곳.
+2. **같은 파일 `:101`–`109`·`:120` `_links.next` 절대 URL 에 `basic_auth` 추적 허용 → 같은 오리진만.** 자격 증명이 다른 호스트로 나갈 수 있는 경로.
+3. **`confluence-export-desktop/src-tauri/src/confluence/client.rs:14` 413 재시도 제거 + `:73`–`79` `Retry-After` 상한.** 최대 31초 이상 헛돌 수 있음.
+4. **`agent-lounge/runtime/pg.ts:73` `rejectUnauthorized: false` 제거.** 원격 DB TLS 인증서 검증 해제.
+5. **`streamscope/src/proxy.ts:72`–`79` 본문 상한 + `:136`–`146` 업스트림 타임아웃.** 무제한 버퍼링·무한 대기.
+6. **`damon-chat-desk/src/lib/daemon.ts:366`–`422` 네 fetch 에 signal.** 헬스·페어링 멈춤 방지.
+7. **`notify-action-hub/common/notify.js:56`–`69` axios `timeout: 10_000`.** CI 잡 무한 대기 방지.
+8. **`spec-studio/packages/publish/src/confluence.ts:75`·`packages/ai/src/providers.ts:73`·`confluence-export-desktop/src-tauri/src/confluence/urls.rs:14`·`confluence-studio/src-tauri/src/confluence/client.rs:33`–`39` `http:` 를 루프백 외 거부.** 자격 증명 평문 전송 차단.
+9. **`ballroom/src/main.ts:41` 기본 바인드·로그 정리, `agent-lounge/src/cli.ts:6` 등 남은 무타임아웃 fetch 에 `AbortSignal.timeout`, 웹훅·수집 스크립트 대기에 `Retry-After`·지터.**
+10. **스냅샷 갱신 때 `ep55_audit.py` 를 다시 돌려 `29 == 29`·`1,395 == 849 + 442 + 78 + 26`·`137 == 25 + 107 + 4 + 1`·`12 == 12`·`149 == 137 + 12`·`37 == 25 + 12`·`22 == 14 + 8`·`36 == 24 + 12`·`14 == 13 + 1`·`17 == 11 + 5 + 1`·`4 == Classy 1 + notify 3`·`11 == createServer`·`13 == 10 + 3`·`2 == CORS *`·`1 == TLS off prod`·`59 / 12 / 14(13) / 5 / 17`(Rust)·`2 / 6`(axum)·`14 / 12`(Python)·`7 / 6`(retry loops)의 `[CHECK]` 17개와 고정값을 재확인.**
+
+## 13. 검증 방법과 한계
+
+- **범위**: 2026-12-23 12시 30분경 KST, `developjik` 공개·비포크 리포 29개 기본 브랜치 `HEAD` — `Classy` `eb87864`(아카이브) · `agent-ball` `95bc496` · `agent-eye` `dc86884` · `agent-lounge` `8aa0edd` · `agent-ui-guard` `86d511f` · `agentleak` `e6c19f5` · `assignment-map` `fe4c1e9` · `ballroom` `a5b54f1` · `confluence-export-desktop` `4b1e055` · `confluence-studio` `f5e750d` · `damon-agent-core` `236f041` · `damon-chat-desk` `bbf0d74` · `developjik` `3ce4437` · `developjik-bootcamp-archives` `adce651` · `developjik-examy-archives` `99fe03b` · `developjik.dev` `462e8b3` · `harness-bench` `00d4c26` · `homebrew-tap` `a12e9e9` · `ksponco-goldentime` `94fb31a` · `livesay` `d2d3ccf` · `mcp-dual` `04d2c82` · `notify-action-hub` `59c230f` · `plugin` `8ce937e` · `plugin-tools` `824245d` · `proofshot` `f5bb449` · `skelekit` `9743580` · `spec-studio` `6cebcbd` · `sqlite-graph-mcp` `45db35b` · `streamscope` `cab5e71`.
+- **확인 방법**: 29개 리포를 §2의 `pinned-repos.txt` SHA로 얕게 클론해 체크아웃하고, 이 글 §2 코드 블록에서 `ep55_audit.py`(626줄)를 그대로 추출해 실행한 **93줄 출력**이 본문 수치와 일치함을 확인했습니다 — `[SCOPE] pinned repos 29 | HEAD SHA verified 29/29 | mismatch []`, `[SCOPE] tracked files 2937 | non-vendor entries 2720 (files 2704, submodule dirs 16) | buckets {'prod': 1568, 'test': 503, 'doc': 490, 'script': 107, 'demo': 36}`, `[SCOPE] code files 1395 {'prod': 849, 'test': 442, 'script': 78, 'demo': 26} | lines 298487 | bytes 12007733 | repos with prod code 24`, `global fetch 137 {'prod': 25, 'test': 107, 'script': 4, 'demo': 1} | 주입 fetch ... 12 {'prod': 12} | 합 149`, `프로덕션 호출 지점 37곳 · 리포 11곳`, `AbortSignal.timeout 14 {'prod': 13, 'script': 1}`, `new AbortController 17 {'demo': 1, 'prod': 11, 'test': 5}`, `429 등장 73 {'demo': 4, 'prod': 24, 'script': 4, 'test': 41}`, `sig ... prod 22/37 ... script 1/4 · demo 1/1 · test 0/107`, `상태 ... prod 36/37 ... script 4/4 · demo 1/1 · test 97/107`, `TLS 검증 끄기 ... total 2 prod/script/demo 1 test 1`, `비-localhost http:// 리터럴 total 20 prod/script/demo 9 test 11`, `reqwest:: 참조 63 {'prod': 59, 'test': 4}`, `Client::builder 12 {'prod': 12} | Client::new 8 {'prod': 4, 'test': 4}`, `.timeout( 14 ... (빌더·요청 설정 13, ...) | .connect_timeout( 5 | .user_agent( 1`, `error_for_status 17 {'prod': 17}`, `axum_server::from_tcp 2`, `axum::serve 27 {'prod': 6, 'test': 21}`, `urllib.request.urlopen 14 {'prod': 1, 'script': 1, 'test': 12} | timeout= 지정 12`, `http.client 연결 클래스 1사이트 sites=['damon-agent-core/python/src/damon_agent/client.py:135'] (등장 2회)`, `createServer(HTTP) prod 11 ... net 포트 탐색 1`, `.listen prod 13 분류 {'any-default': 1, 'loopback': 6, 'loopback-arg': 1, 'loopback-default': 3, 'no-host': 2}`, `CORS 헤더 4 {'prod': 3, 'test': 1} | allow-origin * 2`, `본문 상한 상수·검사 19 ... files=['agent-lounge/core/http.ts', 'agent-lounge/runtime/node.ts', 'ballroom/src/http.ts', 'mcp-dual/src/shim.ts', 'spec-studio/apps/daemon/src/server.ts']`, `SIGINT/SIGTERM 핸들러 22 {'prod': 14, 'script': 8}`, `closeAllConnections 13 {'demo': 1, 'prod': 3, 'script': 1, 'test': 8}`, 그리고 `[CHECK]` 17개가 모두 True였습니다. 같은 스크립트를 `PYTHONHASHSEED` 0·1·42·12345로 네 번 돌려 출력 93줄의 sha256이 모두 같은 것도 확인했습니다. 본문의 `repo/path:line` 인용 토큰은 전부 실존 파일과 줄 범위를 대조했습니다.
+- **확인하지 못한 것·한계**: (1) **정적 분석**입니다 — 서버를 띄우거나 테스트를 실행해 타임아웃·재시도 동작을 확인한 것이 아니고, 의존성 설치 뒤 생성물(`dist/`·`node_modules/`)은 보지 않았습니다. (2) **JS 호출 지점 수는 휴리스틱**입니다 — 따옴표·주석·함수 정의·타입 시그니처를 제외하고 괄호 균형으로 호출 본문을 잘랐지만, `globalThis["fetch"]` 같은 동적 접근, 별칭 재할당(`const f = fetch; f(...)`), `undici.request` 같은 저수준 호출은 놓칩니다. 주입 fetch 는 `doFetch`·`fetchImpl`·`#fetch`·`fetchFn` 네 이름만 잡으므로 그 밖의 래퍼 이름은 빠집니다. (3) **signal 판정은 호출 본문 안의 문자열**만 봅니다 — 호출자가 미리 만든 변수(`signal: s`)도 `signal` 이 보이므로 잡히지만, 래퍼가 내부에서 타임아웃을 걸거나 호출 뒤에 `AbortSignal.any` 로 합치는 경우는 "signal 없음"으로 셉니다. 그래서 "signal 22/37"은 **명시적 신호의 하한**으로 읽어야 합니다. (4) **상태 참조 36/37 은 "호출 뒤 20줄 안에 `.ok`·`.status` 가 있는지"** 라는 근사입니다 — 의미상 검사인지 로그인지 구분하지 않습니다. (5) **Rust 수치는 `#[cfg(test)]` 모듈을 버킷상 프로덕션으로 잡습니다** — `http://example.com` 2건(`mcp_inventory.rs:1188`–`1189`)·`axum::serve` 5건(discord·slack)은 `#[cfg(test)]` 안이라는 것을 코드로 확인해 본문에서 따로 표시했습니다. `reqwest::` 참조 63은 등장 횟수이고 주석·문서 주석의 언급도 포함합니다(`ratelimit.rs` 등). (6) **`listen` 호스트 분류**는 `host` 식별자에 대해 같은 파일에서 listen 줄 직전의 마지막 `const host = ...` 할당을 찾아 판정합니다 — 헬퍼·설정 파일에서 넘어오는 호스트는 놓칠 수 있고(`streamscope/src/serve.ts:15` 는 같은 파일 호출부의 `'127.0.0.1'` 로 해석), express `app.listen` 은 host 생략으로 분류했습니다. (7) **`Retry-After` 참조 25줄에는 주석 1줄(`discord.rs:219`)이 포함**되고, JS `Retry-After` 0은 `retry_after` 본문 필드를 응답에 넣는 `ballroom/src/errors.ts` 2줄만 별도로 잡힌 값입니다. (8) **vendored 제외는 Classy 두 파일뿐**이고, `spec-studio/packages/publish/src/testing/mock-confluence.ts` 는 테스트 헬퍼인데 버킷 규칙상 프로덕션 버킷이라 프로덕션 11곳에 들어 있습니다(본문에 명시). (9) **단일 시점 스냅샷**(2026-12-23 12:30 KST)이라 SHA가 바뀌면 줄 번호와 수치가 달라집니다. 스냅샷을 갱신하면 §2 스크립트의 `[CHECK]` 고정값과 `pinned-repos.txt`를 함께 고쳐야 합니다. (10) **타임아웃·재시도의 의미론**(예: `reqwest` `.timeout` 이 응답 본문 전체에 걸리는지, `AbortSignal.timeout` 이 리다이렉트 체인에 걸리는지)은 라이브러리 문서 수준의 판단이며 이 스냅샷에서 실행 검증하지 않았습니다.
