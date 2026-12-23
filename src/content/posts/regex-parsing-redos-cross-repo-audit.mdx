@@ -1,0 +1,1223 @@
+---
+title: '정규식·문자열 파싱·ReDoS·파서 선택 횡단 실측기 — 29개 리포 정규식 리터럴 1,826(new RegExp 30), ReDoS 이차 백트래킹 2·오탐 13·exec 루프 13·태그 정규식 97·전용 파서 9종'
+date: '2026-12-23'
+description: '2026-12-23 18시 20분경 KST에 developjik 공개·비포크 리포 29개(아카이브 Classy 포함)의 기본 브랜치 HEAD SHA를 고정해 정규식·문자열 파싱·ReDoS 위험·파서 선택을 정적으로 실측했습니다. 추적 파일 2,939개 중 벤더·생성물을 뺀 비벤더 항목 2,722개(파일 2,706·서브모듈 16) 가운데 코드 파일 1,395개(프로덕션 849·테스트 442·스크립트 78·데모 26) 298,487줄·12,007,733바이트를 읽었고(Classy 의 vendored 브라우저 번들 2파일은 정규식·파싱 실측에서 제외), JS/TS 1,094파일의 정규식 리터럴은 1,826개(프로덕션 1,084·테스트 608·스크립트 130·데모 4)로 378개 파일에 흩어져 있습니다. 새 RegExp 동적 생성은 30곳(프로덕션 18·테스트 5·스크립트 7 — 템플릿 13·표현식 16·리터럴 연결 1, 모듈 최상위 8·함수 블록 내부 22)이고 플래그는 g 395·i 178·u 42·m 12·s 3·v 1, y와 d는 0입니다. 변수에 담긴 g 정규식의 while-exec 루프는 13곳(9파일 — 모듈 스코프 4곳은 lastIndex 수동 리셋, 9곳은 함수 내 새 리터럴)이고 lastIndex 조작은 6줄(4파일), stateful 재사용 .test()는 0곳입니다. ReDoS 휴리스틱(중첩 수량자·수량자 선택·역참조) 후보 15개(중첩 8·역참조 5·선택 2)를 코드와 Node 22.20 실측으로 분류한 결과 실제 이차 백트래킹은 assignment-map/web/src/lib/evidence.js:129와 plugin-tools/plugins/plugin-eval/src/evaluators/typescript.js:26 두 개(긴 공백 입력에서 길이 2배마다 약 4배)이고 13개는 오탐·무해입니다 — 대신 패턴 문자열을 런타임에 받는 new RegExp 두 곳(sqlite-graph-mcp/src/query.ts:293 MCP 필터·ballroom/src/ballroom.ts:1239 저장 grant)이 실질 ReDoS 표면입니다. Rust는 regex 크레이트 2리포(3 Cargo.toml)·Regex::new 5곳(once_cell::Lazy 3 + std::sync::LazyLock 2, 전부 정적 캐시, 동적·함수 내부 0)이고, Python은 re import 13파일·re.* 43호출(compile 13 + 직접 30: sub 20·split 3·findall 3·search 2·match 1·fullmatch 1, compile 12/13이 모듈 레벨)이며 휴리스틱 후보는 0곳입니다. HTML/XML 태그를 겨냥한 JS 리터럴은 97개(프로덕션 65·테스트 24·스크립트 8)이고 assignment-map 수집 파서 11개 중 6개가 정규식 HTML 스크래퍼이며, 구조 전용 파서는 marked·react-markdown+remark-gfm·yaml(JS), scraper·quick-xml·tree-sitter·toml(Rust), xml.etree.ElementTree(Python)로 9종이 쓰이고 cheerio·parse5·htmlparser2·unified·rehype·micromark·markdown-it·fast-xml-parser·xml2js 등 19종은 0입니다. 개선 우선순위는 백트래킹 이차 패턴 2곳 교정, 런타임 정규식 입력 2곳 상한·검증, 호출마다 컴파일하는 new RegExp 핫스팟 8곳 상수화로 정리했습니다.'
+tags: ['정규식', '파싱', '보안', '성능', 'TypeScript']
+series: 'build-logs'
+seriesPart: 57
+---
+
+# 정규식·문자열 파싱·ReDoS·파서 선택 횡단 실측기 — 29개 리포 정규식 리터럴 1,826(new RegExp 30), ReDoS 이차 백트래킹 2·오탐 13·exec 루프 13·태그 정규식 97·전용 파서 9종
+
+[보안 코딩·공격 표면 횡단 실측기](/posts/appsec-coding-patterns-cross-repo-audit)(EP 49)가 `innerHTML`·셸·SQL·경로 가드를, [자식 프로세스·셸·시그널·종료 처리 횡단 실측기](/posts/subprocess-shell-env-signal-lifecycle-cross-repo-audit)(EP 56)가 `child_process`·`Command`·`subprocess` 를 셌다면, 이번 EP 57은 코드가 **문자열을 어떤 도구로 뜯어보는지**만 셉니다 — 정규식을 몇 개 정의하고 어디서 부르는지(리터럴 1,826·`new RegExp` 30), 상태 저장 정규식(`/g` 395·`/y` 0·`lastIndex` 6줄)을 어떻게 다루는지, ReDoS 후보 15개 중 실제로 느려지는 것이 몇 개인지(2), 그리고 HTML/XML/Markdown/JSON 을 정규식으로 훑는 97개 리터럴과 전용 파서 9종을 나눠 쓴 자리입니다.
+
+EP 49 가 셸 인젝션을 한 줄로 지나갔고, EP 51 이 `JSON.parse` 163곳과 스키마 검증을 다뤘고, EP 54 가 파일시스템을, EP 55 가 HTTP 를 봤다면, 여기서는 **패턴의 안전성(백트래킹 폭주)과 패턴의 생명주기(언제 컴파일되는지, `lastIndex` 가 섞이지 않는지)**, 그리고 **정규식으로 파서를 대신하는 선택**만 봅니다. EP 49 가 센 `innerHTML` 27곳은 정규식과 다른 축이라 다시 세지 않습니다.
+
+이 글은 2026년 12월 23일 18시 20분경(KST)에 `developjik` 공개·비포크 리포 **29개**(아카이브 `Classy` 포함)의 기본 브랜치 `HEAD`를 SHA로 고정해 얕게 클론하고, 벤더·생성물을 뺀 비벤더 항목 **2,722개**(파일 2,706·서브모듈 16) 가운데 **코드 파일 1,395개**(프로덕션 849·테스트 442·스크립트 78·데모 26, **298,487줄·12,007,733바이트**)를 정적으로 읽어 쓴 기록입니다. 분류 규칙(`prod`/`test`/`script`/`demo`/`doc`)과 벤더 제외는 EP 51~56 과 같고, **Classy 의 vendored 브라우저 번들 2파일**(`Classy/public/js/RTC_Socket.js` = Socket.IO v2.2.0, `Classy/public/js/RTC_Multiconnection.js` = RTCMultiConnection v3.6.9)은 이번 주제(정규식·파싱) 집계에서만 벤더로 빼습니다 — 직접 쓴 코드가 아니라 번들된 서드파티이고, 그 둘에만 정규식 리터럴 **98개**(77+21)와 `new RegExp` 3곳이 들어 있습니다. EP 56 스냅샷(12-23 15:15 KST)과 비교하면 바뀐 것은 두 곳입니다 — `developjik` `3ce4437→c950b0a`(profile-3d-contrib SVG 10개 갱신)와 `developjik.dev` `8eb5551→04aa040`(EP 56 글 머지 #130). 바뀐 파일이 SVG·MDX 뿐이라 코드 1,395파일·298,487줄·12,007,733바이트는 EP 56 과 같고, 추적 파일만 2,938→2,939, 비벤더 항목 2,721→2,722(문서 491→492)로 1개 늘었습니다. 모든 수치는 §2의 스크립트 하나로 다시 나옵니다.
+
+결론부터 말하면 이렇습니다. **정규식 리터럴 1,826개는 대부분 무해하고, 진짜 위험은 두 갈래에 있습니다 — 이차 백트래킹 패턴 2개와 런타임에 문자열로 들어오는 패턴 2곳.** JS/TS 리터럴의 1/3(608개)이 테스트이고 395개가 `g` 플래그를 달지만, 변수에 담긴 `g` 정규식의 `.exec()` 루프 13곳은 모듈 스코프 4곳이 모두 `lastIndex = 0` 으로 리셋하고 나머지 9곳은 함수 안에서 새 리터럴을 만들며, `.test()` 재사용은 0곳, `y` 플래그도 0곳이라 상태 저장 정규식은 관리되고 있습니다 — 한 번 무한 렌더 사고를 겪은 흔적이 주석으로 남아 있기도 합니다(`damon-chat-desk/src/components/Markdown.tsx:134`, §4-2). 휴리스틱이 뽑은 ReDoS 후보 15개(중첩 수량자 8·역참조 5·수량자 선택 2) 중 코드와 Node 22.20 측정에서 이차 폭주가 재현된 것은 **`assignment-map/web/src/lib/evidence.js:129` 와 `plugin-tools/plugins/plugin-eval/src/evaluators/typescript.js:26` 두 개**이고, 둘 다 수만 자 공백이 와야 발동하는 낮은 위험입니다. 반대로 `sqlite-graph-mcp/src/query.ts:293`(MCP 쿼리 필터 문자열)과 `ballroom/src/ballroom.ts:1239`(DB 에 저장된 grant 패턴)은 패턴을 런타임에 받아 JS 백트래킹 엔진에 넘기므로 정적 분석 밖의 표면입니다. Rust 는 `Regex::new` 5곳이 모두 `Lazy`/`LazyLock` 정적 캐시이고 `regex` 크레이트 자체가 선형 시간(역참조·룩어라운드 없음)이라 ReDoS 가 없으며, Python 은 43호출 중 상수 패턴이 42개라 후보가 0입니다. 파서 쪽은 **정규식으로 HTML/XML 을 긁는 리터럴이 97개(프로덕션 65)** — `assignment-map` 수집 파서 11개 중 6개, `agentleak`·`agent-eye` 의 사이트맵 토크나이저, 손으로 쓴 마크다운 렌더러 — 인 반면, 구조가 있는 데이터는 `marked`·`react-markdown`+`remark-gfm`·`yaml`·`scraper`·`quick-xml`·`tree-sitter`·`toml`·`xml.etree.ElementTree` 같은 전용 파서를 골라 쓰고 있습니다. `cheerio`·`parse5`·`htmlparser2`·`unified`·`rehype`·`micromark`·`markdown-it`·`fast-xml-parser`·`xml2js` 는 **0곳**입니다.
+
+이 글의 순서는 ① 한눈에 — 16개 지표 ② 수집 범위와 재현 명령 — 29개 SHA 핀과 단일 스크립트 ③ JS/TS 정규식 정의·호출 — 리터럴 1,826·`new RegExp` 30 ④ 상태 저장 정규식 — `/g` 395·exec 루프 13·`lastIndex` 6 ⑤ ReDoS 후보 15 — 수동 분류 2 vs 오탐 13 ⑥ 반복 컴파일 — `new RegExp` 22/30 이 함수 안, Rust `Lazy`/`LazyLock` 5/5, Python compile 12/13 ⑦ Rust·Python 정규식 규모 ⑧ HTML/XML/Markdown/JSON — 태그 정규식 97 vs 전용 파서 9종 ⑨ 눈에 띄는 사례 — 긍정 8가지 ⑩ 개선 후보와 트레이드오프 9가지 ⑪ 개선 우선순위 10줄 ⑫ 검증 방법과 한계입니다.
+
+## 1. 한눈에 — 29개 리포, 16개 지표
+
+| 구분 | 실측값 (2026-12-23 18:20 KST) |
+| --- | --- |
+| 범위 | `developjik` 공개·비포크 리포 **29곳**(아카이브 1 `Classy` 포함) · 기본 브랜치 HEAD SHA 핀(29/29 일치) · 추적 파일 **2,939** · 비벤더 항목 **2,722**(파일 2,706·서브모듈 16) · 코드 파일 **1,395**(프로덕션 849·테스트 442·스크립트 78·데모 26) **298,487줄·12,007,733바이트** · JS 1,094 · Rust 140 · Python 80 · 프로덕션 코드 있는 리포 24/29 · Classy vendored 번들 2파일(리터럴 98·`new RegExp` 3)은 정규식 집계에서 제외 |
+| JS/TS 정규식 정의 | 리터럴 **1,826** — 378파일 · 프로덕션 **1,084**·테스트 608·스크립트 130·데모 4 · `new RegExp` **30**(프로덕션 18·테스트 5·스크립트 7) = 템플릿 13 + 표현식 16 + 리터럴 연결 1 · `RegExp(` new 없이 **0** · 모듈 최상위 8·함수·블록 내부 22 |
+| JS/TS 플래그 | `g` **395** · `i` 178 · `u` 42 · `m` 12 · `s` 3 · `v` 1 · **`y` 0 · `d` 0** · 플래그 없음 1,233 |
+| JS/TS 문법 | 비캡처 `(?:` 112 · 선행 `(?=`/`(?!` 15 · 유니코드 속성 `\p{…}` 35 · 역참조 5 · 후행 `(?<=`/`(?<!` **1**(`agent-lounge/core/service.ts:149` 전화번호 PII 판별) |
+| JS/TS 호출 | 리터럴 바로 뒤 `.test(` **322** · `.exec(` **116** · 대입·인자 1,388 · 메서드 인자 리터럴 `replace(/` **452**·`match(/` 69·`matchAll(/` 18·`split(/` 65·`search(/` 1·`replaceAll(/` 0 |
+| 상태 저장 | `/g` 리터럴 395 · 변수 `g` 정규식 `.exec()` 루프 **13**(9파일 — 모듈 스코프 4곳은 `lastIndex = 0` 리셋, 9곳은 함수 내 새 리터럴) · `.test()` **0** · `lastIndex` **6줄**(4파일) · 모듈 스코프 `/g` 4개(`records.ts`·`inline.ts` 2·`wevity.mjs`) |
+| ReDoS 후보 | 휴리스틱 후보 **15** = 중첩 수량자 8 + 역참조 5 + 수량자 선택 2 → 코드·실측 분류 **이차 백트래킹 2** + 오탐·무해 13 · Python 0 · Rust 0 · Node 22.20 에서 길이 32,000 공백 입력에 0.54~0.55초·1.20~1.24초 |
+| 런타임 정규식 | `new RegExp(변수·멤버)` **2곳**(`sqlite-graph-mcp/src/query.ts:293` MCP 필터 · `ballroom/src/ballroom.ts:1239` grant 패턴) · CLI 자기입력 5곳(`streamscope/bin/cli.ts:421`·`:422`·`:615` 2개 · `mcp-dual/src/codemod.ts:472`) · 이스케이프 헬퍼 3곳(`service.ts:172`·`guides.js:32`·`rules.ts:386`) |
+| 반복 컴파일 | `new RegExp` 30곳 중 함수·블록 내부 **22** · 호출·항목마다 컴파일하는 핫스팟 8곳 · Rust `Regex::new` 5/5 정적 캐시 · Python `re.compile` 12/13 모듈 레벨 · 함수 내 1(테스트) |
+| Rust | `regex` 크레이트 **2리포**(Cargo.toml 3파일 — converter-tests 의존은 미사용) · `Regex::new` **5** = `once_cell::Lazy` 3 + `std::sync::LazyLock` 2 · 동적 0 · 함수 내 0 · 선형 시간 크레이트(역참조·룩어라운드 지원 없음) |
+| Python | `re` import **13파일** · `re.*` **43** = `re.compile` 13 + 직접 30(`sub` 20·`split` 3·`findall` 3·`search` 2·`match` 1·`fullmatch` 1) · `re.compile` 프로덕션 9·테스트 4 · 상수 패턴 42/43 |
+| 태그 정규식 | JS 태그 구조 리터럴 **97**(프로덕션 **65**·테스트 24·스크립트 8) — `assignment-map` 30·`agent-lounge` 20·`agentleak` 14·`proofshot` 6·`ksponco-goldentime` 5·`plugin-tools` 5 · 수집 파서 11개 중 6개가 정규식 HTML(`wevity` 12·`jobkorea` 7·`aicrowd` 3·`drivendata` 2·`onoffmix` 2·`devto` 1) · Python 1(`assignment-map/collector/fetch_news.py:92`) · Rust 3(`confluence-export-desktop/src-tauri/src/exporter/mod.rs:43`·`:45`·`:47`) |
+| 전용 파서 | JS: `marked` 2리포 · `react-markdown`+`remark-gfm` 1 · `yaml` 1 · `jsdom` devDep 1(import 0) · Rust: `scraper` 1·`quick-xml` 1·`tree-sitter` 1·`toml` 1 · Python: `xml.etree.ElementTree` 1 · **`cheerio`·`parse5`·`htmlparser2`·`node-html-parser`·`unified`·`rehype`·`micromark`·`markdown-it`·`fast-xml-parser`·`xml2js`·`sax`·`js-yaml`·`csv-parse`·`papaparse`·`json5` 등 19종 0** |
+| 대표 주의 후보 | `plugin-eval/src/evaluators/typescript.js:26`·`evidence.js:129`(이차 백트래킹) · `sqlite-graph-mcp/src/query.ts:293`·`ballroom/src/ballroom.ts:1239`(런타임 정규식) · `service.ts:173`·`format.ts:237`·`gates-008.mjs:21`·`testrun.ts:149`·`posts.ts:136`·`guides.js:33`(호출마다 컴파일) · `wevity.mjs` 등 태그 정규식 스크래퍼 |
+| 긍정 사례 | `Markdown.tsx:143` 호출마다 새 `g` 정규식 + `lastIndex` 사고 주석 · `inline.ts` `lastIndex` 리셋·루프 안 재조정 · `records.ts:166`·`wevity.mjs:39`·`indexer.ts:874` exec 루프 리셋 · `agentleak/src/crawl.ts:47`·`agent-eye/src/crawl-input.ts:25` 사이트맵 토크나이저(5MB·DTD 거부·깊이 32) · `streamscope/src/fixtures.ts:33` g/y 제거 · Rust 5/5 정적 · Python 12/13 모듈 상수 · `marked`·`scraper`·`quick-xml`·`tree-sitter`·`yaml` 전용 파서 |
+| 검증 | `[CHECK]` **20/20 True** · `PYTHONHASHSEED` 0·1·42·12345 출력 sha256 동일(`d2946605…`) · 본문 `repo/path:line` 인용 전수 실존·내용 대조 |
+
+표에서 먼저 읽히는 것은 다섯 가지입니다. 첫째, **정규식은 흔하지만 대부분 한 줄짜리 도구입니다** — JS/TS 1,094파일 중 378파일(34.6%)이 리터럴을 갖고 있고 총 1,826개, 파일당 평균 4.8개입니다. 가장 많은 파일도 `sqlite-graph-mcp/src/indexer.ts` 65개(import·export·링크 추출), `mcp-dual/src/rules.ts` 43개(룰 정의), `harness-bench/src/testrun.ts` 35개(테스트 출력 파싱)처럼 **파서 역할을 하는 파일**입니다. 둘째, **`new RegExp` 는 30곳뿐이지만 그중 16곳이 변수·표현식**이라 패턴이 코드 밖에서 옵니다 — 그중 문자열이 실제로 외부 입력인 곳은 2곳(MCP 필터·저장 grant)입니다. 셋째, **상태 저장 정규식은 제대로 관리됩니다** — `g` 395개 중 변수·`.exec()` 루프 13곳이 전부 `lastIndex = 0` 을 먼저 쓰고, `.test()` 재사용은 0곳이며 `y` 플래그는 아예 없습니다. 넷째, **ReDoS 후보 15개 중 실제 이차는 2개**이고 둘 다 긴 공백이라는 흔치 않은 입력이 필요합니다 — 반면 런타임 패턴 2곳이 분석 밖의 진짜 표면입니다. 다섯째, **파서는 골라 씁니다** — 구조가 있는 데이터(Markdown·HTML DOM·XHTML·YAML·TOML·소스 문법)는 전용 파서 9종이 맡고, 정규식 97개는 외부 사이트 스크래핑·사이트맵 부분집합·마크다운 한 줄 토큰화처럼 "전용 파서 비용이 더 큰 자리"에만 있습니다.
+
+## 2. 수집 범위와 재현 명령 — 29개 SHA 핀과 단일 스크립트
+
+출발점은 2026-12-23 18시 20분경 KST 시점의 `developjik` 공개·비포크 리포 **29개**(아카이브 1 `Classy` 포함)입니다. EP 56 스냅샷(12-23 15:15 KST)과 비교하면 바뀐 것은 두 곳입니다 — `developjik` 은 `3ce4437` → `c950b0a`(profile-3d-contrib SVG 10개), `developjik.dev` 는 `8eb5551` → `04aa040`(EP 56 글 머지 #130). 바뀐 것이 SVG·MDX 뿐이라 코드 파일 수(1,395)·줄(298,487)·바이트(12,007,733)는 EP 56 과 같고, 추적 파일은 2,938 → 2,939(새 MDX 1)·비벤더 항목은 2,721 → 2,722(문서 491 → 492)로 늘었습니다. `Classy` 의 vendored 브라우저 번들 2파일은 코퍼스 수치에는 EP 51~56 과 똑같이 포함하되, 이번 주제(정규식·파싱) 집계에서만 빼서 그 둘의 리터럴 **98개**(`RTC_Multiconnection.js` 77·`RTC_Socket.js` 21)와 `new RegExp` 3곳이 빠진 숫자를 씁니다. 벤더 2파일을 포함해 같은 스캐너로 세면 리터럴은 1,924개이고, 그중 98개가 이 두 파일입니다.
+
+```bash
+# 1) 이 글의 스냅샷: 리포별 기본 브랜치와 HEAD SHA (2026-12-23 18:20 KST)
+cat > pinned-repos.txt <<'EOF'
+Classy master eb87864ca6ac9245e21f66ce30be55574907812a
+agent-ball main 95bc496820801ec09b66890451dd5ca69dd845a2
+agent-eye main dc86884796a2bc700fdcee531bc48e3a5dd9f428
+agent-lounge main 8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f
+agent-ui-guard main 86d511f219573bf60c3946746cb930a47098bf9c
+agentleak main e6c19f5e38950470107a8584e334a4fc46bf0cc8
+assignment-map main fe4c1e962b45a8c61377dd90510772cc85bf82f0
+ballroom main a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486
+confluence-export-desktop main 4b1e054d894281c0a0098aa41b4836e5b43a53cc
+confluence-studio master f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20
+damon-agent-core main 236f04186b986d283585db09288968d367953dd5
+damon-chat-desk main bbf0d746a28b3aeb8925fae174d55ff51c48997b
+developjik main c950b0aa7856e55089ff72d67e909416c571b57a
+developjik-bootcamp-archives main adce651737807d20fd973931be7f5a5a320e80c1
+developjik-examy-archives main 99fe03bb430bee29222ee3af284561ef5e8d2a97
+developjik.dev main 04aa040eb344c2d2e72035dd9ac39c2635ac35f3
+harness-bench main 00d4c266b490ed4900c60e0fb61ec9e845d934de
+homebrew-tap main a12e9e9f382df2e3af51620fac792b7544095235
+ksponco-goldentime main e8142ba699df3b9b992ee45df024654f0f4af4ff
+livesay main d2d3ccf2a4b350097196e2e6d6f66266467a39cd
+mcp-dual main 04d2c82d3374d8e19588130e871ff0944d3db3af
+notify-action-hub main 59c230fc39b71edbba17ea3800c38bc52fd1b87b
+plugin main 8ce937efe84e85e741d9947b37480fae8a8eda41
+plugin-tools main 824245d8aa4b634caedb933992c80880eb2647a9
+proofshot main f5bb449570780ffe76531b7006af9396404b9800
+skelekit main 97435800281597b24ca860157dd8777244178c52
+spec-studio main 6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396
+sqlite-graph-mcp main 45db35bb83edd02b7fc74304a685ffc55417d4f6
+streamscope main cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1
+EOF
+
+# 2) 각 리포를 핀한 SHA로 얕게 클론 (repos/<이름>/)
+while read -r name branch sha; do
+  git init -q "repos/$name"
+  git -C "repos/$name" remote add origin "https://github.com/developjik/$name.git"
+  git -C "repos/$name" fetch -q --depth 1 origin "$sha"
+  git -C "repos/$name" checkout -q "$sha"
+done < pinned-repos.txt
+
+# 3) 단일 스크립트 실행 — 아래 python 블록을 ep57_audit.py로 저장
+python3 ep57_audit.py > audit_output.txt
+```
+
+아래가 이 글의 모든 수치를 만든 감사 스크립트(888줄, 표준 라이브러리만 사용)입니다. 핵심은 JS/TS 정규식 리터럴 스캐너(`scan_js_regex`)입니다 — 문자 단위로 훑으며 주석·문자열·템플릿을 건너뛰고 `/…/flags` 만 뽑는데, `/` 가 나눗셈인지 정규식 시작인지는 **직전 토큰**으로 가립니다(식별자·숫자·문자열·`)`·`]`·`}` 뒤는 나눗셈, `=`·`(`·`,`·`:`·`return` 같은 키워드 뒤는 정규식). TSX/JSX 의 닫는 태그 `</tag>` 는 직전 토큰이 `<` 라 정규식이 아니라고 보고, 종료 뒤 플래그가 `[dgimsuvy]*` 가 아니면(JSX 텍스트 속 `/health` 같은 경로) 정규식이 아닌 것으로 버립니다. 이 두 규칙을 빠뜨린 초기 초안은 셰뱅(`#!/usr/bin/env node`)과 `<strong>Enter</strong> … <strong>Shift+Enter</strong>` 같은 JSX 텍스트를 정규식으로 오인해, 벤더 2파일을 뺀 기준 1,986개를 셌습니다 — 고친 뒤 1,826개로 160개가 가짜였습니다. 같은 워커를 공백 마스킹판(`mask_js`)으로 한 번 더 돌려 호출 위치의 **중괄호 깊이**를 재고(`new RegExp` 가 모듈 최상위인지 함수·블록 안인지), `tree-sitter` 같은 외부 파서 없이 `new RegExp(`·`Regex::new(` 호출의 인자를 괄호 균형으로 잘라 분류합니다. Python 은 `ast` 모듈로 `re.*` 호출과 상수 패턴을, Rust 는 `Regex::new(r#"…"#)` 리터럴 인자를 뽑고, `redos_reasons()` 는 패턴 문자열을 토큰 수준으로 훑어 **중첩 수량자·수량자 선택·역참조** 세 가지 냄새만 찾습니다(후보 추림용이고 확정 판정은 §5에서 코드를 직접 열어 합니다). 파서 라이브러리는 `package.json`·`Cargo.toml` 의존성과 실제 `import`/`require` 문을 따로 셉니다. 그대로 추출해 실행하면 §12에 인용한 117줄 출력이 같은 순서로 나옵니다.
+
+```python
+#!/usr/bin/env python3
+"""EP 57 — 정규식·문자열 파싱·ReDoS 위험·파서 선택 횡단 실측
+(developjik 공개·비포크 29개 리포, HEAD SHA 핀).
+
+repos/<이름>/ 에 29개 리포가 pinned-repos.txt의 커밋으로 체크아웃돼 있다고 가정한다.
+Python 3.12 표준 라이브러리만 쓴다.  실행: python3 ep57_audit.py
+"""
+import ast
+import collections
+import json
+import pathlib
+import re
+import subprocess
+
+ROOT = pathlib.Path('repos')
+PIN = pathlib.Path('pinned-repos.txt')
+PINNED = {}
+for _line in PIN.read_text(encoding='utf-8').splitlines():
+    if _line.strip():
+        _name, _branch, _sha = _line.split()
+        PINNED[_name] = (_branch, _sha)
+REPOS = sorted(PINNED)
+
+VENDOR = re.compile(r'(^|/)(dist|coverage|node_modules|target)/|\.min\.js$|(^|/)public/app/assets/')
+TEST_PATH = re.compile(r'(^|/)(test|tests|__tests__|__mocks__|e2e|bombadil|converter-tests|fixtures?)(/|$)', re.I)
+TEST_FILE = re.compile(r'(^|/)(test_[^/]+\.py|[^/]+_test\.py|test-[^/]+\.py)$|\.(test|spec)\.[cm]?[jt]sx?$')
+SCRIPT_PATH = re.compile(r'(^|/)(scripts|tools|examples|\.agents|\.github/scripts)/|^bin/|(^|/)build\.mjs$')
+DEMO_PATH = re.compile(r'(^|/)(demo|demos|sites)/')
+DOC_EXT = {'.md', '.mdx', '.txt', '.rst'}
+CODE_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.rs', '.py',
+            '.html', '.htm', '.astro', '.vue', '.svelte'}
+JS_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'}
+BINARY_EXT = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.woff', '.woff2', '.ttf', '.otf',
+              '.pdf', '.wasm', '.zip', '.lock', '.map', '.svg', '.mp3', '.mp4', '.wav',
+              '.eot', '.mov', '.webm', '.gz', '.tar', '.db', '.sqlite', '.sqlite3', '.o', '.rlib'}
+
+
+def bucket_of(rel):
+    if TEST_PATH.search(rel) or TEST_FILE.search(rel):
+        return 'test'
+    if pathlib.Path(rel).suffix.lower() in DOC_EXT:
+        return 'doc'
+    if SCRIPT_PATH.search(rel):
+        return 'script'
+    if DEMO_PATH.search(rel):
+        return 'demo'
+    return 'prod'
+
+
+def git(repo, *args):
+    return subprocess.run(['git', '-C', str(ROOT / repo), *args],
+                          capture_output=True, text=True).stdout
+
+
+def tracked(repo):
+    return [f for f in git(repo, 'ls-files', '-z').split('\0') if f]
+
+
+def read(repo, rel):
+    return (ROOT / repo / rel).read_text(encoding='utf-8-sig', errors='replace')
+
+
+def line_of(text, pos):
+    return text[:pos].count('\n') + 1
+
+
+def site_of(key, line):
+    return f'{key[0]}/{key[1]}:{line}'
+
+
+# Classy의 vendored 브라우저 번들 2파일(Socket.IO v2.2.0 · RTCMultiConnection v3.6.9).
+# 코퍼스 수치(파일·줄·바이트)는 EP 51~56과 같은 규칙으로 세고, 이번 주제(정규식·파싱) 집계에서만 뺀다.
+VENDOR_EXTRA = {('Classy', 'public/js/RTC_Socket.js'), ('Classy', 'public/js/RTC_Multiconnection.js')}
+
+
+# ---------------------------------------------------------------------------
+# 코퍼스 수집 (EP 51~56 과 같은 규칙)
+# ---------------------------------------------------------------------------
+FILES = {}
+TEXTS = {}
+NONFILES = []
+for _r in REPOS:
+    for _rel in tracked(_r):
+        if not _rel or VENDOR.search(_rel):
+            continue
+        _p = ROOT / _r / _rel
+        if not _p.is_file():
+            NONFILES.append(f'{_r}/{_rel}')
+            continue
+        FILES[(_r, _rel)] = bucket_of(_rel)
+        if pathlib.Path(_rel).suffix.lower() not in BINARY_EXT:
+            TEXTS[(_r, _rel)] = read(_r, _rel)
+
+CODE = {k: v for k, v in TEXTS.items() if pathlib.Path(k[1]).suffix.lower() in CODE_EXT}
+JS_ALL = {k: v for k, v in CODE.items() if pathlib.Path(k[1]).suffix.lower() in JS_EXT}
+RS = {k: v for k, v in CODE.items() if k[1].endswith('.rs')}
+PY = {k: v for k, v in CODE.items() if k[1].endswith('.py')}
+
+# 분석용(벤더 2파일 제외)
+JS = {k: v for k, v in JS_ALL.items() if k not in VENDOR_EXTRA}
+JS_VENDOR_EXTRA = {k: v for k, v in JS_ALL.items() if k in VENDOR_EXTRA}
+
+
+def bucket_counts(keys):
+    return dict(sorted(collections.Counter(FILES[k] for k in keys).items(), key=lambda kv: -kv[1]))
+
+
+# ---------------------------------------------------------------------------
+# JS/TS 정규식 리터럴 스캐너 — 주석·문자열·템플릿을 건너뛰고 `/.../flags` 만 뽑는다.
+# `/` 가 나눗셈인지 정규식 시작인지는 직전 토큰으로 판단한다(식별자·숫자·문자열·`)`·`]`·`}`
+# 뒤는 나눗셈, 그 밖(=(:,[{;!&|?+-*%^~ 등, return/case/throw 같은 키워드) 뒤는 정규식).
+# TSX/JSX 의 닫는 태그 `</tag>` 는 직전 토큰이 `<` 라 정규식이 아니라고 본다.
+# 종료 뒤의 플래그가 [dgimsuvy]* 가 아니면(JSX 텍스트 속 경로 등) 정규식이 아닌 것으로 버리고 한 글자만 전진한다.
+# ---------------------------------------------------------------------------
+_FLAG_RE = re.compile(r'[dgimsuvy]*')
+KEY_BEFORE_REGEX = {'return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void',
+                    'throw', 'case', 'do', 'else', 'yield', 'await', 'extends'}
+
+
+def scan_js_regex(text):
+    """정규식 리터럴 목록 [{'start', 'end', 'pattern', 'flags'}] 를 돌려준다."""
+    out = []
+    n = len(text)
+    i = 0
+    if text.startswith('#!'):
+        j = text.find('\n')
+        i = n if j < 0 else j + 1
+    prev_kind = None   # 'ident' | 'num' | 'str' | 'tmpl' | 'regex' | 'close' | 'punct'
+    prev_text = ''
+
+    def read_template(j):
+        j += 1
+        depth = 0
+        while j < n:
+            ch = text[j]
+            if ch == '\\':
+                j += 2
+                continue
+            if ch == '`' and depth == 0:
+                return j + 1
+            if ch == '$' and j + 1 < n and text[j + 1] == '{':
+                depth += 1
+                j += 2
+                continue
+            if depth > 0:
+                if ch == '{':
+                    depth += 1
+                elif ch == '}':
+                    depth -= 1
+                elif ch == '`':
+                    j = read_template(j)
+                    continue
+                j += 1
+                continue
+            j += 1
+        return n
+
+    def regex_allowed():
+        if prev_kind is None:
+            return True
+        if prev_kind == 'ident':
+            return prev_text in KEY_BEFORE_REGEX
+        if prev_kind in ('num', 'str', 'tmpl', 'regex', 'close'):
+            return False
+        if prev_kind == 'punct' and prev_text == '<':
+            return False   # JSX 닫는 태그 `</tag>` 또는 비교 `a < /re/`
+        return True
+
+    while i < n:
+        c = text[i]
+        if c in ' \t\r\n':
+            i += 1
+            continue
+        if c == '/' and i + 1 < n and text[i + 1] == '/':
+            j = text.find('\n', i)
+            i = n if j < 0 else j + 1
+            continue
+        if c == '/' and i + 1 < n and text[i + 1] == '*':
+            j = text.find('*/', i + 2)
+            i = n if j < 0 else j + 2
+            continue
+        if c in ('"', "'"):
+            j = i + 1
+            while j < n:
+                ch = text[j]
+                if ch == '\\':
+                    j += 2
+                    continue
+                if ch == c:
+                    j += 1
+                    break
+                if ch == '\n':
+                    break
+                j += 1
+            prev_kind, prev_text = 'str', c
+            i = j
+            continue
+        if c == '`':
+            j = read_template(i)
+            prev_kind, prev_text = 'tmpl', '`'
+            i = j
+            continue
+        if c == '/':
+            if regex_allowed():
+                j = i + 1
+                in_class = False
+                ok = False
+                while j < n:
+                    ch = text[j]
+                    if ch == '\\':
+                        j += 2
+                        continue
+                    if ch == '\n':
+                        break
+                    if in_class:
+                        if ch == ']':
+                            in_class = False
+                    else:
+                        if ch == '[':
+                            in_class = True
+                        elif ch == '/':
+                            ok = True
+                            break
+                    j += 1
+                if ok:
+                    k = j + 1
+                    while k < n and text[k].isalpha():
+                        k += 1
+                    fl = text[j + 1:k]
+                    if _FLAG_RE.fullmatch(fl):
+                        out.append({'start': i, 'end': k, 'pattern': text[i + 1:j], 'flags': fl})
+                        prev_kind, prev_text = 'regex', 'regex'
+                        i = k
+                        continue
+                prev_kind, prev_text = 'punct', '/'
+                i += 1
+                continue
+            prev_kind, prev_text = 'punct', '/'
+            i += 1
+            continue
+        if c.isalpha() or c in '_$':
+            j = i
+            while j < n and (text[j].isalnum() or text[j] in '_$'):
+                j += 1
+            prev_kind, prev_text = 'ident', text[i:j]
+            i = j
+            continue
+        if c.isdigit() or (c == '.' and i + 1 < n and text[i + 1].isdigit()):
+            j = i
+            while j < n and (text[j].isalnum() or text[j] in '._'):
+                j += 1
+            prev_kind, prev_text = 'num', text[i:j]
+            i = j
+            continue
+        if c in ')]}':
+            prev_kind, prev_text = 'close', c
+            i += 1
+            continue
+        prev_kind, prev_text = 'punct', c
+        i += 1
+    return out
+
+
+def mask_js(text):
+    """주석·문자열·템플릿·정규식 속을 공백으로 바꾼 같은 길이의 텍스트(중괄호 깊이 계산용)."""
+    out = list(text)
+    n = len(text)
+    i = 0
+    if text.startswith('#!'):
+        j = text.find('\n')
+        i = n if j < 0 else j + 1
+    prev_kind = None
+    prev_text = ''
+
+    def blank(a, b):
+        for k in range(a, b):
+            if out[k] != '\n':
+                out[k] = ' '
+
+    def read_template(j):
+        j += 1
+        depth = 0
+        while j < n:
+            ch = text[j]
+            if ch == '\\':
+                j += 2
+                continue
+            if ch == '`' and depth == 0:
+                return j + 1
+            if ch == '$' and j + 1 < n and text[j + 1] == '{':
+                depth += 1
+                j += 2
+                continue
+            if depth > 0:
+                if ch == '{':
+                    depth += 1
+                elif ch == '}':
+                    depth -= 1
+                elif ch == '`':
+                    j = read_template(j)
+                    continue
+                j += 1
+                continue
+            j += 1
+        return n
+
+    def regex_allowed():
+        if prev_kind is None:
+            return True
+        if prev_kind == 'ident':
+            return prev_text in KEY_BEFORE_REGEX
+        if prev_kind in ('num', 'str', 'tmpl', 'regex', 'close'):
+            return False
+        if prev_kind == 'punct' and prev_text == '<':
+            return False
+        return True
+
+    while i < n:
+        c = text[i]
+        if c in ' \t\r\n':
+            i += 1
+            continue
+        if c == '/' and i + 1 < n and text[i + 1] == '/':
+            j = text.find('\n', i)
+            j = n if j < 0 else j
+            blank(i, j)
+            i = j
+            continue
+        if c == '/' and i + 1 < n and text[i + 1] == '*':
+            j = text.find('*/', i + 2)
+            j = n if j < 0 else j + 2
+            blank(i, j)
+            i = j
+            continue
+        if c in ('"', "'"):
+            j = i + 1
+            while j < n:
+                if text[j] == '\\':
+                    j += 2
+                    continue
+                if text[j] == c:
+                    j += 1
+                    break
+                if text[j] == '\n':
+                    break
+                j += 1
+            blank(i + 1, j - 1 if j - 1 < n and text[j - 1] == c else j)
+            prev_kind, prev_text = 'str', c
+            i = j
+            continue
+        if c == '`':
+            j = read_template(i)
+            blank(i, j)
+            prev_kind, prev_text = 'tmpl', '`'
+            i = j
+            continue
+        if c == '/':
+            if regex_allowed():
+                j = i + 1
+                in_class = False
+                ok = False
+                while j < n:
+                    ch = text[j]
+                    if ch == '\\':
+                        j += 2
+                        continue
+                    if ch == '\n':
+                        break
+                    if in_class:
+                        if ch == ']':
+                            in_class = False
+                    else:
+                        if ch == '[':
+                            in_class = True
+                        elif ch == '/':
+                            ok = True
+                            break
+                    j += 1
+                if ok:
+                    k = j + 1
+                    while k < n and text[k].isalpha():
+                        k += 1
+                    if _FLAG_RE.fullmatch(text[j + 1:k]):
+                        blank(i + 1, j)
+                        prev_kind, prev_text = 'regex', 'regex'
+                        i = k
+                        continue
+                prev_kind, prev_text = 'punct', '/'
+                i += 1
+                continue
+            prev_kind, prev_text = 'punct', '/'
+            i += 1
+            continue
+        if c.isalpha() or c in '_$':
+            j = i
+            while j < n and (text[j].isalnum() or text[j] in '_$'):
+                j += 1
+            prev_kind, prev_text = 'ident', text[i:j]
+            i = j
+            continue
+        if c.isdigit():
+            j = i
+            while j < n and (text[j].isalnum() or text[j] in '._'):
+                j += 1
+            prev_kind, prev_text = 'num', text[i:j]
+            i = j
+            continue
+        if c in ')]}':
+            prev_kind, prev_text = 'close', c
+            i += 1
+            continue
+        prev_kind, prev_text = 'punct', c
+        i += 1
+    return ''.join(out)
+
+
+def match_paren(code, open_idx):
+    depth = 0
+    for j in range(open_idx, len(code)):
+        if code[j] == '(':
+            depth += 1
+        elif code[j] == ')':
+            depth -= 1
+            if depth == 0:
+                return j
+    return len(code) - 1
+
+
+# ---------------------------------------------------------------------------
+# ReDoS 휴리스틱 — 패턴을 토큰 수준으로 훑어 세 가지 냄새만 찾는다:
+#   nested-quantifier     : 수량자가 붙은 그룹 안에 다시 무한 수량자(* + {n,})
+#   quantified-alternation: 수량자가 붙은 그룹 안에 선택(|)
+#   backref               : 역참조 \1..\9
+# 리터럴 정규식의 거친 후보 추림용이고, 확정 원인 판정은 사람이 코드를 열어 한다.
+# ---------------------------------------------------------------------------
+def redos_reasons(pat):
+    reasons = []
+    atoms = []
+    i = 0
+    n = len(pat)
+    while i < n:
+        c = pat[i]
+        if c == '\\':
+            if i + 1 < n and pat[i + 1].isdigit() and pat[i + 1] != '0':
+                reasons.append('backref')
+            atoms.append('E')
+            i += 2
+            continue
+        if c == '[':
+            j = i + 1
+            if j < n and pat[j] in '^]':
+                j += 1
+            while j < n:
+                if pat[j] == '\\':
+                    j += 2
+                    continue
+                if pat[j] == ']':
+                    break
+                j += 1
+            atoms.append('C')
+            i = j + 1
+            continue
+        atoms.append(c)
+        i += 1
+    t = ''.join(atoms)
+    stack = []
+    for idx, ch in enumerate(t):
+        if ch == '(':
+            stack.append({'content': [], 'alt': False})
+        elif ch == '|':
+            if stack:
+                stack[-1]['alt'] = True
+        elif ch == ')' and stack:
+            g = stack.pop()
+            content = ''.join(g['content'])
+            q = ''
+            k = idx + 1
+            if k < len(t) and t[k] in '*+?':
+                q = t[k]
+                if k + 1 < len(t) and t[k + 1] == '?':
+                    q += '?'
+            elif k < len(t) and t[k] == '{':
+                m = t.find('}', k)
+                if m > 0 and all(x in '0123456789,' for x in t[k + 1:m]):
+                    q = t[k:m + 1]
+            unbounded = q in ('*', '+') or (q.startswith('{') and q.endswith(',}'))
+            if unbounded:
+                if re.search(r'[*+]|\{\d+,\}', content):
+                    reasons.append('nested-quantifier')
+                if g['alt']:
+                    reasons.append('quantified-alternation')
+            atom = 'G' + q
+            if stack:
+                stack[-1]['content'].append(atom)
+        elif stack:
+            stack[-1]['content'].append(ch)
+    out = []
+    for r in reasons:
+        if r not in out:
+            out.append(r)
+    return out
+
+
+# ===========================================================================
+# 0) 범위와 SHA 검증
+# ===========================================================================
+bad_pin = [f'{r} != {PINNED[r][1]}' for r in REPOS
+           if git(r, 'rev-parse', 'HEAD').strip() != PINNED[r][1]]
+print(f'[SCOPE] pinned repos {len(REPOS)} | HEAD SHA verified {len(REPOS) - len(bad_pin)}/{len(REPOS)} '
+      f'| mismatch {bad_pin}')
+
+tracked_total = sum(len(tracked(r)) for r in REPOS)
+buckets = collections.Counter(FILES.values())
+print(f'[SCOPE] tracked files {tracked_total} | non-vendor entries {sum(buckets.values()) + len(NONFILES)} '
+      f'(files {sum(buckets.values())}, submodule dirs {len(NONFILES)}) '
+      f'| buckets {dict(sorted(buckets.items(), key=lambda kv: -kv[1]))}')
+
+code_b = collections.Counter(FILES[k] for k in CODE)
+code_lines = sum(t.count('\n') + (0 if t.endswith('\n') else 1) for t in CODE.values())
+code_bytes = sum(len(t.encode('utf-8')) for t in CODE.values())
+print(f'[SCOPE] code files {len(CODE)} {dict(sorted(code_b.items(), key=lambda kv: -kv[1]))} '
+      f'| lines {code_lines} | bytes {code_bytes} '
+      f'| repos with prod code {len({k[0] for k in CODE if FILES[k] == "prod"})}')
+
+print(f'[SCOPE] JS {len(JS_ALL)} {bucket_counts(JS_ALL)} | Rust {len(RS)} {bucket_counts(RS)} '
+      f'| Python {len(PY)} {bucket_counts(PY)}')
+
+_vx_lits = sum(len(scan_js_regex(t)) for t in JS_VENDOR_EXTRA.values())
+_vx_new = sum(len(re.findall(r'\bnew\s+RegExp\s*\(', t)) for t in JS_VENDOR_EXTRA.values())
+print(f'[SCOPE] vendor-extra Classy RTC bundles {len(JS_VENDOR_EXTRA)} files excluded from regex stats: '
+      f'regex literals {_vx_lits} | new RegExp {_vx_new}')
+print(f'[SCOPE] analysis corpus: JS {len(JS)} | file literals '
+      f'{len({k for k, t in JS.items() if scan_js_regex(t)})}')
+
+# ===========================================================================
+# 1) JS/TS — 정규식 리터럴 정의와 호출
+# ===========================================================================
+JS_LITS = []   # {'key','line','pattern','flags','after'}
+for _k in sorted(JS):
+    _t = JS[_k]
+    for _m in scan_js_regex(_t):
+        _tail = _t[_m['end']:_m['end'] + 24]
+        _am = re.match(r'\s*\.\s*([A-Za-z_$][\w$]*)\s*\(', _tail)
+        JS_LITS.append({
+            'key': _k, 'line': line_of(_t, _m['start']), 'pattern': _m['pattern'],
+            'flags': _m['flags'], 'after': _am.group(1) if _am else None,
+        })
+
+_lit_bucket = collections.Counter(FILES[x['key']] for x in JS_LITS)
+_lit_files = sorted({x['key'] for x in JS_LITS})
+_flags = collections.Counter(f for x in JS_LITS for f in x['flags'])
+_flagless = sum(1 for x in JS_LITS if not x['flags'])
+_after = collections.Counter(x['after'] for x in JS_LITS if x['after'])
+_after_none = sum(1 for x in JS_LITS if x['after'] is None)
+print(f'[JS-LIT] files {len(_lit_files)} | literals {len(JS_LITS)} '
+      f'{dict(sorted(_lit_bucket.items(), key=lambda kv: -kv[1]))}')
+print(f'[JS-LIT] flags {dict((f, _flags.get(f, 0)) for f in "dgimsuvy")} | flagless {_flagless}')
+_feat = {
+    'non-capturing': sum(1 for x in JS_LITS if '(?:' in x['pattern']),
+    'lookahead': sum(1 for x in JS_LITS if '(?=' in x['pattern'] or '(?!' in x['pattern']),
+    'lookbehind': sum(1 for x in JS_LITS if '(?<=' in x['pattern'] or '(?<!' in x['pattern']),
+    'unicode-prop': sum(1 for x in JS_LITS if '\\p{' in x['pattern']),
+    'backref': sum(1 for x in JS_LITS if re.search(r'\\[1-9]', x['pattern'])),
+}
+print(f'[JS-LIT] syntax {_feat}')
+print(f'[JS-LIT] after literal .test( {_after.get("test", 0)} | .exec( {_after.get("exec", 0)} '
+      f'| other/assign {_after_none} | other-methods {sorted((k, v) for k, v in _after.items() if k not in ("test", "exec"))}')
+_arg_methods = collections.Counter()
+for _k, _t in JS.items():
+    for _m in re.finditer(r'\.\s*(replaceAll|replace|matchAll|match|search|split)\s*\(\s*/', _t):
+        _arg_methods[_m.group(1)] += 1
+print(f'[JS-LIT] regex literal as method arg: replace {_arg_methods.get("replace", 0)} '
+      f'match {_arg_methods.get("match", 0)} matchAll {_arg_methods.get("matchAll", 0)} '
+      f'split {_arg_methods.get("split", 0)} search {_arg_methods.get("search", 0)} '
+      f'replaceAll {_arg_methods.get("replaceAll", 0)}')
+_top_repo = collections.Counter(x['key'][0] for x in JS_LITS)
+print('[JS-LIT] by repo top: ' +
+      ', '.join(f'{k} {v}' for k, v in _top_repo.most_common(8)) +
+      f' | repos with literals {len(_top_repo)}')
+
+# ===========================================================================
+# 2) JS/TS — new RegExp (동적 생성) 30곳
+# ===========================================================================
+NEWREG = []
+_RAW_NEWREG = 0
+for _k in sorted(JS):
+    _t = JS[_k]
+    _masked = mask_js(_t)
+    # 호출은 마스킹된 코드에서 찾는다 — 주석·문자열·템플릿 속 "new RegExp(" 언급은 세지 않는다.
+    _RAW_NEWREG += len(re.findall(r'\b(new\s+)?RegExp\s*\(', _t))
+    for _m in re.finditer(r'\b(new\s+)?RegExp\s*\(', _masked):
+        _open = _m.end() - 1
+        _close = match_paren(_masked, _open)
+        _arg = _t[_open + 1:_close]
+        _first = _arg.strip()[:1]
+        if _first in ('"', "'"):
+            _kind = 'literal'
+        elif _first == '`':
+            _kind = 'template'
+        else:
+            _kind = 'expression'
+        _depth = _masked[:_m.start()].count('{') - _masked[:_m.start()].count('}')
+        NEWREG.append({
+            'key': _k, 'line': line_of(_t, _m.start()),
+            'call': ' '.join(_t[_m.start():_close + 1].split())[:180],
+            'kind': _kind, 'depth': _depth, 'new': bool(_m.group(1)),
+        })
+
+_nr_bucket = collections.Counter(FILES[x['key']] for x in NEWREG)
+_nr_kind = collections.Counter(x['kind'] for x in NEWREG)
+_nr_scope = collections.Counter('module-top' if x['depth'] == 0 else 'function/block' for x in NEWREG)
+print(f'[JS-NEWREG] total {len(NEWREG)} {dict(sorted(_nr_bucket.items(), key=lambda kv: -kv[1]))} '
+      f'| new {sum(1 for x in NEWREG if x["new"])} bare {sum(1 for x in NEWREG if not x["new"])}')
+print(f'[JS-NEWREG] arg kind {dict(_nr_kind)} | scope {dict(_nr_scope)}')
+for _x in NEWREG:
+    _scope = 'module-top' if _x['depth'] == 0 else f'fn-depth{_x["depth"]}'
+    print(f'[JS-NEWREG]   {FILES[_x["key"]]:6s} {site_of(_x["key"], _x["line"])} {_x["kind"]} {_scope} '
+          f'| {_x["call"]}')
+
+# ===========================================================================
+# 3) 상태 저장 정규식 — /g·/y 플래그와 lastIndex
+# ===========================================================================
+_g_or_y = [x for x in JS_LITS if 'g' in x['flags'] or 'y' in x['flags']]
+print(f'[STATE] flagged g {_flags.get("g", 0)} | y {_flags.get("y", 0)} | g-or-y literals {len(_g_or_y)}')
+
+# 변수에 담긴 g/y 정규식이 .test()/.exec() 로 재사용되는 곳
+_var_rx = re.compile(
+    r'(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::\s*[\w<>.\[\]| ]+)?\s*=\s*'
+    r'/(?:\\.|\[(?:\\.|[^\]\\])*\]|[^/\\\n])+/([a-zA-Z]*[gy][a-zA-Z]*)\s*[;\n]')
+STATE_LOOPS = []
+for _k in sorted(JS):
+    _t = JS[_k]
+    for _m in _var_rx.finditer(_t):
+        _name, _fl = _m.group(1), _m.group(2)
+        for _u in re.finditer(r'\b' + re.escape(_name) + r'\s*\.\s*(test|exec)\s*\(', _t):
+            _ln = line_of(_t, _u.start())
+            STATE_LOOPS.append((_k, _ln, _name, _fl, _u.group(1)))
+_state_method = collections.Counter(x[4] for x in STATE_LOOPS)
+print(f'[STATE] variable-bound g/y regex .exec uses {_state_method.get("exec", 0)} | .test uses {_state_method.get("test", 0)} '
+      f'| in {len({x[0] for x in STATE_LOOPS})} files')
+for _k, _ln, _name, _fl, _mth in STATE_LOOPS:
+    print(f'[STATE]   {FILES[_k]:6s} {site_of(_k, _ln)} {_name} /{_fl}/ .{_mth}()')
+
+_li_sites = []
+for _k in sorted(JS):
+    _t = JS[_k]
+    for _m in re.finditer(r'\.lastIndex\b', _t):
+        _li_sites.append((_k, line_of(_t, _m.start())))
+print(f'[STATE] lastIndex mentions {len(_li_sites)} lines in {len({k for k, _ in _li_sites})} files: '
+      + ', '.join(site_of(k, ln) for k, ln in _li_sites))
+
+# ===========================================================================
+# 4) ReDoS 후보 — JS 리터럴 / Rust / Python 패턴에 같은 휴리스틱
+# ===========================================================================
+REDOS_JS = []
+for _x in JS_LITS:
+    _rs = redos_reasons(_x['pattern'])
+    if _rs:
+        REDOS_JS.append((_x, _rs))
+_rr = collections.Counter(r for _, rs in REDOS_JS for r in rs)
+print(f'[REDOS] JS literal heuristic candidates {len(REDOS_JS)} | reasons {dict(sorted(_rr.items()))}')
+for _x, _rs in REDOS_JS:
+    print(f'[REDOS]   {FILES[_x["key"]]:6s} {site_of(_x["key"], _x["line"])} {",".join(_rs)} '
+          f'/{_x["pattern"][:120]}/{_x["flags"]}')
+
+# Rust — regex::Regex::new 리터럴 인자 (r#"..."# · r"..." · "..." 모두)
+_RS_NEW = re.compile(
+    r'Regex::new\s*\(\s*(?:r#"((?:.|\n)*?)"#|r"((?:[^"\\]|\\.)*)"|"((?:[^"\\]|\\.)*)")\s*\)')
+RS_REGEX = []
+for _k in sorted(RS):
+    _t = RS[_k]
+    for _m in _RS_NEW.finditer(_t):
+        _pat = _m.group(1) if _m.group(1) is not None else (
+            _m.group(2) if _m.group(2) is not None else _m.group(3))
+        _ln = line_of(_t, _m.start())
+        _ctx = _t[max(0, _m.start() - 220):_m.start()]
+        _cache = 'LazyLock' if 'LazyLock' in _ctx else ('Lazy' if 'Lazy' in _ctx else 'none')
+        RS_REGEX.append((_k, _ln, _pat, _cache, redos_reasons(_pat)))
+print(f'[REDOS] Rust regex literal patterns {len(RS_REGEX)} '
+      f'| heuristic candidates {sum(1 for x in RS_REGEX if x[4])}')
+for _k, _ln, _pat, _cache, _rs in RS_REGEX:
+    print(f'[RUST]   {site_of(_k, _ln)} cache={_cache} /{_pat}/ reasons={_rs}')
+
+# Python — ast 로 re.* 호출과 상수 패턴을 모은다
+PY_CALLS = []
+PY_FILES_IMPORT_RE = set()
+RE_FUNCS = {'compile', 'search', 'match', 'fullmatch', 'sub', 'subn', 'split', 'findall', 'finditer'}
+for _k in sorted(PY):
+    _t = PY[_k]
+    try:
+        _tree = ast.parse(_t)
+    except SyntaxError:
+        continue
+    _parents = {}
+    for _node in ast.walk(_tree):
+        for _ch in ast.iter_child_nodes(_node):
+            _parents[_ch] = _node
+    for _node in ast.walk(_tree):
+        if isinstance(_node, ast.Import):
+            if any(a.name == 're' for a in _node.names):
+                PY_FILES_IMPORT_RE.add(_k)
+        elif isinstance(_node, ast.ImportFrom) and _node.module == 're':
+            PY_FILES_IMPORT_RE.add(_k)
+        elif isinstance(_node, ast.Call):
+            _f = _node.func
+            if not (isinstance(_f, ast.Attribute) and isinstance(_f.value, ast.Name)
+                    and _f.value.id == 're' and _f.attr in RE_FUNCS):
+                continue
+            _pat = None
+            if _node.args and isinstance(_node.args[0], ast.Constant) and isinstance(_node.args[0].value, str):
+                _pat = _node.args[0].value
+            _encl = None
+            _p = _parents.get(_node)
+            while _p is not None:
+                if isinstance(_p, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    _encl = _p.name
+                    break
+                _p = _parents.get(_p)
+            PY_CALLS.append({'key': _k, 'line': _node.lineno, 'fn': _f.attr, 'pat': _pat, 'encl': _encl})
+
+_py_fn = collections.Counter(c['fn'] for c in PY_CALLS)
+_py_direct = [c for c in PY_CALLS if c['fn'] != 'compile']
+_py_compile = [c for c in PY_CALLS if c['fn'] == 'compile']
+_py_const = [c for c in PY_CALLS if c['pat'] is not None]
+_py_redos = [c for c in PY_CALLS if c['pat'] is not None and redos_reasons(c['pat'])]
+print(f'[PY] files importing re {len(PY_FILES_IMPORT_RE)} | re.* calls {len(PY_CALLS)} '
+      f'= compile {len(_py_compile)} + direct {len(_py_direct)}')
+print(f'[PY] direct by fn {dict(sorted(_py_fn.items()))}')
+print(f'[PY] compile buckets {bucket_counts([c["key"] for c in _py_compile])} '
+      f'| direct buckets {bucket_counts([c["key"] for c in _py_direct])}')
+print(f'[PY] re.compile module-level {sum(1 for c in _py_compile if c["encl"] is None)} '
+      f'| in-function {sum(1 for c in _py_compile if c["encl"] is not None)} '
+      f'| constant patterns {len(_py_const)}/{len(PY_CALLS)} | heuristic candidates {len(_py_redos)}')
+
+# ===========================================================================
+# 5) 반복 컴파일 — Rust 캐싱과 Python compile 위치
+# ===========================================================================
+print(f'[REPEAT] JS new RegExp in function/block {_nr_scope.get("function/block", 0)} '
+      f'| module-top {_nr_scope.get("module-top", 0)}')
+print(f'[REPEAT] Python re.compile module-level {sum(1 for c in _py_compile if c["encl"] is None)} '
+      f'| in-function {sum(1 for c in _py_compile if c["encl"] is not None)} '
+      + ', '.join(site_of(c['key'], c['line']) for c in _py_compile if c['encl'] is not None))
+
+# ===========================================================================
+# 6) 파서 라이브러리와 "정규식으로 HTML/XML/Markdown/JSON 파싱" 실태
+# ===========================================================================
+JS_PARSER_LIBS = ['cheerio', 'jsdom', 'parse5', 'htmlparser2', 'node-html-parser', 'unified',
+                  'remark', 'remark-gfm', 'remark-parse', 'rehype', 'micromark', 'markdown-it',
+                  'marked', 'react-markdown', 'fast-xml-parser', 'xml2js', 'xml-js', 'sax',
+                  'yaml', 'js-yaml', 'csv-parse', 'papaparse', 'json5', 'toml']
+_lib_repos = collections.defaultdict(set)
+for _k in sorted(TEXTS):
+    if _k[1].endswith('package.json'):
+        try:
+            _pkg = json.loads(TEXTS[_k])
+        except json.JSONDecodeError:
+            continue
+        for _sec in ('dependencies', 'devDependencies'):
+            for _dep in (_pkg.get(_sec) or {}):
+                if _dep in JS_PARSER_LIBS:
+                    _lib_repos[_dep].add((_k[0], _sec))
+_present = {k: sorted(v) for k, v in _lib_repos.items()}
+print(f'[PARSER] JS package.json parser libs {len(_present)}: ' +
+      '; '.join(f'{k} {len(v)} ({", ".join(f"{r}:{s}" for r, s in v)})' for k, v in sorted(_present.items())))
+_absent = [l for l in JS_PARSER_LIBS if l not in _lib_repos]
+print(f'[PARSER] JS parser libs absent ({len(_absent)}): {", ".join(_absent)}')
+# 실제 import 가 있는지
+_import_used = collections.Counter()
+for _k, _t in JS.items():
+    for _m in re.finditer(r'''(?:from|require\()\s*['"]([^'"]+)['"]''', _t):
+        _name = _m.group(1)
+        if _name in JS_PARSER_LIBS:
+            _import_used[_name] += 1
+print(f'[PARSER] JS parser-lib import statements: {dict(sorted(_import_used.items()))}')
+
+RUST_PARSER_CRATES = ['scraper', 'quick-xml', 'roxmltree', 'html5ever', 'xml-rs', 'tree-sitter',
+                      'toml', 'serde_json', 'serde_yaml', 'csv', 'regex', 'pulldown-cmark', 'comrak']
+_rs_lib = collections.defaultdict(set)
+for _k, _t in TEXTS.items():
+    if _k[1].endswith('Cargo.toml'):
+        for _c in RUST_PARSER_CRATES:
+            if re.search(r'^' + re.escape(_c) + r'\s*=', _t, re.M):
+                _rs_lib[_c].add(_k[0])
+print('[PARSER] Rust Cargo.toml crates: ' +
+      '; '.join(f'{c} {len(v)} ({", ".join(sorted(v))})' for c, v in sorted(_rs_lib.items())))
+
+_py_xml = [k for k, t in PY.items() if re.search(r'^\s*(?:import xml|from xml)', t, re.M)]
+_py_json = [k for k, t in PY.items() if re.search(r'^\s*(?:import json|from json)', t, re.M)]
+_py_csv = [k for k, t in PY.items() if re.search(r'^\s*(?:import csv|from csv)', t, re.M)]
+print(f'[PARSER] Python stdlib parsers: xml {len(_py_xml)} file ({", ".join(f"{k[0]}/{k[1]}" for k in _py_xml)}), '
+      f'json {len(_py_json)} files, csv {len(_py_csv)} files')
+
+
+def taglike(pat):
+    """HTML/XML 태그 구조를 겨냥한 리터럴인지(이스케이프용 단일 문자 클래스는 제외)."""
+    if pat in ('<', '>', '&', '"', "'"):
+        return False
+    if re.search(r'<\\?/?[A-Za-z!?]', pat):
+        return True
+    if re.search(r'<\^?>|<\^', pat):
+        return True
+    if '<' in pat and ('[^>]' in pat or '[^<]' in pat):
+        return True
+    return False
+
+
+TAGLITS = [x for x in JS_LITS if taglike(x['pattern'])]
+_tag_bucket = collections.Counter(FILES[x['key']] for x in TAGLITS)
+_tag_repo = collections.Counter(x['key'][0] for x in TAGLITS)
+print(f'[PARSER] JS tag-like regex literals {len(TAGLITS)} '
+      f'{dict(sorted(_tag_bucket.items(), key=lambda kv: -kv[1]))}')
+print('[PARSER] tag-like by repo: ' + ', '.join(f'{k} {v}' for k, v in _tag_repo.most_common()))
+def py_taglike(pat):
+    """Python 패턴이 HTML/XML 태그 구조를 겨냥하는지 — 그룹 이름 `(?P<name>` 의 `<` 는 뺀다."""
+    p = re.sub(r'\(\?P?<[^>]*>', '', pat)
+    return '<' in p and ('[^>]' in p or re.search(r'</?[A-Za-z!]', p) is not None)
+
+
+_py_html = [c for c in PY_CALLS if c['pat'] and py_taglike(c['pat'])]
+print(f'[PARSER] Python HTML-tag regex patterns {len(_py_html)}: '
+      + ', '.join(f'{site_of(c["key"], c["line"])} {c["fn"]}' for c in _py_html))
+
+# ===========================================================================
+# 7) 고정값 검증
+# ===========================================================================
+print()
+_checks = [
+    ('pinned 29 verified == 29', len(REPOS) - len(bad_pin) == 29),
+    ('code files 1395 == 849 + 442 + 78 + 26',
+     len(CODE) == 1395 and code_b == {'prod': 849, 'test': 442, 'script': 78, 'demo': 26}),
+    ('code lines 298487 | bytes 12007733', code_lines == 298487 and code_bytes == 12007733),
+    ('tracked 2939 | non-vendor 2722 (files 2706, submodules 16)',
+     tracked_total == 2939 and sum(buckets.values()) + len(NONFILES) == 2722
+     and sum(buckets.values()) == 2706 and len(NONFILES) == 16),
+    ('JS 1094 == 655 prod + 371 test + 54 script + 14 demo; Rust 140; Python 80',
+     len(JS_ALL) == 1094 and bucket_counts(JS_ALL) == {'prod': 655, 'test': 371, 'script': 54, 'demo': 14}
+     and len(RS) == 140 and len(PY) == 80),
+    ('Classy vendor-extra 2 files: literals 98, new RegExp 3; excluded from JS 1094',
+     len(JS_VENDOR_EXTRA) == 2 and _vx_lits == 98 and _vx_new == 3 and len(JS) == 1092),
+    ('JS regex literal files 378 | literals 1826 == 1084 prod + 608 test + 130 script + 4 demo',
+     len(_lit_files) == 378 and len(JS_LITS) == 1826
+     and _lit_bucket == {'prod': 1084, 'test': 608, 'script': 130, 'demo': 4}),
+    ('JS flags g 395 i 178 u 42 m 12 s 3 v 1 y 0 d 0',
+     _flags.get('g') == 395 and _flags.get('i') == 178 and _flags.get('u') == 42
+     and _flags.get('m') == 12 and _flags.get('s') == 3 and _flags.get('v') == 1
+     and _flags.get('y', 0) == 0 and _flags.get('d', 0) == 0),
+    ('JS after-literal .test( 322 .exec( 116 | as-arg replace 452 match 69 matchAll 18 split 65',
+     _after.get('test') == 322 and _after.get('exec') == 116
+     and _arg_methods.get('replace') == 452 and _arg_methods.get('match') == 69
+     and _arg_methods.get('matchAll') == 18 and _arg_methods.get('split') == 65),
+    ('JS new RegExp 30 == 18 prod + 5 test + 7 script; literal 1 / template 13 / expression 16',
+     len(NEWREG) == 30 and _nr_bucket == {'prod': 18, 'test': 5, 'script': 7}
+     and _nr_kind == {'literal': 1, 'template': 13, 'expression': 16}
+     and _RAW_NEWREG == 30),
+    ('JS new RegExp scope module-top 8 | function/block 22; all 30 use new',
+     _nr_scope == {'module-top': 8, 'function/block': 22} and all(x['new'] for x in NEWREG)),
+    ('stateful: g/y var-bound .exec 13 | .test 0 | lastIndex 6 lines in 4 files',
+     _state_method.get('exec', 0) == 13 and _state_method.get('test', 0) == 0
+     and len(_li_sites) == 6 and len({k for k, _ in _li_sites}) == 4),
+    ('ReDoS heuristic: JS literals 15 == nested 8 + backref 5 + alt 2; 0 in Python/Rust',
+     len(REDOS_JS) == 15 and _rr == {'nested-quantifier': 8, 'backref': 5, 'quantified-alternation': 2}
+     and len(_rs_lib) >= 0 and sum(1 for x in RS_REGEX if x[4]) == 0 and len(_py_redos) == 0),
+    ('Rust regex: Regex::new 5 (Lazy 3 + LazyLock 2) | in-fn 0 | dynamic 0',
+     len(RS_REGEX) == 5 and sum(1 for x in RS_REGEX if x[3] == 'Lazy') == 3
+     and sum(1 for x in RS_REGEX if x[3] == 'LazyLock') == 2),
+    ('Python: files importing re 13 | re.* 43 == compile 13 + direct 30 | sub 20 split 3 findall 3 search 2 match 1 fullmatch 1',
+     len(PY_FILES_IMPORT_RE) == 13 and len(PY_CALLS) == 43 and len(_py_compile) == 13
+     and len(_py_direct) == 30 and _py_fn == {'sub': 20, 'findall': 3, 'match': 1, 'search': 2,
+                                               'compile': 13, 'split': 3, 'fullmatch': 1}),
+    ('Python re.compile module-level 12 | in-function 1 | constant patterns 42/43',
+     sum(1 for c in _py_compile if c['encl'] is None) == 12
+     and sum(1 for c in _py_compile if c['encl'] is not None) == 1 and len(_py_const) == 42),
+    ('JS tag-like regex literals 97 == 65 prod + 24 test + 8 script',
+     len(TAGLITS) == 97 and _tag_bucket == {'prod': 65, 'test': 24, 'script': 8}),
+    ('JS parser libs present 5 names: jsdom·marked(2 repos)·react-markdown·remark-gfm·yaml | imports marked 2 react-markdown 2 remark-gfm 2 yaml 1 jsdom 0',
+     sorted(_lib_repos) == ['jsdom', 'marked', 'react-markdown', 'remark-gfm', 'yaml']
+     and _import_used == {'marked': 2, 'react-markdown': 2, 'remark-gfm': 2, 'yaml': 1}
+     and len(_py_xml) == 1),
+    ('Rust Cargo.toml: regex 2 repos (3 files) | scraper 1 | quick-xml 1 | tree-sitter 1 | toml 1 | serde_json 3',
+     _rs_lib['regex'] == {'confluence-export-desktop', 'confluence-studio'}
+     and _rs_lib['scraper'] == {'confluence-export-desktop'} and _rs_lib['quick-xml'] == {'confluence-studio'}
+     and _rs_lib['tree-sitter'] == {'damon-agent-core'} and _rs_lib['toml'] == {'damon-agent-core'}
+     and len(_rs_lib['serde_json']) == 3),
+    ('Python HTML-tag regex 1 == fetch_news.py:92', len(_py_html) == 1
+     and _py_html[0]['key'] == ('assignment-map', 'collector/fetch_news.py')),
+]
+for _label, _ok in _checks:
+    print(f'[CHECK] {_label} ({_ok})')
+```
+
+## 3. JS/TS 정규식 정의·호출 — 리터럴 1,826(378파일), `new RegExp` 30
+
+### 3-1. 리터럴 1,826개 — 프로덕션 1,084·테스트 608·스크립트 130·데모 4
+
+벤더 2파일을 뺀 JS/TS 1,092파일(프로덕션 653·테스트 371·스크립트 54·데모 14) 가운데 정규식 리터럴이 하나 이상 있는 파일은 **378개**(34.6%)이고 리터럴은 **1,826개**입니다. bucket 별로는 프로덕션 **1,084**(59.4%)·테스트 **608**(33.3%)·스크립트 130·데모 4입니다. 테스트 비중이 높은 건 EP 49~56 과 같은 이유(테스트가 CLI·파서·출력 문자열을 정규식으로 대조)이고, 리터럴이 있는 프로덕션 파일은 227개(653개 중 34.8%)로 1,084개 — 파일당 4.8개꼴입니다.
+
+| bucket | 리터럴 보유 파일 | 리터럴 | 비율 |
+| --- | ---: | ---: | ---: |
+| 프로덕션 | 227 | **1,084** | 59.4% |
+| 테스트 | 128 | 608 | 33.3% |
+| 스크립트 | 19 | 130 | 7.1% |
+| 데모 | 4 | 4 | 0.2% |
+| **합** | **378** | **1,826** | 100% |
+
+리포별로는 `agent-lounge` 323·`assignment-map` 274·`plugin-tools` 204·`sqlite-graph-mcp` 122·`spec-studio` 112·`proofshot` 109·`harness-bench` 108·`agentleak` 94 순이고, 리터럴이 있는 리포는 23/29곳입니다. 리터럴이 가장 많은 파일은 대부분 "문자열 소스/출력을 파싱하는" 파일입니다 — `sqlite-graph-mcp/src/indexer.ts` **65**(import·export·마크다운 링크 추출), `plugin-tools/plugins/plugin-eval/tests/plugin-eval.test.js` 48(테스트), `mcp-dual/src/rules.ts` 43(룰 정의), `agent-lounge/test/composer-ui.test.ts` 40, `harness-bench/src/testrun.ts` 35(테스트 출력 파서), `assignment-map/web/src/lib/evidence.js` 34(공고 증빙 정규화), `proofshot/src/routes.ts` 31(라우트 소스 스캔), `agentleak/src/score/patterns.ts` 30(누출 점수 룰), `ballroom/src/hook/protocol.ts` 28(훅 입력 형식 판별), `agent-lounge/core/http.ts` 27(HTTP 경계), `harness-bench/src/detect.ts` 26(테스트 파일 판별)입니다.
+
+플래그 분포는 이렇습니다. `g` 가 **395**(리터럴의 21.6%)로 가장 많고 `i` 178, `u` 42, `m` 12, `s` 3, `v` 1 이며 **`y` 와 `d` 는 0**입니다. 플래그가 없는 리터럴은 1,233개(67.5%)입니다. 문법 특징으로는 비캡처 그룹 `(?:` 112개, 선행 `(?=`/`(?!` 15개, 유니코드 속성 `\p{…}` **35개**(`sqlite-graph-mcp/src/indexer.ts` 16·`proofshot/src/routes.ts` 4·`agent-lounge/core/service.ts` 3 등 — 한글 식별자·단어 경계를 정확히 잡으려는 시도), 역참조 5개, 후행 `(?<=`/`(?<!` **1개**입니다. 그 하나는 `agent-lounge/core/service.ts:149` 의 전화번호 PII 판별 `/(?<![\d.])\+?\d[\d\s().-]{8,}\d(?![\d.])/` 이고, 같은 파일 `:140`–`:148` 의 `SECRET_PATTERNS`(`acr_…`·`sk-…`·`ghp_…`·`AKIA…`·`Bearer`)와 함께 메시지 저장 전 마스킹에 쓰입니다.
+
+### 3-2. 호출 형태 — 리터럴 바로 뒤 `.test(` 322·`.exec(` 116, 메서드 인자 `replace(/` 452
+
+리터럴이 어디서 주로 쓰이는지 보려고 리터럴 바로 뒤 24자 안의 `.메서드(` 를 셌습니다. `.test(` **322**, `.exec(` **116**, 나머지 1,388은 대입·함수 인자입니다. 즉 리터럴의 24%(438/1,826)가 메서드 리시버로 바로 붙습니다. 메서드 인자로 리터럴을 넘기는 자리는 `.replace(/` **452**·`.match(/` 69·`.matchAll(/` 18·`.split(/` 65·`.search(/` 1 이고 `replaceAll(/` 은 **0**입니다(ES2021 에서 생긴 `replaceAll` 을 쓰지 않고 `g` 플래그 `replace` 로 통일한 셈).
+
+리터럴 바로 뒤 `.exec(` 116곳은 대개 `/ix=(\d+)/.exec(li)` 처럼 **그 자리에서 새 객체를 만들어 한 번만** 쓰는 호출이라 상태가 남지 않습니다 — 리터럴은 평가할 때마다 새 `RegExp` 객체를 만들기 때문입니다. 상태 저장 이슈는 변수에 담아 여러 번 쓰는 경우(§4)에만 생깁니다.
+
+### 3-3. `new RegExp` 30곳 — 템플릿 13·표현식 16·리터럴 연결 1, 모듈 8 vs 함수 22
+
+동적 생성은 **30곳**이고 프로덕션 18·테스트 5·스크립트 7 입니다. 모두 `new RegExp(` 이고 `new` 없는 `RegExp(` 는 0곳입니다. 첫 인자의 모양은 템플릿 리터럴 13·식별자·멤버·호출 표현식 16·문자열 리터럴 연결 1 이고, `mask_js` 로 잰 중괄호 깊이가 0인 **모듈 최상위 8곳**, 함수·블록 내부 **22곳**입니다.
+
+- **모듈 최상위 7개 상수 + 1개 한 줄 루프** — `agent-eye/src/metrics/action-truth.ts:29` 의 `DESTRUCTIVE = new RegExp([...7개 문자열].join('|'), 'i')`(삭제·결제·전송 등 금지 동작 목록), `plugin-tools/plugins/plugin-builder/build/adapters/base.js:49`–`:51` 의 `U2028_RE`/`U2029_RE`/`LINE_SEPS_RE`(주석 `:43`–`:46` 이 "U+2028/U+2029 를 정규식 리터럴에 직접 넣으면 줄바꿈으로 토큰이 끊기므로 생성자로 만든다"고 밝힘), `spec-studio/packages/protocol/src/ids.ts:41`·`:47`·`:51` 의 ID 스키마(`^(?:${PREFIXES})_${SUFFIX}$`), 그리고 중괄호 없는 `for` 한 줄 안의 `assignment-map/web/scripts/slop-lint.mjs:41`(`new RegExp(w, 'i')`, 6개 고정 단어)입니다.
+- **템플릿 13곳** — 보간되는 값이 상수이거나 이스케이프를 거칩니다: `agent-lounge/core/service.ts:173`(아래 참조), `agent-lounge/web/src/lib/format.ts:237`(`*`/`_` 상수 2종), `assignment-map/web/src/lib/guides.js:33`(`esc` 로 이스케이프한 키워드), `mcp-dual/src/rules.ts:391`(glob 이스케이프 뒤 `^…$`), `harness-bench/src/testrun.ts:149`(`COUNT_KEYS` 상수 5개), `ksponco-goldentime/scripts/lib/gates-008.mjs:21`·`scripts/aggregate-2025.mjs:59`(`<${name}>…</${name}>`, 호출부는 `'DESCRIPTION'`·`'ISSUED_DATE'`·`'TITLE'` 상수), `spec-studio/packages/protocol/src/ids.ts` 3곳, 테스트 3곳(`agent-lounge/test/property.test.ts:19`·`:20`, `assignment-map/web/tests/backup.test.mjs:51`).
+- **표현식 16곳** — 상수·상수 조합 6곳(`agent-eye/src/metrics/action-truth.ts:29`, `assignment-map/web/scripts/slop-lint.mjs:41`, `damon-chat-desk/src/components/Markdown.tsx:143` 의 `INLINE_SOURCE`, `developjik.dev/src/lib/posts.ts:136` 의 `FENCE + '[\\s\\S]*?' + FENCE`, `plugin-tools/plugins/plugin-builder/build/adapters/base.js:49`·`:50`), 테스트 데이터 2곳(`assignment-map/collector/tests/merge.test.mjs:259` 의 `open.id`, `plugin-tools/plugins/plugin-builder/build/tests/codex-security.test.js:104` 의 `k`), 정규식 객체에서 파생 1곳(`streamscope/src/fixtures.ts:33` 의 `match.source`), **런타임 값을 그대로 받는 곳이 2곳**(`sqlite-graph-mcp/src/query.ts:293` `new RegExp(predicate.nameMatches, 'i')`, `ballroom/src/ballroom.ts:1239` `new RegExp(grant.pattern)`), **CLI 인자에서 오는 곳이 5곳**(`streamscope/bin/cli.ts:421`·`:422`·`:615` 2개, `mcp-dual/src/codemod.ts:472`)입니다.
+
+문자열을 정규식으로 만들기 전에 **이스케이프 헬퍼**를 거치는 자리는 3곳입니다 — `agent-lounge/core/service.ts:172` 의 `word.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")`, `assignment-map/web/src/lib/guides.js:32` 의 같은 관용구, `mcp-dual/src/rules.ts:386`–`:387` 의 glob 이스케이프(`.`·`+`·`^`·`$`·`{}`·`()`·`|`·`[]`·`\` 는 이스케이프하고 `*`/`?` 는 와일드카드로 치환)입니다. 반면 런타임 2곳(`query.ts:293`·`ballroom.ts:1239`)과 CLI 5곳은 이스케이프 없이 그대로 `new RegExp` 에 넣습니다 — 이 다섯 곳의 성격 차이는 §5-3에서 정리합니다.
+
+## 4. 상태 저장 정규식 — `/g` 395·`/y` 0, exec 루프 13, `lastIndex` 6줄
+
+### 4-1. `/g` 395개 중 변수 `exec` 루프 13곳 — 4곳은 리셋, 9곳은 함수 내 새 리터럴
+
+`g` 플래그 리터럴은 395개, `y` 는 0개입니다. `g`(또는 `y`) 리터럴을 `const X = /…/g` 로 변수에 담아 `X.test(`/`X.exec(` 를 부르는 자리를 스크립트로 찾으면 **`.exec()` 13곳(9파일), `.test()` 0곳**입니다. 13곳 모두 `while ((m = X.exec(...)) !== null)` 꼴의 전체 일치 루프입니다.
+
+| 사이트 | 변수(플래그) | 스코프 | 리셋 | 대상 |
+| --- | --- | --- | --- | --- |
+| `agent-ball/src/core/records.ts:168` | `RECORD_RE`(g) | 모듈 `:23` | `:166` `lastIndex = 0` | PR 댓글의 `<!-- agent-ball:v1 … -->` JSON 레코드 |
+| `agent-lounge/web/src/lib/inline.ts:54` | `PROTECTED`(g) | 모듈 `:44` | `:52` | 코드 스팬·URL 보호 구간 |
+| `agent-lounge/web/src/lib/inline.ts:89` | `INLINE`(gu) | 모듈 `:23` | `:87`(+루프 안 `:109`) | 인라인 마크다운 토큰 |
+| `assignment-map/collector/parsers/wevity.mjs:40` | `LI`(g) | 모듈 `:22` | `:39` | 위비티 `<li>` 목록 |
+| `assignment-map/collector/parsers/devto.mjs:22` | `a`(g) | 함수 내 | 새 리터럴 | dev.to 해커톤 링크 |
+| `assignment-map/collector/parsers/drivendata.mjs:29`·`:39` | `hRe`(gi)·`card`(g) | 함수 내 | 새 리터럴 | 섹션 헤더·카드 |
+| `assignment-map/collector/parsers/greeting.mjs:29` | `jRe`(g) | 함수 내 | 새 리터럴 | HTML 속 임베드 JSON |
+| `assignment-map/collector/parsers/onoffmix.mjs:27` | `link`(g) | 함수 내 | 새 리터럴 | `href="/event/N"` |
+| `proofshot/src/routes.ts:534` | `objectPath`(g) | 함수 내 | 새 리터럴 | `path: "…"` 라우트 |
+| `sqlite-graph-mcp/src/indexer.ts:942`·`:997`·`:1073` | `exportListRe`·`noFromRe`·`inline`(g) | 함수 내 | 새 리터럴 | export 목록·마크다운 링크 |
+
+**모듈 스코프 `/g` 객체 4개**(`RECORD_RE`·`PROTECTED`·`INLINE`·`LI`)는 모두 루프 직전에 `lastIndex = 0` 을 명시합니다. `agent-lounge/web/src/lib/inline.ts` 는 여기에 더해, 강조 표시자(`*`·`_`)가 단어 경계 밖이거나 코드·URL 안에 있으면 "여는 기호 하나만 글자로 남기고 한 칸 뒤부터 다시 찾도록" 루프 안에서 `INLINE.lastIndex = last`(`:109`)로 되감습니다. 나머지 9곳은 함수 안에서 리터럴로 선언해 호출마다 새 객체를 만들기 때문에 리셋이 필요 없는 자리입니다(리셋 없이도 안전). 전체 `lastIndex` 등장은 **6줄·4파일**입니다 — `agent-ball/src/core/records.ts:166`, `agent-lounge/web/src/lib/inline.ts:52`·`:87`·`:109`, `assignment-map/collector/parsers/wevity.mjs:39`, `sqlite-graph-mcp/src/indexer.ts:874`(함수 안 `importPatterns` 배열 루프). 모듈 스코프 `g` 정규식에 `.test()` 를 재사용하는 곳은 **0곳**이고, `y` 플래그도 0개입니다.
+
+### 4-2. 실제로 한 번 물었던 `lastIndex` — `Markdown.tsx:134` 주석
+
+`damon-chat-desk/src/components/Markdown.tsx` 는 의존성 없는 마크다운 렌더러입니다. `:129` 의 `INLINE_SOURCE` 를 `:143` 에서 **호출할 때마다** `new RegExp(INLINE_SOURCE, 'g')` 로 새로 만드는데, 그 위 주석(`:134`–`:136`)이 이유를 적어 두었습니다 — "The matcher is created per call on purpose. A module-level /g regex shared by the recursive bold branch loses its `lastIndex` when the inner call runs, and the outer loop then re-matches the same token forever — an infinite render that takes the tab down with it." 즉 굵게(`**…**`) 안쪽을 재귀 호출할 때 모듈 스코프 `/g` 객체를 같이 쓰면, 안쪽 호출이 `lastIndex` 를 0으로 되돌리고 바깥 루프가 같은 토큰을 다시 만나 무한 렌더에 빠졌다는 기록입니다. 호출마다 객체를 새로 만드는 게 그 사고의 해법이었습니다. 같은 리포의 `agent-lounge/web/src/lib/inline.ts` 는 반대로 모듈 스코프 객체를 유지하되 재귀가 없어서 리셋만으로 안전합니다 — 이 두 파일이 "`/g` 객체를 어디에 둘 것인가"의 두 갈래를 보여 줍니다.
+
+또 하나의 방어는 `streamscope/src/fixtures.ts:33` 입니다 — `options.url` 로 받은 정규식을 `.test(url)` 에 쓰기 전에 `new RegExp(match.source, match.flags.replace(/[gy]/g, ''))` 로 **`g`/`y` 플래그를 벗겨** 상태가 남지 않게 합니다. 호출자가 `/…/g` 를 넘겨도 `lastIndex` 가 누적되지 않는 좋은 습관입니다.
+
+## 5. ReDoS 후보 15 — 수동 분류 이차 백트래킹 2 vs 오탐 13
+
+### 5-1. 휴리스틱 15개를 코드로 다시 분류
+
+`redos_reasons()` 는 리터럴 패턴에서 **수량자가 붙은 그룹 안의 무한 수량자**(중첩 수량자 8), **수량자가 붙은 그룹 안의 선택**(수량자 선택 2), **역참조 `\1`…`\9`**(역참조 5)만 뽑습니다. JS 리터럴 1,826개 중 15개(0.8%)가 걸렸고, Rust 패턴 5개·Python 상수 패턴 42개에서는 0개였습니다. 15개를 코드 맥락과 Node 22.20.0 실행 시간으로 하나씩 분류하면 이렇습니다.
+
+| 사이트 | 이유 | 패턴 요약 | 판정 |
+| --- | --- | --- | --- |
+| `assignment-map/web/src/lib/evidence.js:129` | 중첩 | `/(?:\s*,\s*){2,}/g` | **이차** — 공백 32,000자에서 0.54~0.55초(§5-2) |
+| `plugin-tools/plugins/plugin-eval/src/evaluators/typescript.js:26` | 수량자 선택 | `^\s*(?:public\|private\|…\|\s)*(?!…)(…)` | **이차** — 공백 32,000자에서 1.20~1.24초(§5-2) |
+| `assignment-map/web/scripts/slop-lint.mjs:34` | 중첩 | `/box-shadow:[^;]*(\d+px\s+){2,}\d+px\s+(rgba\|#)/i` | 무해 — 20,000자 1.17ms, 로컬 CSS 린트 |
+| `assignment-map/web/src/lib/evidence.js:22` | 중첩 | 날짜 범위 반복 `^(?:[A-Z][a-z]{2,8}…(?:[-–~]\|부터)\s*)+…$` | 무해 — 0.10ms, 제목 길이 입력 |
+| `agent-eye/src/crawl-input.ts:46` | 역참조 | `/\sxmlns(?::([\w.-]+))?\s*=\s*(["'])(.*?)\2/g` | 오탐 — 따옴표 역참조 + lazy `.*?`, 선형 |
+| `agentleak/src/crawl.ts:66` | 역참조 | 같은 xmlns 패턴(복붙) | 오탐 — 위와 동일 |
+| `proofshot/src/routes.ts:532` | 역참조 | `` /path\s*:\s*(["'`])([^"'`]*)\1/g `` | 오탐 — 따옴표 역참조 |
+| `sqlite-graph-mcp/src/bundler-alias.ts:19` | 역참조 | `/(['"])([^'"\n]+)\1\s*:\s*(['"])([^'"\n]+)\3/g` | 오탐 — 따옴표 역참조 |
+| `sqlite-graph-mcp/src/bundler-alias.ts:20` | 역참조 | `/\b([A-Za-z_$][\w$]*)\s*:\s*(['"])([^'"\n]+)\2/g` | 오탐 — 따옴표 역참조 |
+| `damon-chat-desk/src/lib/plan.ts:113` | 중첩 | `(?:[\w.-]+\/)*[\w.-]+\.(?:tsx?\|jsx?\|…))` | 오탐 — `/` 가 `[\w.-]` 밖이라 분할점 유일(0.21ms) |
+| `streamscope/src/diff.ts:84` | 수량자 선택 | `"(?:\\.\|[^"\\])*"` | 오탐 — 두 대안이 서로소(이스케이프 vs 비따옴표·비백슬래시), 교과서적 선형 |
+| `proofshot/.github/scripts/dependabot-impact.mjs:99` | 중첩 | `/\d+(?:\.\d+)*/` | 오탐 — `.` 구분자 유일, 선형 |
+| `proofshot/.github/scripts/dependabot-impact.mjs:166` | 중첩 | `v?(\d+(?:\.\d+)*)` | 오탐 — 위와 같음 |
+| `sqlite-graph-mcp/.github/scripts/dependabot-impact.mjs:99` | 중첩 | `/\d+(?:\.\d+)*/` | 오탐 — `proofshot` 판과 sha256 이 같은 복붙본(560줄) |
+| `sqlite-graph-mcp/.github/scripts/dependabot-impact.mjs:166` | 중첩 | `v?(\d+(?:\.\d+)*)` | 오탐 — 복붙본 |
+
+오탐 13개의 공통점은 **반복 경계가 서로소**라는 것입니다 — 따옴표 역참조는 여는 따옴표 한 글자를 정확히 되짚고, `\d+(?:\.\d+)*` 는 `.` 마다 구분되고, `"(?:\\.|[^"\\])*"` 는 두 대안이 겹치지 않습니다. 반면 이차 2개는 같은 글자를 두 선택지가 다투는 모양입니다 — `evidence.js:129` 의 `\s*`+`,` 반복은 공백을 "그룹 앞"과 "그룹 안"이 나눠 먹을 수 있고, `typescript.js:26` 은 `^\s*` 와 선택지 `\s` 가 공백을 공유합니다. `slop-lint.mjs:34` 와 `evidence.js:22` 는 중첩이지만 안쪽 수량자가 `px`·월 이름 같은 리터럴에 붙어 있어 입력이 길어야 분기가 늘고, 측정에서 1ms 안쪽이었습니다.
+
+### 5-2. Node 22.20.0 재현 — 길이 2배마다 약 4배
+
+두 이차 후보의 시간 증가를 재는 재현 블록입니다(같은 환경에서 두 번 실행해 `evidence.js:129` 는 32,000자에서 0.54~0.55초, `typescript.js:26` 은 1.20~1.24초가 나왔습니다 — 절대값은 기기에 따라 다르고 배율이 핵심입니다).
+
+```js
+// Node 22.20.0 — 이차 백트래킹 두 후보의 길이별 시간(ms)
+const cases = {
+  'evidence.js:129': /(?:\s*,\s*){2,}/g,
+  'typescript.js:26': /^\s*(?:public|private|protected|static|readonly|\s)*(?!if\b|for\b|while\b|switch\b|catch\b)([A-Za-z0-9_$]+)\s*\(([^)]*)\)\s*\{/,
+};
+for (const [name, re] of Object.entries(cases)) {
+  const row = [1000, 2000, 4000, 8000, 16000, 32000].map((n) => {
+    const s = ' '.repeat(n) + (name.startsWith('typescript') ? 'x' : '');
+    const t0 = process.hrtime.bigint();
+    re.exec(s);
+    return `${n}:${(Number(process.hrtime.bigint() - t0) / 1e6).toFixed(2)}ms`;
+  });
+  console.log(name, row.join(' '));
+}
+```
+
+실행하면 이런 꼴로 나옵니다(두 번 돌린 중 한 번): `evidence.js:129 1000:0.60ms 2000:2.34ms 4000:8.61ms 8000:34.36ms 16000:135.50ms 32000:551.26ms`, `typescript.js:26 1000:1.32ms 2000:4.75ms 4000:18.58ms 8000:74.34ms 16000:301.51ms 32000:1195.88ms` — 길이를 두 배로 할 때마다 약 4배(이차)입니다. 다만 둘 다 **공백이 수만 자인 한 줄**이 있어야 발동하고, 실제 입력은 각각 공고 증빙 문장(`evidence.js`)과 생성된 TypeScript 호출 시그니처 한 줄(`typescript.js`)이라 현실 위험은 낮습니다. 그럼에도 정규식 한 줄이 한 줄 입력을 O(n²)로 만든다는 사실은 명확하므로 §10의 1·2번으로 교정을 제안합니다.
+
+### 5-3. 진짜 표면은 런타임 정규식 2곳 — `query.ts:293`·`ballroom.ts:1239`
+
+- **`sqlite-graph-mcp/src/query.ts:293`** — `new RegExp(predicate.nameMatches, 'i')` 로 만든 정규식으로 `nodes.filter((node) => re.test(node.name))` 를 합니다. `nameMatches` 는 MCP 도구 호출의 쿼리 조건부(`predicate`)에서 옵니다 — LLM/클라이언트가 보낸 문자열이 JS 백트래킹 엔진에 그대로 들어갑니다. 코드가 하나의 정규식으로 **모든 노드 이름**을 대조하므로, 악의적 또는 우연히 만들어진 `(a+)+$` 류 패턴 하나면 쿼리 한 번이 오래 붙잡힙니다. 길이 상한·패턴 검사가 없고 `try/catch` 는 문법 오류만 잡습니다.
+- **`ballroom/src/ballroom.ts:1239`** — `for (const grant of grants)` 안에서 `new RegExp(grant.pattern).test(normalized)` 로 권한 grant 의 pattern 조건을 대조합니다. `grant.pattern` 은 DB 에 저장된 grant 행의 문자열이고, 같은 루프에서 매 해석마다 다시 컴파일합니다. 문법이 틀리면 `catch` 로 원문 비교에 떨어지지만 ReDoS 패턴은 문법이 맞으므로 그냥 느려집니다.
+- **CLI 자기입력 5곳**은 위험의 성격이 다릅니다 — `streamscope/bin/cli.ts:421`·`:422`·`:615` 의 `--include`/`--ignore`, `mcp-dual/src/codemod.ts:472` 의 `--exclude` 는 모두 사용자가 자기 터미널에서 자기 데이터에 거는 정규식(grep 류 도구의 설계)이고, `mcp-dual/src/rules.ts:391` 의 glob 은 이스케이프를 거칩니다.
+- **Python·Rust 는 이 표면이 없습니다** — Python `re` 패턴 42개는 전부 상수이고 휴리스틱 0개(단순한 날짜·이메일·`<[^>]+>` 류), Rust `regex` 크레이트는 역참조·룩어라운드를 지원하지 않는 선형 시간 엔진이라 패턴이 무엇이든 입력 길이에 선형입니다.
+
+## 6. 반복 컴파일 — JS `new RegExp` 22/30 이 함수 안, Rust 5/5 정적, Python compile 12/13
+
+### 6-1. JS — 함수·블록 내부 22곳, 호출·항목마다 컴파일하는 핫스팟 8곳
+
+`new RegExp` 30곳 중 중괄호 깊이 > 0 인 곳이 **22곳**, 모듈 최상위가 8곳입니다. 22곳 가운데 실제로 자주 불리는 경로에 있는 핫스팟은 8곳입니다.
+
+1. `agent-lounge/core/service.ts:173` — `mentionPattern(word, tail)`(`:171`–`:174`)이 호출마다 새 `RegExp` 를 만듭니다. `mentionsName`(`:177`–`:180`)이 이름마다 2개, `mentionsEveryone`(`:183`–`:187`)이 `EVERYONE_MENTIONS` 3개를 돌며 2개씩 — `mentionedIn` 한 번에 최대 8개 컴파일이고, inbox 페이지의 메시지마다 불리며(`:2183`·`:2314`) 페이지가 길면 수백 번입니다. 입력은 `:172` 에서 이스케이프되므로 안전하고, 이름 집합이 유한하니 `Map` 캐시로 없앨 수 있습니다.
+2. `agent-lounge/web/src/lib/format.ts:237` — `stripEmphasis(text, mark)` 가 미리보기 렌더마다 `*`·`_` 두 개를 컴파일합니다. 패턴은 상수 두 종류뿐이라 모듈 상수로 올리면 됩니다.
+3. `ksponco-goldentime/scripts/lib/gates-008.mjs:21` — `field(item, name)` 이 `<item>` 마다, 필드마다 ``new RegExp(`<${name}>…`)`` 를 만듭니다. 호출부(`:71`·`:72`·`:75`·`:123`·`:130`)는 `'DESCRIPTION'`·`'ISSUED_DATE'`·`'TITLE'` 세 상수뿐인데도 페이지 수천 항목 × 필드 수만큼 컴파일합니다.
+4. `ksponco-goldentime/scripts/aggregate-2025.mjs:59` — 같은 `field()` 헬퍼가 같은 방식으로 항목마다 컴파일합니다.
+5. `harness-bench/src/testrun.ts:149` — 요약 줄을 읽을 때마다 `for (const key of COUNT_KEYS)`(5개 상수) 안에서 5번 컴파일합니다.
+6. `developjik.dev/src/lib/posts.ts:136` — `readingMinutes(body)` 호출마다 `fenceRe`(`FENCE + '[\\s\\S]*?' + FENCE`)를 만듭니다. `FENCE` 는 상수입니다.
+7. `assignment-map/web/src/lib/guides.js:33` — `hit(hay, kw)` 가 가이드 매칭(`:62` 의 `filter((k) => hit(hay, k))`)에서 키워드마다 `new RegExp` 를 만듭니다(ASCII 키워드일 때). 키워드 집합이 유한하니 `Map` 캐시가 자연스럽습니다.
+8. `ballroom/src/ballroom.ts:1239` — grant 목록을 돌며 `new RegExp(grant.pattern)` 을 매 조회마다 만듭니다(§5-3).
+
+여기의 `agent-lounge/core/service.ts:173`·`format.ts:237` 외에도 `agent-lounge` 의 리뷰 미리보기 경로(`format.ts:251` 이하)는 URL·코드 스팬을 `g` 리터럴로 지우는 `.replace` 연쇄라 컴파일 횟수가 미리보기 1회당 수회입니다. 반면 `damon-chat-desk/src/components/Markdown.tsx:143` 은 재귀 안전을 위해 **일부러** 호출마다 컴파일하는 예외(§4-2)입니다. `assignment-map/web/scripts/slop-lint.mjs:41` 은 중괄호 없는 `for` 한 줄이라 스크립트 깊이 0(`module-top`)으로 잡혔지만 실제로는 6개 상수를 돌며 컴파일하는 루프입니다.
+
+### 6-2. Rust — `Regex::new` 5/5 가 `Lazy`·`LazyLock` 정적 캐시
+
+Rust 에서 `regex` 크레이트를 쓰는 파일은 **2개**뿐입니다. `Regex::new` 는 **5곳**이고, 모두 정적 초기화 안에 있습니다 — `confluence-export-desktop/src-tauri/src/exporter/mod.rs:43`·`:45`·`:47` 의 3개는 `once_cell::sync::Lazy`(`:42`·`:44`·`:46`), `confluence-studio/src-tauri/src/jobs/export.rs:182`·`:183` 의 2개는 `std::sync::LazyLock`(`:181`·`:183`)입니다. 함수 안에서 `Regex::new` 를 부르는 곳은 0곳, 패턴이 변수인 곳도 0곳입니다. `Cargo.toml` 에 `regex = "1"` 이 있는 파일은 3개인데(`confluence-export-desktop/src-tauri`, `confluence-export-desktop/converter-tests`, `confluence-studio/src-tauri`), `converter-tests` 의존은 소스에서 쓰지 않습니다. `RegexBuilder`·`RegexSet`·`regex-lite` 는 0곳입니다.
+
+패턴도 단순합니다: `exporter/mod.rs` 3개는 Confluence storage XHTML 의 매크로 참조 `<ri:page\b[^>]*>`(`:43`)·`<ri:attachment\b[^>]*>`(`:45`)·속성 `\b(ri:content-title|ri:space-key|ri:filename)="([^"]*)"`(`:47`)을 `captures_iter`(`:536`·`:556`·`:560`)로 훑어 페이지 참조를 인덱싱합니다. `export.rs` 2개는 파일명 금지 문자 `[<>:"/\\|?*\x00-\x1f]`(`:182`)와 `\s+`(`:183`)입니다. `regex` 크레이트 자체가 백트래킹이 아닌 유한 오토마타라서, 이 5개든 다른 패턴이든 입력 길이에 선형이고 ReDoS 가 성립하지 않습니다. Rust 쪽에서 남는 리스크는 성능이 아니라 **정규식으로 마크업을 훑는 정확도**(§8-2)입니다.
+
+### 6-3. Python — `re.compile` 12/13 모듈 레벨, 직접 호출 30곳은 `re._cache` 에 기댐
+
+Python 은 `re` 모듈을 import 하는 파일이 **13개**이고 `re.*` 호출은 **43개**입니다 — `re.compile` **13**(프로덕션 9·테스트 4) + 직접 호출 **30**(프로덕션 27·스크립트 2·테스트 1). `re.compile` 13곳 중 **12곳은 모듈 레벨** 상수이고, 함수 안에서 컴파일하는 곳은 `spec-studio/test/e2e/w_screens.py:65` 한 곳뿐입니다 — Playwright 의 `expect(page).to_have_url(re.compile('doc=' + linked_doc))` 로, 테스트 안에서 동적 패턴을 만드는 자리입니다. `re.compile` 위치를 옮길 수 있게 상수로 빼면 좋습니다.
+
+직접 호출 30곳은 전부 함수 안에 있습니다(`sub` 20·`split` 3·`findall` 3·`search` 2·`match` 1·`fullmatch` 1). CPython 의 `re` 모듈은 내부에 컴파일 캐시(`re._cache`, 최대 512 패턴)가 있어 같은 문자열 패턴의 `re.sub(r"…", …)` 는 첫 호출 뒤 캐시에서 꺼내 씁니다 — 그래서 "함수 안 직접 호출 = 매번 컴파일"이 아닙니다. 반면 `re.compile` 을 명시하면 캐시 조회를 건너뛰는 효과가 있고, 여기서는 9개 프로덕션 compile 이 모두 모듈 레벨이라 의도가 분명합니다. 상수 패턴은 **42/43**이고(나머지 1개가 `w_screens.py:65`) 휴리스틱 후보는 0개입니다.
+
+## 7. Rust·Python 정규식 규모 — `regex` 5개(정적), `re` 43호출(상수 42)
+
+Rust·Python 의 정규식 사용은 JS(1,826개)에 비하면 2자리 수 규모입니다. 두 언어의 차이는 뚜렷합니다 — Rust 는 **5개 정적 캐시 + 선형 시간 크레이트**, Python 은 **43호출 중 42개 상수 + 백트래킹 엔진이지만 후보 패턴 0**.
+
+Python 쪽 분포를 조금 더 보면: `re.compile` 13곳은 `assignment-map/pipeline/shorts/generator.py:551`(관련도 판별 `\d{4}[-.]…|언급\s*없|…`), `assignment-map/pipeline/shorts/renderer.py:169`(카운트다운 `D\s*-\s*(?:\d+|DAY)`), `confluence-export-desktop/src/confluence_sync_tool/fs_policy.py:14`(파일명 금지 문자), `confluence-export-desktop/src/confluence_sync_tool/security.py:17`–`:21`(시크릿 마스킹 5종: Authorization/Cookie/token/api_token/password), `confluence-export-desktop/src/confluence_sync_tool/validation.py:19`(`^\d{2}:\d{2}$`), `spec-studio/test/e2e/mock_llm.py:26`·`:27`·`:29`(목 LLM 핀·블록·증거 줄), `w_screens.py:65` 입니다. 직접 호출의 주류는 `generator.py` 의 `re.sub` 10여 줄(`:265`–`:281`, `:480`–`:497`)과 `renderer.py:358`(`Duration:` 파싱), `assignment-map/collector/fetch_news.py:160`(기사 제목 `제목 - 출처` 분리)입니다.
+
+Python 은 `re` 가 백트래킹 엔진이지만 위 패턴들은 전부 단순하고, 상수 패턴 42개 중 중첩 수량자·역참조·수량자 선택을 가진 것이 0개입니다. Rust `regex` 는 애초에 역참조·룩어라운드를 지원하지 않아 같은 부류의 사고가 성립하지 않습니다 — 언어·라이브러리 선택 자체가 ReDoS 방어인 셈입니다.
+
+## 8. HTML/XML/Markdown/JSON — 태그 정규식 97 vs 전용 파서 9종
+
+### 8-1. 전용 파서 9종 — `marked`·`react-markdown`+`remark-gfm`·`yaml`·`scraper`·`quick-xml`·`tree-sitter`·`toml`·`xml.etree.ElementTree`
+
+- **JS/TS** — `marked` 가 `developjik.dev/src/pages/rss.xml.ts:3`(RSS 본문 마크다운→HTML)와 `confluence-export-desktop/scripts/build_site.mjs:9`(정적 사이트 빌드)에서 쓰이고, `react-markdown` + `remark-gfm` 이 `confluence-studio/src/components/PageEditor.tsx:6`·`ChatPanel.tsx:3` 에서 쓰입니다. `yaml` 은 `agent-eye/src/run/spec.ts:3` 의 `parseYaml` 입니다. `jsdom` 은 `agent-lounge/package.json:47` 의 devDependency 로만 있고 소스에서 `import`/`require` 하는 곳은 0곳입니다(테스트 주석 `test/web-ui.test.ts:2` 가 "jsdom 없이 검사한다"고 밝힘). 실제 import 문 기준으로 `marked` 2·`react-markdown` 2·`remark-gfm` 2·`yaml` 1 입니다.
+- **Rust** — `scraper`(html5ever DOM)가 `confluence-export-desktop/src-tauri/src/converter/mod.rs:138` 의 `scraper::Html::parse_document` 와 `tree.rs:4` 에서, `quick-xml` 이 `confluence-studio/src-tauri/src/confluence/convert.rs:6` 의 `quick_xml::Reader` 로 XHTML 스트리밍 파싱에 쓰입니다. `tree-sitter` 는 `damon-agent-core/src/patch/syntax.rs:64`–`:68` 의 5개 문법(Rust·Python·JS·TS·TSX)을 `OnceLock` 으로 캐시해 패치 문법 검증에 쓰고, `toml` 은 `damon-agent-core/Cargo.toml:29`, `serde_json` 은 3개 크레이트, `regex` 는 2개 리포입니다.
+- **Python** — `assignment-map/collector/fetch_news.py:30` 이 `xml.etree.ElementTree` 로 RSS/Atom(`:99` `ET.fromstring`)을 파싱합니다. `json` 모듈은 43파일, `csv` 는 1파일(`spec-studio` 검증 스킬)에서 씁니다.
+- **0곳인 것** — `cheerio`·`parse5`·`htmlparser2`·`node-html-parser`·`unified`·`rehype`·`micromark`·`markdown-it`·`fast-xml-parser`·`xml2js`·`xml-js`·`sax`·`js-yaml`·`csv-parse`·`papaparse`·`json5`·`toml`(JS) 등 **19종**이 package.json 어디에도 없습니다. JS 세계에서 흔한 DOM 파서가 전무한 게 이 코퍼스의 특징입니다.
+
+### 8-2. 태그 정규식 97개 — 외부 사이트 스크래퍼·사이트맵·마크다운 한 줄 토큰화
+
+HTML/XML 태그 구조(`<tag`·`</`·`<[^>]+>`·`[^<]`)를 겨냥한 JS 리터럴은 **97개**(프로덕션 **65**·테스트 24·스크립트 8)입니다. 이스케이프용 단일 문자 클래스(`/[&<>"']/g` 등)는 세지 않았습니다. 리포별로는 `assignment-map` 30·`agent-lounge` 20·`agentleak` 14·`proofshot` 6·`ksponco-goldentime` 5·`plugin-tools` 5·`agent-eye` 4·`agent-ball` 3 … 이고, 쓰임새는 다섯 갈래입니다.
+
+1. **외부 사이트 HTML 스크래퍼 — `assignment-map/collector/parsers` 11개 중 6개.** `wevity.mjs` 12개(`:21`–`:28` `LIST_SECTION`·`LI`·스탯 span 제거·태그 제거, `:43`–`:47` 링크·날짜·주최, `:64`–`:74`), `jobkorea.mjs` 7개(`:18`·`:20` `data-gno`/`data-index`, `:41`–`:47`), `aicrowd.mjs` 3개(`:26`–`:28`), `drivendata.mjs` 2개(`:27`·`:38`), `onoffmix.mjs` 2개(`:25`·`:32`), `devto.mjs` 1개(`:20`). 나머지 5개(`hn`·`kaggle`·`devpost`·`daker`·`greeting`)는 JSON API 이거나 임베드 JSON 이라 태그 정규식이 없습니다. 외부 사이트가 HTML 만 주는 이상 전용 파서를 새 의존성으로 넣는 비용이 더 크고, `wevity.mjs:5` 처럼 "`<li ><!--class="bg" -->` 처럼 속성·주석이 붙으므로 `/<li[^>]*>([\s\S]*?)<\/li>/g` 가 필수" 같은 현장 주석으로 마크업 변화에 대응해 왔습니다.
+2. **HTML→텍스트 — `agentleak/src/html/text.ts` 9개.** 주석(`:79`)·`<noscript>`(`:86`)·`<title>`(`:93`)·`<script>`/`<style>`/`<template>`(`:100`–`:102`)·`<body>`(`:104`)를 차례로 걷어 내고 블록 태그를 줄바꿈으로(`:108`), 남은 태그를 공백으로(`:109`) 바꿉니다. 엔티티 디코딩(`&…;` 콜백, `:43` 이하)도 정규식입니다.
+3. **손으로 쓴 사이트맵 XML 파서 — `agentleak/src/crawl.ts:47`·`agent-eye/src/crawl-input.ts:25`.** 토큰화는 정규식 `<!--…-->|<\?…\?>|<!\[CDATA\[…\]\]>|<[^>]*>|[^<]+` 가 하고, 태그 이름·네임스페이스·중첩은 스택으로 검증합니다. `:46`·`:24` 에서 `<!DOCTYPE`/`<!ENTITY` 를 거부하고(XXE 차단), 5MB 크기 상한·깊이 32·네임스페이스 64·`loc` 1개 검증까지 둡니다. 전용 XML 파서 없이도 파서의 규칙을 옮긴 좋은 예입니다.
+4. **Confluence 매크로 참조 추출 — `confluence-export-desktop/src-tauri/src/exporter/mod.rs:43`·`:45`·`:47` 3개.** 본문 변환은 `scraper` DOM 이 맡고(`converter/mod.rs:138`), DOM 파서가 다루지 않는 Confluence storage 의 `<ri:page …>`·`<ri:attachment …>` 참조만 정규식으로 따로 훑습니다(`:536`·`:556`).
+5. **XML 필드·마크다운 링크·소스 스캔 — 나머지.** `ksponco-goldentime/scripts/lib/gates-008.mjs:61`·`:64` 와 `aggregate-2025.mjs:50` 이 공공 API XML 을 `/<item>([\s\S]*?)<\/item>/g` 로 쪼개고, `sqlite-graph-mcp/src/indexer.ts:1071`·`:1078` 이 마크다운 링크·참조 정의를 정규식으로 뽑아 import 그래프에 넣습니다. `proofshot/src/routes.ts:525`·`:532`·`:538`·`:567` 은 AST 파싱이 실패했을 때 JSX 라우트를 정규식으로 재는 폴백입니다. `agent-ball/src/core/records.ts:23` 은 PR 댓글 속 `<!-- agent-ball:v1 … -->` 커스텀 프로토콜을 정규식으로 꺼냅니다. 테스트 24개는 픽스처 HTML 대조(`agent-lounge/test/pwa.test.ts:64`–`:71` 등)가 대부분입니다.
+
+Python 1곳은 `assignment-map/collector/fetch_news.py:92` 의 `re.sub(r"<[^>]+>", " ", text)` 로 요약문 태그를 지우는 것이고(같은 파일이 피드 파싱은 `ET.fromstring` 으로 합니다), Rust 3곳이 위의 `exporter/mod.rs` 입니다.
+
+### 8-3. JSON·마크다운을 정규식으로 다루는 자리
+
+- **JSON 문자열에서 필드 뽑기** — `assignment-map/collector/parsers/greeting.mjs:27` 이 HTML 속 임베드 JSON 에서 `"openingId":(\d+),"title":"…"…"deadlineDDay":(null|-?\d+)` 를 정규식으로 긁습니다(고정 필드 순서에 의존). `ballroom/src/worker/cli.ts:68` 은 CLI 가 `--output-format json` 으로 뱉는 출력에서 `"session_id"\s*:\s*"([^"]+)"` 만 정규식으로 뽑고, `ksponco-goldentime/scripts/lib/gates-008.mjs:61` 은 XML 응답 실패 시 `"totalCount"\s*:\s*"?(\d+)` 폴백을 씁니다. `streamscope/src/diff.ts:84` 는 `"(?:\\.|[^"\\])*"` 로 **JSON 문자열 리터럴을 지운 뒤** 숫자를 찾아(문자열 안 숫자를 오인하지 않게) 하는 교묘한 용도이고, `sqlite-graph-mcp/src/bundler-alias.ts:19`·`:20` 은 JSON 이 아닌 번들러 설정 소스의 `alias: { key: 'path' }` 객체 리터럴만 "literal 하게" 읽겠다고 주석(`:1`–`:7`)에 밝혀 두었습니다.
+- **마크다운** — `damon-chat-desk/src/components/Markdown.tsx`(19개 리터럴, 의존성 없는 렌더러로 "모델이 보내지 않은 리치 콘텐츠를 지어내지 않는다"는 주석 `:1`–`:10`), `agent-lounge/web/src/lib/inline.ts`(인라인 토큰 문법 `:23`), `agent-lounge/web/src/lib/format.ts:242` `plainPreview`(미리보기용 마크다운 표시자 제거; `stripEmphasis` 호출은 `:259`), `sqlite-graph-mcp/src/indexer.ts:1071`(링크 추출), `developjik.dev/src/lib/posts.ts:136`(코드 펜스 길이로 읽기 시간 계산)이 정규식 기반입니다.
+
+## 9. 눈에 띄는 사례 — 긍정 8가지
+
+**1) `damon-chat-desk/src/components/Markdown.tsx:134`–`:143` — `lastIndex` 무한 렌더 사고를 주석과 함께 호출마다 새 정규식으로 막습니다.** `INLINE_SOURCE`(`:129`)에서 `new RegExp(INLINE_SOURCE, 'g')` 를 `inline()` 호출마다 만들고(`:143`), 그 이유를 "재귀 굵게 분기가 공유 `/g` 의 `lastIndex` 를 잃으면 바깥 루프가 같은 토큰을 영원히 다시 만난다"고 적어 두었습니다. 문자열이 아니라 **React 노드**를 만들어 `<script>` 주입도 구조적으로 막습니다.
+
+**2) `agent-lounge/web/src/lib/inline.ts` — 모듈 스코프 `/g` 객체를 안전하게 재사용하는 표본.** `PROTECTED`(`:44`)·`INLINE`(`:23`)을 모듈 상수로 두고 `:52`·`:87` 에서 `lastIndex = 0` 으로 초기화하며, 강조 기호가 단어 경계 밖일 때는 `:109` 에서 `INLINE.lastIndex = last` 로 한 글자만큼 되감아 재탐색합니다. escaping 이 필요한 동적 패턴은 `mentionPattern`(`core/service.ts:173`)에서 `:172` 의 이스케이프를 거칩니다.
+
+**3) exec 루프 리셋 3종 — `records.ts:166`·`wevity.mjs:39`·`indexer.ts:874`.** 모듈 스코프 `RECORD_RE`(`:23`)·`LI`(`:22`)는 루프 직전 `lastIndex = 0` 으로 되돌리고, `sqlite-graph-mcp/src/indexer.ts:874` 는 함수 안에서 만든 `importPatterns` 배열의 각 정규식도 리셋합니다. 13개 `while(exec)` 루프의 패턴은 모두 최소 1글자를 요구해 0-길이 무한 루프 위험도 없습니다.
+
+**4) `agentleak/src/crawl.ts:46`–`:47`·`agent-eye/src/crawl-input.ts:24`–`:25` — 정규식 토크나이저 + 스택 파서 + XXE 방어.** 사이트맵 부분집합만 받는다고 선언하고(DTD/ENTITY 거부 `:46`), 토큰 정규식(`:47`)과 스택으로 태그·네임스페이스·CDATA·깊이(32)·크기(5MB)를 검증합니다. 전용 XML 파서 없이도 "허용 문법만 파싱한다"는 원칙을 지켰습니다.
+
+**5) 이스케이프·플래그 벗기기 — `service.ts:172`·`guides.js:32`·`rules.ts:386`·`fixtures.ts:33`.** 문자열을 정규식으로 만들 때 `replace(/[.*+?^${}()|[\]\\]/g, "\\$&")` 관용구를 거치고, `streamscope/src/fixtures.ts:33` 은 `.test()` 전에 `flags.replace(/[gy]/g, '')` 로 상태 저장 플래그를 제거합니다.
+
+**6) Rust 정규식 5/5 정적 캐시 — `exporter/mod.rs:42`–`:47`·`export.rs:181`–`:183`.** 전부 `Lazy`/`LazyLock` 정적 초기화, 동적 패턴 0, 함수 내 컴파일 0. `export.rs` 는 `std::sync::LazyLock` 으로 `once_cell` 의존 없이 같은 목적을 달성합니다.
+
+**7) Python 12/13 모듈 레벨 compile — `security.py:17`–`:21`·`fs_policy.py:14`·`validation.py:19`.** 시크릿 마스킹 5종을 한 번에 `re.compile` 해 두고, 상수 패턴이 42/43입니다. `fetch_news.py` 는 피드 XML 은 `ET.fromstring`(`:99`)으로, HTML 태그 제거만 `re.sub(r"<[^>]+>")`(`:92`)로 분리했습니다.
+
+**8) 전용 파서 선택 — `scraper`·`quick-xml`·`tree-sitter`·`marked`·`yaml`.** `confluence-export-desktop` 은 본문을 `scraper::Html::parse_document`(`converter/mod.rs:138`)로, `confluence-studio` 는 `quick_xml::Reader`(`convert.rs:6`)로, `damon-agent-core` 는 `tree-sitter` 5개 문법(`patch/syntax.rs:64`–`:68`)으로, `agent-eye` 는 `yaml` 파서(`run/spec.ts:3`)로, `developjik.dev` 는 `marked`(`rss.xml.ts:3`)로 구조를 파싱합니다. "구조가 있으면 파서, 한 줄 토큰이면 정규식"이라는 경계가 실제로 지켜지고 있습니다.
+
+## 10. 개선 후보와 트레이드오프 9가지
+
+1. **`plugin-tools/plugins/plugin-eval/src/evaluators/typescript.js:26` 의 이차 패턴을 고치십시오.** 지금은 `^\s*(?:public|private|protected|static|readonly|\s)*(?!…)([A-Za-z0-9_$]+)\s*\(([^)]*)\)\s*\{` 로, `^\s*` 와 선택지 `\s` 가 같은 공백을 다퉈 공백 32,000자에 1.2초가 걸립니다. 해법은 `const lineTrimmed = line.trimStart()` 로 앞 공백을 먼저 걷고 `/^(?:(?:public|private|protected|static|readonly)\s+)*(?!if\b|for\b|while\b|switch\b|catch\b)([A-Za-z0-9_$]+)\s*\(([^)]*)\)\s*\{/` 처럼 **선택지에서 `\s` 를 빼고** 키워드 뒤 공백만 `\s+` 로 명시하는 것입니다. 트레이드오프: 현재 패턴은 키워드와 `(` 사이에 공백이 있어도 관대하게 받는데 수정본은 `public static readonly foo(` 처럼 키워드 사이 공백이 어긋난 표기만 봐 줄 범위가 달라집니다 — TS 시그니처 테스트를 먼저 돌려 확인하고, `line.length` 상한(예: 2,000자)도 함께 두면 안전합니다.
+
+2. **`assignment-map/web/src/lib/evidence.js:129` 의 `/(?:\s*,\s*){2,}/g` 도 같은 부류입니다.** 공백 32,000자에 0.55초. `rest.replace(/\s*,(?:\s*,)+\s*/g, ', ')` 처럼 반복부를 `\s*,` 단위로 잘라 두면 같은 결과를 선형에 냅니다(쉼표가 구분자 역할을 하므로 공백 분기가 생기지 않음). 트레이드오프: 결과 문자열이 기존과 완전히 같은지 "쉼표 사이 공백/마지막 쉼표 뒤 공백" 케이스로 대조해야 합니다 — 공고 증빙 문장은 길지 않으니 지금의 실위험은 낮지만, 패턴 하나를 고치는 비용은 한 줄입니다.
+
+3. **`sqlite-graph-mcp/src/query.ts:293` 의 `nameMatches` 에 길이 상한과 패턴 검사를 두십시오.** MCP 쿼리 조건부의 정규식 문자열을 그대로 `new RegExp` 에 넣고 모든 노드에 대조합니다. `if (predicate.nameMatches.length > 200) throw ...` 로 길이를 제한하고, 중첩 수량자·반복 선택 같은 거친 패턴은 거부하거나(§2의 `redos_reasons` 수준의 정적 검사) 시간 상한이 있는 `RegExp` 대안(부분 문자열 `nameContains`/`nameEquals` 로 유도)을 안내하는 것이 현실적입니다. 트레이드오프: 정상적인 복잡한 필터 정규식을 거부할 수 있으니(오탐) 상한·경고 위주로 두고, "복잡한 정규식이 필요하면 `nameContains` 나 별도 도구" 안내를 스키마 설명에 붙이십시오. 같은 도구에 이미 `nameContains`(LIKE 이스케이프) 경로(`:275`–`:280`)가 있습니다.
+
+4. **`ballroom/src/ballroom.ts:1239` 의 grant 패턴을 불러올 때 미리 컴파일하고 생성 시 검증하십시오.** 현재 명령 해석마다 grant 목록을 돌며 `new RegExp(grant.pattern)` 을 다시 만듭니다. grant 는 DB 행이라 패턴이 런타임 문자열입니다. grant 생성 지점에서 길이 상한·문법 검사(`new RegExp` 를 try)를 하고, 해석 시에는 캐시된 `RegExp` 를 쓰면 컴파일 비용과 ReDoS 표면이 함께 줄어듭니다. 트레이드오프: grant 행이 바뀌면 캐시를 무효화해야 하고(`:1225` 이전 조회 경로에 이미 갱신 지점이 있음), 기존에 저장된 패턴 중 새 검사를 넘지 못하는 것이 있으면 폴백(`grant.pattern === normalized`) 동작이 달라질 수 있어 마이그레이션 확인이 필요합니다.
+
+5. **호출마다 컴파일하는 핫스팟 7곳을 모듈 상수·`Map` 캐시로 올리십시오.** `agent-lounge/core/service.ts:173`(이름→`RegExp` `Map`, `mentionedIn` 1회에 최대 8컴파일 → 0), `agent-lounge/web/src/lib/format.ts:237`(`*`·`_` 두 상수로 고정), `ksponco-goldentime/scripts/lib/gates-008.mjs:21`·`scripts/aggregate-2025.mjs:59`(`field` 의 태그 이름 3~4종을 `Map` 에), `harness-bench/src/testrun.ts:149`(`COUNT_KEYS` 5개를 모듈 상수로), `developjik.dev/src/lib/posts.ts:136`(`FENCE` 상수로 `fenceRe` 한 번), `assignment-map/web/src/lib/guides.js:33`(키워드→`RegExp` `Map`). 트레이드오프: 모듈 스코프 정규식은 상태가 남지 않게 `g` 플래그를 뺄 수 있는 것만 상수로 올리십시오 — 여기 7곳 중 `format.ts:237`(`gu`)과 `posts.ts:136`(`g`)은 `g` 플래그가 있어 `.replace`/`.match` 전용일 때만 안전합니다(현재는 `format.ts:259` 의 `replace`, `posts.ts:137`–`:138` 의 `match`/`replace` 뿐이라 안전). `.test` 에 재사용하면 `lastIndex` 문제가 생기니 호출부가 `replace` 뿐임을 주석으로 남기십시오. 캐시(`Map`)는 무한히 자라지 않는 키(에이전트 이름·유한 키워드)에만 쓰십시오.
+
+6. **`assignment-map/collector/parsers` 6개 정규식 스크래퍼에는 골든 픽스처와 실패 신호를 붙이십시오.** 외부 사이트 HTML 을 정규식으로 긁는 것은 의존성을 늘리지 않는 합리적 선택이지만, 마크업이 바뀌면 조용히 0건이 됩니다. `wevity.mjs:36` 이 이미 "`ul.list` 없음 → `note: 'ul.list 섹션 없음 — SPECIAL 캐러셀 셸이거나 마크업 변경. canary 확인'`" 처럼 신호를 남기고, `jobkorea`·`aicrowd`·`drivendata`·`onoffmix`·`devto` 도 같은 방식의 "섹션 없음" 신호와 저장해 둔 HTML 픽스처 테스트를 갖추면 정규식 유지비가 크게 줄어듭니다. 전용 파서(`cheerio`·`node-html-parser`)로 바꾸는 대안은 의존성 1개와 번들 크기가 늘어나는데, 스크래퍼 6개가 한 리포 안에 모여 있으니 정규식+픽스처가 더 가볍습니다. 트레이드오프: 픽스처는 실제 HTML 저작권·크기 문제가 있어 축약본으로 두고, 테스트는 CI 에서 오프라인으로 돌게 하십시오.
+
+7. **`agentleak/src/html/text.ts` 의 HTML→텍스트 정규식 9개는 한계를 알고 쓰십시오.** 주석·`script`·`style`·`template`·`title`·`body` 제거(`:79`–`:109`)는 잘 정리돼 있지만 `<[^>]+>` 태그 제거는 속성값 안의 `>` 나 중첩된 불완전 태그에서 어긋날 수 있습니다. 입력이 신뢰할 수 없는 웹 페이지라는 점을 생각하면 전용 파서(예: `parse5`)나 토크나이저(`agenteye` 사이트맵처럼)로 바꾸는 것이 정확도에 유리합니다. 트레이드오프: 의존성 추가와 속도 저하 vs 정확도 — 누출 점수의 입력이므로 오탐(누출 놓침)보다 과탐이 더 비쌀 수 있는지 먼저 정해야 합니다.
+
+8. **사소한 정리 셋 — `w_screens.py:65`·복붙 스크립트·`slop-lint` 루프.** (a) `spec-studio/test/e2e/w_screens.py:65` 의 함수 안 `re.compile('doc=' + linked_doc)` 은 테스트라 위험은 없지만 모듈 상수로 올릴 수 있습니다(단 동적이니 `linked_doc` 별 캐시가 필요). (b) `proofshot/.github/scripts/dependabot-impact.mjs` 와 `sqlite-graph-mcp/.github/scripts/dependabot-impact.mjs` 는 sha256 이 같은 560줄 복붙본이라 리터럴 20개도 두 번 세어집니다(리터럴 1,826개 중 40개가 두 벌). 한쪽을 원본으로 두고 동기화 검사(해시 비교)를 넣거나 공용 위치로 옮기면 개선이 두 리포에 한 번에 갑니다. (c) `assignment-map/web/scripts/slop-lint.mjs:41` 의 `for (const w of stock)` 는 6개 고정 단어이므로 모듈 상수 6개로 펼치면 스캔에도 불필요한 컴파일이 없어집니다. 트레이드오프는 없거나 미미합니다.
+
+9. **`agent-lounge/core/service.ts:149` 의 PII·시크릿 패턴은 위에서 다시 보지 않습니다 — 대신 실패 사례를 테스트로 고정하십시오.** 전화번호 판별 `(?<![\d.])\+?\d[\d\s().-]{8,}\d(?![\d.])` 는 15개 문법 중 유일한 후행 룩어라운드이고 길이 하한(9자리)이 있어 백트래킹 위험은 낮습니다. 다만 시크릿·PII 마스킹은 놓치면 개인정보가 저장되므로 `agent-lounge` 테스트에 "Bearer 토큰·전화번호·이메일이 마스킹된다/일반 숫자는 마스킹되지 않는다"를 고정해 두는 것이 이번 측정의 실용적 후속입니다. 트레이드오프: 테스트 문자열에 가짜 시크릿을 써야 하니 스캐너 오탐(시크릿 스캔 도구가 가짜 패턴을 잡음)을 피하도록 형식을 살짝 흐트러뜨려야 합니다.
+
+## 11. 개선 우선순위 10줄
+
+1. `plugin-tools/plugins/plugin-eval/src/evaluators/typescript.js:26` — 이차 패턴(`\s` 선택지 제거, `trimStart` + `\s+` 명시) 교정.
+2. `assignment-map/web/src/lib/evidence.js:129` — `/(?:\s*,\s*){2,}/g` → `/\s*,(?:\s*,)+\s*/g` 교정 + 케이스 테스트.
+3. `sqlite-graph-mcp/src/query.ts:293` — `nameMatches` 길이 상한·거친 패턴 거부·`nameContains` 안내.
+4. `ballroom/src/ballroom.ts:1239` — grant 패턴 생성 시 검증, 조회 시 사전 컴파일 캐시.
+5. `agent-lounge/core/service.ts:173`·`web/src/lib/format.ts:237` — 이름·강조 패턴 상수화·`Map` 캐시.
+6. `ksponco-goldentime/scripts/lib/gates-008.mjs:21`·`scripts/aggregate-2025.mjs:59` — `field()` 태그별 정규식 `Map` 캐시.
+7. `harness-bench/src/testrun.ts:149`·`developjik.dev/src/lib/posts.ts:136`·`assignment-map/web/src/lib/guides.js:33` — 상수 정규식 호이스팅·메모.
+8. `assignment-map/collector/parsers` 6개 스크래퍼 — 골든 픽스처 + "섹션 없음" 실패 신호(`wevity.mjs:36` 패턴).
+9. `agentleak/src/html/text.ts` — HTML→텍스트 한계 명시 + 전용 파서 전환 검토.
+10. `spec-studio/test/e2e/w_screens.py:65` 정리 · `dependabot-impact.mjs` 복붙 동기화 · `slop-lint.mjs:41` 상수화 · `service.ts:149` 마스킹 테스트.
+
+## 12. 검증 방법과 한계
+
+- **범위**: 2026-12-23 18시 20분경 KST, `developjik` 공개·비포크 리포 29개 기본 브랜치 `HEAD` — `Classy` `eb87864`(아카이브) · `agent-ball` `95bc496` · `agent-eye` `dc86884` · `agent-lounge` `8aa0edd` · `agent-ui-guard` `86d511f` · `agentleak` `e6c19f5` · `assignment-map` `fe4c1e9` · `ballroom` `a5b54f1` · `confluence-export-desktop` `4b1e055` · `confluence-studio` `f5e750d` · `damon-agent-core` `236f041` · `damon-chat-desk` `bbf0d74` · `developjik` `c950b0a` · `developjik-bootcamp-archives` `adce651` · `developjik-examy-archives` `99fe03b` · `developjik.dev` `04aa040` · `harness-bench` `00d4c26` · `homebrew-tap` `a12e9e9` · `ksponco-goldentime` `e8142ba` · `livesay` `d2d3ccf` · `mcp-dual` `04d2c82` · `notify-action-hub` `59c230f` · `plugin` `8ce937e` · `plugin-tools` `824245d` · `proofshot` `f5bb449` · `skelekit` `9743580` · `spec-studio` `6cebcbd` · `sqlite-graph-mcp` `45db35b` · `streamscope` `cab5e71`.
+- **확인 방법**: 29개 리포를 §2의 `pinned-repos.txt` SHA로 얕게 클론해 체크아웃하고, 이 글 §2 코드 블록에서 `ep57_audit.py`(888줄)를 그대로 추출해 실행한 **117줄 출력**이 본문 수치와 줄 단위로 일치함을 확인했습니다 — 핵심 줄은 `[SCOPE] pinned repos 29 | HEAD SHA verified 29/29 | mismatch []`, `[SCOPE] tracked files 2939 | non-vendor entries 2722 (files 2706, submodule dirs 16) | buckets {'prod': 1568, 'test': 503, 'doc': 492, 'script': 107, 'demo': 36}`, `[SCOPE] code files 1395 {'prod': 849, 'test': 442, 'script': 78, 'demo': 26} | lines 298487 | bytes 12007733 | repos with prod code 24`, `[SCOPE] vendor-extra Classy RTC bundles 2 files excluded from regex stats: regex literals 98 | new RegExp 3`, `[JS-LIT] files 378 | literals 1826 {'prod': 1084, 'test': 608, 'script': 130, 'demo': 4}`, `[JS-LIT] flags {'d': 0, 'g': 395, 'i': 178, 'm': 12, 's': 3, 'u': 42, 'v': 1, 'y': 0} | flagless 1233`, `[JS-LIT] after literal .test( 322 | .exec( 116 | other/assign 1388`, `[JS-LIT] regex literal as method arg: replace 452 match 69 matchAll 18 split 65 search 1 replaceAll 0`, `[JS-NEWREG] total 30 {'prod': 18, 'script': 7, 'test': 5} | new 30 bare 0`, `[JS-NEWREG] arg kind {'expression': 16, 'template': 13, 'literal': 1} | scope {'module-top': 8, 'function/block': 22}`, `[STATE] flagged g 395 | y 0 | g-or-y literals 395`, `[STATE] variable-bound g/y regex .exec uses 13 | .test uses 0 | in 9 files`, `[STATE] lastIndex mentions 6 lines in 4 files: agent-ball/src/core/records.ts:166, agent-lounge/web/src/lib/inline.ts:52, agent-lounge/web/src/lib/inline.ts:87, agent-lounge/web/src/lib/inline.ts:109, assignment-map/collector/parsers/wevity.mjs:39, sqlite-graph-mcp/src/indexer.ts:874`, `[REDOS] JS literal heuristic candidates 15 | reasons {'backref': 5, 'nested-quantifier': 8, 'quantified-alternation': 2}`, `[REDOS] Rust regex literal patterns 5 | heuristic candidates 0`, `[PY] files importing re 13 | re.* calls 43 = compile 13 + direct 30`, `[PY] direct by fn {'compile': 13, 'findall': 3, 'fullmatch': 1, 'match': 1, 'search': 2, 'split': 3, 'sub': 20}`, `[PY] re.compile module-level 12 | in-function 1 | constant patterns 42/43 | heuristic candidates 0`, `[PARSER] JS tag-like regex literals 97 {'prod': 65, 'test': 24, 'script': 8}`, `[PARSER] JS parser libs present 5: jsdom 1 (agent-lounge:devDependencies); marked 2 (confluence-export-desktop:devDependencies, developjik.dev:dependencies); react-markdown 1 (confluence-studio:dependencies); remark-gfm 1 (confluence-studio:dependencies); yaml 1 (agent-eye:dependencies)`, `[PARSER] Rust Cargo.toml crates: quick-xml 1 (confluence-studio); regex 2 (confluence-export-desktop, confluence-studio); scraper 1 (confluence-export-desktop); serde_json 3 (confluence-export-desktop, confluence-studio, damon-agent-core); toml 1 (damon-agent-core); tree-sitter 1 (damon-agent-core)`, `[PARSER] Python HTML-tag regex patterns 1: assignment-map/collector/fetch_news.py:92 sub`, 그리고 **`[CHECK]` 20개가 모두 True**였습니다(위 목록 중 일부 라벨은 줄을 합쳐 적었고, 실제 출력의 117줄 전체는 스크립트 재실행으로 그대로 재현됩니다). 같은 스크립트를 `PYTHONHASHSEED` 0·1·42·12345로 네 번 돌려 출력 117줄의 sha256이 모두 `d2946605c6bf47de8fd3103fbb1e893aab517947409b6df9904d386e46043683` 로 같은 것도 확인했습니다. §5-2의 Node 22.20.0 재현 블록도 두 번 실행해 같은 차수(二차) 증가를 확인했습니다. 본문의 `repo/path:line` 인용 토큰은 전부 핀 고정된 실제 파일과 줄 번호를 대조했습니다.
+- **확인하지 못한 것·한계**: (1) **정적 분석**입니다 — 정규식의 실행 시간은 §5의 두 이차 후보만 Node 22.20.0 으로 측정했고, 나머지 1,826개 리터럴은 시간을 재지 않았습니다(휴리스틱과 코드 읽기로 판정). 의존성 설치 뒤 생성물(`dist/`·`node_modules/`)은 보지 않았습니다. (2) **JS 리터럴 스캐너는 휴리스틱**입니다 — `/` 를 직전 토큰으로 판단하므로 `if (x) /re/.test(y)` 처럼 `)` 뒤 정규식, 블록 `}` 뒤 정규식처럼 드문 문맥은 놓칠 수 있고, 템플릿 리터럴 `${…}` 안의 리터럴은 건너뜁니다(스캐너가 템플릿을 통째로 넘김). `.astro`·`.html`·`.vue`·`.svelte` 의 `<script>` 안 리터럴은 세지 않았습니다(JS/TS 확장자만 스캔). JSX 텍스트 속 `/` 는 직전 `<` 규칙과 플래그 검증으로 걸렀지만, 예외가 더 있을 수 있습니다 — 초기 초안이 160개를 잘못 세었던 것을 고쳐 1,826개로 확정했습니다. (3) **`new RegExp` 분류는 첫 글자 기준**(리터럴·템플릿·표현식)이고 상수 접기(cst folding)를 하지 않습니다 — 예를 들어 `FENCE + '…' + FENCE` 는 "표현식"으로 셌습니다. 중괄호 깊이는 공백 마스킹판으로 셌지만 `module-top` 8곳 중 `slop-lint.mjs:41` 은 중괄호 없는 `for` 한 줄 루프라 실제로는 반복 실행됨을 §6-1에 적었습니다. (4) **ReDoS 휴리스틱은 세 가지 구문 냄새만** 봅니다 — 대안 겹침(예: `(a|ab)+`)이나 룩어라운드·백트래킹 상호작용은 별도 분석하지 않으므로 오탐·미탐이 모두 가능합니다. 측정한 것은 §5-1의 15개 후보에 대한 선택적 적대 입력뿐이고 최악 시간을 증명하지는 않았습니다. Node 시간은 이 환경(22.20.0) 값이라 기기 의존입니다. (5) **Python 은 `ast` 로 `re.<함수>(` 형태만** 셉니다 — `from re import sub`(0곳)·`import re as x`(0곳)는 잡히지 않고, 패턴이 변수인 호출은 `constant patterns` 분모에서 빠집니다(43개 중 42개가 상수, 1개는 테스트의 동적 패턴). `re._cache` 언급은 CPython 3.12 기준 동작 설명이라 다른 구현(PyPy 등)에서는 다를 수 있습니다. (6) **Rust 는 `Regex::new(` 리터럴 인자만** 뽑습니다 — `RegexBuilder`·`RegexSet` 는 0곳이고, `Regex::new(&var)` 같은 비리터럴(0곳)은 별도로 세지 않았습니다. `Cargo.toml` 의 `regex = "1"` 3파일 중 `converter-tests` 의존은 소스 미사용입니다. (7) **파서 라이브러리는 `package.json`·`Cargo.toml` 직접 의존성과 정적 import 문** 기준입니다 — 전이 의존성이나 동적 import·`require` 는 셀 수 없습니다. `jsdom` 은 devDependency 로만 있고 import 0곳이라 "전용 파서 9종"에 넣지 않았습니다. (8) **태그 정규식 97개 분류는 패턴 휴리스틱**(`<tag`·`</`·`<[^>]+>`·`[^<]`)이라 경계 사례가 있으면 §8-2에 이름을 적었고, `slop-lint.mjs:60` 의 `<img` 검사처럼 마크업을 정규식으로 검사하는 도구 계열은 포함했습니다. (9) **bucket 분류·Classy 벤더 제외**는 EP 51~56 과 같습니다 — `plugin-tools/plugins/plugin-builder/build/` 는 번들된 소스로 프로덕션, `build/tests/` 는 테스트. Classy RTC 2파일은 코퍼스 수치에는 포함하되 정규식·파싱 집계에서만 제외했고, 포함 기준 리터럴은 1,924개·파일 380개입니다. (10) **단일 시점 스냅샷**(2026-12-23 18:20 KST)이라 SHA가 바뀌면 줄 번호와 수치가 달라집니다. 스냅샷을 갱신하면 §2 스크립트의 `[CHECK]` 고정값과 `pinned-repos.txt` 를 함께 고쳐야 합니다. (11) **상태 저장 판단은 코드 읽기 기반**입니다 — `lastIndex` 리셋이 루프보다 먼저 실행되는지, `while(exec)` 패턴이 0-길이 일치를 낼 수 없는지는 13개 루프를 하나씩 열어 확인했지만 별도 실행 검증은 하지 않았습니다.
