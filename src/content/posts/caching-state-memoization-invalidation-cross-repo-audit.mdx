@@ -1,0 +1,1431 @@
+---
+title: '캐싱·상태·메모이제이션·무효화 횡단 실측기 — 29개 리포 new Map 249·new Set 453, 명시적 캐시 JS 7·Rust 8, localStorage 67콜 중 30곳 try 밖, Cache-Control 31·ETag 0'
+date: '2026-12-24'
+description: '2026-12-24 00시 15분경 KST에 developjik 공개·비포크 리포 29개(아카이브 Classy 포함)의 기본 브랜치 HEAD SHA를 고정해 인메모리 캐시·브라우저 저장소·프레임워크 메모이제이션·HTTP 캐시 헤더·무효화 전략을 정적으로 실측했습니다. 추적 파일 2,941개 중 벤더·생성물을 뺀 비벤더 항목 2,724개(파일 2,708·서브모듈 16) 가운데 코드 파일 1,395개(프로덕션 849·테스트 442·스크립트 78·데모 26) 298,487줄·12,007,733바이트를 읽었습니다. JS/TS 1,092파일(Classy vendored 2파일 제외)에서 new Map 249(프로덕션 197)·new Set 453(344), new WeakMap·new WeakSet 0. 변수 이름이 cache 인 Map 은 Map 변수 선언 188개 중 3개뿐이고, 가장 오래된 키를 지우는 LRU 는 keys().next().value 1곳(damon-agent-core/src/stream-reveal.js:352, entries 32·characters 256,000 상한)뿐입니다. 코드를 읽어 확인한 명시적 캐시는 JS/TS 7곳 + Rust 8곳이며 TTL·상한·sweep·무효화 방식이 각각 다릅니다. 브라우저 저장소는 JS/TS 직접 호출 36 + 마크업 인라인 31 = 67곳으로 그중 try 밖이 30곳(45%)이고, 인라인 25곳 중 23곳이 damon-agent-core/src/ui.html 한 파일에 몰려 있습니다. 저장소 키 30개(로컬 25·세션 5) 중 버전 접미 4개(damon-desk.v1·damon-desk.demo-memory.v1·spec-studio.project.v1·spec-studio.confluence.v1), 접두사 없는 키는 developjik.dev theme 1개입니다. React 앱은 9개 리포(react 의존 package.json 10개 중 1개는 proofshot 테스트 픽스처)이고 zustand·jotai·react-query·swr·redux 등 상태관리·캐시 라이브러리 30종은 0개입니다. useMemo 36·useCallback 54·useSyncExternalStore 4·React.memo 0(memo 식별자 24는 assignment-map evidence.js 필드명), useState 194·useReducer 1·useContext 3·useRef 35. HTTP Cache-Control 은 31사이트·16파일(no-store 18·no-cache 7·no-cache no-transform 4·private no-store 1·public max-age=31536000 immutable 1), ETag·If-None-Match·If-Modified-Since·Last-Modified·stale-while-revalidate·s-maxage 는 0, _headers 설정 5규칙, fetch cache 옵션 6(no-store 5·reload 1), 서비스 워커는 damon-chat-desk 1곳(콘텐츠 해시 버전 셸 캐시)입니다. Rust 는 HashMap 235·BTreeMap 31·OnceLock 33·LazyLock 10, 캐시 크레이트 lru·moka·cached·dashmap 0이며, Python 은 lru_cache·@cache·functools 0에 수제 dict 캐시 2개(_FONTS·_KFONTS)뿐입니다. 결함 후보 12건을 코드로 검토해 실제 8·오탐 4로 분류했습니다.'
+tags: ['캐싱', '상태관리', '성능', 'TypeScript', 'Rust']
+series: 'build-logs'
+seriesPart: 59
+---
+
+# 캐싱·상태·메모이제이션·무효화 횡단 실측기 — 29개 리포 new Map 249·new Set 453, 명시적 캐시 JS 7·Rust 8, localStorage 67콜 중 30곳 try 밖, Cache-Control 31·ETag 0
+
+[HTTP 클라이언트·네트워크 회복성·서버 경계 횡단 실측기](/posts/http-client-resilience-server-boundary-cross-repo-audit)(EP 55)가 `fetch` 호출·타임아웃·바인드·CORS 를, [비동기·동시성·리소스 정리 횡단 실측기](/posts/async-concurrency-cleanup-cross-repo-audit)(EP 50)가 `setInterval` 해제·`AbortController` 를, [에러 처리·로깅·관측성 횡단 실측기](/posts/error-handling-logging-cross-repo-audit)(EP 46)가 `try/catch` 와 빈 catch 를, [암호화·해싱·난수·ID·토큰 처리 횡단 실측기](/posts/crypto-hashing-random-id-token-cross-repo-audit)(EP 58)가 토큰 저장 해시를 셌다면, 이번 EP 59 는 **데이터를 어디에 두고 언제 버리는가**만 셉니다 — 인메모리 `Map`·`Set`·LRU·TTL 캐시(JS/TS 7곳·Rust 8곳), 브라우저 저장소(`localStorage`·`sessionStorage`·Cache API), React 메모이제이션(`useMemo`·`useCallback`·`useSyncExternalStore`), HTTP 캐시 헤더(`Cache-Control`·`ETag`), 그리고 무효화 장치(타이머·sweep·invalidate·콘텐츠 해시 버전)입니다.
+
+EP 50 이 `setInterval` 28개 중 22개가 해제된다고 셌을 때는 **타이머가 사는지**만 봤고, 여기서는 그 타이머가 **무엇을 지우는지**(Map 청소 타이머는 1곳), EP 46 이 `try 940·catch 696` 을 셌을 때는 **시도 자체의 유무**만 봤고, 여기서는 스토리지 호출 67곳 중 **몇 곳이 `try` 안에 있는지**(37곳)를 봅니다. EP 58 이 토큰을 해시로 저장하는지만 봤다면, 여기서는 그 저장소가 Web Storage 키 30개 중 어디인지(버전 접미 4·접두사 29·맨 키 1)를 봅니다. EP 49 가 센 `innerHTML` 27곳·셸 1곳·경로 가드 16곳은 다시 세지 않습니다.
+
+이 글은 2026년 12월 24일 00시 15분경(KST)에 `developjik` 공개·비포크 리포 **29개**(아카이브 `Classy` 포함)의 기본 브랜치 `HEAD`를 SHA로 고정해 얕게 클론하고, 벤더·생성물을 뺀 비벤더 항목 **2,724개**(파일 2,708·서브모듈 16) 가운데 **코드 파일 1,395개**(프로덕션 849·테스트 442·스크립트 78·데모 26, **298,487줄·12,007,733바이트**)를 정적으로 읽어 쓴 기록입니다. 분류 규칙(`prod`/`test`/`script`/`demo`/`doc`)과 벤더 제외는 EP 51~58 과 같습니다. EP 58 스냅샷(12-23 21:20 KST)과 비교하면 바뀐 것은 `developjik.dev` 하나입니다 — `f078a9e` → `e6aee21`(EP 58 글 머지 #132). 바뀐 파일이 MDX 1개뿐이라 코드 1,395파일·298,487줄·12,007,733바이트는 EP 58 과 같고, 추적 파일만 2,940→2,941, 비벤더 항목 2,723→2,724(문서 493→494)로 1개 늘었습니다. `Classy` 의 vendored 브라우저 번들 2파일(`RTC_Socket.js`·`RTC_Multiconnection.js`)은 EP 57·58 처럼 분석용 JS 1,092파일에서 빼되, 이번 주제에선 그 둘의 `localStorage` **4**와 `new Map`/`new Set` **0**을 참고로만 적습니다. JS/TS `try` 판정과 별개로, 마크업 81파일의 인라인 `<script>`도 20블록(18파일)을 따로 뽑아 같은 규칙으로 셌습니다(`damon-agent-core/src/ui.html` 249KB 한 파일이 대부분). 모든 수치는 §2의 스크립트 하나로 다시 나옵니다.
+
+결론부터 말하면 이렇습니다. **"캐시"라고 이름 붙은 자료구조는 놀랄 만큼 적고, 대부분은 이름 없는 조회표다.** JS/TS 1,092파일에서 `new Map` **249**·`new Set` **453** 이 나오지만, `const/let/var x = new Map` 형태의 선언 188개를 이름으로 세면 `byId` 23·`map` 16 다음에 `cache` 는 **3개**뿐입니다(`agent-lounge/core/migrate.ts:156`·`agent-lounge/runtime/node.ts:58`·`damon-agent-core/src/stream-reveal.js:354`). 프로덕션 모듈 스코프에 영구히 사는 `Map` 5개는 전부 `assignment-map` 의 정적 인덱스(`pById`·`eById`·`rawById`·`policyChangeByID`·`byId`)이고, 이름이 `cache` 인 모듈 스코프 변수는 `plugin-tools` 의 `cachedBaseline`(`baseline.js:25`) 하나입니다. 대신 **진짜 캐시는 하나하나가 직접 만든 것**입니다 — 크기·문자 수 이중 상한 LRU(`stream-reveal.js:352`, entries 32·characters 256,000, 가장 오래된 키 evict), 30분 TTL + 60초 청소 타이머(`mcp-dual/src/shim.ts:523`), 쓰기마다 스냅샷을 버리는 `WireTap`(`inspector.ts:166`), 재연결에서 `fetchedAt=0` 으로 무효화하는 인라인 피커 캐시 3개(`ui.html:4031`), 지문+TTL 디스크 캐시(`discover.rs:102`), TTL 24시간·상한 4,096·`begin` 마다 sweep 하는 `IdempotencyCache`(`idempotency.rs:70`)입니다.
+
+두 번째로, **브라우저 저장소는 쓰는 곳과 지키는 곳이 갈립니다.** 직접 호출 67곳 중 `try` 밖이 **30곳(45%)** 입니다. JS/TS 는 36곳 중 31곳(86%)이 `try` 안이지만, 마크업 인라인은 31곳 중 6곳(19%)만 `try` 안이고 25곳이 밖 — 그중 23곳이 `ui.html` 한 파일입니다. 반대로 키 이름은 성숙합니다 — 30개(로컬 25·세션 5) 중 29개가 앱 접두사(`am-*`·`skelekit:`·`damon_*`·`spec-studio.*`·`ballroom:`·`acr_theme`·`ced-theme`)를 쓰고 4개가 `.v1` 버전 접미사를 달았으며, 접두사 없는 키는 `developjik.dev` 의 `theme` 하나뿐입니다. `indexedDB` 는 **0**, Cache API 는 `damon-chat-desk` 서비스 워커(`sw.ts`) 한 곳뿐이고, 그 설계는 콘텐츠 해시로 캐시 이름을 바꾸고 activate 에서 옛 캐시를 지우는 교과서적 형태입니다.
+
+세 번째로, **상태관리·캐시 라이브러리는 하나도 쓰지 않습니다.** React 앱 9개 리포의 `package.json` 52개를 30종 라이브러리(zustand·jotai·redux·@tanstack/react-query·swr·mobx·valtio·idb·dexie·lru-cache·node-cache 등)로 훑었는데 전부 0입니다. 대신 React 내장 `useMemo` **36**·`useCallback` **54**·`useSyncExternalStore` **4**·`useState` **194** 로 직접 짭니다. `React.memo` 는 0인데, 텍스트에서 `memo` 식별자 24개가 잡히는 건 전부 `assignment-map/web/src/lib/evidence.js` 의 데이터 필드 이름(`memo`)이라 오탐입니다. `useSyncExternalStore` 4호출은 모두 `damon-chat-desk` (`App.tsx:91`·`:92`, `Inspector.tsx:152`·`:304`)이고, 그 뒤의 외부 스토어 3개(`Desk`·`WireTap`·`ShellStatus`)가 `subscribe`/`getSnapshot` 을 갖습니다.
+
+네 번째로, **HTTP 캐시는 "안 캐시한다"가 기본값입니다.** `Cache-Control` 리터럴 **31곳/16파일**의 61%가 `no-store`(18곳) 또는 `private, no-store`(1곳)이고 `no-cache` 7곳·`no-cache, no-transform` 4곳(SSE·스트림 재생), `public` 캐시는 **`developjik.dev` OG 이미지 한 곳**뿐(`og/[slug].png.ts:180`, `public, max-age=31536000, immutable`)입니다. `agent-lounge/public/_headers` 의 정적 자산 2규칙(manifest 3,600초·icons 86,400초)이 나머지입니다. `ETag`·`If-None-Match`·`If-Modified-Since`·`Last-Modified`·`stale-while-revalidate`·`s-maxage` 는 **전부 0** — 조건부 요청을 하나도 하지 않습니다. 대신 `fetch` 의 `cache: 'no-store'` 5곳(`ksponco-goldentime`), 서비스 워커 1곳, 앱 레벨 stale 플래그(`useRecent.ts:5`–`:6`, 30분 갱신·45분 stale)로 신선도를 지킵니다.
+
+다섯 번째로, **Rust 와 Python 은 규모가 작고 방식이 다릅니다.** Rust 140파일에서 `HashMap` **235**·`BTreeMap` **31**·`OnceLock` **33**·`LazyLock` **10**, 캐시 크레이트(`lru`·`moka`·`cached`·`dashmap`·`ttl_cache`·`memoize`)는 **0** 입니다. 명시적 캐시 8곳은 전부 `damon-agent-core`(7곳)와 `confluence-studio`(1곳)에 있고, `.retain(` sweep 26곳(프로덕션 25)이 만료 정리를 맡습니다. Python 80파일은 `lru_cache`·`@cache`·`functools`·`cachetools`·`OrderedDict` 가 모두 **0** 이고, 유일한 캐시는 `assignment-map/pipeline/shorts/renderer.py:101`–`:102` 의 `_FONTS`·`_KFONTS` 수제 dict 캐시 2개(키=글자 크기)입니다.
+
+이 글의 순서는 ① 한눈에 — 13개 지표 ② 수집 범위와 재현 명령 — 29개 SHA 핀과 단일 스크립트 ③ 인메모리 자료구조 — `new Map` 249·`new Set` 453, 이름이 `cache` 인 Map 3개 ④ JS/TS 명시적 캐시 7곳 — LRU·TTL 타이머·지연 TTL·쓰기 무효화 ⑤ 브라우저 저장소 — 직접 호출 67곳, 30곳이 `try` 밖, 키 30개 ⑥ 프레임워크 메모이제이션·상태관리 — React 9앱, 라이브러리 0 ⑦ HTTP 캐시 헤더·서비스 워커 — `Cache-Control` 31·`ETag` 0 ⑧ Rust — HashMap 235·TTL 캐시 8곳·`IdempotencyCache` ⑨ Python — `lru_cache` 0, dict 캐시 2 ⑩ 무효화 패턴 지도 ⑪ 결함 후보 12건 — 실제 8·오탐 4 ⑫ 눈에 띄는 사례 — 긍정 8가지 ⑬ 개선 후보와 트레이드오프 8가지 ⑭ 개선 우선순위 10줄 ⑮ 검증 방법과 한계입니다.
+
+## 1. 한눈에 — 29개 리포, 13개 지표
+
+| 구분 | 실측값 (2026-12-24 00:15 KST) |
+| --- | --- |
+| 범위 | `developjik` 공개·비포크 리포 **29곳**(아카이브 1 `Classy` 포함) · 기본 브랜치 HEAD SHA 핀(29/29 일치) · 추적 파일 **2,941** · 비벤더 항목 **2,724**(파일 2,708·서브모듈 16) · 코드 파일 **1,395**(프로덕션 849·테스트 442·스크립트 78·데모 26) **298,487줄·12,007,733바이트** · JS 1,094(분석 1,092) · Rust 140 · Python 80 · 마크업 81(프로덕션 60·데모 12·테스트 9) · 프로덕션 코드 있는 리포 24/29 · Classy vendored 2파일 제외(`localStorage` 4·`new Map`/`Set` 0) |
+| JS/TS 메모리 | `new Map` **249**(프로덕션 197·테스트 36·스크립트 13·데모 3) 122파일/21리포 · `new Set` **453**(344·73·32·4) 176파일/21리포 · **`new WeakMap` 0·`new WeakSet` 0** · Map 변수 선언 **188** — `byId` 23·`map` 16·`out` 4·`timers` 4·`result` 4·`flags` 3·`byKey` 3·**`cache` 3** · 모듈 스코프 `Map` **10**(프로덕션 5 = 전부 `assignment-map` 정적 인덱스) · 모듈 스코프 `Set` **68**(프로덕션 53) · 프로덕션 모듈 스코프 `let` **16** · eviction `keys().next().value` **1** · `.size >=`/`>` 24 |
+| JS/TS 명시적 캐시 | 코드를 읽어 확인한 **7곳**: bounded LRU 1(`stream-reveal.js:352`) · TTL 타이머 1(`shim.ts:523`) · 지연 TTL 1(`ui.html:4031`, 피커 3개) · 쓰기 무효화 1(`inspector.ts:166`) · 모듈 메모 1(`baseline.js:25`) · 프로세스 자산 1(`runtime/node.ts:58`) · 1회성 1(`migrate.ts:156`) · TTL 토큰 **34**(캐시 14 = `mcp-dual` + 토큰·락·초대·승인 20) + 인라인 `PICKER_TTL` 4 · `setInterval` **24**/21파일 중 Map 청소 타이머 **1**(`shim.ts:531`) |
+| 브라우저 저장소 | JS/TS 직접 호출 **36**(프로덕션 33: `try` 안 29·밖 4; 데모 2; 스크립트 1) · 마크업 인라인 **31**(`try` 안 6·밖 25) · **합계 67**(`try` 안 37·밖 **30**) · 헬퍼 객체 경유 13(12/1, 테스트 fake 1 제외) · `localStorage` 식별자 **46**/21파일/7리포 · `sessionStorage` **3**/1파일 · **`indexedDB` 0** · Cache API 프로덕션 **4**(`sw.ts`) · `navigator.serviceWorker` 1 · 인라인 블록 20개(18파일)에서 `localStorage` 18·`sessionStorage` 13·`new Map` 5·`new Set` 7·`inFlight` 12 |
+| 저장소 키 | 코드를 읽어 확인한 **30개**(로컬 25·세션 5) · 버전 접미 **4**(`damon-desk.v1`·`damon-desk.demo-memory.v1`·`spec-studio.project.v1`·`spec-studio.confluence.v1`) · 접두사 **29** · 접두사 없음 **1**(`developjik.dev` `theme`) · 자체 상한: `notes` 2,000자·500개(`notes.js:12`–`:13`), `WireTap` 프레임 400(`inspector.ts:76`) |
+| 프레임워크 | `package.json` **52** · `react` 의존 **10파일**(프로덕션 9리포 + `proofshot` 테스트 픽스처 1) · 상태/캐시 라이브러리 **30종 점검 0** · `useMemo` **36**/20파일/6리포(`assignment-map` 16) · `useCallback` **54**/19/8(`agent-lounge` 31) · `useSyncExternalStore` **4**/2/1(`damon-chat-desk`) · **`React.memo` 0**(`memo` 식별자 24는 `evidence.js` 필드) · `useState` 194 · `useReducer` 1 · `useContext` 3 · `useRef` 35 · 외부 스토어 `subscribe`/`getSnapshot` 3(`Desk`·`WireTap`·`ShellStatus`) |
+| HTTP 헤더 | `Cache-Control` 리터럴 **31사이트/16파일** = `no-store` 18 + `no-cache` 7 + `no-cache, no-transform` 4 + `private, no-store` 1 + `public, max-age=31536000, immutable` 1(`og/[slug].png.ts:180`) · `_headers` **5규칙**(no-store 3·max-age 3,600·86,400) · `fetch` cache 옵션 **6**(`no-store` 5·`reload` 1) · **`ETag`·`If-None-Match`·`If-Modified-Since`·`Last-Modified`·`stale-while-revalidate`·`s-maxage` 0** · `revalidate` 코드 0(주석 2) · `max-age` 헤더 3(OG 1+`_headers` 2) |
+| 서비스 워커 | `damon-chat-desk` 1리포(2파일: `src/sw.ts` 진입 + `src/lib/sw.ts` 정책) · 캐시 이름 `damon-desk-shell-`+콘텐츠 해시(FNV-1a 8 hex, `pwa-build.ts:34`·`:64`) · `NEVER_CACHE` 5(`dm`·`ws`·`health`·`v1`·`api`) · activate 에서 이전 셸 캐시 삭제(`:127`) · install `cache: 'reload'`(`:118`) · `SKIP_WAITING` 사용자 수락(`:132`–`:135`) · 30분 업데이트 확인(`pwa.ts:121`) |
+| Rust 자료구조 | `HashMap` **235**(프로덕션 212·테스트 23) · `BTreeMap` **31**(전부 프로덕션) · `HashSet` 47 · `BTreeSet` 2 · `Mutex` 282 · `RwLock` 59 · `OnceLock` **33**(29/4) · `LazyLock` **10**(8/2) · `once_cell` 1 · `lazy_static` 0 · `.retain(` **26**(25/1) · 캐시 크레이트 **`lru`·`moka`·`cached`·`dashmap`·`quick-cache`·`ttl_cache`·`memoize` 0** |
+| Rust 명시적 캐시 | 코드를 읽어 확인한 **8곳**: `IdempotencyCache`(TTL 24h·상한 4,096·`begin` sweep·oldest evict, `idempotency.rs:70`) · auth token(60s·raw 설정값 키, `api.rs:535`) · WS ticket(60s·insert sweep·1회용, `api.rs:794`) · rate bucket(유휴 600s, `api.rs:907`) · chat session(유휴 24h·접근 시 retain, `channel.rs:185`) · bwrap 상태(`OnceLock` 30s, `bwrap.rs:57`) · `skills_hub` 디스크 캐시(지문+TTL 1h/1h/6h·인기 상한 200, `discover.rs:102`) · `confluence-studio` 데몬 클라이언트(닫히면 교체, `commands.rs:762`) · + 로그 링 버퍼 2,000(`logs.rs:17`) |
+| Python | `lru_cache` **0** · `@cache` **0** · `functools` **0** · `cachetools`/`TTLCache` **0** · `OrderedDict` **0** · 수제 dict 캐시 **2**(`_FONTS`·`_KFONTS`, 키=글자 크기, `renderer.py:101`–`:102`) · `cache*` 식별자 7(전부 같은 파일) |
+| 결함 후보 | 코드로 검토한 **12건** = **실제 후보 8** + **오탐 4** · 최상위: `ui.html:1395` `subagentEls` 무한 누적 · `ui.html` 스토리지 23/25 콜 `try` 밖 · `mcp-dual` 세션 `Map` 상한 없음 · `assignment-map` 3사이트·`ballroom` 2사이트 `try` 밖 |
+| 검증 | `[CHECK]` **18/18 True** · `PYTHONHASHSEED` 0·1·42·12345 출력 sha256 동일(`0c67ad05…`) · 본문 인용 `repo/path:line` 131줄 실존·토큰 대조 · 저장소 키 30줄·캐시 표 15줄·후보 표 12줄 일치 |
+
+표에서 먼저 읽히는 다섯 가지입니다. 첫째, **상한·만료·무효화를 갖춘 캐시는 세는 손가락에 꼽힙니다** — JS/TS 7곳·Rust 8곳에 Python 2개(수제 dict)뿐이고, 그중 상한과 만료를 **둘 다** 가진 것은 `stream-reveal` LRU(32개·256,000자)와 `IdempotencyCache`(24h·4,096개) 둘입니다. 둘째, **`new Map`/`new Set` 의 대부분은 캐시가 아니라 조회표·지역 인덱스**입니다 — Map 선언 188개 중 `byId` 23·`cache` 3, 모듈 스코프 Map 5개는 정적 데이터 인덱스, Set 68개는 대부분 상수 허용 목록입니다. 셋째, **스토리지는 "방어율 86% vs 19%"로 갈립니다** — JS/TS 는 36곳 중 31곳이 `try` 안이지만 249KB 인라인 UI(`ui.html`)는 25곳 중 23곳이 밖이고, 토큰(`damon_token`)·기기 토큰(`damon_device_token`)·테마·알림 설정이 전부 그 안에 있습니다. 넷째, **라이브러리 0의 반복** — 상태관리·캐시·데이터페칭 라이브러리가 0이라 `useMemo`/`useCallback`/`useSyncExternalStore` 와 10줄짜리 저장소 래퍼를 직접 씁니다. 다섯째, **HTTP 캐시는 사실상 없습니다** — `ETag`·조건부 요청 0, `stale-while-revalidate` 0, 서비스 워커 1곳, 공개 캐시 헤더는 OG 이미지 1곳뿐이고 나머지 신선도는 `cache: 'no-store'` 와 앱 코드의 stale 플래그로 해결합니다.
+
+## 2. 수집 범위와 재현 명령 — 29개 SHA 핀과 단일 스크립트
+
+출발점은 2026-12-24 00시 15분경 KST 시점의 `developjik` 공개·비포크 리포 **29개**(아카이브 1 `Classy` 포함)입니다. EP 58 스냅샷(12-23 21:20 KST)과 비교하면 바뀐 것은 `developjik.dev` 하나 — `f078a9e` → `e6aee21`(EP 58 글 머지 #132, 새 MDX 1개)뿐이라 코드 파일 수(1,395)·줄(298,487)·바이트(12,007,733)가 그대로입니다. 추적 파일은 2,940 → 2,941, 비벤더 항목은 2,723 → 2,724(문서 493 → 494)로 늘었습니다. `Classy` 의 vendored 번들 2파일은 EP 57·58 과 똑같이 코퍼스 수치에는 넣되 분석용 JS 1,092파일에서 빠지며, 이번 주제에선 그 둘의 `localStorage` **4**가 빠집니다(둘을 포함해 세면 JS/TS 직접 스토리지 호출이 36 → 40, `localStorage` 식별자가 46 → 50이 됩니다).
+
+```bash
+# 1) 이 글의 스냅샷: 리포별 기본 브랜치와 HEAD SHA (2026-12-24 00:15 KST)
+cat > pinned-repos.txt <<'EOF'
+Classy master eb87864ca6ac9245e21f66ce30be55574907812a
+agent-ball main 95bc496820801ec09b66890451dd5ca69dd845a2
+agent-eye main dc86884796a2bc700fdcee531bc48e3a5dd9f428
+agent-lounge main 8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f
+agent-ui-guard main 86d511f219573bf60c3946746cb930a47098bf9c
+agentleak main e6c19f5e38950470107a8584e334a4fc46bf0cc8
+assignment-map main fe4c1e962b45a8c61377dd90510772cc85bf82f0
+ballroom main a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486
+confluence-export-desktop main 4b1e054d894281c0a0098aa41b4836e5b43a53cc
+confluence-studio master f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20
+damon-agent-core main 236f04186b986d283585db09288968d367953dd5
+damon-chat-desk main bbf0d746a28b3aeb8925fae174d55ff51c48997b
+developjik main c950b0aa7856e55089ff72d67e909416c571b57a
+developjik-bootcamp-archives main adce651737807d20fd973931be7f5a5a320e80c1
+developjik-examy-archives main 99fe03bb430bee29222ee3af284561ef5e8d2a97
+developjik.dev main e6aee21306f6482a2dfcb55c6f262e720652d0c7
+harness-bench main 00d4c266b490ed4900c60e0fb61ec9e845d934de
+homebrew-tap main a12e9e9f382df2e3af51620fac792b7544095235
+ksponco-goldentime main 81ffe26e31c23c7d908f9a0c5b9b4fa119de0bc7
+livesay main d2d3ccf2a4b350097196e2e6d6f66266467a39cd
+mcp-dual main 04d2c82d3374d8e19588130e871ff0944d3db3af
+notify-action-hub main 59c230fc39b71edbba17ea3800c38bc52fd1b87b
+plugin main 8ce937efe84e85e741d9947b37480fae8a8eda41
+plugin-tools main 824245d8aa4b634caedb933992c80880eb2647a9
+proofshot main f5bb449570780ffe76531b7006af9396404b9800
+skelekit main 97435800281597b24ca860157dd8777244178c52
+spec-studio main 6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396
+sqlite-graph-mcp main 45db35bb83edd02b7fc74304a685ffc55417d4f6
+streamscope main cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1
+EOF
+
+# 2) 각 리포를 핀한 SHA로 얕게 클론 (repos/<이름>/)
+while read -r name branch sha; do
+  git init -q "repos/$name"
+  git -C "repos/$name" remote add origin "https://github.com/developjik/$name.git"
+  git -C "repos/$name" fetch -q --depth 1 origin "$sha"
+  git -C "repos/$name" checkout -q "$sha"
+done < pinned-repos.txt
+
+# 3) 단일 스크립트 실행 — 아래 python 블록을 ep59_audit.py로 저장
+python3 ep59_audit.py > audit_output.txt
+```
+
+아래가 이 글의 모든 수치를 만든 감사 스크립트(1,062줄, 표준 라이브러리만 사용)입니다. 핵심은 네 가지입니다.
+
+1. **JS/TS 마스커**(`mask_js`) — EP 57·58 의 마스커를 그대로 씁니다. 주석·문자열·정규식·템플릿 **텍스트**를 공백으로 만들되 템플릿 리터럴의 `${…}` 보간 안은 코드로 남기므로, `` `skelekit:` + key `` 같은 템플릿 키와 문자열 안의 가짜 코드(문서·주석 속 `localStorage.setItem(...)` 예제)를 갈라 셉니다. 마스크 덕에 `localStorage` 식별자는 원문 88곳 → 코드 46곳, `new Map` 은 252 → 249(문자열·주석 속 3건 제외), `TTL` 단어는 41 → 34 로 줄어듭니다(둘 다 원문 그대로 세면 과대집계).
+2. **인라인 `<script>` 추출** — 마크업 81파일(`.html`·`.astro`·`.vue`·`.svelte`)에서 `src` 없는 `<script>` 블록만 꺼내(importmap 제외) 같은 마스커로 처리합니다. 20블록/18파일이고, `ui.html` 본문 스크립트 한 블록이 180,594자로 대부분입니다. 빌드 결과물(`dist/`)과 `node_modules` 는 벤더 규칙으로 빠집니다.
+3. **`try` 가드 판정**(`try_ranges`) — 마스크한 텍스트에서 `try {` 부터 짝 맞는 `}` 까지의 범위를 구해, 스토리지 호출의 위치가 그 안이면 guarded 로 셉니다. 중첩 `try`·여러 줄 함수 호출·`:11` 처럼 한 줄에 `try { ... } catch` 가 다 있는 경우도 포함합니다. 단, **어휘적 판정**이라 `try` 안에서 부르는 헬퍼 함수 안의 호출(예: `readTheme()`)은 그 함수 본문이 따로 `try` 를 갖지 않으면 밖으로 셉니다 — 그래서 헬퍼 경유 호출(저장소 객체를 인자로 받는 `st.setItem` 등)을 따로 세어 합계 옆에 적었습니다.
+4. **대조 목록** — 명시적 캐시 15곳(JS 7·Rust 8), 저장소 키 30개, 결함 후보 12건, 인용 131줄은 코드를 하나씩 읽고 분류표(`JS_CACHE_SITES`·`RUST_CACHE_SITES`·`STORAGE_KEYS`·`CANDIDATES`·`EVIDENCE`)로 고정해 (리포, 경로, 줄, 기대 토큰)을 `[CHECK]` 로 확인합니다. 줄 번호가 하나라도 어긋나면 `[CITE] … bad` 가 0이 아니게 됩니다.
+
+그대로 추출해 실행하면 §15에 인용한 160줄 출력이 같은 순서로 나옵니다.
+
+```python
+#!/usr/bin/env python3
+"""EP 59 — 캐싱·상태 저장·메모이제이션·무효화 전략 횡단 실측
+(developjik 공개·비포크 29개 리포, HEAD SHA 핀).
+
+repos/<이름>/ 에 29개 리포가 pinned-repos.txt의 커밋으로 체크아웃돼 있다고 가정한다.
+Python 3.12 표준 라이브러리만 쓴다.  실행: python3 ep59_audit.py
+출력은 같은 입력이면 항상 같다(PYTHONHASHSEED 무관: 정렬된 순회·정렬된 출력만 쓴다).
+"""
+import collections
+import json
+import pathlib
+import re
+import subprocess
+
+ROOT = pathlib.Path('repos')
+PIN = pathlib.Path('pinned-repos.txt')
+PINNED = {}
+for _line in PIN.read_text(encoding='utf-8').splitlines():
+    if _line.strip():
+        _name, _branch, _sha = _line.split()
+        PINNED[_name] = (_branch, _sha)
+REPOS = sorted(PINNED)
+
+# ---------------------------------------------------------------------------
+# 벤더·번들 제외 기준 (EP 51~58 과 같은 규칙)
+# ---------------------------------------------------------------------------
+VENDOR = re.compile(r'(^|/)(dist|coverage|node_modules|target)/|\.min\.js$|(^|/)public/app/assets/')
+TEST_PATH = re.compile(r'(^|/)(test|tests|__tests__|__mocks__|e2e|bombadil|converter-tests|fixtures?)(/|$)', re.I)
+TEST_FILE = re.compile(r'(^|/)(test_[^/]+\.py|[^/]+_test\.py|test-[^/]+\.py)$|\.(test|spec)\.[cm]?[jt]sx?$')
+SCRIPT_PATH = re.compile(r'(^|/)(scripts|tools|examples|\.agents|\.github/scripts)/|^bin/|(^|/)build\.mjs$')
+DEMO_PATH = re.compile(r'(^|/)(demo|demos|sites)/')
+DOC_EXT = {'.md', '.mdx', '.txt', '.rst'}
+CODE_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.rs', '.py',
+            '.html', '.htm', '.astro', '.vue', '.svelte'}
+JS_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'}
+MARKUP_EXT = {'.html', '.htm', '.astro', '.vue', '.svelte'}
+BINARY_EXT = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.woff', '.woff2', '.ttf', '.otf',
+              '.pdf', '.wasm', '.zip', '.lock', '.map', '.svg', '.mp3', '.mp4', '.wav',
+              '.eot', '.mov', '.webm', '.gz', '.tar', '.db', '.sqlite', '.sqlite3', '.o', '.rlib'}
+VENDOR_EXTRA = {('Classy', 'public/js/RTC_Socket.js'), ('Classy', 'public/js/RTC_Multiconnection.js')}
+
+
+def bucket_of(rel):
+    if TEST_PATH.search(rel) or TEST_FILE.search(rel):
+        return 'test'
+    if pathlib.Path(rel).suffix.lower() in DOC_EXT:
+        return 'doc'
+    if SCRIPT_PATH.search(rel):
+        return 'script'
+    if DEMO_PATH.search(rel):
+        return 'demo'
+    return 'prod'
+
+
+def git(repo, *args):
+    return subprocess.run(['git', '-C', str(ROOT / repo), *args],
+                          capture_output=True, text=True).stdout
+
+
+def tracked(repo):
+    return [f for f in git(repo, 'ls-files', '-z').split('\0') if f]
+
+
+def read(repo, rel):
+    return (ROOT / repo / rel).read_text(encoding='utf-8-sig', errors='replace')
+
+
+def line_of(text, pos):
+    return text[:pos].count('\n') + 1
+
+
+def site_of(key, line):
+    return f'{key[0]}/{key[1]}:{line}'
+
+
+def sorted_counts(counter):
+    return dict(sorted(counter.items(), key=lambda kv: (-kv[1], kv[0])))
+
+
+# ---------------------------------------------------------------------------
+# 코퍼스 수집 (EP 51~58 과 같은 규칙)
+# ---------------------------------------------------------------------------
+FILES = {}
+TEXTS = {}
+NONFILES = []
+for _r in REPOS:
+    for _rel in tracked(_r):
+        if not _rel or VENDOR.search(_rel):
+            continue
+        _p = ROOT / _r / _rel
+        if not _p.is_file():
+            NONFILES.append(f'{_r}/{_rel}')
+            continue
+        FILES[(_r, _rel)] = bucket_of(_rel)
+        if pathlib.Path(_rel).suffix.lower() not in BINARY_EXT:
+            TEXTS[(_r, _rel)] = read(_r, _rel)
+
+CODE = {k: v for k, v in TEXTS.items() if pathlib.Path(k[1]).suffix.lower() in CODE_EXT}
+JS_ALL = {k: v for k, v in CODE.items() if pathlib.Path(k[1]).suffix.lower() in JS_EXT}
+RS = {k: v for k, v in CODE.items() if k[1].endswith('.rs')}
+PY = {k: v for k, v in CODE.items() if k[1].endswith('.py')}
+MARKUP = {k: v for k, v in CODE.items() if pathlib.Path(k[1]).suffix.lower() in MARKUP_EXT}
+# 분석용 JS (Classy vendored 2파일 제외 — EP 57·58 과 같은 JS 1,092파일)
+JS = {k: v for k, v in JS_ALL.items() if k not in VENDOR_EXTRA}
+JS_VENDOR_EXTRA = {k: v for k, v in JS_ALL.items() if k in VENDOR_EXTRA}
+
+
+def bucket_counts(keys):
+    return dict(sorted(collections.Counter(FILES[k] for k in keys).items(), key=lambda kv: -kv[1]))
+
+
+# ===========================================================================
+# 0) 범위와 SHA 검증
+# ===========================================================================
+bad_pin = [r for r in REPOS if git(r, 'rev-parse', 'HEAD').strip() != PINNED[r][1]]
+tracked_total = sum(len(tracked(r)) for r in REPOS)
+buckets = collections.Counter(FILES.values())
+code_b = bucket_counts(CODE)
+code_lines = sum(v.count('\n') + (0 if v.endswith('\n') else 1) for v in CODE.values())
+code_bytes = sum(len(v.encode('utf-8')) for v in CODE.values())
+repos_prod = len({k[0] for k in CODE if FILES[k] == 'prod'})
+print(f'[SCOPE] pinned repos {len(REPOS)} | HEAD SHA verified {len(REPOS) - len(bad_pin)}/{len(REPOS)} | mismatch {sorted(bad_pin)}')
+print(f'[SCOPE] tracked files {tracked_total} | non-vendor entries {sum(buckets.values()) + len(NONFILES)} '
+      f'(files {sum(buckets.values())}, submodule dirs {len(NONFILES)}) | buckets {sorted_counts(buckets)}')
+print(f'[SCOPE] code files {len(CODE)} {code_b} | lines {code_lines} | bytes {code_bytes} | repos with prod code {repos_prod}')
+print(f'[SCOPE] JS {len(JS_ALL)} {bucket_counts(JS_ALL)} | Rust {len(RS)} {bucket_counts(RS)} | '
+      f'Python {len(PY)} {bucket_counts(PY)} | markup {len(MARKUP)} {bucket_counts(MARKUP)}')
+_ve_ls = sum(len(re.findall(r'\blocalStorage\b', v)) for v in JS_VENDOR_EXTRA.values())
+_ve_map = sum(len(re.findall(r'\bnew\s+(?:Map|Set|WeakMap|WeakSet)\b', v)) for v in JS_VENDOR_EXTRA.values())
+print(f'[SCOPE] analysis corpus: JS {len(JS)} (Classy vendored 2 files excluded: localStorage {_ve_ls}, new Map/Set {_ve_map}) | '
+      f'Rust {len(RS)} | Python {len(PY)}')
+
+
+# ===========================================================================
+# JS/TS 코드 마스커 (EP 57·58 과 같은 규칙 — 주석·문자열·정규식·템플릿 텍스트를 공백으로,
+# 템플릿 리터럴의 ${...} 보간 안은 코드로 남긴다)
+# ===========================================================================
+KEY_BEFORE_REGEX = {'return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void',
+                    'throw', 'case', 'do', 'else', 'yield', 'await', 'extends'}
+
+
+def mask_js(text):
+    out = list(text)
+    n = len(text)
+
+    def blank(a, b):
+        for k in range(a, b):
+            if out[k] != '\n':
+                out[k] = ' '
+
+    def skip_regex(j):
+        k = j + 1
+        in_class = False
+        while k < n:
+            ch = text[k]
+            if ch == '\\':
+                k += 2
+                continue
+            if ch == '\n':
+                return None
+            if in_class:
+                if ch == ']':
+                    in_class = False
+            else:
+                if ch == '[':
+                    in_class = True
+                elif ch == '/':
+                    return k
+            k += 1
+        return None
+
+    def code(i, stop_brace):
+        prev_kind, prev_text = None, ''
+        depth = 0
+        if i == 0 and text.startswith('#!'):
+            j = text.find('\n')
+            i = n if j < 0 else j + 1
+
+        def regex_allowed():
+            if prev_kind is None:
+                return True
+            if prev_kind == 'ident':
+                return prev_text in KEY_BEFORE_REGEX
+            if prev_kind in ('num', 'str', 'tmpl', 'regex', 'close'):
+                return False
+            if prev_kind == 'punct' and prev_text == '<':
+                return False
+            return True
+
+        while i < n:
+            c = text[i]
+            if c in ' \t\r\n':
+                i += 1
+                continue
+            if c == '/' and i + 1 < n and text[i + 1] == '/':
+                j = text.find('\n', i)
+                j = n if j < 0 else j
+                blank(i, j)
+                i = j
+                continue
+            if c == '/' and i + 1 < n and text[i + 1] == '*':
+                j = text.find('*/', i + 2)
+                j = n if j < 0 else j + 2
+                blank(i, j)
+                i = j
+                continue
+            if c in ('"', "'"):
+                j = i + 1
+                while j < n:
+                    if text[j] == '\\':
+                        j += 2
+                        continue
+                    if text[j] == c:
+                        j += 1
+                        break
+                    if text[j] == '\n':
+                        break
+                    j += 1
+                blank(i + 1, j - 1 if j - 1 < n and text[j - 1] == c else j)
+                prev_kind, prev_text = 'str', c
+                i = j
+                continue
+            if c == '`':
+                j = i + 1
+                seg_start = i + 1
+                while j < n:
+                    ch = text[j]
+                    if ch == '\\':
+                        j += 2
+                        continue
+                    if ch == '`':
+                        blank(seg_start, j)
+                        j += 1
+                        break
+                    if ch == '$' and j + 1 < n and text[j + 1] == '{':
+                        blank(seg_start, j)
+                        j = code(j + 2, True)
+                        seg_start = j
+                        continue
+                    j += 1
+                blank(i, i + 1)
+                prev_kind, prev_text = 'tmpl', '`'
+                i = j
+                continue
+            if c == '/' and regex_allowed():
+                k = skip_regex(i)
+                if k is not None:
+                    m = k + 1
+                    while m < n and text[m].isalpha():
+                        m += 1
+                    if re.fullmatch(r'[dgimsuvy]*', text[k + 1:m]):
+                        blank(i + 1, k)
+                        prev_kind, prev_text = 'regex', 'regex'
+                        i = m
+                        continue
+                prev_kind, prev_text = 'punct', '/'
+                i += 1
+                continue
+            if c.isalpha() or c in '_$':
+                j = i
+                while j < n and (text[j].isalnum() or text[j] in '_$'):
+                    j += 1
+                prev_kind, prev_text = 'ident', text[i:j]
+                i = j
+                continue
+            if c.isdigit() or (c == '.' and i + 1 < n and text[i + 1].isdigit()):
+                j = i
+                while j < n and (text[j].isalnum() or text[j] in '._'):
+                    j += 1
+                prev_kind, prev_text = 'num', text[i:j]
+                i = j
+                continue
+            if c in ')]}':
+                if c == '}' and stop_brace:
+                    if depth == 0:
+                        return i + 1
+                    depth -= 1
+                prev_kind, prev_text = 'close', c
+                i += 1
+                continue
+            if c == '{':
+                depth += 1
+            prev_kind, prev_text = 'punct', c
+            i += 1
+        return n
+
+    code(0, False)
+    return ''.join(out)
+
+
+MASK = {k: mask_js(v) for k, v in JS.items()}
+
+# ---------- 마크업(.html/.astro/…)의 인라인 <script> — 별도 분석 ----------
+INLINE = []          # (key, body, start_line) — JS 인라인 <script> 만(importmap 등 제외)
+for _k in sorted(MARKUP):
+    _t = MARKUP[_k]
+    for _m in re.finditer(r'<script([^>]*)>(.*?)</script>', _t, re.S | re.I):
+        _attrs, _body = _m.group(1), _m.group(2)
+        if re.search(r'\bsrc\s*=', _attrs, re.I):
+            continue
+        if re.search(r'\btype\s*=\s*["\']?(?!text/javascript|module|application/javascript)', _attrs, re.I):
+            continue
+        if not _body.strip():
+            continue
+        INLINE.append((_k, _body, _t[:_m.start(2)].count('\n') + 1))
+INLINE_MASK = [(k, mask_js(body), start) for k, body, start in INLINE]
+
+
+def try_ranges(text):
+    """`try { ... }` 블록의 (start, end) 범위 목록."""
+    ranges = []
+    for m in re.finditer(r'\btry\s*\{', text):
+        i = m.end() - 1
+        depth = 0
+        j = i
+        n = len(text)
+        while j < n:
+            c = text[j]
+            if c == '{':
+                depth += 1
+            elif c == '}':
+                depth -= 1
+                if depth == 0:
+                    break
+            j += 1
+        ranges.append((m.start(), j))
+    return ranges
+
+
+def guarded(ranges, pos):
+    return any(a <= pos <= b for a, b in ranges)
+
+
+# ===========================================================================
+# 1) JS/TS 인메모리 자료구조 — new Map / Set / WeakMap / WeakSet
+# ===========================================================================
+MEM = {}
+for _name, _rx in [('Map', r'\bnew\s+Map\b'), ('Set', r'\bnew\s+Set\b'),
+                   ('WeakMap', r'\bnew\s+WeakMap\b'), ('WeakSet', r'\bnew\s+WeakSet\b')]:
+    _sites = []
+    for _k in sorted(JS):
+        for _m in re.finditer(_rx, MASK[_k]):
+            _sites.append((_k, line_of(MASK[_k], _m.start())))
+    MEM[_name] = _sites
+    _b = collections.Counter(FILES[k] for k, _ in _sites)
+    print(f'[JS-MEM] new {_name} {len(_sites)} in {len({k for k, _ in _sites})} files / {len({k[0] for k, _ in _sites})} repos '
+          f'| buckets {dict(sorted(_b.items()))}')
+
+# 변수 이름 통계 — 이름이 cache 인 Map 은 몇 개뿐인가
+MAP_DECL = []
+for _k in sorted(JS):
+    for _m in re.finditer(r'\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=\n;]+)?=\s*new\s+Map\b', MASK[_k]):
+        MAP_DECL.append((_k, line_of(MASK[_k], _m.start()), _m.group(1)))
+_decl_names = collections.Counter(n for _, _, n in MAP_DECL)
+print(f'[JS-MEM] Map declarations {len(MAP_DECL)} | top names {_decl_names.most_common(8)} | '
+      f'cache-named {_decl_names.get("cache", 0)}: ' +
+      ', '.join(site_of(k, ln) for k, ln, n in MAP_DECL if n == 'cache'))
+
+MOD_MAP = []
+MOD_SET = []
+for _k in sorted(JS):
+    for _m in re.finditer(r'(?m)^(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=\n]+)?=\s*new\s+Map\b', MASK[_k]):
+        MOD_MAP.append((_k, line_of(MASK[_k], _m.start()), _m.group(1)))
+    for _m in re.finditer(r'(?m)^(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=\n]+)?=\s*new\s+Set\b', MASK[_k]):
+        MOD_SET.append((_k, line_of(MASK[_k], _m.start()), _m.group(1)))
+_mod_map_b = collections.Counter(FILES[k] for k, _, _ in MOD_MAP)
+_mod_set_b = collections.Counter(FILES[k] for k, _, _ in MOD_SET)
+print(f'[JS-MEM] module-scope new Map {len(MOD_MAP)} {dict(sorted(_mod_map_b.items()))} | new Set {len(MOD_SET)} {dict(sorted(_mod_set_b.items()))}')
+print('[JS-MEM] module-scope Map sites: ' + ', '.join(f'{k[0]}/{k[1]}:{ln} {n}' for k, ln, n in MOD_MAP))
+_mod_let = []
+for _k in sorted(JS):
+    if FILES[_k] != 'prod':
+        continue
+    for _m in re.finditer(r'(?m)^(?:export\s+)?let\s+([A-Za-z_$][\w$]*)\s*=', MASK[_k]):
+        _mod_let.append((_k, line_of(MASK[_k], _m.start()), _m.group(1)))
+print(f'[JS-MEM] module-scope mutable `let` (prod) {len(_mod_let)}: ' +
+      ', '.join(f'{k[0]}/{k[1]}:{ln} {n}' for k, ln, n in _mod_let))
+_lru_evict = sum(len(re.findall(r'keys\(\)\.next\(\)\.value', MASK[_k])) for _k in JS)
+_size_guards = sum(len(re.findall(r'\.size\s*>=?', MASK[_k])) for _k in JS)
+print(f'[JS-MEM] eviction idioms: keys().next().value {_lru_evict} | .size >= / > {_size_guards}')
+
+# ===========================================================================
+# 2) JS/TS 명시적 캐시 구현 (코드를 읽어 확인한 7곳)
+# ===========================================================================
+JS_CACHE_SITES = [
+    ('damon-agent-core', 'src/stream-reveal.js', 352, 'function createCachedHighlighter', 'bounded-lru',
+     'entries 32 · characters 256000(353) · 가장 오래된 키 evict(369) · test npm/stream-reveal.test.mjs:342'),
+    ('mcp-dual', 'src/shim.ts', 523, 'readonly sessions = new Map', 'ttl-timer',
+     'TTL 30m(530) · setInterval min(ttl,60s)(531) · unref(537) · 크기 상한 없음'),
+    ('damon-agent-core', 'src/ui.html', 4031, 'PICKER_TTL = 60000', 'ttl-lazy',
+     '3개 피커 캐시(slash·file·promptLib) · TTL 60s · inFlight 중복제거(4036) · 재연결 시 invalidate(4075)'),
+    ('damon-chat-desk', 'src/lib/inspector.ts', 166, 'private cached: WireSnapshot', 'invalidate-on-write',
+     'record()/clear() 시 cached=null(231,239) · 프레임 상한 400(76)'),
+    ('plugin-tools', 'plugins/plugin-eval/src/core/baseline.js', 25, 'let cachedBaseline = null', 'module-memo',
+     'TTL·무효화 없음(CLI 프로세스 수명) · inFlight 없음'),
+    ('agent-lounge', 'runtime/node.ts', 58, 'const cache = new Map<string, Uint8Array>', 'process-assets',
+     'TTL·상한 없음 · 존재하는 자산 파일만 캐시(실패는 미저장)'),
+    ('agent-lounge', 'core/migrate.ts', 156, 'const cache = new Map<string, Set<string>>', 'per-run',
+     '함수 스코프(마이그레이션 1회 실행 동안만)'),
+]
+_js_cache_kinds = collections.Counter(x[4] for x in JS_CACHE_SITES)
+print(f'[JS-CACHE] explicit cache implementations {len(JS_CACHE_SITES)} | kinds {dict(sorted(_js_cache_kinds.items()))}')
+for _repo, _rel, _ln, _tok, _kind, _note in JS_CACHE_SITES:
+    print(f'[JS-CACHE]   {_kind:18s} {_repo}/{_rel}:{_ln} | {_note}')
+
+# TTL 단어 분포 — 캐시 TTL 인지 토큰·락 TTL 인지
+_TTL_RX = re.compile(r'\bTTL\b|(?<=[A-Za-z_])ttl(?:Ms)?\b', re.I)
+TTL_BY_FILE = collections.Counter()
+for _k in sorted(JS):
+    TTL_BY_FILE[_k] = len(_TTL_RX.findall(MASK[_k]))
+_ttl_total = sum(TTL_BY_FILE.values())
+_ttl_cache_repos = {'mcp-dual'}
+_ttl_cache = sum(n for k, n in TTL_BY_FILE.items() if k[0] in _ttl_cache_repos)
+_ttl_other = _ttl_total - _ttl_cache
+print(f'[JS-CACHE] TTL token {_ttl_total} in {sum(1 for n in TTL_BY_FILE.values() if n)} files | cache TTL {_ttl_cache} '
+      f'(mcp-dual) | token/lock/invite/approval TTL {_ttl_other} (agent-ball·agent-lounge·ballroom)')
+_inline_ttl = sum(len(_TTL_RX.findall(t)) for _, t, _ in INLINE_MASK)
+print(f'[JS-CACHE] inline markup TTL token {_inline_ttl} (ui.html PICKER_TTL)')
+_interval = sum(len(re.findall(r'\bsetInterval\s*\(', MASK[_k])) for _k in JS)
+_interval_files = len([_k for _k in JS if re.search(r'\bsetInterval\s*\(', MASK[_k])])
+print(f'[JS-CACHE] setInterval {_interval} in {_interval_files} files | Map 청소 타이머 1 (mcp-dual shim:531)')
+
+# ===========================================================================
+# 3) 브라우저 저장소 — localStorage / sessionStorage / IndexedDB / Cache API
+# ===========================================================================
+STORAGE_CALL = re.compile(r'\b(localStorage|sessionStorage)\b\s*(?:\?\.|\.)\s*(getItem|setItem|removeItem|clear)\s*\(')
+HELPER_CALL = re.compile(r'\b(?:st|store|storage|this\.storage)\s*(?:\?\.|\.)\s*(getItem|setItem|removeItem|clear)\s*\(')
+
+js_calls = []
+for _k in sorted(JS):
+    _t = MASK[_k]
+    _tr = try_ranges(_t)
+    for _m in STORAGE_CALL.finditer(_t):
+        js_calls.append((_k, line_of(_t, _m.start()), _m.group(1), _m.group(2), guarded(_tr, _m.start()), FILES[_k]))
+in_calls = []
+for _k, _t, _start in INLINE_MASK:
+    _tr = try_ranges(_t)
+    for _m in STORAGE_CALL.finditer(_t):
+        in_calls.append((_k, _start + _t[:_m.start()].count('\n'), _m.group(1), _m.group(2), guarded(_tr, _m.start()), FILES[_k]))
+helper_calls = []
+for _k in sorted(JS):
+    _t = MASK[_k]
+    _tr = try_ranges(_t)
+    for _m in HELPER_CALL.finditer(_t):
+        helper_calls.append((_k, line_of(_t, _m.start()), _m.group(1), guarded(_tr, _m.start()), FILES[_k]))
+
+_js_guarded = sum(1 for c in js_calls if c[4])
+_js_prod = [c for c in js_calls if c[5] == 'prod']
+_in_guarded = sum(1 for c in in_calls if c[4])
+_hlp_guarded = sum(1 for c in helper_calls if c[3])
+print(f'[STORAGE] JS direct calls {len(js_calls)} (prod {len(_js_prod)}: guarded {sum(1 for c in _js_prod if c[4])}, '
+      f'unguarded {sum(1 for c in _js_prod if not c[4])}; demo {sum(1 for c in js_calls if c[5] == "demo")}; '
+      f'script {sum(1 for c in js_calls if c[5] == "script")}) | guarded {_js_guarded} | unguarded {len(js_calls) - _js_guarded}')
+_js_ls_id = sum(len(re.findall(r'\blocalStorage\b', MASK[k])) for k in JS)
+_js_ls_files = [k for k in JS if re.search(r'\blocalStorage\b', MASK[k])]
+_js_ss_id = sum(len(re.findall(r'\bsessionStorage\b', MASK[k])) for k in JS)
+_js_ss_files = [k for k in JS if re.search(r'\bsessionStorage\b', MASK[k])]
+_js_idb_id = sum(len(re.findall(r'\bindexedDB\b', MASK[k])) for k in JS)
+print(f'[STORAGE] JS identifiers: localStorage {_js_ls_id} in {len(_js_ls_files)} files / '
+      f'{len({k[0] for k in _js_ls_files})} repos | sessionStorage {_js_ss_id} in {len(_js_ss_files)} files | indexedDB {_js_idb_id}')
+_prod_caches = sum(len(re.findall(r'\bcaches\s*\.\s*\w+', MASK[k])) for k in JS if FILES[k] == 'prod')
+_test_caches = sum(len(re.findall(r'\bcaches\b', MASK[k])) for k in JS if FILES[k] == 'test')
+_sw_nav = sum(len(re.findall(r'navigator\.serviceWorker', MASK[k])) for k in JS)
+print(f'[STORAGE] Cache API: JS prod `caches.*` occurrences {_prod_caches} (damon-chat-desk/src/lib/sw.ts) | '
+      f'test `caches` identifier {_test_caches} (sw.test.ts fake) | navigator.serviceWorker {_sw_nav}')
+_in_ls_id = sum(len(re.findall(r'\blocalStorage\b', t)) for _, t, _ in INLINE_MASK)
+_in_ss_id = sum(len(re.findall(r'\bsessionStorage\b', t)) for _, t, _ in INLINE_MASK)
+_in_map = sum(len(re.findall(r'\bnew\s+Map\b', t)) for _, t, _ in INLINE_MASK)
+_in_set = sum(len(re.findall(r'\bnew\s+Set\b', t)) for _, t, _ in INLINE_MASK)
+_in_inflight = sum(len(re.findall(r'\binFlight\b', t)) for _, t, _ in INLINE_MASK)
+print(f'[STORAGE] inline markup: {len(INLINE)} JS script blocks in {len({k for k, _, _ in INLINE})} files | '
+      f'storage calls {len(in_calls)} (guarded {_in_guarded}, unguarded {len(in_calls) - _in_guarded}) | '
+      f'localStorage {_in_ls_id} · sessionStorage {_in_ss_id} · new Map {_in_map} · new Set {_in_set} · inFlight {_in_inflight}')
+print(f'[STORAGE] total direct calls {len(js_calls) + len(in_calls)} | guarded {_js_guarded + _in_guarded} | '
+      f'unguarded {len(js_calls) + len(in_calls) - _js_guarded - _in_guarded}')
+_nontest_helper = [c for c in helper_calls if c[4] != 'test']
+_hlp_guarded = sum(1 for c in _nontest_helper if c[3])
+print(f'[STORAGE] helper-object calls (st·store·storage·this.storage, non-test) {len(_nontest_helper)} in '
+      f'{len({c[0] for c in _nontest_helper})} files | guarded {_hlp_guarded} | unguarded {len(_nontest_helper) - _hlp_guarded}' +
+      ' | test fake storage ' + str(len(helper_calls) - len(_nontest_helper)))
+print('[STORAGE] unguarded sites:')
+for _k, _ln, _api, _op, _g, _b in js_calls:
+    if not _g:
+        print(f'[STORAGE]   {_b:6s} {_k[0]}/{_k[1]}:{_ln} {_api}.{_op}')
+for _k, _ln, _api, _op, _g, _b in in_calls:
+    if not _g:
+        print(f'[STORAGE]   {_b:6s} {_k[0]}/{_k[1]}:{_ln} {_api}.{_op} (inline)')
+for _k, _ln, _op, _g, _b in helper_calls:
+    if not _g and _b != 'test':
+        print(f'[STORAGE]   {_b:6s} {_k[0]}/{_k[1]}:{_ln} helper.{_op}')
+
+# 저장소 키 — 코드를 읽어 확인한 30개 (local 25 · session 5)
+STORAGE_KEYS = [
+    ('agent-lounge', 'web/src/hooks/useTheme.ts', 5, 'local', 'acr_theme', False, True),
+    ('assignment-map', 'web/src/App.jsx', 36, 'local', 'am-recent', False, True),
+    ('assignment-map', 'web/src/lib/density.js', 8, 'local', 'am-density', False, True),
+    ('assignment-map', 'web/src/lib/notes.js', 10, 'local', 'am-notes', False, True),
+    ('assignment-map', 'web/src/lib/guideProgress.js', 6, 'local', 'am-guide-checks', False, True),
+    ('assignment-map', 'web/src/lib/presets.js', 6, 'local', 'am-filter-presets', False, True),
+    ('assignment-map', 'web/src/lib/starred.js', 10, 'local', 'am-starred', False, True),
+    ('assignment-map', 'web/src/lib/statuses.js', 15, 'local', 'am-status', False, True),
+    ('assignment-map', 'web/src/views/Calendar.jsx', 42, 'local', 'am-cal-view', False, True),
+    ('assignment-map', 'web/src/views/Opportunities.jsx', 83, 'local', 'am-wide-cols', False, True),
+    ('confluence-export-desktop', 'ui/index.html', 11, 'local', 'ced-theme', False, True),
+    ('confluence-export-desktop', 'ui/src/store.tsx', 123, 'local', 'ced-theme', False, True),
+    ('damon-chat-desk', 'src/lib/persistence.ts', 10, 'local', 'damon-desk.v1', True, True),
+    ('damon-chat-desk', 'src/lib/desk.ts', 355, 'local', 'damon-desk.demo-memory.v1', True, True),
+    ('damon-chat-desk', 'src/lib/desk.ts', 1145, 'local', 'damon-desk.pairing', False, True),
+    ('damon-agent-core', 'src/ui.html', 1428, 'local', 'damon_theme', False, True),
+    ('damon-agent-core', 'src/ui.html', 1832, 'local', 'damon_device_token', False, True),
+    ('damon-agent-core', 'src/ui.html', 1843, 'local', 'damon_device_name', False, True),
+    ('damon-agent-core', 'src/ui.html', 3926, 'local', 'damon_notify', False, True),
+    ('damon-agent-core', 'sites/assets/js/main.mjs', 278, 'local', 'damon-lang', False, True),
+    ('ballroom', 'public/index.html', 139, 'local', 'ballroom:token', False, True),
+    ('skelekit', 'apps/grave-dash/src/core/store.ts', 21, 'local', 'skelekit:', False, True),
+    ('spec-studio', 'apps/web/src/model/storage.ts', 11, 'local', 'spec-studio.project.v1', True, True),
+    ('spec-studio', 'apps/web/src/components/PublishModal.tsx', 26, 'local', 'spec-studio.confluence.v1', True, True),
+    ('developjik.dev', 'src/components/BaseHead.astro', 53, 'local', 'theme', False, False),
+    ('damon-chat-desk', 'src/components/Composer.tsx', 6, 'session', 'damon-desk.draft', False, True),
+    ('damon-agent-core', 'src/ui.html', 1396, 'session', 'damon_token', False, True),
+    ('damon-agent-core', 'src/ui.html', 1402, 'session', 'damon_conn_mode', False, True),
+    ('damon-agent-core', 'src/ui.html', 1404, 'session', 'damon_relay_url', False, True),
+    ('damon-agent-core', 'src/ui.html', 1406, 'session', 'damon_relay_name', False, True),
+]
+_key_store = collections.Counter(x[3] for x in STORAGE_KEYS)
+_key_ver = sum(1 for x in STORAGE_KEYS if x[5])
+_key_ns = sum(1 for x in STORAGE_KEYS if x[6])
+_key_bare = [f'{x[0]}/{x[1]}:{x[2]} {x[4]}' for x in STORAGE_KEYS if not x[6]]
+print(f'[STORAGE] keys {len(STORAGE_KEYS)} {dict(sorted(_key_store.items()))} | versioned {_key_ver} | '
+      f'namespaced {_key_ns} | bare {len(_key_bare)}: {", ".join(_key_bare)}')
+
+# ===========================================================================
+# 4) 프레임워크 메모이제이션·상태관리
+# ===========================================================================
+USE = {}
+for _name, _rx in [('useMemo', r'\buseMemo\s*\('), ('useCallback', r'\buseCallback\s*\('),
+                   ('useSyncExternalStore', r'\buseSyncExternalStore\s*\('),
+                   ('React.memo', r'\bmemo\s*\('),
+                   ('useState', r'\buseState\s*\('), ('useReducer', r'\buseReducer\s*\('),
+                   ('useContext', r'\buseContext\s*\('), ('useRef', r'\buseRef\s*\(')]:
+    _c = collections.Counter()
+    for _k in sorted(JS):
+        _n = len(re.findall(_rx, MASK[_k]))
+        if _n:
+            _c[_k] = _n
+    USE[_name] = _c
+    _repos = collections.Counter()
+    for _k, _n in _c.items():
+        _repos[_k[0]] += _n
+    print(f'[FW] {_name} {sum(_c.values())} in {len(_c)} files / {len(_repos)} repos | top ' +
+          ', '.join(f'{r} {n}' for r, n in sorted(_repos.items(), key=lambda kv: (-kv[1], kv[0]))[:5]))
+_memo_word = sum(len(re.findall(r'\bmemo\b', MASK[_k])) for _k in JS)
+_memo_word_files = sorted({site_of(k, 0).rsplit(':', 1)[0] for k in JS if re.search(r'\bmemo\b', MASK[k])})
+print(f'[FW] memo identifier {_memo_word} in {_memo_word_files} (assignment-map evidence field, not React.memo)')
+
+_STATE_LIBS = ['zustand', 'jotai', 'redux', '@reduxjs/toolkit', 'react-redux', '@tanstack/react-query',
+               '@tanstack/query-core', 'swr', 'mobx', 'valtio', 'nanostores', '@nanostores/react', 'recoil',
+               'xstate', '@xstate/react', 'effector', 'idb', 'dexie', 'localforage', 'cache-manager',
+               'lru-cache', 'node-cache', 'keyv', '@isaacs/ttlcache', 'quick-lru', 'mnemonist', 'memoizee',
+               'p-memoize', '@tanstack/store', '@tanstack/db']
+_PKG = sorted(k for k in TEXTS if k[1].endswith('package.json'))
+_LIB_FOUND = collections.Counter()
+_REACT = []
+for _k in _PKG:
+    try:
+        _pkg = json.loads(TEXTS[_k])
+    except Exception:
+        continue
+    _deps = {}
+    for _sec in ('dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'):
+        _deps.update(_pkg.get(_sec) or {})
+    if 'react' in _deps:
+        _REACT.append(_k)
+    for _lib in _STATE_LIBS:
+        if _lib in _deps:
+            _LIB_FOUND[_lib] += 1
+_REACT_PROD = [k for k in _REACT if FILES[k] == 'prod']
+print(f'[FW] package.json {len(_PKG)} | react deps {len(_REACT)} files (prod {len(_REACT_PROD)} = React 앱 {len({k[0] for k in _REACT_PROD})} repos, fixture ' +
+      ', '.join(site_of(k, 0).rsplit(':', 1)[0] for k in _REACT if FILES[k] != 'prod') + ') | '
+      f'state/cache libs (checked {len(_STATE_LIBS)}) {sum(_LIB_FOUND.values())} {dict(_LIB_FOUND)}')
+_sync_sites = []
+for _k in sorted(JS):
+    for _m in re.finditer(r'\buseSyncExternalStore\s*\(', MASK[_k]):
+        _sync_sites.append(site_of(_k, line_of(MASK[_k], _m.start())))
+print('[FW] useSyncExternalStore sites: ' + ', '.join(_sync_sites))
+_sub_store = []
+for _k in sorted(JS):
+    if FILES[_k] != 'prod':
+        continue
+    for _m in re.finditer(r'\bsubscribe\s*=\s*\(listener', MASK[_k]):
+        _sub_store.append(site_of(_k, line_of(MASK[_k], _m.start())))
+print('[FW] external store subscribe/getSnapshot (prod): ' + ', '.join(_sub_store))
+
+# ===========================================================================
+# 5) HTTP·네트워크 캐시 헤더와 무효화
+# ===========================================================================
+_HEADER_RX = re.compile(r'''(?i)['"]?cache-control['"]?\s*[:=]\s*['"`]([^'"`\n]{1,80})['"`]''')
+HEADER_SITES = []
+for _k in sorted(CODE):
+    for _m in _HEADER_RX.finditer(CODE[_k]):
+        HEADER_SITES.append((_k, line_of(CODE[_k], _m.start()), _m.group(1).strip().lower()))
+_h_vals = collections.Counter(x[2] for x in HEADER_SITES)
+print(f'[HTTP] Cache-Control literal sites {len(HEADER_SITES)} in {len({x[0] for x in HEADER_SITES})} files | '
+      f'values {dict(sorted(_h_vals.items(), key=lambda kv: (-kv[1], kv[0])))}')
+for _k, _ln, _v in HEADER_SITES:
+    if _v not in ('no-store', 'no-cache'):
+        print(f'[HTTP]   non-default {FILES[_k]:6s} {_k[0]}/{_k[1]}:{_ln} {_v}')
+
+_HDR_FILES = [k for k in TEXTS if k[1].endswith('_headers')]
+_hdr_rules = []
+for _k in _HDR_FILES:
+    for _ln, _line in enumerate(TEXTS[_k].split('\n'), 1):
+        _m = re.match(r'\s*Cache-Control:\s*(.+?)\s*$', _line)
+        if _m:
+            _hdr_rules.append((_k, _ln, _m.group(1).lower()))
+print(f'[HTTP] _headers files {len(_HDR_FILES)} rules {len(_hdr_rules)} | ' +
+      ', '.join(f'{k[0]}/{k[1]}:{ln} {v}' for k, ln, v in _hdr_rules))
+
+_FETCH_CACHE = []
+for _k in sorted(JS):
+    _t = JS[_k]
+    _m2 = MASK[_k]
+    for _m in re.finditer(r'\bcache\s*:\s*[\'"`]([a-z-]+)[\'"`]', _t):
+        if _m2[_m.start():_m.start() + 5].strip() == '':
+            continue
+        _FETCH_CACHE.append((_k, line_of(_t, _m.start()), _m.group(1)))
+_fc_vals = collections.Counter(x[2] for x in _FETCH_CACHE)
+print(f'[HTTP] fetch cache option {len(_FETCH_CACHE)} in {len({x[0] for x in _FETCH_CACHE})} files | '
+      f'{dict(sorted(_fc_vals.items()))} | ' +
+      ', '.join(f'{x[0][0]}/{x[0][1]}:{x[1]}' for x in _FETCH_CACHE))
+
+_ABSENT = {}
+for _name, _rx in [('ETag', r'\bETag\b'), ('If-None-Match', r'\bIf-None-Match\b'),
+                   ('If-Modified-Since', r'\bIf-Modified-Since\b'), ('Last-Modified', r'\bLast-Modified\b'),
+                   ('stale-while-revalidate', r'\bstale-while-revalidate\b'), ('s-maxage', r'\bs-maxage\b')]:
+    _n = sum(len(re.findall(_rx, MASK[k])) for k in JS)
+    _n += sum(len(re.findall(_rx, t)) for _, t, _ in INLINE_MASK)
+    _n += sum(len(re.findall(_rx, t)) for k, t in RS.items())
+    _n += sum(len(re.findall(_rx, t)) for k, t in PY.items())
+    _ABSENT[_name] = _n
+_reval_mask = sum(len(re.findall(r'\brevalidate\b', MASK[k])) for k in JS)
+_reval_markup_raw = sum(len(re.findall(r'\brevalidate\b', t)) for t in MARKUP.values())
+_maxage_hdr = sum(1 for x in HEADER_SITES if 'max-age' in x[2])
+_maxage_cfg = sum(1 for x in _hdr_rules if 'max-age' in x[2])
+print(f'[HTTP] absent in code: {_ABSENT} | revalidate code(JS mask) {_reval_mask} · markup raw {_reval_markup_raw} (ui.html 주석 2) | '
+      f'max-age header sites {_maxage_hdr} (OG) + _headers rules {_maxage_cfg} = {_maxage_hdr + _maxage_cfg}')
+_sw = [k for k in JS if 'sw' in pathlib.Path(k[1]).name and FILES[k] == 'prod']
+print('[HTTP] service worker prod files: ' + ', '.join(f'{k[0]}/{k[1]}' for k in _sw) +
+      ' | tailwind hooks: ' +
+      ', '.join(f'{_name} {sum(len(re.findall(rx, MASK[k])) for k in JS)}' for _name, rx in
+                [('staleShellCaches', r'\bstaleShellCaches\b'), ('SHELL_CACHE_PREFIX', r'\bSHELL_CACHE_PREFIX\b'),
+                 ('SKIP_WAITING', r'\bSKIP_WAITING\b')]))
+
+# ===========================================================================
+# 6) Rust — 의존성·자료구조·TTL/무효화
+# ===========================================================================
+_RUST_CRATES = ['lru', 'moka', 'cached', 'once_cell', 'lazy_static', 'dashmap', 'quick-cache', 'ttl_cache', 'memoize']
+_CRATE = collections.Counter()
+for _k in sorted(TEXTS):
+    if not _k[1].endswith('Cargo.toml'):
+        continue
+    for _c in _RUST_CRATES:
+        if re.search(r'^' + re.escape(_c) + r'\s*=', TEXTS[_k], re.M):
+            _CRATE[_c] += 1
+print('[RUST-DEP] cache crates: ' + ', '.join(f'{c} {_CRATE[c]}' for c in _RUST_CRATES if _CRATE[c]) +
+      ' | absent: ' + ', '.join(c for c in _RUST_CRATES if not _CRATE[c]))
+
+
+def rs_strip(text):
+    out = list(text)
+    n = len(text)
+    i = 0
+    while i < n:
+        if text.startswith('//', i):
+            j = text.find('\n', i)
+            j = n if j < 0 else j
+            for k in range(i, j):
+                out[k] = ' '
+            i = j
+            continue
+        if text.startswith('/*', i):
+            j = text.find('*/', i + 2)
+            j = n if j < 0 else j + 2
+            for k in range(i, j):
+                if out[k] != '\n':
+                    out[k] = ' '
+            i = j
+            continue
+        i += 1
+    return ''.join(out)
+
+
+RS_MASK = {k: rs_strip(v) for k, v in RS.items()}
+_RS_MEM = {}
+for _name, _rx in [('HashMap', r'\bHashMap\b'), ('BTreeMap', r'\bBTreeMap\b'), ('HashSet', r'\bHashSet\b'),
+                   ('BTreeSet', r'\bBTreeSet\b'), ('OnceLock', r'\bOnceLock\b'), ('LazyLock', r'\bLazyLock\b'),
+                   ('once_cell', r'\bonce_cell\b'), ('lazy_static', r'\blazy_static\b'),
+                   ('Mutex', r'\bMutex\b'), ('RwLock', r'\bRwLock\b')]:
+    _c = collections.Counter()
+    for _k in sorted(RS):
+        _c[FILES[_k]] += len(re.findall(_rx, RS_MASK[_k]))
+    _RS_MEM[_name] = sum(_c.values())
+    print(f'[RUST-MEM] {_name} {sum(_c.values())} {dict(sorted(_c.items()))}')
+_rs_retain = collections.Counter()
+for _k in sorted(RS):
+    _rs_retain[FILES[_k]] += len(re.findall(r'\.retain\(', RS_MASK[_k]))
+print(f'[RUST-MEM] .retain( sweep sites {sum(_rs_retain.values())} {dict(sorted(_rs_retain.items()))}')
+
+RUST_CACHE_SITES = [
+    ('damon-agent-core', 'src/idempotency.rs', 70, 'pub struct IdempotencyCache', 'idempotency',
+     'TTL 24h(27) · 상한 4096(32) · begin 시 sweep(87-89) · 넘치면 가장 오래된 항목 evict(94)'),
+    ('damon-agent-core', 'src/api.rs', 535, 'pub async fn auth_token_cached', 'auth-token',
+     'TTL 60s(22) · raw 설정값 키로 캐시(537) · 실패(Err)도 캐시 · 설정 바뀌면 자동 미스'),
+    ('damon-agent-core', 'src/api.rs', 794, 'async fn issue_ticket', 'ws-ticket',
+     'TTL 60s(24) · insert 시 sweep(799) · 단일 사용(628 remove)'),
+    ('damon-agent-core', 'src/api.rs', 903, 'let mut buckets = state.rate_buckets.lock', 'rate-bucket',
+     '유휴 600s 버킷 evict(907) — 캐시 아니라 TTL 맵'),
+    ('damon-agent-core', 'src/channel.rs', 185, 'SESSION_IDLE_EVICTION', 'chat-session',
+     '유휴 24h · 접근 시 retain(1520,1528) — 맵 키는 chat_id'),
+    ('damon-agent-core', 'src/sandbox/bwrap.rs', 57, 'static CACHE: OnceLock<Mutex<Option', 'once-ttl',
+     'TTL 30s(41) · OnceLock 정적 1칸 · 자동 해석을 재프로브'),
+    ('damon-agent-core', 'src/skills_hub/discover.rs', 102, 'fn cache_fresh', 'disk-ttl',
+     '지문+TTL 1h/1h/6h(29-31) · 인기 목록 상한 200(35) · 레포 목록 바뀌면 invalidate(lifecycle.rs:846)'),
+    ('confluence-studio', 'src-tauri/src/commands.rs', 762, 'async fn ensure_damon', 'client-cache',
+     '닫힌 클라이언트 대체(766) · 상태 조회 시 죽은 캐시 정리(859)'),
+]
+_rs_cache_kinds = collections.Counter(x[4] for x in RUST_CACHE_SITES)
+print(f'[RUST-CACHE] explicit caches {len(RUST_CACHE_SITES)} | kinds {dict(sorted(_rs_cache_kinds.items()))}')
+for _repo, _rel, _ln, _tok, _kind, _note in RUST_CACHE_SITES:
+    print(f'[RUST-CACHE]   {_kind:12s} {_repo}/{_rel}:{_ln} | {_note}')
+print(f'[RUST-CACHE] bounded ring buffer: logs.rs:17 DEFAULT_CAP 2000 · logs.rs:62 LazyLock RING')
+print(f'[RUST-CACHE] OnceLock statics: tree-sitter languages 5 (patch/syntax.rs:64-68) · http client 1 (fetch.rs:96) · '
+      f'cli_runner/mcp_probe 2 (api.rs:207,213)')
+
+# ===========================================================================
+# 7) Python — 표준 캐시 도구
+# ===========================================================================
+PY_PATTERNS = [
+    ('lru_cache', r'lru_cache'),
+    ('@cache', r'@cache\b'),
+    ('functools', r'\bfunctools\b'),
+    ('cachetools/TTLCache', r'cachetools|TTLCache|ttl_cache'),
+    ('OrderedDict', r'\bOrderedDict\b'),
+    ('cache* identifier', r'\bcache\w*\b'),
+]
+PY_COUNTS = {}
+for _name, _rx in PY_PATTERNS:
+    _n = sum(len(re.findall(_rx, t)) for t in PY.values())
+    PY_COUNTS[_name] = _n
+    print(f'[PY] {_name} {_n}')
+if PY_COUNTS['cache* identifier']:
+    for _k in sorted(PY):
+        for _m in re.finditer(r'\bcache\w*\b', PY[_k]):
+            _ln = line_of(PY[_k], _m.start())
+            print(f'[PY]   {FILES[_k]:6s} {_k[0]}/{_k[1]}:{_ln} | {PY[_k].split(chr(10))[_ln - 1].strip()[:120]}')
+PY_CACHES = [
+    ('assignment-map', 'pipeline/shorts/renderer.py', 101, '_FONTS = {}'),
+    ('assignment-map', 'pipeline/shorts/renderer.py', 102, '_KFONTS = {}'),
+    ('assignment-map', 'pipeline/shorts/renderer.py', 105, 'def _load(size, candidates, cache):'),
+]
+print(f'[PY] hand-rolled dict caches {len(PY_CACHES) - 1} (`_FONTS`·`_KFONTS` 모듈 dict, key=size, renderer.py:101-102)')
+
+# ===========================================================================
+# 7.5) 결함 후보 vs 오탐 — 코드를 읽어 분류
+# ===========================================================================
+CANDIDATES = [
+    ('damon-agent-core', 'src/ui.html', 1395, 'const subagentEls = new Map()', 'real',
+     '모듈 Map 이 세션 전환에도 clear 안 됨(toolEls.clear 4곳:2797·3110·3132·3382) → 장기 탭에서 DOM 카드 누적'),
+    ('mcp-dual', 'src/shim.ts', 523, 'readonly sessions = new Map<string, ShimSessionState>()', 'real',
+     'TTL 30분 타이머는 있으나 크기 상한 없음 — 초기화 폭주 시 30분 창 안에서 무한 증가'),
+    ('damon-agent-core', 'src/ui.html', 1396, 'sessionStorage.getItem("damon_token")', 'real',
+     '인라인 스토리지 25콜 중 23콜이 try 없음 — 세션 토큰 포함'),
+    ('assignment-map', 'web/src/App.jsx', 44, "localStorage.setItem('am-recent'", 'real',
+     '같은 파일 getItem(:36)은 try 안인데 onVisit 의 setItem 만 밖'),
+    ('assignment-map', 'web/src/views/Calendar.jsx', 42, "localStorage.getItem('am-cal-view')", 'real',
+     'get(:42)·set(:47) 둘 다 try 없음'),
+    ('ballroom', 'public/index.html', 139, "localStorage.getItem('ballroom:token')", 'real',
+     '인라인·try 없음 · 오너 토큰을 localStorage 에 보관'),
+    ('damon-chat-desk', 'src/lib/desk.ts', 1158, "this.storage?.getItem('damon-desk.pairing')", 'real',
+     'getItem·JSON.parse 가 try 밖 — 같은 파일 다른 스토리지 읽기(:360)는 try 안'),
+    ('spec-studio', 'apps/web/src/model/storage.ts', 45, 'window.localStorage.removeItem(STORAGE_KEY)', 'real',
+     'removeItem 만 try 없음 — load/save(:17,:34)는 try 안'),
+    ('plugin-tools', 'plugins/plugin-eval/src/core/baseline.js', 25, 'let cachedBaseline = null', 'fp',
+     '모듈 메모이즈 · TTL 없음 · CLI 프로세스 수명이라 무해'),
+    ('agent-lounge', 'runtime/node.ts', 58, 'const cache = new Map<string, Uint8Array>()', 'fp',
+     '상한 없으나 존재하는 자산 파일만 저장(없는 경로는 미저장)'),
+    ('damon-agent-core', 'src/rpc/turn.rs', 147, 'format!("{session_id}:{method}:{k}")', 'fp',
+     '세션 ID=서버 UUID · method 고정 · ":" 구분 — 충돌 낮음'),
+    ('sqlite-graph-mcp', 'src/indexer.ts', 830, 'symbol:${rel}#${sym.name}', 'fp',
+     '캐시 키가 아닌 DB 노드 키 · 경로에 # 있으면 이론적 충돌'),
+]
+_cand_bad = []
+for _repo, _rel, _ln, _tok, _verdict, _note in CANDIDATES:
+    _p = ROOT / _repo / _rel
+    _ls = _p.read_text(encoding='utf-8', errors='replace').split('\n') if _p.is_file() else []
+    if _ln > len(_ls) or _tok not in _ls[_ln - 1]:
+        _cand_bad.append(f'{_repo}/{_rel}:{_ln} {_tok}')
+_cand_v = collections.Counter(x[4] for x in CANDIDATES)
+print(f'[CAND] reviewed {len(CANDIDATES)} | {dict(sorted(_cand_v.items()))} | bad {len(_cand_bad)} {_cand_bad[:3]}')
+for _repo, _rel, _ln, _tok, _verdict, _note in CANDIDATES:
+    print(f'[CAND]   {_verdict:4s} {_repo}/{_rel}:{_ln} | {_note}')
+
+# ===========================================================================
+# 8) 고정값 검증 — 인용 줄(repo/path:line) 존재까지 확인
+# ============================================================================
+EVIDENCE = [
+    # JS bounded LRU
+    ('damon-agent-core', 'src/stream-reveal.js', 352, 'function createCachedHighlighter'),
+    ('damon-agent-core', 'src/stream-reveal.js', 353, 'entries: 32, characters: 256000'),
+    ('damon-agent-core', 'src/stream-reveal.js', 354, 'const cache = new Map()'),
+    ('damon-agent-core', 'src/stream-reveal.js', 368, 'cache.size >= lim.entries'),
+    ('damon-agent-core', 'src/stream-reveal.js', 369, 'keys().next().value'),
+    ('damon-agent-core', 'npm/stream-reveal.test.mjs', 342, 'cache eviction and oversized blocks keep the bounds'),
+    ('damon-agent-core', 'npm/stream-reveal.test.mjs', 344, 'entries: 1, characters: 1000'),
+    # mcp-dual shim sessions
+    ('mcp-dual', 'src/shim.ts', 523, 'readonly sessions = new Map<string, ShimSessionState>()'),
+    ('mcp-dual', 'src/shim.ts', 530, 'const ttl = options.sessionTtlMs ?? 30 * 60_000'),
+    ('mcp-dual', 'src/shim.ts', 531, 'this.cleanupTimer = setInterval'),
+    ('mcp-dual', 'src/shim.ts', 534, 'this.sessions.delete(id)'),
+    ('mcp-dual', 'src/shim.ts', 537, 'this.cleanupTimer.unref()'),
+    ('mcp-dual', 'src/shim.ts', 601, 'this.sessions.set(id, session)'),
+    ('mcp-dual', 'src/shim.ts', 895, 'engine.sessions.delete(sessionId)'),
+    # ui.html picker caches + subagentEls
+    ('damon-agent-core', 'src/ui.html', 1395, 'const subagentEls = new Map()'),
+    ('damon-agent-core', 'src/ui.html', 2309, 'subagentEls.get(id)'),
+    ('damon-agent-core', 'src/ui.html', 2325, 'subagentEls.set(id, el)'),
+    ('damon-agent-core', 'src/ui.html', 2797, 'toolEls.clear()'),
+    ('damon-agent-core', 'src/ui.html', 3110, 'toolEls.clear()'),
+    ('damon-agent-core', 'src/ui.html', 3132, 'toolEls.clear()'),
+    ('damon-agent-core', 'src/ui.html', 3382, 'toolEls.clear()'),
+    ('damon-agent-core', 'src/ui.html', 1955, 'invalidatePickerCaches()'),
+    ('damon-agent-core', 'src/ui.html', 4031, 'PICKER_TTL = 60000, PICKER_LIMIT = 50'),
+    ('damon-agent-core', 'src/ui.html', 4032, 'slashCache = null, fileCache = null'),
+    ('damon-agent-core', 'src/ui.html', 4036, 'slashCache.inFlight'),
+    ('damon-agent-core', 'src/ui.html', 4057, 'fileCache.inFlight'),
+    ('damon-agent-core', 'src/ui.html', 4075, 'function invalidatePickerCaches'),
+    ('damon-agent-core', 'src/ui.html', 4486, 'promptLibCache.inFlight'),
+    ('damon-agent-core', 'src/ui.html', 1396, 'sessionStorage.getItem("damon_token")'),
+    # damon-chat-desk inspector / persistence / sw / pwa
+    ('damon-chat-desk', 'src/lib/inspector.ts', 76, 'const DEFAULT_LIMIT = 400'),
+    ('damon-chat-desk', 'src/lib/inspector.ts', 166, 'private cached: WireSnapshot | null = null'),
+    ('damon-chat-desk', 'src/lib/inspector.ts', 186, 'if (this.cached) return this.cached'),
+    ('damon-chat-desk', 'src/lib/inspector.ts', 231, 'this.cached = null'),
+    ('damon-chat-desk', 'src/lib/inspector.ts', 239, 'this.cached = null'),
+    ('damon-chat-desk', 'src/lib/persistence.ts', 10, "const KEY = 'damon-desk.v1'"),
+    ('damon-chat-desk', 'src/lib/persistence.ts', 55, 'quota or privacy mode'),
+    ('damon-chat-desk', 'src/lib/persistence.ts', 61, "typeof localStorage === 'undefined'"),
+    ('damon-chat-desk', 'src/lib/persistence.ts', 63, 'localStorage.setItem(probe'),
+    ('damon-chat-desk', 'src/lib/desk.ts', 355, "demoMemoryKey = 'damon-desk.demo-memory.v1'"),
+    ('damon-chat-desk', 'src/lib/sw.ts', 18, "SHELL_CACHE_PREFIX = 'damon-desk-shell-'"),
+    ('damon-chat-desk', 'src/lib/sw.ts', 23, "NEVER_CACHE = new Set(['dm', 'ws', 'health', 'v1', 'api'])"),
+    ('damon-chat-desk', 'src/lib/sw.ts', 33, 'export function shellCacheName'),
+    ('damon-chat-desk', 'src/lib/sw.ts', 38, 'export function staleShellCaches'),
+    ('damon-chat-desk', 'src/lib/sw.ts', 115, 'sw.caches.open(cacheName)'),
+    ('damon-chat-desk', 'src/lib/sw.ts', 118, "cache: 'reload'"),
+    ('damon-chat-desk', 'src/lib/sw.ts', 127, 'sw.caches.delete(key)'),
+    ('damon-chat-desk', 'src/lib/pwa.ts', 121, 'UPDATE_CHECK_MS = 30 * 60 * 1000'),
+    ('damon-chat-desk', 'src/lib/pwa.ts', 124, "navigator === 'undefined' || !('serviceWorker' in navigator)"),
+    ('damon-chat-desk', 'src/lib/pwa-build.ts', 34, 'export function hashContent'),
+    ('damon-chat-desk', 'src/lib/pwa-build.ts', 64, 'const version = hashContent'),
+    # agent-lounge
+    ('agent-lounge', 'runtime/node.ts', 58, 'const cache = new Map<string, Uint8Array>()'),
+    ('agent-lounge', 'runtime/node.ts', 63, 'let body = cache.get(name)'),
+    ('agent-lounge', 'runtime/node.ts', 70, 'cache.set(name, body)'),
+    ('agent-lounge', 'runtime/node.ts', 237, 'timer = setInterval(() => { void svc.purgeExpired()'),
+    ('agent-lounge', 'core/migrate.ts', 156, 'const cache = new Map<string, Set<string>>()'),
+    ('agent-lounge', 'web/src/hooks/useTheme.ts', 5, 'const KEY = "acr_theme"'),
+    ('agent-lounge', 'public/_headers', 6, 'Cache-Control: no-store'),
+    ('agent-lounge', 'public/_headers', 26, 'Cache-Control: public, max-age=3600'),
+    ('agent-lounge', 'public/_headers', 30, 'Cache-Control: public, max-age=86400'),
+    # plugin-tools baseline
+    ('plugin-tools', 'plugins/plugin-eval/src/core/baseline.js', 25, 'let cachedBaseline = null'),
+    ('plugin-tools', 'plugins/plugin-eval/src/core/baseline.js', 101, 'if (cachedBaseline)'),
+    ('plugin-tools', 'plugins/plugin-eval/src/core/baseline.js', 116, 'cachedBaseline = {'),
+    # assignment-map storage
+    ('assignment-map', 'web/src/App.jsx', 44, "localStorage.setItem('am-recent'"),
+    ('assignment-map', 'web/src/views/Calendar.jsx', 42, "localStorage.getItem('am-cal-view')"),
+    ('assignment-map', 'web/src/views/Calendar.jsx', 47, "localStorage.setItem('am-cal-view'"),
+    ('assignment-map', 'web/src/lib/notes.js', 12, 'NOTE_MAX_LENGTH = 2000'),
+    ('assignment-map', 'web/src/lib/notes.js', 13, 'NOTES_MAX_ENTRIES = 500'),
+    ('assignment-map', 'web/src/lib/notes.js', 69, "try { st.setItem(NOTES_KEY"),
+    ('assignment-map', 'web/src/lib/notes.js', 33, '사생활 모드'),
+    ('assignment-map', 'web/src/lib/backup.js', 22, 'BACKUP_VERSION = 1'),
+    ('assignment-map', 'web/src/lib/backup.js', 258, 'try { st.setItem(key'),
+    ('assignment-map', 'web/src/lib/density.js', 42, 'if (store) store.setItem(DENSITY_KEY, id)'),
+    # spec-studio storage
+    ('spec-studio', 'apps/web/src/model/storage.ts', 11, "STORAGE_KEY = 'spec-studio.project.v1'"),
+    ('spec-studio', 'apps/web/src/model/storage.ts', 30, 'the quota, so this reports the failure'),
+    ('spec-studio', 'apps/web/src/model/storage.ts', 34, 'window.localStorage.setItem(STORAGE_KEY'),
+    ('spec-studio', 'apps/web/src/model/storage.ts', 45, 'window.localStorage.removeItem(STORAGE_KEY)'),
+    ('spec-studio', 'apps/web/src/components/PublishModal.tsx', 26, "SETTINGS_KEY = 'spec-studio.confluence.v1'"),
+    ('spec-studio', 'apps/web/src/components/PublishModal.tsx', 54, 'A full quota must not stop a publish'),
+    # skelekit
+    ('skelekit', 'apps/grave-dash/src/core/store.ts', 21, "const PREFIX = 'skelekit:'"),
+    ('skelekit', 'apps/grave-dash/src/core/store.ts', 29, 'localStorage.getItem(storageKey)'),
+    ('skelekit', 'apps/grave-dash/src/core/store.ts', 41, 'localStorage.setItem(storageKey'),
+    ('skelekit', 'apps/grave-dash/src/core/store.ts', 43, 'quota exceeded or storage disabled'),
+    # confluence-export-desktop
+    ('confluence-export-desktop', 'ui/index.html', 11, 'localStorage.getItem("ced-theme")'),
+    ('confluence-export-desktop', 'ui/src/store.tsx', 123, 'localStorage.setItem("ced-theme"'),
+    # developjik.dev
+    ('developjik.dev', 'src/pages/og/[slug].png.ts', 180, "'Cache-Control': 'public, max-age=31536000, immutable'"),
+    ('developjik.dev', 'src/components/BaseHead.astro', 53, "localStorage.setItem('theme', qp)"),
+    ('developjik.dev', 'src/layouts/BaseLayout.astro', 72, "localStorage.setItem('theme', next)"),
+    # damon-chat-desk composer / ksponco stale
+    ('damon-chat-desk', 'src/components/Composer.tsx', 6, "DRAFT_KEY = 'damon-desk.draft'"),
+    ('damon-chat-desk', 'src/components/Composer.tsx', 11, 'sessionStorage?.getItem(DRAFT_KEY)'),
+    ('damon-chat-desk', 'src/lib/desk.ts', 1158, "this.storage?.getItem('damon-desk.pairing')"),
+    ('ksponco-goldentime', 'src/hooks/useRecent.ts', 5, 'RECENT_REFRESH_MS = 30 * 60 * 1000'),
+    ('ksponco-goldentime', 'src/hooks/useRecent.ts', 6, 'RECENT_STALE_MS = 45 * 60 * 1000'),
+    ('ksponco-goldentime', 'src/hooks/useRecent.ts', 35, "fetch(url, { cache: 'no-store'"),
+    ('ksponco-goldentime', 'src/lib/parking.ts', 78, "cache: 'no-store'"),
+    # damon-agent-core Rust
+    ('damon-agent-core', 'src/idempotency.rs', 27, 'DEFAULT_TTL: Duration = Duration::from_secs(24 * 60 * 60)'),
+    ('damon-agent-core', 'src/idempotency.rs', 32, 'MAX_ENTRIES: usize = 4_096'),
+    ('damon-agent-core', 'src/idempotency.rs', 70, 'pub struct IdempotencyCache'),
+    ('damon-agent-core', 'src/idempotency.rs', 87, 'pub fn begin'),
+    ('damon-agent-core', 'src/idempotency.rs', 94, 'if g.len() >= MAX_ENTRIES'),
+    ('damon-agent-core', 'src/idempotency.rs', 145, 'fn sweep(map: &mut HashMap<String, Entry>'),
+    ('damon-agent-core', 'src/api.rs', 22, 'AUTH_TOKEN_TTL: Duration = Duration::from_secs(60)'),
+    ('damon-agent-core', 'src/api.rs', 24, 'WS_TICKET_TTL: Duration = Duration::from_secs(60)'),
+    ('damon-agent-core', 'src/api.rs', 188, 'auth_token_cache: tokio::sync::Mutex<AuthTokenCache>'),
+    ('damon-agent-core', 'src/api.rs', 535, 'pub async fn auth_token_cached'),
+    ('damon-agent-core', 'src/api.rs', 799, 'tickets.retain(|_, t| t.issued.elapsed() < WS_TICKET_TTL)'),
+    ('damon-agent-core', 'src/api.rs', 907, 'buckets.retain(|_, (_, at)| now.duration_since(*at) < Duration::from_secs(600))'),
+    ('damon-agent-core', 'src/channel.rs', 185, 'SESSION_IDLE_EVICTION'),
+    ('damon-agent-core', 'src/channel.rs', 1520, 'map.retain(|_, e| e.last_used.elapsed() < SESSION_IDLE_EVICTION)'),
+    ('damon-agent-core', 'src/channel.rs', 1528, 'map.retain(|_, e| e.last_used.elapsed() < SESSION_IDLE_EVICTION)'),
+    ('damon-agent-core', 'src/sandbox/bwrap.rs', 41, 'STATUS_TTL: Duration = Duration::from_secs(30)'),
+    ('damon-agent-core', 'src/sandbox/bwrap.rs', 57, 'static CACHE: OnceLock<Mutex<Option<(Instant, DriverStatus)>>> = OnceLock::new()'),
+    ('damon-agent-core', 'src/skills_hub/discover.rs', 29, 'DISCOVER_CACHE_TTL_MS: u64 = 60 * 60 * 1000'),
+    ('damon-agent-core', 'src/skills_hub/discover.rs', 31, 'POPULAR_CACHE_TTL_MS: u64 = 6 * 60 * 60 * 1000'),
+    ('damon-agent-core', 'src/skills_hub/discover.rs', 35, 'POPULAR_CACHE_CAP: usize = 200'),
+    ('damon-agent-core', 'src/skills_hub/discover.rs', 102, 'fn cache_fresh'),
+    ('damon-agent-core', 'src/skills_hub/discover.rs', 283, 'fn write_discover_cache'),
+    ('damon-agent-core', 'src/skills_hub/lifecycle.rs', 846, 'remove_file(registry::cache_path(hub, "discover-cache"))'),
+    ('damon-agent-core', 'src/logs.rs', 17, 'DEFAULT_CAP: usize = 2000'),
+    ('damon-agent-core', 'src/logs.rs', 62, 'static RING: LazyLock<Arc<LogRing>>'),
+    ('damon-agent-core', 'src/rpc/turn.rs', 147, 'format!("{session_id}:{method}:{k}")'),
+    ('damon-agent-core', 'src/patch/syntax.rs', 64, 'static RUST: OnceLock<Result<tree_sitter::Language, String>>'),
+    ('damon-agent-core', 'src/skills_hub/fetch.rs', 96, 'static CLIENT: OnceLock<Result<reqwest::blocking::Client, String>>'),
+    ('damon-agent-core', 'tests/api.rs', 128, 'async fn auth_token_cache_re_resolves_after_ttl'),
+    # confluence-studio
+    ('confluence-studio', 'src-tauri/src/commands.rs', 762, 'async fn ensure_damon'),
+    ('confluence-studio', 'src-tauri/src/commands.rs', 766, '&& !client.is_closed()'),
+    ('confluence-studio', 'src-tauri/src/commands.rs', 859, 'forget a dead cached connection'),
+    # sqlite-graph-mcp key
+    ('sqlite-graph-mcp', 'src/indexer.ts', 830, 'symbol:${rel}#${sym.name}'),
+    # Python hand-rolled dict cache
+    ('assignment-map', 'pipeline/shorts/renderer.py', 101, '_FONTS = {}'),
+    ('assignment-map', 'pipeline/shorts/renderer.py', 102, '_KFONTS = {}'),
+    ('assignment-map', 'pipeline/shorts/renderer.py', 105, 'def _load(size, candidates, cache):'),
+    ('assignment-map', 'pipeline/shorts/renderer.py', 111, 'cache[size] = ImageFont.truetype(path, size)'),
+]
+_ev_bad = []
+for _repo, _rel, _ln, _tok in EVIDENCE:
+    _p = ROOT / _repo / _rel
+    if not _p.is_file():
+        _ev_bad.append(f'{_repo}/{_rel}:{_ln} missing file')
+        continue
+    _ls = _p.read_text(encoding='utf-8', errors='replace').split('\n')
+    if _ln > len(_ls) or _tok not in _ls[_ln - 1]:
+        _ev_bad.append(f'{_repo}/{_rel}:{_ln} != {_tok!r}')
+
+_key_bad = []
+for _repo, _rel, _ln, _st, _key, _ver, _ns in STORAGE_KEYS:
+    _p = ROOT / _repo / _rel
+    _ls = _p.read_text(encoding='utf-8', errors='replace').split('\n') if _p.is_file() else []
+    if _ln > len(_ls) or _key not in _ls[_ln - 1]:
+        _key_bad.append(f'{_repo}/{_rel}:{_ln} {_key}')
+
+_jsc_bad = []
+for _repo, _rel, _ln, _tok, _kind, _note in JS_CACHE_SITES:
+    _p = ROOT / _repo / _rel
+    _ls = _p.read_text(encoding='utf-8', errors='replace').split('\n') if _p.is_file() else []
+    if _ln > len(_ls) or _tok not in _ls[_ln - 1]:
+        _jsc_bad.append(f'{_repo}/{_rel}:{_ln} {_tok}')
+_rsс_bad = []
+for _repo, _rel, _ln, _tok, _kind, _note in RUST_CACHE_SITES:
+    _p = ROOT / _repo / _rel
+    _ls = _p.read_text(encoding='utf-8', errors='replace').split('\n') if _p.is_file() else []
+    if _ln > len(_ls) or _tok not in _ls[_ln - 1]:
+        _rsс_bad.append(f'{_repo}/{_rel}:{_ln} {_tok}')
+
+print(f'[CITE] evidence lines {len(EVIDENCE)} | bad {len(_ev_bad)} {_ev_bad[:5]}')
+print(f'[CITE] storage keys {len(STORAGE_KEYS)} | bad {len(_key_bad)} {_key_bad[:5]}')
+print(f'[CITE] JS cache sites {len(JS_CACHE_SITES)} | bad {len(_jsc_bad)} | Rust cache sites {len(RUST_CACHE_SITES)} | bad {len(_rsс_bad)}')
+
+print()
+_js_unguarded = len(js_calls) - _js_guarded
+_in_unguarded = len(in_calls) - _in_guarded
+_checks = [
+    ('pinned 29 verified == 29', len(REPOS) - len(bad_pin) == 29),
+    ('tracked 2941 | non-vendor 2724 (files 2708, submodules 16) | code 1395 = 849+442+78+26 | lines 298487 | bytes 12007733',
+     tracked_total == 2941 and sum(buckets.values()) + len(NONFILES) == 2724
+     and sum(buckets.values()) == 2708 and len(NONFILES) == 16
+     and len(CODE) == 1395 and code_b == {'prod': 849, 'test': 442, 'script': 78, 'demo': 26}
+     and code_lines == 298487 and code_bytes == 12007733),
+    ('JS 1094 (analysis 1092) | Rust 140 | Python 80 | markup 81 (prod 60, demo 12, test 9)',
+     len(JS_ALL) == 1094 and len(JS) == 1092 and len(RS) == 140 and len(PY) == 80
+     and len(MARKUP) == 81 and bucket_counts(MARKUP) == {'prod': 60, 'demo': 12, 'test': 9}),
+    ('Classy vendored 2 files excluded: localStorage 4 | new Map/Set 0',
+     len(JS_VENDOR_EXTRA) == 2 and _ve_ls == 4 and _ve_map == 0),
+    ('JS memory: new Map 249 (197/36/13/3) | new Set 453 (344/73/32/4) | WeakMap 0 | WeakSet 0',
+     len(MEM['Map']) == 249 and collections.Counter(FILES[k] for k, _ in MEM['Map']) == {'prod': 197, 'test': 36, 'script': 13, 'demo': 3}
+     and len(MEM['Set']) == 453 and collections.Counter(FILES[k] for k, _ in MEM['Set']) == {'prod': 344, 'test': 73, 'script': 32, 'demo': 4}
+     and len(MEM['WeakMap']) == 0 and len(MEM['WeakSet']) == 0),
+    ('Map decl 188 | cache-named 3 | byId 23 | module-scope Map 10 (prod 5) | module-scope let prod 16',
+     len(MAP_DECL) == 188 and _decl_names.get('cache') == 3 and _decl_names.get('byId') == 23
+     and len(MOD_MAP) == 10 and sum(1 for k, _, _ in MOD_MAP if FILES[k] == 'prod') == 5
+     and len(_mod_let) == 16),
+    ('JS explicit caches 7 | LRU evict keys().next().value 1 | setInterval 24 | Map cleanup timer 1',
+     len(JS_CACHE_SITES) == 7 and _lru_evict == 1 and _interval == 24),
+    ('TTL token 34 in 6 files: cache 14 (mcp-dual) + non-cache 20 | inline PICKER_TTL 4',
+     _ttl_total == 34 and _ttl_cache == 14 and _ttl_other == 20 and sum(1 for n in TTL_BY_FILE.values() if n) == 6
+     and _inline_ttl == 4),
+    ('JS direct storage calls 36 (guarded 31, unguarded 5) | identifier localStorage 46/21, sessionStorage 3/1, indexedDB 0',
+     len(js_calls) == 36 and _js_guarded == 31 and _js_unguarded == 5
+     and _js_ls_id == 46 and len(_js_ls_files) == 21 and _js_ss_id == 3 and len(_js_ss_files) == 1
+     and _js_idb_id == 0 and _prod_caches == 4 and _sw_nav == 1),
+    ('inline markup: 20 JS blocks in 18 files | calls 31 (guarded 6) | localStorage 18, sessionStorage 13, new Map 5, new Set 7, inFlight 12',
+     len(INLINE) == 20 and len({k for k, _, _ in INLINE}) == 18 and len(in_calls) == 31 and _in_guarded == 6
+     and _in_ls_id == 18 and _in_ss_id == 13 and _in_map == 5 and _in_set == 7 and _in_inflight == 12),
+    ('total direct storage calls 67 (guarded 37, unguarded 30) | helper calls 13 non-test (guarded 12, unguarded 1) | test fake 1',
+     len(js_calls) + len(in_calls) == 67 and _js_guarded + _in_guarded == 37
+     and _js_unguarded + _in_unguarded == 30 and len(_nontest_helper) == 13 and _hlp_guarded == 12
+     and len(helper_calls) - len(_nontest_helper) == 1),
+    ('storage keys 30 (local 25, session 5) | versioned 4 | namespaced 29 | bare 1 | bad 0',
+     len(STORAGE_KEYS) == 30 and dict(_key_store) == {'local': 25, 'session': 5} and _key_ver == 4
+     and _key_ns == 29 and len(_key_bare) == 1 and not _key_bad),
+    ('FW: package.json 52 | react 10 (9 prod repos + 1 fixture) | state libs 0 | useMemo 36/20/6 | useCallback 54/19/8 | useSyncExternalStore 4/2/1 | memo( 0 | useState 194 | useReducer 1 | useContext 3',
+     len(_PKG) == 52 and len(_REACT) == 10 and len(_REACT_PROD) == 9
+     and sum(_LIB_FOUND.values()) == 0
+     and sum(USE['useMemo'].values()) == 36 and len(USE['useMemo']) == 20 and len({k[0] for k in USE['useMemo']}) == 6
+     and sum(USE['useCallback'].values()) == 54 and len(USE['useCallback']) == 19 and len({k[0] for k in USE['useCallback']}) == 8
+     and sum(USE['useSyncExternalStore'].values()) == 4 and len(USE['useSyncExternalStore']) == 2
+     and sum(USE['React.memo'].values()) == 0 and sum(USE['useState'].values()) == 194
+     and sum(USE['useReducer'].values()) == 1 and sum(USE['useContext'].values()) == 3
+     and _memo_word == 24),
+    ('HTTP: Cache-Control 31 sites/16 files (no-store 18, no-cache 7, no-cache no-transform 4, private no-store 1, immutable 1) | _headers 5 | fetch cache 6 | caches API prod 4 | absent 0',
+     len(HEADER_SITES) == 31 and len({x[0] for x in HEADER_SITES}) == 16
+     and _h_vals == {'no-store': 18, 'no-cache': 7, 'no-cache, no-transform': 4, 'private, no-store': 1,
+                     'public, max-age=31536000, immutable': 1}
+     and len(_hdr_rules) == 5 and len(_FETCH_CACHE) == 6 and _fc_vals == {'no-store': 5, 'reload': 1}
+     and _prod_caches == 4 and all(v == 0 for v in _ABSENT.values()) and _reval_mask == 0 and _reval_markup_raw == 2
+     and _maxage_hdr == 1 and _maxage_cfg == 2),
+    ('Rust memory: HashMap 235 (212/23) | BTreeMap 31 | HashSet 47 | OnceLock 33 (29/4) | LazyLock 10 (8/2) | once_cell 1 | crates lru/moka/cached 0 | retain 26 (25/1)',
+     _RS_MEM['HashMap'] == 235 and _RS_MEM['BTreeMap'] == 31 and _RS_MEM['HashSet'] == 47
+     and _RS_MEM['OnceLock'] == 33 and _RS_MEM['LazyLock'] == 10 and _RS_MEM['once_cell'] == 1
+     and not _CRATE['lru'] and not _CRATE['moka'] and not _CRATE['cached']
+     and sum(_rs_retain.values()) == 26 and _rs_retain.get('prod') == 25 and _rs_retain.get('test') == 1),
+    ('Rust explicit caches 8 | JS cache sites 7 | Python lru_cache 0 @cache 0 functools 0 cachetools 0 | dict caches 2 (_FONTS·_KFONTS)',
+     len(RUST_CACHE_SITES) == 8 and len(JS_CACHE_SITES) == 7
+     and PY_COUNTS['lru_cache'] == 0 and PY_COUNTS['@cache'] == 0 and PY_COUNTS['functools'] == 0
+     and PY_COUNTS['cachetools/TTLCache'] == 0 and PY_COUNTS['cache* identifier'] == 7),
+    ('citation evidence 131 lines verified (bad 0) | cache site tables bad 0',
+     len(EVIDENCE) == 131 and not _ev_bad and not _jsc_bad and not _rsс_bad),
+    ('candidates reviewed 12 = real 8 + false-positive 4 | bad 0',
+     len(CANDIDATES) == 12 and _cand_v == {'real': 8, 'fp': 4} and not _cand_bad),
+]
+for _label, _ok in _checks:
+    print(f'[CHECK] {_label} ({_ok})')
+```
+
+## 3. 인메모리 자료구조 — `new Map` 249·`new Set` 453, 이름이 `cache` 인 Map 3개
+
+JS/TS 1,092파일에서 마스크 기준으로 센 자료구조입니다.
+
+| 구조 | 호출 | 파일 | 리포 | 버킷 (prod·test·script·demo) |
+| --- | --- | --- | --- | --- |
+| `new Map` | **249** | 122 | 21 | 197·36·13·3 |
+| `new Set` | **453** | 176 | 21 | 344·73·32·4 |
+| `new WeakMap` | **0** | 0 | 0 | — |
+| `new WeakSet` | **0** | 0 | 0 | — |
+
+리포별로 보면 `new Map` 은 `sqlite-graph-mcp` 50·`spec-studio` 33·`assignment-map` 32·`agent-lounge` 25·`damon-chat-desk` 23·`harness-bench` 12 순이고, `new Set` 은 `assignment-map` 86·`spec-studio` 55·`plugin-tools` 45·`sqlite-graph-mcp` 42·`harness-bench` 34·`proofshot` 27 순입니다. 숫자만 보면 "Map/Set 범벅"이지만, 이름을 보면 성격이 갈립니다.
+
+- **Map 변수 선언 188개**의 상위 이름은 `byId` **23**·`map` 16·`out` 4·`timers` 4·`result` 4·`flags` 3·`byKey` 3·**`cache` 3** 입니다. `byId` 는 문서·노드·이벤트를 한 번 훑어 ID 로 찾기 위한 **지역 인덱스**(`spec-studio/packages/core/src/doc.ts:87`·`:117`·`:225`·`:309`·`:388`, `sqlite-graph-mcp/src/db.ts:243`, `harness-bench/src/scorer.ts:136` 등)이고, `cache` 3개는 `agent-lounge/core/migrate.ts:156`(마이그레이션 1회 실행 안 함수 스코프), `agent-lounge/runtime/node.ts:58`(정적 자산 파일 캐시), `damon-agent-core/src/stream-reveal.js:354`(하이라이트 LRU)입니다.
+- **모듈 스코프에 남는 `Map` 10개**(프로덕션 5·스크립트 3·데모 2) 중 프로덕션 5개는 전부 `assignment-map` 의 정적 인덱스 — `collector/merge.mjs:114`(`pById`)·`:176`(`eById`), `web/src/lib/data.js:66`(`rawById`)·`:213`(`policyChangeByID`), `web/src/lib/guides.js:7`(`byId`)입니다. 데이터 JSON 을 불러온 뒤 한 번 짓고 다시 쓰지 않습니다. 스크립트 3개는 빌드 스크립트의 `SLUG_BY_PATH`·dependabot 스크립트의 `updates` 입니다.
+- **모듈 스코프 `Set` 68개**(프로덕션 53)는 거의 전부 상수 허용 목록입니다 — `RESERVED_OWNER_NAMES`·`CHECK_STATUSES`·`VALUE_FLAGS`·`BOOLEAN_FLAGS`·`IGNORED_DIRS`·`SENSITIVE_HEADERS`·`LOCKFILES` 같은 것들로, 값이 파일 안에서 고정돼 있고 커지지 않습니다.
+- **프로덕션 모듈 스코프 `let` 16개** 중 캐시 성격은 `plugin-tools/plugins/plugin-eval/src/core/baseline.js:25` 의 `cachedBaseline` 하나뿐이고, 나머지는 카운터(`uidCounter`·`planCounter`·`requestId`·`sequence`)·상태 플래그(`mockRunActive`·`ownerToken`·`lastScore`·`current`)입니다.
+- **`WeakMap`·`WeakSet` 0** — DOM 요소나 객체 수명에 묶인 약한 캐시가 하나도 없습니다. 이 점은 §11의 `ui.html` `subagentEls`(강한 참조 `Map`) 문제와 맞물립니다.
+- **eviction 관용구**는 `keys().next().value` **1**(`stream-reveal.js:369`), `.size >=`/`>` **24**(19 프로덕션)입니다. 24곳 중 캐시 용도는 `stream-reveal.js:368` 하나뿐이고 나머지는 크롤 상한(`crawl.ts:27`·`:119`), 도구 호출 상한(`runtime.ts:211`의 `MAX_TOOL_CALLS`), 파일 크기 검사(`stat.size > …`)입니다.
+
+▶ 수치가 말하는 것: 이 코퍼스에서 `Map`·`Set` 은 **캐시가 아니라 "ID 로 찾기"와 "허용 목록"의 도구**입니다. 캐시로 쓰는 `Map` 은 손에 꼽히고, 그나마도 상한을 직접 적은 건 `stream-reveal.js:353` 의 `{ entries: 32, characters: 256000 }` 한 곳입니다.
+
+## 4. JS/TS 명시적 캐시 7곳 — LRU·TTL 타이머·지연 TTL·쓰기 무효화
+
+코드를 읽어 "이것은 캐시다"라고 판정한 7곳입니다. TTL·상한·무효화가 어떻게 조합돼 있는지가 핵심입니다.
+
+| 유형 | 사이트 | 만료·상한 | 무효화 트리거 |
+| --- | --- | --- | --- |
+| `bounded-lru` | `damon-agent-core/src/stream-reveal.js:352` `createCachedHighlighter` | entries **32** · characters **256,000**(`:353`) · 가장 오래된 키 evict(`:369`) · oversized 블록 미저장 | LRU 순서 갱신(`:361`–`:362`) |
+| `ttl-timer` | `mcp-dual/src/shim.ts:523` `ShimEngine.sessions` | TTL **30분**(`:530`) · 60초 틱 `setInterval`(`:531`) · `unref()`(`:537`) · **크기 상한 없음** | 타이머가 `lastUsedAt < cutoff` 삭제(`:534`) · HTTP `DELETE`(`:895`) |
+| `ttl-lazy` | `damon-agent-core/src/ui.html:4031` 피커 캐시 3개 | `PICKER_TTL` **60,000ms** · `PICKER_LIMIT` 50 · 접근 시만 만료 검사 | `invalidatePickerCaches()`(`:4075`) — 재연결(`:1955`) 시 `fetchedAt=0` |
+| `invalidate-on-write` | `damon-chat-desk/src/lib/inspector.ts:166` `WireTap.cached` | 프레임 배열 상한 **400**(`:76`) · 스냅샷은 파생 | `record()`(`:231`)·`clear()`(`:239`)에서 `cached=null` |
+| `module-memo` | `plugin-tools/plugins/plugin-eval/src/core/baseline.js:25` `cachedBaseline` | 없음(프로세스 수명) | 없음 · `:101` 히트, `:116` 저장 |
+| `process-assets` | `agent-lounge/runtime/node.ts:58` 자산 `Map<string, Uint8Array>` | 없음 | 없음 · 존재하는 파일만 `:70` 저장(읽기 실패는 미저장) |
+| `per-run` | `agent-lounge/core/migrate.ts:156` `cache: Map<string, Set<string>>` | 함수 스코프 | 호출 종료 시 소멸 |
+
+**1) `stream-reveal.js` — 이 코퍼스의 유일한 LRU.** 스트리밍 마크다운의 코드 펜스 하이라이트 HTML 을 캐시합니다. 키는 `JSON.stringify([lang, code])`(`:358`), 값은 HTML 문자열입니다. 상한이 **개수(32)와 키 문자 수 합(256,000)** 두 개라 큰 코드 블록 하나가 캐시를 밀어내지 못합니다(`:368` `while (cache.size >= lim.entries || characters + key.length > lim.characters)`). 히트하면 `delete` 후 `set` 으로 최근성 갱신(`:361`–`:362`), `highlightFn` 이 `null` 을 돌려주는 블록(언어 없음)은 캐시하지 않고, `entries: 0` 이면 캐시를 끕니다. 테스트(`npm/stream-reveal.test.mjs:342` "cache eviction and oversized blocks keep the bounds", `:344` `{ entries: 1, characters: 1000 }`)가 evict·oversized·비활성 3가지를 고정합니다. 문서 주석(`:344`–`:348`)이 "ccgui 의 HAST-node 캐시를 문자열 렌더러에 맞춘 적응"이라고 출처를 밝힙니다.
+
+**2) `mcp-dual/src/shim.ts` — TTL 타이머의 교과서, 다만 상한이 없다.** 세션 `Map` 의 `lastUsedAt` 이 30분(옵션 `sessionTtlMs`, `:37`·`:530`)을 넘으면 60초 틱(`Math.min(ttl, 60_000)`)으로 지웁니다(`:531`–`:534`). 타이머는 `.unref()`(`:537`)라 프로세스 종료를 막지 않고, 클라이언트가 `DELETE` 를 보내면 즉시 지웁니다(`:895`). 알 수 없는 세션 ID 는 404(`:578`–`:583`). 다만 **세션 수 상한이 없어서** 초기화 요청이 초당 수천씩 들어오는 상황에선 30분 창 안에서 무한히 커질 수 있습니다 — §11 후보 2번.
+
+**3) `ui.html` 피커 캐시 3개 — 지연 TTL + inFlight dedupe + 재연결 무효화.** 슬래시 명령(`slashCache`), 파일 인덱스(`fileCache`), 프롬프트 라이브러리(`promptLibCache`)를 `{status, entries, fetchedAt, inFlight}` 모양으로 둡니다(`:4032`·`:4477`). 규칙은 일관됩니다 — `ready` 이고 `Date.now() - fetchedAt < PICKER_TTL`(60초)이면 반환(`:4037`), 진행 중이면 `inFlight` 프로미스를 반환해 중복 요청을 막고(`:4036`·`:4057`·`:4486`), 실패하면 **직전 `entries` 를 stale 로 유지**하며(`:4048`–`:4049`), 데몬 재연결 시 `invalidatePickerCaches()` 로 세 캐시의 `fetchedAt` 을 0 으로 되돌립니다(`:4075`–`:4078`, 호출 `:1955`). 새 데몬 epoch 이면 다시 받아온다는 주석(`:4074`)이 의도를 남깁니다. 상한은 목록이 아니라 표시 개수(`PICKER_LIMIT` 50)에만 있고, `fileCache` 의 `entries` 는 작업 공간 전체 파일 목록이라 워크스페이스 크기에 비례합니다(1회 응답·1배열).
+
+**4) `damon-chat-desk/src/lib/inspector.ts` — 쓰기에서 무효화하는 파생 스냅샷.** `WireTap.getSnapshot()` 은 와이어 프레임 배열에서 `tx`·`rx`·`inflight`·`errors` 를 다시 계산해 `this.cached` 에 넣고(`:186`–`:213`), `record()` 와 `clear()` 에서 `this.cached = null`(`:231`·`:239`)로 버립니다. React `useSyncExternalStore` 가 같은 참조를 요구하므로(`:152`·`:304`) 스냅샷 참조를 안정화하는 장치이고, 프레임 배열은 400개(`:76` `DEFAULT_LIMIT`)로 잘라 오래된 것부터 버립니다(`record()` `:229`–`:233`). **TTL 없이 쓰기 시점에만 버리는** 정석 패턴입니다.
+
+**5) 나머지 셋 — `cachedBaseline`·자산 `Map`·`migrate` 캐시.** `baseline.js:25` 는 `~/.codex` 아래 스킬·플러그인을 훑는 비싼 계산 결과를 모듈 변수에 한 번만 저장합니다(CLI 프로세스가 끝나면 사라짐, inFlight 없음). `runtime/node.ts:58` 은 정적 자산 `Uint8Array` 를 경로 키로 캐시하며, 경로 정규식(`:61`)이 통과하고 `readFileSync` 가 성공한 파일만 저장합니다(`:63`–`:70`). `migrate.ts:156` 은 `col.table` 별 컬럼 집합을 한 번 읽어 `Set` 으로 두는 함수 안 캐시입니다.
+
+**TTL 이라는 단어의 정체.** JS 마스크에서 `TTL` 토큰은 **34개/6파일**인데, 캐시 TTL 은 **14개**(전부 `mcp-dual` — `shim.ts` 9·`check.ts` 5)이고 나머지 **20개**는 캐시가 아닙니다 — `agent-ball` 의 잠금 lease TTL 9(`engine.ts` 5·`lock.ts` 4), `agent-lounge` 의 세션·초대 TTL 9(`service.ts`), `ballroom` 의 승인 TTL 2(`ballroom.ts:1319`–`:1320`). 인라인 `PICKER_TTL` 4개(`ui.html`)를 더하면 캐시 TTL 은 18개입니다. `setInterval` 24개(21파일) 중 **Map 을 지우는 청소 타이머는 `shim.ts:531` 하나**이고, 나머지는 폴링·표시 갱신·시계(`RoomPanel.tsx:248` 60초 새로고침, `useRecent.ts:55` 30분 갱신, `DeadlineTicker.jsx:44` 회전 등)입니다. `agent-lounge/runtime/node.ts:237` 의 `setInterval(purgeExpired)` 는 **DB 행**의 만료 정리(세션·초대·웹훅 기록·로그인 실패)이지 메모리 캐시 청소가 아닙니다.
+
+## 5. 브라우저 저장소 — 직접 호출 67곳, 30곳이 `try` 밖, 키 30개
+
+`localStorage`·`sessionStorage` 의 `getItem`·`setItem`·`removeItem`·`clear` 직접 호출을 마스크한 코드에서 셌습니다. 인라인 스크립트도 같은 규칙으로 셉니다.
+
+| 구분 | 호출 | `try` 안 | `try` 밖 | 비고 |
+| --- | --- | --- | --- | --- |
+| JS/TS 직접 호출 | **36** | 31 | **5** | 프로덕션 33(29/4) · 데모 2(둘 다 안) · 스크립트 1(밖) |
+| 마크업 인라인 | **31** | 6 | **25** | `ui.html` 25(안 2·밖 23) · `ballroom/public/index.html` 2(밖) · `confluence-export-desktop/ui/index.html` 1(안) · `developjik.dev` Astro 2파일 3(안) |
+| **합계** | **67** | **37** | **30** | `localStorage` 33+18 · `sessionStorage` 3+13 |
+| 헬퍼 객체 경유(비테스트) | 13 | 12 | **1** | `st`·`store`·`storage`·`this.storage` — `desk.ts:1158` 만 밖(테스트 fake 1 별도) |
+
+식별자 출현(마스크)은 JS/TS `localStorage` **46**/21파일/7리포, `sessionStorage` **3**/1파일, `indexedDB` **0** 입니다. `typeof localStorage` 같은 존재 확인이 호출이 아닌 식별자로 잡혀 수가 더 큽니다. Cache API 는 프로덕션 `caches.*` **4**호출(`damon-chat-desk/src/lib/sw.ts:115` open·`:126` keys·`:127` delete·`:141` open)과 테스트의 가짜 `caches` 식별자 11개(`sw.test.ts` fake), `navigator.serviceWorker` 1(`pwa.ts:124`)뿐입니다.
+
+**`try` 밖 30곳의 분포.**
+
+- **`damon-agent-core/src/ui.html` 23곳** — `sessionStorage` 읽기 4(`:1396` `damon_token`·`:1402` `damon_conn_mode`·`:1404` `damon_relay_url`·`:1406` `damon_relay_name`), `sessionStorage` 쓰기/삭제 6(`:1889`·`:1964`·`:3482`–`:3486`·`:4465`), `localStorage` 테마 3(`:1428`·`:1435`·`:1438` `damon_theme`), 기기 토큰 3(`:1832`·`:1842`·`:1843` `damon_device_token`·`damon_device_name`), 기기 등록 저장 2(`:3804`–`:3805`), 알림 설정 4(`:3927`·`:3950`·`:3959`·`:3962` `damon_notify`). 이 파일에서 `try` 안인 스토리지 호출은 `:3498`–`:3499` 두 개뿐입니다.
+- **`ballroom/public/index.html` 2곳** — `:139` 오너 토큰 `ballroom:token` 읽기, `:141` 저장. `try` 없음.
+- **JS/TS 4곳(프로덕션)** — `assignment-map/web/src/App.jsx:44`(`am-recent` setItem — 같은 파일 `:36` getItem 은 `try` 안), `assignment-map/web/src/views/Calendar.jsx:42`·`:47`(`am-cal-view` get·set), `spec-studio/apps/web/src/model/storage.ts:45`(`removeItem` 만 — load/save `:17`·`:34` 는 `try` 안).
+- **스크립트 1곳** — `damon-chat-desk/examples/local-verification/run.mjs:18`(`page.addInitScript` 안 `damon-desk.v1` 시드, 테스트 하네스).
+- **헬퍼 경유 1곳** — `damon-chat-desk/src/lib/desk.ts:1158` `this.storage?.getItem('damon-desk.pairing')` 뒤 `JSON.parse` 가 `try` 밖. 같은 파일의 `:360` 은 `try` 안입니다.
+
+반면 JS/TS 프로덕션 29곳은 `try` 안에 있고, 의도가 주석으로 남아 있습니다 — `persistence.ts:55` "quota or privacy mode — the desk still works in memory", `notes.js:33` "사생활 모드", `backup.js:258` "용량 초과·사생활 모드", `skelekit/apps/grave-dash/src/core/store.ts:43` "quota exceeded or storage disabled — degrade silently to in-memory", `PublishModal.tsx:54` "A full quota must not stop a publish". `QuotaExceededError` 를 **이름으로 검사하는 곳은 0** 이고 모두 bare `catch` 입니다. 상한을 스스로 정한 곳은 `assignment-map` 메모(`notes.js:12`–`:13` 2,000자·500개, 같은 파일 `:8` 주석 "남의 원문을 붙여 넣어도 localStorage(5MB)를 통째로 먹지 않게")와 `spec-studio` 저장 실패 보고(`storage.ts:30`–`:35` `SaveOutcome { ok: false, reason }`, 이미지 붙여넣기로 쿼터를 넘길 수 있다고 주석)입니다.
+
+**저장소 키 30개.** 코드를 읽어 확인한 키는 로컬 25·세션 5입니다.
+
+| 리포 | 키 | 비고 |
+| --- | --- | --- |
+| `assignment-map` | `am-recent`·`am-density`·`am-notes`·`am-guide-checks`·`am-filter-presets`·`am-starred`·`am-status`·`am-cal-view`·`am-wide-cols` (9) | 전부 `am-` 접두 · `backup.js:22` 백업 파일 `version: 1` |
+| `damon-chat-desk` | `damon-desk.v1`(`persistence.ts:10`)·`damon-desk.demo-memory.v1`(`desk.ts:355`)·`damon-desk.pairing`(`desk.ts:1145`)·`damon-desk.draft`(세션, `Composer.tsx:6`) + 일회성 프로브 `__damon_probe__`(`persistence.ts:62`) | `.v1` 2개 · `pairing` 은 기기 토큰 보관 |
+| `damon-agent-core` | `damon_theme`·`damon_device_token`·`damon_device_name`·`damon_notify` (로컬) · `damon_token`·`damon_conn_mode`·`damon_relay_url`·`damon_relay_name` (세션) (`ui.html:1428`·`:1832`·`:1843`·`:3926`·`:1396`·`:1402`·`:1404`·`:1406`) | 인라인 · 데모 `damon-lang`(`sites/assets/js/main.mjs:278`) |
+| `spec-studio` | `spec-studio.project.v1`(`storage.ts:11`)·`spec-studio.confluence.v1`(`PublishModal.tsx:26`) | `.v1` 2개 · 토큰은 저장하지 않음(`PublishModal.tsx:49`) |
+| `skelekit` | `skelekit:` 접두 + key (`store.ts:21` `PREFIX`, 3앱 공통) | 접두사 |
+| 나머지 | `acr_theme`(`agent-lounge` `useTheme.ts:5`) · `ced-theme`(`confluence-export-desktop` `ui/index.html:11`·`ui/src/store.tsx:123`) · `ballroom:token`(`ballroom/public/index.html:139`) · **`theme`**(`developjik.dev` `BaseHead.astro:53`) | `theme` 만 접두사·버전 없음 |
+
+버전 접미사는 **4개**(`damon-desk.v1`·`damon-desk.demo-memory.v1`·`spec-studio.project.v1`·`spec-studio.confluence.v1`), 앱 접두사는 **29개**입니다. 남은 1개는 `developjik.dev` 의 `theme` 로, 이 사이트 한 도메인만 쓰니 충돌할 이웃이 없어서 접두사를 생략한 경우입니다. 키 이름과 달리 **값 스키마 검증**은 리포마다 다릅니다 — `spec-studio` 는 zod `ProjectSchema.safeParse` 로 읽고(`storage.ts:21`), `damon-chat-desk` 는 `conversations` 배열인지만 보고(`persistence.ts:35`), `assignment-map` 메모는 `__proto__`·`constructor`·`prototype` 키를 거부합니다(`notes.js:14`).
+
+## 6. 프레임워크 메모이제이션·상태관리 — React 9앱, 라이브러리 0
+
+`package.json` 52개를 훑으면 `react` 의존은 **10파일**입니다 — 프로덕션 9리포(`agent-ball`·`agent-lounge/web`·`assignment-map/web`·`confluence-export-desktop`·`confluence-studio`·`damon-chat-desk`·`ksponco-goldentime`·`livesay`·`spec-studio/apps/web`)와 `proofshot/test/fixtures/nested-router/package.json` 테스트 픽스처 1개. 버전은 18.3.1 ~ 19.3.1 로 섞여 있습니다. 그리고 상태관리·데이터페칭·캐시 라이브러리 **30종**(`zustand`·`jotai`·`redux`·`@reduxjs/toolkit`·`react-redux`·`@tanstack/react-query`·`@tanstack/query-core`·`swr`·`mobx`·`valtio`·`nanostores`·`recoil`·`xstate`·`effector`·`idb`·`dexie`·`localforage`·`cache-manager`·`lru-cache`·`node-cache`·`keyv`·`@isaacs/ttlcache`·`quick-lru`·`mnemonist`·`memoizee`·`p-memoize` 등)은 **전부 0** 입니다.
+
+| 훅·패턴 | 호출 | 파일 | 리포 | 상위 |
+| --- | --- | --- | --- | --- |
+| `useMemo` | **36** | 20 | 6 | `assignment-map` 16(`Opportunities.jsx` 7·`Calendar.jsx` 4) · `damon-chat-desk` 7 · `agent-lounge` 6 · `agent-ball` 4 · `confluence-export-desktop` 2 · `ksponco-goldentime` 1 |
+| `useCallback` | **54** | 19 | 8 | `agent-lounge` 31(`useWorkspace.ts` 17·`App.tsx` 4) · `confluence-studio` 15(`App.tsx` 8) · `confluence-export-desktop` 3 · 나머지 5리포 각 1 |
+| `useSyncExternalStore` | **4** | 2 | 1 | `damon-chat-desk/src/App.tsx:91`·`:92`, `components/Inspector.tsx:152`·`:304` |
+| `React.memo` | **0** | 0 | 0 | `memo` 식별자 24는 `evidence.js` 필드·테스트 표시 |
+| `useState` | 194 | 62 | 8 | `assignment-map` 55 · `spec-studio` 39 · `agent-lounge` 29 · `damon-chat-desk` 26 · `confluence-studio` 24 |
+| `useReducer` | 1 | 1 | 1 | `ksponco-goldentime` |
+| `useContext` | 3 | 3 | 2 | `agent-lounge` 2 · `confluence-export-desktop` 1 |
+| `useRef` | 35 | 19 | 8 | `assignment-map` 17 · `agent-lounge` 8 |
+
+`useSyncExternalStore` 를 쓰는 외부 스토어는 `damon-chat-desk` 의 3개 — `Desk`(`desk.ts:223` `subscribe = (listener) => …`), `WireTap`(`inspector.ts:178`), `ShellStatus`(`pwa.ts:41`) — 이고, 각각 `subscribe`·`getSnapshot` 을 갖습니다. `WireTap.getSnapshot` 은 §4 처럼 스냅샷 참조를 캐시해 `useSyncExternalStore` 의 무한 재렌더를 막습니다. `skelekit` 의 `createStore` 3앱(`store.ts` `subscribe(fn)` + `get()`/`set()`)은 `useSyncExternalStore` 를 쓰지 않는 자체 구독 스토어입니다.
+
+▶ 수치가 말하는 것: `useMemo` 36·`useCallback` 54 은 React 앱 9개 중 6~8개가 나눠 쓰는 **작은 규모**이고, `useMemo` 는 `assignment-map` 의 큰 목록·달력 뷰 필터링에 집중돼 있습니다. 라이브러리 0 이라 "서버 상태 캐시(staleTime·gcTime·dedupe)"가 없고, 그 역할을 §7의 `cache: 'no-store'` + stale 플래그와 §4의 수제 `inFlight` dedupe 가 나눠 맡습니다. `React.memo` 0 은 리스트 렌더 최적화를 `useCallback`·컴포넌트 분리로만 했다는 뜻이지 성능 문제의 증거는 아닙니다.
+
+## 7. HTTP 캐시 헤더·서비스 워커 — `Cache-Control` 31, `ETag` 0
+
+코드 원문에서 `cache-control` 헤더 리터럴을 센 결과 **31사이트/16파일**입니다.
+
+| 값 | 수 | 대표 사이트 |
+| --- | --- | --- |
+| `no-store` | **18** | API·HTML 응답 대부분 — `agent-lounge/core/http.ts:102`·`:112`·`:414`·`:430`, `agent-lounge/runtime/node.ts:162`·`:274`, `agent-lounge/worker/index.ts:70`, `agent-ball/src/server.ts:109`·`:145`·`:155`, `ballroom/src/http.ts:68`·`:459`, `livesay/src/server.ts:68`, `proofshot/src/serve.ts:62`, `streamscope/src/serve.ts:54`, `agentleak/src/fixtures/serve.ts:31`, `agent-eye/src/demo/server.ts:16`, `agent-ui-guard/demo/server.ts:66`·`:78` |
+| `no-cache` | **7** | `mcp-dual/src/shim.ts:773`·`:791`, `spec-studio/apps/desktop/src/main/protocol.ts:48`, `streamscope/demo/server.mjs:105`·`:122`·`:136`, `streamscope/test/proxy.test.ts:81` |
+| `no-cache, no-transform` | **4** | 스트림 재생 — `streamscope/src/replay.ts:176`, `streamscope/demo/server.mjs:40`·`:77`, `agent-ui-guard/demo/server.ts:122` |
+| `private, no-store` | **1** | `agent-lounge/core/http.ts:381` |
+| `public, max-age=31536000, immutable` | **1** | **`developjik.dev/src/pages/og/[slug].png.ts:180`** — OG 이미지 |
+
+코드 밖 설정으로는 `agent-lounge/public/_headers` **5규칙**이 있습니다 — `/`·`/join-assets/*`·`/app/*` 3곳 `no-store`(`:6`·`:13`·`:20`), `/manifest.webmanifest` `public, max-age=3600`(`:26`), `/icons/*` `public, max-age=86400`(`:30`, 주석 `:22` "버전이 바뀌지 않는 고정 경로라 오래 캐시해도 된다"). `fetch` 호출의 `cache` 옵션은 **6곳** — `damon-chat-desk/src/lib/sw.ts:118` `reload` 1곳과 `ksponco-goldentime` 의 `no-store` 5곳(`useGates.ts:19`·`usePattern.ts:19`·`useRecent.ts:35`·`lib/parking.ts:78`·스크립트 `collect-history.mjs:13`)입니다.
+
+**없는 것.** `ETag` 0 · `If-None-Match` 0 · `If-Modified-Since` 0 · `Last-Modified` 0 · `stale-while-revalidate` 0 · `s-maxage` 0 · `revalidate` 는 JS 코드 0(마크업 raw 2줄은 `ui.html:1955`·`:4074` 주석, 마스크하면 0). `max-age` 헤더는 OG 1 + `_headers` 2 = **3**뿐입니다. 조건부 요청을 하는 클라이언트 코드가 하나도 없다는 뜻이고, 정적 자산은 호스팅(Vercel·Cloudflare Pages) 기본값에 맡깁니다.
+
+**서비스 워커 — `damon-chat-desk` 한 곳의 셸 캐시.** `src/sw.ts` 는 2줄 진입(`installServiceWorker(self, __SHELL_MANIFEST__)`), 정책은 전부 `src/lib/sw.ts` 에 있고 테스트(`sw.test.ts`)가 가짜 `caches` 로 구동합니다.
+
+- **버전 = 콘텐츠 해시.** 빌드 플러그인 `pwa-build.ts` 가 셸 파일 목록과 내용을 FNV-1a(`:34`–`:46`, `hashContent`)로 해시해 8 hex `version` 을 만들고(`:64`), 캐시 이름은 `damon-desk-shell-${version}`(`sw.ts:18`·`:33`)입니다. 새 빌드 = 새 캐시 이름이므로 **버스팅이 자동**입니다.
+- **이전 셸 삭제.** activate 에서 `staleShellCaches(keys, version)`(`:38`)로 접두사가 같고 현재가 아닌 캐시를 찾아 `sw.caches.delete(key)`(`:127`)로 지웁니다.
+- **API 는 절대 캐시하지 않음.** `NEVER_CACHE = new Set(['dm', 'ws', 'health', 'v1', 'api'])`(`:23`)로 첫 경로 조각이 이 목록이면 `bypass`(`:64`), 다른 origin·scope 밖·비 GET 도 `bypass`(`decideFetch` `:52`–`:73`). `navigate` 요청은 `index.html` 셸로(`:66`–`:69`), 같은 origin 의 `manifest.files` 에 있는 자산만 셸 캐시(`:71`).
+- **설치·업데이트 흐름.** install 에서 `cache.addAll(... new Request(…, { cache: 'reload' }))`(`:115`–`:118`)로 HTTP 캐시를 건너뛰고 새 셸을 받습니다(주석 `:116`–`:117` — Pages 가 `index.html` 을 `max-age` 로 주면 사라진 자산을 가리킨다). 새 워커는 기다리고 `SKIP_WAITING` 메시지를 받았을 때만 `skipWaiting()`(`:132`–`:135`), 페이지는 "업데이트" 안내를 띄우고 `controllerchange` 에서 리로드(`pwa.ts:62`·`:78`–`:86`·`:126`). 30분마다 `registration.update()`(`pwa.ts:121`·`:132`).
+
+**앱 레벨 stale-while-revalidate.** 헤더 없이 코드로 하는 예는 `ksponco-goldentime/src/hooks/useRecent.ts` 입니다 — 30분 갱신(`RECENT_REFRESH_MS`, `:5`), 45분 지나면 `stale: true` 로 경고(`RECENT_STALE_MS`, `:6`·`:25`), 60초마다 나이 재확인(`:56`–`:58`), 탭 복귀 시 즉시 갱신(`:61`), 10초 타임아웃·`AbortController`(`:31`–`:35`), 실패해도 **마지막 성공 이력을 유지**한 채 `refreshError` 를 붙입니다(`:51`–`:52`). `fetch(url, { cache: 'no-store' })` 로 HTTP 캐시는 끄고 앱이 신선도를 소유합니다. `ui.html` 피커의 "실패 시 직전 rows 유지"(`:4048`–`:4049`)도 같은 형태입니다.
+
+## 8. Rust — HashMap 235, TTL·상한 캐시 8곳, `IdempotencyCache`
+
+Rust 140파일(프로덕션 111·테스트 27·스크립트 2)의 자료구조부터 봅니다.
+
+| 항목 | 수 | 버킷 (prod·test) | 비고 |
+| --- | --- | --- | --- |
+| `HashMap` | **235** | 212·23 | 40파일 |
+| `BTreeMap` | **31** | 31·0 | 9파일 |
+| `HashSet` | 47 | 45·2 | 15파일 |
+| `BTreeSet` | 2 | 2·0 | 1파일 |
+| `Mutex` | 282 | 218·64 | 41파일 |
+| `RwLock` | 59 | 15·44 | 15파일 |
+| `OnceLock` | **33** | 29·4 | 8파일 |
+| `LazyLock` | **10** | 8·2 | 3파일 |
+| `once_cell` | 1 | 1·0 | `confluence-export-desktop` `exporter/mod.rs` |
+| `lazy_static` | 0 | — | — |
+| `.retain(` sweep | **26** | 25·1 | 15파일 |
+
+캐시 크레이트는 `Cargo.toml` 에서 `lru`·`moka`·`cached`·`dashmap`·`quick-cache`·`ttl_cache`·`memoize` 0, `once_cell` 1(정적 `Lazy` 1개)뿐입니다. `OnceLock` 33·`LazyLock` 10 은 대부분 **한 번 초기화하는 정적**입니다 — tree-sitter 언어 5(`patch/syntax.rs:64`–`:68`), HTTP 클라이언트 1(`skills_hub/fetch.rs:96`), 로그 링 버퍼(`logs.rs:62`), CLI 러너·MCP 프로브 슬롯 2(`api.rs:207`·`:213`), 테스트용 정적 4. 이 중 **TTL 을 얹은 것**은 bwrap 드라이버 상태 하나입니다(`OnceLock<Mutex<Option<(Instant, DriverStatus)>>>`, `bwrap.rs:57`).
+
+코드를 읽어 확인한 **명시적 캐시 8곳**입니다.
+
+| 유형 | 사이트 | TTL·상한 | 정리·무효화 |
+| --- | --- | --- | --- |
+| `idempotency` | `damon-agent-core/src/idempotency.rs:70` `IdempotencyCache` | TTL **24h**(`:27`) · 상한 **4,096**(`:32`) | `begin` 마다 `sweep`(`:87`·`:145`) · 넘치면 가장 오래된 항목 evict(`:94`–`:101`) |
+| `auth-token` | `damon-agent-core/src/api.rs:535` `auth_token_cached` | TTL **60초**(`:22`) · 1칸 | 키 = raw 설정 문자열(`:537`), 바뀌면 자동 미스 · `Err` 도 캐시(fail closed) |
+| `ws-ticket` | `damon-agent-core/src/api.rs:794` `issue_ticket` | TTL **60초**(`:24`) | insert 시 `retain` sweep(`:799`) · 사용 시 `remove`(`:628`) |
+| `rate-bucket` | `damon-agent-core/src/api.rs:903` `rate_limit` | 유휴 **600초** | `buckets.retain`(`:907`) — 캐시 아니라 토큰 버킷 TTL 맵 |
+| `chat-session` | `damon-agent-core/src/channel.rs:185` `SESSION_IDLE_EVICTION` | 유휴 **24h** | `session_for` 접근 시 `map.retain`(`:1520`·`:1528`) |
+| `once-ttl` | `damon-agent-core/src/sandbox/bwrap.rs:57` | `STATUS_TTL` **30초**(`:41`) | `Instant` 비교 후 재프로브(`:60`–`:66`) |
+| `disk-ttl` | `damon-agent-core/src/skills_hub/discover.rs:102` `cache_fresh` | 지문 + TTL **1h/1h/6h**(`:29`–`:31`) · 인기 상한 **200**(`:35`) | 레포 목록 변경 시 `remove_file`(`lifecycle.rs:846`·`:868`) |
+| `client-cache` | `confluence-studio/src-tauri/src/commands.rs:762` `ensure_damon` | 1개(`Arc<DamonClient>`) | `is_closed()` 면 교체(`:766`·`:773`), 상태 조회 시 죽은 캐시 정리(`:859`) |
+
+**`IdempotencyCache` — 이 코퍼스에서 가장 완성도 높은 캐시.** `damon-agent-core` 의 `turn.start`/`turn.steer`(ACP 의 Keyed 요청)의 중복 실행을 막는 인메모리 캐시입니다. `DEFAULT_TTL` 24시간(`:27`), `MAX_ENTRIES` 4,096(`:32`), `begin()` 마다 만료 항목을 `retain` 으로 걷어내고(`:87`–`:89`, `sweep` `:145`–`:152`), 상한에 닿으면 `min_by_key(|(_, e)| e.at())` 로 가장 오래된 항목을 지웁니다(`:94`–`:101`). 항목은 `InFlight { started }` 와 `Done { at, result }` 2상태라 **같은 키의 동시 재시도는 `InFlight` 로 거부**되고, 완료되면 `finish()` 로 응답을 저장해 재시도에 그대로 재생합니다(`:115`–`:122`). 실패 시엔 `forget()` 으로 키를 지워 재시도를 허용합니다(실패한 턴의 에러를 성공 응답처럼 재생하지 않으려고, 주석 `:124`–`:126`). 키는 `format!("{session_id}:{method}:{k}")`(`rpc/turn.rs:147`)로 만들고, 테스트가 첫 클레임 `Fresh`·재시도 `InFlight`·완료 재생·`forget` 후 재시작·만료 후 재시작·상한 초과 시 가장 오래된 항목 evict 를 고정합니다(`idempotency.rs:154`–`:222`).
+
+**`skills_hub/discover.rs` — 지문+TTL 디스크 캐시.** 스킬 허브의 GitHub 검색·인기 목록·업데이트 확인 3종을 `registry::cache_path(hub, "discover-cache" | "popular-cache" | "updates-cache")`(`registry.rs:163`) JSON 파일로 캐시합니다. `cache_fresh()`(`:102`–`:113`)는 파일이 파싱되고 `fingerprint` 가 현재 레포 목록 지문과 같고 `generatedAt` 이 TTL(1h·1h·6h) 안일 때만 참을 돌려줍니다. 인기 목록은 결과를 200개로 자르고(`:35`·`:461`), 레포 설정이 바뀌면 `lifecycle.rs:846`·`:868` 이 `discover-cache.json` 을 삭제합니다. 쓰기는 `fsutil::write_json_private`(`:284`, EP 54 의 원자적·비공개 쓰기)로 합니다.
+
+**`auth_token_cached` — 설정값 자체가 캐시 키.** `api.rs:535`–`:590` 은 `raw`(설정 원문)가 캐시의 `raw` 와 같고 `at.elapsed() < ttl` 이면 재사용하고, 다르면 `spawn_blocking` 에서 `!cmd`·keychain 참조를 풉니다(최대 10초). 해석 결과 `Err` 도 캐시해 **설정은 있는데 못 푸는 상태에서 요청마다 10초를 쓰지 않게** 합니다. 리셋 뒤 다시 읽은 `raw` 가 바뀌었으면 늦게 도착한 결과를 저장하지 않습니다(`:588`). 테스트 `tests/api.rs:128` `auth_token_cache_re_resolves_after_ttl` 가 env 변경 → TTL 만료 후 재해석을 검증합니다.
+
+**`confluence-studio` `ensure_damon` — 이중 확인 잠금.** `state.damon.read()` 로 살아 있는 클라이언트를 빠르게 보고(`:763`–`:769`), 없거나 닫혔으면 `write()` 잠금을 잡고 한 번 더 확인 후(`:771`–`:777`) `discover_and_connect` 로 연결, 이벤트 펌프 1개를 붙여 저장합니다. `damon_status` 가 죽은 캐시를 정리합니다(`:859`–`:868`).
+
+**Python 80파일.** `lru_cache` 0 · `@cache` 0 · `functools` 0 · `cachetools`/`TTLCache` 0 · `OrderedDict` 0 입니다. `cache` 라는 단어가 나오는 코드는 **7곳 전부 `assignment-map/pipeline/shorts/renderer.py`** 한 파일 — 모듈 dict `_FONTS = {}`·`_KFONTS = {}`(`:101`–`:102`)에 글자 크기별 `ImageFont` 객체를 담는 수제 캐시입니다(`_load(size, candidates, cache)` `:105`–`:116`, 히트 `:106`–`:107`, `ImageFont.truetype` 실패 시 `load_default` 저장 `:115`). 키 공간이 쓰는 글자 크기 몇 개라 상한·만료가 필요 없고, 프로세스(쇼츠 렌더 스크립트) 수명 동안만 삽니다.
+
+## 9. 무효화 패턴 지도 — 언제, 무엇이, 어떻게 지워지는가
+
+캐시보다 중요한 것은 **지우는 트리거**입니다. 이 코퍼스에서 관찰된 무효화 기법을 한 표로 묶었습니다.
+
+| 기법 | 사이트 | 트리거 | 상한·만료 |
+| --- | --- | --- | --- |
+| 콘텐츠 해시 버전 + 이전 삭제 | `damon-chat-desk` `sw.ts:18`·`:33`·`:38`·`:127` + `pwa-build.ts:34`·`:64` | 새 빌드 = 새 캐시 이름, activate 에서 옛 캐시 삭제 | 셸 파일 목록 |
+| 고정 TTL + 주기 타이머 | `mcp-dual/src/shim.ts:530`–`:537` | 30분 경과 + 60초 틱 + `DELETE` | **상한 없음** |
+| 지연 TTL + 재연결 무효화 | `ui.html:4031`–`:4078`, `:1955` | 60초 경과(접근 시) / 데몬 재연결 | 피커당 1배열 |
+| 쓰기 시 무효화 | `inspector.ts:166`, `:231`, `:239` | `record()`·`clear()` | 프레임 400 |
+| 접근 시 sweep(lazy TTL) | `api.rs:799`·`:907`, `channel.rs:1520`·`:1528`, `idempotency.rs:87` | 다음 삽입·요청에서 `retain` | idempotency 4,096 |
+| 설정값 키 대조 | `api.rs:537`–`:541` | 설정 원문 변경 = 즉시 미스 | 1칸 |
+| 지문 + TTL + 명시 삭제 | `discover.rs:102`, `lifecycle.rs:846` | 레포 지문 불일치 / TTL / 레포 변경 | 인기 200 |
+| 연결 상태 확인 후 교체 | `commands.rs:766`·`:773`·`:859` | `is_closed()` | 1개 |
+| 실패 보고 + 스스로 상한 | `storage.ts:30`–`:35`, `notes.js:12`–`:13`, `:69` | 저장 실패 시 `saved=false`·`SaveOutcome` | 2,000자·500개 |
+| stale 플래그 + 재시도 | `useRecent.ts:5`–`:6`, `:25`, `:55`–`:56` | 45분 초과 = 경고, 30분 갱신, 실패 시 마지막 성공 유지 | 1개 |
+
+표에서 보면 **타이머로 지우는 곳은 1곳(`shim.ts`)뿐이고**, 나머지 만료는 전부 접근 시점 검사(lazy)나 쓰기 시점·이벤트 시점입니다. 이는 Node CLI·데스크톱 앱·서버리스처럼 프로세스가 짧거나 유휴 시간이 긴 환경에 맞는 선택이고, 그 대가로 **만료된 항목이 다음 접근까지 메모리에 남습니다**. 상한이 `retain` 주기보다 먼저 걸리는 경우는 `IdempotencyCache`(4,096)뿐입니다.
+
+## 10. 결함 후보와 오탐 — 12건 검토, 실제 8·오탐 4
+
+기계적 후보(무제한 컨테이너, TTL 있으나 정리 없음, 저장소 `try` 밖, 문자열 키 연결)를 코드로 하나씩 읽어 분류한 결과입니다. 상세표는 스크립트 `[CAND]` 블록에 그대로 출력됩니다.
+
+**실제 후보 8건 (우선순위 순).**
+
+1. **`damon-agent-core/src/ui.html:1395` `subagentEls` — 장기 탭에서 DOM 카드가 쌓입니다.** `const subagentEls = new Map()` 은 서브에이전트 ID → DOM 카드를 보관하고(`:2309`·`:2325`), **`clear()` 하는 곳이 한 곳도 없습니다**. 같은 파일 `toolEls` 는 세션 생성·메시지 로드·세션 삭제·연결 재설정 4곳(`:2797`·`:3110`·`:3132`·`:3382`)에서 비웁니다. 세션을 오가며 서브에이전트 이벤트가 올 때마다 새 카드가 `log` 에 붙고 `subagentEls` 에 남으므로, 오래 열어 둔 탭(또는 자주 세션을 바꾸는 사용)에서 분리된 DOM 노드가 참조된 채 남습니다. **한 줄 수정** — `loadMessages` 의 `toolEls.clear()`(`:3132`) 옆에 `subagentEls.clear()` 를 추가하고, 같은 파일의 세션 전환 경로 4곳에 맞춥니다. 트레이드오프 없음.
+2. **`mcp-dual/src/shim.ts:523` `sessions` — TTL 은 있으나 크기 상한이 없습니다.** 30분 TTL 청소 타이머(`:531`)가 있지만, 새 세션은 `initialize` 마다 `shim_<uuid>` 로 무조건 생깁니다(`:592`–`:601`). 정상 클라이언트라면 세션 수는 동시 클라이언트 수만큼이지만, 악의적이거나 버그 난 클라이언트가 초기화를 반복하면 30분 동안 무한히 늘어납니다. 세션 객체가 작아(타임스탬프 + `clientInfo`·`capabilities` 사본) 심각도는 낮지만 **상한(예: 4,096)과 상한 초과 시 가장 오래된 세션 evict**가 `IdempotencyCache` 수준으로 있으면 좋습니다. 트레이드오프: evict 된 세션의 다음 요청은 404(`:578`–`:582`)라 클라이언트가 재초기화해야 합니다 — 상한을 크게 잡고 404 메시지에 안내를 붙이면 됩니다.
+3. **`damon-agent-core/src/ui.html` 스토리지 23/25 콜이 `try` 밖 — 세션 토큰 포함.** `sessionStorage.getItem("damon_token")`(`:1396`), `localStorage.getItem("damon_device_token")`(`:1832`), 테마·알림·기기 이름까지 모두 `try` 없이 부릅니다. 저장소가 막힌 환경(샌드박스 iframe·일부 프라이빗 모드·용량 초과)에서 `setItem` 이 던지면 UI 초기화 스크립트 전체가 거기서 멈춥니다. 이 파일은 그 자체가 249KB 인라인 스크립트라 `storeGet(key)`·`storeSet(key, value)` 래퍼 2개(각각 `try/catch`)로 감싸고 25곳을 바꾸는 것이 정석이고, 최소 패치는 `setItem` 10곳(`:1435`·`:1438`·`:3482`–`:3486`·`:3804`–`:3805`·`:3950`·`:3959`·`:3962`·`:4465`)만이라도 감싸는 것입니다. 트레이드오프: 인라인 스크립트 수정이라 테스트가 없고, 래퍼 도입 시 "저장 실패"를 조용히 무시할지 사용자에게 알릴지 정해야 합니다(테마·알림은 무시, 토큰은 "세션에만 유지" 안내).
+4. **`assignment-map` 3사이트 — 같은 리포의 관례에서 어긋난 곳.** `App.jsx:36` 의 `getItem('am-recent')` 은 `try` 안인데 같은 파일 `:44` 의 `setItem('am-recent', …)` 만 밖이고, `Calendar.jsx:42`·`:47` 은 `getItem`·`setItem` 둘 다 밖입니다. 리포의 다른 파일(`guideProgress.js:17`·`starred.js:24`·`statuses.js:43`·`presets.js:54`·`Opportunities.jsx:198`)은 모두 `try { … } catch { /* 사생활 모드 */ }` 로 감싸므로, 이 3곳은 누락입니다. 트레이드오프 없음(3줄).
+5. **`damon-chat-desk/src/lib/desk.ts:1158`–`:1163` — `getItem`·`JSON.parse` 가 `try` 밖.** `checkPairing()` 에서 `this.storage?.getItem('damon-desk.pairing')` 뒤 바로 `JSON.parse(stored)`(`:1163`)를 합니다. 같은 파일 `loadDemoMemory()`(`:359`–`:366`)는 `try` 안이므로 역시 누락입니다. 손상된 값이 들어 있으면 예외가 호출자로 전파됩니다. 트레이드오프 없음.
+6. **`ballroom/public/index.html:139`·`:141` — 오너 토큰을 `localStorage` 에, 그리고 `try` 없이.** `localStorage.getItem('ballroom:token')`/`setItem` 이 인라인 스크립트에 있고 `try` 밖입니다. 토큰을 `localStorage` 에 두면 XSS 한 번으로 영구 탈취가 가능하고(세션 저장소·메모리보다 오래 남음), 입력 필드 값을 저장하는 경로에서 쿼터·프라이빗 모드 예외도 그대로 터집니다. 트레이드오프: `sessionStorage` 로 옮기면 탭을 닫으면 토큰이 사라져 다시 입력해야 합니다 — 로컬에 띄우는 보드 도구라면 수용 가능하고, `try/catch` 는 비용 0입니다.
+7. **`spec-studio/apps/web/src/model/storage.ts:45` `removeItem` 만 `try` 밖.** `loadProject`(`:17`)·`saveProject`(`:34`)는 `try` 안이고 쿼터 실패를 `SaveOutcome` 으로 보고하지만, `clearStoredProject()` 의 `removeItem` 만 밖입니다. 저장소가 막힌 환경에서 "초기화" 버튼이 던질 수 있습니다. 트레이드오프 없음(한 줄).
+
+**오탐과 저위험 4건.**
+
+- **`plugin-tools/plugins/plugin-eval/src/core/baseline.js:25` `cachedBaseline`** — 모듈 레벨 메모라 TTL·무효화가 없지만 CLI 프로세스 수명 전체가 좁은 1회 실행이므로 무해합니다. 다만 같은 틱에 두 번 부르면 둘 다 계산합니다(inFlight 없음) — 우선순위 낮음.
+- **`agent-lounge/runtime/node.ts:58` 자산 `Map`** — 상한·TTL 이 없지만 `readFileSync` 가 성공한 **존재하는 파일만** `cache.set`(`:70`)하므로 크기는 자산 디렉터리 파일 수로 유한합니다(없는 경로를 요청해도 캐시에 쌓이지 않음). 프로세스 중 자산 파일이 바뀌면 재시작까지 옛 내용이 나온다는 점만 주의.
+- **`damon-agent-core/src/rpc/turn.rs:147` 키 `{session_id}:{method}:{k}`** — 문자열 연결 키라 이론상 충돌을 따져야 하지만, `session_id` 는 서버가 만든 UUID·`method` 는 고정 상수(`turn.start`/`turn.steer`)·구분자 `:` 가 들어갈 자리가 없습니다. JS 의 `Map` 키에서 문자열 연결(`+`)을 쓰는 곳은 **0** 입니다(템플릿 키는 `file:${rel}`·`symbol:${rel}#${name}` 같은 노드 키).
+- **`sqlite-graph-mcp/src/indexer.ts:830` `symbol:${rel}#${name}`** — 캐시 키가 아니라 DB 노드 키입니다. 경로에 `#` 이 들어간 파일이면 이론상 `rel#name` 파싱이 갈릴 수 있지만, 키는 단순 문자열 동등 비교에만 쓰이고 파싱하지 않습니다(`:979` 도 같은 형태).
+
+## 11. 눈에 띄는 사례 — 긍정 8가지
+
+**1) `damon-agent-core/src/stream-reveal.js:352` — 개수·문자 수 이중 상한 LRU.** 키 `JSON.stringify([lang, code])`, 히트 시 `delete`→`set` 재삽입(`:361`–`:362`), `while (cache.size >= lim.entries || characters + key.length > lim.characters)`(`:368`), `entries: 32`·`characters: 256000` 기본값(`:353`), `entries: 0` 이면 비활성, oversized 블록 미저장. 테스트가 `entries: 1` LRU 순서·`characters: 10` oversized·`entries: 0` 비활성 3경우를 고정합니다(`npm/stream-reveal.test.mjs:342`–`:358`). 캐시 하나에 상한·LRU·비활성 스위치·테스트·출처 주석까지 다 있는 유일한 곳입니다.
+
+**2) `damon-chat-desk/src/lib/sw.ts` — 콘텐츠 해시로 버스팅하는 셸 캐시.** `SHELL_CACHE_PREFIX`(`:18`) + FNV-1a 콘텐츠 해시 8 hex(`pwa-build.ts:34`–`:46`, `:64`), `NEVER_CACHE` 5조각(`:23`), activate 에서 `staleShellCaches`(`:38`) 삭제(`:127`), install `cache: 'reload'`(`:118`), `navigate` 는 `index.html`(`:66`–`:69`), 사용자 수락 `SKIP_WAITING`(`:132`–`:135`)과 30분 업데이트 확인(`pwa.ts:121`). "API 는 절대 캐시하지 않는다"는 주석(`:5`–`:7`)과 `decideFetch` 의 origin·scope·메서드·확장자 검사(`:52`–`:73`)가 서로 맞아떨어지고 `sw.test.ts` 가 가짜 `CacheStorage` 로 구동합니다.
+
+**3) `damon-agent-core/src/idempotency.rs:70` — TTL·상한·sweep·evict·fail-open 없는 `forget`.** 24h TTL(`:27`), 4,096 상한(`:32`), `begin` 마다 sweep(`:87`–`:89`, `:145`–`:152`), 상한에서 가장 오래된 항목 evict(`:94`–`:101`), `InFlight`/`Done` 2상태(`:36`–`:43`), 실패 시 `forget`(`:124`–`:126`), 테스트 6개(`:154`–`:222`). 키별 TTL·상한·동시성(같은 키 동시 요청)을 한 자료구조로 해결한 모범입니다.
+
+**4) `skills_hub/discover.rs:102` — 지문+TTL 디스크 캐시 + 명시 무효화.** `cache_fresh` 가 파싱·지문·TTL 3조건(`:102`–`:113`), TTL 1h·1h·6h(`:29`–`:31`), 인기 200개 상한(`:35`·`:461`), 레포 변경 시 파일 삭제(`lifecycle.rs:846`·`:868`), 비공개 원자 쓰기(`:284`). 프로세스를 넘어 사는 캐시에 "무엇이 바뀌면 미스인가"를 지문으로 못박았습니다.
+
+**5) 저장소 방어의 모음 — probe·quota 보고·자체 상한·스키마 검증.** `safeStorage()` 프로브(`persistence.ts:61`–`:65`, 1바이트 쓰고 지워 막힌 저장소를 걸러냄), `SaveOutcome` 으로 쿼터 실패를 사용자에게 보고(`storage.ts:29`–`:35`), `notes.js:12`–`:13` 의 2,000자·500개 상한과 `__proto__` 거부(`:14`), `skelekit` `PREFIX` + `try/catch`(`store.ts:21`·`:29`·`:41`·`:43`), `backup.js` 의 `BACKUP_VERSION = 1`·`merge`/`replace` 모드(`:22`·`:35`–`:38`)와 쓰기 실패 시 실패한 키만 보고(`:258`).
+
+**6) `ui.html:4031` 피커 캐시 — inFlight dedupe + 실패 시 stale 유지 + 재연결 무효화.** `slashCache`·`fileCache`·`promptLibCache` 셋이 같은 모양 `{status, entries, fetchedAt, inFlight}`(`:4032`·`:4477`), 진행 중이면 프로미스 재사용(`:4036`·`:4057`·`:4486`), 실패 시 직전 `entries` 반환(`:4048`–`:4049`), 재연결에서 `fetchedAt=0`(`:4075`–`:4078`, `:1955`). `inFlight` 주석 `:4046`–`:4048` 이 "정산된 프로미스를 계속 돌려주면 안 된다"는 함정까지 적어 두었습니다.
+
+**7) `confluence-studio/src-tauri/src/commands.rs:762` 이중 확인 잠금 + 닫힘 확인, `bwrap.rs:57` TTL 재프로브.** `ensure_damon` 은 read 잠금 빠른 경로(`:763`–`:769`) → write 잠금 재확인(`:771`–`:777`) → 연결·펌프 1회 → 교체, `is_closed()` 로 죽은 클라이언트를 거르고 `:859` 에서 정리. `bwrap` 은 `OnceLock<Mutex<Option<(Instant, DriverStatus)>>>`(`:57`)에 30초 TTL(`:41`·`:61`)을 걸어 "드라이버가 나중에 설치돼도 데몬 재시작 없이 적용"되게 합니다(주석 `:49`–`:55`).
+
+**8) `ksponco-goldentime/src/hooks/useRecent.ts` — 헤더 없이 앱이 소유하는 SWR.** 30분 갱신(`:5`·`:55`), 45분 stale 경고(`:6`·`:25`), 60초 나이 틱(`:56`–`:58`), `visibilitychange` 즉시 갱신(`:61`), 10초 타임아웃·`AbortController`(`:31`–`:35`), 실패 시 마지막 성공 이력 유지 + `refreshError`(`:51`–`:52`), `fetch(url, { cache: 'no-store' })`(`:35`). `useParking.ts:25` 의 `inFlight` ref 로 동시 요청도 막습니다.
+
+## 12. 개선 후보와 트레이드오프 8가지
+
+1. **`ui.html:1395` `subagentEls` 를 세션 전환 때 비우기.** `loadMessages` 의 `toolEls.clear()`(`:3132`) 옆에 `subagentEls.clear()` 한 줄, 세션 전환 경로(`:2797`·`:3110`·`:3382`)에도 같은 호출. 트레이드오프: 없음(서브에이전트 카드는 그 세션의 메시지 로그와 함께 사라져야 맞음).
+2. **`ui.html` 스토리지 호출을 래퍼 `storeGet`/`storeSet` 2개로 감싸기.** 25곳 중 `setItem` 10곳·`getItem` 8곳·`removeItem` 7곳을 `try/catch` 래퍼로 바꿉니다. 최소안은 `setItem` 만이라도 감싸는 것(쿼터·프라이빗 모드 예외가 UI 초기화를 멈추지 않게). 트레이드오프: 테스트가 없는 인라인 스크립트 수정이고, 실패 시 동작(테마는 무시, 토큰은 메모리 유지 + "이 탭에서만 로그인 유지" 안내)을 정해야 합니다.
+3. **`mcp-dual/src/shim.ts:523` 세션 `Map` 에 상한 두기.** `IdempotencyCache` 처럼 `MAX_SESSIONS`(예: 4,096)와 상한 초과 시 `lastUsedAt` 최소 항목 evict. 트레이드오프: evict 된 세션의 요청은 404(`:578`–`:582`)라 클라이언트가 `initialize` 부터 다시 해야 합니다 — 정상 클라이언트 수는 수백을 넘지 않으므로 상한을 크게 잡고 404 본문에 "session expired — re-initialize" 안내를 붙이면 됩니다.
+4. **`assignment-map` 3곳·`spec-studio` 1곳·`damon-chat-desk` 1곳의 `try` 누락 메우기.** `App.jsx:44`, `Calendar.jsx:42`·`:47`, `storage.ts:45`, `desk.ts:1158`–`:1163`. 리포 안 다른 파일이 이미 쓰는 패턴(`try { … } catch { /* 사생활 모드 */ }`)과 같게 맞추는 것이라 비용 5줄. 트레이드오프: 없음.
+5. **`ballroom/public/index.html:139`·`:141` 토큰 저장 위치·가드.** `try/catch` 는 바로, `localStorage` → `sessionStorage` 또는 메모리 유지(탭을 닫으면 재입력)로 옮기면 XSS 탈취 창이 줄어듭니다. 트레이드오프: 새로고침·탭 복원 시 토큰 재입력이 필요해집니다 — 보드 도구의 사용 빈도를 보고 결정.
+6. **정적 JSON·자산에 조건부 요청 또는 해시 파일명은 "지금은 불필요".** `ksponco-goldentime` 의 `data/realtime-history.json` 류는 30분마다 바뀌고 `cache: 'no-store'` 로 이미 항상 새로 받습니다. `ETag`/`If-None-Match` 를 붙이면 304 로 바이트를 아낄 수 있지만 Vercel 정적 호스팅의 기본 ETag 가 이미 있으므로(코드 0), 클라이언트가 `no-store` 를 푸는 대신 `stale-while-revalidate` 헤더를 쓰는 쪽이 더 큰 변경입니다. 트레이드오프: 헤더 기반 SWR 은 `no-store` 보다 복잡하고, 데이터가 30분 주기면 이득이 작습니다.
+7. **`plugin-tools/plugins/plugin-eval/src/core/baseline.js:25` `cachedBaseline` 에 inFlight 프로미스.** 지금은 `cachedBaseline` 이 객체라 동시 호출 둘이 모두 계산합니다(같은 비용, 결과 동일). `let cachedBaseline: Promise | null` 로 바꾸면 중복 계산을 막지만, CLI 1회 실행에서 병렬 호출을 하는 곳이 있는지 확인이 먼저입니다. 트레이드오프: 코드 3줄, 실익 낮음.
+8. **`IdempotencyCache` 의 sweep 비용은 그대로 둬도 됩니다.** `begin` 마다 `HashMap::retain` 으로 O(n) 이지만 상한 4,096·엔트리당 수십 바이트라 요청당 마이크로초 수준이고, 대신 별도 타이머·락이 없습니다. 트레이드오프: 키가 많은 날엔 sweep 이 `begin` 지연에 섞이므로, 필요해지면 "삽입 후 N회마다 sweep"으로 바꾸는 선택지가 있지만 지금은 과설계입니다.
+
+## 13. 개선 우선순위 10줄
+
+1. `damon-agent-core/src/ui.html:1395` `subagentEls.clear()` — 세션 전환·메시지 로드 4경로(`:2797`·`:3110`·`:3132`·`:3382`) 중 최소 `loadMessages`(`:3132`)부터.
+2. `damon-agent-core/src/ui.html` 스토리지 래퍼 — `setItem` 10곳 우선(쿼터·프라이빗 모드 예외), 이어 `getItem`·`removeItem`.
+3. `mcp-dual/src/shim.ts:523` 세션 `Map` 상한(예: 4,096) + 오래된 세션 evict, 404 안내 문구.
+4. `assignment-map/web/src/App.jsx:44` `setItem` 을 같은 파일 `:36` 처럼 `try` 로.
+5. `assignment-map/web/src/views/Calendar.jsx:42`·`:47` `getItem`·`setItem` 을 `try` 로.
+6. `damon-chat-desk/src/lib/desk.ts:1158`–`:1163` `getItem`·`JSON.parse` 를 `try` 로.
+7. `spec-studio/apps/web/src/model/storage.ts:45` `removeItem` 을 `try` 로.
+8. `ballroom/public/index.html:139`·`:141` `ballroom:token` — `try` + `sessionStorage`/메모리 전환 검토.
+9. `plugin-tools/plugins/plugin-eval/src/core/baseline.js:25` `cachedBaseline` inFlight 프로미스(선택 — 병렬 호출 확인 후).
+10. 정적 데이터 `ETag`/`stale-while-revalidate` 는 보류 — `no-store`+stale 플래그가 이미 일관됨(`useRecent.ts:5`–`:6`, `sw.ts:116`–`:118`).
+
+## 14. 검증 방법과 한계
+
+- **범위**: 2026-12-24 00시 15분경 KST, `developjik` 공개·비포크 리포 29개 기본 브랜치 `HEAD` — `Classy` `eb87864`(아카이브) · `agent-ball` `95bc496` · `agent-eye` `dc86884` · `agent-lounge` `8aa0edd` · `agent-ui-guard` `86d511f` · `agentleak` `e6c19f5` · `assignment-map` `fe4c1e9` · `ballroom` `a5b54f1` · `confluence-export-desktop` `4b1e055` · `confluence-studio` `f5e750d` · `damon-agent-core` `236f041` · `damon-chat-desk` `bbf0d74` · `developjik` `c950b0a` · `developjik-bootcamp-archives` `adce651` · `developjik-examy-archives` `99fe03b` · `developjik.dev` `e6aee21` · `harness-bench` `00d4c26` · `homebrew-tap` `a12e9e9` · `ksponco-goldentime` `81ffe26` · `livesay` `d2d3ccf` · `mcp-dual` `04d2c82` · `notify-action-hub` `59c230f` · `plugin` `8ce937e` · `plugin-tools` `824245d` · `proofshot` `f5bb449` · `skelekit` `9743580` · `spec-studio` `6cebcbd` · `sqlite-graph-mcp` `45db35b` · `streamscope` `cab5e71`.
+- **확인 방법**: 29개 리포를 §2의 `pinned-repos.txt` SHA로 얕게 클론해 체크아웃하고, §2 코드 블록에서 `ep59_audit.py`(1,062줄)를 그대로 추출해 실행한 **160줄 출력**이 본문 수치와 줄 단위로 일치함을 확인했습니다 — 핵심 줄은 `[SCOPE] pinned repos 29 | HEAD SHA verified 29/29 | mismatch []`, `[SCOPE] tracked files 2941 | non-vendor entries 2724 (files 2708, submodule dirs 16) | buckets {…}`, `[SCOPE] code files 1395 {…} | lines 298487 | bytes 12007733 | repos with prod code 24`, `[JS-MEM] new Map 249 … | new Set 453 … | new WeakMap 0 | new WeakSet 0`, `[JS-CACHE] explicit cache implementations 7 …`, `[STORAGE] total direct calls 67 | guarded 37 | unguarded 30`, `[STORAGE] keys 30 {'local': 25, 'session': 5} | versioned 4 | namespaced 29 | bare 1`, `[FW] useMemo 36 in 20 files / 6 repos | … useCallback 54 … | useSyncExternalStore 4 … | React.memo 0`, `[HTTP] Cache-Control literal sites 31 in 16 files | values {…}`, `[RUST-MEM] HashMap 235 … OnceLock 33 … LazyLock 10 …`, `[CAND] reviewed 12 | {'fp': 4, 'real': 8} | bad 0` 중 하나하나입니다. `PYTHONHASHSEED` 0·1·42·12345로 네 번 돌린 출력의 sha256 이 `0c67ad05e79a07dc1cebe39b7ce59b8aca419a60e2500d5a9de82339c2a7599b` 로 동일했습니다. `[CHECK]` **18/18 True**, 인용 131줄·저장소 키 30줄·캐시 표 15줄·후보 표 12줄이 모두 `bad 0` 입니다.
+- **확인하지 못한 것·한계**: (1) **정적 분석**입니다 — 코드를 실행해 캐시 적중률·런타임 빈도를 재지 않았고, “호출 사이트” 수이지 호출 빈도가 아닙니다. 의존성 설치 뒤 생성물(`dist/`·`node_modules/`·`target/`)은 보지 않았습니다. (2) **`try` 가드 판정은 어휘적**입니다 — 호출이 `try { … }` 블록 안에 문자 그대로 있는지만 봅니다. `try` 안에서 부르는 헬퍼 함수 안의 호출은 그 함수 본문에 `try` 가 없으면 밖으로 셉니다(그래서 헬퍼 경유 13곳을 따로 셌습니다). `try` 블록 안에서 비동기 `.then()` 콜백이 나중에 실행되는 경우도 "안"으로 셉니다. 반대로 `typeof localStorage` 같은 존재 확인은 호출이 아니라 식별자 수에 들어갑니다. (3) **인라인 스크립트는 정규식으로 추출**했습니다 — `src` 없는 `<script>` 블록 중 `type` 이 importmap 등이 아닌 20블록(18파일)만이고, `innerHTML` 로 주입되는 `<script>`·동적 `new Function` 은 밖입니다. `.astro` 의 `<script>`(빌드 시 번들)도 추출 대상이 맞습니다. (4) **저장소 키 30개는 수작업 목록**입니다 — 상수(`NOTES_KEY`)를 거쳐 쓰는 키는 정의 줄에서 확인했고, 계산으로 만들어내는 키(`skelekit:`+key, `am-`+id 같은 동적 키)는 접두사 단위로 셉니다. `__damon_probe__` 는 일회성 프로브라 30개에서 뺐습니다. (5) **캐시·후보 분류는 판단**입니다 — "cache" 이름이 없어도 캐시인 것(`inspector.ts` 스냅샷, `ui.html` 피커)을 넣었고, 반대로 이름이 화려해도 캐시가 아닌 것(`rate_buckets`, `LogRing`, `byId`)을 뺐습니다. `Classy` vendored 2파일은 분석 JS 1,092파일에서 빠져 있고 그 둘의 `localStorage` 4곳은 §2에만 적었습니다. (6) **개선 후보의 성능·보안 효과는 추정**입니다 — `subagentEls` 누수는 코드 상 무한 증가만 확인했고 실제 메모리 증가량은 측정하지 않았습니다.
