@@ -1,0 +1,1116 @@
+---
+title: '자식 프로세스·셸·시그널·종료 처리 횡단 실측기 — 29개 리포 child_process 133곳(프로덕션 27)·Rust Command 29·Python subprocess 36, shell:true 1·그룹 kill 2·kill_on_drop 5'
+date: '2026-12-23'
+description: '2026-12-23 15시 15분경 KST에 developjik 공개·비포크 리포 29개(아카이브 Classy 포함)의 기본 브랜치 HEAD SHA를 고정해 자식 프로세스·셸 실행·환경 전파·시그널·종료 처리를 정적으로 실측했습니다. 추적 파일 2,938개 중 벤더·생성물을 뺀 비벤더 항목 2,721개(파일 2,705·서브모듈 16) 가운데 코드 파일 1,395개(프로덕션 849·테스트 442·스크립트 78·데모 26) 298,487줄·12,007,733바이트를 읽었고, 프로세스를 실제로 띄우는 리포는 17곳(프로덕션 코드 9곳)입니다. JS/TS는 72개 파일이 node:child_process를 import해 호출 지점이 133곳(프로덕션 27·스크립트 34·테스트 72)이고, execFile 28·execFileSync 44·spawnSync 39·spawn 19·execSync 3이며 exec·fork는 0곳입니다. 옵션은 timeout이 19곳(프로덕션 2: harness-bench git 120초 기본·plugin-builder dry-run 30초), maxBuffer가 12곳(프로덕션 7: 4MiB~512MiB), killSignal 0곳, stdio 48곳(프로덕션 15), env 28곳(프로덕션 9 — 전부 부모 환경 전체를 상속하고 필터링은 0곳), cwd 66곳(프로덕션 12)입니다. detached:true와 프로세스 그룹 SIGKILL(process.kill(-pid))은 harness-bench의 spawn.ts·testrun.ts 두 곳뿐이고, shell:true는 mcp-dual/src/stdio.ts:78 한 곳, execSync 문자열 셸은 3곳(assignment-map web 빌드 2·plugin-builder 1), /bin/sh -c는 harness-bench/src/testrun.ts:65 한 곳, 변수로 받은 sh -c는 plugin-builder dry-run.js:22 한 곳입니다(JS 셸 6사이트). 자식 이벤트 리스너는 exit 10·close 8·error 12줄, .kill( 18곳(프로덕션 7), setTimeout 35줄(프로덕션 7)이고, process.env 언급은 child_process 파일에서 56회입니다. Rust는 damon-agent-core 한 리포의 14개 파일(프로덕션 9·테스트 5)에서 Command::new 29곳(std 19·tokio 10, 프로덕션 22), .arg 19·.args 23·.env 5·.envs 1·.env_clear 0·.env_remove 0·.current_dir 1, Stdio::piped 13·Stdio::null 13·Stdio::inherit 0, .kill_on_drop(true) 7곳(프로덕션 5)·process_group(0) 5곳·.spawn() 9곳(프로덕션 7)·.output() 11·.status() 9·.wait() 8·.try_wait( 4·.kill() 7·.start_kill( 3·libc::kill 4·taskkill 1이며, 셸 경유는 sh -c 1(config.rs:283)·cmd /C 3(service.rs)·windows_batch의 cmd.exe /c 배치 실행 1(transport.rs:175)입니다. Python은 20개 파일이 subprocess를 import해 호출 36곳(run 23·Popen 13, 프로덕션 5·스크립트 7·테스트 24)이고 shell=True 0곳·timeout= 키워드 3곳(전부 스크립트)·env= 20곳·cwd= 20곳·check=True 10곳·text=True 12곳·encoding= 1곳·capture_output 11곳이며, timeout 없이 부르는 곳이 33곳(20 run + 13 Popen)입니다. start_new_session 3곳·os.killpg 3곳(스크립트·테스트), terminate 14·kill() 8·wait(timeout=) 13, bash -c 2(test_runner.py), shutil.which 5·sys.executable 8이며, 환경 구성은 os.environ.copy 12곳·**os.environ 4곳·허용목록 limited_env 1곳(smoke_built_apps.py)·API 키 pop 8줄(4파일)입니다. 대표 주의 후보로 mcp-dual stdio의 shell:true·전체 env 상속과 셸 자식만 죽이는 close, plugin-eval benchmark의 무타임아웃 spawn과 무제한 출력 누적, plugin-eval metric-packs의 무타임아웃 spawnSync, ballroom runner의 프로세스 그룹 없는 SIGTERM/SIGKILL과 BALLROOM_TOKEN 환경 전달, damon-agent-core의 env_clear 0(부모 환경 상속), plugin-builder·assignment-map 빌드의 execSync 문자열 셸, watchdog의 PATH 의존 node 호출, streamscope record-demo의 try/finally 없는 kill을 정리했습니다.'
+tags: ['프로세스', 'Node.js', 'Rust', '보안', '신뢰성']
+series: 'build-logs'
+seriesPart: 56
+---
+
+# 자식 프로세스·셸·시그널·종료 처리 횡단 실측기 — 29개 리포 child_process 133곳(프로덕션 27)·Rust Command 29·Python subprocess 36, shell:true 1·그룹 kill 2·kill_on_drop 5
+
+[보안 코딩·공격 표면 횡단 실측기](/posts/appsec-coding-patterns-cross-repo-audit)(EP 49)가 셸 인젝션을 한 줄로 지나갔고, [비동기·동시성·리소스 정리 횡단 실측기](/posts/async-concurrency-cleanup-cross-repo-audit)(EP 50)가 `AbortController` 13곳과 Rust `spawn` 71곳(HTTP·태스크 포함)을 셌다면, 이번 EP 56은 코드가 **다른 프로그램을 실제로 어떻게 띄우고, 무엇을 물려주고, 어떻게 거두는지**만 셉니다 — `node:child_process` 133호출(프로덕션 27), Rust `Command::new` 29, Python `subprocess.run`/`Popen` 36, 그래서 `shell:true` 1곳·`execSync` 3곳·`/bin/sh -c` 1곳·그룹 SIGKILL 2곳·`kill_on_drop` 7곳(프로덕션 5)·`Stdio::piped` 13줄·`env_clear` 0곳·Python `timeout=` 3곳입니다.
+
+[CLI·설정·종료 코드 횡단 실측기](/posts/cli-config-exit-code-cross-repo-audit)(EP 48)가 `process.exit` 54곳과 종료 코드 문서화를 다뤘고, [파일시스템·원자적 쓰기·권한·경로 이식성 횡단 실측기](/posts/filesystem-atomic-writes-temp-permissions-cross-repo-audit)(EP 54)가 `rename`·`fsync`·`mkdir` 를, [HTTP 클라이언트·네트워크 회복성·서버 경계 횡단 실측기](/posts/http-client-resilience-server-boundary-cross-repo-audit)(EP 55)가 `fetch` 149곳과 `listen` 13곳을 셌다면, 여기서는 **프로세스의 생애주기**(인자 배열 vs 셸 문자열, `env` 상속·오버레이·제거, stdio 파이프와 출력 상한, 타임아웃·시그널·자식 트리 정리, 실행 파일 탐색)만 봅니다. EP 49가 센 셸 인젝션 1건은 같은 `spawn`/`execSync` 지점을 생명주기 맥락에서 다시 확인하는 데만 씁니다.
+
+이 글은 2026년 12월 23일 15시 15분경(KST)에 `developjik` 공개·비포크 리포 **29개**(아카이브 `Classy` 포함)의 기본 브랜치 `HEAD`를 SHA로 고정해 얕게 클론하고, 벤더·생성물을 뺀 비벤더 항목 **2,721개**(파일 2,705·서브모듈 16) 가운데 **코드 파일 1,395개**(프로덕션 849·테스트 442·스크립트 78·데모 26, **298,487줄·12,007,733바이트**)를 정적으로 읽어 쓴 기록입니다. 분류 규칙(`prod`/`test`/`script`/`demo`/`doc`)과 벤더 제외는 EP 51~55와 같고, EP 55에서 HTTP 집계만 따로 뺐던 `Classy` 의 vendored 브라우저 번들 2파일(`RTC_Socket.js`·`RTC_Multiconnection.js`)은 이번 주제의 패턴(`child_process`·`subprocess`·`Command::new`)을 하나도 포함하지 않아 **따로 빼지 않았습니다**. 프로덕션 코드가 있는 리포는 **24곳**이고, 그중 프로세스를 실제로 띄우는 리포는 **17곳**(프로덕션 코드 9곳: `agent-ball`·`assignment-map`·`ballroom`·`damon-agent-core`·`harness-bench`·`mcp-dual`·`plugin-tools`·`proofshot`·`sqlite-graph-mcp`)입니다. EP 55 스냅샷(12-23 12:30 KST)과 비교하면 `developjik.dev`(EP 55 글 머지 #129 `462e8b3→8eb5551`)와 `ksponco-goldentime`(실시간 주차현황 스냅샷 `94fb31a→e8142ba`) 두 곳의 SHA만 바뀌었고 — 바뀐 파일은 MDX 1개와 JSON 1개라 — 코드 1,395파일·298,487줄·12,007,733바이트는 EP 55와 같습니다(추적 파일은 2,937→2,938, 비벤더 항목은 2,720→2,721). 모든 수치는 §2의 스크립트 하나로 다시 나옵니다.
+
+결론부터 말하면 이렇습니다. **JS 생태계는 argv 배열과 동기 호출을 기본으로 하고, 시간 제한·출력 상한·트리 정리는 거의 한 리포가 혼자 합니다.** `child_process` 133호출 중 `exec`·`fork` 는 0곳이고 `execFile`·`execFileSync`·`spawnSync` 가 111곳(83.5%)이라 셸을 피하는 기본기는 갖췄지만, **`timeout:` 옵션은 19곳 중 프로덕션 2곳**뿐이고 **`maxBuffer` 는 12곳 중 프로덕션 7곳**입니다. 프로덕션에서 `detached:true` 와 `process.kill(-pid)` 로 프로세스 그룹 전체를 SIGKILL 하는 곳은 **`harness-bench/src/drivers/spawn.ts:26`·`src/testrun.ts:65` 두 곳뿐**이고, `ballroom` 러너는 SIGTERM 3초→SIGKILL 1초의 그레이스는 갖췄어도 직접 자식만 시그널합니다(§9-5). **셸 경유는 6사이트**입니다 — `mcp-dual/src/stdio.ts:78` 의 `shell: true` 1곳, `assignment-map/web/scripts/build.mjs:15`·`:85` 와 `plugin-tools/plugins/plugin-builder/build/core/cli.js:449` 의 `execSync` 문자열 3곳, `harness-bench/src/testrun.ts:65` 의 `/bin/sh -c` 1곳, `plugin-tools/plugins/plugin-builder/build/core/dry-run.js:22` 의 지역 변수 경유 `sh -c "command -v …"` 1곳 — 이고, `execSync` 3곳의 인자(템플릿 보간 1곳 포함)는 모두 상수·정적 문자열이거나 내부 상수 호출부뿐이라 실제 인젝션 경로는 없지만 패턴으로 남습니다. **환경 변수는 JS 프로덕션 9곳 전부가 부모 환경 전체를 상속**하고(스프레드 6 + `process.env` 를 담은 변수 3), 필터링·화이트리스트는 **0곳**, `killSignal` 지정도 **0곳**입니다. Python 36호출은 `shell=True` 0곳·`timeout=` 3곳(모두 스크립트)이고, 33곳(20 `run` + 13 `Popen`)이 타임아웃 없이 `wait`·수동 종료에 기대며, 유일한 환경 허용목록 필터는 `confluence-export-desktop/scripts/smoke_built_apps.py:32` 의 `limited_env()` 하나입니다. **Rust `damon-agent-core` 는 이 생태계에서 가장 촘촘합니다** — 프로덕션 7개 `spawn` 모두 `kill_on_drop(true)`·`process_group(0)`(Unix)·pgid SIGKILL 또는 `taskkill /T /F`(Windows)·Job Object kill-on-close 중 하나 이상으로 거두고, 5개가 `tokio::time::timeout`/`tokio::select!` 또는 `try_wait` 폴링으로 데드라인을 겁니다. 다만 **`.env_clear()`·`.env_remove()` 가 코드 전체에서 0곳**이라 자식 에이전트 CLI는 데몬의 환경을 통째로 물려받습니다(§9-1).
+
+이 글의 순서는 ① 한눈에 — 16개 지표 ② 수집 범위와 재현 명령 — 29개 SHA 핀과 단일 스크립트 ③ JS/TS `node:child_process` — 133호출(프로덕션 27) ④ 셸 경유와 실행 파일 해석 ⑤ 환경 전파와 시크릿 ⑥ Rust — `Command` 29·타임아웃·트리 정리 ⑦ Python — `subprocess` 36·타임아웃 3 ⑧ 눈에 띄는 사례 — 긍정 8가지 ⑨ 개선 후보와 트레이드오프 10가지 ⑩ 개선 우선순위 10줄 ⑪ 검증 방법과 한계입니다.
+
+## 1. 한눈에 — 29개 리포, 16개 지표
+
+| 구분 | 실측값 (2026-12-23 15:15 KST) |
+| --- | --- |
+| 범위 | `developjik` 공개·비포크 리포 **29곳**(아카이브 1 `Classy` 포함) · 기본 브랜치 HEAD SHA 핀(29/29 일치) · 추적 파일 **2,938** · 비벤더 항목 **2,721**(파일 2,705·서브모듈 16) · 코드 파일 **1,395**(프로덕션 849·테스트 442·스크립트 78·데모 26) **298,487줄·12,007,733바이트** · 프로덕션 코드 있는 리포 24/29 · 프로세스 호출 리포 17/29(프로덕션 9) |
+| JS import·호출 | `node:child_process` import 파일 **72**(프로덕션 17·스크립트 22·테스트 33) + 문자열 언급만 2파일(`spec-studio/packages/core/test/purity.test.ts:29`·`sqlite-graph-mcp/src/indexer.ts:52`) · 호출 **133**(프로덕션 **27**·스크립트 34·테스트 72) = `execFile` 28 + `execFileSync` 44 + `spawnSync` 39 + `spawn` 19 + `execSync` 3 · `exec` 0 · `fork` 0 |
+| JS 옵션 | `timeout` **19**(프로덕션 **2**·스크립트 5·테스트 12) · `maxBuffer` **12**(프로덕션 7·스크립트 4·테스트 1) · `killSignal` **0** · `stdio` **48**(프로덕션 15·스크립트 10·테스트 23) · `env` **28**(프로덕션 **9**·스크립트 11·테스트 8) · `cwd` **66**(프로덕션 12) · `encoding` 64 · `detached:true` **2**(둘 다 프로덕션) |
+| JS 셸·해석 | `shell:true` **1**(`mcp-dual/src/stdio.ts:78`) · `shell:false` 0 · `execSync` **3** · `/bin/sh -c` **1**(`harness-bench/src/testrun.ts:65`) · `process.execPath` 첫 인자 **49**(전부 테스트 44·스크립트 5, 프로덕션 **0**) · 리터럴 `'node'` 호출 **10**(프로덕션 1 `assignment-map/collector/watchdog.mjs:114`·테스트 9) · 지역 변수 경유 `sh -c` **1**(`plugin-tools/plugins/plugin-builder/build/core/dry-run.js:22`) · `which`/`where` 4줄 |
+| JS 생명주기 | 이벤트 리스너 `exit` **10**·`close` **8**·`error` **12**줄(프로덕션 5·3·5) · `.kill(` **18**(프로덕션 7) · `process.kill(-pid)` 그룹 SIGKILL **2**(`harness-bench/src/drivers/spawn.ts:52`·`src/testrun.ts:104`) · `setTimeout` 35(프로덕션 7) · `process.env` 언급 **56** · `BALLROOM_TOKEN` 1사이트(`ballroom/src/runner/cli.ts:299`) |
+| Rust `Command` | 파일 **14**(전부 `damon-agent-core`, 프로덕션 9·테스트 5) · `Command::new` **29**(`std` 19 + `tokio` 10, 프로덕션 **22**·테스트 7) · `.arg(` 19 · `.args(` 23 · `.env(` 5(프로덕션 2) · `.envs(` 1 · `.env_clear(` **0** · `.env_remove(` **0** · `.current_dir(` 1 |
+| Rust stdio·종료 | `Stdio::piped` **13**(프로덕션) · `Stdio::null` **13**(프로덕션 9·테스트 4) · `Stdio::inherit` 0 · `.kill_on_drop(true)` **7**(프로덕션 5·테스트 2) · `.process_group(0)` **5**(전부 프로덕션) · `.spawn()` **9**(프로덕션 7) · `.output()` 11(프로덕션 6) · Command `.status()` **9**(service.rs 8 + damon.rs 1) · `.wait()` 8 · `.try_wait(` 4(프로덕션 3) · `.kill()` 7(프로덕션 5) · `.start_kill(` 3 · `libc::kill` 4(그룹 SIGKILL 3 + 존재 확인 1) · `taskkill` 1 |
+| Rust 셸·비밀 | `sh -c` **1**(`config.rs:283`) · `cmd /C` **3**(`service.rs:292`·`:364`·`:411`) · `cmd.exe /c` 배치 1(`windows_batch` `transport.rs:544`–`:558` → 실행 `:175`) · `taskkill /T /F` 1(`transport.rs:352`, 셸 아닌 생명주기 유틸리티) · `.env("OPENCODE_SERVER_PASSWORD", …)` 1(`opencode_server.rs:109`) · 커스텀 PATH `which()`(`registry.rs:389` 이하) |
+| Python 호출 | 파일 **20**이 `subprocess` import(프로덕션 1·스크립트 5·테스트 14) · 호출 **36**(프로덕션 5·스크립트 7·테스트 24) = `run` **23** + `Popen` **13** · `call` 0 · `check_output` 0 · `check_call` 0 |
+| Python 옵션 | `shell=True` **0** · `timeout=` **3**(전부 스크립트) · `env=` **20**(스크립트 5·테스트 15) · `cwd=` **20** · `check=True` 10(프로덕션 1) · `text=True` 12 · `encoding=` **1**(`verify_release.py:22`, `errors="replace"` 동반) · `capture_output` 11 · `timeout=` 없이 호출 **33**(20 `run` + 13 `Popen`) |
+| Python 관리 | `start_new_session=True` **3**(`verify.py:345`·`:360`, `run_all.py:22`) · `os.killpg` **3**(전부 테스트 `run_all.py:31`·`:38`·`:41`) · `.terminate()` 14(테스트 10·스크립트 4) · `.kill()` 8(테스트 7·스크립트 1) · `.wait(timeout=)` 13 · `bash -c` **2**(`test_runner.py:37`·`:55`) · `shutil.which` 5 · `sys.executable` 8 |
+| 환경 구성 | JS 프로덕션 `env` 9곳 전부 부모 환경 상속(스프레드 6 + `process.env` 담은 변수 3), 필터 0 · Rust `.env_clear`/`.env_remove` 0 · Python `os.environ.copy()` **12** · `**os.environ` **4** · 허용목록 `limited_env()` **1**(`smoke_built_apps.py:32` 정의·`:51` 호출) · API 키 `pop` 8줄(4파일) |
+| 셸 경유 합계 | JS 6사이트(`execSync` 3 + `shell:true` 1 + `/bin/sh -c` 1 + 지역 변수 `sh -c` 1) + Rust 5사이트(`sh -c` 1 + `cmd /C` 3 + `windows_batch` `cmd.exe /c` 1) + Python `bash -c` 2사이트, `shell=True` 0 — 합 **13사이트** |
+| 대표 주의 후보 | `mcp-dual/src/stdio.ts:78`(shell:true·전체 env·셸 자식만 SIGKILL) · `plugin-tools/plugins/plugin-eval/src/core/benchmark.js:255`(무타임아웃·무제한 버퍼) · `plugin-eval/src/core/metric-packs.js:42`(무타임아웃 spawnSync) · `ballroom/src/runner/cli.ts:292`(그룹 없음·`BALLROOM_TOKEN`) · `damon-agent-core` `env_clear` 0 · `plugin-builder/.../cli.js:449`·`assignment-map/web/scripts/build.mjs:15`(execSync) · `assignment-map/collector/watchdog.mjs:114`(PATH 의존 `node`) · `streamscope/scripts/record-demo.mjs:27`(try/finally 없는 kill) |
+| 긍정 사례 | `harness-bench/src/drivers/spawn.ts`·`testrun.ts`(그룹 SIGKILL·출력 상한·환경 강화) · `damon-agent-core/src/backend/transport.rs`(pgid+Job Object+taskkill+watchdog) · `cli_lifecycle.rs`·`worktree.rs`(select 타임아웃+pgid) · `config.rs`·`bwrap.rs`(try_wait 데드라인+스레드 드레인) · `mcp_inventory.rs`(그룹 킬+행 상한) · `npm/install.js`(리터럴 argv+체크섬) · `smoke_built_apps.py`(환경 허용목록) · `run_all.py`(세션 분리+killpg) |
+| 검증 | `[CHECK]` **22/22 True** · `PYTHONHASHSEED` 0·1·42·12345 출력 sha256 동일(`4d9bfdf2…`) · 본문 `repo/path:line` 인용 전수 실존·내용 대조 |
+
+표에서 먼저 읽히는 것은 네 가지입니다. 첫째, **기본은 argv 배열이고 셸은 예외**입니다 — JS 133호출 중 셸 문자열을 만드는 것은 6사이트뿐이고 `exec`·`fork` 는 아예 없습니다. 둘째, **시간 제한은 프로덕션에서 거의 비어 있습니다** — JS 프로덕션 27호출 중 `timeout:` 옵션은 2곳(`harness-bench/src/git.ts:22`, `plugin-tools/plugins/plugin-builder/build/core/dry-run.js:159`)뿐이고, 나머지는 `setTimeout` 수동 타이머(프로덕션 7줄)나 아무것도 없는 경우가 많습니다. 셋째, **트리 정리는 `harness-bench` 와 `damon-agent-core` 만 제대로 합니다** — JS에서 프로세스 그룹을 만드는 곳은 `detached:true` 2곳(그리고 `process.kill(-pid)` 2곳)이고, Rust는 `process_group(0)` 5곳과 `taskkill /T /F`·Job Object 로 같은 일을 합니다. 넷째, **환경 변수 경계는 사실상 없습니다** — JS 프로덕션 `env` 9곳 전부 부모 환경 전체를 물려주고, Rust는 `env_clear`·`env_remove` 가 0곳이며, Python 36호출 중 허용목록 필터는 1곳뿐입니다.
+
+## 2. 수집 범위와 재현 명령 — 29개 SHA 핀과 단일 스크립트
+
+출발점은 2026-12-23 15시 15분경 KST 시점의 `developjik` 공개·비포크 리포 **29개**(아카이브 1 `Classy` 포함)입니다. EP 55 스냅샷(12-23 12:30 KST)과 비교하면 바뀐 것은 두 곳입니다 — `developjik.dev` 는 `462e8b3` → `8eb5551`(EP 55 글 머지 #129), `ksponco-goldentime` 은 `94fb31a` → `e8142ba`(실시간 주차현황 스냅샷 `public/data/realtime-history.json` 갱신). 바뀐 파일이 MDX 1개와 JSON 1개뿐이라 코드 파일 수(1,395)·줄(298,487)·바이트(12,007,733)는 EP 55와 같고, 추적 파일은 2,937→2,938, 비벤더 항목은 2,720→2,721로 1개 늘었습니다. `Classy` 의 vendored 번들 2파일은 `child_process`·`subprocess`·`Command::new` 를 모두 0회 포함해 이번 주제에서는 별도 제외가 필요 없었습니다. 모든 수치는 §2의 스크립트 하나로 다시 나옵니다.
+
+```bash
+# 1) 이 글의 스냅샷: 리포별 기본 브랜치와 HEAD SHA (2026-12-23 15:15 KST)
+cat > pinned-repos.txt <<'EOF'
+Classy master eb87864ca6ac9245e21f66ce30be55574907812a
+agent-ball main 95bc496820801ec09b66890451dd5ca69dd845a2
+agent-eye main dc86884796a2bc700fdcee531bc48e3a5dd9f428
+agent-lounge main 8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f
+agent-ui-guard main 86d511f219573bf60c3946746cb930a47098bf9c
+agentleak main e6c19f5e38950470107a8584e334a4fc46bf0cc8
+assignment-map main fe4c1e962b45a8c61377dd90510772cc85bf82f0
+ballroom main a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486
+confluence-export-desktop main 4b1e054d894281c0a0098aa41b4836e5b43a53cc
+confluence-studio master f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20
+damon-agent-core main 236f04186b986d283585db09288968d367953dd5
+damon-chat-desk main bbf0d746a28b3aeb8925fae174d55ff51c48997b
+developjik main 3ce4437b9a716ac65fe6ad0950219f612024f1dd
+developjik-bootcamp-archives main adce651737807d20fd973931be7f5a5a320e80c1
+developjik-examy-archives main 99fe03bb430bee29222ee3af284561ef5e8d2a97
+developjik.dev main 8eb55511994e994a56107b5f700378b4664aba19
+harness-bench main 00d4c266b490ed4900c60e0fb61ec9e845d934de
+homebrew-tap main a12e9e9f382df2e3af51620fac792b7544095235
+ksponco-goldentime main e8142ba699df3b9b992ee45df024654f0f4af4ff
+livesay main d2d3ccf2a4b350097196e2e6d6f66266467a39cd
+mcp-dual main 04d2c82d3374d8e19588130e871ff0944d3db3af
+notify-action-hub main 59c230fc39b71edbba17ea3800c38bc52fd1b87b
+plugin main 8ce937efe84e85e741d9947b37480fae8a8eda41
+plugin-tools main 824245d8aa4b634caedb933992c80880eb2647a9
+proofshot main f5bb449570780ffe76531b7006af9396404b9800
+skelekit main 97435800281597b24ca860157dd8777244178c52
+spec-studio main 6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396
+sqlite-graph-mcp main 45db35bb83edd02b7fc74304a685ffc55417d4f6
+streamscope main cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1
+EOF
+
+# 2) 각 리포를 핀한 SHA로 얕게 클론 (repos/<이름>/)
+while read -r name branch sha; do
+  git init -q "repos/$name"
+  git -C "repos/$name" remote add origin "https://github.com/developjik/$name.git"
+  git -C "repos/$name" fetch -q --depth 1 origin "$sha"
+  git -C "repos/$name" checkout -q "$sha"
+done < pinned-repos.txt
+
+# 3) 단일 스크립트 실행 — 아래 python 블록을 ep56_audit.py로 저장
+python3 ep56_audit.py > audit_output.txt
+```
+
+아래가 이 글의 모든 수치를 만든 감사 스크립트(730줄, 표준 라이브러리만 사용)입니다. JS/TS는 `node:child_process` 를 import 한 파일만 골라 `import { … }`·`require(…)` 바인딩, `promisify(execFile)` 별칭, `import * as ns` 접두사를 해석한 뒤 주석·문자열·템플릿·정규식 리터럴을 공백으로 바꾼 코드에서 `(`, `)` 균형으로 호출 본문을 잘라 옵션 키(`timeout:`·`maxBuffer:`·`stdio:`·`env:`·`cwd:`·`shell:`·`detached:`)를 판정합니다. 정규식 안의 따옴표(`/isn'?t/` 같은)가 문자열 시작으로 오인되지 않도록 정규식 리터럴까지 토큰 단위로 걷어냅니다 — 이 처리를 빠뜨리면 `plugin-tools/plugins/plugin-builder/build/core/dry-run.js:159` 같은 호출 10곳을 놓칩니다(초기 초안이 실제로 그랬고, 고친 뒤 호출이 123→133으로 늘었습니다). Rust는 `Command::new(` 가 있는 파일에서 주석만 제거한 토큰을, Python은 `subprocess` 를 import 한 파일에서 주석·문자열을 제거한 호출 본문을 같은 방식으로 셉니다. JS 셸 판정은 `execSync`·`shell:true`·`/bin/sh`·`command -v` 텍스트에 더해, `spawnSync(which, args, …)` 처럼 실행 파일과 인자 배열을 지역 `const` 로 먼저 만든 경우 그 선언(`'sh'` 와 `'-c'`)까지 따라가 `plugin-tools/plugins/plugin-builder/build/core/dry-run.js:22` 를 포함합니다. Rust 셸 판정은 `Command::new("sh"|"cmd"|"cmd.exe")` 에 더해 `windows_batch(` 가 있는 파일의 `Command::new(&command)` 실행 지점(`damon-agent-core/src/backend/transport.rs:175`)을 포함하고, `taskkill` 은 셸이 아니라 생명주기 유틸리티로 둡니다. 그대로 추출해 실행하면 §11에 인용한 115줄 출력이 같은 순서로 나옵니다.
+
+```python
+#!/usr/bin/env python3
+"""EP 56 — 자식 프로세스·셸 실행·환경 전파·시그널·종료 처리 횡단 실측
+(developjik 공개·비포크 29개 리포, HEAD SHA 핀).
+
+repos/<이름>/ 에 29개 리포가 pinned-repos.txt의 커밋으로 체크아웃돼 있다고 가정한다.
+Python 3.12 표준 라이브러리만 쓴다.  실행: python3 ep56_audit.py
+"""
+import collections
+import pathlib
+import re
+import subprocess
+
+ROOT = pathlib.Path('repos')
+PIN = pathlib.Path('pinned-repos.txt')
+PINNED = {}
+for _line in PIN.read_text(encoding='utf-8').splitlines():
+    if _line.strip():
+        _name, _branch, _sha = _line.split()
+        PINNED[_name] = (_branch, _sha)
+REPOS = sorted(PINNED)
+
+VENDOR = re.compile(r'(^|/)(dist|coverage|node_modules|target)/|\.min\.js$|(^|/)public/app/assets/')
+TEST_PATH = re.compile(r'(^|/)(test|tests|__tests__|__mocks__|e2e|bombadil|converter-tests|fixtures?)(/|$)', re.I)
+TEST_FILE = re.compile(r'(^|/)(test_[^/]+\.py|[^/]+_test\.py|test-[^/]+\.py)$|\.(test|spec)\.[cm]?[jt]sx?$')
+SCRIPT_PATH = re.compile(r'(^|/)(scripts|tools|examples|\.agents|\.github/scripts)/|^bin/|(^|/)build\.mjs$')
+DEMO_PATH = re.compile(r'(^|/)(demo|demos|sites)/')
+DOC_EXT = {'.md', '.mdx', '.txt', '.rst'}
+CODE_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.rs', '.py',
+            '.html', '.htm', '.astro', '.vue', '.svelte'}
+JS_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'}
+BINARY_EXT = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.woff', '.woff2', '.ttf', '.otf',
+              '.pdf', '.wasm', '.zip', '.lock', '.map', '.svg', '.mp3', '.mp4', '.wav',
+              '.eot', '.mov', '.webm', '.gz', '.tar', '.db', '.sqlite', '.sqlite3', '.o', '.rlib'}
+
+
+def bucket_of(rel):
+    if TEST_PATH.search(rel) or TEST_FILE.search(rel):
+        return 'test'
+    if pathlib.Path(rel).suffix.lower() in DOC_EXT:
+        return 'doc'
+    if SCRIPT_PATH.search(rel):
+        return 'script'
+    if DEMO_PATH.search(rel):
+        return 'demo'
+    return 'prod'
+
+
+def git(repo, *args):
+    return subprocess.run(['git', '-C', str(ROOT / repo), *args],
+                          capture_output=True, text=True).stdout
+
+
+def tracked(repo):
+    return [f for f in git(repo, 'ls-files', '-z').split('\0') if f]
+
+
+def read(repo, rel):
+    return (ROOT / repo / rel).read_text(encoding='utf-8-sig', errors='replace')
+
+
+def line_of(text, pos):
+    return text[:pos].count('\n') + 1
+
+
+def site_of(key, line):
+    return f'{key[0]}/{key[1]}:{line}'
+
+
+# ---------------------------------------------------------------------------
+# 코퍼스 수집 (EP 51~55 와 같은 규칙). Classy 의 vendored 브라우저 번들 2파일은
+# child_process·subprocess·Command::new 를 하나도 포함하지 않아 이번에는 따로 빼지 않는다.
+# ---------------------------------------------------------------------------
+FILES = {}
+TEXTS = {}
+NONFILES = []
+for _r in REPOS:
+    for _rel in tracked(_r):
+        if not _rel or VENDOR.search(_rel):
+            continue
+        _p = ROOT / _r / _rel
+        if not _p.is_file():
+            NONFILES.append(f'{_r}/{_rel}')
+            continue
+        FILES[(_r, _rel)] = bucket_of(_rel)
+        if pathlib.Path(_rel).suffix.lower() not in BINARY_EXT:
+            TEXTS[(_r, _rel)] = read(_r, _rel)
+
+CODE = {k: v for k, v in TEXTS.items() if pathlib.Path(k[1]).suffix.lower() in CODE_EXT}
+JS = {k: v for k, v in CODE.items() if pathlib.Path(k[1]).suffix.lower() in JS_EXT}
+RS = {k: v for k, v in CODE.items() if k[1].endswith('.rs')}
+PY = {k: v for k, v in CODE.items() if k[1].endswith('.py')}
+
+
+def bucket_counts(keys):
+    return dict(sorted(collections.Counter(FILES[k] for k in keys).items(), key=lambda kv: -kv[1]))
+
+
+# ---------------------------------------------------------------------------
+# 소스 전처리 — 주석과 문자열을 공백으로 바꿔 줄 번호를 유지한다.
+# JS: //, /* */, ', ", `  (정규식 리터럴은 남기지만 호출 판정에선 메서드 접근을 제외)
+# Rust: //, /* */ (문자열 안의 // 는 보존 — URL 리터럴 때문)
+# Python: #, ', ", ''' """
+# ---------------------------------------------------------------------------
+def strip_js(text):
+    """JS 주석·문자열·정규식 리터럴을 공백으로 바꾼다(줄 번호 유지).
+    /isn'?t/ 같은 정규식 안의 따옴표가 문자열 시작으로 오인되지 않게 한다."""
+    out = []
+    i = 0
+    n = len(text)
+    keyword_before_regex = {
+        'return', 'case', 'typeof', 'instanceof', 'in', 'of', 'delete', 'void',
+        'throw', 'new', 'yield', 'await', 'else', 'do',
+    }
+    prev = ''  # 직전 의미 있는 문자(단어는 'v' 또는 'k')
+    last_word = ''
+    while i < n:
+        c = text[i]
+        if c in ' \t\r\n':
+            out.append(c)
+            i += 1
+            continue
+        if c == '/' and i + 1 < n and text[i + 1] == '/':
+            j = text.find('\n', i)
+            j = n if j < 0 else j
+            out.append(' ' * (j - i))
+            i = j
+            continue
+        if c == '/' and i + 1 < n and text[i + 1] == '*':
+            j = text.find('*/', i + 2)
+            j = n if j < 0 else j + 2
+            out.append(''.join('\n' if ch == '\n' else ' ' for ch in text[i:j]))
+            i = j
+            continue
+        if c in ('"', "'", '`'):
+            q = c
+            j = i + 1
+            while j < n:
+                if text[j] == '\\':
+                    j += 2
+                    continue
+                if text[j] == q:
+                    j += 1
+                    break
+                j += 1
+            out.append(''.join('\n' if ch == '\n' else ' ' for ch in text[i:j]))
+            i = j
+            prev = 'v'
+            last_word = ''
+            continue
+        if c == '/':
+            regex_ok = prev == '' or prev in '(,=:[!&|?{};+-*%^~<>' or (
+                prev == 'k' and last_word in keyword_before_regex)
+            if regex_ok:
+                j = i + 1
+                in_class = False
+                while j < n:
+                    ch = text[j]
+                    if ch == '\\':
+                        j += 2
+                        continue
+                    if ch == '[':
+                        in_class = True
+                    elif ch == ']':
+                        in_class = False
+                    elif ch == '/' and not in_class:
+                        j += 1
+                        break
+                    elif ch == '\n':
+                        break
+                    j += 1
+                while j < n and text[j].isalpha():
+                    j += 1
+                out.append(''.join('\n' if ch == '\n' else ' ' for ch in text[i:j]))
+                i = j
+                prev = 'v'
+                last_word = ''
+                continue
+            out.append(c)
+            i += 1
+            prev = '/'
+            last_word = ''
+            continue
+        if c.isalnum() or c in '_$':
+            j = i
+            while j < n and (text[j].isalnum() or text[j] in '_$'):
+                j += 1
+            word = text[i:j]
+            out.append(word)
+            last_word = word
+            prev = 'k' if word in keyword_before_regex else 'v'
+            i = j
+            continue
+        out.append(c)
+        prev = c
+        last_word = ''
+        i += 1
+    return ''.join(out)
+
+
+def strip_rs(text):
+    out = []
+    i = 0
+    n = len(text)
+    in_str = False
+    while i < n:
+        c = text[i]
+        if in_str:
+            out.append(c)
+            if c == '\\' and i + 1 < n:
+                out.append(text[i + 1])
+                i += 2
+                continue
+            if c == '"':
+                in_str = False
+            i += 1
+            continue
+        if c == '"':
+            in_str = True
+            out.append(c)
+            i += 1
+            continue
+        if c == '/' and i + 1 < n and text[i + 1] == '/':
+            j = text.find('\n', i)
+            j = n if j < 0 else j
+            out.append(' ' * (j - i))
+            i = j
+            continue
+        if c == '/' and i + 1 < n and text[i + 1] == '*':
+            j = text.find('*/', i + 2)
+            j = n if j < 0 else j + 2
+            out.append(''.join('\n' if ch == '\n' else ' ' for ch in text[i:j]))
+            i = j
+            continue
+        out.append(c)
+        i += 1
+    return ''.join(out)
+
+
+def strip_py(text):
+    out = []
+    i = 0
+    n = len(text)
+    while i < n:
+        c = text[i]
+        if c == '#':
+            j = text.find('\n', i)
+            j = n if j < 0 else j
+            out.append(' ' * (j - i))
+            i = j
+            continue
+        if c in ('"', "'"):
+            q = c
+            if text[i:i + 3] == q * 3:
+                j = text.find(q * 3, i + 3)
+                j = n if j < 0 else j + 3
+                out.append(''.join('\n' if ch == '\n' else ' ' for ch in text[i:j]))
+                i = j
+                continue
+            j = i + 1
+            while j < n:
+                if text[j] == '\\':
+                    j += 2
+                    continue
+                if text[j] == q:
+                    j += 1
+                    break
+                j += 1
+            out.append(''.join('\n' if ch == '\n' else ' ' for ch in text[i:j]))
+            i = j
+            continue
+        out.append(c)
+        i += 1
+    return ''.join(out)
+
+
+def match_paren(code, open_idx):
+    depth = 0
+    for j in range(open_idx, len(code)):
+        if code[j] == '(':
+            depth += 1
+        elif code[j] == ')':
+            depth -= 1
+            if depth == 0:
+                return j
+    return len(code) - 1
+
+
+# ---------------------------------------------------------------------------
+# 0) 범위와 SHA 검증
+# ---------------------------------------------------------------------------
+bad_pin = [f'{r} != {PINNED[r][1]}' for r in REPOS
+           if git(r, 'rev-parse', 'HEAD').strip() != PINNED[r][1]]
+print(f'[SCOPE] pinned repos {len(REPOS)} | HEAD SHA verified {len(REPOS) - len(bad_pin)}/{len(REPOS)} | mismatch {bad_pin}')
+
+tracked_total = sum(len(tracked(r)) for r in REPOS)
+buckets = collections.Counter(FILES.values())
+print(f'[SCOPE] tracked files {tracked_total} | non-vendor entries {sum(buckets.values()) + len(NONFILES)} '
+      f'(files {sum(buckets.values())}, submodule dirs {len(NONFILES)}) '
+      f'| buckets {dict(sorted(buckets.items(), key=lambda kv: -kv[1]))}')
+
+code_b = collections.Counter(FILES[k] for k in CODE)
+code_lines = sum(t.count('\n') + (0 if t.endswith('\n') else 1) for t in CODE.values())
+code_bytes = sum(len(t.encode('utf-8')) for t in CODE.values())
+print(f'[SCOPE] code files {len(CODE)} {dict(sorted(code_b.items(), key=lambda kv: -kv[1]))} '
+      f'| lines {code_lines} | bytes {code_bytes} | repos with prod code '
+      f'{len({k[0] for k in CODE if FILES[k] == "prod"})}')
+
+# ---------------------------------------------------------------------------
+# 1) JS/TS — node:child_process 호출 지점과 옵션
+# ---------------------------------------------------------------------------
+IMPORT_RX = re.compile(
+    r'(?:import\s+\{([^}]*)\}\s+from|import\s+\*\s+as\s+(\w+)\s+from|'
+    r'const\s+\{([^}]*)\}\s*=\s*require\()\s*["\'](?:node:)?child_process["\']')
+
+
+def js_bindings(raw):
+    names = set()
+    ns = None
+    for m in IMPORT_RX.finditer(raw):
+        if m.group(1) is not None:
+            for part in m.group(1).split(','):
+                part = part.strip()
+                if not part or part.startswith('type '):
+                    continue
+                if ' as ' in part:
+                    part = part.split(' as ')[-1].strip()
+                names.add(part)
+        elif m.group(2):
+            ns = m.group(2)
+        else:
+            for part in m.group(3).split(','):
+                part = part.strip()
+                if not part:
+                    continue
+                if ':' in part:
+                    part = part.split(':')[-1].strip()
+                names.add(part)
+    aliases = {}
+    for m in re.finditer(r'const\s+(\w+)\s*=\s*promisify\(\s*(\w+)\s*\)', raw):
+        aliases[m.group(1)] = m.group(2)
+    return names, ns, aliases
+
+
+JS_FILES = sorted(k for k in JS if 'child_process' in JS[k])
+JS_CP_FILES = sorted(k for k in JS_FILES if re.search(r'from\s+["\'](?:node:)?child_process["\']|'
+                                                      r'require\(\s*["\'](?:node:)?child_process["\']', JS[k]))
+JS_MENTION_ONLY = [k for k in JS_FILES if k not in JS_CP_FILES]
+
+JS_CALLS = []
+for _k in JS_CP_FILES:
+    _raw = JS[_k]
+    _code = strip_js(_raw)
+    _names, _ns, _aliases = js_bindings(_raw)
+    _targets = set(_names) | set(_aliases)
+    if _ns:
+        for _n in ('spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFileSync', 'fork'):
+            _targets.add(_ns + '.' + _n)
+    _found = []
+    for _name in sorted(_targets, key=len, reverse=True):
+        _rx = re.compile(r'(?<![\w$.])' + re.escape(_name) + r'\s*\(')
+        for _m in _rx.finditer(_code):
+            _o = _code.find('(', _m.end() - 1)
+            _c = match_paren(_code, _o)
+            _found.append((_o, _name, _o, _c))
+    _found.sort()
+    for _o, _name, _o2, _c in _found:
+        _method = _aliases.get(_name) or (_name.split('.')[-1] if _ns and _name.startswith(_ns + '.') else _name)
+        JS_CALLS.append({
+            'key': _k, 'line': line_of(_raw, _o), 'method': _method,
+            'raw': _raw[_o:_c + 1], 'code': _code[_o:_c + 1],
+        })
+
+JS_METHODS = sorted(set(c['method'] for c in JS_CALLS))
+STRIPPED_JS_CP = {k: strip_js(JS[k]) for k in JS_CP_FILES}
+js_method_counts = {m: sum(1 for c in JS_CALLS if c['method'] == m) for m in JS_METHODS}
+js_bucket = dict(sorted(collections.Counter(FILES[c['key']] for c in JS_CALLS).items(), key=lambda kv: -kv[1]))
+method_x_bucket = {m: dict(sorted(collections.Counter(FILES[c['key']] for c in JS_CALLS if c['method'] == m).items(),
+                                   key=lambda kv: -kv[1])) for m in JS_METHODS}
+
+JS_MENTION_SITES = [(k, line_of(JS[k], re.search(r'child_process', JS[k]).start())) for k in JS_MENTION_ONLY]
+print(f'[JS] files with node:child_process import {len(JS_CP_FILES)} {bucket_counts(JS_CP_FILES)} '
+      f'| mention-only {len(JS_MENTION_ONLY)} '
+      f'({", ".join(site_of(k, ln) for k, ln in JS_MENTION_SITES)})')
+print(f'[JS] child_process call sites {len(JS_CALLS)} {js_method_counts} '
+      f'(exec 0, fork 0) | by bucket {js_bucket}')
+print('[JS] method x bucket ' + ' | '.join(f'{m} {method_x_bucket[m]}' for m in JS_METHODS))
+for _extra in ('exec', 'fork'):
+    if _extra not in js_method_counts:
+        print(f'[JS] {_extra} 0')
+
+
+def has(raw, rx):
+    return bool(re.search(rx, raw))
+
+
+def has_cwd(code):
+    return has(code, r'\bcwd\s*:') or has(code, r'[{,]\s*cwd\s*[,}]')
+
+
+def has_env(code):
+    return has(code, r'\benv\s*:') or has(code, r'[{,]\s*env\s*[,}]')
+
+
+JS_OPT = {}
+for _name, _rx in [
+    ('timeout', r'\btimeout\s*:'), ('maxBuffer', r'\bmaxBuffer\s*:'), ('killSignal', r'\bkillSignal\s*:'),
+    ('stdio', r'\bstdio\s*:'), ('detached', r'\bdetached\s*:\s*true'),
+    ('shell_true', r'\bshell\s*:\s*true'), ('shell_false', r'\bshell\s*:\s*false'),
+    ('encoding', r'\bencoding\s*:'), ('input', r'\binput\s*:'),
+    ('spread_env', r'\.\.\.process\.env'), ('execPath', r'process\.execPath'),
+]:
+    JS_OPT[_name] = [c for c in JS_CALLS if has(c['code'], _rx)]
+JS_OPT['env'] = [c for c in JS_CALLS if has_env(c['code'])]
+JS_OPT['cwd'] = [c for c in JS_CALLS if has_cwd(c['code'])]
+
+
+def counts_of(calls):
+    return dict(sorted(collections.Counter(FILES[c['key']] for c in calls).items(), key=lambda kv: -kv[1]))
+
+
+
+def pair_counts(pairs):
+    return dict(sorted(collections.Counter(FILES[k] for k, _ in pairs).items(), key=lambda kv: -kv[1]))
+
+def sites_of(calls):
+    return ', '.join(site_of(c['key'], c['line']) for c in calls)
+
+
+print(f'[JS] options timeout {len(JS_OPT["timeout"])} {counts_of(JS_OPT["timeout"])} '
+      f'| maxBuffer {len(JS_OPT["maxBuffer"])} {counts_of(JS_OPT["maxBuffer"])} '
+      f'| killSignal {len(JS_OPT["killSignal"])}')
+print(f'[JS] options stdio {len(JS_OPT["stdio"])} {counts_of(JS_OPT["stdio"])} '
+      f'| env {len(JS_OPT["env"])} {counts_of(JS_OPT["env"])} '
+      f'| cwd {len(JS_OPT["cwd"])} {counts_of(JS_OPT["cwd"])}')
+print(f'[JS] options detached {len(JS_OPT["detached"])} {counts_of(JS_OPT["detached"])} '
+      f'| shell:true {len(JS_OPT["shell_true"])} | shell:false {len(JS_OPT["shell_false"])} '
+      f'| encoding {len(JS_OPT["encoding"])}')
+print(f'[JS] timeout sites: {sites_of(JS_OPT["timeout"])}')
+print(f'[JS] maxBuffer sites: {sites_of(JS_OPT["maxBuffer"])}')
+print(f'[JS] env sites: {sites_of(JS_OPT["env"])}')
+print(f'[JS] detached sites: {sites_of(JS_OPT["detached"])} | shell:true sites: {sites_of(JS_OPT["shell_true"])}')
+print(f'[JS] execSync sites: {sites_of([c for c in JS_CALLS if c["method"] == "execSync"])}')
+
+_env_prod = [c for c in JS_OPT['env'] if FILES[c['key']] == 'prod']
+_env_prod_spread = [c for c in _env_prod if '...process.env' in c['code']]
+_env_prod_var = [c for c in _env_prod if c not in _env_prod_spread]
+print(f'[JS] prod env sites {len(_env_prod)} == spread process.env {len(_env_prod_spread)} + passed variable '
+      f'{len(_env_prod_var)} (all inherit parent env; filtered 0)')
+print(f'[JS] prod env-passed-variable sites: {sites_of(_env_prod_var)}')
+print(f'[JS] process.execPath first-arg sites {len(JS_OPT["execPath"])} {counts_of(JS_OPT["execPath"])} '
+      f'| process.env mentions in cp files '
+      f'{sum(len(re.findall(r"process\.env", STRIPPED_JS_CP[k])) for k in JS_CP_FILES)}')
+JS_NODE_LITERAL = [c for c in JS_CALLS if re.match(r"\(\s*['\"]node['\"]\s*,", c['raw'])]
+print(f'[JS] literal node command sites {len(JS_NODE_LITERAL)} {counts_of(JS_NODE_LITERAL)} sites: {sites_of(JS_NODE_LITERAL)}')
+
+SCAN = {}
+for _label, _rx in [
+    ('exit', r"\.(?:on|once)\(\s*['\"]exit['\"]"),
+    ('close', r"\.(?:on|once)\(\s*['\"]close['\"]"),
+    ('error', r"\.(?:on|once)\(\s*['\"]error['\"]"),
+    ('kill', r"\.kill\s*\("),
+    ('group_kill', r"process\.kill\s*\("),
+    ('setTimeout', r"\bsetTimeout\s*\("),
+    ('node_cmd', r"['\"]node['\"]"),
+    ('sh_c', r"['\"]/bin/sh['\"]"),
+    ('which_bin', r"['\"](?:which|where)['\"]|command -v"),
+]:
+    _hits = []
+    for _k in JS_CP_FILES:
+        for _m in re.finditer(_rx, JS[_k]):
+            _hits.append((_k, line_of(JS[_k], _m.start())))
+    SCAN[_label] = _hits
+for _label in ('exit', 'close', 'error', 'kill', 'group_kill', 'setTimeout', 'sh_c', 'which_bin'):
+    _hits = SCAN[_label]
+    print(f'[JS] {_label} {len(_hits)} {dict(sorted(collections.Counter(FILES[k] for k, _ in _hits).items(), key=lambda kv: -kv[1]))}'
+          + (f' sites: {", ".join(site_of(k, ln) for k, ln in _hits)}' if len(_hits) <= 8 else ''))
+
+# ---------------------------------------------------------------------------
+# 2) Rust — Command::new / 옵션 / 생명주기
+# ---------------------------------------------------------------------------
+RS_STRIPPED = {k: strip_rs(v) for k, v in RS.items()}
+RS_CMD_FILES = sorted(k for k in RS if 'Command::new(' in RS_STRIPPED[k])
+RS_CMD_CODE = {k: RS_STRIPPED[k] for k in RS_CMD_FILES}
+
+_std = []
+_tokio = []
+_bare = []
+for _k in RS_CMD_FILES:
+    _t = RS_CMD_CODE[_k]
+    for _m in re.finditer(r'std::process::Command::new\s*\(', _t):
+        _std.append((_k, line_of(_t, _m.start()), 'std'))
+    for _m in re.finditer(r'tokio::process::Command::new\s*\(', _t):
+        _tokio.append((_k, line_of(_t, _m.start()), 'tokio'))
+    for _m in re.finditer(r'(?<![\w:.])Command::new\s*\(', _t):
+        if re.search(r'use\s+tokio::process(?:\s*::\s*\{[^}]*\bCommand\b|\s*::\s*Command)', _t):
+            _kind = 'tokio'
+        elif re.search(r'use\s+std::process(?:\s*::\s*\{[^}]*\bCommand\b|\s*::\s*Command)', _t):
+            _kind = 'std'
+        else:
+            _kind = '?'
+        _bare.append((_k, line_of(_t, _m.start()), _kind))
+RS_NEW = _std + _tokio + [(_k, _ln, _kind) for _k, _ln, _kind in _bare]
+_rs_new_kind = collections.Counter(x[2] for x in RS_NEW)
+_rs_new_bucket = dict(sorted(collections.Counter(FILES[x[0]] for x in RS_NEW).items(), key=lambda kv: -kv[1]))
+print(f'[RS] Command files {len(RS_CMD_FILES)} {bucket_counts(RS_CMD_FILES)} '
+      f'| repos {sorted(set(k[0] for k in RS_CMD_FILES))}')
+print(f'[RS] Command::new {len(RS_NEW)} std {_rs_new_kind["std"]} + tokio {_rs_new_kind["tokio"]} '
+      f'(explicit std {len(_std)}, explicit tokio {len(_tokio)}, bare {len(_bare)}) | buckets {_rs_new_bucket}')
+
+
+def rs_sites(rx):
+    out = []
+    for _k in RS_CMD_FILES:
+        _t = RS_CMD_CODE[_k]
+        for _m in re.finditer(rx, _t):
+            out.append((_k, line_of(_t, _m.start())))
+    return out
+
+
+RS_OPT = {}
+for _name, _rx in [
+    ('arg', r'\.arg\s*\('), ('args', r'\.args\s*\('), ('env', r'\.env\s*\('), ('envs', r'\.envs\s*\('),
+    ('env_clear', r'\.env_clear\s*\('), ('env_remove', r'\.env_remove\s*\('),
+    ('current_dir', r'\.current_dir\s*\('), ('stdin', r'\.stdin\s*\('), ('stdout', r'\.stdout\s*\('),
+    ('stderr', r'\.stderr\s*\('), ('piped', r'Stdio::piped\s*\('), ('null', r'Stdio::null\s*\('),
+    ('inherit', r'Stdio::inherit\s*\('), ('kill_on_drop', r'\.kill_on_drop\s*\('),
+    ('process_group', r'\.process_group\s*\('), ('output', r'\.output\s*\(\s*\)'),
+    ('spawn', r'\.spawn\s*\(\s*\)'), ('wait', r'\.wait\s*\(\s*\)'), ('try_wait', r'\.try_wait\s*\('),
+    ('kill', r'\.kill\s*\(\s*\)'), ('start_kill', r'\.start_kill\s*\('), ('libc_kill', r'libc::kill'),
+    ('timeout_wrap', r'tokio::time::timeout'), ('taskkill', r'taskkill'),
+]:
+    RS_OPT[_name] = rs_sites(_rx)
+_status_cmd = [(k, ln) for k, ln in rs_sites(r'\.status\s*\(\s*\)')
+               if not any(x in RS_CMD_CODE[k].split('\n')[ln - 1] for x in ('resp.status', 'driver.status', 'Bwrap.status'))]
+for _name in ('arg', 'args', 'env', 'envs', 'env_clear', 'env_remove', 'current_dir', 'stdin', 'stdout', 'stderr',
+              'piped', 'null', 'inherit', 'kill_on_drop', 'process_group', 'output', 'spawn', 'wait', 'try_wait',
+              'kill', 'start_kill', 'libc_kill'):
+    _hits = RS_OPT[_name]
+    _label = f'Stdio::{_name}' if _name in ('piped', 'null', 'inherit') else f'.{_name}('
+    print(f'[RS] {_label} {len(_hits)} {dict(sorted(collections.Counter(FILES[k] for k, _ in _hits).items(), key=lambda kv: -kv[1]))}'
+          + (f' sites: {", ".join(site_of(k, ln) for k, ln in _hits)}' if len(_hits) <= 8 else ''))
+print(f'[RS] Command .status() {len(_status_cmd)} '
+      f'(service.rs {sum(1 for k, _ in _status_cmd if k[1] == "src/service.rs")} + damon.rs '
+      f'{sum(1 for k, _ in _status_cmd if k[1] == "src/bin/damon.rs")}) sites: '
+      f'{", ".join(site_of(k, ln) for k, ln in _status_cmd)}')
+print(f'[RS] tokio::time::timeout in Command files {len(RS_OPT["timeout_wrap"])} '
+      f'{dict(sorted(collections.Counter(FILES[k] for k, _ in RS_OPT["timeout_wrap"]).items(), key=lambda kv: -kv[1]))} '
+      f'| taskkill {len(RS_OPT["taskkill"])} '
+      f'{dict(sorted(collections.Counter(FILES[k] for k, _ in RS_OPT["taskkill"]).items(), key=lambda kv: -kv[1]))}')
+
+# ---------------------------------------------------------------------------
+# 3) Python — subprocess.run / Popen 과 키워드
+# ---------------------------------------------------------------------------
+PY_FILES = sorted(k for k in PY if re.search(r'^\s*(import subprocess|from subprocess)', PY[k], re.M))
+PY_STRIPPED = {k: strip_py(PY[k]) for k in PY_FILES}
+PY_CALLS = []
+for _k in PY_FILES:
+    _raw = PY[_k]
+    _code = PY_STRIPPED[_k]
+    for _m in re.finditer(r'\bsubprocess\.(run|Popen|call|check_output|check_call)\s*\(', _code):
+        _o = _code.find('(', _m.end() - 1)
+        _c = match_paren(_code, _o)
+        PY_CALLS.append({'key': _k, 'line': line_of(_raw, _o), 'method': _m.group(1),
+                         'code': _code[_o:_c + 1], 'raw': _raw[_o:_c + 1]})
+
+_py_methods = dict(sorted(collections.Counter(c['method'] for c in PY_CALLS).items()))
+_py_bucket = dict(sorted(collections.Counter(FILES[c['key']] for c in PY_CALLS).items(), key=lambda kv: -kv[1]))
+print(f'[PY] files importing subprocess {len(PY_FILES)} {bucket_counts(PY_FILES)}')
+print(f'[PY] call sites {len(PY_CALLS)} {_py_methods} (call 0, check_output 0, check_call 0) | by bucket {_py_bucket}')
+
+PY_OPT = {}
+for _name, _rx in [
+    ('shell_true', r'\bshell\s*=\s*True'), ('timeout', r'\btimeout\s*='), ('env', r'\benv\s*='),
+    ('cwd', r'\bcwd\s*='), ('check_true', r'\bcheck\s*=\s*True'), ('text', r'\btext\s*=\s*True'),
+    ('encoding', r'\bencoding\s*='), ('capture_output', r'\bcapture_output\s*=\s*True'),
+]:
+    PY_OPT[_name] = [c for c in PY_CALLS if has(c['code'], _rx)]
+for _name in ('shell_true', 'timeout', 'env', 'cwd', 'check_true', 'text', 'encoding', 'capture_output'):
+    print(f'[PY] option {_name} {len(PY_OPT[_name])} {counts_of(PY_OPT[_name])}'
+          + (f' sites: {sites_of(PY_OPT[_name])}' if len(PY_OPT[_name]) <= 8 else ''))
+print(f'[PY] run/Popen without timeout= kw {len(PY_CALLS) - len(PY_OPT["timeout"])} '
+      f'({len([c for c in PY_CALLS if c["method"] == "run" and c not in PY_OPT["timeout"]])} run + '
+      f'{len([c for c in PY_CALLS if c["method"] == "Popen" and c not in PY_OPT["timeout"]])} Popen)')
+
+PY_SCAN = {}
+for _label, _rx in [
+    ('start_new_session', r'start_new_session\s*=\s*True'), ('killpg', r'os\.killpg\s*\('),
+    ('terminate', r'\.terminate\s*\(\s*\)'), ('kill_method', r'\.kill\s*\(\s*\)'),
+    ('wait_timeout', r'\.wait\s*\(\s*timeout\s*='), ('shutil_which', r'shutil\.which\s*\('),
+    ('sys_executable', r'sys\.executable'),
+]:
+    _hits = []
+    for _k in PY_FILES:
+        _code = PY_STRIPPED[_k]
+        for _m in re.finditer(_rx, _code):
+            _hits.append((_k, line_of(_code, _m.start())))
+    PY_SCAN[_label] = _hits
+for _label in ('start_new_session', 'killpg', 'terminate', 'kill_method', 'wait_timeout', 'shutil_which',
+               'sys_executable'):
+    _hits = PY_SCAN[_label]
+    print(f'[PY] {_label} {len(_hits)} '
+          f'{dict(sorted(collections.Counter(FILES[k] for k, _ in _hits).items(), key=lambda kv: -kv[1]))}'
+          + (f' sites: {", ".join(site_of(k, ln) for k, ln in _hits)}' if len(_hits) <= 8 else ''))
+
+# ---------------------------------------------------------------------------
+# 4) 셸 경유·실행 파일 해석·시크릿 환경 변수 지점
+# ---------------------------------------------------------------------------
+def _js_shell_via_local_argv(c):
+    # spawnSync(which, args, ...) where `which` is a local const that can be 'sh'
+    # and `args` is a local const that carries '-c' (e.g. commandExists in dry-run.js).
+    if c['method'] not in ('spawnSync', 'spawn', 'execFileSync', 'execFile'):
+        return False
+    m = re.match(r'\s*\(\s*([A-Za-z_$][\w$]*)\s*,\s*([A-Za-z_$][\w$]*)', c['raw'])
+    if not m:
+        return False
+    lines = JS[c['key']].split('\n')[:c['line']]
+    d1 = [l for l in lines if re.search(r'\b(?:const|let|var)\s+' + re.escape(m.group(1)) + r'\s*=', l)]
+    d2 = [l for l in lines if re.search(r'\b(?:const|let|var)\s+' + re.escape(m.group(2)) + r'\s*=', l)]
+    if not d1 or not d2:
+        return False
+    return bool(re.search(r'[\'"]sh[\'"]', d1[-1]) and re.search(r'[\'"]-c[\'"]', d2[-1]))
+
+
+_js_shell = [(c['key'], c['line']) for c in JS_CALLS
+             if c['method'] in ('execSync', 'exec') or has(c['code'], r'\bshell\s*:\s*true')
+             or has(c['raw'], r"['\"]/bin/sh['\"]") or has(c['raw'], r'command -v')
+             or _js_shell_via_local_argv(c)]
+_rs_shell = rs_sites(r'Command::new\("(?:sh|cmd|cmd\.exe)"\)')
+# A .cmd/.bat backend on Windows is launched through windows_batch() -> cmd.exe /c at the
+# `Command::new(&command)` site (taskkill is a lifecycle utility, not a shell).
+for _k in RS_CMD_FILES:
+    if 'windows_batch(' in RS_CMD_CODE[_k]:
+        _t = RS_CMD_CODE[_k]
+        for _m in re.finditer(r'Command::new\(&command\)', _t):
+            _rs_shell.append((_k, line_of(_t, _m.start())))
+print(f'[SHELL] JS shell-using sites {len(_js_shell)}: {", ".join(site_of(k, ln) for k, ln in _js_shell)}')
+for _k, _ln in _js_shell:
+    _line = JS[_k].split('\n')[_ln - 1].strip()
+    print(f'[SHELL]   js {site_of(_k, _ln)} => {_line[:110]}')
+print(f'[SHELL] Rust shell-using Command::new sites {len(_rs_shell)}: {", ".join(site_of(k, ln) for k, ln in _rs_shell)}')
+for _k, _ln in _rs_shell:
+    _line = RS_CMD_CODE[_k].split('\n')[_ln - 1].strip()
+    print(f'[SHELL]   rs {site_of(_k, _ln)} => {_line[:110]}')
+_py_bash_c = []
+for _k in PY_FILES:
+    _raw = PY[_k]
+    for _m in re.finditer(r"['\"]bash['\"]\s*,\s*['\"]-c['\"]", _raw):
+        _py_bash_c.append((_k, line_of(_raw, _m.start())))
+print(f'[SHELL] Python shell=True {len(PY_OPT["shell_true"])} | bash -c {len(_py_bash_c)} '
+      f'({", ".join(site_of(k, ln) for k, ln in _py_bash_c)})')
+
+_SECRET_RX = re.compile(r'[A-Z0-9_]*(?:TOKEN|PASSWORD|SECRET|API_KEY|AUTH)[A-Z0-9_]*')
+_secret_sites = []
+for _k in JS_CP_FILES:
+    _lines = STRIPPED_JS_CP[_k].split('\n')
+    for _i, _line in enumerate(_lines, 1):
+        for _m in _SECRET_RX.finditer(_line):
+            _secret_sites.append((_k, _i, _m.group(0), JS[_k].split('\n')[_i - 1].strip()))
+print(f'[ENV] JS cp files secret-named env tokens (code, not comments) {len(_secret_sites)}')
+for _k, _i, _tok, _line in sorted(_secret_sites):
+    print(f'[ENV]   {site_of(_k, _i)} {_tok} => {_line[:110]}')
+
+_rs_env = [(k, ln) for k, ln in RS_OPT['env'] + RS_OPT['envs']]
+print(f'[ENV] Rust .env(/.envs( sites {len(_rs_env)}: {", ".join(site_of(k, ln) for k, ln in _rs_env)}')
+_rs_secret = []
+for _k in RS_CMD_FILES:
+    for _i, _line in enumerate(RS_CMD_CODE[_k].split('\n'), 1):
+        if '.env(' in _line:
+            for _tok in _SECRET_RX.finditer(_line):
+                _rs_secret.append((_k, _i, _tok.group(0), _line.strip()))
+print(f'[ENV] Rust secret-named .env key sites {len(_rs_secret)}: '
+      + ', '.join(f'{site_of(k, i)} {tok}' for k, i, tok, _ in sorted(_rs_secret)))
+_py_env_copy = []
+_py_env_spread = []
+_py_limited = []
+_py_pop = []
+for _k in PY_FILES:
+    _t = PY[_k]
+    for _m in re.finditer(r'os\.environ\.copy\s*\(\s*\)', _t):
+        _py_env_copy.append((_k, line_of(_t, _m.start())))
+    for _m in re.finditer(r'\*\*os\.environ', _t):
+        _py_env_spread.append((_k, line_of(_t, _m.start())))
+    for _m in re.finditer(r'limited_env\(', _t):
+        _py_limited.append((_k, line_of(_t, _m.start())))
+    for _m in re.finditer(r'\.pop\(\s*["\'](?:ANTHROPIC_API_KEY|OPENAI_API_KEY)["\']', _t):
+        _py_pop.append((_k, line_of(_t, _m.start())))
+print(f'[ENV] Python env builders: os.environ.copy {len(_py_env_copy)} sites, **os.environ {len(_py_env_spread)} sites, '
+      f'allowlist limited_env {len(_py_limited)} lines (def+call), API-key pops {len(_py_pop)} lines '
+      f'in {len(set(k for k, _ in _py_pop))} files')
+
+# ---------------------------------------------------------------------------
+# 5) 고정값 검증
+# ---------------------------------------------------------------------------
+print()
+_checks = [
+    ('pinned 29 verified == 29', len(REPOS) - len(bad_pin) == 29),
+    ('code files 1395 == 849 + 442 + 78 + 26',
+     len(CODE) == 1395 and code_b == {'prod': 849, 'test': 442, 'script': 78, 'demo': 26}),
+    ('JS import files 72 == 17 prod + 22 script + 33 test (+ 2 mention-only)',
+     len(JS_CP_FILES) == 72 and bucket_counts(JS_CP_FILES) == {'test': 33, 'script': 22, 'prod': 17}
+     and len(JS_MENTION_ONLY) == 2),
+    ('JS call sites 133 == 28 execFile + 44 execFileSync + 39 spawnSync + 19 spawn + 3 execSync',
+     len(JS_CALLS) == 133 and js_method_counts == {'execFile': 28, 'execFileSync': 44, 'spawnSync': 39, 'spawn': 19, 'execSync': 3}),
+    ('JS call sites by bucket 133 == 27 prod + 34 script + 72 test',
+     js_bucket == {'test': 72, 'script': 34, 'prod': 27}),
+    ('JS timeout option 19 == 2 prod + 5 script + 12 test',
+     len(JS_OPT['timeout']) == 19 and counts_of(JS_OPT['timeout']) == {'test': 12, 'script': 5, 'prod': 2}),
+    ('JS maxBuffer 12 == 7 prod + 4 script + 1 test',
+     len(JS_OPT['maxBuffer']) == 12 and counts_of(JS_OPT['maxBuffer']) == {'prod': 7, 'script': 4, 'test': 1}),
+    ('JS env option 28 == 9 prod + 11 script + 8 test; prod 9 inherit parent env (6 spread + 3 variable)',
+     len(JS_OPT['env']) == 28 and counts_of(JS_OPT['env']) == {'script': 11, 'prod': 9, 'test': 8}
+     and len(_env_prod) == 9 and len(_env_prod_spread) == 6 and len(_env_prod_var) == 3),
+    ('JS shell:true 1 prod, shell:false 0, killSignal 0, detached 2 prod, group kill 2, execSync 3',
+     len(JS_OPT['shell_true']) == 1 and len(JS_OPT['shell_false']) == 0 and len(JS_OPT['killSignal']) == 0
+     and len(JS_OPT['detached']) == 2 and len(SCAN['group_kill']) == 2 and len([c for c in JS_CALLS if c['method'] == 'execSync']) == 3),
+    ('JS listeners exit 10 == 5 prod + 5 test; close 8 == 3 prod + 5 test; error 12 == 5 prod + 5 test + 2 script',
+     len(SCAN['exit']) == 10 and len(SCAN['close']) == 8 and len(SCAN['error']) == 12
+     and pair_counts(SCAN['exit']) == {'prod': 5, 'test': 5} and pair_counts(SCAN['close']) == {'test': 5, 'prod': 3}
+     and pair_counts(SCAN['error']) == {'test': 5, 'prod': 5, 'script': 2}),
+    ('JS .kill( 18 == 7 prod + 10 test + 1 script; process.execPath first-arg 49 == 5 script + 44 test',
+     len(SCAN['kill']) == 18 and len(JS_OPT['execPath']) == 49 and counts_of(JS_OPT['execPath']) == {'test': 44, 'script': 5}),
+    ('Rust Command::new 29 == 19 std + 10 tokio; 22 prod + 7 test',
+     len(RS_NEW) == 29 and _rs_new_kind == {'std': 19, 'tokio': 10} and _rs_new_bucket == {'prod': 22, 'test': 7}),
+    ('Rust kill_on_drop 7 == 5 prod + 2 test; process_group 5 prod; env_clear 0; env_remove 0',
+     len(RS_OPT['kill_on_drop']) == 7 and pair_counts(RS_OPT['kill_on_drop']) == {'prod': 5, 'test': 2}
+     and len(RS_OPT['process_group']) == 5 and pair_counts(RS_OPT['process_group']) == {'prod': 5}
+     and len(RS_OPT['env_clear']) == 0 and len(RS_OPT['env_remove']) == 0),
+    ('Rust .spawn() 9 == 7 prod + 2 test; .output() 11 == 6 prod + 5 test; Command .status() 9 == service 8 + damon 1',
+     len(RS_OPT['spawn']) == 9 and pair_counts(RS_OPT['spawn']) == {'prod': 7, 'test': 2}
+     and len(RS_OPT['output']) == 11 and pair_counts(RS_OPT['output']) == {'prod': 6, 'test': 5} and len(_status_cmd) == 9),
+    ('Rust Stdio::piped 13 prod, Stdio::null 13 == 9 prod + 4 test, Stdio::inherit 0; .env( 5 == 2 prod + 3 test, .envs( 1',
+     len(RS_OPT['piped']) == 13 and pair_counts(RS_OPT['piped']) == {'prod': 13} and len(RS_OPT['null']) == 13
+     and pair_counts(RS_OPT['null']) == {'prod': 9, 'test': 4} and len(RS_OPT['inherit']) == 0
+     and len(RS_OPT['env']) == 5 and pair_counts(RS_OPT['env']) == {'test': 3, 'prod': 2} and len(RS_OPT['envs']) == 1),
+    ('Python files 20 == 1 prod + 5 script + 14 test; calls 36 == 23 run + 13 Popen == 5 prod + 7 script + 24 test',
+     len(PY_FILES) == 20 and bucket_counts(PY_FILES) == {'test': 14, 'script': 5, 'prod': 1}
+     and len(PY_CALLS) == 36 and _py_methods == {'Popen': 13, 'run': 23}
+     and _py_bucket == {'test': 24, 'script': 7, 'prod': 5}),
+    ('JS literal node command 10 == 1 prod + 9 test; 2 mention-only files not imports (purity.test.ts, indexer.ts)',
+     len(JS_NODE_LITERAL) == 10 and counts_of(JS_NODE_LITERAL) == {'test': 9, 'prod': 1}
+     and len(JS_MENTION_ONLY) == 2),
+    ('Python env builders: os.environ.copy 12, **os.environ 4, limited_env 2 lines, API-key pops 8 lines in 4 files',
+     len(_py_env_copy) == 12 and len(_py_env_spread) == 4 and len(_py_limited) == 2
+     and len(_py_pop) == 8 and len(set(k for k, _ in _py_pop)) == 4),
+    ('JS secret-named env tokens in code 2 (BALLROOM_TOKEN prod + test); Rust secret .env key 1 (OPENCODE_SERVER_PASSWORD)',
+     len(_secret_sites) == 2 and len(_rs_secret) == 1),
+    ('JS shell-using sites 6 == 3 execSync + 1 shell:true + 1 /bin/sh -c + 1 sh -c via local argv (dry-run.js:22)',
+     len(_js_shell) == 6 and len([1 for k, ln in _js_shell if k[0] == 'plugin-tools' and k[1] == 'plugins/plugin-builder/build/core/dry-run.js' and ln == 22]) == 1),
+    ('Rust shell-using sites 5 == sh 1 (config.rs:283) + cmd/C 3 (service.rs) + windows_batch launcher 1 (transport.rs:175); taskkill excluded',
+     len(_rs_shell) == 5 and len([1 for k, ln in _rs_shell if k[0] == 'damon-agent-core' and k[1] == 'src/backend/transport.rs' and ln == 175]) == 1
+     and all(not (k[1] == 'src/backend/transport.rs' and ln == 352) for k, ln in _rs_shell)),
+    ('Python shell=True 0; timeout kw 3; env= 20 == 5 script + 15 test; cwd= 20; check=True 10; start_new_session 3; os.killpg 3',
+     len(PY_OPT['shell_true']) == 0 and len(PY_OPT['timeout']) == 3 and len(PY_OPT['env']) == 20
+     and counts_of(PY_OPT['env']) == {'test': 15, 'script': 5} and len(PY_OPT['cwd']) == 20
+     and len(PY_OPT['check_true']) == 10 and len(PY_SCAN['start_new_session']) == 3 and len(PY_SCAN['killpg']) == 3
+     and len(PY_OPT['text']) == 12 and len(PY_OPT['encoding']) == 1 and len(PY_OPT['capture_output']) == 11),
+]
+for _label, _ok in _checks:
+    print(f'[CHECK] {_label} ({_ok})')
+```
+
+
+## 3. JS/TS `node:child_process` — 133호출(프로덕션 27), `execFile`·`execFileSync`·`spawnSync` 가 111곳
+
+### 3-1. 파일 72개, 호출 133곳
+
+`node:child_process` 를 실제로 import 한 JS/TS 파일은 **72개**(프로덕션 17·스크립트 22·테스트 33)이고, 문자열로만 "child_process" 가 등장하는 파일이 2개 더 있습니다 — `spec-studio/packages/core/test/purity.test.ts:29`(금지 패턴 정규식 안의 문자열)와 `sqlite-graph-mcp/src/indexer.ts:52`(내장 모듈 이름 목록)입니다. 앞의 것이 import 가 아닌 이유는 정규식이고, 뒤의 것은 모듈 분류 목록일 뿐입니다. 호출 지점은 **133곳**이고 bucket 별로 프로덕션 **27**·스크립트 34·테스트 72입니다.
+
+| 메서드 | 프로덕션 | 스크립트 | 테스트 | 합 |
+| --- | ---: | ---: | ---: | ---: |
+| `execFile` | 7 | 0 | 21 | **28** |
+| `execFileSync` | 6 | 15 | 23 | **44** |
+| `spawnSync` | 8 | 16 | 15 | **39** |
+| `spawn` | 5 | 1 | 13 | **19** |
+| `execSync` | 1 | 2 | 0 | **3** |
+| `exec` | 0 | 0 | 0 | **0** |
+| `fork` | 0 | 0 | 0 | **0** |
+| **합** | **27** | **34** | **72** | **133** |
+
+`exec` 와 `fork` 는 0곳이고 `execFile`·`execFileSync`·`spawnSync` 세 argv 계열이 **111/133(83.5%)** 입니다. 프로덕션 17개 import 파일 중 `plugin-tools/plugins/plugin-builder/build/core/validator.js:5` 은 `spawnSync` 를 import 만 하고 호출하지 않아, 실제 호출이 있는 프로덕션 파일은 **16개**입니다. `promisify(execFile)` 별칭(`run`·`execFileAsync`)을 거치는 호출이 **6곳** 있습니다 — `ballroom/src/runner/cli.ts:42` 의 `run` 이 `:210`·`:343` 에서, `ballroom/src/runner/herdr.ts:12` 의 `run` 이 `:19` 에서, `plugin-tools/plugins/plugin-eval/src/core/benchmark-workspace.js:10` 의 `execFileAsync` 가 `:50`·`:66`·`:70` 에서 쓰입니다. 이 별칭 해석을 스크립트가 하지 않으면 `execFile` 이 7→1로 줄어듭니다.
+
+프로덕션 27곳은 **9개 리포**에 흩어져 있습니다 — `plugin-tools` 8(세 플러그인), `ballroom` 4, `damon-agent-core` 4, `harness-bench` 3, `sqlite-graph-mcp` 3, `assignment-map` 2, `agent-ball` 1, `mcp-dual` 1, `proofshot` 1입니다.
+
+### 3-2. 프로덕션 27곳 — 리포별
+
+- **`agent-ball` 1곳 — `src/core/github-adapter.ts:19`**: `execFile('gh', args, { env: environment, maxBuffer: 32 * 1024 * 1024, encoding: 'utf8' }, cb)`. `environment` 는 기본값이 `process.env` 인 주입 인자(`:16`)라 테스트에서 가짜 환경을 끼울 수 있고, `input` 이 있으면 `child.stdin?.end(input)` 로 보냅니다(`:32`). **타임아웃 옵션은 없습니다** — `gh api` 가 멈추면 Promise 가 끝나지 않습니다. 오류는 `AdapterError` 로 감싸 거부합니다.
+- **`assignment-map` 2곳 — `collector/watchdog.mjs:91`·`:114`**: `:91` 은 `execFileSync('git', a, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })`, `:114` 은 `execFileSync('node', ['collector/validate.mjs'], { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })` 입니다. 둘 다 타임아웃 없음이고, `:114` 는 **리터럴 `'node'`** 라 PATH 의 node 를 씁니다. 같은 리포 `scripts/sync-readme.mjs:43`·`:64` 는 `process.execPath` 를 쓰는데, 한쪽만 PATH 의존인 셈입니다(§9-8).
+- **`ballroom` 4곳 — `src/runner/cli.ts:210`·`:292`·`:343`, `src/runner/herdr.ts:19`**: `cli.ts:210` 은 usage 명령을 `run(...)`(`execFile` 별칭)으로 `{ cwd: state.cwd, maxBuffer: 4 * 1024 * 1024 }` 로 부르고, `:292` 는 턴을 실제로 띄우는 **`spawn(file, args, { cwd, env: { ...process.env, ...this.options.env, BALLROOM_TASK, BALLROOM_AGENT, BALLROOM_ROOM_URL, BALLROOM_TOKEN, BALLROOM_SESSION, BALLROOM_HOOK }, stdio: ['pipe', 'pipe', 'pipe'] })`** 입니다. `:343` 은 세션 ID 탐색용 `execFile`(같은 `cwd`·`maxBuffer`). `herdr.ts:19` 은 `run(file, args, { maxBuffer: 4 * 1024 * 1024 })` 뿐이라 `cwd`·타임아웃이 없습니다. `cli.ts:292` 의 `spawn` 에는 `detached`·`timeout` 이 없고(`:292`–`:304`), 종료는 `terminate()` 가 stdin 취소문자 → 300ms 그레이스 → `SIGTERM` → 3초 → `SIGKILL` → 1초 순으로 직접 자식에만 보냅니다(`:364`–`:407`). 프로세스 그룹이 아니라 **에이전트 CLI 가 낳은 손자 프로세스(툴 서브프로세스)는 남을 수 있습니다**(§9-5).
+- **`damon-agent-core` 4곳 — `npm/install.js:42`·`:43`·`:53`·`:135`**: 설치 스크립트가 `where`/`which` 로 `curl` 유무를 보고(`:42`·`:43`, `stdio: 'ignore'`), 있으면 `curl -fsSL --connect-timeout 15 --max-time 300 … -o tarball`(`:53`–`:58`, `stdio: 'inherit'`), 없으면 Node `fetch` 로 내려받은 뒤 체크섬을 대조하고(`:109`–`:131`), `tar xzf`(`:135`, `stdio: 'inherit'`)로 풉니다. Node `timeout` 옵션은 없지만 **curl 자체의 `--connect-timeout 15`·`--max-time 300`** 로 상한을 두었고, `where`/`which`·`curl`·`tar` 모두 **배열 인자라 셸을 거치지 않는다**는 주석을 코드에 남겼습니다(`:40`, `:50`–`:51`, `:133`). 타임아웃이 curl 인자이므로 §1의 `timeout:` 개수(19)에는 잡히지 않습니다.
+- **`harness-bench` 3곳 — `src/drivers/spawn.ts:26`, `src/git.ts:22`, `src/testrun.ts:65`**: `spawn.ts:26` 은 `spawn(command, args, { cwd, detached: true, env: { ...process.env, ...options.env }, stdio: ['ignore', 'pipe', 'pipe'] })`, `git.ts:22` 는 `spawnSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 128 MiB, timeout: options.timeoutMs ?? 120_000, input, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_PAGER: 'cat', ...options.env } })`, `testrun.ts:65` 은 `spawn('/bin/sh', ['-c', command], { cwd, detached: true, env: { ...process.env, CI: '1', NO_COLOR: '1', FORCE_COLOR: '0', GIT_TERMINAL_PROMPT: '0', ...env }, stdio: ['ignore', 'pipe', 'pipe'] })` 입니다. 두 `spawn` 모두 `setTimeout` 이 `process.kill(-child.pid, 'SIGKILL')` 로 **프로세스 그룹 전체**를 죽이고(`spawn.ts:52`, `testrun.ts:104`), 실패 시 `child.kill('SIGKILL')` 폴백(`:54`, `:106`), 출력은 각각 300,000자(`spawn.ts:21`)·400,000바이트(`testrun.ts:16`) 상한으로 꼬리를 자릅니다. 이번 코퍼스에서 **그룹 SIGKILL 을 하는 유일한 JS 두 곳**입니다.
+- **`mcp-dual` 1곳 — `src/stdio.ts:78`**: `spawn(command, { shell: true, stdio: ['pipe', 'pipe', 'pipe'], …(options.cwd ? { cwd: options.cwd } : {}), env: { ...process.env, ...(options.env ?? {}) } })`. `command` 는 CLI 의 `--stdio "<명령 문자열>"`(README 예: `mcp-dual check --stdio "node dist/server.js"`, `mcp-dual/README.md:65`)에서 그대로 옵니다 — 사용자 자신의 명령을 셸에 넘기는 설계지만, 저장소에 저장된 설정이 이 값을 흘리면 셸 인젝션이 됩니다. 자식 프로세스 자체의 타임아웃은 없고 요청별 10초 타이머(`:128`–`:133`)와 `close()` 의 300ms 그레이스→`SIGKILL`(`:156`–`:171`)만 있습니다. `close()` 는 `shell:true` 가 낳은 **셸 자식 하나만** 죽입니다(§9-1).
+- **`plugin-tools` 8곳**: `plugin-builder/build/core/cli.js:449` 의 `` execSync(`git config --get ${key}`, …) ``(호출부는 `:422`–`:423` 의 상수 `'user.name'`·`'user.email'` 뿐), `plugin-builder/build/core/dry-run.js:22` 의 `spawnSync(which, args, { encoding: 'utf8' })`(셸 `sh -c "command -v ${cmd}"`, 타임아웃 없음)와 `:159` 의 `spawnSync(desc.cli, invocation.args, { encoding: 'utf8', timeout: TIMEOUT_MS(30000), env: invocation.env })`(:17·:161–:162), `plugin-eval/src/core/benchmark-workspace.js:50`·`:66`·`:70` 의 `execFile('git', …)`(타임아웃 없음), `plugin-eval/src/core/benchmark.js:255` 의 `spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] })`(타임아웃·kill 없음, 출력을 `stdoutChunks`·`stderrChunks` 배열에 무한 누적 `:261`–`:283`), `plugin-eval/src/core/metric-packs.js:42` 의 `spawnSync(bin, [...args, target.path, target.kind], { cwd, encoding: 'utf8', env: { ...process.env, PLUGIN_EVAL_TARGET, PLUGIN_EVAL_TARGET_KIND, PLUGIN_EVAL_METRIC_PACK_MANIFEST } })`(타임아웃·maxBuffer 없음)입니다.
+- **`proofshot` 1곳 — `src/git.ts:10`**: `execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 20 * 1024 * 1024 })`, 타임아웃 없음. 오류는 잡아서 `null` 로 돌려줍니다(`:16`–`:18`).
+- **`sqlite-graph-mcp` 3곳 — `src/diff.ts:233`·`:238`·`:243`**: `:233` `git rev-parse --verify` 는 `{ stdio: 'pipe' }` 만(타임아웃·maxBuffer 없음), `:238` `git archive --format=tar` 는 `{ stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 512 * 1024 * 1024 }`, `:243` `tar -x -f … -C …` 는 **옵션 없이** 부릅니다(기본 maxBuffer 1MiB·타임아웃 없음). 셸은 쓰지 않지만 `rev-parse` 로 커밋을 먼저 검증한 뒤 archive 하고(`:232` 주석 "no shell anywhere"), 큰 저장소의 archive 가 512MiB 를 넘거나 git 이 멈추면 동기 호출이 그대로 붙잡습니다.
+
+### 3-3. 옵션 — `timeout` 19(프로덕션 2), `maxBuffer` 12(프로덕션 7), `env` 28(프로덕션 9)
+
+| 옵션 키 | 프로덕션 | 스크립트 | 테스트 | 합 | 메모 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `timeout:` | **2** | 5 | 12 | **19** | 프로덕션: `harness-bench/src/git.ts:22`(기본 120초) · `plugin-builder/build/core/dry-run.js:159`(30초, `:17`) |
+| `maxBuffer:` | **7** | 4 | 1 | **12** | 프로덕션 4MiB~512MiB — `github-adapter.ts:19` 32MiB · `ballroom/src/runner/cli.ts:210`·`:343` 4MiB · `herdr.ts:19` 4MiB · `harness-bench/src/git.ts:22` 128MiB(`:19`) · `proofshot/src/git.ts:10` 20MiB · `sqlite-graph-mcp/src/diff.ts:238` 512MiB |
+| `killSignal:` | 0 | 0 | 0 | **0** | 지정하는 곳 없음 — Node 기본 `SIGTERM` |
+| `stdio:` | **15** | 10 | 23 | **48** | 대부분 `['ignore','pipe','pipe']`·`['pipe','pipe','pipe']`·`'pipe'`·`'ignore'`·`'inherit'` |
+| `env:` | **9** | 11 | 8 | **28** | 프로덕션 9곳 전부 부모 환경 전체 상속(아래) |
+| `cwd:` | **12** | 18 | 36 | **66** | 프로덕션 12곳: `assignment-map` 2 · `ballroom` 3 · `harness-bench` 3 · `mcp-dual` 1 · `plugin-eval` 2 · `proofshot` 1 |
+| `encoding:` | **7** | 22 | 27 | **56** | `'utf8'` 중심 |
+| `detached: true` | **2** | 0 | 0 | **2** | `harness-bench/src/drivers/spawn.ts:26`·`src/testrun.ts:65` |
+| `shell: true` | **1** | 0 | 0 | **1** | `mcp-dual/src/stdio.ts:78` |
+
+`timeout:` 를 붙인 19곳을 나누면 이렇습니다. **프로덕션 2곳**은 `harness-bench/src/git.ts:22`(기본 120초, 호출자 override)와 `plugin-tools/plugins/plugin-builder/build/core/dry-run.js:159`(30초)뿐입니다. **스크립트 5곳**은 `harness-bench/scripts/export-selection-graph.mjs:13`(120초)·`:31`(30초), `proofshot/.github/scripts/dependabot-impact.mjs:278`(15초), `sqlite-graph-mcp/.github/scripts/dependabot-impact.mjs:278`(15초), `spec-studio/apps/desktop/scripts/smoke.mjs:30`(120초)입니다. **테스트 12곳**은 `agentleak` e2e 7곳(90~120초)·`agent-eye/test/e2e/cli.test.ts:24`(150초)·`livesay/e2e/helpers.ts:53`(기본 90초, `:51`)·`sqlite-graph-mcp/test/mcp.test.ts:316`·`:328`·`:335`(10초)입니다. 반대로 **프로덕션 27곳 중 25곳은 Node `timeout` 이 없습니다** — 그중 7곳(`ballroom/src/runner/cli.ts:379`·`:387`·`:403`, `harness-bench/src/drivers/spawn.ts:49`, `src/testrun.ts:101`, `mcp-dual/src/stdio.ts:128`·`:164`)이 `setTimeout` 으로 직접 시간을 재고, 그 밖은 시간 제한이 아예 없습니다.
+
+`env:` 를 넘기는 프로덕션 9곳은 **하나도 환경을 거르지 않습니다.** 6곳은 호출부에서 `...process.env` 를 그대로 스프레드하고(`ballroom/src/runner/cli.ts:292`, `harness-bench/src/drivers/spawn.ts:26`, `harness-bench/src/git.ts:22`, `harness-bench/src/testrun.ts:65`, `mcp-dual/src/stdio.ts:78`, `plugin-eval/src/core/metric-packs.js:42`), 3곳은 인자·지역 변수로 받은 환경을 넘기는데 그 값이 이미 `process.env` 입니다 — `agent-ball/src/core/github-adapter.ts:19`(기본값 `process.env`, `:16`), `plugin-builder/build/core/dry-run.js:159`(`invocation.env` 는 `:77`·`:114` 에서 `{ ...process.env, HOME }`·`{ ...process.env, CODEX_HOME }`), `plugin-eval/src/core/benchmark.js:255`(호출부가 `:514` 의 `env: process.env`, `:555`–`:557` 의 `{ ...process.env, HOME, CODEX_HOME }` 를 넘김). 필터링·허용목록·`env_clear` 상당의 처리는 JS 프로덕션에 **0곳**입니다. `process.env` 라는 문자열은 child_process import 파일의 스트립 코드에서 **56회** 등장합니다.
+
+스크립트 34곳에는 복붙된 스모크 헬퍼 9개가 있습니다 — `agent-eye`·`agent-ui-guard`·`agentleak`·`harness-bench`·`livesay`·`mcp-dual`·`proofshot`·`sqlite-graph-mcp`·`streamscope` 의 `scripts/runtime-smoke.mjs:8` 이 모두 같은 `spawnSync(command, args, { cwd, encoding: 'utf8', env: process.env })` 한 줄로 서 있고 **타임아웃이 없습니다**. `agentleak` 테스트 7곳과 `plugin-eval` 테스트 8곳이 `process.execPath` 로 빌드된 CLI 를 부르는 것이 테스트 72곳의 주류입니다.
+
+### 3-4. 생명주기 — 리스너 `exit` 10·`close` 8·`error` 12, `.kill(` 18
+
+`child_process` import 파일에서 찾은 `.on/once('exit'|'close'|'error')` 줄과 `.kill(`·`process.kill(`·`setTimeout(` 줄입니다. 이벤트 이름이 같아도 자식 프로세스가 아닌 리스너가 섞여 있습니다 — `'error'` 12줄 중 2줄(`agent-ui-guard/examples/streamscope-chaos/adapter.mjs:28` 의 HTTP 서버, `damon-agent-core/npm/relay.test.mjs:112` 의 HTTP 서버), `'close'` 8줄 중 1줄(`streamscope/test/serve.test.ts:64` 의 HTTP 응답)이고 나머지 10·7·10줄은 실제 `ChildProcess`/`ChildProcessWithoutNullStreams` 리스너입니다.
+
+| 이벤트/호출 | 프로덕션 | 스크립트 | 테스트 | 합 | 프로덕션 지점 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `on/once('exit')` | 5 | 0 | 5 | **10** | `ballroom/src/runner/cli.ts:326`·`:386`·`:402`, `mcp-dual/src/stdio.ts:56`·`:169` |
+| `on/once('close')` | 3 | 0 | 5 | **8** | `harness-bench/src/drivers/spawn.ts:76`, `src/testrun.ts:131`, `plugin-eval/src/core/benchmark.js:278` |
+| `on/once('error')` | 5 | 2 | 5 | **12** | `ballroom/src/runner/cli.ts:322`, `harness-bench/src/drivers/spawn.ts:71`, `src/testrun.ts:127`, `mcp-dual/src/stdio.ts:67`, `plugin-eval/src/core/benchmark.js:277` (+스크립트 `streamscope/scripts/record-demo.mjs:39`, 나머지 1줄은 HTTP 서버 리스너) |
+| `.kill(` | 7 | 1 | 10 | **18** | `ballroom/src/runner/cli.ts:390`·`:397`, `harness-bench/src/drivers/spawn.ts:52`·`:54`, `src/testrun.ts:104`·`:106`, `mcp-dual/src/stdio.ts:165` (+스크립트 `streamscope/scripts/record-demo.mjs:75`) |
+| `process.kill(` | 2 | 0 | 0 | **2** | `harness-bench/src/drivers/spawn.ts:52`, `src/testrun.ts:104` (둘 다 `-pid` 그룹 SIGKILL) |
+| `setTimeout(` | 7 | 10 | 18 | **35** | `ballroom/src/runner/cli.ts:379`·`:387`·`:403`, `harness-bench/src/drivers/spawn.ts:49`, `src/testrun.ts:101`, `mcp-dual/src/stdio.ts:128`·`:164` |
+
+`'exit'` 10줄 가운데 5줄이 `ballroom`·`mcp-dual` 이고, `'close'` 3줄은 `harness-bench` 두 곳과 `plugin-eval` 한 곳입니다. `exit` 는 자식이 끝난 직후(stdio 스트림이 다 닫히기 전)이고 `close` 는 모든 stdio 가 닫힌 뒤라, 남은 출력을 다 읽어야 하는 쪽은 `close` 가 맞습니다 — `harness-bench`·`plugin-eval` 은 `close` 를, `ballroom` 은 `exit` 를 듣습니다. `mcp-dual` 은 `exit` 에서 대기 중인 JSON-RPC 요청을 전부 거부하고(`:56`–`:65`), `close()` 에서 stdin 을 닫고 300ms 뒤 `SIGKILL`(`:156`–`:171`)합니다.
+
+정리 경로가 아예 없는 사례도 보입니다. **`streamscope/scripts/record-demo.mjs:27`** 은 데모 서버를 띄우고 끝에서 `demo.kill('SIGTERM')`(`:75`)을 부르지만 함수 전체가 `try/finally` 가 아니어서, 중간의 fetch·파일 쓰기(`:49`–`:73`)가 던지면 데모 서버가 살아남습니다. 같은 리포 `e2e/run-e2e.mjs:48` 은 `try … finally`(`:143`–`:146`) 안에서 `demo.kill('SIGTERM')` 을 불러 안전합니다. **`livesay/e2e/helpers.ts:10`** 의 데모 서버 헬퍼는 `spawn(process.execPath, …)` 에 타임아웃이 없고 `close()`(`:36`–`:40`)가 `SIGTERM` 후 `exit` 만 무한 대기해 `SIGKILL` 폴백이 없습니다(테스트 버킷). `mcp-dual` 의 `close()` 는 `shell: true` 로 띄운 셸 자식만 `SIGKILL` 하므로, `node dist/server.js` 가 그 셸의 자식이면 셸이 죽어도 node 가 남을 수 있습니다(§9-1).
+
+## 4. 셸 경유와 실행 파일 해석 — 셸 사이트 13곳, 하드코딩 `/usr/bin` 0
+
+### 4-1. 셸을 거치는 JS 6사이트
+
+- **`assignment-map/web/scripts/build.mjs:15`·`:85`** — `execSync('git rev-parse --short HEAD', { cwd: cwd + '/..' })` 와 `execSync('python3 scripts/generate-og.py 2>&1', { cwd, stdio: ['ignore', 'pipe', 'pipe'] })`. 둘 다 **정적 문자열**이라 주입 경로는 없지만 셸을 거치고, 두 번째는 `python3` 를 PATH 에서 찾습니다. 결과는 커밋 해시 주입(`:18`)과 OG 이미지 생성(`:85`–`:90`)에만 쓰입니다.
+- **`plugin-tools/plugins/plugin-builder/build/core/cli.js:449`** — `` execSync(`git config --get ${key}`, { stdio: ['ignore', 'pipe', 'ignore'] }) ``. `key` 는 `:422`–`:423` 의 `'user.name'`·`'user.email'` 상수만 들어오지만, 템플릿 보간이 셸로 가는 패턴 자체가 남아 있어 다음 호출자가 옵션 값을 넘기면 곧바로 인젝션이 됩니다(§9-7).
+- **`harness-bench/src/testrun.ts:65`** — `spawn('/bin/sh', ['-c', command], …)`. `command` 는 벤치마크가 실행하는 프로젝트 테스트 명령 문자열이고, 이것이 이 스크립트의 기능이라 셸이 필요합니다. 대신 `CI: '1'`·`NO_COLOR: '1'`·`FORCE_COLOR: '0'`·`GIT_TERMINAL_PROMPT: '0'` 를 강제로 얹고(`:69`–`:76`), `detached: true` + 그룹 `SIGKILL`(`:101`–`:108`), 400,000바이트 출력 상한(`:16`)으로 감쌉니다.
+- **`mcp-dual/src/stdio.ts:78`** — `spawn(command, { shell: true, … })`. `command` 는 사용자가 CLI `--stdio` 로 주는 명령 문자열(`mcp-dual/README.md:65`)이고, `shim` 도 같은 `StdioConnection.start(this.command, …)`(`mcp-dual/src/shim.ts:423`)를 씁니다. 로컬 개발 도구의 입력이라 신뢰 경계 안이지만, argv 배열이 아닌 문자열이라 인자 경계를 셸이 정합니다.
+- **`plugin-tools/plugins/plugin-builder/build/core/dry-run.js:20`–`:22`** — `commandExists(cmd)` 가 Linux·macOS 에서 `sh -c "command -v ${cmd}"`, Windows 에서 `where ${cmd}` 를 `spawnSync` 합니다. `cmd` 는 `TARGETS` 의 고정 상수 `'claude'`(`:68`)·`'codex'`(`:102`)뿐이라 안전하지만, 이 판정에는 타임아웃이 없습니다.
+
+JS 셸 경유 합계는 **6호출**이고 `shell: true` 1곳, `execSync` 3곳, `/bin/sh -c` 1곳, 지역 변수로 받은 `sh -c` 1곳(`plugin-tools/plugins/plugin-builder/build/core/dry-run.js:22`)입니다.
+
+### 4-2. 셸을 거치는 Rust 5사이트
+
+- **`damon-agent-core/src/config.rs:283`–`:290`** — `Command::new("sh").arg("-c").arg(cmd)`. 설정의 `!command` 시크릿 참조를 해석하는 기능이라 셸이 본질입니다. 대신 stdout 을 별도 스레드로 끝까지 읽고(`:294`–`:299`), `try_wait` 20ms 폴링으로 **10초** 데드라인을 걸어 넘기면 `child.kill()` + `child.wait()`(`:302`–`:312`), stderr 는 `Stdio::null()` 로 막아 풀 파이프 데드락을 피합니다(`:289`).
+- **`damon-agent-core/src/service.rs:292`–`:294`·`:364`–`:366`·`:411`–`:413`** — Windows 서비스 등록·해제·상태에 `Command::new("cmd").args(["/C", …])` 를 씁니다. 설치 경로는 `schtasks_command`(`:166`–`:171`)가 `schtasks_escape`(`:138`–`:163`)로 `"` 와 백슬래시를 이스케이프한 문자열을 만들지만, `cmd /C` 는 여전히 `%VAR%` 확장과 `&` 같은 메타문자를 해석하는 셸입니다. 해제·조회는 고정 문자열입니다.
+- **`damon-agent-core/src/backend/transport.rs:175`(준비는 `:544`–`:558`)** — Windows 에서 `npx` 가 `npx.cmd` 로 풀리는 문제를 `windows_batch()` 가 `("cmd.exe", ["/c", resolved])`(`:553`–`:555`) 로 바꿔 `Command::new(&command)` 가 그대로 실행합니다. `.cmd`/`.bat` 만 대상이고, 경로는 `which()`(`:519`–`:532`)로 PATH 에서 찾은 절대 경로입니다. 참고로 `transport.rs:352`–`:354` 의 `taskkill /PID … /T /F`(`tokio::time::timeout(3초, …)` `:350`)는 셸 경유가 아니라 프로세스 트리 정리 유틸리티라 위 5사이트에서 빼고 §6에서 셉니다.
+
+### 4-3. Python — `shell=True` 0, `bash -c` 2(테스트)
+
+Python 36호출에 `shell=True` 는 **0곳**입니다. 셸을 부르는 곳은 `spec-studio/test/e2e/test_runner.py:37`·`:55` 둘뿐이고, `run_all.sh` 의 접두부(아티팩트 루트 선택 로직)를 그대로 잘라 `bash -c` 로 실행해 그 로직만 검증하는 단위 테스트입니다. 인자는 파일에서 읽은 텍스트 + 정적 문자열이고 `E2E_ARTIFACTS` 환경만 얹습니다.
+
+### 4-4. 실행 파일 해석 — `process.execPath` 49(프로덕션 0), 리터럴 `'node'` 10
+
+- **프로덕션 JS 는 27곳 모두 PATH·설정의 명령 이름을 씁니다** — `'gh'`(`agent-ball/src/core/github-adapter.ts:19`), `'git'`(`assignment-map/collector/watchdog.mjs:91`, `harness-bench/src/git.ts:22`, `proofshot/src/git.ts:10`, `sqlite-graph-mcp/src/diff.ts:233`·`:238`, `plugin-eval/src/core/benchmark-workspace.js:50`·`:66`·`:70`), `'node'`(`assignment-map/collector/watchdog.mjs:114`), `'where'`/`'which'`·`'curl'`·`'tar'`(`damon-agent-core/npm/install.js:42`·`:43`·`:53`·`:135`), `'claude'`/`'codex'`(`plugin-builder/build/core/dry-run.js:159`), `'sh'`(`:22`), 그리고 `ballroom`·`mcp-dual` 은 설정·CLI 인자의 실행 파일(`ballroom/src/runner/cli.ts:292`, `mcp-dual/src/stdio.ts:78`)입니다. **`process.execPath` 를 첫 인자로 쓰는 프로덕션 호출은 0곳**이고, 49곳 전부 테스트 44·스크립트 5입니다(`assignment-map/scripts/sync-readme.mjs:43`·`:64` 등).
+- **리터럴 `'node'` 호출은 10곳** — 프로덕션 1곳 `assignment-map/collector/watchdog.mjs:114` 와 `plugin-builder/build/tests` 9곳(`marketplace-init.test.js:18`, `scaffold-marketplace-root.test.js:54`·`:58`·`:124`·`:140`·`:157`, `self-host-v0.6.test.js:17`·`:23`·`:50`)입니다. 반대로 `plugin-eval/src/core/metric-packs.js:8`·`:14` 는 메트릭 팩 매니페스트의 명령 첫 토큰이 `"node"` 면 `process.execPath` 로 바꿔 실행해, 같은 문제를 제대로 막습니다.
+- **`which`/`where` 로 존재를 미리 보는 곳은 4줄** — `damon-agent-core/npm/install.js:42`·`:43`(`where curl`/`which curl`), `plugin-builder/build/core/dry-run.js:20`·`:21`(앞서 본 `command -v`/`where`)입니다. `'command -v'` 로 찾은 뒤 그 이름을 다시 `spawnSync` 하는 이중 탐색이라, 탐색과 실행 사이에 PATH 가 바뀌면 다른 파일이 잡힐 수 있는 TOCTOU 성질도 있습니다(로컬 빌드 도구라 위험도는 낮음).
+- **Rust 는 29곳 모두 설정·상수에서 온 프로그램 이름을 PATH 로 풉니다.** 커스텀 `which()` 가 두 벌 있습니다 — `damon-agent-core/src/backend/registry.rs:374` 이하는 `PATH` 뒤에 Windows 레지스트리 PATH 를 덧붙여(데몬이 뜬 뒤 설치된 CLI 도 찾도록, `:391`–`:414`) 찾고, `transport.rs:519` 는 Windows 배치 판별용입니다. 하드코딩 `/usr/bin/...` 실행 파일은 0곳이고 `/usr/bin/env` 는 셔뱅에만 있습니다.
+- **Python 은 `shutil.which` 5곳·`sys.executable` 8곳**입니다. `assignment-map/pipeline/shorts/renderer.py:94` 는 `SHORTS_FFMPEG` 환경 → `/workspace/.local/bin/ffmpeg` → `shutil.which("ffmpeg")` → `"ffmpeg"` 순으로 찾고(`:93`–`:100`), `spec-studio/.agents/skills/verify-spec-studio/verifylib.py:172`·`:179`·`:197` 과 `verify.py:68` 은 `node`·`pnpm`·`python3.11` 을 탐색합니다. `sys.executable` 은 `renderer.py:367`(edge-tts 모듈), `verify_release.py:36`–`:40`, `verify.py:83`, `test_runner.py:69`, `test_migration_preflight.py:42` 에서 자기 인터프리터를 그대로 씁니다. 반면 테스트·스크립트에는 문자열 `'python3'` 로 부르는 곳이 남아 있습니다 — `confluence-export-desktop/scripts/test-converter-llvm.py:75`·`:77`·`:83`, `test-converter-coverage.py:40`, `assignment-map/web/scripts/build.mjs:85` 등입니다.
+
+## 5. 환경 전파와 시크릿 — JS 프로덕션 9/9 부모 환경 상속, `env_clear` 0
+
+### 5-1. JS — `env` 28곳 중 필터 0, 시크릿 이름은 `BALLROOM_TOKEN` 하나
+
+프로덕션 9곳의 상속 방식은 §3-3에서 본 대로 `...process.env` 6 + `process.env` 변수 3이고, **어떤 곳도 변수를 걸러내지 않습니다**. 테스트 8곳도 대부분 `{ ...process.env, NO_COLOR: '1' }`·`{ ...process.env, RUST_LOG: 'warn' }` 식의 전체 스프레드입니다(`agentleak/tests/e2e/robots-cli.spec.ts:30`, `damon-agent-core/npm/relay.test.mjs:137`). 스크립트 11곳 중 9곳은 `runtime-smoke.mjs:8` 의 `env: process.env` 입니다.
+
+환경 변수 이름에 `TOKEN`·`PASSWORD`·`SECRET`·`API_KEY`·`AUTH` 가 들어가는 지점은 child_process 파일의 코드에서 **2줄**입니다 — `ballroom/src/runner/cli.ts:299` 의 `BALLROOM_TOKEN: state.gate.token` (프로덕션) 과 `ballroom/tests/fixtures/mock-agent.mjs:75`(테스트)입니다. `ballroom` 은 프로젝트 게이트 훅을 설치한 세션(`state.gate`)에 한해 `BALLROOM_ROOM_URL`·`BALLROOM_TOKEN` 을 자식 에이전트 CLI 의 환경에 넣어 줍니다. 훅이 룸에 접근하려면 필요한 값이지만, **에이전트가 띄운 어떤 툴 프로세스도 그 토큰을 읽을 수 있다**는 뜻이고, 에이전트가 신뢰할 수 없는 플러그인·스킬을 돌린다면 토큰 노출면이 됩니다(§9-5). 그 밖에는 스프레드된 부모 환경 전체(`GH_TOKEN`, `ANTHROPIC_API_KEY` 등)가 `gh`·`git`·`curl`·에이전트 CLI 로 그대로 갑니다 — `agent-ball/src/core/github-adapter.ts:16` 이 `environment` 를 주입 가능하게 둔 것도 테스트용이지 필터가 아닙니다.
+
+### 5-2. Rust — `.env` 5·`.envs` 1, `.env_clear`/`.env_remove` 0
+
+Rust `Command` 의 환경 설정은 **6줄**입니다. `damon-agent-core/src/backend/opencode_server.rs:109` 가 자식 `opencode serve` 에 무작위 `OPENCODE_SERVER_PASSWORD` 를 심고(루프백 127.0.0.1 바인드 `:103`–`:107`, 호스트 프로세스만 아는 비밀번호), `mcp_inventory.rs:886` 은 MCP 서버 매니페스트의 `env` 항목을 하나씩 `cmd.env(k, v)` 로 얹고, `transport.rs:177` 은 백엔드 카탈로그 기본값 + 설정 `env` 를 `HashMap` 으로 모아 `.envs(env)` 로 넘기며, `tests/worktree.rs:106`–`:108` 은 테스트에서 `GIT_CONFIG_GLOBAL`·`GIT_CONFIG_SYSTEM` 을 `/dev/null` 로, `GIT_TERMINAL_PROMPT` 를 `0` 으로 고정합니다. **`.env_clear()` 와 `.env_remove()` 는 0곳**입니다. Rust `Command` 는 기본적으로 부모 환경을 상속하므로, `transport.rs:177` 의 `.envs(env)` 는 "이것만 준다"가 아니라 **"데몬 환경 전체 + 해결된 env 오버레이"** 입니다. `damond` 의 환경에 자격 증명이 있으면 모든 에이전트 CLI 가 그것을 물려받습니다(§9-1). `transport.rs:178` 의 `.current_dir(cwd)` 가 Rust 쪽 유일한 작업 디렉터리 설정입니다.
+
+### 5-3. Python — `os.environ.copy()` 12, `**os.environ` 4, 허용목록 1
+
+Python 36호출의 `env=` 20곳(스크립트 5·테스트 15)은 대부분 `os.environ.copy()` 변형입니다 — `os.environ.copy()` **12곳**, `**os.environ` **4곳** (`spec-studio/test/e2e/run_all.py:15`, `test_runner.py:38`·`:56`·`:69`), 허용목록 필터 **1곳**(`confluence-export-desktop/scripts/smoke_built_apps.py:32` 의 `limited_env()` — `SystemRoot`·`WINDIR`·`APPDATA`·`USERPROFILE`·`TEMP`·`TMP` 만 남기고 `PATH` 를 `System32` 로 고정, `:33`–`:47`, `:51` 에서 사용). 36호출 중 유일한 필터입니다.
+
+시크릿을 지우는 곳도 있습니다 — `spec-studio/.agents/skills/verify-spec-studio/verify.py:337`–`:338` 이 데몬 환경에서 `ANTHROPIC_API_KEY`·`OPENAI_API_KEY` 를 `pop` 하고, e2e 하네스 중 `w_e1.py:68`–`:69`·`w_f2f3.py:56`–`:57`·`w_p2.py:56`–`:57` 도 같은 두 키를 지웁니다(4파일 8줄). 나머지 e2e 하네스 `w3_publish.py:53`·`w4_doc.py:49`·`w_switch.py:43`·`w_v1.py:48` 은 `os.environ.copy()` 만 하고 키를 지우지 않습니다. `live_confluence_smoke.py:36`–`:40` 의 `subprocess_env()` 는 `os.environ.copy()` 에 `APPDATA`·`PYTHONUTF8`·`PYTHONIOENCODING` 을 얹어 라이브 CLI 에 넘기는데, CLI 가 `CONFLUENCE_EXPORT_API_TOKEN` 을 상속받는 것이 의도된 경로입니다. 산출물에서는 토큰 문자열을 `****` 로 바꿔 저장합니다(`:77`–`:78`).
+
+## 6. Rust — `Command::new` 29, `kill_on_drop` 7(프로덕션 5), `process_group` 5
+
+### 6-1. 어디서, 어떻게 띄우나
+
+Rust 코드에서 프로세스를 띄우는 파일은 **14개**이고 전부 `damon-agent-core` 입니다 — 프로덕션 9개(`src/backend/opencode_server.rs`, `src/backend/transport.rs`, `src/bin/damon.rs`, `src/cli_lifecycle.rs`, `src/config.rs`, `src/mcp_inventory.rs`, `src/sandbox/bwrap.rs`, `src/service.rs`, `src/worktree.rs`)와 테스트 5개(`tests/boot.rs`, `tests/cli.rs`, `tests/rpc.rs`, `tests/sandbox_bwrap.rs`, `tests/worktree.rs`)입니다. `Command::new` 는 **29곳**(`std::process::Command` 19 + `tokio::process::Command` 10, 프로덕션 22·테스트 7)입니다.
+
+| 토큰 | 프로덕션 | 테스트 | 합 |
+| --- | ---: | ---: | ---: |
+| `.arg(` | 7 | 12 | 19 |
+| `.args(` | 19 | 4 | 23 |
+| `.env(` | 2 | 3 | **5** |
+| `.envs(` | 1 | 0 | **1** |
+| `.env_clear(` / `.env_remove(` | 0 | 0 | **0** |
+| `.current_dir(` | 1 | 0 | **1** |
+| `.stdin(` / `.stdout(` / `.stderr(` | 6 / 8 / 8 | 0 / 2 / 2 | 6 / 10 / 10 |
+| `Stdio::piped()` | 13 | 0 | **13** |
+| `Stdio::null()` | 9 | 4 | **13** |
+| `Stdio::inherit()` | 0 | 0 | **0** |
+| `.kill_on_drop(true)` | 5 | 2 | **7** |
+| `.process_group(0)` | 5 | 0 | **5** |
+| `.spawn()` | 7 | 2 | **9** |
+| `.output()` | 6 | 5 | **11** |
+| `.status()` (Command) | 9 | 0 | **9** — `service.rs` 8 + `damon.rs:717` 1 |
+| `.wait()` | 8 | 0 | 8 |
+| `.try_wait(` | 3 | 1 | 4 |
+| `.kill()` | 5 | 2 | 7 |
+| `.start_kill(` | 3 | 0 | 3 |
+| `libc::kill` | 4 | 0 | 4 — 그룹 SIGKILL 3(`transport.rs:345`, `cli_lifecycle.rs:167`, `mcp_inventory.rs:1023`) + 존재 확인 1(`transport.rs:651`, 테스트 모듈) |
+
+`Stdio::inherit()` 는 0곳이고 파이프 13·null 13으로 갈립니다. `std::process::Command` 19곳 중 13곳이 `service.rs` 의 `launchctl`/`systemctl`/`cmd`·`id` 호출이고, 나머지는 `config.rs:283` 의 `sh -c`, `bwrap.rs:267` 의 bwrap 프로브, `damon.rs:712` 의 `kill -0`(PID 생존 확인), 테스트 `tests/worktree.rs:102`·`tests/sandbox_bwrap.rs:103`·`:223` 입니다. `tokio` 10곳은 `opencode_server.rs:101`, `transport.rs:175`·`:352`, `cli_lifecycle.rs:92`, `mcp_inventory.rs:876`, `worktree.rs:181` 과 테스트 4곳입니다.
+
+### 6-2. 프로덕션 `spawn` 7곳의 감독 방식
+
+| 지점 | 띄우는 것 | 타임아웃/데드라인 | 정리 |
+| --- | --- | --- | --- |
+| `damon-agent-core/src/backend/opencode_server.rs:101` | `opencode serve` | 헬스 루프 20초(`:138`–`:148`) | `kill_on_drop(true)`(`:113`) · `process_group(0)`(`:115`) · `shutdown_shared()` 에서 `child.kill().await`(`:160`) |
+| `damon-agent-core/src/backend/transport.rs:175` | 에이전트 CLI(stdin/stdout/stderr NDJSON) | 고정 프로세스 타임아웃 없음(요청별 `tokio::time::timeout` `:573`) | `kill_on_drop(true)`(`:182`) · `process_group(0)`(`:188`) · Windows Job Object `KILL_ON_JOB_CLOSE`(`:80`–`:104`, `:197`) · `kill_tree()` = 음수 pid SIGKILL(`:345`) 또는 `taskkill /T /F`(`:350`–`:355`), 이어서 `child.kill()`(`:303`) · stderr 8KiB 행 상한 드레인(`:33`, `:225`) · 파이프가 열린 채 자식이 죽은 경우 200ms 틱 + 200ms 유예로 리더 중단(`:36`–`:41`, `:392`–`:405`) |
+| `damon-agent-core/src/cli_lifecycle.rs:92` | npm/npx 등 로그인 명령 | `tokio::select!` 로 `child.wait()` 대 `sleep(limit)` 대 `cancel.cancelled()`(`:108`–`:120`) | `kill_on_drop(true)`(`:97`) · `process_group(0)`(`:99`) · `kill_tree(pid)`(`:162`–`:171`) + `start_kill()` + `wait()`(`:111`–`:113`, `:117`–`:119`) · 출력 1MiB 상한(`:44`, `:148`) |
+| `damon-agent-core/src/config.rs:283` | `sh -c <시크릿 명령>` | `try_wait` 20ms 폴링, 10초(`:302`–`:318`) | `child.kill()` + `child.wait()`(`:310`–`:311`, `:316`) · stdout 스레드 드레인(`:294`–`:299`) · stderr null(`:289`) |
+| `damon-agent-core/src/mcp_inventory.rs:876` | stdio MCP 서버 프로브 | `PROBE_TIMEOUT` 25초(`:33`, `:913`–`:923`) | `kill_on_drop(true)`(`:881`) · `process_group(0)`(`:883`) · 그룹 SIGKILL(`:1023`) + `start_kill()`(`:1028`) + `wait()`(`:1029`) · 한 줄 1MiB 상한(`:42`), 도구 40개 상한(`:39`) |
+| `damon-agent-core/src/sandbox/bwrap.rs:267` | bwrap 가용성 프로브 | `PROBE_TIMEOUT` 3초(`:37`, `:290`–`:303`) | `child.kill()` + `child.wait()`(`:298`–`:299`) · stdout·stderr 각각 스레드 드레인(`:278`–`:289`) |
+| `damon-agent-core/src/worktree.rs:181` | git(worktree·fetch 등) | `tokio::select!` 로 `child.wait()` 대 선택적 `sleep(d)` 대 취소(`:198`–`:215`) | `kill_on_drop(true)`(`:186`) · `process_group(0)`(`:188`) · `kill_tree()`(`:217`) + `wait()`(`:218`) · 출력 1MiB 상한(`:149`) |
+
+`service.rs` 의 13개 `std::process::Command`(`:178`, `:201`, `:266`, `:280`, `:283`, `:292`, `:336`, `:350`, `:354`, `:364`, `:385`, `:402`, `:411`)와 `damon.rs:712` 의 `kill -0` 은 `.output()`/`.status()` 로 동기 대기하며 **타임아웃이 없습니다**. `launchctl`·`systemctl`·`schtasks` 처럼 금방 끝나는 OS 명령이라 감수한 것으로 보이지만, 서비스 관리자가 멈추면 CLI 가 그대로 멈춥니다. `service.rs` 는 Windows 에서 `cmd /C` 를 거치고(§4-2), `schtasks_escape`(`:138`–`:164`)로 따옴표·백슬래시를 이스케이프합니다.
+
+## 7. Python — `subprocess` 36호출(run 23·Popen 13), `timeout=` 3, `shell=True` 0
+
+### 7-1. 어디서 몇 번
+
+`subprocess` 를 import 한 Python 파일은 **20개**(프로덕션 1·스크립트 5·테스트 14)이고 호출은 **36곳**(프로덕션 5·스크립트 7·테스트 24)입니다. `subprocess.run` 23 + `subprocess.Popen` 13 이고 `call`·`check_output`·`check_call` 은 0곳입니다. 함정이 하나 있습니다 — `confluence-export-desktop/scripts/test-converter-llvm.py:75` 의 `subprocess.run([...])` 는 실행 코드가 아니라 **같은 파일이 쓰는 삼중 인용 문자열(`replay.py` 생성용) 안**에 있습니다. 주석·문자열을 걷어낸 스크립트는 이 한 줄(`confluence-studio/scripts/test-converter-llvm.py:75` 도 같은 모양)을 제외해 호출이 38이 아니라 36입니다.
+
+| 파일 | bucket | 호출 | 메모 |
+| --- | --- | ---: | --- |
+| `assignment-map/pipeline/shorts/renderer.py` | 프로덕션 | 5 | `run` 4(`:357`·`:373`·`:387`·`:423`) + `Popen` 1(`:579`) — **타임아웃 0** |
+| `confluence-export-desktop/scripts/live_confluence_smoke.py` | 스크립트 | 1 | `run` `:69`, `timeout=` 지정(`:75`, 기본 120초·호출 60~180초) |
+| `confluence-export-desktop/scripts/smoke_built_apps.py` | 스크립트 | 1 | `Popen` `:51`, `limited_env()`, `terminate`→`wait(10)`→`kill`(`:58`–`:62`) |
+| `confluence-export-desktop/scripts/verify_release.py` | 스크립트 | 1 | `run` `:22`, `cwd`·`env`·`capture_output`·`text`·`encoding`·`errors` — 타임아웃 없음 |
+| `spec-studio/.agents/skills/verify-spec-studio/verify.py` | 스크립트 | 3 | `run` `:98`(`timeout` 240초 기본) + `Popen` 2(`:339`·`:355`, `start_new_session=True`) |
+| `spec-studio/.agents/skills/verify-spec-studio/verifylib.py` | 스크립트 | 1 | `run_capture` `:70`(`timeout` 기본 8초) |
+| `spec-studio/test/e2e/run_all.py` | 테스트 | 1 | `Popen` `:20`, `start_new_session`·`wait(timeout=240)`·`os.killpg` |
+| `spec-studio/test/e2e/w3_publish.py` 외 6개(w4·w_e1·w_f2f3·w_p2·w_switch·w_v1) | 테스트 | 7 | 각 1 `Popen`(`start_daemon`), 정리 `terminate→wait→kill` |
+| `spec-studio/test/e2e/test_runner.py` | 테스트 | 3 | `run` 2(`bash -c` `:37`·`:55`) + `Popen` 1(`:69`) |
+| `confluence-export-desktop`·`confluence-studio` 의 `scripts/test-converter-*.py` 4파일 | 테스트 | 10 | `cargo`·`python3` 호출, 타임아웃 없음(삼중 인용 속 2호출 제외) |
+| `confluence-export-desktop/tests/test_migration_preflight.py` | 테스트 | 3 | `run` 3, 타임아웃 없음 |
+
+### 7-2. 옵션 — `timeout=` 3/36, `check=True` 10, `text=True` 12
+
+`timeout=` 를 지정한 호출은 **3곳**이고 모두 스크립트 버킷입니다 — `live_confluence_smoke.py:69`(기본 120초), `verify.py:98`(기본 240초), `verifylib.py:70`(기본 8초). 나머지 **33곳**(`run` 20 + `Popen` 13)은 타임아웃 인자 없이 부릅니다. `check=True` 는 10곳(프로덕션 1: `renderer.py:423` 의 `silent_audio`, 나머지 테스트 9), `text=True` 12곳, `encoding=` 은 `verify_release.py:22` 한 곳뿐(`errors="replace"` 동반), `capture_output=True` 11곳, `cwd=` 20곳(스크립트 6·테스트 14), `env=` 20곳(스크립트 5·테스트 15)입니다.
+
+### 7-3. 프로덕션 `renderer.py` — 타임아웃 없는 ffmpeg·edge-tts 5호출
+
+프로덕션 Python 은 `assignment-map/pipeline/shorts/renderer.py` 하나뿐입니다. `ffmpeg` 경로는 환경·고정 경로·`shutil.which` 순으로 찾고(`:93`–`:100`), 5호출 모두 타임아웃이 없습니다 — `probe_duration` 은 `ffmpeg -i` 의 stderr 에서 길이를 읽고(`:357`), `synth` 는 `sys.executable -m edge_tts`(`:367`–`:373`), `trim_edges` 는 `ffmpeg -af silenceremove`(`:387`–`:390`), `silent_audio` 는 `check=True` 로 무음 오디오를 만들고(`:423`), `encode` 는 `subprocess.Popen([...], stdin=PIPE, stdout=DEVNULL, stderr=PIPE)` 로 프레임을 밀어 넣은 뒤 `proc.wait()`(`:579`–`:591`)를 기다립니다. `BrokenPipeError` 는 잡아 셸 파이프 종료를 처리하지만(`:583`–`:588`), ffmpeg·edge_tts 가 멈추면 `run`/`wait` 가 무한 대기하고 kill 경로가 없습니다. `edge_tts` 는 네트워크를 타므로 느린 응답이 렌더러 전체를 멈출 수 있습니다(§9-10).
+
+### 7-4. 스크립트·테스트의 프로세스 관리
+
+- **세션·프로세스 그룹 정리의 모범 — `spec-studio/test/e2e/run_all.py:20`–`:44`**: `subprocess.Popen(['bash', 'test/e2e/run_<name>.sh'], …, start_new_session=True)`(`:20`–`:22`)로 하네스를 각각 새 세션에 띄우고, `wait(timeout=240)`(`:23`), `finally` 에서 `os.killpg(process.pid, SIGTERM)`(`:31`) → 5초 대기 → `SIGKILL`(`:38`) → 한 번 더 `SIGKILL`(`:41`)을 보냅니다. 같은 디렉터리 `test_runner.py:62`–`:94` 의 `test_sigterm_cleans_process_group` 이 `sleep 60 &` 손자까지 `SIGTERM` 정리로 죽는지 `/proc/<pid>/stat` 상태 `Z` 로 확인하는 테스트입니다.
+- **허용목록 환경 — `confluence-export-desktop/scripts/smoke_built_apps.py:32`–`:47`**: GUI 실행 파일을 `Popen([str(GUI)], cwd=ROOT, env=limited_env(), …)`(`:51`)로 띄우고 3초 뒤 생존을 확인, `finally` 에서 `terminate` → `wait(timeout=10)` → `kill`(`:58`–`:62`). `limited_env` 는 6개 Windows 변수와 `System32` PATH, `PYTHONUTF8`·`PYTHONIOENCODING`·트레이 비활성 플래그만 남깁니다.
+- **타임아웃 `run` 과 토큰 가리기 — `confluence-export-desktop/scripts/live_confluence_smoke.py:66`–`:90`**: `subprocess.run(args, cwd=ROOT, env=subprocess_env(appdata), input=…, capture_output=True, timeout=timeout)`(`:69`–`:76`)로 CLI 를 부르고 stdout·stderr 에서 토큰을 `****` 로 바꿔 파일로 남깁니다(`:77`–`:79`). 멀티 인코딩 디코더(`:20`–`:33`)와 `tree_hash`(`:92`–`:104`)가 붙어 있습니다.
+- **데몬 헬스 대기의 빈틈 — `spec-studio/.agents/skills/verify-spec-studio/verify.py:339`–`:368`**: 데몬·웹 서버를 `start_new_session=True`(`:345`, `:360`)로 띄우고 `wait_http_ok(timeout=12)` 가 실패하면 `terminate()` 만 부릅니다(`:350`, `:365`–`:366`). 같은 스킬의 정리 명령은 `terminate_owned_pid`(`verifylib.py:417`–`:443`)로 포트 소유자·명령 문자열을 재확인한 뒤 `SIGTERM` 8초 → `SIGKILL` 2초로 끊지만(`:426`–`:441`), `launch` 실패 경로는 그 함수를 거치지 않고 `wait`/`kill` 도 하지 않아 좀비가 남을 수 있습니다(§9-9).
+- **e2e `w*.py` 7개 — `w3_publish.py:52`–`:70` 등**: `start_daemon()` 이 `Popen([NODE, str(DAEMON)], cwd, env=os.environ.copy()+SPEC_STUDIO_*)` 로 데몬을 띄우고(`:53`–`:65`), 정리에서 `daemon.terminate()` → `wait(timeout=15)` → `kill()`(`:276`–`:280`)을 지킵니다. 다만 `start_new_session` 은 없고 `w3`·`w4`·`w_switch`·`w_v1` 은 API 키를 `pop` 하지 않습니다.
+
+## 8. 눈에 띄는 사례 — 긍정 8가지
+
+**1) `harness-bench/src/drivers/spawn.ts`·`src/testrun.ts`·`src/git.ts` — argv ↔ 셸을 나누고, 그룹 킬·출력 상한·환경 강화를 기본값으로 둡니다.** `spawnProcess`(`spawn.ts:26`–`:78`)는 `spawn(command, args, …)` 로 셸을 거치지 않고, `detached: true`(`:28`)로 자기 프로세스 그룹을 만든 뒤 `setTimeout` 이 `process.kill(-child.pid, 'SIGKILL')`(`:52`), 실패 시 `child.kill('SIGKILL')`(`:54`)을 부릅니다. 출력은 300,000자 상한(`:21`)으로 자르고 `error`·`close` 리스너(`:71`, `:76`)로 한 번만 resolve 합니다. 셸이 필요한 테스트 명령만 `runShellCommand`(`testrun.ts:65`)가 `/bin/sh -c` 로 실행하며, `CI=1`·`NO_COLOR=1`·`FORCE_COLOR=0`·`GIT_TERMINAL_PROMPT=0` 을 강제로 얹고(`:69`–`:76`), 같은 그룹 킬(`:104`–`:106`)과 400,000바이트 상한(`:16`), `error`·`close` 리스너(`:127`, `:131`)를 붙입니다. `runGit`(`git.ts:22`–`:35`)은 `maxBuffer` 128MiB(`:19`)·기본 120초 타임아웃(`:26`)·`GIT_TERMINAL_PROMPT=0`·`GIT_OPTIONAL_LOCKS=0`·`GIT_PAGER=cat` 으로 git 이 멈추거나 프롬프트를 기다리지 못하게 합니다.
+
+**2) `damon-agent-core/src/backend/transport.rs` — Unix pgid + Windows Job Object + `taskkill /T /F` + 리더 watchdog까지, 에이전트 트리 정리의 표본입니다.** 백엔드 CLI 를 `process_group(0)`(`:188`)과 `kill_on_drop(true)`(`:182`)로 띄우고, Windows 에서는 스폰 직후 `AssignProcessToJobObject` 로 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` Job 에 넣어(`:80`–`:104`, `:197`) 부모가 어떤 식으로 죽어도 자식 트리가 함께 정리되게 합니다. `kill_tree()`(`:339`–`:358`)는 Unix 에서 `libc::kill(-(pid), SIGKILL)`(`:345`), Windows 에서는 `child.kill()` 로 래퍼를 거두기 **전에** `taskkill /PID … /T /F`(`:352`–`:353`, 3초 타임아웃 `:350`)를 실행해 손자까지 걷는다는 순서를 주석으로 밝힙니다(`:336`–`:338`). stderr 는 8KiB 줄 상한으로 별도 태스크가 드레인하고(`:33`, `:225`), stdout 리더에는 200ms 폴링(`:36`)과 자식 사후 200ms 유예(`:41`, `:392`–`:405`)를 두어 손자가 파이프를 쥔 채 부모가 죽어도 리더가 영원히 붙잡히지 않게 합니다.
+
+**3) `damon-agent-core/src/cli_lifecycle.rs`·`src/worktree.rs` — `tokio::select!` 로 완료·타임아웃·취소를 경쟁시키고 패자는 트리째 거둡니다.** `cli_lifecycle.rs:92`–`:125` 는 npm/npx 체인의 완료(`:109`)를 `sleep(limit)`(`:110`)·`cancel.cancelled()`(`:116`)와 경쟁시켜, 진 쪽에서 `kill_tree(pid)`(`:112`, `:118`) + `start_kill()` + `wait()`(`:113`, `:119`)를 호출합니다. 출력은 파이프를 동시에 읽으며 1MiB 상한(`:44`, `:148`)으로 자릅니다. `worktree.rs:181`–`:219` 는 git 작업에 같은 구조를 `kill_on_drop`(`:186`)·`process_group(0)`(`:188`)·`tokio::select!`(`:198`–`:215`)·`kill_tree`(`:217`)로 적용하고, 통합 테스트 `run_cmd_cancel_kills_the_tree`·`run_cmd_timeout_kills`(`:1210`, `:1234`)로 취소·타임아웃이 트리를 죽이는지 고정합니다.
+
+**4) `damon-agent-core/src/config.rs`·`src/sandbox/bwrap.rs` — 데드라인이 있는 폴링과 파이프 드레인 스레드로 셸·프로브의 데드락을 막습니다.** `config.rs:280`–`:329` 는 `sh -c` 로 `!command` 시크릿을 해석하면서 stdout 을 헬퍼 스레드로 끝까지 읽고(`:294`–`:299`), `try_wait` 를 20ms 간격으로 폴링해 10초(`:302`–`:318`)를 넘기면 `kill` + `wait` + 스레드 join 뒤 오류를 냅니다(`:310`–`:312`). stderr 는 `Stdio::null()`(`:289`). `bwrap.rs:265`–`:308` 는 bwrap 가용성 프로브에 3초 상한(`:37`, `:290`–`:303`)을 걸고 stdout·stderr 를 각각 스레드로 드레인(`:278`–`:289`)하며, 시간 초과·실패 시 `kill` + `wait` + join(`:298`–`:301`)으로 파이프가 찬 채 멈추는 상황을 피합니다.
+
+**5) `damon-agent-core/src/mcp_inventory.rs` — 외부 MCP 서버 프로브를 유한 시간·유한 출력·그룹 킬로 가둡니다.** `probe_stdio`(`:868`–`:1032`)는 `PROBE_TIMEOUT` 25초(`:33`, `:913`–`:923`), 한 줄 1MiB 상한(`:42`, `:934`), 도구 40개 상한(`:39`, `:997`), `stderr: null`(`:880`), `kill_on_drop(true)`(`:881`), `process_group(0)`(`:883`)을 두고, 프로브가 끝나면 성공·실패와 무관하게 그룹 SIGKILL(`:1023`) + `start_kill()`(`:1028`) + `wait()`(`:1029`)로 서버와 그 자식을 거둡니다. 매니페스트의 `env` 는 문자열 값만 `cmd.env(k, v)` 로 얹습니다(`:886`).
+
+**6) `damon-agent-core/npm/install.js` — 셸 없는 리터럴 argv, curl 자체 타임아웃, 체크섬 검증, tar 추출.** `where`/`which`(`:42`–`:43`)로 `curl` 을 보고 `curl -fsSL --connect-timeout 15 --max-time 300`(`:53`–`:58`)으로 받거나 Node `fetch` 로 내려받고, 체크섬을 대조한 뒤(`:109`–`:131`) `tar xzf`(`:135`)로 풉니다. 세 호출 모두 배열 인자라 셸을 거치지 않는다는 주석을 남겼고(`:40`, `:50`–`:51`, `:133`), 추출 전에 실패하면 부분 tarball 을 지우고(`:70`–`:78`), Windows 런처도 디렉터리 경계를 검사한 뒤에만 씁니다(`:153`–`:174`).
+
+**7) `confluence-export-desktop/scripts/smoke_built_apps.py`·`live_confluence_smoke.py` — 실행 환경을 좁히고, 토큰을 가리고, 종료를 단계적으로 겁니다.** `limited_env()`(`smoke_built_apps.py:32`–`:47`)는 `SystemRoot`·`WINDIR`·`APPDATA`·`USERPROFILE`·`TEMP`·`TMP` 와 `System32` PATH, UTF-8 플래그만 남겨 GUI 를 `Popen`(`:51`)하고, 3초 뒤 살아 있으면 `terminate` → `wait(timeout=10)` → `kill`(`:58`–`:62`) 순으로 끊습니다. `live_confluence_smoke.py:66`–`:90` 은 모든 CLI 호출을 `timeout`(기본 120초, 호출 60~180초)과 `capture_output` 으로 감싸고, 출력의 토큰을 `****` 로 치환해 저장하며(`:77`–`:79`), 실패해도 증거 파일을 남깁니다.
+
+**8) `spec-studio/test/e2e/run_all.py`·`test_runner.py`·`verifylib.py` — 프로세스 그룹 단위 정리를 테스트로 증명합니다.** `run_all.py:20`–`:44` 는 각 하네스를 `start_new_session=True`(`:22`)로 띄우고 `wait(timeout=240)`(`:23`) 뒤 `finally` 에서 `os.killpg` `SIGTERM`(`:31`) → 5초 → `SIGKILL`(`:38`) → `SIGKILL`(`:41`)로 정리합니다. `test_runner.py:62`–`:94` 은 `sleep 60 &` 손자를 만든 하네스에 `SIGTERM` 을 보내 5초 안에 종료(143)되고 손자가 좀비(`Z`)가 되는지 확인합니다. `verifylib.py:417`–`:443` 의 `terminate_owned_pid` 는 포트 소유자와 명령 문자열이 기대와 일치할 때만 `SIGTERM`(8초)→`SIGKILL`(2초)을 보내 남의 프로세스를 죽이지 않습니다. `plugin-builder/build/core/dry-run.js:159`–`:166` 도 외부 CLI 에 30초 타임아웃(`:17`)과 격리된 `HOME`/`CODEX_HOME`(`:77`, `:114`)을 붙인 좋은 예입니다.
+
+## 9. 개선 후보와 트레이드오프 10가지
+
+1. **`damon-agent-core/src/backend/transport.rs:177` 은 `.envs(env)` 앞에 `.env_clear()` 를 두고 허용목록을 명시하십시오.** Rust 는 현재 **`.env_clear()`·`.env_remove()` 가 코드 전체 0곳**이라 `Command::new` 자식이 데몬 환경을 통째로 상속합니다. `transport.rs:175`–`:191` 은 백엔드 Kata 기본값 + 설정 env 를 `.envs(env)` 로 얹지만 그것은 "오버레이"이지 "격리"가 아닙니다. `.env_clear()` 뒤 `PATH`·`HOME`·`USER`·`TERM`·프록시 변수 + `resolved.env` 만 넘기면 데몬의 `DAMON_AUTH_TOKEN`·각종 API 키가 에이전트 CLI·툴 프로세스로 새지 않습니다. 트레이드오프: 에이전트 CLI 가 사용자 홈의 설정·인증(`~/.claude`, `~/.codex`, `NVM` 경로 등)에 기대므로 필요한 변수를 하나씩 추가하는 작업이 들고, 빠뜨리면 로그인·모델 호출이 깨집니다. 먼저 실제 CLI 서너 개를 `.env_clear()` + `PATH`·`HOME`·`USER`·`TERM`·`LANG`·`XDG_*`·프록시로 돌려 보고 빠진 변수를 목록으로 확정하는 편이 안전합니다. `mcp_inventory.rs:886` 의 매니페스트 `env` 도 같은 원칙으로 부모 환경을 물려받지 않게 하면 좋습니다.
+
+2. **`mcp-dual/src/stdio.ts:78` 의 `shell: true` 를 argv 모드로 바꾸고 `close()` 가 트리째 거두게 하십시오.** 현재 `spawn(command, { shell: true, env: { ...process.env, … } })` 는 사용자가 준 문자열을 셸이 파싱하고, `close()`(`:156`–`:171`)는 300ms 뒤 **셸 자식 하나만** `SIGKILL`(`:165`)합니다. `shell: false` 로 띄우고 CLI 인자 문자열은 이미 설치된 셸 인용 라이브러리나 최소 토크나이저로 argv 로 나누면 인자 경계가 코드에서 정해지고, `detached: true` + `process.kill(-pid, 'SIGKILL')`(harness-bench 패턴)로 손자까지 거둘 수 있습니다. 트레이드오프: `--stdio "node dist/server.js"` 같은 기존 사용법(`mcp-dual/README.md:65`)의 파이프·리다이렉트·환경변수 인라인 문법이 깨지므로, `--stdio-shell` 같은 명시 옵트인을 남기는 두 갈래가 현실적입니다. `env` 도 `PATH`·`HOME`·필요 변수만 넘기도록 좁히면 벤더 서버가 부모 비밀을 못 보게 됩니다.
+
+3. **`plugin-tools/plugins/plugin-eval/src/core/benchmark.js:255` 에 타임아웃·그룹 킬·출력 상한을 붙이십시오.** 현재 `spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] })`(`:255`–`:259`)는 시간 제한도 kill 경로도 없고, `stdoutChunks`·`stderrChunks` 에 청크를 **끝까지 누적**(`:261`–`:283`)합니다. `codex exec` 가 멈추면 벤치마크 전체가 멈추고, 출력이 수백 MiB 면 메모리도 함께 늘어납니다. 해법은 이미 있는 `harness-bench/src/drivers/spawn.ts:26`–`:78` 의 `spawnProcess` 패턴(그룹 SIGKILL + 상한 + `close` 리스너)을 이식하는 것입니다. 트레이드오프: 실제 `codex exec` 는 시나리오마다 수 분이 걸리므로 타임아웃 기본값을 너무 짧게 잡으면 정상 실행을 끊습니다 — `--timeout` 옵션(기본 10~30분)과 시나리오별 override 가 필요합니다. 같은 파일 `:278` 의 `error`·`close` 리스너는 `signal` 을 돌려주니 타임아웃 종료를 `timedOut` 으로 구분해 기록에 남기면 재현에 도움이 됩니다.
+
+4. **`plugin-eval/src/core/metric-packs.js:42` 와 `benchmark-workspace.js:50`·`:66`·`:70` 에도 상한을 두십시오.** `spawnSync(bin, [...args, …], { cwd, encoding: 'utf8', env: { ...process.env, … } })`(`metric-packs.js:42`–`:56`)는 `timeout`·`maxBuffer` 가 없어 Node 기본 1MiB 버퍼를 넘으면 `ENOBUFS` 로 죽고, 멈추면 동기 루프라 취소할 방법이 없습니다. `execFile('git', …)` 세 곳(`benchmark-workspace.js:50`, `:66`, `:70`)도 타임아웃이 없습니다. `timeout: 120_000`·`maxBuffer: 16 * 1024 * 1024` 정도를 모든 `spawnSync`·`execFile` 에 기본값으로 두는 소규모 변경으로 닫힙니다. 트레이드오프: 큰 메트릭 팩의 JSON 이 16MiB 를 넘을 수 있으니 상한을 넘기면 잘라 쓰지 말고 오류로 알려야 합니다.
+
+5. **`ballroom/src/runner/cli.ts:292` 의 에이전트 프로세스를 프로세스 그룹으로 띄우고, `BALLROOM_TOKEN` 환경 전달을 재검토하십시오.** `terminate()`(`:364`–`:407`)의 SIGTERM 3초→SIGKILL 1초는 단계적이지만 `spawn` 에 `detached` 가 없어 **직접 자식에게만** 시그널이 갑니다. 에이전트 CLI 가 낳은 툴 서브프로세스(bash·ripgrep 등)는 남을 수 있으니 `harness-bench` 처럼 `detached: true` + `process.kill(-pid, …)` 또는 트리 킬을 쓰고, `cancelText` 대기(`:370`–`:382`)는 그대로 두면 됩니다. 트레이드오프: `detached: true` 는 자식이 부모 터미널의 Ctrl-C 를 직접 받지 않게 하므로, `terminate()` 와 프로세스 종료 훅(`SIGINT`/`SIGTERM` 핸들러)에서 모든 세션에 `kill(-pid)` 를 확실히 부르도록 해야 합니다. 덤으로 `:299` 의 `BALLROOM_TOKEN` 은 훅이 이미 읽는 `.ballroom/gate.json`(`ballroom/src/hook/config.ts:108`, `:126`; 파일은 0600)에 같은 토큰이 들어 있어 환경에서 빼도 훅 동작에는 지장이 없어 보입니다 — 환경 변수는 에이전트가 띄운 아무 툴 프로세스나 읽을 수 있으므로, 게이트 파일 경로만 주고 토큰은 파일에서 읽게 하면 노출면이 줄어듭니다. `herdr.ts:19` 의 `execFile` 에도 타임아웃(예: 30초)을 붙이면 좋습니다.
+
+6. **타임아웃 없는 프로덕션 JS 호출에 상한을 붙이십시오 — `agent-ball`, `proofshot`, `sqlite-graph-mcp`.** `agent-ball/src/core/github-adapter.ts:19` 의 `execFile('gh', …)` 는 타임아웃이 없어 `gh` 가 네트워크에서 멈추면 보드 전체가 멈춥니다. `proofshot/src/git.ts:10` 의 `execFileSync('git', …)` 과 `sqlite-graph-mcp/src/diff.ts:233`·`:238`·`:243` 도 각각 타임아웃이 없고, `:243` 의 `tar` 는 옵션 자체가 없어 기본 1MiB maxBuffer 에 걸립니다(보통 tar 는 조용하지만 경고가 길면 터짐). 각 호출에 `timeout`(git 은 120초, `gh` 는 30초, tar 는 30초)과 `maxBuffer`(tar 는 `:238` 처럼 명시)를 두는 것이 저비용 개선입니다. 트레이드오프: 큰 저장소의 `git archive` 는 오래 걸릴 수 있으니 호출자가 늘릴 수 있는 옵션으로 두고, 타임아웃 시 오류 메시지에 어떤 명령이 걸렸는지 남겨야 디버깅이 쉽습니다. `.github/scripts/dependabot-impact.mjs` 의 `gh`(`proofshot/.github/scripts/dependabot-impact.mjs:17`, `sqlite-graph-mcp/.github/scripts/dependabot-impact.mjs:17`)·`git`(`:329`) 도 같은 처리가 가능합니다(이미 `:21` maxBuffer 20MiB).
+
+7. **`execSync` 3사이트를 `execFileSync` argv 로 바꾸고, 고정 `python3` 문자열을 환경으로 뺍니다.** `plugin-tools/plugins/plugin-builder/build/core/cli.js:449` 의 `` execSync(`git config --get ${key}`) `` 는 `execFileSync('git', ['config', '--get', key], …)` 로, `assignment-map/web/scripts/build.mjs:15` 의 `git rev-parse --short HEAD` 는 `execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: cwd + '/..' })` 로 셸 없이 같은 결과를 냅니다. `:85` 의 `execSync('python3 scripts/generate-og.py 2>&1', …)` 는 셸 리다이렉트(`2>&1`)와 `python3` 이름에 기대는데, `execFileSync(python, ['scripts/generate-og.py'], { cwd })` 로 바꾸고 Python 실행 파일은 `process.env.PYTHON ?? (win32 ? 'python' : 'python3')` 정도로 고르면 Windows 에서도 돌고 PATH 의 임의 `python3` 를 덜 믿게 됩니다. 트레이드오프: Windows 에서는 `python3` 가 없거나 스토어 스텁일 수 있어 `py -3` 폴백·`PYTHON` 환경이 필요하고, OG 생성이 실패하면 스크립트가 기존처럼 경고만 하도록 `catch` 를 유지해야 합니다. `plugin-builder` 쪽은 `key` 가 상수라 실위험은 낮지만 패턴을 없애는 비용이 한 줄입니다.
+
+8. **`assignment-map/collector/watchdog.mjs:114` 의 `'node'` 를 `process.execPath` 로 바꾸고, `plugin-builder` 테스트의 `'node'` 9곳도 같이 정리하십시오.** 같은 리포 `scripts/sync-readme.mjs:43`·`:64` 가 이미 `process.execPath` 를 쓰고, `plugin-eval/src/core/metric-packs.js:8`·`:14` 는 매니페스트의 `"node"` 를 `process.execPath` 로 정규화합니다. `watchdog.mjs` 는 GitHub Actions 의 다른 Node 버전·PATH 에서도 도는 스크립트라 절대 경로 실행이 안전합니다. `plugin-builder/build/tests/marketplace-init.test.js:18` 등 9곳은 테스트라 영향이 작지만 같은 규칙으로 바꾸면 CI 이미지의 PATH 변화에 덜 민감해집니다. 트레이드오프는 없습니다 — `process.execPath` 는 지금 스크립트를 돌리는 Node 를 그대로 씁니다.
+
+9. **작은 정리 네 가지 — `record-demo` try/finally, `livesay` SIGKILL 폴백, `verify.py` 종료 대기, e2e 4파일의 API 키.** `streamscope/scripts/record-demo.mjs:27`–`:75` 는 `try/finally` 로 감싸 `finally { demo.kill('SIGTERM'); }` 로 옮기면 중간 실패 시 데모 서버가 남지 않습니다(`e2e/run-e2e.mjs:143`–`:146` 처럼). `livesay/e2e/helpers.ts:36`–`:40` 의 `close()` 는 `SIGTERM` 뒤 `exit` 만 기다리니 3초 데드라인 후 `SIGKILL` 을 보내도록 하십시오(`:39`). `spec-studio/.agents/skills/verify-spec-studio/verify.py:350`·`:365`–`:366` 의 `terminate()` 뒤 `wait(timeout=5)` + `kill()` 또는 이미 있는 `terminate_owned_pid`(`verifylib.py:417`) 경로를 쓰면 좀비가 남지 않습니다. `w3_publish.py:53`·`w4_doc.py:49`·`w_switch.py:43`·`w_v1.py:48` 의 `os.environ.copy()` 에도 `w_e1.py:68`–`:69` 처럼 `ANTHROPIC_API_KEY`·`OPENAI_API_KEY` `pop` 을 넣으면 데몬 환경이 더 작아집니다. 트레이드오프: e2e 데몬이 실제 모델을 부르는 시나리오가 있다면 키를 지우면 안 되니, 목 AI 만 쓰는 하네스인지 먼저 확인해야 합니다.
+
+10. **`assignment-map/pipeline/shorts/renderer.py` 의 ffmpeg·edge-tts 5호출에 타임아웃을 거십시오 — 그리고 `service.rs` 의 동기 서비스 명령도.** `renderer.py:357`·`:373`·`:387`·`:423` 은 `subprocess.run(..., timeout=…)` 이 없고 `:579`–`:591` 의 `Popen` 은 `wait()` 무기한입니다. `probe_duration`·`silent_audio` 는 30초, `synth`·`trim_edges` 는 120초, `encode` 는 300초 정도의 상한을 두고 `TimeoutExpired` 에서 `.kill()` 후 stderr 꼬리를 로그로 남기면, 네트워크를 타는 `edge_tts` 가 멈춰도 쇼츠 파이프라인이 매달리지 않습니다. 트레이드오프: 2GB 컨테이너에서 28초 영상 인코딩이 300초를 넘을 수 있으니 실측 시간의 3~5배 상한을 잡고 환경 변수로 늘릴 수 있게 합니다. Rust 쪽에서는 `damon-agent-core/src/service.rs:292`–`:294`·`:364`–`:366`·`:411`–`:413` 의 `cmd /C` + `.status()`/`.output()` 가 타임아웃 없이 동기 대기하고 `cmd` 가 경로의 `%VAR%` 를 확장할 수 있으므로, `schtasks.exe` 를 직접 argv 로 부르고(문자열 인자 하나로 넘기면 `cmd` 없이도 된다) 필요하면 `wait_timeout` 류 상한을 두는 것이 다음 단계입니다.
+
+## 10. 개선 우선순위 10줄
+
+1. `damon-agent-core/src/backend/transport.rs:177` — `.envs(env)` 앞에 `.env_clear()` + 허용목록, 실제 CLI 로 검증(부모 시크릿 격리).
+2. `mcp-dual/src/stdio.ts:78`·`:156`–`:171` — `shell:true` 옵트인화 또는 argv 파싱, 셸이 아닌 프로세스 트리 킬, `env` 축소.
+3. `plugin-tools/plugins/plugin-eval/src/core/benchmark.js:255` — 타임아웃·그룹 SIGKILL·출력 상한(기본 10~30분, `--timeout`).
+4. `plugin-eval/src/core/metric-packs.js:42`·`benchmark-workspace.js:50`/`:66`/`:70` — `timeout`·`maxBuffer` 기본값.
+5. `ballroom/src/runner/cli.ts:292`·`:364`–`:407` — `detached`/프로세스 그룹 킬, `:299` `BALLROOM_TOKEN` 환경 제거 검토(게이트 파일 0600).
+6. `agent-ball/src/core/github-adapter.ts:19`·`proofshot/src/git.ts:10`·`sqlite-graph-mcp/src/diff.ts:233`/`:238`/`:243`·`ballroom/src/runner/herdr.ts:19` — 타임아웃·maxBuffer 보강.
+7. `plugin-builder/build/core/cli.js:449`·`assignment-map/web/scripts/build.mjs:15`/`:85` — `execFileSync` argv 전환, Python 실행 파일 환경화.
+8. `assignment-map/collector/watchdog.mjs:114`(+`plugin-builder` 테스트 9곳) — 리터럴 `'node'` → `process.execPath`.
+9. `streamscope/scripts/record-demo.mjs:27`·`livesay/e2e/helpers.ts:36`–`:40`·`verify.py:350`·`w3_publish.py:53` 등 — try/finally, SIGKILL 폴백, terminate 후 wait, API 키 pop.
+10. `assignment-map/pipeline/shorts/renderer.py:357`/`:373`/`:387`/`:423`/`:579` — ffmpeg·edge-tts 타임아웃과 `service.rs` cmd /C argv화.
+
+## 11. 검증 방법과 한계
+
+- **범위**: 2026-12-23 15시 15분경 KST, `developjik` 공개·비포크 리포 29개 기본 브랜치 `HEAD` — `Classy` `eb87864`(아카이브) · `agent-ball` `95bc496` · `agent-eye` `dc86884` · `agent-lounge` `8aa0edd` · `agent-ui-guard` `86d511f` · `agentleak` `e6c19f5` · `assignment-map` `fe4c1e9` · `ballroom` `a5b54f1` · `confluence-export-desktop` `4b1e055` · `confluence-studio` `f5e750d` · `damon-agent-core` `236f041` · `damon-chat-desk` `bbf0d74` · `developjik` `3ce4437` · `developjik-bootcamp-archives` `adce651` · `developjik-examy-archives` `99fe03b` · `developjik.dev` `8eb5551` · `harness-bench` `00d4c26` · `homebrew-tap` `a12e9e9` · `ksponco-goldentime` `e8142ba` · `livesay` `d2d3ccf` · `mcp-dual` `04d2c82` · `notify-action-hub` `59c230f` · `plugin` `8ce937e` · `plugin-tools` `824245d` · `proofshot` `f5bb449` · `skelekit` `9743580` · `spec-studio` `6cebcbd` · `sqlite-graph-mcp` `45db35b` · `streamscope` `cab5e71`.
+- **확인 방법**: 29개 리포를 §2의 `pinned-repos.txt` SHA로 얕게 클론해 체크아웃하고, 이 글 §2 코드 블록에서 `ep56_audit.py`(730줄)를 그대로 추출해 실행한 **115줄 출력**이 본문 수치와 줄 단위로 일치함을 확인했습니다 — 핵심 줄은 `[SCOPE] pinned repos 29 | HEAD SHA verified 29/29 | mismatch []`, `[SCOPE] tracked files 2938 | non-vendor entries 2721 (files 2705, submodule dirs 16) | buckets {'prod': 1568, 'test': 503, 'doc': 491, 'script': 107, 'demo': 36}`, `[SCOPE] code files 1395 {'prod': 849, 'test': 442, 'script': 78, 'demo': 26} | lines 298487 | bytes 12007733 | repos with prod code 24`, `[JS] files with node:child_process import 72 {'test': 33, 'script': 22, 'prod': 17} | mention-only 2 (spec-studio/packages/core/test/purity.test.ts:29, sqlite-graph-mcp/src/indexer.ts:52)`, `[JS] child_process call sites 133 {'execFile': 28, 'execFileSync': 44, 'execSync': 3, 'spawn': 19, 'spawnSync': 39} (exec 0, fork 0) | by bucket {'test': 72, 'script': 34, 'prod': 27}`, `[JS] options timeout 19 {'test': 12, 'script': 5, 'prod': 2} | maxBuffer 12 {'prod': 7, 'script': 4, 'test': 1} | killSignal 0`, `[JS] options stdio 48 {'test': 23, 'prod': 15, 'script': 10} | env 28 {'script': 11, 'prod': 9, 'test': 8} | cwd 66 {'test': 36, 'script': 18, 'prod': 12}`, `[JS] prod env sites 9 == spread process.env 6 + passed variable 3 (all inherit parent env; filtered 0)`, `[JS] process.execPath first-arg sites 49 {'test': 44, 'script': 5} | process.env mentions in cp files 56`, `[JS] literal node command sites 10 {'test': 9, 'prod': 1}`, `[JS] exit 10 {'test': 5, 'prod': 5}`, `[JS] close 8 {'test': 5, 'prod': 3}`, `[JS] error 12 {'test': 5, 'prod': 5, 'script': 2}`, `[JS] kill 18 {'test': 10, 'prod': 7, 'script': 1}`, `[JS] group_kill 2 {'prod': 2}`, `[JS] setTimeout 35 {'test': 18, 'script': 10, 'prod': 7}`, `[RS] Command files 14 {'prod': 9, 'test': 5} | repos ['damon-agent-core']`, `[RS] Command::new 29 std 19 + tokio 10 (explicit std 16, explicit tokio 9, bare 4) | buckets {'prod': 22, 'test': 7}`, `[RS] .kill_on_drop( 7 {'prod': 5, 'test': 2}`, `[RS] .process_group( 5 {'prod': 5}`, `[RS] Stdio::piped 13 {'prod': 13}`, `[RS] Stdio::null 13 {'prod': 9, 'test': 4}`, `[RS] Stdio::inherit 0 {}`, `[RS] .env_clear( 0 {}`, `[RS] .envs( 1 {'prod': 1}`, `[RS] Command .status() 9 (service.rs 8 + damon.rs 1)`, `[PY] files importing subprocess 20 {'test': 14, 'script': 5, 'prod': 1}`, `[PY] call sites 36 {'Popen': 13, 'run': 23} (call 0, check_output 0, check_call 0) | by bucket {'test': 24, 'script': 7, 'prod': 5}`, `[PY] option shell_true 0 {}`, `[PY] option timeout 3 {'script': 3}`, `[PY] option env 20 {'test': 15, 'script': 5}`, `[PY] start_new_session 3 {'script': 2, 'test': 1}`, `[PY] killpg 3 {'test': 3}`, `[SHELL] JS shell-using sites 6: assignment-map/web/scripts/build.mjs:15, assignment-map/web/scripts/build.mjs:85, harness-bench/src/testrun.ts:65, mcp-dual/src/stdio.ts:78, plugin-tools/plugins/plugin-builder/build/core/cli.js:449, plugin-tools/plugins/plugin-builder/build/core/dry-run.js:22`, `[SHELL] Rust shell-using Command::new sites 5: damon-agent-core/src/config.rs:283, damon-agent-core/src/service.rs:292, damon-agent-core/src/service.rs:364, damon-agent-core/src/service.rs:411, damon-agent-core/src/backend/transport.rs:175`, `[ENV] Python env builders: os.environ.copy 12 sites, **os.environ 4 sites, allowlist limited_env 2 lines (def+call), API-key pops 8 lines in 4 files`, 그리고 **`[CHECK]` 22개가 모두 True**였습니다(위 목록 중 일부 라벨은 줄을 합쳐 적었고, 실제 출력의 115줄 전체는 스크립트 재실행으로 그대로 재현됩니다). 같은 스크립트를 `PYTHONHASHSEED` 0·1·42·12345로 네 번 돌려 출력 115줄의 sha256이 모두 `4d9bfdf2f70b906497de4b08cf07e533ab5303d04d6f2bdb6cfab493db22a74e` 로 같은 것도 확인했습니다. 본문의 `repo/path:line` 인용 토큰은 전부 핀 고정된 실제 파일과 줄 번호를 대조했습니다(스크립트가 고정값으로 쓰는 `:line` 은 출력에도 라벨이 합쳐진 형태가 있어, 본문에서는 원래 줄 번호를 그대로 씁니다).
+- **확인하지 못한 것·한계**: (1) **정적 분석**입니다 — 프로세스를 실제로 띄우거나 테스트를 돌려 타임아웃·시그널·좀비 처리를 측정한 것이 아니고, 의존성 설치 뒤 생성물(`dist/`·`node_modules/`)은 보지 않았습니다. (2) **JS 호출 지점은 import 파일 안에서만** 셉니다 — `node:child_process` 를 다른 모듈로 감싸 넘기는 경우(`const cp = require('child_process'); cp.spawn(...)`)의 `cp.spawn(` 은 `cp.` 가 네임스페이스 별칭(`import * as`/`require`)으로 등록되지 않으면 빠집니다. 셸 판정의 지역 변수 해석은 `const X = …` 한 단계 직전 선언만 보므로(`dry-run.js:22`), 여러 단계를 거쳐 argv 를 조립하거나 함수 인자로 받는 셸 호출은 놓칠 수 있습니다. Rust 셸 판정은 `windows_batch(` 존재를 전제로 `Command::new(&command)` 한 지점을 더하는 수동 규칙이라 `cmd.exe /c` 를 다른 모양으로 부리는 코드는 잡지 못합니다. `promisify(execFile)` 별칭은 `const X = promisify(execFile)` 형태만 인식하고, `execFile` 을 콜백으로 직접 넘기는 패턴이나 `spawnSync` 를 재할당하는 경우는 놓칩니다. (3) **정규식·문자열 처리의 한계** — 정규식 리터럴은 `/…/` 휴리스틱으로 걷어냈고, 템플릿 리터럴은 통째로 공백화해 `${…}` 안의 표현식은 옵션 키 판정에 쓰지 않습니다. 정규식 리터럴을 같은 줄에서 나눗셈으로 오인하면(예: `a / b / c`) 그 뒤의 호출을 놓칠 수 있으나 이번 코퍼스에서는 그런 오류를 보지 못했습니다. 초기 초안은 `/isn'?t/` 같은 정규식 안 따옴표 때문에 호출 10곳을 놓쳤었고, 정규식 처리 후 133으로 바로잡았습니다. (4) **옵션 판정은 호출 본문의 키 이름** 기준입니다 — `timeout:` 은 Node 옵션이며 `install.js` 의 `curl --max-time` 같은 외부 명령 플래그는 잡지 않습니다(본문에 별도 표기). `setTimeout` 은 파일 내 등장 횟수이지 자식 종료 타이머와 1:1로 매핑하지 않습니다. 리스너(`exit`/`close`/`error`)는 호출별이 아니라 child_process import 파일 전체의 줄 수입니다. `process.env` 56회도 옵션 전달 외의 참조(경로·비밀 읽기)를 포함합니다. (5) **`env` 인자 판정은 `env:` 키 또는 `{ …, env, … }` 단축 표기**이고, `env` 변수가 정말 부모 환경을 담고 있는지는 호출부까지 따라가 3곳(`github-adapter`·`dry-run`·`benchmark`)만 손으로 확인했습니다. 그 밖에 다른 파일에서 만든 env 객체가 필터된 환경인지는 판정하지 못합니다. (6) **이벤트 리스너 수는 `child_process` import 파일 안의 `.on/once('exit'·'close'·'error')` 문자열을 센 것**이라 자식 프로세스 객체가 아닌 서버·응답 리스너 3줄(`close` 1·`error` 2)이 섞여 있습니다(§3-4에 이름을 적었습니다). (7) **Rust 수치는 `Command::new(` 가 있는 파일 14개의 스트립 주석 토큰에서 나옵니다** — `.status()` 9는 응답·드라이버의 `.status()` 를 제외한 `Command` 호출 기준이고, `tokio::time::timeout` 26(프로덕션 5·테스트 21)은 프로세스와 무관한 WS·응답 타임아웃(특히 `tests/rpc.rs` 21줄)을 포함합니다. `libc::kill` 4 중 1줄(`transport.rs:651`)은 테스트 모듈의 존재 확인이고, `transport.rs` 안 `#[cfg(test)]` 모듈(약 573~700줄)은 버킷상 프로덕션 파일에 들어 있습니다. (8) **Python 호출 스캔은 주석·삼중 인용 문자열을 제거**하므로 `test-converter-llvm.py:75` 처럼 생성용 문자열 안의 `subprocess.run` 은 의도적으로 제외됩니다. 반대로 `getattr(subprocess, "run")` 같은 동적 호출은 못 봅니다. (9) **bucket 분류의 경계** — `plugin-tools/plugins/plugin-builder/build/` 아래 코드는 `dist/` 가 아니라 번들된 소스로 보고 프로덕션 버킷에 포함했고, 그 안 `build/tests/` 는 테스트 버킷입니다. `damon-agent-core/npm/install.js` 는 `scripts/` 가 아니라 `npm/` 아래라 프로덕션으로 잡혔습니다(실제로 설치 시 실행되는 npm postinstall 스크립트). (10) **단일 시점 스냅샷**(2026-12-23 15:15 KST)이라 SHA가 바뀌면 줄 번호와 수치가 달라집니다. 스냅샷을 갱신하면 §2 스크립트의 `[CHECK]` 고정값과 `pinned-repos.txt`를 함께 고쳐야 합니다. (11) **타임아웃·시그널 의미론**(예: `spawnSync` 의 `timeout` 이 자식 트리까지 죽이는지, `kill_on_drop` 이 `process_group(0)` 자식의 손자까지 보내는지)은 각 런타임 문서 수준의 판단이며 이 스냅샷에서 실행 검증하지 않았습니다.
