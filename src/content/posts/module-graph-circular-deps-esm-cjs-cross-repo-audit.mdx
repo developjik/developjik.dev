@@ -1,0 +1,2271 @@
+---
+title: '모듈 그래프·순환 의존·ESM/CJS 경계 횡단 실측기 — 29개 리포 엣지 2,216, 순환 SCC 7(실제 2·타입 전용 4·픽스처 1), 배럴 19·재수출 217, 런타임 동적 import 0, node: 99.4%'
+date: '2026-12-24'
+description: '2026-12-24 03시 30분경 KST에 developjik 공개·비포크 리포 29개(아카이브 Classy 포함)의 기본 브랜치 HEAD SHA를 고정해 모듈 시스템 경계(package.json type·확장자·require/import·node: 프리픽스), 배럴과 재수출, 동적 import, 상대 경로 정적 import 그래프와 순환 의존(Tarjan SCC), Rust/Python 모듈 구조, 데드 코드 신호를 정적으로 실측했습니다. 추적 파일 2,942개 중 벤더·생성물을 뺀 비벤더 항목 2,725개(파일 2,709·서브모듈 16) 가운데 코드 파일 1,395개(프로덕션 849·테스트 442·스크립트 78·데모 26) 298,487줄·12,007,733바이트를 읽었습니다. package.json 52개의 type은 module 30·commonjs 1·미지정 21이고, JS/TS 1,092파일에서 정적 import 3,388(value 2,955·type 433)·재수출 217(value 182·type 35)·require 호출 213(문자열 211·표현식 2, 같은 이름 메서드 2는 오탐)이 나옵니다. 배럴 index 파일은 40개(재수출 19), 재수출 사이트 217개 중 197개가 index 안에 있고, 상대 지정자 2,122개 중 ../../../ 이상은 6개(한 파일)뿐입니다. 동적 import(...)는 원문 123곳이 마스크 뒤 27곳으로 줄어 타입 위치 25·런타임 2(둘 다 테스트 픽스처, 프로덕션 0)입니다. 내장 모듈은 node: 프리픽스 1,039 대 bare 6(3파일)으로 99.4%가 node:를 씁니다. 그래프는 노드 1,092·해석 엣지 2,216(value 1,776·type-only 440)이고, Tarjan SCC는 전체 7개(16파일) — 정적 값 순환은 실제 프로덕션 2개(agent-ui-guard runner↔shrink, ballroom↔keeper), 의도된 테스트 픽스처 1개, 타입 전용 4개는 런타임 무해로 분류했습니다. 가장 긴 값 의존 사슬은 spec-studio의 16파일입니다. Rust 140파일은 mod 194·pub use 14·crate:: 418·super:: 186·#[allow(dead_code)] 9(4파일)·고아 모듈 0·이름 미참조 pub 항목 40, Python 80파일은 상대 import 53(전부 level 1)·__all__ 2·TYPE_CHECKING 0·상대 순환 0입니다. indegree 0 프로덕션 모듈 113개 중 관례적 진입점 90개를 뺀 23개는 HTML script·package.json exports·워크플로·빌드 스크립트로 불리는 19개와 미참조 4개로 갈립니다. 결함 후보 21건을 검토해 실제 10·오탐 11로 분류했습니다.'
+tags: ['아키텍처', 'TypeScript', 'Node.js', 'Rust', '모듈']
+series: 'build-logs'
+seriesPart: 60
+---
+
+# 모듈 그래프·순환 의존·ESM/CJS 경계 횡단 실측기 — 29개 리포 엣지 2,216, 순환 SCC 7(실제 2·타입 전용 4·픽스처 1), 배럴 19·재수출 217, 런타임 동적 import 0, node: 99.4%
+
+[TypeScript·린트·빌드 툴체인 횡단 실측기](/posts/ts-lint-build-toolchain-cross-repo-audit)(EP 43)가 TS·린트·빌드 도구의 버전을, [의존성·락파일 위생 횡단 실측기](/posts/dependency-lockfile-hygiene-cross-repo-audit)(EP 45)이 lockfile·엔진·coverage 를, [CLI·설정·종료 코드 횡단 실측기](/posts/cli-config-exit-code-cross-repo-audit)(EP 48)가 CLI 진입점을, [보안 코딩·공격 표면 횡단 실측기](/posts/appsec-coding-patterns-cross-repo-audit)(EP 49)이 `innerHTML`·경로 가드·CSP 를, [캐싱·상태·메모이제이션·무효화 횡단 실측기](/posts/caching-state-memoization-invalidation-cross-repo-audit)(EP 59)가 데이터를 어디에 두고 언제 버리는지를 셌다면, 이번 EP 60 은 **파일과 파일이 어떤 화살표로 이어지는가**만 셉니다 — `package.json` 의 `"type"` 과 확장자(`.mjs`·`.cjs`·`.mts`·`.d.ts`), `import`·`export … from`·`require()`·`node:` 프리픽스, 배럴 `index.*` 와 재수출, 깊은 상대 경로, 동적 `import()`, 상대 경로 정적 import 그래프와 Tarjan SCC 순환 의존, Rust 의 `mod`·`pub use`·`crate::`/`super::`·`#[allow(dead_code)]`, Python 의 상대/절대 import·`__all__`·`TYPE_CHECKING`, 그리고 데드 코드 신호(고아 모듈·미참조 `pub`·억제 어트리뷰트)입니다.
+
+EP 45 가 "의존성 30종 점검 0·락파일 33개"를 셌던 자리는 **패키지와 패키지 사이**였고, 이번 글은 한 단계 아래인 **모듈과 모듈 사이**를 봅니다. EP 49 가 셸 1곳·`innerHTML` 27곳·동적 SQL 값 0을 봤을 때는 **입력이 코드로 바뀌는 자리**만 봤고, 여기서는 `import()` 27곳 중 **런타임 동적 import 가 0곳**이라는 사실을, EP 59 가 `new Map` 249·`new Set` 453을 셌을 때는 **자료구조**만 봤고, 여기서는 그 자료구조가 **누구에게서 import 되는지**(`spec-studio/packages/protocol/src/index.ts` 로 들어오는 엣지 76개)를 봅니다. EP 58 이 토큰을 해시로 저장하는지만 봤다면, 여기서는 `node:crypto` 24회가 모두 `node:` 프리픽스로 들어오는지(그렇다)를 함께 봅니다. EP 43 이 센 TS 7.0.2 15곳·strict 19/19 는 다시 세지 않습니다.
+
+이 글은 2026년 12월 24일 03시 30분경(KST)에 `developjik` 공개·비포크 리포 **29개**(아카이브 `Classy` 포함)의 기본 브랜치 `HEAD`를 SHA로 고정해 얕게 클론하고, 벤더·생성물을 뺀 비벤더 항목 **2,725개**(파일 2,709·서브모듈 16) 가운데 **코드 파일 1,395개**(프로덕션 849·테스트 442·스크립트 78·데모 26, **298,487줄·12,007,733바이트**)를 정적으로 읽어 쓴 기록입니다. 분류 규칙(`prod`/`test`/`script`/`demo`/`doc`)과 벤더 제외는 EP 51~59 와 같습니다. EP 59 스냅샷(12-24 00:15 KST)과 비교하면 바뀐 것은 둘입니다 — `developjik.dev` `e6aee21` → `b797fca`(EP 59 글 머지 #133, 새 MDX 1개)와 `ksponco-goldentime` `81ffe26` → `965ed49`(실시간 주차현황 스냅샷 JSON 1개 내용 갱신). 코드 파일 1,395·298,487줄·12,007,733바이트는 EP 59 와 같고, 추적 파일만 2,941 → 2,942, 비벤더 항목 2,724 → 2,725(문서 494 → 495)로 1개 늘었습니다. `Classy` 의 vendored 브라우저 번들 2파일(`RTC_Socket.js`·`RTC_Multiconnection.js`)은 EP 57~59 처럼 분석용 JS 1,092파일에서 빼되, 그 둘에는 `import`/`export` 0·`require` 0 만 있습니다. `node:`·`import`·`export`·`require` 는 §2 의 JS/TS 마스커(주석·문자열·정규식·템플릿 텍스트를 공백으로 만들고 템플릿 `${…}` 보간 안은 코드로 남김)를 Keyword 위치 판정에만 쓰고 지정자 문자열은 원문에서 읽습니다. `.mts` 2파일(`damon-agent-core/npm/client.d.mts`·`proofshot/vitest.config.mts`)은 EP 51~59 의 `CODE_EXT` 규칙상 분석 코퍼스 밖이라 §3 에 확장자로만 셉니다. 모든 수치는 §2의 스크립트 하나로 다시 나옵니다.
+
+결론부터 말하면 이렇습니다. **이 코퍼스의 모듈 시스템은 "type: module 30개 + NodeNext·ESNext 계약"으로 통일돼 있고, 예외는 CJS 섬 24곳(plugin-builder 1패키지·notify-action-hub·Classy·npm installer)과 테스트 경계뿐입니다.** `package.json` 52개의 `"type"` 은 `module` **30**·미지정(**21**·기본 CJS)·`commonjs` **1**(`plugin-tools/plugins/plugin-builder/package.json:5`)이고, TS 설정이 `module` 을 명시한 24개 tsconfig 중 `NodeNext` 10·`ESNext` 10·`ES2022` 3·`Node16` 1입니다. 문법은 정적 `import` **3,388**(값 2,955·타입 433)·`export … from` **134**(값 101·타입 33)·`export * from` **83**(값 81·타입 2)·`require()` 호출 **213**(문자열 211·표현식 2, 같은 이름 메서드 `require` 2개는 오탐)이고, `type: module` 패키지 안의 `require()` **7**곳 중 6곳은 `createRequire` 를 거치고 1곳(`sqlite-graph-mcp/test/diff.test.ts:119`)만 bare `require('node:fs')` 입니다. 내장 모듈은 `node:` 프리픽스 **1,039**(19종 — `fs` 261·`path` 246·`os` 95) 대 bare 내장 모듈 **6**(3파일 — `Classy/index.js:5`·`damon-agent-core/npm/install.js:3`·`notify-action-hub/notify-on-push/index.js:6`)으로 **99.4%** 가 `node:` 를 씁니다.
+
+두 번째로, **배럴은 19개뿐이고, 그 배럴이 그래프의 중심입니다.** `index.{ts,tsx,js}` 파일은 **40**개(프로덕션 34, 재수출이 있는 것 **19**개)이고, 재수출 사이트 **217**개 중 **197개**가 `index.*` 안에 있습니다(`agent-eye/src/index.ts` 22·`streamscope/src/index.ts` 22·`livesay/src/index.ts` 18 순). `index` 파일로 들어가는 엣지는 **178**개이고, in-degree 1위가 `spec-studio/packages/protocol/src/index.ts`(**76**)입니다. 반대로 깊은 상대 경로는 여전히 드뭅니다 — 상대 지정자 2,122개 중 `../../../` 이상은 **6**개로 전부 `assignment-map/web/src/lib/data.js:1`–`:6` 이 JSON 데이터를 3단계 위에서 import 하는 한 파일입니다. TS 의 `NodeNext` 규약대로 `.js` 확장자로 `.ts` 소스를 가리키는 지정자는 해석 가능한 상대 `.js` 엣지 1,227개 중 **1,073개**입니다.
+
+세 번째로, **동적 import 는 이름만 27개고 런타임은 0개입니다.** 원문 정규식으로 `import(` 가 **123곳** 잡히지만 마스크하면 **27곳**으로 줄고, 그중 **25곳이 TypeScript 타입 위치의 `import('./x').Type`** 입니다(`agent-ball/src/server.ts:70` 의 `import('node:http').IncomingMessage`, `proofshot/src/capture.ts:34` 의 `import('playwright').Page`, `streamscope/src/types.ts:135` 의 `import('./faults.js').Fault`). 런타임 `import()` 는 **2곳**뿐이고 둘 다 `sqlite-graph-mcp` 의 테스트 픽스처(`test/fixtures/refs/src/dynimp.ts:8`·`wrapimp.ts:7`)입니다. `React.lazy` 0·`defineAsyncComponent` 0·`import.meta.glob` 0 — 프로덕션 코드는 지연 로딩을 동적 import 로 하지 않습니다.
+
+네 번째로, **순환 의존은 7개 SCC 인데, 실제 런타임 값 순환은 2개뿐입니다.** 상대 경로·tsconfig paths·워크스페이스 패키지 `exports` 를 해석해 만든 1,092노드·2,216엣지 그래프(값 1,776·타입 전용 440)에서 Tarjan SCC 는 전체 **7개(16파일)** 이고, 타입 전용 엣지를 뺀 값 그래프는 **3개(6파일)** 입니다. 남는 3개 중 **2개가 프로덕션 값 순환** — `agent-ui-guard` `runner.ts` ↔ `shrink.ts`(둘 다 정적 값 import, 함수 선언 호이스팅으로 동작)와 `ballroom` `ballroom.ts` ↔ `keeper.ts`(`keeperTick` ↔ `agentCanTake`/`KEEPER_ACTOR`)입니다. 1개는 인덱서 순환 검출용 테스트 픽스처(`sqlite-graph-mcp/test/fixtures/ws/src/graph/cycle-a.ts:1` ↔ `cycle-b.ts:1`)이고, 나머지 4개(`streamscope` 4파일, `confluence-studio` `api↔demo`, `livesay` `audit↔baseline`, `spec-studio` `store/index↔sqlite-store`)는 닫는 엣지가 전부 `import type`/`export type`/`import().T` 라 타입 그래프에만 순환이 있고 값 그래프는 비순환입니다. 가치 있는 관찰은 이 지점입니다 — **타입 전용 import 433개와 `export type` 35개가 그래프의 순환 4개를 컴파일 시점에 지웁니다.**
+
+다섯 번째로, **Rust·Python 도 비슷하게 정돈돼 있지만, "참조 없는 `pub`" 이라는 다른 종류의 데드 코드가 있습니다.** Rust 140파일은 `mod` 선언 **194**(외부 `pub mod` 91·외부 private 21·인라인 `pub mod` 7·인라인 private 75), `pub use` **14**, `crate::` 토큰 418 대 `super::` 186(`use` 문 시작 기준 `super` 154·`crate` 90), `#[cfg(test)]` 82, `#[allow(dead_code)]` **9**(4파일 — serde DTO 필드 5·Win32 Job 핸들 2·테스트 헬퍼 2)이고 Cargo 루트에서 `mod` 선언으로 닿지 않는 고아 `.rs` 는 **0** 입니다. 대신 같은 리포 안에서 이름이 선언 줄 말고 어디에도 안 나오는 `pub` 항목이 **40**개(1,334개 중 — `confluence-studio` 27·`damon-agent-core` 10·`confluence-export-desktop` 3)이고, 그중 24개는 `confluence-studio` 의 잘 알려진 이벤트 태그 상수입니다. Python 80파일은 상대 import **53**(전부 level 1, `from . import` 0)과 절대 import 510 이 섞여 있지만, 패키지 내부는 전부 상대(`confluence_sync_tool`)·테스트/스크립트는 전부 절대(`confluence_sync_tool.*` 40·`damon_agent` 2)로 역할이 갈립니다. `__all__` 2·`TYPE_CHECKING` 0·`from __future__ import annotations` 49·상대 import 그래프 순환 0.
+
+이 글의 순서는 ① 한눈에 — 13개 지표 ② 수집 범위와 재현 명령 — 29개 SHA 핀과 단일 스크립트 ③ 모듈 시스템 경계 — type 30/21/1·확장자·require·`node:` 99.4% ④ 배럴과 재수출 — index 40·재수출 217·상대 경로 깊이 ⑤ 동적 import — 원문 123→마스크 27, 런타임 0 ⑥ 의존성 그래프 — 2,216엣지·허브·16파일 최장 사슬 ⑦ 순환 의존 7 SCC — 실제 2·타입 전용 4·픽스처 1 ⑧ Rust 모듈 구조 — mod 194·`allow(dead_code)` 9·미참조 `pub` 40 ⑨ Python 모듈 구조 — 상대 53·`__all__` 2·`TYPE_CHECKING` 0 ⑩ 데드 코드 신호 — indegree 0 23개·도구 1곳 ⑪ 결함 후보와 오탐 — 21건 검토, 실제 10·오탐 11 ⑫ 눈에 띄는 사례 — 긍정 8가지 ⑬ 개선 후보와 트레이드오프 8가지 ⑭ 개선 우선순위 10줄 ⑮ 검증 방법과 한계입니다.
+
+## 1. 한눈에 — 29개 리포, 13개 지표
+
+| 구분 | 실측값 (2026-12-24 03:30 KST) |
+| --- | --- |
+| 범위 | `developjik` 공개·비포크 리포 **29곳**(아카이브 1 `Classy` 포함) · 기본 브랜치 HEAD SHA 핀(29/29 일치) · 추적 파일 **2,942** · 비벤더 항목 **2,725**(파일 2,709·서브모듈 16) · 코드 파일 **1,395**(프로덕션 849·테스트 442·스크립트 78·데모 26) **298,487줄·12,007,733바이트** · JS 1,094(분석 1,092) · Rust 140 · Python 80 · 마크업 81(프로덕션 60·데모 12·테스트 9) · 프로덕션 코드 있는 리포 24/29 · EP 59 대비 `developjik.dev` `b797fca`(EP 59 MDX +1)·`ksponco-goldentime` `965ed49`(데이터 JSON 내용 갱신) |
+| 패키지 경계 | `package.json` **52**: `"type"` module **30** · 미지정 **21** · commonjs **1**(`plugin-tools/plugins/plugin-builder/package.json:5`) · `.mjs` **101**(prod 26·test 28·script 45·demo 2) · `.cjs` **1**(`spec-studio/.dependency-cruiser.cjs:6`) · `.d.ts` 5 · `.mts` 2(코퍼스 밖) · `.cts` 0 · tsconfig `module` 명시 **24**(NodeNext 10·ESNext 10·ES2022 3·Node16 1) · `verbatimModuleSyntax` true 5·false 1 · `noUnusedLocals` true 5·false 1 |
+| 문법 | 정적 `import` **3,388**(값 2,955·타입 433: `import type` 432 + 인라인 `type` 지정자 530/309문장) · side-effect import 14 · `export … from` **134**(값 101·타입 33) · `export * from` **83**(값 81·타입 2) · `export` 인라인 `type` 38 · `require()` **215**(문자열 211·표현식 2·메서드명 오탐 2; test 120·prod 85·script 6) · `module.exports` **19** · `exports.x =` 0 · `createRequire` **18**/9파일 · `__dirname` 22(속성명 오탐 1)·`__filename` 1 · `import.meta` 131·`import.meta.url` **113**/92파일·`import.meta.glob` 0 |
+| 내장 모듈 | `node:` 프리픽스 **1,039**/19종(`fs` 261·`path` 246·`os` 95·`assert` 82·`test` 79·`url` 72·`child_process` 72·`http` 48·`crypto` 24·`sqlite` 14) — import 926·require 108·타입 `import()` 5; test 561·prod 313·script 155·demo 10 · bare 내장 모듈 **6**/3파일(`fs` 3·`child_process` 1·`path` 1·`crypto` 1) · **`node:` 비율 99.4%** |
+| ESM/CJS 행렬 | `type: module`: `.js` ESM 59·`.jsx` ESM 22·`.js` 문법 없음 8·`.mjs` 53(+createRequire both 2) · commonjs: `.js` CJS 35/35 · 미지정: `.js` CJS 12·ESM 2(`notify-action-hub/tests/notify.test.js:10`)·없음 5, `.mjs` 44+1, `.cjs` 1, `.ts` 92 · 패키지 밖 3파일(`damon-agent-core/src/relay-client.js`·`stream-reveal.js`·`sites/assets/js/main.mjs`) |
+| 배럴 | `index.*` **40**(`.ts` 28·`.js` 12; prod 34·test 4·demo 2) 중 재수출 있는 것 **19**(prod 18·test 1) · 재수출 **217**(값 182·타입 35; index 안 197·밖 20; 30파일) · index 로 들어오는 엣지 **178** · 최다 `agent-eye/src/index.ts` 22·`streamscope/src/index.ts` 22 · 상대 지정자 **2,122**(`./` 1,239·`../` 819·`../../` 58·`../../../` **6**) · `.js` 지정자 1,231·확장자 없음 818·`.mjs` 40·`.json` 15·`.css` 13 · 상대 `.js` 엣지 1,227 중 `.ts`/`.tsx` 소스 **1,073** · 워크스페이스 패키지 import **124** |
+| 동적 import | 원문 `import(` 123/69파일 → 마스크 **27** · 타입 위치 `import('x').T` **25** · 런타임 **2**(둘 다 `sqlite-graph-mcp` 테스트 픽스처, **프로덕션 0**) · `React.lazy` 0·`defineAsyncComponent` 0·`import.meta.glob` 0 |
+| 의존성 그래프 | 노드 **1,092** · 해석 내부 엣지 **2,216**(import 1,530·import-type 392·export-from 100·export-star 80·require 63·export-type 33·type-import() 13·dynamic-runtime 2·export-type-star 2·side-effect 1) · 값 1,776·타입 전용 440 · 해석 불가 39(json 15·css 13·dist 4·alias/fixture 4·?raw 3) · 연결된 파일 1,092/1,092 · in-degree 1위 `spec-studio/packages/protocol/src/index.ts` 76 · **최장 값 사슬 16파일**(spec-studio) |
+| 순환 의존 | 전체 그래프 SCC **7개/16파일** · 값 그래프 SCC **3개/6파일** · 판정: **실제 2**(`agent-ui-guard` `runner↔shrink`·`ballroom` `ballroom↔keeper`) · 타입 전용 **4**(`streamscope` 4파일·`confluence-studio` `api↔demo`·`livesay` `audit↔baseline`·`spec-studio` `store/index↔sqlite-store`) · 픽스처 **1**(`sqlite-graph-mcp`) |
+| Rust | `mod` **194**(외부 pub 91·private 21·인라인 pub 7·private 75) · 외부 `mod` 리포 `damon-agent-core` 74·`confluence-export-desktop` 21·`confluence-studio` 17 · `pub use` **14** · `crate::` 418·`super::` 186·`self::` 0 · `#[cfg(test)]` 82 · `#[allow]` **19** 사이트(dead_code 8 + 내부 1 = **9**/4파일, 다른 allow 10) · `#[expect]` 0 · Cargo 루트 41 · **고아 모듈 0** · `pub` 항목 1,334 중 이름 미참조 **40** |
+| Python | 파일 80(test 35·prod 23·script 22) · `import x` 279·`from x import` 231·상대 **53**(전부 level 1, `from . import` 0)·star 0 · `__all__` **2** · `TYPE_CHECKING` **0** · `from __future__ import annotations` 49 · 자기 패키지 절대 import 40+2 · 상대 그래프 엣지 53(전부 해석)·**순환 0** |
+| 데드 코드 | 프로덕션 JS 653 중 indegree 0 **113**(관례 진입점 90·기타 **23** — HTML `<script>`·`package.json` exports/scripts·빌드 스크립트·CLI 헤더·e2e 로 불림 19, 코드 미참조 **4**) · 도구 `dependency-cruiser` 1(7 규칙, `no-circular` 없음)·`madge`/`knip`/`ts-prune`/`depcheck`/`unimported` 0 · `eslint` 1·`@biomejs/biome` 1 |
+| 검증 | `[CHECK]` **21/21 True** · `PYTHONHASHSEED` 0·1·42·12345 출력 sha256 동일(`0ef77840…`) · 본문 인용 `repo/path:line` 117줄 실존·토큰 대조 · 후보 21건·불림 경로 23건 `bad 0` |
+
+표에서 먼저 읽히는 다섯 가지입니다. 첫째, **ESM 이 기본값이고 CJS 는 "섬"입니다** — `"type": "module"` 30개 대 `commonjs` 1개(plugin-builder)이고, `require()` 211곳 중 168곳이 plugin-builder 한 패키지(`plugins/plugin-builder/build/**`)에 있습니다. 둘째, **`node:` 프리픽스가 거의 전부입니다** — 1,039 대 6, 남은 6곳은 CJS 레거시(`Classy`·npm 설치 스크립트·notify 액션) 세 파일뿐입니다. 셋째, **그래프의 허브는 `types.ts` 와 배럴 `index.ts`** — in-degree 상위 10개 중 6개가 `types.ts`(`damon-chat-desk/src/lib/types.ts` 45·`agent-eye/src/types.ts` 21·`agent-lounge/web/src/lib/types.ts` 21·`streamscope/src/types.ts` 21·`harness-bench/src/types.ts` 17·`agent-ui-guard/src/types.ts` 15)이고 2개가 배럴(`spec-studio/packages/protocol/src/index.ts` 76·`spec-studio/packages/core/src/index.ts` 30)입니다. 넷째, **순환 7개 중 4개는 타입 전용**이라 `tsc` 가 지우고 런타임을 건드리지 않습니다 — Detector 입장에서 "순환 = 문제"로 세면 절반이 오탐입니다. 다섯째, **"안 부르는 파일"은 코드가 부르지 않아도 HTML·package.json·워크플로가 부릅니다** — indegree 0 인 23개 중 19개가 그런 진입점이고, 진짜 코드 미참조는 4개(`skelekit` `core/assets.ts` 3벌 + `Classy/public/models/Image.js:10`)뿐입니다.
+
+## 2. 수집 범위와 재현 명령 — 29개 SHA 핀과 단일 스크립트
+
+출발점은 2026-12-24 03시 30분경 KST 시점의 `developjik` 공개·비포크 리포 **29개**(아카이브 1 `Classy` 포함)입니다. EP 59 스냅샷(12-24 00:15 KST)과 비교하면 바뀐 것은 `developjik.dev` `e6aee21` → `b797fca`(EP 59 글 머지 #133, 새 MDX 1개)와 `ksponco-goldentime` `81ffe26` → `965ed49`(`public/data/realtime-history.json` 데이터 1개 내용 갱신)뿐이라, 코드 파일 수(1,395)·줄(298,487)·바이트(12,007,733)는 그대로입니다. 추적 파일은 2,941 → 2,942, 비벤더 항목은 2,724 → 2,725(문서 494 → 495)로 늘었습니다. `Classy` 의 vendored 번들 2파일은 EP 57~59 와 똑같이 코퍼스 수치에는 넣되 분석용 JS 1,092파일에서 빠지며, 그 둘의 `import`/`export` 0·`require` 0 은 §3 에만 적습니다.
+
+```bash
+# 1) 이 글의 스냅샷: 리포별 기본 브랜치와 HEAD SHA (2026-12-24 03:30 KST)
+cat > pinned-repos.txt <<'EOF'
+Classy master eb87864ca6ac9245e21f66ce30be55574907812a
+agent-ball main 95bc496820801ec09b66890451dd5ca69dd845a2
+agent-eye main dc86884796a2bc700fdcee531bc48e3a5dd9f428
+agent-lounge main 8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f
+agent-ui-guard main 86d511f219573bf60c3946746cb930a47098bf9c
+agentleak main e6c19f5e38950470107a8584e334a4fc46bf0cc8
+assignment-map main fe4c1e962b45a8c61377dd90510772cc85bf82f0
+ballroom main a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486
+confluence-export-desktop main 4b1e054d894281c0a0098aa41b4836e5b43a53cc
+confluence-studio master f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20
+damon-agent-core main 236f04186b986d283585db09288968d367953dd5
+damon-chat-desk main bbf0d746a28b3aeb8925fae174d55ff51c48997b
+developjik main c950b0aa7856e55089ff72d67e909416c571b57a
+developjik-bootcamp-archives main adce651737807d20fd973931be7f5a5a320e80c1
+developjik-examy-archives main 99fe03bb430bee29222ee3af284561ef5e8d2a97
+developjik.dev main b797fcae61535b82abf55dfbdd56126d57f7d3ee
+harness-bench main 00d4c266b490ed4900c60e0fb61ec9e845d934de
+homebrew-tap main a12e9e9f382df2e3af51620fac792b7544095235
+ksponco-goldentime main 965ed49b7130feb6f5cfb0809f9216ab06d6ded2
+livesay main d2d3ccf2a4b350097196e2e6d6f66266467a39cd
+mcp-dual main 04d2c82d3374d8e19588130e871ff0944d3db3af
+notify-action-hub main 59c230fc39b71edbba17ea3800c38bc52fd1b87b
+plugin main 8ce937efe84e85e741d9947b37480fae8a8eda41
+plugin-tools main 824245d8aa4b634caedb933992c80880eb2647a9
+proofshot main f5bb449570780ffe76531b7006af9396404b9800
+skelekit main 97435800281597b24ca860157dd8777244178c52
+spec-studio main 6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396
+sqlite-graph-mcp main 45db35bb83edd02b7fc74304a685ffc55417d4f6
+streamscope main cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1
+EOF
+
+# 2) 각 리포를 핀한 SHA로 얕게 클론 (repos/<이름>/)
+while read -r name branch sha; do
+  git init -q "repos/$name"
+  git -C "repos/$name" remote add origin "https://github.com/developjik/$name.git"
+  git -C "repos/$name" fetch -q --depth 1 origin "$sha"
+  git -C "repos/$name" checkout -q "$sha"
+done < pinned-repos.txt
+
+# 3) 단일 스크립트 실행 — 아래 python 블록을 ep60_audit.py로 저장
+python3 ep60_audit.py > audit_output.txt
+```
+
+아래가 이 글의 모든 수치를 만든 감사 스크립트(**1,833줄**, 표준 라이브러리만 사용)입니다. 핵심은 다섯 가지입니다.
+
+1. **JS/TS 마스커와 import/export/require 파서**(`mask_js`·`parse_imports`) — EP 57~59 의 마스커를 그대로 씁니다. 주석·문자열·정규식·템플릿 **텍스트**를 공백으로 만들되 템플릿 리터럴의 `${…}` 보간 안은 코드로 남기고, `import`/`export`/`import(`/`require(` 는 마스크에서 위치만 찾고 지정자 문자열은 원문에서 읽습니다. 덕분에 원문 정규식 `import(` **123곳**이 마스크 뒤 **27곳**으로 줄고, `require` 오탐(메서드 이름 `require`) 2곳과 `__dirname` 속성명 1곳을 따로 분리합니다. `import type` 키워드와 `{ type X }` 인라인 타입 지정자(530개/309문장 — 문장 전체가 타입인 경우는 1개)를 값 import 와 갈라 셉니다.
+2. **모듈 해석기**(`resolve_spec`) — 상대 경로(`./x`·`./x.js`→`x.ts` 확장자 치환·디렉터리 `index.*`), `tsconfig.json` 의 `paths`(`~/*`·`@/*`·`#`·`@spec-studio/*`), 워크스페이스 `package.json` 의 `name`+`exports` 를 해석해 1,092노드·2,216엣지 그래프를 만듭니다. 외부 패키지·`node:` 는 노드가 아니고, 해석 불가 상대 지정자 39개는 `.css` 13·`.json` 15·`dist` 4·`?raw` 3·별칭/픽스처 4 로 분류합니다.
+3. **타입 위치 동적 import 판정**(`is_type_position_dynamic`) — `import('./x')` 가 화살표(`=>`)·`await`·`return`·대입 뒤에 오면 런타임, 아니고 닫는 괄호 뒤 `.` 멤버가 붙으면 TypeScript 의 `import('./x').Type` 타입 위치로 봅니다. 이 판정이 27개 중 25개를 타입으로 돌리고 `streamscope` 4파일 SCC 를 타입 전용으로 바꿉니다.
+4. **Tarjan SCC 와 최장 사슬** — 전체 그래프(값+타입)와 값 그래프(타입 전용 엣지 제외, 런타임 동적 import 포함/제외 둘 다)의 SCC 를 따로 구하고, 값 그래프를 SCC 응축한 DAG 에서 최장 경로(16파일, `spec-studio`)를 뽑습니다. `[CYCLE]` 줄은 SCC 별 엣지 종류·값 순환 여부·판정을 출력합니다.
+5. **별도 마스커(Rust·Python)와 대조 목록** — Rust 는 주석·문자열·raw string·char literal 을 지운 `strip_rs` 로 `mod` 선언·`pub use`·`crate::`/`super::`·`#[allow(...)]`(내부 `#![allow]` 포함)·Cargo 루트 기준 고아 모듈·이름 1회만 나오는 `pub` 항목을 셉니다. Python 은 `strip_py` 로 주석·독스트링을 지워 상대/절대 import·`__all__`·`TYPE_CHECKING` 을 셉니다. 결함 후보 21건·불림 경로 23건·인용 117줄은 코드를 하나씩 읽고 분류표(`CANDIDATES`·`DEAD_MODULES`·`EVIDENCE`)로 고정해 (리포, 경로, 줄, 기대 토큰)을 `[CHECK]` 로 확인합니다 — 줄 번호가 하나라도 어긋나면 `[CITE] … bad` 가 0이 아니게 됩니다.
+
+그대로 추출해 실행하면 §15에 인용한 **268줄** 출력이 같은 순서로 나옵니다.
+
+```python
+#!/usr/bin/env python3
+"""EP 60 — 모듈 그래프·순환 의존·배럴 재수출·ESM/CJS 경계·데드 코드 신호 횡단 실측
+(developjik 공개·비포크 29개 리포, HEAD SHA 핀).
+
+repos/<이름>/ 에 29개 리포가 pinned-repos.txt의 커밋으로 체크아웃돼 있다고 가정한다.
+Python 3.12 표준 라이브러리만 쓴다.  실행: python3 ep60_audit.py
+출력은 같은 입력이면 항상 같다(PYTHONHASHSEED 무관: 정렬된 순회·정렬된 출력만 쓴다).
+"""
+import collections
+import json
+import pathlib
+import posixpath
+import re
+import subprocess
+
+ROOT = pathlib.Path('repos')
+PIN = pathlib.Path('pinned-repos.txt')
+PINNED = {}
+for _line in PIN.read_text(encoding='utf-8').splitlines():
+    if _line.strip():
+        _name, _branch, _sha = _line.split()
+        PINNED[_name] = (_branch, _sha)
+REPOS = sorted(PINNED)
+
+# ---------------------------------------------------------------------------
+# 벤더·번들 제외 기준 (EP 51~58 과 같은 규칙)
+# ---------------------------------------------------------------------------
+VENDOR = re.compile(r'(^|/)(dist|coverage|node_modules|target)/|\.min\.js$|(^|/)public/app/assets/')
+TEST_PATH = re.compile(r'(^|/)(test|tests|__tests__|__mocks__|e2e|bombadil|converter-tests|fixtures?)(/|$)', re.I)
+TEST_FILE = re.compile(r'(^|/)(test_[^/]+\.py|[^/]+_test\.py|test-[^/]+\.py)$|\.(test|spec)\.[cm]?[jt]sx?$')
+SCRIPT_PATH = re.compile(r'(^|/)(scripts|tools|examples|\.agents|\.github/scripts)/|^bin/|(^|/)build\.mjs$')
+DEMO_PATH = re.compile(r'(^|/)(demo|demos|sites)/')
+DOC_EXT = {'.md', '.mdx', '.txt', '.rst'}
+CODE_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.rs', '.py',
+            '.html', '.htm', '.astro', '.vue', '.svelte'}
+JS_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'}
+MARKUP_EXT = {'.html', '.htm', '.astro', '.vue', '.svelte'}
+BINARY_EXT = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.woff', '.woff2', '.ttf', '.otf',
+              '.pdf', '.wasm', '.zip', '.lock', '.map', '.svg', '.mp3', '.mp4', '.wav',
+              '.eot', '.mov', '.webm', '.gz', '.tar', '.db', '.sqlite', '.sqlite3', '.o', '.rlib'}
+VENDOR_EXTRA = {('Classy', 'public/js/RTC_Socket.js'), ('Classy', 'public/js/RTC_Multiconnection.js')}
+
+
+def bucket_of(rel):
+    if TEST_PATH.search(rel) or TEST_FILE.search(rel):
+        return 'test'
+    if pathlib.Path(rel).suffix.lower() in DOC_EXT:
+        return 'doc'
+    if SCRIPT_PATH.search(rel):
+        return 'script'
+    if DEMO_PATH.search(rel):
+        return 'demo'
+    return 'prod'
+
+
+def git(repo, *args):
+    return subprocess.run(['git', '-C', str(ROOT / repo), *args],
+                          capture_output=True, text=True).stdout
+
+
+def tracked(repo):
+    return [f for f in git(repo, 'ls-files', '-z').split('\0') if f]
+
+
+def read(repo, rel):
+    return (ROOT / repo / rel).read_text(encoding='utf-8-sig', errors='replace')
+
+
+def line_of(text, pos):
+    return text[:pos].count('\n') + 1
+
+
+def site_of(key, line):
+    return f'{key[0]}/{key[1]}:{line}'
+
+
+def sorted_counts(counter):
+    return dict(sorted(counter.items(), key=lambda kv: (-kv[1], kv[0])))
+
+
+# ---------------------------------------------------------------------------
+# 코퍼스 수집 (EP 51~58 과 같은 규칙)
+# ---------------------------------------------------------------------------
+FILES = {}
+TEXTS = {}
+NONFILES = []
+for _r in REPOS:
+    for _rel in tracked(_r):
+        if not _rel or VENDOR.search(_rel):
+            continue
+        _p = ROOT / _r / _rel
+        if not _p.is_file():
+            NONFILES.append(f'{_r}/{_rel}')
+            continue
+        FILES[(_r, _rel)] = bucket_of(_rel)
+        if pathlib.Path(_rel).suffix.lower() not in BINARY_EXT:
+            TEXTS[(_r, _rel)] = read(_r, _rel)
+
+CODE = {k: v for k, v in TEXTS.items() if pathlib.Path(k[1]).suffix.lower() in CODE_EXT}
+JS_ALL = {k: v for k, v in CODE.items() if pathlib.Path(k[1]).suffix.lower() in JS_EXT}
+RS = {k: v for k, v in CODE.items() if k[1].endswith('.rs')}
+PY = {k: v for k, v in CODE.items() if k[1].endswith('.py')}
+MARKUP = {k: v for k, v in CODE.items() if pathlib.Path(k[1]).suffix.lower() in MARKUP_EXT}
+# 분석용 JS (Classy vendored 2파일 제외 — EP 57·58 과 같은 JS 1,092파일)
+JS = {k: v for k, v in JS_ALL.items() if k not in VENDOR_EXTRA}
+JS_VENDOR_EXTRA = {k: v for k, v in JS_ALL.items() if k in VENDOR_EXTRA}
+
+
+def bucket_counts(keys):
+    return dict(sorted(collections.Counter(FILES[k] for k in keys).items(), key=lambda kv: -kv[1]))
+
+
+# ===========================================================================
+# 0) 범위와 SHA 검증
+# ===========================================================================
+bad_pin = [r for r in REPOS if git(r, 'rev-parse', 'HEAD').strip() != PINNED[r][1]]
+tracked_total = sum(len(tracked(r)) for r in REPOS)
+buckets = collections.Counter(FILES.values())
+code_b = bucket_counts(CODE)
+code_lines = sum(v.count('\n') + (0 if v.endswith('\n') else 1) for v in CODE.values())
+code_bytes = sum(len(v.encode('utf-8')) for v in CODE.values())
+repos_prod = len({k[0] for k in CODE if FILES[k] == 'prod'})
+print(f'[SCOPE] pinned repos {len(REPOS)} | HEAD SHA verified {len(REPOS) - len(bad_pin)}/{len(REPOS)} | mismatch {sorted(bad_pin)}')
+print(f'[SCOPE] tracked files {tracked_total} | non-vendor entries {sum(buckets.values()) + len(NONFILES)} '
+      f'(files {sum(buckets.values())}, submodule dirs {len(NONFILES)}) | buckets {sorted_counts(buckets)}')
+print(f'[SCOPE] code files {len(CODE)} {code_b} | lines {code_lines} | bytes {code_bytes} | repos with prod code {repos_prod}')
+print(f'[SCOPE] JS {len(JS_ALL)} {bucket_counts(JS_ALL)} | Rust {len(RS)} {bucket_counts(RS)} | '
+      f'Python {len(PY)} {bucket_counts(PY)} | markup {len(MARKUP)} {bucket_counts(MARKUP)}')
+_ve_imp = sum(len(re.findall(r'(?m)^\s*(?:import|export)\b', v)) for v in JS_VENDOR_EXTRA.values())
+_ve_req = sum(len(re.findall(r'\brequire\s*\(', v)) for v in JS_VENDOR_EXTRA.values())
+print(f'[SCOPE] analysis corpus: JS {len(JS)} (Classy vendored 2 files excluded: import/export {_ve_imp}, require {_ve_req}) | '
+      f'Rust {len(RS)} | Python {len(PY)}')
+
+
+# ===========================================================================
+# JS/TS 코드 마스커 (EP 57·58 과 같은 규칙 — 주석·문자열·정규식·템플릿 텍스트를 공백으로,
+# 템플릿 리터럴의 ${...} 보간 안은 코드로 남긴다)
+# ===========================================================================
+KEY_BEFORE_REGEX = {'return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void',
+                    'throw', 'case', 'do', 'else', 'yield', 'await', 'extends'}
+
+
+def mask_js(text):
+    out = list(text)
+    n = len(text)
+
+    def blank(a, b):
+        for k in range(a, b):
+            if out[k] != '\n':
+                out[k] = ' '
+
+    def skip_regex(j):
+        k = j + 1
+        in_class = False
+        while k < n:
+            ch = text[k]
+            if ch == '\\':
+                k += 2
+                continue
+            if ch == '\n':
+                return None
+            if in_class:
+                if ch == ']':
+                    in_class = False
+            else:
+                if ch == '[':
+                    in_class = True
+                elif ch == '/':
+                    return k
+            k += 1
+        return None
+
+    def code(i, stop_brace):
+        prev_kind, prev_text = None, ''
+        depth = 0
+        if i == 0 and text.startswith('#!'):
+            j = text.find('\n')
+            i = n if j < 0 else j + 1
+
+        def regex_allowed():
+            if prev_kind is None:
+                return True
+            if prev_kind == 'ident':
+                return prev_text in KEY_BEFORE_REGEX
+            if prev_kind in ('num', 'str', 'tmpl', 'regex', 'close'):
+                return False
+            if prev_kind == 'punct' and prev_text == '<':
+                return False
+            return True
+
+        while i < n:
+            c = text[i]
+            if c in ' \t\r\n':
+                i += 1
+                continue
+            if c == '/' and i + 1 < n and text[i + 1] == '/':
+                j = text.find('\n', i)
+                j = n if j < 0 else j
+                blank(i, j)
+                i = j
+                continue
+            if c == '/' and i + 1 < n and text[i + 1] == '*':
+                j = text.find('*/', i + 2)
+                j = n if j < 0 else j + 2
+                blank(i, j)
+                i = j
+                continue
+            if c in ('"', "'"):
+                j = i + 1
+                while j < n:
+                    if text[j] == '\\':
+                        j += 2
+                        continue
+                    if text[j] == c:
+                        j += 1
+                        break
+                    if text[j] == '\n':
+                        break
+                    j += 1
+                blank(i + 1, j - 1 if j - 1 < n and text[j - 1] == c else j)
+                prev_kind, prev_text = 'str', c
+                i = j
+                continue
+            if c == '`':
+                j = i + 1
+                seg_start = i + 1
+                while j < n:
+                    ch = text[j]
+                    if ch == '\\':
+                        j += 2
+                        continue
+                    if ch == '`':
+                        blank(seg_start, j)
+                        j += 1
+                        break
+                    if ch == '$' and j + 1 < n and text[j + 1] == '{':
+                        blank(seg_start, j)
+                        j = code(j + 2, True)
+                        seg_start = j
+                        continue
+                    j += 1
+                blank(i, i + 1)
+                prev_kind, prev_text = 'tmpl', '`'
+                i = j
+                continue
+            if c == '/' and regex_allowed():
+                k = skip_regex(i)
+                if k is not None:
+                    m = k + 1
+                    while m < n and text[m].isalpha():
+                        m += 1
+                    if re.fullmatch(r'[dgimsuvy]*', text[k + 1:m]):
+                        blank(i + 1, k)
+                        prev_kind, prev_text = 'regex', 'regex'
+                        i = m
+                        continue
+                prev_kind, prev_text = 'punct', '/'
+                i += 1
+                continue
+            if c.isalpha() or c in '_$':
+                j = i
+                while j < n and (text[j].isalnum() or text[j] in '_$'):
+                    j += 1
+                prev_kind, prev_text = 'ident', text[i:j]
+                i = j
+                continue
+            if c.isdigit() or (c == '.' and i + 1 < n and text[i + 1].isdigit()):
+                j = i
+                while j < n and (text[j].isalnum() or text[j] in '._'):
+                    j += 1
+                prev_kind, prev_text = 'num', text[i:j]
+                i = j
+                continue
+            if c in ')]}':
+                if c == '}' and stop_brace:
+                    if depth == 0:
+                        return i + 1
+                    depth -= 1
+                prev_kind, prev_text = 'close', c
+                i += 1
+                continue
+            if c == '{':
+                depth += 1
+            prev_kind, prev_text = 'punct', c
+            i += 1
+        return n
+
+    code(0, False)
+    return ''.join(out)
+
+
+MASK = {k: mask_js(v) for k, v in JS.items()}
+
+
+# ===========================================================================
+# 1) 모듈 시스템 경계 — package.json "type"·확장자·문법·내장 모듈
+# ===========================================================================
+# ---------- JS/TS import·export·require 파서 (마스크를 키워드 위치 판정에만 쓰고,
+#            지정자 문자열은 원문에서 읽는다. 마스크가 문자열·주석을 지우므로
+#            주석·문서 문자열 안의 import(...)·require(...) 는 세지 않는다) ----------
+IDENT_RX = re.compile(r'[A-Za-z_$][\w$]*')
+
+
+def read_string(raw, i):
+    """raw[i] 가 따옴표면 (값, 닫힘 다음 위치). 템플릿에 ${ 가 있으면 (None, i)."""
+    q = raw[i]
+    if q in '"\'':
+        j = i + 1
+        out = []
+        while j < len(raw):
+            c = raw[j]
+            if c == '\\':
+                out.append(raw[j:j + 2]); j += 2; continue
+            if c == q:
+                return ''.join(out), j + 1
+            if c == '\n':
+                return None, i
+            out.append(c); j += 1
+        return None, i
+    if q == '`':
+        j = i + 1
+        out = []
+        while j < len(raw):
+            c = raw[j]
+            if c == '\\':
+                out.append(raw[j:j + 2]); j += 2; continue
+            if c == '`':
+                return ''.join(out), j + 1
+            if c == '$' and j + 1 < len(raw) and raw[j + 1] == '{':
+                return None, i
+            out.append(c); j += 1
+        return None, i
+    return None, i
+
+
+def skip_ws(mask, i):
+    n = len(mask)
+    while i < n and mask[i] in ' \t\r\n':
+        i += 1
+    return i
+
+
+def scan_from(mask, raw, start):
+    """import/export 절의 시작에서 depth 0 의 `from '…'` 를 찾아 지정자 위치를 돌려준다."""
+    n = len(mask)
+    k = start
+    depth = 0
+    while k < n:
+        c = mask[k]
+        if c == '{':
+            depth += 1
+        elif c == '}':
+            depth -= 1
+        elif depth == 0 and c.isalpha():
+            mm = IDENT_RX.match(mask, k)
+            word = mm.group(0)
+            if word == 'from' and k > start:
+                q = skip_ws(mask, k + 4)
+                if q < n and raw[q] in '"\'':
+                    return q
+            k = mm.end(); continue
+        elif depth == 0 and c == ';':
+            return None
+        k += 1
+    return None
+
+
+def parse_imports(key, raw, mask):
+    """{kind, spec, type_only, literal, expr, line} 목록.
+    kind: static-import · side-effect · export-from · export-star · dynamic-import · require"""
+    res = []
+    n = len(mask)
+    for m in re.finditer(r'(?<![\w$.])(import|export)\b', mask):
+        kw = m.group(1)
+        j = skip_ws(mask, m.end())
+        if j >= n:
+            continue
+        if kw == 'import':
+            if mask[j] in '(.':          # import(...) · import.meta 는 따로 센다
+                continue
+            type_only = False
+            if mask.startswith('type', j) and not (j + 4 < n and (mask[j + 4].isalnum() or mask[j + 4] in '_$')):
+                k = skip_ws(mask, j + 4)
+                if k < n and (mask[k] in '{*' or mask[k].isalpha() or mask[k] in '_$'):
+                    type_only = True
+                    j = k
+            if raw[j] in '"\'':
+                val, _ = read_string(raw, j)
+                if val is not None:
+                    res.append(dict(kind='side-effect', spec=val, type_only=False,
+                                    literal=True, expr=None, line=line_of(raw, m.start())))
+                continue
+            q = scan_from(mask, raw, j)
+            if q is not None:
+                val, _ = read_string(raw, q)
+                if val is not None:
+                    inline_type = False
+                    if '{' in mask[j:q]:
+                        inner = mask[mask.index('{', j):q]
+                        elems = [e.strip() for e in inner.strip('{} \n').split(',') if e.strip()]
+                        if elems and all(e == 'type' or e.startswith('type ') for e in elems):
+                            inline_type = True
+                    res.append(dict(kind='static-import', spec=val, type_only=type_only or inline_type,
+                                    literal=True, expr=None, line=line_of(raw, m.start())))
+            continue
+        # export
+        export_type_kw = False
+        if mask.startswith('type', j) and not (j + 4 < n and (mask[j + 4].isalnum() or mask[j + 4] in '_$')):
+            k = skip_ws(mask, j + 4)
+            if k < n and mask[k] in '{*':
+                export_type_kw = True
+                j = k
+        if mask[j] in '{*':
+            star = mask[j] == '*'
+            q = scan_from(mask, raw, j)
+            if q is not None:
+                val, _ = read_string(raw, q)
+                if val is not None:
+                    type_only = export_type_kw
+                    if not star:
+                        inside = mask[mask.index('{', j):mask.index('}', j) + 1]
+                        elems = [e.strip() for e in inside.strip('{} \n').split(',') if e.strip()]
+                        if elems and all(e == 'type' or e.startswith('type ') for e in elems):
+                            type_only = True
+                    res.append(dict(kind='export-star' if star else 'export-from', spec=val,
+                                    type_only=type_only, literal=True, expr=None,
+                                    line=line_of(raw, m.start())))
+        continue
+    # 동적 import(...) — 타입 위치(import('x').T)와 런타임을 나중에 가른다
+    for m in re.finditer(r'(?<![\w$.])import\s*\(', mask):
+        before = mask[:m.start()].rstrip()
+        if before and (before[-1].isalnum() or before[-1] in '_$'):
+            continue
+        j = skip_ws(mask, m.end())
+        if j < n and raw[j] in ('"', "'", '`'):
+            val, _ = read_string(raw, j)
+            if val is not None:
+                res.append(dict(kind='dynamic-import', spec=val, type_only=False, literal=True,
+                                expr=None, line=line_of(raw, m.start())))
+                continue
+        k = j
+        depth = 1
+        while k < n and depth > 0:
+            if mask[k] == '(':
+                depth += 1
+            elif mask[k] == ')':
+                depth -= 1
+            k += 1
+        res.append(dict(kind='dynamic-import', spec=None, type_only=False, literal=False,
+                        expr=raw[m.end():k - 1].strip().replace('\n', ' ')[:60],
+                        line=line_of(raw, m.start())))
+    # require(...)
+    for m in re.finditer(r'(?<![\w$.])require\s*\(', mask):
+        before = mask[:m.start()].rstrip()
+        if before.endswith('.'):
+            continue
+        j = skip_ws(mask, m.end())
+        if j < n and raw[j] in ('"', "'"):
+            val, _ = read_string(raw, j)
+            if val is not None:
+                res.append(dict(kind='require', spec=val, type_only=False, literal=True,
+                                expr=None, line=line_of(raw, m.start())))
+                continue
+        k = j
+        depth = 1
+        while k < n and depth > 0:
+            if mask[k] == '(':
+                depth += 1
+            elif mask[k] == ')':
+                depth -= 1
+            k += 1
+        res.append(dict(kind='require', spec=None, type_only=False, literal=False,
+                        expr=raw[m.end():k - 1].strip().replace('\n', ' ')[:60],
+                        line=line_of(raw, m.start())))
+    return res
+
+
+ALLIMP = {k: parse_imports(k, JS[k], MASK[k]) for k in sorted(JS)}
+
+# ---------- package.json "type" 분포 ----------
+PKG_ROWS = []
+for _k in sorted(TEXTS):
+    if _k[1].endswith('package.json'):
+        try:
+            _j = json.loads(TEXTS[_k])
+        except ValueError:
+            continue
+        PKG_ROWS.append((_k[0], _k[1], _j.get('type', '<unset>')))
+PKG_TYPES = collections.Counter(t for _, _, t in PKG_ROWS)
+PKG_DIRS = {}
+for _r, _rel, _t in PKG_ROWS:
+    PKG_DIRS[(_r, posixpath.dirname(_rel))] = _t
+
+
+def nearest_pkg_type(repo, rel):
+    d = posixpath.dirname(rel)
+    while True:
+        if (repo, d) in PKG_DIRS:
+            return PKG_DIRS[(repo, d)]
+        if d == '':
+            return '<none>'
+        d = posixpath.dirname(d)
+
+
+print(f'[MOD] package.json {len(PKG_ROWS)} | type {sorted_counts(PKG_TYPES)} | '
+      f'commonjs sites: ' + ', '.join(f'{r}/{rel}' for r, rel, t in PKG_ROWS if t == 'commonjs'))
+
+# ---------- 확장자 ----------
+EXT_MOD = {'.mjs': [], '.cjs': [], '.mts': [], '.cts': [], '.d.ts': []}
+for _k in sorted(TEXTS):
+    _rel = _k[1]
+    if _rel.endswith('.d.ts'):
+        EXT_MOD['.d.ts'].append(_k)
+    elif _rel.endswith('.mts'):
+        EXT_MOD['.mts'].append(_k)
+    elif _rel.endswith('.cts'):
+        EXT_MOD['.cts'].append(_k)
+    elif _rel.endswith('.mjs'):
+        EXT_MOD['.mjs'].append(_k)
+    elif _rel.endswith('.cjs'):
+        EXT_MOD['.cjs'].append(_k)
+_mjs_b = bucket_counts(EXT_MOD['.mjs'])
+print(f'[MOD] extensions: .mjs {len(EXT_MOD[".mjs"])} {_mjs_b} | .cjs {len(EXT_MOD[".cjs"])} '
+      f'({", ".join(k[0] + "/" + k[1] for k in EXT_MOD[".cjs"])}) | '
+      f'.d.ts {len(EXT_MOD[".d.ts"])} | .mts {len(EXT_MOD[".mts"])} (outside analysis corpus: '
+      f'{", ".join(k[0] + "/" + k[1] for k in EXT_MOD[".mts"])}) | .cts {len(EXT_MOD[".cts"])}')
+
+# ---------- 문법 집계 ----------
+KIND_COUNTS = collections.Counter()
+TYPE_SPLIT = collections.Counter()
+INLINE_TYPE_SPECS = 0
+INLINE_TYPE_STMTS = 0
+INLINE_ALLTYPE_STMTS = 0
+EXPORT_INLINE_TYPE = 0
+IMPORT_TYPE_KW = 0
+for _k in sorted(JS):
+    _m = MASK[_k]
+    for _im in ALLIMP[_k]:
+        KIND_COUNTS[_im['kind']] += 1
+        if _im['kind'] == 'static-import':
+            TYPE_SPLIT[('static-import', 'type' if _im['type_only'] else 'value')] += 1
+        elif _im['kind'] in ('export-from', 'export-star'):
+            TYPE_SPLIT[(_im['kind'], 'type' if _im['type_only'] else 'value')] += 1
+        elif _im['kind'] == 'require':
+            if _im['literal']:
+                TYPE_SPLIT[('require', 'literal')] += 1
+            elif 'Sessi' in (_im['expr'] or ''):
+                TYPE_SPLIT[('require', 'method-fp')] += 1
+            else:
+                TYPE_SPLIT[('require', 'expr')] += 1
+        elif _im['kind'] == 'dynamic-import':
+            TYPE_SPLIT[('dynamic-import', 'literal' if _im['literal'] else 'expr')] += 1
+    for _mm in re.finditer(r'(?<![\w$.])import\s+type\b', _m):
+        IMPORT_TYPE_KW += 1
+    for _mm in re.finditer(r'(?<![\w$.])import\s*(?!type\b)[^;\n]*?\{([^}]*)\}\s*from', _m):
+        _elems = [e.strip() for e in _mm.group(1).split(',') if e.strip()]
+        _t = [e for e in _elems if e == 'type' or e.startswith('type ')]
+        if _t:
+            INLINE_TYPE_SPECS += len(_t)
+            INLINE_TYPE_STMTS += 1
+            if len(_t) == len(_elems):
+                INLINE_ALLTYPE_STMTS += 1
+    for _mm in re.finditer(r'(?<![\w$.])export\s*(?!type\b)\s*\{([^}]*)\}\s*from', _m):
+        _elems = [e.strip() for e in _mm.group(1).split(',') if e.strip()]
+        EXPORT_INLINE_TYPE += sum(1 for e in _elems if e == 'type' or e.startswith('type '))
+print('[MOD] syntax: ' + ' | '.join(f'{k} {v}' for k, v in [
+    ('static-import', KIND_COUNTS['static-import']), ('side-effect', KIND_COUNTS['side-effect']),
+    ('export-from', KIND_COUNTS['export-from']), ('export-star', KIND_COUNTS['export-star']),
+    ('dynamic-import', KIND_COUNTS['dynamic-import']), ('require', KIND_COUNTS['require'])]))
+print(f'[MOD] type split: static-import value {TYPE_SPLIT[("static-import", "value")]} · type {TYPE_SPLIT[("static-import", "type")]} '
+      f'(import type keyword {IMPORT_TYPE_KW}; inline `type` specifiers {INLINE_TYPE_SPECS} in {INLINE_TYPE_STMTS} statements, '
+      f'{INLINE_ALLTYPE_STMTS} statement fully type) | export-from value {TYPE_SPLIT[("export-from", "value")]} · type {TYPE_SPLIT[("export-from", "type")]} | '
+      f'export-star value {TYPE_SPLIT[("export-star", "value")]} · type {TYPE_SPLIT[("export-star", "type")]} | export inline type {EXPORT_INLINE_TYPE}')
+print(f'[MOD] require detail: literal {TYPE_SPLIT[("require", "literal")]} · expression {TYPE_SPLIT[("require", "expr")]} · '
+      f'method named require (false positive) {TYPE_SPLIT[("require", "method-fp")]}')
+
+# require 위치·패키지 경계
+REQ_SITES = []
+REQ_EXPR = []
+REQ_FP = []
+for _k in sorted(JS):
+    for _im in ALLIMP[_k]:
+        if _im['kind'] != 'require':
+            continue
+        if _im['literal']:
+            REQ_SITES.append((_k, _im))
+        elif 'RunnerSessi' in (_im['expr'] or '') or 'MemorySessi' in (_im['expr'] or ''):
+            REQ_FP.append((_k, _im))
+        else:
+            REQ_EXPR.append((_k, _im))
+REQ_BUCKET = collections.Counter(FILES[k] for k, _ in REQ_SITES)
+REQ_PKG = collections.Counter(nearest_pkg_type(k[0], k[1]) for k, _ in REQ_SITES)
+REQ_REPO = collections.Counter(k[0] for k, _ in REQ_SITES)
+print(f'[MOD] require literal sites {len(REQ_SITES)} {dict(sorted(REQ_BUCKET.items(), key=lambda kv: -kv[1]))} | '
+      f'by nearest package type {sorted_counts(REQ_PKG)} | by repo {REQ_REPO.most_common(8)}')
+print(f'[MOD] require expression sites {len(REQ_EXPR)}: ' +
+      ', '.join(f'{k[0]}/{k[1]}:{im["line"]} ({im["expr"]})' for k, im in REQ_EXPR) +
+      f' | false-positive method named require {len(REQ_FP)}: ' +
+      ', '.join(f'{k[0]}/{k[1]}:{im["line"]}' for k, im in REQ_FP))
+
+# CJS/ESM 표지
+def _sites_in_mask(pattern, keys=None):
+    out = []
+    for k in (keys or sorted(JS)):
+        for m in re.finditer(pattern, MASK[k]):
+            out.append((k, line_of(MASK[k], m.start())))
+    return out
+
+
+MODULE_EXPORTS = _sites_in_mask(r'\bmodule\.exports\b')
+EXPORTS_DOT = _sites_in_mask(r'(?<![\w.$])exports\.\w+\s*=')
+DIRNAME = _sites_in_mask(r'\b__dirname\b')
+FILENAME = _sites_in_mask(r'\b__filename\b')
+CREATE_REQUIRE = _sites_in_mask(r'\bcreateRequire\b')
+IMPORT_META = _sites_in_mask(r'\bimport\.meta\b')
+IMPORT_META_URL = _sites_in_mask(r'\bimport\.meta\.url\b')
+IMPORT_META_GLOB = _sites_in_mask(r'\bimport\.meta\.glob\b')
+print(f'[MOD] CJS markers: module.exports {len(MODULE_EXPORTS)} in {len({k for k, _ in MODULE_EXPORTS})} files '
+      f'({collections.Counter(k[0] for k, _ in MODULE_EXPORTS).most_common(6)}) | exports.x = {len(EXPORTS_DOT)} | '
+      f'__dirname {len(DIRNAME)} sites/{len({k for k, _ in DIRNAME})} files | __filename {len(FILENAME)} | '
+      f'createRequire {len(CREATE_REQUIRE)} sites/{len({k for k, _ in CREATE_REQUIRE})} files '
+      f'({collections.Counter(FILES[k] for k, _ in CREATE_REQUIRE)})')
+for _k, _ln in DIRNAME:
+    _line = JS[_k].split('\n')[_ln - 1].strip()
+    if _line.endswith("'readonly',") or _line.startswith('__dirname:'):
+        print(f'[MOD]   __dirname property (globals config, not a usage): {_k[0]}/{_k[1]}:{_ln} | {_line[:60]}')
+print(f'[MOD] ESM markers: import.meta {len(IMPORT_META)} | import.meta.url {len(IMPORT_META_URL)} sites/'
+      f'{len({k for k, _ in IMPORT_META_URL})} files | import.meta.glob {len(IMPORT_META_GLOB)}')
+
+# ---------- 내장 모듈: node: 프리픽스 vs bare ----------
+NODE_BUILTINS = set('''assert async_hooks buffer child_process cluster console constants crypto dgram
+diagnostics_channel dns domain events fs http http2 https inspector module net os path perf_hooks process
+punycode querystring readline repl stream string_decoder sys timers tls trace_events tty url util v8 vm wasi
+worker_threads zlib test sqlite'''.split())
+NODEP = collections.Counter()
+NODEP_KIND = collections.Counter()
+NODEP_BUCKET = collections.Counter()
+BARE = []
+for _k in sorted(JS):
+    for _im in ALLIMP[_k]:
+        _s = _im['spec']
+        if not _s:
+            continue
+        if _s.startswith('node:'):
+            NODEP[_s[5:].split('/')[0]] += 1
+            NODEP_KIND[_im['kind']] += 1
+            NODEP_BUCKET[FILES[_k]] += 1
+        elif not _s.startswith('.') and _s.split('/')[0] in NODE_BUILTINS and '/' not in _s:
+            BARE.append((_k, _im))
+BARE_BY = collections.Counter(im['spec'] for _, im in BARE)
+print(f'[MOD] node: prefix {sum(NODEP.values())} in {len(NODEP)} builtins | top {NODEP.most_common(10)} | '
+      f'by kind {sorted_counts(NODEP_KIND)} | by bucket {sorted_counts(NODEP_BUCKET)}')
+print(f'[MOD] bare builtin imports {len(BARE)} in {len({k for k, _ in BARE})} files {sorted_counts(BARE_BY)} | '
+      f'node: ratio {sum(NODEP.values())}/{sum(NODEP.values()) + len(BARE)} = '
+      f'{100.0 * sum(NODEP.values()) / (sum(NODEP.values()) + len(BARE)):.1f}%')
+for _k, _im in BARE:
+    print(f'[MOD]   bare {FILES[_k]} {_k[0]}/{_k[1]}:{_im["line"]} {_im["kind"]} {_im["spec"]}')
+
+# ---------- ESM/CJS 경계 행렬 (JS 확장자 파일만 — .ts/.tsx 는 tsc·번들러 컴파일 대상) ----------
+ESM_DECL_RX = re.compile(r'(?<![\w$.])export\s+(?:default|const|let|var|function|class|type|interface|enum|async|\{|\*)')
+
+
+def syntax_of(k):
+    esm = any(im['kind'] in ('static-import', 'side-effect', 'export-from', 'export-star') for im in ALLIMP[k]) \
+        or bool(ESM_DECL_RX.search(MASK[k]))
+    cjs = any(im['kind'] == 'require' for im in ALLIMP[k]) or bool(re.search(r'\bmodule\.exports\b', MASK[k]))
+    return 'esm' if esm and not cjs else 'cjs' if cjs and not esm else 'both' if esm and cjs else 'none'
+
+
+MATRIX = collections.Counter()
+MATRIX_SITES = collections.defaultdict(list)
+TS_BY_PKG = collections.Counter()
+for _k in sorted(JS):
+    _ext = pathlib.Path(_k[1]).suffix
+    _t = nearest_pkg_type(_k[0], _k[1])
+    if _ext in ('.js', '.jsx', '.mjs', '.cjs'):
+        _s = syntax_of(_k)
+        MATRIX[(_t, _ext, _s)] += 1
+        MATRIX_SITES[(_t, _ext, _s)].append(_k)
+    elif _ext in ('.ts', '.tsx'):
+        TS_BY_PKG[_t] += 1
+print('[MOD] JS-runtime matrix (nearest package type, ext, syntax): ' +
+      '; '.join(f'{a}/{e}/{s} {n}' for (a, e, s), n in sorted(MATRIX.items())))
+print(f'[MOD] TS files by nearest package type {sorted_counts(TS_BY_PKG)}')
+for _key in [('<unset>', '.js', 'esm'), ('<none>', '.js', 'none'), ('<none>', '.mjs', 'none'),
+             ('<unset>', '.mjs', 'both'), ('module', '.mjs', 'both'), ('module', '.ts', 'both')]:
+    if MATRIX_SITES.get(_key):
+        print(f'[MOD]   {_key}: ' + ', '.join(f'{k[0]}/{k[1]}' for k in MATRIX_SITES[_key]))
+
+# ---------- tsconfig module 설정 ----------
+def _jsonc(s):
+    s = re.sub(r'/\*.*?\*/', '', s, flags=re.S)
+    s = re.sub(r'(?m)//.*$', '', s)
+    s = re.sub(r',\s*([}\]])', r'\1', s)
+    return json.loads(s)
+
+
+TSCONFIG_MODULE = collections.Counter()
+TSCONFIG_VERBATIM = collections.Counter()
+TSCONFIG_UNUSED = collections.Counter()
+for _k in sorted(TEXTS):
+    if 'tsconfig' in pathlib.Path(_k[1]).name:
+        try:
+            _j = _jsonc(TEXTS[_k])
+        except ValueError:
+            continue
+        _co = _j.get('compilerOptions', {})
+        if 'module' in _co:
+            TSCONFIG_MODULE[_co['module']] += 1
+        if 'verbatimModuleSyntax' in _co:
+            TSCONFIG_VERBATIM[(_co['verbatimModuleSyntax'], _k[0], _k[1])] += 1
+        if 'noUnusedLocals' in _co:
+            TSCONFIG_UNUSED[_co['noUnusedLocals']] += 1
+print(f'[MOD] tsconfig module (explicit) {sum(TSCONFIG_MODULE.values())}: {sorted_counts(TSCONFIG_MODULE)} | '
+      f'verbatimModuleSyntax true {sum(1 for v, _, _ in TSCONFIG_VERBATIM if v)} false {sum(1 for v, _, _ in TSCONFIG_VERBATIM if not v)} | '
+      f'noUnusedLocals true {TSCONFIG_UNUSED[True]} false {TSCONFIG_UNUSED[False]}')
+
+# ===========================================================================
+# 2) 배럴·재수출·상대 경로 해석
+# ===========================================================================
+INDEX_RX = re.compile(r'(^|/)index\.(ts|tsx|js|jsx|mjs|cjs)$')
+INDEX_FILES = [k for k in sorted(JS) if INDEX_RX.search(k[1])]
+INDEX_REEXPORT = []
+INDEX_NO_REEXPORT = []
+for _k in INDEX_FILES:
+    _ex = [im for im in ALLIMP[_k] if im['kind'] in ('export-from', 'export-star')]
+    if _ex:
+        INDEX_REEXPORT.append((_k, _ex))
+    else:
+        INDEX_NO_REEXPORT.append(_k)
+REEXPORT = [(k, im) for k in sorted(JS) for im in ALLIMP[k] if im['kind'] in ('export-from', 'export-star')]
+REEXPORT_IN_INDEX = sum(1 for k, _ in REEXPORT if INDEX_RX.search(k[1]))
+print(f'[BARREL] index files {len(INDEX_FILES)} {dict(sorted(collections.Counter(pathlib.Path(k[1]).name for k in INDEX_FILES).items()))} '
+      f'buckets {sorted_counts(collections.Counter(FILES[k] for k in INDEX_FILES))} | '
+      f'with re-export {len(INDEX_REEXPORT)} {sorted_counts(collections.Counter(FILES[k] for k, _ in INDEX_REEXPORT))} | '
+      f'without {len(INDEX_NO_REEXPORT)} {sorted_counts(collections.Counter(FILES[k] for k in INDEX_NO_REEXPORT))}')
+print(f'[BARREL] re-export sites {len(REEXPORT)}: value {TYPE_SPLIT[("export-from", "value")]} list + {TYPE_SPLIT[("export-star", "value")]} star | '
+      f'type {TYPE_SPLIT[("export-from", "type")]} list + {TYPE_SPLIT[("export-star", "type")]} star | '
+      f'in index {REEXPORT_IN_INDEX} · outside {len(REEXPORT) - REEXPORT_IN_INDEX} | files {len({k for k, _ in REEXPORT})}')
+for _k, _ex in sorted(INDEX_REEXPORT, key=lambda x: (-len(x[1]), x[0])):
+    print(f'[BARREL]   {FILES[_k]} {_k[0]}/{_k[1]}: {len(_ex)} re-exports (type {sum(1 for im in _ex if im["type_only"])})')
+print('[BARREL] top re-export files outside index: ' + ', '.join(
+    f'{FILES[k]} {k[0]}/{k[1]} ({n})' for k, n in sorted(
+        collections.Counter(k for k, _ in REEXPORT if not INDEX_RX.search(k[1])).items(), key=lambda kv: (-kv[1], kv[0]))[:6]))
+
+# ---------- 상대 경로 깊이·확장자 ----------
+REL_DEPTH = collections.Counter()
+REL_SUFFIX = collections.Counter()
+DEEP = []
+for _k in sorted(JS):
+    for _im in ALLIMP[_k]:
+        _s = _im['spec']
+        if not _s or not _s.startswith('.'):
+            continue
+        _d = len(re.findall(r'\.\./', _s)) if _s.startswith('../') else 0
+        REL_DEPTH[_d] += 1
+        if _d >= 3:
+            DEEP.append((_k, _im))
+        _su = pathlib.Path(_s.split('?')[0]).suffix
+        REL_SUFFIX[_su or '<none>'] += 1
+REL_TOTAL = sum(REL_DEPTH.values())
+print(f'[BARREL] relative specifiers {REL_TOTAL} | depth ' +
+      ' · '.join(f'{"../" * d if d else "./"} {n}' for d, n in sorted(REL_DEPTH.items())) +
+      f' | ../../../ sites {len(DEEP)}: ' +
+      ', '.join(f'{k[0]}/{k[1]}:{im["line"]} {im["spec"]}' for k, im in DEEP[:8]))
+print(f'[BARREL] relative suffix {REL_SUFFIX.most_common(10)}')
+
+# ===========================================================================
+# 3) 의존성 그래프 구축 — 상대·tsconfig paths·워크스페이스 패키지 해석
+# ===========================================================================
+EXTS = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts']
+REPO_FILES = collections.defaultdict(set)
+for _r, _rel in JS:
+    REPO_FILES[_r].add(_rel)
+PKG_MAPS = collections.defaultdict(dict)
+for _r, _rel, _t in PKG_ROWS:
+    try:
+        _j = json.loads(TEXTS[(_r, _rel)])
+    except ValueError:
+        continue
+    _nm = _j.get('name')
+    if not _nm:
+        continue
+    _d = posixpath.dirname(_rel)
+    _exp = _j.get('exports')
+    _m = {}
+    if isinstance(_exp, str):
+        _m['.'] = _exp
+    elif isinstance(_exp, dict):
+        for _kk, _vv in _exp.items():
+            if isinstance(_vv, str):
+                _m[_kk] = _vv
+    if '.' not in _m and _j.get('main'):
+        _m['.'] = _j['main']
+    PKG_MAPS[_r][_nm] = (_d, _m)
+PATHS = collections.defaultdict(dict)
+for _k in sorted(TEXTS):
+    if _k[1].endswith('tsconfig.json') or _k[1].endswith('tsconfig.base.json'):
+        try:
+            _j = _jsonc(TEXTS[_k])
+        except ValueError:
+            continue
+        _po = _j.get('compilerOptions', {}).get('paths')
+        if isinstance(_po, dict):
+            _base = _j.get('compilerOptions', {}).get('baseUrl', '.')
+            for _pat, _tgts in _po.items():
+                for _tgt in _tgts:
+                    PATHS[_k[0]][_pat] = posixpath.normpath(posixpath.join(posixpath.dirname(_k[1]), _base, _tgt))
+
+
+def resolve_file(repo, base):
+    files = REPO_FILES[repo]
+    if base in files:
+        return base
+    for suf in EXTS:
+        if base + suf in files:
+            return base + suf
+    if base.endswith(('.js', '.jsx', '.mjs', '.cjs')):
+        stem = base.rsplit('.', 1)[0]
+        for suf in EXTS:
+            if stem + suf in files:
+                return stem + suf
+    for suf in EXTS:
+        if posixpath.join(base, 'index' + suf) in files:
+            return posixpath.join(base, 'index' + suf)
+    return None
+
+
+def resolve_spec(repo, src_rel, spec):
+    if spec.startswith('.'):
+        return resolve_file(repo, posixpath.normpath(posixpath.join(posixpath.dirname(src_rel), spec)))
+    for pat, tpl in PATHS.get(repo, {}).items():
+        if '*' in pat:
+            pre, post = pat.split('*', 1)
+            if spec.startswith(pre) and spec.endswith(post):
+                rest = spec[len(pre):len(spec) - len(post) if post else None]
+                got = resolve_file(repo, tpl.replace('*', rest))
+                if got:
+                    return got
+        elif spec == pat:
+            got = resolve_file(repo, tpl)
+            if got:
+                return got
+    for nm, (d, m) in PKG_MAPS[repo].items():
+        if spec == nm or spec.startswith(nm + '/'):
+            sub = '.' if spec == nm else './' + spec[len(nm) + 1:]
+            if sub in m:
+                got = resolve_file(repo, posixpath.normpath(posixpath.join(d, m[sub])))
+                if got:
+                    return got
+            got = resolve_file(repo, posixpath.normpath(posixpath.join(d, sub)))
+            if got:
+                return got
+    return None
+
+
+RUNTIME_DYN_RX = re.compile(r'(?:=>\s*|await\s+|return\s+|=\s*)import\s*\(')
+
+
+def is_type_position_dynamic(k, im):
+    """TS `import('./x').Type` — 타입 위치. 런타임 import() 는 화살표·await·return·대입 뒤에 온다."""
+    line = JS[k].split('\n')[im['line'] - 1]
+    if RUNTIME_DYN_RX.search(line):
+        return False
+    after = line[line.find('import('):]
+    return bool(re.search(r'import\s*\([^)]*\)\s*\.', after))
+
+
+EDGES = []
+UNRES = []
+INTERNAL_PKG_IMPORTS = 0
+for _k in sorted(JS):
+    _r, _rel = _k
+    for _im in ALLIMP[_k]:
+        _s = _im['spec']
+        if not _s:
+            continue
+        if _im['kind'] == 'require' and not _im['literal']:
+            continue
+        _type_dyn = _im['kind'] == 'dynamic-import' and is_type_position_dynamic(_k, _im)
+        _is_own = (_s.startswith('.') or _s.startswith(('~/', '@/', '#'))
+                   or any(_s == nm or _s.startswith(nm + '/') for nm in PKG_MAPS[_r]))
+        if _is_own and any(_s == nm or _s.startswith(nm + '/') for nm in PKG_MAPS[_r]):
+            INTERNAL_PKG_IMPORTS += 1
+        _tgt = resolve_spec(_r, _rel, _s)
+        if _tgt is None:
+            if _is_own:
+                UNRES.append((_k, _im, _type_dyn))
+            continue
+        EDGES.append(dict(src=_k, dst=(_r, _tgt), kind=_im['kind'], type_only=_im['type_only'] or _type_dyn,
+                          type_dyn=_type_dyn, line=_im['line'], spec=_s))
+
+
+def eclass(e):
+    if e['kind'] == 'dynamic-import':
+        return 'type-import()' if e['type_dyn'] else 'dynamic-runtime'
+    if e['kind'] == 'static-import':
+        return 'import-type' if e['type_only'] else 'import'
+    if e['kind'] == 'side-effect':
+        return 'side-effect'
+    if e['kind'] == 'export-from':
+        return 'export-type' if e['type_only'] else 'export-from'
+    if e['kind'] == 'export-star':
+        return 'export-type-star' if e['type_only'] else 'export-star'
+    if e['kind'] == 'require':
+        return 'require'
+    return e['kind']
+
+
+ECLASS = collections.Counter(eclass(e) for e in EDGES)
+VALUE_EDGES = [e for e in EDGES if not e['type_only']]
+TYPE_EDGES = [e for e in EDGES if e['type_only']]
+print(f'[GRAPH] nodes {len(JS)} | resolved internal edges {len(EDGES)} {sorted_counts(ECLASS)} | '
+      f'value {len(VALUE_EDGES)} · type-only {len(TYPE_EDGES)}')
+print(f'[GRAPH] external specifiers (not graph nodes): node: {sum(NODEP.values())} · bare builtins {len(BARE)} · '
+      f'workspace package imports {INTERNAL_PKG_IMPORTS} | unresolved internal {len(UNRES)}')
+
+UNRES_CAT = collections.Counter()
+for _k, _im, _td in UNRES:
+    _s = _im['spec']
+    _path = _s.split('?')[0]
+    if '?raw' in _s:
+        _cat = '?raw'
+    elif _path.endswith('.css'):
+        _cat = 'css'
+    elif _path.endswith('.json'):
+        _cat = 'json'
+    elif '/dist/' in _path or _path.startswith('../dist'):
+        _cat = 'dist'
+    elif _s.startswith(('~/', '@/', '#')) or _s.startswith('refs-pkg2'):
+        _cat = 'alias/fixture'
+    else:
+        _cat = 'other'
+    UNRES_CAT[_cat] += 1
+print(f'[GRAPH] unresolved categories {sorted_counts(UNRES_CAT)}')
+
+ADJ = collections.defaultdict(set)
+RADJ = collections.defaultdict(set)
+for _e in EDGES:
+    ADJ[_e['src']].add(_e['dst'])
+    RADJ[_e['dst']].add(_e['src'])
+INDEG = {k: len(RADJ[k]) for k in JS}
+OUTDEG = {k: len(ADJ[k]) for k in JS}
+CONNECTED = set(ADJ) | set(RADJ)
+print(f'[GRAPH] files with any edge {len(CONNECTED)}/{len(JS)} | top in-degree: ' +
+      ', '.join(f'{FILES[k]} {k[0]}/{k[1]} ({n})' for k, n in
+                sorted(((k, INDEG[k]) for k in JS), key=lambda x: (-x[1], x[0][0], x[0][1]))[:10]))
+print('[GRAPH] top out-degree: ' +
+      ', '.join(f'{FILES[k]} {k[0]}/{k[1]} ({n})' for k, n in
+                sorted(((k, OUTDEG[k]) for k in JS), key=lambda x: (-x[1], x[0][0], x[0][1]))[:8]))
+BARREL_EDGES = [e for e in EDGES if INDEX_RX.search(e['dst'][1])]
+print(f'[GRAPH] edges into index barrels {len(BARREL_EDGES)}: {sorted_counts(collections.Counter(eclass(e) for e in BARREL_EDGES))}')
+# .js 지정자 → .ts 소스 매핑
+JS_SPEC = [e for e in EDGES if e['spec'].startswith('.') and e['spec'].endswith('.js')]
+JS_SPEC_TS = sum(1 for e in JS_SPEC if e['dst'][1].endswith(('.ts', '.tsx')))
+print(f'[GRAPH] relative `.js` specifier edges {len(JS_SPEC)}: mapped to .ts/.tsx source {JS_SPEC_TS} · actual .js {len(JS_SPEC) - JS_SPEC_TS}')
+
+
+
+# ===========================================================================
+# 4) 동적 import — 마스크 vs 원문, 타입 위치 vs 런타임
+# ===========================================================================
+DYN_SITES = []
+for _k in sorted(JS):
+    for _im in ALLIMP[_k]:
+        if _im['kind'] == 'dynamic-import':
+            DYN_SITES.append((_k, _im, _im['spec'] is not None and is_type_position_dynamic(_k, _im)))
+DYN_TYPE = [x for x in DYN_SITES if x[2]]
+DYN_RUNTIME = [x for x in DYN_SITES if not x[2]]
+DYN_RAW = sum(len(re.findall(r'\bimport\s*\(', JS[k])) for k in JS)
+DYN_RAW_SITES = sum(1 for k in JS if re.search(r'\bimport\s*\(', JS[k]))
+print(f'[DYN] raw `import(` regex over source text {DYN_RAW} in {DYN_RAW_SITES} files -> masked {len(DYN_SITES)} | '
+      f'type-position import(\'x\').T {len(DYN_TYPE)} · runtime import() {len(DYN_RUNTIME)} '
+      f'(prod {sum(1 for k, _, _ in DYN_RUNTIME if FILES[k] == "prod")})')
+for _k, _im, _t in DYN_SITES:
+    _line = JS[_k].split('\n')[_im['line'] - 1].strip()
+    print(f'[DYN]   {"type" if _t else "runtime"} {FILES[_k]} {_k[0]}/{_k[1]}:{_im["line"]} {_im["spec"]} | {_line[:110]}')
+print(f'[DYN] lazy-loading mechanisms: React.lazy 0 · defineAsyncComponent 0 · import.meta.glob {len(IMPORT_META_GLOB)} '
+      f'· runtime import() {len(DYN_RUNTIME)} (both sqlite-graph-mcp test fixtures)')
+
+# ===========================================================================
+# 5) 순환 의존 — Tarjan SCC (전체 그래프 · 값 그래프)
+# ===========================================================================
+def tarjan(nodes, adj):
+    index = {}
+    low = {}
+    on = set()
+    stack = []
+    counter = [0]
+    sccs = []
+    import sys as _sys
+    _sys.setrecursionlimit(100000)
+
+    def strong(v):
+        index[v] = low[v] = counter[0]
+        counter[0] += 1
+        stack.append(v)
+        on.add(v)
+        for w in sorted(adj[v]):
+            if w not in index:
+                strong(w)
+                low[v] = min(low[v], low[w])
+            elif w in on:
+                low[v] = min(low[v], index[w])
+        if low[v] == index[v]:
+            comp = []
+            while True:
+                w = stack.pop()
+                on.discard(w)
+                comp.append(w)
+                if w == v:
+                    break
+            if len(comp) >= 2:
+                sccs.append(comp)
+
+    for v in nodes:
+        if v not in index:
+            strong(v)
+    return sccs
+
+
+def graph_sccs(pred):
+    adj = collections.defaultdict(set)
+    for e in EDGES:
+        if pred(e) and e['src'] != e['dst']:
+            adj[e['src']].add(e['dst'])
+    return tarjan(sorted(JS), adj)
+
+
+SCC_ALL = graph_sccs(lambda e: True)
+SCC_VALUE = graph_sccs(lambda e: not e['type_only'])
+SCC_VALUE_STATIC = graph_sccs(lambda e: not e['type_only'] and e['kind'] != 'dynamic-import')
+print(f'[CYCLE] full graph (value+type): SCCs {len(SCC_ALL)} / files {sum(len(s) for s in SCC_ALL)} | '
+      f'value graph: SCCs {len(SCC_VALUE)} / files {sum(len(s) for s in SCC_VALUE)} | '
+      f'value static (no runtime dynamic): SCCs {len(SCC_VALUE_STATIC)} / files {sum(len(s) for s in SCC_VALUE_STATIC)}')
+
+# 분류표 — 코드를 읽고 판정한 SCC 성격
+SCC_VERDICT = {
+    ('agent-ui-guard', ('src/runner.ts', 'src/shrink.ts')): ('real', 'value cycle: runner -> shrink -> runner (both static value; function declarations, called after init)'),
+    ('ballroom', ('src/ballroom.ts', 'src/keeper.ts')): ('real', 'value cycle: ballroom -> keeper -> ballroom (keeperTick vs agentCanTake/KEEPER_ACTOR)'),
+    ('sqlite-graph-mcp', ('test/fixtures/ws/src/graph/cycle-a.ts', 'test/fixtures/ws/src/graph/cycle-b.ts')): ('fixture', 'intentional test fixture cycle for the indexer'),
+    ('streamscope', ('src/adapters/protocols.ts', 'src/adapters/providers.ts', 'src/faults.ts', 'src/types.ts')): ('type-only', 'every closing edge is type-only (import type + import().T)'),
+    ('confluence-studio', ('src/api.ts', 'src/demo/index.ts')): ('type-only', 'api -> demo is value; demo -> api is import type'),
+    ('livesay', ('src/audit.ts', 'src/baseline.ts')): ('type-only', 'both directions are import type'),
+    ('spec-studio', ('packages/store/src/index.ts', 'packages/store/src/sqlite-store.ts')): ('type-only', 'index export-from sqlite-store (value); sqlite-store -> index is import type (barrel self-reference)'),
+}
+SCC_VERDICTS = collections.Counter()
+SCC_BAD = []
+for _s in sorted(SCC_ALL, key=lambda x: (-len(x), sorted(x))):
+    _repo = _s[0][0]
+    _files = tuple(sorted(k[1] for k in _s))
+    _v = SCC_VERDICT.get((_repo, _files))
+    if _v is None:
+        SCC_BAD.append(f'{_repo}:{_files}')
+        _v = ('?', '')
+    SCC_VERDICTS[_v[0]] += 1
+    _sset = set(_s)
+    _in_edges = [e for e in EDGES if e['src'] in _sset and e['dst'] in _sset]
+    _value_edges = [e for e in _in_edges if not e['type_only']]
+    _val_internal_cyclic = False
+    if _value_edges:
+        _vadj = collections.defaultdict(set)
+        for e in _value_edges:
+            if e['src'] != e['dst']:
+                _vadj[e['src']].add(e['dst'])
+        _val_internal_cyclic = bool(tarjan(_s, _vadj))
+    print(f'[CYCLE] SCC {len(_s)} {_repo} {_files} | verdict {_v[0]} | edges {len(_in_edges)} '
+          f'(value {len(_value_edges)}, type-only {len(_in_edges) - len(_value_edges)}) '
+          f'| value-cycle-inside {_val_internal_cyclic} | {_v[1]}')
+    for _e in sorted(_in_edges, key=lambda x: (x['src'][1], x['dst'][1], x['line'])):
+        print(f'[CYCLE]   {_e["src"][1]} -> {_e["dst"][1]} | {eclass(_e)} | line {_e["line"]} | {_e["spec"]}')
+print(f'[CYCLE] verdicts {sorted_counts(SCC_VERDICTS)} | unclassified {len(SCC_BAD)} {SCC_BAD[:3]}')
+
+# ---------- 가장 긴 값 의존 사슬 (SCC 응축 DAG 최장 경로) ----------
+_cid = {}
+_members = {}
+for _i, _s in enumerate(SCC_VALUE):
+    for _v in _s:
+        _cid[_v] = _i
+    _members[_i] = list(_s)
+_cn = len(SCC_VALUE)
+for _k in sorted(JS):
+    if _k not in _cid:
+        _cid[_k] = _cn
+        _members[_cn] = [_k]
+        _cn += 1
+_csize = {i: len(_members[i]) for i in _members}
+_cadj = collections.defaultdict(set)
+for _e in VALUE_EDGES:
+    if _cid[_e['src']] != _cid[_e['dst']]:
+        _cadj[_cid[_e['src']]].add(_cid[_e['dst']])
+_order = []
+_state = {}
+
+
+def _dfs(u):
+    _state[u] = 1
+    for w in sorted(_cadj[u]):
+        if _state.get(w, 0) == 0:
+            _dfs(w)
+    _state[u] = 2
+    _order.append(u)
+
+
+for _u in range(_cn):
+    if _state.get(_u, 0) == 0:
+        _dfs(_u)
+_dist = {}
+_nxt = {}
+for _u in _order:
+    _d = 1
+    _n = None
+    for _w in sorted(_cadj[_u]):
+        if _dist[_w] + 1 > _d:
+            _d = _dist[_w] + 1
+            _n = _w
+    _dist[_u] = _d
+    _nxt[_u] = _n
+_start = max(range(_cn), key=lambda u: (_dist[u], -_csize[u]))
+_chain = [_start]
+_u = _start
+while _nxt.get(_u) is not None:
+    _u = _nxt[_u]
+    _chain.append(_u)
+CHAIN_FILES = sum(_csize[c] for c in _chain)
+print(f'[GRAPH] longest value chain: {_dist[_start]} nodes / {CHAIN_FILES} files | ' +
+      ' -> '.join('[SCC]' if c in {i for i, s in enumerate(SCC_VALUE)} else f'{_members[c][0][0]}/{_members[c][0][1]}' for c in _chain))
+
+# ---------- indegree 0 프로덕션 모듈: 관례적 진입점 vs 그 밖 ----------
+ENTRY_RX = re.compile(r'(^|/)(index\.[a-z]+|main\.[jt]sx?|cli\.[jt]s|bin/[^/]+|[^/]+\.d\.ts|sw\.ts|server\.[jt]sx?|'
+                      r'worker\.[jt]s|middleware\.[jt]s|pages/.*|config\.[jt]s|.*\.config\.[cm]?[jt]s)$')
+PROD_JS = [k for k in sorted(JS) if FILES[k] == 'prod']
+NOIN = [k for k in PROD_JS if not RADJ[k]]
+ENTRY_LIKE = [k for k in NOIN if ENTRY_RX.search(k[1])]
+OTHER_NOIN = [k for k in NOIN if not ENTRY_RX.search(k[1])]
+print(f'[DEAD] prod JS files {len(PROD_JS)} | indegree 0: {len(NOIN)} (entry-like {len(ENTRY_LIKE)}, other {len(OTHER_NOIN)})')
+for _k in OTHER_NOIN:
+    print(f'[DEAD]   indegree0 {FILES[_k]} {_k[0]}/{_k[1]}')
+
+# ===========================================================================
+# 6) Rust 모듈 구조 — mod 선언·pub use·crate/super·allow(dead_code)
+# ===========================================================================
+KEY_BEFORE_REGEX_RS = None
+
+
+def strip_rs(text):
+    out = list(text)
+    n = len(text)
+    i = 0
+
+    def blank(a, b):
+        for k in range(a, b):
+            if out[k] != '\n':
+                out[k] = ' '
+
+    while i < n:
+        c = text[i]
+        if c == '/' and i + 1 < n and text[i + 1] == '/':
+            j = text.find('\n', i)
+            j = n if j < 0 else j
+            blank(i, j)
+            i = j
+            continue
+        if c == '/' and i + 1 < n and text[i + 1] == '*':
+            depth = 1
+            j = i + 2
+            while j < n and depth > 0:
+                if text[j] == '/' and j + 1 < n and text[j + 1] == '*':
+                    depth += 1
+                    j += 2
+                    continue
+                if text[j] == '*' and j + 1 < n and text[j + 1] == '/':
+                    depth -= 1
+                    j += 2
+                    continue
+                j += 1
+            blank(i, j)
+            i = j
+            continue
+        if c == 'r' and i + 1 < n and text[i + 1] in '#"':
+            j = i + 1
+            hashes = 0
+            while j < n and text[j] == '#':
+                hashes += 1
+                j += 1
+            if j < n and text[j] == '"':
+                end = '"' + '#' * hashes
+                k = text.find(end, j + 1)
+                k = n if k < 0 else k + len(end)
+                blank(i, k)
+                i = k
+                continue
+        if c == '"':
+            j = i + 1
+            while j < n:
+                if text[j] == '\\':
+                    j += 2
+                    continue
+                if text[j] == '"':
+                    j += 1
+                    break
+                j += 1
+            blank(i + 1, j - 1)
+            i = j
+            continue
+        if c == "'":
+            m = re.match(r"'(\\.|[^\\'])'", text[i:])
+            if m:
+                blank(i + 1, i + len(m.group(0)) - 1)
+                i += len(m.group(0))
+                continue
+            i += 1
+            continue
+        i += 1
+    return ''.join(out)
+
+
+RS_MASK = {k: strip_rs(v) for k, v in RS.items()}
+RS_MOD = collections.Counter()
+RS_MOD_SITES = []
+RS_MOD_REPOS = collections.Counter()
+for _k in sorted(RS):
+    _s = RS_MASK[_k]
+    for _m in re.finditer(r'(?m)^[ \t]*(pub(?:\([^)]*\))?[ \t]+)?mod[ \t]+([A-Za-z_]\w*)[ \t]*([;{])', _s):
+        _kind = 'inline' if _m.group(3) == '{' else 'decl'
+        RS_MOD[(_kind, 'pub' if _m.group(1) else 'priv')] += 1
+        if _kind == 'decl':
+            RS_MOD_REPOS[_k[0]] += 1
+        RS_MOD_SITES.append((_k, line_of(_s, _m.start()), _kind, _m.group(2), bool(_m.group(1))))
+print(f'[RUST] mod declarations {sum(RS_MOD.values())}: ' +
+      ' · '.join(f'{kind} {"pub" if p == "pub" else "private"} {n}' for (kind, p), n in sorted(RS_MOD.items())) +
+      f' | external mod by repo {sorted_counts(RS_MOD_REPOS)}')
+RS_PUBUSE = []
+RS_ROOT = collections.Counter()
+for _k in sorted(RS):
+    _s = RS_MASK[_k]
+    for _m in re.finditer(r'(?m)^[ \t]*(pub(?:\([^)]*\))?[ \t]+)?use[ \t]+([^;]+);', _s):
+        _head = _m.group(2).strip()
+        _first = _head.split('::')[0].strip()
+        RS_ROOT[_first] += 1
+        if _m.group(1):
+            RS_PUBUSE.append((_k, line_of(_s, _m.start()), _head.replace('\n', ' ')[:90]))
+RS_CRATE = sum(len(re.findall(r'\bcrate::', RS_MASK[k])) for k in RS)
+RS_SUPER = sum(len(re.findall(r'\bsuper::', RS_MASK[k])) for k in RS)
+RS_SELF = sum(len(re.findall(r'\bself::', RS_MASK[k])) for k in RS)
+RS_CFG_TEST = sum(len(re.findall(r'#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]', RS_MASK[k])) for k in RS)
+print(f'[RUST] use roots top {RS_ROOT.most_common(10)} | crate:: {RS_CRATE} · super:: {RS_SUPER} · self:: {RS_SELF} | '
+      f'#[cfg(test)] {RS_CFG_TEST} | pub use {len(RS_PUBUSE)} sites')
+for _k, _ln, _head in RS_PUBUSE:
+    print(f'[RUST]   pub use {_k[0]}/{_k[1]}:{_ln} {_head}')
+
+RS_ALLOW = collections.Counter()
+RS_ALLOW_SITES = []
+for _k in sorted(RS):
+    for _m in re.finditer(r'#\s*\[\s*allow\s*\(([^)]*)\)\s*\]', RS_MASK[_k]):
+        _val = _m.group(1).strip()
+        RS_ALLOW[_val] += 1
+        RS_ALLOW_SITES.append((_k, line_of(RS_MASK[_k], _m.start()), _val, False))
+    for _m in re.finditer(r'#!\s*\[\s*allow\s*\(([^)]*)\)\s*\]', RS_MASK[_k]):
+        _val = _m.group(1).strip()
+        RS_ALLOW['inner:' + _val] += 1
+        RS_ALLOW_SITES.append((_k, line_of(RS_MASK[_k], _m.start()), _val, True))
+RS_EXPECT = sum(len(re.findall(r'#!?\s*\[\s*expect\s*\(', RS_MASK[k])) for k in RS)
+RS_DEAD_SITES = [x for x in RS_ALLOW_SITES if 'dead_code' in x[2]]
+print(f'[RUST] #[allow(..)] {sum(RS_ALLOW.values())} sites {sorted_counts(RS_ALLOW)} | '
+      f'#[expect(..)] {RS_EXPECT} | dead_code {len(RS_DEAD_SITES)} sites in {len({x[0] for x in RS_DEAD_SITES})} files')
+for _k, _ln, _val, _inner in RS_ALLOW_SITES:
+    if 'dead_code' in _val:
+        _l = RS[_k].split('\n')[_ln - 1].strip()
+        print(f'[RUST]   {"inner " if _inner else ""}allow(dead_code) {FILES[_k]} {_k[0]}/{_k[1]}:{_ln} | {_l[:80]}')
+
+# Rust 고아 모듈 — Cargo 크레이트 루트(lib/main/bin/tests/examples/build)에서 mod 선언으로 닿지 않는 .rs
+RS_FILES = collections.defaultdict(set)
+for _r, _rel in RS:
+    RS_FILES[_r].add(_rel)
+RS_ROOTS = set()
+for _k in sorted(RS):
+    _base = posixpath.basename(_k[1])
+    if (_base in ('lib.rs', 'main.rs', 'build.rs')
+            or re.search(r'(^|/)bin/[^/]+\.rs$', _k[1])
+            or re.search(r'(^|/)tests?/[^/]+\.rs$', _k[1])
+            or re.search(r'(^|/)examples?/[^/]+\.rs$', _k[1])):
+        RS_ROOTS.add(_k)
+
+
+def _rs_mod_dir(rel):
+    base = posixpath.basename(rel)
+    d = posixpath.dirname(rel)
+    if base == 'mod.rs':
+        return d
+    if base in ('lib.rs', 'main.rs', 'build.rs'):
+        return d
+    if re.search(r'(^|/)tests?/[^/]+\.rs$', rel) or re.search(r'(^|/)examples?/[^/]+\.rs$', rel):
+        return d
+    return posixpath.join(d, base[:-3])
+
+
+RS_CHILDREN = collections.defaultdict(set)
+for _r in sorted(RS_FILES):
+    for _rel in sorted(RS_FILES[_r]):
+        _k = (_r, _rel)
+        _md = _rs_mod_dir(_rel)
+        for _m in re.finditer(r'(?m)^[ \t]*(?:pub(?:\([^)]*\))?[ \t]+)?mod[ \t]+([A-Za-z_]\w*)[ \t]*;', RS_MASK[_k]):
+            for _cand in (posixpath.join(_md, _m.group(1) + '.rs'), posixpath.join(_md, _m.group(1), 'mod.rs')):
+                if _cand in RS_FILES[_r]:
+                    RS_CHILDREN[_k].add((_r, _cand))
+_rs_reach = set()
+_rs_stack = list(sorted(RS_ROOTS))
+while _rs_stack:
+    _v = _rs_stack.pop()
+    if _v in _rs_reach:
+        continue
+    _rs_reach.add(_v)
+    for _w in RS_CHILDREN.get(_v, ()):
+        if _w not in _rs_reach:
+            _rs_stack.append(_w)
+RS_ALLFILES = set(RS)
+RS_ORPHAN = sorted(RS_ALLFILES - _rs_reach)
+print(f'[RUST] crate roots {len(RS_ROOTS)} | rs files {len(RS)} | reachable {len(_rs_reach)} | orphan modules {len(RS_ORPHAN)}')
+for _k in RS_ORPHAN:
+    print(f'[RUST]   orphan {FILES[_k]} {_k[0]}/{_k[1]}')
+
+# 참조 없는 pub 항목 (같은 리포 안에서 이름이 선언 줄 말고 어디에도 없는 것)
+PUB_DECL_RX = re.compile(r'(?m)^[ \t]*pub[ \t]+(?:async[ \t]+|unsafe[ \t]+|const[ \t]+|extern[ \t]+"[^"]*"[ \t]+)*(fn|struct|enum|trait|type|const|static|mod)[ \t]+([A-Za-z_]\w*)')
+PUB_TOTAL = 0
+UNREF_PUB = []
+for _r in sorted(RS_FILES):
+    _corpus = '\n'.join(RS_MASK[(_r, rel)] for rel in sorted(RS_FILES[_r]))
+    for _rel in sorted(RS_FILES[_r]):
+        _k = (_r, _rel)
+        for _m in PUB_DECL_RX.finditer(RS_MASK[_k]):
+            _name = _m.group(2)
+            PUB_TOTAL += 1
+            if _name == 'main':
+                continue
+            if len(re.findall(r'\b' + re.escape(_name) + r'\b', _corpus)) <= 1:
+                UNREF_PUB.append((_k, line_of(RS_MASK[_k], _m.start()), _m.group(1), _name))
+UNREF_BY_REPO = collections.Counter(k[0] for k, _, _, _ in UNREF_PUB)
+print(f'[RUST] pub items {PUB_TOTAL} | never referenced elsewhere in repo {len(UNREF_PUB)} {sorted_counts(UNREF_BY_REPO)}')
+UNREF_FILE = collections.Counter((k[0], k[1]) for k, _, _, _ in UNREF_PUB)
+print('[RUST]   unreferenced by file: ' + ', '.join(f'{r}/{f} {n}' for (r, f), n in sorted(UNREF_FILE.items(), key=lambda kv: (-kv[1], kv[0]))[:10]))
+for _k, _ln, _kind, _name in UNREF_PUB:
+    print(f'[RUST]   unref pub {_kind} {FILES[_k]} {_k[0]}/{_k[1]}:{_ln} {_name}')
+
+# ===========================================================================
+# 7) Python 모듈 구조 — 상대/절대 import·__all__·TYPE_CHECKING
+# ===========================================================================
+def strip_py(text):
+    out = list(text)
+    n = len(text)
+    i = 0
+
+    def blank(a, b):
+        for k in range(a, b):
+            if out[k] != '\n':
+                out[k] = ' '
+
+    while i < n:
+        c = text[i]
+        if c == '#':
+            j = text.find('\n', i)
+            j = n if j < 0 else j
+            blank(i, j)
+            i = j
+            continue
+        if c in ('"', "'"):
+            if text[i:i + 3] in ('"""', "'''"):
+                q = text[i:i + 3]
+                j = text.find(q, i + 3)
+                j = n if j < 0 else j + 3
+                blank(i + 3, max(i + 3, j - 3))
+                i = j
+                continue
+            j = i + 1
+            while j < n:
+                if text[j] == '\\':
+                    j += 2
+                    continue
+                if text[j] == c:
+                    j += 1
+                    break
+                if text[j] == '\n':
+                    break
+                j += 1
+            blank(i + 1, j - 1)
+            i = j
+            continue
+        i += 1
+    return ''.join(out)
+
+
+PY_MASK = {k: strip_py(v) for k, v in PY.items()}
+PY_COUNTS = collections.Counter()
+PY_REL = []
+for _k in sorted(PY):
+    _s = PY_MASK[_k]
+    PY_COUNTS['import x'] += len(re.findall(r'(?m)^\s*import\s+[A-Za-z_]', _s))
+    PY_COUNTS['from x import'] += len(re.findall(r'(?m)^\s*from\s+[A-Za-z_][\w.]*\s+import\b', _s))
+    PY_COUNTS['relative'] += len(re.findall(r'(?m)^\s*from\s+\.+[A-Za-z_][\w.]*\s+import\b', _s))
+    PY_COUNTS['from . import'] += len(re.findall(r'(?m)^\s*from\s+\.+\s+import\b', _s))
+    PY_COUNTS['__all__'] += len(re.findall(r'(?m)^\s*__all__\s*=', _s))
+    PY_COUNTS['TYPE_CHECKING'] += len(re.findall(r'\bTYPE_CHECKING\b', _s))
+    PY_COUNTS['future annotations'] += len(re.findall(r'from\s+__future__\s+import\s+annotations', _s))
+    for _m in re.finditer(r'(?m)^\s*from\s+(\.+)([A-Za-z_][\w.]*)?\s+import\b', _s):
+        PY_REL.append((_k, line_of(_s, _m.start()), _m.group(1), _m.group(2)))
+PY_PKGS = collections.defaultdict(set)
+for _k in PY:
+    if _k[1].endswith('__init__.py'):
+        _d = posixpath.dirname(_k[1])
+        PY_PKGS[_k[0]].add(posixpath.basename(_d) if _d else '')
+PY_ABS_SELF = collections.Counter()
+PY_ABS_SELF_SITES = []
+for _k in sorted(PY):
+    for _m in re.finditer(r'(?m)^\s*from\s+([A-Za-z_][\w.]*)\s+import', PY_MASK[_k]):
+        if _m.group(1).split('.')[0] in PY_PKGS.get(_k[0], set()):
+            PY_ABS_SELF[_k[0]] += 1
+            PY_ABS_SELF_SITES.append((_k, line_of(PY_MASK[_k], _m.start()), _m.group(1)))
+PY_STAR = sum(len(re.findall(r'(?m)^\s*from\s+\S+\s+import\s+\*', PY_MASK[k])) for k in PY)
+print(f'[PY] files {len(PY)} {sorted_counts(collections.Counter(FILES[k] for k in PY))} | '
+      f'by repo {collections.Counter(k[0] for k in PY).most_common(8)}')
+print(f'[PY] imports: {dict(sorted(PY_COUNTS.items()))} | star imports {PY_STAR} | '
+      f'absolute self-package imports {sorted_counts(PY_ABS_SELF)}')
+print(f'[PY] relative depth ' + ('all level 1' if all(len(d) == 1 for _, _, d, _ in PY_REL) else str(collections.Counter(len(d) for _, _, d, _ in PY_REL))))
+PY_EDGES = []
+PY_UNRES = []
+for _k, _ln, _dots, _mod in PY_REL:
+    _r, _rel = _k
+    _base = posixpath.dirname(_rel)
+    for _ in range(len(_dots) - 1):
+        _base = posixpath.dirname(_base)
+    _target = posixpath.join(_base, *_mod.split('.')) if _mod else _base
+    _tgt = next((c for c in (_target + '.py', posixpath.join(_target, '__init__.py')) if (_r, c) in PY), None)
+    if _tgt:
+        PY_EDGES.append((_k, (_r, _tgt), _ln))
+    else:
+        PY_UNRES.append((_k, _ln, _dots + (_mod or '')))
+PY_ADJ = collections.defaultdict(set)
+for _a, _b, _ in PY_EDGES:
+    if _a != _b:
+        PY_ADJ[_a].add(_b)
+PY_SCCS = tarjan(sorted(PY), PY_ADJ)
+print(f'[PY] relative edges {len(PY_EDGES)} unresolved {len(PY_UNRES)} | relative cycles (SCC>=2) {len(PY_SCCS)}')
+
+
+
+# ===========================================================================
+# 8) indegree 0 프로덕션 모듈 23개의 불림 경로 — HTML·package.json·워크플로·빌드 스크립트
+# ===========================================================================
+# (loader_repo, loader_rel, loader_line, token) 또는 'UNUSED' — 코드가 직접 부르지 않음
+DEAD_MODULES = [
+    ('Classy', 'public/js/capture.js', ('Classy', 'public/html/capture.html', 14, 'js/capture.js')),
+    ('Classy', 'public/js/classroom.js', ('Classy', 'public/html/classroom.html', 17, 'js/classroom.js')),
+    ('Classy', 'public/js/toKorChars.js', ('Classy', 'public/html/classroom.html', 15, 'js/toKorChars.js')),
+    ('Classy', 'public/models/Image.js', 'UNUSED'),
+    ('agent-lounge', 'public/join-assets/join.js', ('agent-lounge', 'core/http.ts', 69, 'join.js')),
+    ('assignment-map', 'collector/kaggle_fetch.mjs', ('assignment-map', 'collector/kaggle_fetch.mjs', 5, 'node collector/kaggle_fetch.mjs')),
+    ('assignment-map', 'collector/merge.mjs', ('assignment-map', 'collector/merge.mjs', 21, 'usage: node collector/merge.mjs')),
+    ('assignment-map', 'collector/normalize.mjs', ('assignment-map', 'package.json', 8, 'collector/normalize.mjs')),
+    ('assignment-map', 'collector/overdue.mjs', ('assignment-map', 'collector/overdue.mjs', 8, 'node collector/overdue.mjs')),
+    ('assignment-map', 'collector/validate.mjs', ('assignment-map', 'package.json', 7, 'collector/validate.mjs')),
+    ('damon-agent-core', 'npm/install.js', ('damon-agent-core', 'npm/package.json', 18, 'node install.js')),
+    ('damon-agent-core', 'npm/types-smoke.ts', ('damon-agent-core', 'npm/package.json', 20, 'types-smoke.ts')),
+    ('damon-agent-core', 'src/relay-client.js', ('damon-agent-core', 'src/ui.html', 1372, 'relay-client.js')),
+    ('damon-agent-core', 'src/stream-reveal.js', ('damon-agent-core', 'src/ui.html', 1374, 'stream-reveal.js')),
+    ('livesay', 'src/announcer/browser-entry.ts', ('livesay', 'scripts/build-bundles.mjs', 23, 'src/announcer/browser-entry.ts')),
+    ('livesay', 'src/announcer/react.ts', ('livesay', 'package.json', 39, './react')),
+    ('livesay', 'src/probe/entry.ts', ('livesay', 'scripts/build-bundles.mjs', 13, 'src/probe/entry.ts')),
+    ('notify-action-hub', 'site/assets/site.js', ('notify-action-hub', 'site/actions/notify-on-pr.html', 118, 'site.js')),
+    ('skelekit', 'apps/grave-dash/src/core/assets.ts', 'UNUSED'),
+    ('skelekit', 'apps/oppboard/src/core/assets.ts', 'UNUSED'),
+    ('skelekit', 'template/src/core/assets.ts', 'UNUSED'),
+    ('spec-studio', '.dependency-cruiser.cjs', ('spec-studio', 'package.json', 16, 'dep:check')),
+    ('spec-studio', 'packages/publish/src/testing/mock-confluence-main.ts', ('spec-studio', 'test/e2e/run_rich.sh', 21, 'mock-confluence-main')),
+]
+_dm_bad = []
+_dm_unused = []
+_dm_loaded = 0
+for _repo, _rel, _loader in DEAD_MODULES:
+    if _loader == 'UNUSED':
+        _dm_unused.append((_repo, _rel))
+        _base = posixpath.basename(_rel)
+        for (_r, _rr) in JS:
+            if _r == _repo and _rr != _rel and _base in JS[(_r, _rr)] and not _rr.endswith(('.md', '.mdx', '.txt')):
+                # 같은 이름을 다른 코드가 부르지 않는지: 복사본(core/assets.ts) 자체 제외
+                if _base == 'assets.ts':
+                    continue
+                _dm_bad.append(f'{_repo}/{_rel} referenced by {_rr}')
+        continue
+    _lr, _lrel, _lln, _tok = _loader
+    _p = ROOT / _lr / _lrel
+    _ls = _p.read_text(encoding='utf-8', errors='replace').split('\n') if _p.is_file() else []
+    if _lln > len(_ls) or _tok not in _ls[_lln - 1]:
+        _dm_bad.append(f'{_lr}/{_lrel}:{_lln} != {_tok!r}')
+    else:
+        _dm_loaded += 1
+print(f'[DEAD] indegree0 other 23: loaded via non-import channel {_dm_loaded} | unreferenced in code {len(_dm_unused)} '
+      f'{[(r + "/" + p) for r, p in _dm_unused]} | loader check bad {len(_dm_bad)} {_dm_bad[:3]}')
+
+# ===========================================================================
+# 9) 정적 도구 현황 — 의존성 그래프·미사용 코드 도구
+# ===========================================================================
+TOOLS = ['dependency-cruiser', 'madge', 'knip', 'ts-prune', 'depcheck', 'unimported', 'eslint',
+         '@biomejs/biome', 'eslint-plugin-import', 'eslint-plugin-boundaries']
+TOOL_FOUND = collections.defaultdict(list)
+for _k in sorted(TEXTS):
+    if _k[1].endswith('package.json'):
+        try:
+            _j = json.loads(TEXTS[_k])
+        except ValueError:
+            continue
+        _deps = {**_j.get('dependencies', {}), **_j.get('devDependencies', {})}
+        for _t in TOOLS:
+            if _t in _deps:
+                TOOL_FOUND[_t].append((_k[0], _k[1], _deps[_t]))
+print('[DEAD] tools: ' + ' · '.join(f'{t} {len(TOOL_FOUND[t])}' for t in TOOLS))
+for _t in TOOLS:
+    for _repo, _rel, _ver in TOOL_FOUND[_t]:
+        print(f'[DEAD]   tool {_t} {_ver} {_repo}/{_rel}')
+CB = JS[('spec-studio', '.dependency-cruiser.cjs')]
+print(f'[DEAD] dependency-cruiser forbidden rules {len(re.findall(r"name: \'", CB))} | no-circular rule '
+      f'{"yes" if "no-circular" in CB else "no"}')
+
+# ===========================================================================
+# 10) 결함 후보와 오탐 — 코드를 읽어 판정
+# ===========================================================================
+CANDIDATES = [
+    # (verdict, repo, rel, line, token, signal)
+    ('real', 'agent-ui-guard', 'src/runner.ts', 5, './shrink.js',
+     '정적 값 순환 runner<->shrink (양방향 import, 함수 선언 호이스팅으로 동작하지만 런타임 순환)'),
+    ('real', 'ballroom', 'src/ballroom.ts', 38, './keeper.js',
+     '정적 값 순환 ballroom<->keeper (keeperTick <-> agentCanTake/KEEPER_ACTOR)'),
+    ('real', 'Classy', 'index.js', 5, 'fs', 'node: 프리픽스 누락 (require(\'fs\')) — CJS 레거시 1곳'),
+    ('real', 'damon-agent-core', 'npm/install.js', 3, 'child_process',
+     'node: 프리픽스 누락 4곳 (child_process·fs·path·crypto) — npm 설치 스크립트 CJS'),
+    ('real', 'notify-action-hub', 'notify-on-push/index.js', 6, 'fs', 'node: 프리픽스 누락 (require(\'fs\')) — CJS 액션 1곳'),
+    ('real', 'skelekit', 'apps/grave-dash/src/core/assets.ts', 31, 'loadAssets',
+     '어느 파일도 import 하지 않는 모듈 3벌(grave-dash·oppboard·template) — tsc noUnusedLocals 대상 아님'),
+    ('real', 'Classy', 'public/models/Image.js', 10, 'mongoose.model',
+     '미사용 Mongoose 모델 — README 외 참조 0 (아카이브 리포)'),
+    ('real', 'damon-agent-core', 'src/backend/mod.rs', 46, 'pub fn peek_head_lines',
+     '같은 리포에서 이름 참조 0인 pub fn 10개 (backend/mod.rs 4·store.rs 2·opencode_server.rs·fsutil.rs·targets.rs·state.rs)'),
+    ('real', 'confluence-studio', 'src-tauri/src/confluence/client.rs', 59, 'with_timeout',
+     '이름 참조 0인 pub fn (with_timeout·respond_permission_raw·DEFAULT_TICK) + confluence-export-desktop pub fn 3개'),
+    ('real', 'sqlite-graph-mcp', 'test/diff.test.ts', 119, "require('node:fs')",
+     'type:module 패키지 테스트에서 createRequire 없이 bare require — vitest 변환에서만 동작(CI 통과), 네이티브 ESM 에선 ReferenceError'),
+    ('fp', 'ballroom', 'src/runner/cli.ts', 428, 'private require(',
+     'require() 오탐 — 메서드 이름이 require (2곳: cli.ts:428·memory.ts:84), CJS require 아님'),
+    ('fp', 'notify-action-hub', 'eslint.config.mjs', 23, '__dirname',
+     '__dirname 오탐 — globals 설정의 속성 이름, 사용 아님'),
+    ('fp', 'damon-agent-core', 'src/backend/transport.rs', 63, '#[allow(dead_code)]',
+     'allow(dead_code) 오탐 — Windows Job Object 핸들(Drop 이 정리) + non-windows 스텁 :128'),
+    ('fp', 'confluence-studio', 'src-tauri/src/confluence/client.rs', 460, '#[allow(dead_code)]',
+     'allow(dead_code) 5곳 오탐 — serde 역직렬화 DTO 필드 (계약 필드, 읽지 않음)'),
+    ('fp', 'damon-agent-core', 'tests/common/mod.rs', 3, '#![allow(dead_code)]',
+     'inner allow(dead_code) 오탐 — 테스트 헬퍼 크레이트 + mission.rs:1159 테스트 헬퍼 1개'),
+    ('fp', 'streamscope', 'src/types.ts', 135, "import('./faults.js').Fault",
+     '타입 전용 4파일 SCC 오탐 — 닫는 엣지 전부 import type / import().T, 값 그래프 비순환'),
+    ('fp', 'spec-studio', 'packages/store/src/sqlite-store.ts', 68, "from './index'",
+     '타입 전용 오탐 — sqlite-store 가 자기 배럴 index 를 import type (값은 index -> sqlite-store 단방향)'),
+    ('fp', 'sqlite-graph-mcp', 'test/fixtures/ws/src/graph/cycle-a.ts', 1, './cycle-b.js',
+     '의도된 테스트 픽스처 순환 — 인덱서 순환 검출 테스트용'),
+    ('fp', 'notify-action-hub', 'tests/notify.test.js', 13, 'createRequire(import.meta.url)',
+     'type 미지정 패키지의 ESM .js 2파일 — vitest + createRequire 다리로 CJS 소스를 같은 인스턴스로 로드'),
+    ('fp', 'confluence-studio', 'src-tauri/src/damon/protocol.rs', 139, 'THREAD_STARTED',
+     '이름 참조 0인 pub const 24개 — 잘 알려진 이벤트 태그 공개 상수 (stream_event_type·timeline_kind·error codes)'),
+    ('fp', 'confluence-studio', 'src/api.ts', 3, './demo',
+     '값 엣지 api -> demo 단방향 (VITE_DEMO 분기 :160) — 역방향은 import type 라 순환 아님'),
+]
+_cand_v = collections.Counter(c[0] for c in CANDIDATES)
+_cand_bad = []
+for _v, _repo, _rel, _ln, _tok, _sig in CANDIDATES:
+    _p = ROOT / _repo / _rel
+    _ls = _p.read_text(encoding='utf-8', errors='replace').split('\n') if _p.is_file() else []
+    if _ln > len(_ls) or _tok not in _ls[_ln - 1]:
+        _cand_bad.append(f'{_v} {_repo}/{_rel}:{_ln} != {_tok!r}')
+print(f'[CAND] reviewed {len(CANDIDATES)} | {sorted_counts(_cand_v)} | bad {len(_cand_bad)} {_cand_bad[:3]}')
+for _v, _repo, _rel, _ln, _tok, _sig in CANDIDATES:
+    print(f'[CAND]   {_v} {_repo}/{_rel}:{_ln} | {_sig}')
+
+# ===========================================================================
+# 11) EVIDENCE — 본문 인용 줄 검증
+# ===========================================================================
+EVIDENCE = [
+    ('plugin-tools', 'plugins/plugin-builder/package.json', 5, '"commonjs"'),
+    ('spec-studio', '.dependency-cruiser.cjs', 6, 'module.exports = {'),
+    ('spec-studio', '.dependency-cruiser.cjs', 56, 'protocol-has-no-deps'),
+    ('spec-studio', 'package.json', 16, 'dep:check'),
+    ('Classy', 'index.js', 5, "require('fs')"),
+    ('damon-agent-core', 'npm/install.js', 3, 'require("child_process")'),
+    ('damon-agent-core', 'npm/install.js', 4, 'require("fs")'),
+    ('damon-agent-core', 'npm/install.js', 5, 'require("path")'),
+    ('damon-agent-core', 'npm/install.js', 124, 'require("crypto")'),
+    ('notify-action-hub', 'notify-on-push/index.js', 6, "require('fs')"),
+    ('notify-action-hub', 'eslint.config.mjs', 23, '__dirname'),
+    ('harness-bench', 'src/store.ts', 3, 'createRequire'),
+    ('harness-bench', 'src/store.ts', 113, 'createRequire(import.meta.url)'),
+    ('harness-bench', 'src/store.ts', 114, "require('better-sqlite3')"),
+    ('proofshot', 'src/diff.ts', 13, 'createRequire(__filename)'),
+    ('proofshot', 'src/cli.ts', 409, 'typeof __dirname'),
+    ('proofshot', 'tsconfig.json', 4, 'Node16'),
+    ('agent-ball', 'tsconfig.json', 12, 'noUnusedLocals'),
+    ('spec-studio', 'tsconfig.base.json', 16, 'noUnusedLocals'),
+    ('streamscope', 'tsconfig.json', 18, 'verbatimModuleSyntax'),
+    ('notify-action-hub', 'tests/notify.test.js', 10, "from 'vitest'"),
+    ('notify-action-hub', 'tests/notify.test.js', 13, 'createRequire(import.meta.url)'),
+    ('spec-studio', 'apps/desktop/scripts/smoke.mjs', 19, 'createRequire'),
+    ('assignment-map', 'web/scripts/build.mjs', 7, 'createRequire'),
+    ('damon-chat-desk', 'examples/local-verification/run.mjs', 9, 'createRequire'),
+    ('damon-chat-desk', 'examples/local-verification/run.mjs', 10, 'require(resolve(tools'),
+    ('ballroom', 'src/runner/cli.ts', 428, 'private require('),
+    ('ballroom', 'src/runner/memory.ts', 84, 'private require('),
+    ('streamscope', 'src/index.ts', 2, 'export * from'),
+    ('spec-studio', 'packages/protocol/src/index.ts', 1, 'export * from'),
+    ('spec-studio', 'packages/core/src/index.ts', 1, 'export * from'),
+    ('spec-studio', 'packages/core/src/outputs/index.ts', 60, 'export * from'),
+    ('spec-studio', 'packages/store/src/index.ts', 77, 'sqlite-store'),
+    ('spec-studio', 'packages/store/src/sqlite-store.ts', 68, "from './index'"),
+    ('livesay', 'package.json', 41, 'announcer/react'),
+    ('assignment-map', 'web/src/lib/data.js', 1, '../../../data/postings.json'),
+    ('streamscope', 'src/types.ts', 135, "import('./faults.js').Fault"),
+    ('sqlite-graph-mcp', 'test/fixtures/refs/src/dynimp.ts', 8, "import('./dynmod')"),
+    ('sqlite-graph-mcp', 'test/fixtures/refs/src/wrapimp.ts', 7, "import('./wraplib')"),
+    ('agent-ball', 'src/server.ts', 70, "import('node:http').IncomingMessage"),
+    ('proofshot', 'src/capture.ts', 34, "import('playwright').Page"),
+    ('agent-ui-guard', 'src/runner.ts', 5, './shrink.js'),
+    ('agent-ui-guard', 'src/shrink.ts', 3, './runner.js'),
+    ('agent-ui-guard', 'src/runner.ts', 275, 'shrinkTrace'),
+    ('agent-ui-guard', 'src/shrink.ts', 56, 'runExploration'),
+    ('ballroom', 'src/ballroom.ts', 38, './keeper.js'),
+    ('ballroom', 'src/keeper.ts', 1, './ballroom.js'),
+    ('ballroom', 'src/keeper.ts', 160, 'agentCanTake'),
+    ('ballroom', 'src/ballroom.ts', 1600, 'keeperTick'),
+    ('streamscope', 'src/faults.ts', 27, './adapters/providers.js'),
+    ('streamscope', 'src/faults.ts', 28, './adapters/protocols.js'),
+    ('streamscope', 'src/faults.ts', 29, './types.js'),
+    ('streamscope', 'src/adapters/protocols.ts', 16, '../types.js'),
+    ('streamscope', 'src/adapters/providers.ts', 1, '../types.js'),
+    ('confluence-studio', 'src/api.ts', 3, './demo'),
+    ('confluence-studio', 'src/demo/index.ts', 9, '../api'),
+    ('confluence-studio', 'src/api.ts', 160, 'isDemoMode ? demoApi'),
+    ('livesay', 'src/audit.ts', 9, './baseline.js'),
+    ('livesay', 'src/baseline.ts', 1, './audit.js'),
+    ('sqlite-graph-mcp', 'test/fixtures/ws/src/graph/cycle-a.ts', 1, './cycle-b.js'),
+    ('sqlite-graph-mcp', 'test/fixtures/ws/src/graph/cycle-b.ts', 1, './cycle-a.js'),
+    ('skelekit', 'apps/grave-dash/src/core/assets.ts', 31, 'loadAssets'),
+    ('Classy', 'public/models/Image.js', 10, "mongoose.model('Image'"),
+    ('assignment-map', 'package.json', 7, 'collector/validate.mjs'),
+    ('assignment-map', 'package.json', 8, 'collector/normalize.mjs'),
+    ('assignment-map', '.github/workflows/news-refresh.yml', 33, 'collector/validate.mjs'),
+    ('damon-agent-core', 'npm/package.json', 18, 'node install.js'),
+    ('damon-agent-core', 'npm/package.json', 20, 'types-smoke.ts'),
+    ('livesay', 'scripts/build-bundles.mjs', 13, 'src/probe/entry.ts'),
+    ('livesay', 'scripts/build-bundles.mjs', 23, 'src/announcer/browser-entry.ts'),
+    ('livesay', 'package.json', 39, './react'),
+    ('notify-action-hub', 'site/actions/notify-on-pr.html', 118, 'site.js'),
+    ('Classy', 'public/html/capture.html', 14, 'capture.js'),
+    ('Classy', 'public/html/classroom.html', 17, 'classroom.js'),
+    ('Classy', 'public/html/classroom.html', 15, 'toKorChars.js'),
+    ('agent-lounge', 'core/http.ts', 69, 'join.js'),
+    ('agent-lounge', 'core/instructions.ts', 176, 'join.js'),
+    ('assignment-map', 'collector/kaggle_fetch.mjs', 5, 'node collector/kaggle_fetch.mjs'),
+    ('assignment-map', 'collector/merge.mjs', 21, 'usage: node collector/merge.mjs'),
+    ('assignment-map', 'collector/overdue.mjs', 8, 'node collector/overdue.mjs'),
+    ('damon-agent-core', 'src/ui.html', 1372, 'relay-client.js'),
+    ('damon-agent-core', 'src/ui.html', 1374, 'stream-reveal.js'),
+    ('confluence-studio', 'src-tauri/src/confluence/client.rs', 460, '#[allow(dead_code)]'),
+    ('confluence-studio', 'src-tauri/src/confluence/client.rs', 475, '#[allow(dead_code)]'),
+    ('confluence-studio', 'src-tauri/src/confluence/client.rs', 482, '#[allow(dead_code)]'),
+    ('confluence-studio', 'src-tauri/src/confluence/client.rs', 484, '#[allow(dead_code)]'),
+    ('confluence-studio', 'src-tauri/src/confluence/client.rs', 486, '#[allow(dead_code)]'),
+    ('confluence-studio', 'src-tauri/src/confluence/client.rs', 59, 'with_timeout'),
+    ('damon-agent-core', 'src/backend/transport.rs', 63, '#[allow(dead_code)]'),
+    ('damon-agent-core', 'src/backend/transport.rs', 128, '#[allow(dead_code)]'),
+    ('damon-agent-core', 'tests/mission.rs', 1159, '#[allow(dead_code)]'),
+    ('damon-agent-core', 'tests/common/mod.rs', 3, '#![allow(dead_code)]'),
+    ('confluence-studio', 'src-tauri/src/damon/protocol.rs', 138, 'pub mod stream_event_type'),
+    ('confluence-studio', 'src-tauri/src/damon/protocol.rs', 139, 'THREAD_STARTED'),
+    ('confluence-studio', 'src-tauri/src/damon/protocol.rs', 144, 'TIMELINE'),
+    ('confluence-studio', 'src-tauri/src/damon/protocol.rs', 204, 'pub fn is('),
+    ('damon-agent-core', 'src/backend/mod.rs', 46, 'pub fn peek_head_lines'),
+    ('damon-agent-core', 'src/backend/mod.rs', 90, 'pub fn is_noise_title'),
+    ('damon-agent-core', 'src/backend/mod.rs', 114, 'pub fn strip_title_noise'),
+    ('damon-agent-core', 'src/backend/mod.rs', 164, 'pub fn stat_signature'),
+    ('damon-agent-core', 'src/backend/opencode_server.rs', 155, 'pub async fn shutdown_shared'),
+    ('damon-agent-core', 'src/skills_hub/fsutil.rs', 183, 'pub fn remove_empty_ancestors'),
+    ('damon-agent-core', 'src/skills_hub/targets.rs', 125, 'pub fn installed_engine_skill_roots'),
+    ('damon-agent-core', 'src/state.rs', 290, 'pub fn records'),
+    ('damon-agent-core', 'src/store.rs', 3447, 'pub async fn add_tombstone'),
+    ('damon-agent-core', 'src/store.rs', 4147, 'pub async fn mark_mission_interrupted'),
+    ('confluence-export-desktop', 'src-tauri/src/error.rs', 79, 'pub fn from_handle'),
+    ('confluence-export-desktop', 'src-tauri/src/paths.rs', 38, 'pub fn target_lockfile_path'),
+    ('damon-agent-core', 'src/backend/mod.rs', 24, 'pub use types::*'),
+    ('confluence-studio', 'src-tauri/src/jobs/mod.rs', 15, 'pub use'),
+    ('damon-agent-core', 'src/patch/mod.rs', 61, 'pub use'),
+    ('confluence-export-desktop', 'src/confluence_sync_tool/cli.py', 8, 'from .cme_backend'),
+    ('confluence-export-desktop', 'tests/helpers.py', 6, 'from confluence_sync_tool.cme_backend'),
+    ('damon-agent-core', 'python/src/damon_agent/__init__.py', 5, '__all__'),
+    ('damon-agent-core', 'python/src/damon_agent/client.py', 38, '__all__'),
+    ('confluence-export-desktop', 'src/confluence_sync_tool/cli.py', 1, 'from __future__ import annotations'),
+    ('spec-studio', 'test/e2e/run_rich.sh', 21, 'mock-confluence-main'),
+]
+_ev_bad = []
+for _repo, _rel, _ln, _tok in EVIDENCE:
+    _p = ROOT / _repo / _rel
+    if not _p.is_file():
+        _ev_bad.append(f'{_repo}/{_rel}:{_ln} missing file')
+        continue
+    _ls = _p.read_text(encoding='utf-8', errors='replace').split('\n')
+    if _ln > len(_ls) or _tok not in _ls[_ln - 1]:
+        _ev_bad.append(f'{_repo}/{_rel}:{_ln} != {_tok!r}')
+print(f'[CITE] evidence lines {len(EVIDENCE)} | bad {len(_ev_bad)} {_ev_bad[:5]}')
+print(f'[CITE] candidates {len(CANDIDATES)} | bad {len(_cand_bad)} | dead-module loaders {len(DEAD_MODULES)} | bad {len(_dm_bad)}')
+
+# ===========================================================================
+# 12) [CHECK] — 본문 수치 단언
+# ===========================================================================
+print()
+_checks = [
+    ('pinned 29 verified == 29', len(REPOS) - len(bad_pin) == 29),
+    ('tracked 2942 | non-vendor 2725 (files 2709, submodules 16) | buckets prod 1568 test 503 doc 495 script 107 demo 36 | '
+     'code 1395 = 849+442+78+26 | lines 298487 | bytes 12007733',
+     tracked_total == 2942 and sum(buckets.values()) + len(NONFILES) == 2725
+     and sum(buckets.values()) == 2709 and len(NONFILES) == 16
+     and dict(buckets) == {'prod': 1568, 'test': 503, 'doc': 495, 'script': 107, 'demo': 36}
+     and len(CODE) == 1395 and code_b == {'prod': 849, 'test': 442, 'script': 78, 'demo': 26}
+     and code_lines == 298487 and code_bytes == 12007733),
+    ('JS 1094 (analysis 1092) | Rust 140 | Python 80 | markup 81 (prod 60, demo 12, test 9)',
+     len(JS_ALL) == 1094 and len(JS) == 1092 and len(RS) == 140 and len(PY) == 80
+     and len(MARKUP) == 81 and bucket_counts(MARKUP) == {'prod': 60, 'demo': 12, 'test': 9}),
+    ('package.json 52: module 30, unset 21, commonjs 1 (plugin-builder)',
+     len(PKG_ROWS) == 52 and dict(PKG_TYPES) == {'module': 30, '<unset>': 21, 'commonjs': 1}
+     and [r + '/' + rel for r, rel, t in PKG_ROWS if t == 'commonjs'] == ['plugin-tools/plugins/plugin-builder/package.json']),
+    ('ext: .mjs 101 (26/28/45/2) | .cjs 1 | .d.ts 5 | .mts 2 | .cts 0',
+     len(EXT_MOD['.mjs']) == 101 and bucket_counts(EXT_MOD['.mjs']) == {'script': 45, 'test': 28, 'prod': 26, 'demo': 2}
+     and len(EXT_MOD['.cjs']) == 1 and len(EXT_MOD['.d.ts']) == 5 and len(EXT_MOD['.mts']) == 2 and len(EXT_MOD['.cts']) == 0),
+    ('syntax: static-import 3388 (value 2955, type 433; kw 432, inline 530 in 309 stmts, 1 all-type) | side-effect 14 | '
+     'export-from 134 (101/33) | export-star 83 (81/2) | export inline type 38 | dynamic 27 | require 215 (211 lit, 2 expr, 2 fp)',
+     KIND_COUNTS['static-import'] == 3388 and TYPE_SPLIT[('static-import', 'value')] == 2955
+     and TYPE_SPLIT[('static-import', 'type')] == 433 and IMPORT_TYPE_KW == 432
+     and INLINE_TYPE_SPECS == 530 and INLINE_TYPE_STMTS == 309 and INLINE_ALLTYPE_STMTS == 1
+     and KIND_COUNTS['side-effect'] == 14
+     and KIND_COUNTS['export-from'] == 134 and TYPE_SPLIT[('export-from', 'value')] == 101 and TYPE_SPLIT[('export-from', 'type')] == 33
+     and KIND_COUNTS['export-star'] == 83 and TYPE_SPLIT[('export-star', 'value')] == 81 and TYPE_SPLIT[('export-star', 'type')] == 2
+     and EXPORT_INLINE_TYPE == 38 and KIND_COUNTS['dynamic-import'] == 27 and KIND_COUNTS['require'] == 215
+     and TYPE_SPLIT[('require', 'literal')] == 211 and TYPE_SPLIT[('require', 'expr')] == 2 and TYPE_SPLIT[('require', 'method-fp')] == 2),
+    ('require literal 211 (test 120, prod 85, script 6) | by pkg commonjs 168, unset 36, module 7',
+     len(REQ_SITES) == 211 and dict(REQ_BUCKET) == {'test': 120, 'prod': 85, 'script': 6}
+     and dict(REQ_PKG) == {'commonjs': 168, '<unset>': 36, 'module': 7} and len(REQ_EXPR) == 2 and len(REQ_FP) == 2),
+    ('CJS/ESM markers: module.exports 19 | exports.x 0 | __dirname 22 (1 property fp) | __filename 1 | createRequire 18/9 files | '
+     'import.meta 131 | import.meta.url 113/92 | import.meta.glob 0',
+     len(MODULE_EXPORTS) == 19 and len(EXPORTS_DOT) == 0 and len(DIRNAME) == 22 and len(FILENAME) == 1
+     and len(CREATE_REQUIRE) == 18 and len({k for k, _ in CREATE_REQUIRE}) == 9
+     and len(IMPORT_META) == 131 and len(IMPORT_META_URL) == 113 and len({k for k, _ in IMPORT_META_URL}) == 92
+     and len(IMPORT_META_GLOB) == 0),
+    ('node: 1039 in 19 builtins (926/108/5; 561/313/155/10) | bare 6 in 3 files (fs 3, child_process 1, path 1, crypto 1) | 99.4%',
+     sum(NODEP.values()) == 1039 and len(NODEP) == 19 and dict(NODEP_KIND) == {'static-import': 926, 'require': 108, 'dynamic-import': 5}
+     and dict(NODEP_BUCKET) == {'test': 561, 'prod': 313, 'script': 155, 'demo': 10}
+     and len(BARE) == 6 and len({k for k, _ in BARE}) == 3 and dict(BARE_BY) == {'fs': 3, 'child_process': 1, 'crypto': 1, 'path': 1}),
+    ('matrix: module .js esm 59, .jsx esm 22, .js none 8; commonjs .js cjs 35; unset .js cjs 12 esm 2 none 5; unset .mjs esm 44 both 1; '
+     'module .mjs esm 53 both 2; .ts by pkg module 753 unset 92',
+     MATRIX[('module', '.js', 'esm')] == 59 and MATRIX[('module', '.jsx', 'esm')] == 22 and MATRIX[('module', '.js', 'none')] == 8
+     and MATRIX[('commonjs', '.js', 'cjs')] == 35
+     and MATRIX[('<unset>', '.js', 'cjs')] == 12 and MATRIX[('<unset>', '.js', 'esm')] == 2 and MATRIX[('<unset>', '.js', 'none')] == 5
+     and MATRIX[('<unset>', '.mjs', 'esm')] == 44 and MATRIX[('<unset>', '.mjs', 'both')] == 1
+     and MATRIX[('module', '.mjs', 'esm')] == 53 and MATRIX[('module', '.mjs', 'both')] == 2
+     and dict(TS_BY_PKG) == {'module': 753, '<unset>': 92}),
+    ('tsconfig explicit module 24: ESNext 10, NodeNext 10, ES2022 3, Node16 1 | verbatim 5 true 1 false | noUnusedLocals 5 true 1 false',
+     sum(TSCONFIG_MODULE.values()) == 24 and dict(TSCONFIG_MODULE) == {'ESNext': 10, 'NodeNext': 10, 'ES2022': 3, 'Node16': 1}
+     and sum(1 for v, _, _ in TSCONFIG_VERBATIM if v) == 5 and sum(1 for v, _, _ in TSCONFIG_VERBATIM if not v) == 1
+     and TSCONFIG_UNUSED[True] == 5 and TSCONFIG_UNUSED[False] == 1),
+    ('barrels: index 40 (ts 28 js 12; prod 34 test 4 demo 2) | with re-export 19 (prod 18 test 1) | without 21 | '
+     're-export 217 (value 182 type 35; index 197 outside 20; 30 files)',
+     len(INDEX_FILES) == 40 and sum(1 for k in INDEX_FILES if k[1].endswith('.ts')) == 28
+     and sum(1 for k in INDEX_FILES if k[1].endswith('.js')) == 12
+     and dict(collections.Counter(FILES[k] for k in INDEX_FILES)) == {'prod': 34, 'test': 4, 'demo': 2}
+     and len(INDEX_REEXPORT) == 19 and dict(collections.Counter(FILES[k] for k, _ in INDEX_REEXPORT)) == {'prod': 18, 'test': 1}
+     and len(INDEX_NO_REEXPORT) == 21 and len(REEXPORT) == 217 and REEXPORT_IN_INDEX == 197
+     and TYPE_SPLIT[('export-from', 'value')] + TYPE_SPLIT[('export-star', 'value')] == 182
+     and TYPE_SPLIT[('export-from', 'type')] + TYPE_SPLIT[('export-star', 'type')] == 35
+     and len({k for k, _ in REEXPORT}) == 30),
+    ('relative 2122: ./ 1239 ../ 819 ../../ 58 ../../../ 6 | suffix .js 1231 none 818 .mjs 40 .json 15 .css 13 | '
+     '.js edges 1227 -> ts 1073 / js 154',
+     REL_TOTAL == 2122 and dict(REL_DEPTH) == {0: 1239, 1: 819, 2: 58, 3: 6}
+     and REL_SUFFIX['.js'] == 1231 and REL_SUFFIX['<none>'] == 818 and REL_SUFFIX['.mjs'] == 40
+     and REL_SUFFIX['.json'] == 15 and REL_SUFFIX['.css'] == 13
+     and len(JS_SPEC) == 1227 and JS_SPEC_TS == 1073 and len(JS_SPEC) - JS_SPEC_TS == 154),
+    ('graph: nodes 1092 | edges 2216 {import 1530, import-type 392, export-from 100, export-star 80, require 63, export-type 33, '
+     'type-import() 13, dynamic-runtime 2, export-type-star 2, side-effect 1} | value 1776 type 440 | unresolved 39 '
+     '{json 15, css 13, alias/fixture 4, dist 4, ?raw 3} | workspace pkg imports 124 | connected 1092 | barrel edges 178',
+     len(EDGES) == 2216 and dict(ECLASS) == {'import': 1530, 'import-type': 392, 'export-from': 100, 'export-star': 80,
+                                             'require': 63, 'export-type': 33, 'type-import()': 13, 'dynamic-runtime': 2,
+                                             'export-type-star': 2, 'side-effect': 1}
+     and len(VALUE_EDGES) == 1776 and len(TYPE_EDGES) == 440 and len(UNRES) == 39
+     and dict(UNRES_CAT) == {'json': 15, 'css': 13, 'alias/fixture': 4, 'dist': 4, '?raw': 3}
+     and INTERNAL_PKG_IMPORTS == 124 and len(CONNECTED) == 1092 and len(BARREL_EDGES) == 178),
+    ('dyn: raw 123 -> masked 27 (type 25, runtime 2 test fixtures, prod 0) | longest value chain 16 files',
+     DYN_RAW == 123 and len(DYN_SITES) == 27 and len(DYN_TYPE) == 25 and len(DYN_RUNTIME) == 2
+     and all(FILES[k] != 'prod' for k, _, _ in DYN_RUNTIME) and CHAIN_FILES == 16 and _dist[_start] == 16),
+    ('cycles: full 7 SCC / 16 files | value 3 SCC / 6 files | verdicts real 2, type-only 4, fixture 1 | unclassified 0',
+     len(SCC_ALL) == 7 and sum(len(s) for s in SCC_ALL) == 16 and len(SCC_VALUE) == 3 and sum(len(s) for s in SCC_VALUE) == 6
+     and dict(SCC_VERDICTS) == {'type-only': 4, 'real': 2, 'fixture': 1} and not SCC_BAD),
+    ('dead: prod JS 653 | indegree 0 113 (entry-like 90, other 23) | other loaded non-import 19 | unused 4 | loader bad 0',
+     len(PROD_JS) == 653 and len(NOIN) == 113 and len(ENTRY_LIKE) == 90 and len(OTHER_NOIN) == 23
+     and len(DEAD_MODULES) == 23 and _dm_loaded == 19 and len(_dm_unused) == 4 and not _dm_bad
+     and _dm_unused == [('Classy', 'public/models/Image.js'), ('skelekit', 'apps/grave-dash/src/core/assets.ts'),
+                        ('skelekit', 'apps/oppboard/src/core/assets.ts'), ('skelekit', 'template/src/core/assets.ts')]),
+    ('rust: mod 194 (decl pub 91 priv 21; inline priv 75 pub 7) | external by repo 74/21/17 | use roots super 154 crate 90 | '
+     'crate:: 418 super:: 186 self:: 0 | cfg(test) 82 | pub use 14',
+     sum(RS_MOD.values()) == 194 and dict(RS_MOD) == {('decl', 'pub'): 91, ('decl', 'priv'): 21, ('inline', 'priv'): 75, ('inline', 'pub'): 7}
+     and dict(RS_MOD_REPOS) == {'damon-agent-core': 74, 'confluence-export-desktop': 21, 'confluence-studio': 17}
+     and RS_ROOT['super'] == 154 and RS_ROOT['crate'] == 90 and RS_CRATE == 418 and RS_SUPER == 186 and RS_SELF == 0
+     and RS_CFG_TEST == 82 and len(RS_PUBUSE) == 14),
+    ('rust allow: 19 sites (dead_code 8 outer + 1 inner = 9 in 4 files; other 10) | expect 0 | roots 41 | rs 140 reachable 140 orphan 0 | '
+     'pub items 1334 | unreferenced 40 (confluence-studio 27, damon-agent-core 10, confluence-export-desktop 3)',
+     sum(RS_ALLOW.values()) == 19 and RS_ALLOW['dead_code'] == 8 and RS_ALLOW['inner:dead_code'] == 1
+     and len(RS_DEAD_SITES) == 9 and len({x[0] for x in RS_DEAD_SITES}) == 4 and RS_EXPECT == 0
+     and len(RS_ROOTS) == 41 and len(RS) == 140 and len(_rs_reach) == 140 and len(RS_ORPHAN) == 0
+     and PUB_TOTAL == 1334 and len(UNREF_PUB) == 40
+     and dict(UNREF_BY_REPO) == {'confluence-studio': 27, 'damon-agent-core': 10, 'confluence-export-desktop': 3}),
+    ('python: files 80 (test 35, prod 23, script 22) | import 279 from 231 relative 53 (all level 1, from . import 0) | __all__ 2 | '
+     'TYPE_CHECKING 0 | future annotations 49 | star 0 | abs self 40+2 | relative edges 53 unresolved 0 cycles 0',
+     len(PY) == 80 and dict(collections.Counter(FILES[k] for k in PY)) == {'test': 35, 'prod': 23, 'script': 22}
+     and PY_COUNTS['import x'] == 279 and PY_COUNTS['from x import'] == 231 and PY_COUNTS['relative'] == 53
+     and PY_COUNTS['from . import'] == 0 and PY_COUNTS['__all__'] == 2 and PY_COUNTS['TYPE_CHECKING'] == 0
+     and PY_COUNTS['future annotations'] == 49 and PY_STAR == 0
+     and dict(PY_ABS_SELF) == {'confluence-export-desktop': 40, 'damon-agent-core': 2}
+     and len(PY_EDGES) == 53 and len(PY_UNRES) == 0 and len(PY_SCCS) == 0),
+    ('citation: evidence 117 lines verified (bad 0) | candidates 21 = real 10 + fp 11 (bad 0) | dead-module loaders bad 0',
+     len(EVIDENCE) == 117 and not _ev_bad and len(CANDIDATES) == 21
+     and dict(_cand_v) == {'real': 10, 'fp': 11} and not _cand_bad and not _dm_bad),
+]
+for _label, _ok in _checks:
+    print(f'[CHECK] {_label} ({_ok})')
+```
+
+## 3. 모듈 시스템 경계 — type 30/21/1, `require()` 211, `node:` 99.4%
+
+`package.json` 52개에서 `"type"` 을 센 결과입니다. **30개가 `module`**, **21개가 미지정**(Node 기본값 CJS), **1개가 `commonjs`**(`plugin-tools/plugins/plugin-builder/package.json:5`)입니다. 미지정 21개 중 상당수는 테스트 픽스처(`sqlite-graph-mcp/test/fixtures/**` 6개)나 npm 하위 패키지·CJS 액션(`notify-action-hub` 8개)이라 실제 프로덕션 라이브러리 중 CJS 를 선언한 곳은 plugin-builder 하나뿐입니다.
+
+| 확장자 | 파일 | 버킷 (prod·test·script·demo) | 비고 |
+| --- | --- | --- | --- |
+| `.mjs` | **101** | 26·28·45·2 | `type` 없는 패키지에서도 ESM 을 강제하는 수단 — 45개가 스크립트 |
+| `.cjs` | **1** | prod 1 | `spec-studio/.dependency-cruiser.cjs:6` — 유일한 `.cjs` |
+| `.d.ts` | 5 | prod 5 | `vite-env.d.ts` 2·`env.d.ts`·`css-modules.d.ts`·`globals.d.ts` |
+| `.mts` | 2 | 분석 코퍼스 밖 | `damon-agent-core/npm/client.d.mts`·`proofshot/vitest.config.mts`(EP 51~59 `CODE_EXT` 규칙상 제외) |
+| `.cts` | **0** | — | — |
+
+**문법 집계.** JS/TS 1,092파일에서 정적 `import` **3,388**, side-effect import 14, `export … from` **134**, `export * from` **83**, `require()` **215**, 동적 `import(` 27 입니다. 타입 분할을 보면 정적 `import` 의 **433**개가 타입 전용(`import type` 키워드 432 + 문장 전체가 인라인 `type` 인 1문장)이고, 인라인 `type` 지정자는 309문장에 530개(대부분 한 문장에 1~2개만 타입인 혼합 import)입니다. 재수출 쪽은 `export … from` 134개 중 33개·`export * from` 83개 중 2개가 `export type` 입니다. 인라인 `export { type X } from` 도 38개 있습니다.
+
+| 문법 | 수 | 값 | 타입 | 메모 |
+| --- | --- | --- | --- | --- |
+| 정적 `import` | 3,388 | 2,955 | 433 | `import type` 432 · 인라인 전부-타입 1 · 인라인 `type` 지정자 530/309문장 |
+| side-effect `import '…'` | 14 | 14 | — | CSS 13 · 1개 JS |
+| `export … from` | 134 | 101 | 33 | `export type { … } from` 포함 |
+| `export * from` | 83 | 81 | 2 | `export type * from` 2 (`agent-eye/src/index.ts:19`) |
+| `require()` | 215 | 문자열 211 · 표현식 2 · 메서드 오탐 2 | — | 표현식은 `damon-chat-desk/examples/local-verification/run.mjs:10`–`:11` |
+| 동적 `import(` | 27 | 타입 25 · 런타임 2 | — | §5 |
+
+**`require()` 211곳의 위치.** 버킷은 test 120·prod 85·script 6 이고, 가장 가까운 `package.json` 의 `type` 으로 보면 **commonjs 168**(전부 plugin-builder 의 `build/**` — `.js` 35파일이 전부 CJS), **미지정 36**(`notify-action-hub` 25·`Classy` 5·`damon-agent-core/npm` 5·`spec-studio/.dependency-cruiser.cjs` 1), **`module` 7** 입니다. 리포별로는 `plugin-tools` 168·`notify-action-hub` 25·`Classy` 5·`assignment-map` 5·`damon-agent-core` 5·나머지 4곳 각 1 입니다.
+
+**`type: module` 패키지 안의 `require()` 7곳**은 대부분 `createRequire` 로 다리를 놓은 정당한 사용입니다.
+
+- `assignment-map/web/scripts/build.mjs:7` — `createRequire(import.meta.url)` 뒤 rollup 플러그인 5개를 `require()`(`:20`–`:27`).
+- `harness-bench/src/store.ts:113` — `createRequire(import.meta.url)` 뒤 `require('better-sqlite3')`(`:114`) — CJS 네이티브 모듈을 ESM 에서 불러오는 정석.
+- `sqlite-graph-mcp/test/diff.test.ts:119` — **유일하게 `createRequire` 없이 bare `require('node:fs')`** 를 쓰는 테스트 헬퍼 `read()` 입니다. 이 리포는 `"type": "module"` 이라 네이티브 ESM 으로 돌리면 `ReferenceError` 가 되지만, Vitest 변환 안에서는 동작해 CI 가 통과합니다(§11 실제 후보). 같은 리포 프로덕션 코드에는 `require` 가 없습니다.
+
+**CJS 표지.** `module.exports` **19**곳(19파일)은 `plugin-tools` 15(`plugins/plugin-builder/build/**`)·`notify-action-hub` 2(`common/notify.js:252`·`notify-on-push/lib.js:82`)·`Classy` 1(`public/models/Image.js:12`)·`spec-studio` 1(`.dependency-cruiser.cjs:6`)이고, `exports.x =` 는 **0** 입니다. `__dirname` 은 22사이트/15파일인데 하나는 사용이 아니라 `notify-action-hub/eslint.config.mjs:23` 의 globals 설정 속성명(`__dirname: 'readonly'`)이라 21사이트가 실제 사용입니다 — `Classy/index.js:11`·`:26`·`:30`·`:34`, `damon-agent-core/npm/install.js:30`, `plugin-tools` 10(전부 테스트), `proofshot/src/cli.ts:409`(`typeof __dirname !== "undefined"` 가드), `spec-studio/apps/desktop/src/main/paths.ts:24`·`:27`·`window.ts:30`. `__filename` 1곳은 `proofshot/src/diff.ts:13` 의 `createRequire(__filename)` 입니다.
+
+**ESM 표지.** `import.meta` **131**사이트 중 `import.meta.url` 이 **113**사이트/92파일(test 51·prod 35·script 25·demo 2), `import.meta.glob` 은 **0** 입니다. `createRequire` 는 **18**사이트/9파일(prod 10·script 6·test 2)이고 대표 사례는 위 `harness-bench`·`assignment-map` 외에 `proofshot/src/diff.ts:13`(CJS 출력으로 컴파일되는 `tsconfig.json:4` 의 `module: Node16` + package type 미지정 — ESM-only 인 pixelmatch 를 `createRequire(__filename)` 으로 불러옴), `notify-action-hub/tests/notify.test.js:13`(type 미지정 패키지의 ESM `.js` 테스트가 `createRequire(import.meta.url)` 로 CJS 소스를 같은 인스턴스로 로드), `spec-studio/apps/desktop/scripts/smoke.mjs:19`, `damon-chat-desk/examples/local-verification/run.mjs:9` 입니다.
+
+**ESM/CJS 경계 행렬** — 파일 확장자와 가장 가까운 `package.json` 의 `type`, 그리고 그 파일이 실제로 쓰는 문법(ESM/CJS/둘 다/없음)을 교차한 표입니다. `.ts`·`.tsx` 는 Node 가 직접 실행하지 않고 tsc·번들러가 처리하므로 따로 셉니다.
+
+| 패키지 `type` | 확장자 | ESM 문법 | CJS 문법 | 문법 없음 | 둘 다(`createRequire`) |
+| --- | --- | --- | --- | --- | --- |
+| `module` (30) | `.js` | **59** | 0 | 8 | 0 |
+| `module` | `.jsx` | **22** | 0 | 0 | 0 |
+| `module` | `.mjs` | **53** | 0 | 0 | 2 |
+| `commonjs` (1) | `.js` | 0 | **35** | 0 | 0 |
+| 미지정 (21) | `.js` | **2** | **12** | 5 | 0 |
+| 미지정 | `.mjs` | **44** | 0 | 0 | 1 |
+| 미지정 | `.cjs` | 0 | **1** | 0 | 0 |
+| 패키지 밖 | `.js`/`.mjs` | 0 | 0 | 3 | 0 |
+
+- `type: module` 패키지의 `.js` 67개 중 59개가 ESM 이고, 문법 없음 8개는 내용 없는 배럴/선언 파일입니다. `type: module` 패키지의 `.js`/`.jsx` 에서 CJS 문법(`require`/`module.exports`)을 쓴 파일은 **0** 이고, `.mjs` 2개(`assignment-map/web/scripts/build.mjs`·`damon-chat-desk/examples/local-verification/run.mjs`)는 `createRequire` 로 만든 지역 `require` 만 씁니다.
+- `type` 미지정 패키지에서 ESM 문법을 쓴 `.js` 2개는 `notify-action-hub` 의 테스트(`tests/notify.test.js:10`·`tests/notify-on-push.test.js`) — Vitest 가 변환하고, CJS 소스는 `createRequire` 로 읽습니다(`:13`).
+- 패키지 밖 3파일은 `damon-agent-core/src/relay-client.js`·`src/stream-reveal.js`(둘 다 `ui.html:1372`·`:1374` 의 `<script src>` 로 로드)와 `damon-agent-core/sites/assets/js/main.mjs` — 브라우저 자산이라 Node 의 `type` 판정 밖입니다.
+- `.ts`/`.tsx` 845파일 중 **753**개가 `type: module` 패키지, **92**개가 미지정 패키지(`proofshot` 31 — `module: Node16` 로 CJS 출력, `sqlite-graph-mcp` 테스트 픽스처 49, `spec-studio/apps/desktop` 11, `damon-agent-core/npm` 1)입니다.
+
+**tsconfig 계약.** `module` 을 명시한 tsconfig 는 **24**개로 `NodeNext` **10**(`agent-eye`·`agent-lounge`·`agent-ui-guard`·`agentleak`·`ballroom`·`harness-bench`·`livesay`·`mcp-dual`·`sqlite-graph-mcp`·`streamscope`)·`ESNext` **10**(`agent-ball`·`agent-lounge/web`·`worker`·`confluence-export-desktop`·`confluence-studio` 2·`damon-chat-desk`·`ksponco-goldentime` 2·`spec-studio` base)·`ES2022` 3(`skelekit` 3앱)·`Node16` **1**(`proofshot`)입니다. `verbatimModuleSyntax` 는 true **5**(`agent-ball`·`agent-ui-guard`·`harness-bench`·`livesay`·`spec-studio` base) 대 false 1(`streamscope/tsconfig.json:18`), `noUnusedLocals` 는 true **5**(`confluence-export-desktop`·`confluence-studio`·`damon-chat-desk`·`ksponco-goldentime` `tsconfig.app.json`·`spec-studio` base) 대 false 1(`agent-ball/tsconfig.json:12`)입니다.
+
+**내장 모듈 — `node:` 프리픽스 1,039 대 bare 6.**
+
+| 구분 | 수 | 비고 |
+| --- | --- | --- |
+| `node:` 프리픽스 | **1,039** | 19종: `fs` 261·`path` 246·`os` 95·`assert` 82·`test` 79·`url` 72·`child_process` 72·`http` 48·`crypto` 24·`sqlite` 14·`util` 13·`net` 12·`module` 9·`events` 4·`process` 3·`https` 2·`dns` 1·`zlib` 1·`buffer` 1 |
+| 프리픽스 경로별 | 1,039 | 정적 import 926 · `require` 108(`plugin-builder` CJS 도 `node:` 사용) · 타입 `import('node:http')` 5 |
+| 버킷별 | 1,039 | test 561 · prod 313 · script 155 · demo 10 |
+| **bare 내장 모듈** | **6** | 3파일: `Classy/index.js:5`(`fs`) · `damon-agent-core/npm/install.js:3`(`child_process`)·`:4`(`fs`)·`:5`(`path`)·`:124`(`crypto`) · `notify-action-hub/notify-on-push/index.js:6`(`fs`) |
+| 비율 | **99.4%** | 1,039 / 1,045 |
+
+▶ 수치가 말하는 것: 이 코퍼스에서 모듈 경계의 예외는 **CJS 섬(plugin-builder 한 패키지 + notify 액션 + Classy + npm installer)** 뿐이고, 그 섬에서도 `node:` 프리픽스는 지킵니다(plugin-builder `require('node:fs')`, `node:path` 등 108곳). 남은 6곳은 세 파일의 CJS 레거시·설치 스크립트다 — `node:` 를 붙이는 비용이 0 에 가까운데도 안 붙은 것이라 §13 1순위급은 아니지만, `useNodejsImportProtocol` 같은 린트 규칙 하나로 없앨 수 있는 종류입니다.
+
+## 4. 배럴과 재수출 — index 40, 재수출 217, 깊은 상대 경로 6
+
+`index.{ts,tsx,js}` 파일은 **40**개(`index.ts` 28·`index.js` 12; 프로덕션 34·테스트 4·데모 2)입니다. 이 중 재수출(`export … from`/`export * from`)이 있는 배럴은 **19**개(프로덕션 18·테스트 1)이고, 나머지 21개(프로덕션 16)는 재수출 없이 자체 코드·CLI 진입점이거나 빈 배럴입니다.
+
+| 배럴 파일 | 재수출 | 그중 타입 | 비고 |
+| --- | --- | --- | --- |
+| `agent-eye/src/index.ts` | **22** | 5 | `export type * from` 2 포함 |
+| `streamscope/src/index.ts` | **22** | 9 | `export * from './types.js'`(`:2`) 등 |
+| `livesay/src/index.ts` | **18** | 2 | |
+| `agent-ui-guard/src/index.ts` | **17** | 3 | `export * from './types.js'` 등 |
+| `agentleak/src/index.ts` | **14** | 2 | |
+| `agent-ball/src/core/index.ts` | 13 | 0 | 전부 `export * from` |
+| `proofshot/src/index.ts` | 13 | 0 | `export * from` 다수 |
+| `spec-studio/packages/protocol/src/index.ts` | 13 | 0 | 패키지 exports 엔트리(`in-degree 1위`) |
+| `mcp-dual/src/index.ts` | 12 | 5 | |
+| `sqlite-graph-mcp/src/index.ts` | 9 | 3 | |
+| `spec-studio/packages/core/src/outputs/index.ts` | 8 | 0 | `:60` 부터 8개 `export *` |
+| `spec-studio/packages/core/src/index.ts` | 7 | 0 | `:1` 부터 7개 `export *` |
+| `spec-studio/packages/ai/src/index.ts` | 6 | 1 | |
+| `spec-studio/packages/store/src/index.ts` | 5 | 0 | `sqlite-store` 를 값 재수출(`:77`) |
+| 나머지 5개 | 1~5 | — | `harness-bench/src/drivers/index.ts` 5·`plugin-tools/plugins/plugin-eval/src/index.js` 5·`spec-studio/packages/publish/src/index.ts` 4·`publish/testing/index.ts` 1·테스트 픽스처 3 |
+
+재수출 사이트 **217**개(값 182·타입 35) 중 **197개가 `index.*` 안**에 있고, index 밖은 20개 — `livesay/src/announcer/browser-entry.ts` 7(브라우저 진입점이 API 를 다시 export), `agent-ball/src/cli.ts` 2·`streamscope/src/cypress.ts` 2·`vitest.ts` 2·`agent-eye/src/tokens.ts` 1·`agent-lounge/test/bombadil/spec.js` 1·`damon-chat-desk/bombadil/desk.spec.ts` 1·`spec-studio/packages/core/src/project.ts` 1·`sqlite-graph-mcp/test/fixtures/refs/src/` 의 배럴 픽스처 3(`barrel.ts`·`namedbarrel.ts`·`nsbarrel.ts`)입니다(11파일). 재수출이 있는 파일은 30개입니다. **`index` 로 들어오는 엣지는 178개** — 일반 import 117·`import type` 55·`export … from` 2·`export type` 2·`export *` 1·타입 `import()` 1 입니다. 178개 중 55개(31%)가 타입 전용으로 배럴을 거칩니다.
+
+**상대 경로 깊이.** 상대 지정자 2,122개(동적 import·타입 `import()` 포함)의 분포입니다.
+
+| 깊이 | 수 | 비고 |
+| --- | --- | --- |
+| `./` | 1,239 | 58% |
+| `../` | 819 | 39% |
+| `../../` | 58 | 3% |
+| `../../../` | **6** | 전부 `assignment-map/web/src/lib/data.js:1`–`:6` — `../../../data/postings.json`·`events.json`·`platforms.json`·`news.json`·`changelog.json`·`meta.json` |
+| `../../../../` 이상 | **0** | — |
+
+**지정자 확장자.** 상대 지정자의 58%가 `.js`(1,231), 39%가 확장자 없음(818)이고, `.mjs` 40·`.json` 15·`.css` 13·기타 4(`.webmanifest`·`.html`·`.ts`·`.view`·`.jsonl` 각 1)입니다. `.js` 지정자 로 해석된 엣지 1,227개 중 **1,073개가 실제로는 `.ts`/`.tsx` 소스**를 가리키고(예: `streamscope/src/types.ts` 안의 `./faults.js`), 실제 `.js` 파일을 가리키는 것은 154개입니다 — `NodeNext` 의 ESM 확장자 규약이 87%를 차지합니다. `.ts` 확장자를 직접 쓴 지정자는 1개(`plugin-tools/plugins/plugin-eval/fixtures/ts-python-sample/tests/sample.test.ts:4`)이고, 이는 `allowImportingTsExtensions` 가 필요한 예외입니다.
+
+**별칭·워크스페이스 패키지.** tsconfig `paths` 별칭 import 는 8곳 — `~/` 4(`developjik.dev` `src/pages/og/[slug].png.ts:6`–`:7`·`rss.xml.ts:4`–`:5`), `@/` 3·`#` 1(둘 다 `sqlite-graph-mcp/test/fixtures/**` 픽스처). 워크스페이스 내부 패키지 이름으로 들어오는 import 는 **124**개로 대부분 `spec-studio` 의 `@spec-studio/protocol` 81·`@spec-studio/core` 30·`@spec-studio/ai` 3·`@spec-studio/store` 2·`@spec-studio/publish` 2 이고, `exports` 맵(`"."` → `./src/index.ts`)을 거쳐 각 패키지 배럴로 해석됩니다. 나머지는 `sqlite-graph-mcp` 테스트 픽스처의 `local-lib`·`refs-pkg` 5 입니다.
+
+▶ 수치가 말하는 것: 배럴 19개가 **재수출의 91%(197/217)** 를 담고, in-degree 1위(76)와 3위(30)가 배럴입니다. 배럴은 편의를 주지만 "이 심볼이 어디서 왔지"를 한 홉 늘리고, `export *` 81개는 이름 충돌 시 조용히 가려지며 사용처 추적을 어렵게 합니다(§10의 데드 코드 신호와 이어집니다). 깊은 상대 경로는 한 파일(JSON 데이터 6개)뿐이라 디렉터리 구조 자체는 얕게 유지되고 있습니다.
+
+## 5. 동적 import — 원문 123 → 마스크 27, 런타임은 0
+
+동적 `import(` 를 원문 정규식으로 세면 **123곳/69파일**이지만, 마스크한 코드에서 세면 **27곳**입니다. 나머지 96곳은 주석·문자열·문서 속 예제(예: README·MDX 코드 블록·`ui.html` 주석)입니다.
+
+| 분류 | 수 | 사이트 |
+| --- | --- | --- |
+| 타입 위치 `import('x').Type` | **25** | `agent-ball/src/server.ts:70`·`:71`·`:140`·`:151`(`import('node:http').IncomingMessage`/`ServerResponse`) · `proofshot/src/capture.ts:34`–`:36`·`:138`(`import('playwright').Page`) · `streamscope/src/types.ts:135`(`import('./faults.js').Fault`) · `mcp-dual/src/check.ts:785`(`import("./rules.js").StaticReport`) · `agent-ui-guard/src/guard.ts:39`·`:203`, `types.ts:132`·`:145`·`:204`, `runner.ts:43` · `agent-lounge/web/src/hooks/useWorkspace.ts:55`–`:56` · `damon-chat-desk/src/lib/desk.ts:110` · `livesay/src/globals.d.ts:5` · `spec-studio/apps/web/src/App.tsx:650` · `spec-studio/packages/publish/src/testing/mock-confluence.ts:44` · 테스트 4곳 |
+| 런타임 `import('…')` | **2** | `sqlite-graph-mcp/test/fixtures/refs/src/dynimp.ts:8`(`export const lazy = () => import('./dynmod');`) · `test/fixtures/refs/src/wrapimp.ts:7`(`await wrapPromise(() => import('./wraplib'))`) — **둘 다 테스트 픽스처, 프로덕션 0** |
+| 표현식 `import(변수)` | **0** | — |
+
+타입 위치 25곳은 모두 `import('node:http')`·`import('playwright')`·상대 모듈을 **괄호 안 문자열 + `.` 멤버** 형태로 쓴 TypeScript 타입 인라인 조회이고, 컴파일 후 사라집니다 — 인터페이스 필드(`agent-ui-guard/src/guard.ts:39`)·함수 매개변수(`proofshot/src/capture.ts:34`)·제네릭 인자(`agent-lounge/web/src/hooks/useWorkspace.ts:55`) 자리에 씁니다. `.d.ts` 1곳(`livesay/src/globals.d.ts:5`)은 전역 선언의 타입 참조입니다.
+
+**지연 로딩 장치.** `React.lazy` 0 · `defineAsyncComponent` 0 · `import.meta.glob` 0 · 런타임 `import()` 프로덕션 0 — 프로덕션 코드가 모듈을 늦게 불러오는 장치는 **없습니다**. 번들 분할이 있다면 Vite·Astro 의 라우트/엔트리 분할뿐이고, 코드 레벨의 지연 import 는 테스트 픽스처(`sqlite-graph-mcp`)에만 있습니다. `import.meta` 131사이트 중 113개는 `import.meta.url` 로 파일 경로를 얻는 용도(§3 의 `createRequire(import.meta.url)` 9파일 포함)입니다.
+
+▶ 수치가 말하는 것: TypeScript 코드에서 `import(` 를 "동적 import"로 세는 정규식은 **4.6배 과대집계**(123 vs 27)이고, 그마저도 **런타임은 0** 입니다. 동적 import 를 세는 도구·린트 규칙이 TS 타입 위치 `import('x').T` 를 구분하지 않으면 "지연 로딩 사용"이라는 잘못된 결론이 나옵니다 — 이 글의 `is_type_position_dynamic` 처럼 문맥(앞 토큰 `=>`/`await`/`return`/`=`, 뒤 `.` 멤버)을 함께 봐야 합니다.
+
+## 6. 의존성 그래프 — 1,092노드·2,216엣지, 허브는 types와 배럴
+
+상대 경로·tsconfig paths·워크스페이스 `exports` 를 해석해 만든 내부 모듈 그래프입니다. 노드는 JS/TS 1,092파일 전부, 엣지는 **2,216**개입니다(같은 파일은 제외).
+
+| 엣지 종류 | 수 | 값/타입 | 비고 |
+| --- | --- | --- | --- |
+| `import`(값) | 1,530 | 값 | 정적 import 중 해석된 것 |
+| `import-type` | 392 | 타입 | `import type` + 인라인 전부-타입 |
+| `export-from`(값) | 100 | 값 | |
+| `export-star`(값) | 80 | 값 | |
+| `require` | 63 | 값 | 문자열 인자만(표현식 2 제외) |
+| `export-type` | 33 | 타입 | `export type { … } from` |
+| `type-import()` | 13 | 타입 | `import('x').T` 중 내부 모듈로 해석된 것 |
+| `dynamic-runtime` | 2 | 값 | 테스트 픽스처 2 |
+| `export-type-star` | 2 | 타입 | |
+| `side-effect` | 1 | 값 | JS 1(CSS 13은 해석 불가) |
+| **합계** | **2,216** | **값 1,776 · 타입 440** | 타입 전용이 19.9% |
+
+**노드가 아닌 것.** `node:` 내장 모듈 1,039·bare 내장 모듈 6 은 그래프 노드가 아니고, 워크스페이스 패키지 import 124 는 `exports` 맵을 거쳐 패키지 배럴 노드로 해석됩니다. 외부 npm 패키지(`vitest`·`react` 등)도 노드가 아닙니다. 해석 불가 내부 지정자 39개는 `.json` 15·`.css` 13·`dist` 4·`?raw` 3·별칭/픽스처 4(`@/greet` 2·`#priv`·`refs-pkg2/ctx/thing`)이고, 전부 코드 모듈이 아니라 자산·픽스처·빌드 산출물입니다. 파일 1,092개 전부가 최소 1개 엣지에 붙어 있습니다(고립 노드 0).
+
+**허브.** in-degree 상위는 다음과 같습니다 — **`spec-studio/packages/protocol/src/index.ts` 76**(배럴), `damon-chat-desk/src/lib/types.ts` 45, `spec-studio/packages/core/src/index.ts` 30(배럴), `agent-eye/src/types.ts` 21, `agent-lounge/web/src/lib/types.ts` 21, `streamscope/src/types.ts` 21, `plugin-tools/plugins/plugin-eval/src/lib/files.js` 18, `damon-chat-desk/src/lib/desk.ts` 17, `harness-bench/src/types.ts` 17, `agent-ui-guard/src/types.ts` 15. 상위 10개 중 **6개가 `types.ts`**(공유 타입), 2개가 배럴 index 입니다. out-degree 상위는 `assignment-map/web/src/views/Opportunities.jsx` 24, `spec-studio/apps/web/src/App.tsx` 22, `damon-chat-desk/src/App.tsx` 20, `agent-eye/src/index.ts` 19(배럴), `damon-chat-desk/src/lib/desk.ts` 18, `livesay/src/index.ts` 16(배럴), `plugin-tools/plugins/plugin-eval/src/core/analyze.js` 15, `agent-ui-guard/src/index.ts` 14(배럴).
+
+**가장 긴 값 의존 사슬 — 16파일, `spec-studio`.** 타입 전용 엣지를 뺀 값 그래프를 SCC 응축한 DAG 의 최장 경로입니다.
+
+`spec-studio/apps/daemon/src/main.ts` → `apps/daemon/src/server.ts` → `packages/publish/src/index.ts` → `publish.ts` → `spec.ts` → `body.ts` → `packages/core/src/index.ts` → `core/src/outputs/index.ts` → `outputs/summary.ts` → `core/src/graph.ts` → `core/src/doc.ts` → `packages/protocol/src/index.ts` → `protocol/src/command.ts` → `protocol/src/ai.ts` → `protocol/src/doc.ts` → `protocol/src/ids.ts`
+
+경로가 보여주듯 **배럴 4개(`publish/index`·`core/index`·`outputs/index`·`protocol/index`)를 거치며** 데몬 진입점에서 프로토콜 leaf(`ids.ts`)까지 16홉입니다. 다른 리포의 최장 사슬은 더 짧고, 프로덕션 노드의 거리 분포는 1홉 289·2홉 125·3홉 88·4홉 43·5홉 29·6홉 30·7홉 이상 49개입니다(값 그래프).
+
+**indegree 0 프로덕션 파일.** 프로덕션 JS 653개 중 정적 import 로 들어오는 엣지가 없는 파일이 **113**개입니다. 그중 90개는 관례적 진입점(`main.*`·`cli.*`·`index.*`·`bin/*`·`*.config.*`·`*.d.ts`·`sw.ts`·`pages/*` 등)이고, 나머지 **23**개는 §10 에서 불림 경로를 하나씩 확인합니다.
+
+▶ 수치가 말하는 것: 그래프의 허브가 `types.ts` 와 배럴이라는 건 **타입 의존이 값 의존보다 넓게 퍼져 있다**는 뜻이고, 타입 전용 엣지가 440개(19.9%)라는 건 정적 분석 도구가 `import type` 을 구분하지 않으면 그래프의 5분의 1을 잘못된 값 의존으로 그린다는 뜻입니다. 최장 사슬 16파일이 전부 한 모노레포(`spec-studio`)이고 4번의 배럴을 통과한다는 점도 배럴의 비용(홉 수·추적성)을 보여줍니다.
+
+## 7. 순환 의존 7 SCC — 실제 2, 타입 전용 4, 픽스처 1
+
+Tarjan SCC 로 크기 2 이상 컴포넌트를 뽑은 결과입니다. 전체 그래프(값+타입)에서는 **7개 SCC/16파일**(1,092파일의 1.5%), 타입 전용 엣지를 뺀 값 그래프에서는 **3개 SCC/6파일**입니다.
+
+| SCC | 파일 | 엣지(값/타입) | 판정 | 근거 |
+| --- | --- | --- | --- | --- |
+| `agent-ui-guard` | `src/runner.ts` ↔ `src/shrink.ts` | 2/0 | **실제(값 순환)** | `runner.ts:5` `shrinkTrace`(사용 `:275`) ↔ `shrink.ts:3` `runExploration`(사용 `:56`). 둘 다 함수 선언이라 호이스팅으로 동작하지만 정적 값 순환 |
+| `ballroom` | `src/ballroom.ts` ↔ `src/keeper.ts` | 2/0 | **실제(값 순환)** | `ballroom.ts:38` `keeperTick`(사용 `:1600`) ↔ `keeper.ts:1` `agentCanTake`·`KEEPER_ACTOR`(사용 `:160`) |
+| `sqlite-graph-mcp` | `test/fixtures/ws/src/graph/cycle-a.ts` ↔ `cycle-b.ts` | 2/0 | 픽스처(의도) | `cycle-a.ts:1` ↔ `cycle-b.ts:1` — 인덱서 순환 검출 테스트용 |
+| `streamscope` | `src/adapters/protocols.ts`·`providers.ts`·`src/faults.ts`·`src/types.ts` | 2/4 | 타입 전용 | `faults.ts:27`·`:28` 값 → `providers.ts:1`·`protocols.ts:16`·`faults.ts:29` `import type` + `types.ts:135` `import('./faults.js').Fault`(타입). 값 그래프 비순환 |
+| `confluence-studio` | `src/api.ts` ↔ `src/demo/index.ts` | 1/1 | 타입 전용 | `api.ts:3` 값 `./demo`(사용 `:160` `isDemoMode ? demoApi : realApi`) ↔ `demo/index.ts:9` `import type { StudioApi } from "../api"` |
+| `livesay` | `src/audit.ts` ↔ `src/baseline.ts` | 0/2 | 타입 전용 | `audit.ts:9`·`baseline.ts:1` 둘 다 `import type` |
+| `spec-studio` | `packages/store/src/index.ts` ↔ `sqlite-store.ts` | 1/1 | 타입 전용 | `index.ts:77` 값 재수출 ↔ `sqlite-store.ts:68` `import type … from './index'`(자기 배럴 참조) |
+
+**실제 값 순환 2개.** 둘 다 2파일짜리이고, 공통점이 있습니다 — **함수·상수를 함수 본문 안에서만 씁니다.** ESM 순환은 모듈 평가 중 TDZ 에만 터지므로, `runner.ts:275` 의 `shrinkTrace(...)` 호출과 `keeper.ts:160` 의 `agentCanTake(...)` 호출이 모듈 초기화 시점에 실행되지 않으면 런타임은 정상입니다. 그럼에도 정적 값 순환은 (1) 테스트에서 한쪽만 mock 하기 어렵고, (2) 번들러의 tree-shaking·순환 초기화 순서에 민감하며, (3) `tsc`·린트가 잡아주지 않는 경우가 많다는 점에서 정리할 가치가 있습니다.
+
+**타입 전용 4개 — Detector 오탐의 전형.** `streamscope` 4파일 SCC 는 전체 그래프에서 가장 큰 순환처럼 보이지만, 닫는 엣지가 전부 타입입니다 — `types.ts` 는 `faults.ts` 를 `import('./faults.js').Fault` 라는 **타입**으로만 알고, `protocols.ts`·`providers.ts`·`faults.ts` 는 `types.ts` 를 `import type` 으로만 압니다. 값 엣지는 `faults → providers`·`faults → protocols` 단방향뿐입니다. `livesay` 는 양방향 모두 `import type` 이고, `confluence-studio` 는 `api → demo` 값 단방향(프로덕션 `api.ts` 가 데모 백엔드를 값으로 import 하고 `:160` 에서 `isDemoMode` 로 고름), `spec-studio` 는 `store/index → sqlite-store` 값 재수출 + `sqlite-store → store/index` 타입 import 입니다. 마지막 것만 "배럴 자기 참조"라는 냄새가 남습니다(§11·§13).
+
+흥미로운 점은 **유일한 의존성 그래프 도구 `dependency-cruiser`(spec-studio)에 `no-circular` 규칙이 없다**는 것입니다. `spec-studio/.dependency-cruiser.cjs:6` 의 `forbidden` 7규칙은 계층 경계(`renderer-never-touches-store`·`protocol-has-no-deps`:56 등)만 강제하고 순환은 보지 않습니다 — 그래서 `store/index↔sqlite-store` 같은 타입 전용 순환이 설정을 통과합니다. 도구가 없어서가 아니라 규칙을 안 넣었기 때문이고, 타입 전용을 거르는 옵션(`tsPreCompilationDeps: false` 등)을 켜면 이 코퍼스의 오탐 4개를 피할 수 있습니다.
+
+▶ 수치가 말하는 것: "순환 의존 7개"라는 제목만 보면 위험해 보이지만, **실제 런타임 값 순환은 2개(2파일씩)** 이고 둘 다 함수 호이스팅으로 안전합니다. 반대로 타입 전용 순환 4개는 Detector 가 `import type`·`export type`·`import().T` 를 값으로 취급하면 그대로 오탐이 됩니다 — 이 코퍼스에서 SCC 의 57%(4/7)가 그런 오탐입니다.
+
+## 8. Rust 모듈 구조 — mod 194, `pub use` 14, `allow(dead_code)` 9, 고아 0
+
+Rust 140파일(프로덕션 111·테스트 27·스크립트 2)에서 주석·문자열을 지운 마스크로 셌습니다.
+
+| 항목 | 수 | 비고 |
+| --- | --- | --- |
+| `mod` 선언 | **194** | 외부 `pub mod` 91 · 외부 private 21(파일 선언 112) · 인라인 `pub mod` 7 · 인라인 private 75 |
+| 외부 `mod` 선언 리포 | 112 | `damon-agent-core` 74 · `confluence-export-desktop` 21 · `confluence-studio` 17 |
+| `pub use` 재수출 | **14** | `confluence-studio` 9(`confluence/mod.rs:8`·`:9`, `damon/mod.rs:11`·`:12`, `jobs/mod.rs:15`·`:19`–`:22`) · `damon-agent-core` 5(`backend/mod.rs:24` `types::*`, `patch/mod.rs:61`·`:62`, `skills_hub/mod.rs:29`·`:30`) |
+| `use` 문 시작 루트 | — | `std` 265 · `super` **154** · `crate` **90** · `serde_json` 64 · `damon_core` 58 · `tokio` 48 · `axum` 41 · `anyhow` 38 · `serde` 37 · `futures` 21 |
+| 토큰 기준 경로 | — | `crate::` **418** · `super::` **186** · `self::` **0** |
+| `#[cfg(test)]` | **82** | 테스트 모듈 표시(대부분 인라인 `mod tests`) — 별도 tests 디렉터리(통합 테스트)와 함께 |
+| `#[allow(...)]` | **19** 사이트 | `dead_code` 8(outer) + `#![allow(dead_code)]` 1(inner) = **9** · `unreachable_code` 3 · `clippy::too_many_arguments` 2 · `clippy::await_holding_lock` 2 · `clippy::new_without_default`·`cmp_owned`·`type_complexity` 각 1 |
+| `#[expect(...)]` | **0** | — |
+| Cargo 루트 | **41** | `lib.rs`·`main.rs`·`build.rs`·`bin/*.rs`·`tests/*.rs`·`examples/*.rs`(중첩 크레이트 포함) |
+| 고아 모듈 | **0** | 140파일 전부 `mod` 선언 그래프로 Cargo 루트에서 도달 |
+| `pub` 항목 | **1,334** | 이름 미참조 **40**(`confluence-studio` 27·`damon-agent-core` 10·`confluence-export-desktop` 3) |
+
+**`#[allow(dead_code)]` 9곳 — 코드를 읽어 전부 의도를 확인했습니다.**
+
+| 사이트 | 수 | 판정 | 이유 |
+| --- | --- | --- | --- |
+| `confluence-studio/src-tauri/src/confluence/client.rs:460`·`:475`·`:482`·`:484`·`:486` | 5 | 오탐 | serde 역직렬화 DTO 필드(`message`·`representation`·`webui`·`download`·`next`) — API 응답 스키마의 일부, 읽지 않아도 계약을 남김 |
+| `damon-agent-core/src/backend/transport.rs:63`·`:128` | 2 | 오탐 | Windows Job Object 핸들(`job: Option<winjob::Job>` — Drop 이 정리)과 non-Windows 스텁 `mod winjob`(같은 파일 `:127`–`:133`) |
+| `damon-agent-core/tests/mission.rs:1159` | 1 | 오탐 | 테스트 헬퍼 `flow_of` |
+| `damon-agent-core/tests/common/mod.rs:3` | 1(inner) | 오탐 | 테스트 공용 헬퍼 크레이트 `#![allow(dead_code)]` — 주석 "Not every test file uses every helper" |
+
+**대신 "이름 미참조 `pub`" 이 40개.** 같은 리포 안에서 선언 줄 말고 이름이 한 번도 안 나오는 `pub` 항목입니다(함수·메서드·상수·타입·모듈). Rust 에서 `pub` 는 lib 크레이트 외부 API 이므로 컴파일러가 dead_code 를 경고하지 않습니다 — **억제가 9개뿐인 이유는 억제하지 않아서가 아니라 `pub` 이라 경고가 안 뜨기 때문**입니다.
+
+- `confluence-studio` **27** — `src-tauri/src/damon/protocol.rs` 24개(`stream_event_type` 상수 10: `:139` `THREAD_STARTED`·`TURN_STARTED`…, `timeline_kind` 상수 7, 에러 코드 상수 6: `PARSE_ERROR`·`INVALID_REQUEST`·`INTERNAL_ERROR`·`PLAN_CONFLICT`·`MCP_CONFLICT`·`MEMORY_REJECTED`, `:204` `pub fn is(` 메서드 1), `confluence/client.rs:59` `with_timeout`, `damon/client.rs:381` `respond_permission_raw`, `jobs/scheduler.rs:26` `DEFAULT_TICK`.
+- `damon-agent-core` **10** — `src/backend/mod.rs:46` `peek_head_lines`, `:90` `is_noise_title`, `:114` `strip_title_noise`, `:164` `stat_signature`, `src/backend/opencode_server.rs:155` `shutdown_shared`, `src/skills_hub/fsutil.rs:183` `remove_empty_ancestors`, `src/skills_hub/targets.rs:125` `installed_engine_skill_roots`, `src/state.rs:290` `records`, `src/store.rs:3447` `add_tombstone`, `:4147` `mark_mission_interrupted`.
+- `confluence-export-desktop` **3** — `src-tauri/src/error.rs:79` `from_handle`·`:86` `fresh`, `src-tauri/src/paths.rs:38` `target_lockfile_path`.
+
+이 중 24개는 `protocol.rs` 의 "잘 알려진 이벤트 태그" 공개 상수라 문서화·외부 소비를 위한 것일 수 있습니다(오탐 성격). 반면 `with_timeout`(빌더 메서드)·`peek_head_lines`·`shutdown_shared`·`add_tombstone` 같은 함수는 테스트·매크로·`#[serde]` 를 거치지 않는 한 실제 미사용 후보입니다(§11).
+
+▶ 수치가 말하는 것: Rust 쪽 구조는 "고아 0·억제 9"로 깨끗하지만, 진짜 데드 코드 신호는 `#[allow(dead_code)]` 가 아니라 **`pub` 항목 40개**입니다. lib 크레이트의 `pub` 은 경고 없이 살아남기 때문에, "차단한 억제 수"가 적다고 데드 코드가 없다는 뜻이 아닙니다.
+
+## 9. Python 모듈 구조 — 상대 53·절대 231, `__all__` 2, `TYPE_CHECKING` 0
+
+Python 80파일(테스트 35·프로덕션 23·스크립트 22)은 `confluence-export-desktop` 43·`spec-studio` 20·`assignment-map` 6·`confluence-studio` 4·`damon-agent-core` 3·`damon-chat-desk` 2·`plugin-tools` 2 입니다.
+
+| 항목 | 수 | 비고 |
+| --- | --- | --- |
+| `import x` | 279 | |
+| `from x import` | 231 | 절대 import |
+| 상대 import `from .x import` | **53** | **전부 level 1**(`from . import` 0, `from ..` 0) — 전부 `confluence-export-desktop/src/confluence_sync_tool/**` |
+| star import | **0** | |
+| `__all__` | **2** | `damon-agent-core/python/src/damon_agent/__init__.py:5`·`client.py:38` |
+| `TYPE_CHECKING` | **0** | `if TYPE_CHECKING:` 가드 없음 |
+| `from __future__ import annotations` | **49** | 80파일의 61% |
+| 자기 패키지 절대 import | **42** | `confluence-export-desktop` 40(`tests/helpers.py:6` `from confluence_sync_tool.cme_backend` 등 — 테스트·스크립트) · `damon-agent-core` 2(`python/tests/test_client.py`) |
+| 상대 import 그래프 | 53엣지 | 전부 해석 · **SCC(순환) 0** |
+
+**상대 vs 절대는 섞임이 아니라 역할 분리.** `confluence-export-desktop` 의 패키지 내부(`src/confluence_sync_tool/**`)는 전부 상대 import(`cli.py:8` `from .cme_backend import …`, `:10`–`:15` 등)이고, 테스트(`tests/test_*.py`)와 스크립트(`scripts/*.py`)는 전부 절대 `confluence_sync_tool.*` 로 불러옵니다. 이는 `src/` 레이아웃(pytest 가 설치된 패키지를 절대 이름으로 import)의 전형입니다. `spec-studio` 의 Python 20파일은 `scripts/`·`eval/`·`tests/` 쪽 유틸로, 자기 패키지 절대 import 가 없습니다. `typing` 모듈은 15곳에서 import 되지만 `TYPE_CHECKING` 가드는 0 — 순환을 피하려는 타입 가드가 필요 없을 만큼 모듈 의존이 단순합니다(상대 그래프 순환 0).
+
+▶ 수치가 말하는 것: Python 쪽은 "상대 53 vs 절대 231"을 "스타일 혼재"로 읽으면 틀립니다 — 패키지 내부 53개는 전부 상대·level 1 이고, 절대 자기-import 42개는 전부 테스트/스크립트입니다. `from __future__ import annotations` 49개(61%)가 타입 주석 평가 시점을 미뤄 순환·전방 참조를 막는 장치이고, `TYPE_CHECKING` 0 은 그 대신으로 읽힙니다.
+
+## 10. 데드 코드 신호 — indegree 0 23개, 미참조 `pub` 40, 도구 1곳
+
+**도구.** `package.json` 52개에서 모듈 그래프·미사용 코드 도구를 찾으면 `dependency-cruiser` **1**(`spec-studio/package.json:16` `dep:check`, `^18.9.0`), `eslint` 1(`notify-action-hub`), `@biomejs/biome` 1(`developjik.dev`), `madge`·`knip`·`ts-prune`·`depcheck`·`unimported`·`eslint-plugin-import`·`eslint-plugin-boundaries` 는 **전부 0** 입니다. `spec-studio/.dependency-cruiser.cjs:6` 의 `forbidden` 규칙은 7개 — `renderer-never-touches-store`·`desktop-main-never-imports-web-src`·`ai-is-a-service-not-a-layer`·`core-is-pure`·`mcp-knows-no-schema`·`publish-knows-no-schema`·`protocol-has-no-deps`(`:56`) — 이고 순환 금지 규칙은 없습니다. 컴파일러 수준은 `noUnusedLocals` true 5·false 1(`agent-ball/tsconfig.json:12`), `verbatimModuleSyntax` true 5·false 1(`streamscope/tsconfig.json:18`)입니다.
+
+**JS: indegree 0 프로덕션 모듈 23개 — 19개는 다른 채널로 불리고, 4개는 미참조.**
+
+| 불림 경로 | 수 | 사이트 |
+| --- | --- | --- |
+| HTML `<script src>` | 4 | `Classy/public/js/capture.js`(`public/html/capture.html:14`)·`classroom.js`(`classroom.html:17`)·`toKorChars.js`(`classroom.html:15`) · `notify-action-hub/site/assets/site.js`(`site/actions/notify-on-pr.html:118`) |
+| `package.json` scripts / exports / postinstall | 6 | `assignment-map/collector/validate.mjs`(`package.json:7` + `.github/workflows/news-refresh.yml:33`)·`normalize.mjs`(`:8`) · `damon-agent-core/npm/install.js`(`npm/package.json:18` `postinstall`)·`npm/types-smoke.ts`(`:20` `typecheck`) · `livesay/src/announcer/react.ts`(`livesay/package.json:39` `./react`) · `spec-studio/.dependency-cruiser.cjs:6`(`package.json:16` `dep:check`) |
+| 빌드 스크립트·`ui.html` | 4 | `livesay/src/announcer/browser-entry.ts`(`scripts/build-bundles.mjs:23`)·`src/probe/entry.ts`(`:13`) · `damon-agent-core/src/relay-client.js`(`src/ui.html:1372`)·`src/stream-reveal.js`(`:1374`) |
+| CLI 헤더 주석(`usage: node …`) | 3 | `assignment-map/collector/kaggle_fetch.mjs:5`·`merge.mjs:21`·`overdue.mjs:8` |
+| e2e 셸 스크립트 | 1 | `spec-studio/packages/publish/src/testing/mock-confluence-main.ts`(`test/e2e/run_rich.sh:21`) |
+| HTTP 로 서빙되는 자산 | 1 | `agent-lounge/public/join-assets/join.js`(`core/http.ts:69`·`core/instructions.ts:176`) |
+| **코드 미참조** | **4** | `skelekit/apps/grave-dash/src/core/assets.ts:31`·`apps/oppboard/src/core/assets.ts`·`template/src/core/assets.ts`(3벌 동일 파일) · `Classy/public/models/Image.js:10`(Mongoose 모델 — README 외 참조 0) |
+
+`skelekit` 의 `core/assets.ts` 3벌은 **어느 파일도 import 하지 않습니다**(grave-dash 의 `main.ts`·`game.ts` 는 `core/loop.js`·`store.js`·`router.js`·`ui.js` 만 import). `tsc --noEmit` 의 `noUnusedLocals` 는 파일 내 미사용 지역 변수만 보므로 내보낸 모듈 파일이 아무에게도 import 되지 않는 것은 잡지 않습니다. `Classy/public/models/Image.js` 는 아카이브 리포의 미사용 Mongoose 모델입니다.
+
+**Rust·Python.** Rust 는 §8 의 미참조 `pub` 40개 + `#[allow(dead_code)]` 9개가 전부이고 고아 `.rs` 0. Python 은 상대 그래프 순환 0 이고 `__all__` 2개 뿐이라 미사용 심볼을 정적으로 판정할 표지가 없습니다.
+
+▶ 수치가 말하는 것: "import 되지 않는 파일"을 데드 코드로 보면 23개가 나오지만, 실제로는 **19개가 HTML·package.json·빌드 스크립트·CLI·e2e 라는 비-import 채널**로 불리고 있습니다. 정적 import 그래프만 보는 도구는 이 19개를 고아로 오탐합니다 — 엔트리포인트 정의(예: Vite·Rollup `entryPoints`, GitHub Actions `runs`, `package.json` `bin`/`exports`, HTML `<script>`)를 함께 읽어야 합니다.
+
+## 11. 결함 후보와 오탐 — 21건 검토, 실제 10·오탐 11
+
+코드를 하나씩 읽고 판정한 결과입니다. "실제"는 고칠 가치가 있는 것(순환·위생·미참조 코드), "오탐"은 탐지 규칙이 잘못 잡았거나 의도된 패턴입니다.
+
+| 판정 | 사이트 | 신호 | 비고 |
+| --- | --- | --- | --- |
+| 실제 | `agent-ui-guard/src/runner.ts:5` | 정적 값 순환 `runner↔shrink` | `shrink.ts:3` 역방향 · 함수 호이스팅으로 동작 |
+| 실제 | `ballroom/src/ballroom.ts:38` | 정적 값 순환 `ballroom↔keeper` | `keeper.ts:1` 역방향 · `KEEPER_ACTOR` 상수 공유 |
+| 실제 | `Classy/index.js:5` | `node:` 프리픽스 누락(`require('fs')`) | CJS 레거시 1곳 |
+| 실제 | `damon-agent-core/npm/install.js:3` | `node:` 프리픽스 누락 4곳 | `:3` child_process·`:4` fs·`:5` path·`:124` crypto |
+| 실제 | `notify-action-hub/notify-on-push/index.js:6` | `node:` 프리픽스 누락(`require('fs')`) | CJS 액션 1곳 |
+| 실제 | `skelekit/apps/grave-dash/src/core/assets.ts:31` | 미참조 모듈 3벌 | grave-dash·oppboard·template — `loadAssets` 어디서도 import 안 됨 |
+| 실제 | `Classy/public/models/Image.js:10` | 미사용 Mongoose 모델 | README 외 참조 0(아카이브) |
+| 실제 | `damon-agent-core/src/backend/mod.rs:46` | 이름 미참조 `pub fn` 10개 | `:90`·`:114`·`:164`·`opencode_server.rs:155`·`fsutil.rs:183`·`targets.rs:125`·`state.rs:290`·`store.rs:3447`·`:4147` |
+| 실제 | `confluence-studio/src-tauri/src/confluence/client.rs:59` | 이름 미참조 `pub fn` 4개 | `with_timeout`·`respond_permission_raw`·`DEFAULT_TICK`·`confluence-export-desktop` `error.rs:79`·`paths.rs:38` |
+| 실제 | `sqlite-graph-mcp/test/diff.test.ts:119` | `type: module` 테스트의 bare `require('node:fs')` | `createRequire` 없음 · Vitest 변환에서만 동작(CI 통과) |
+| 오탐 | `ballroom/src/runner/cli.ts:428` | `require()` 탐지 | 메서드 이름 `require` (`memory.ts:84` 동일) — CJS require 아님 |
+| 오탐 | `notify-action-hub/eslint.config.mjs:23` | `__dirname` 탐지 | globals 설정 속성명 `__dirname: 'readonly'` |
+| 오탐 | `damon-agent-core/src/backend/transport.rs:63` | `allow(dead_code)` | Windows Job 핸들(Drop 정리)·non-Windows 스텁 `:128` |
+| 오탐 | `confluence-studio/src-tauri/src/confluence/client.rs:460` | `allow(dead_code)` 5곳 | serde DTO 필드(`:475`·`:482`·`:484`·`:486`) |
+| 오탐 | `damon-agent-core/tests/common/mod.rs:3` | inner `#![allow(dead_code)]` | 테스트 헬퍼 크레이트 + `tests/mission.rs:1159` |
+| 오탐 | `streamscope/src/types.ts:135` | 4파일 SCC | 닫는 엣지 전부 타입 전용 — 값 그래프 비순환 |
+| 오탐 | `spec-studio/packages/store/src/sqlite-store.ts:68` | 순환 | `import type … from './index'`(배럴 자기 참조) — 값은 단방향 |
+| 오탐 | `sqlite-graph-mcp/test/fixtures/ws/src/graph/cycle-a.ts:1` | 2파일 SCC | 의도된 인덱서 테스트 픽스처 |
+| 오탐 | `notify-action-hub/tests/notify.test.js:13` | type 미지정 `.js` 의 ESM 2파일 | Vitest + `createRequire(import.meta.url)` 다리 — 의도된 테스트 경계 |
+| 오탐 | `confluence-studio/src-tauri/src/damon/protocol.rs:139` | 미참조 `pub const` 24개 | 잘 알려진 이벤트 태그 공개 상수(`stream_event_type`·`timeline_kind`·error code) |
+| 오탐 | `confluence-studio/src/api.ts:3` | 값 엣지 `api→demo` | `VITE_DEMO` 분기(`:160`) 의도 — 역방향은 `import type` |
+
+**실제 10건의 무게는 고르지 않습니다.** 값 순환 2건(런타임 안전하지만 구조적), `node:` 누락 6사이트(CJS 3파일 — 린트 한 줄), 미참조 모듈 4개(파일 삭제 가능), 미사용 `pub` 14개(확인 후 삭제), 테스트의 bare `require` 1곳이 전부입니다. 보안·런타임 장애로 이어지는 결함은 없고, "정리하면 좋은 위생" 성격입니다.
+
+## 12. 눈에 띄는 사례 — 긍정 8가지
+
+1. **`node:` 프리픽스 99.4%(1,039/1,045).** TS ESM 뿐 아니라 CJS 섬(`plugin-builder` 의 `require('node:fs')`·`node:path` 108곳)에서도 지킵니다. 남은 6곳은 세 파일뿐입니다.
+2. **ESM 이 기본값.** `package.json` `"type": "module"` 30개, `module` 명시 tsconfig 24개(NodeNext 10·ESNext 10·ES2022 3·Node16 1), `verbatimModuleSyntax` 5곳 — `type: module` 패키지의 `.js`/`.jsx` 에서 CJS 문법을 쓴 파일 0.
+3. **`createRequire` 브리지 9파일 중 대표 6파일.** `harness-bench/src/store.ts:113`(CJS 네이티브 `better-sqlite3`), `proofshot/src/diff.ts:13`(CJS 출력에서 ESM-only `pixelmatch`), `assignment-map/web/scripts/build.mjs:7`, `notify-action-hub/tests/notify.test.js:13`, `spec-studio/apps/desktop/scripts/smoke.mjs:19`, `damon-chat-desk/examples/local-verification/run.mjs:9` — 각각 주석으로 이유를 남겼습니다.
+4. **타입 전용 import 433 + `export type` 35 + 타입 `import()` 25.** 타입 그래프가 순환 4개를 컴파일 시점에 지웠고, 그래프 엣지의 19.9%(440/2,216)가 타입 전용입니다.
+5. **NodeNext `.js` 확장자 규약.** 상대 `.js` 지정자 엣지 1,227개 중 1,073개(87%)가 `.ts`/`.tsx` 소스를 가리키고, 확장자 없는 지정자 818개와 섞여 있지만 해석 불가 39개는 전부 자산(.json·.css·dist·?raw)입니다.
+6. **spec-studio `dependency-cruiser` 경계 규칙 7개**(`.dependency-cruiser.cjs:6`, `protocol-has-no-deps`:56). `core-is-pure`(Node 내장 금지)·`renderer-never-touches-store`·`ai-is-a-service-not-a-layer` 등 계층 방향을 CI(`dep:check`)에서 강제합니다.
+7. **Rust 고아 모듈 0·`allow(dead_code)` 9·`#[cfg(test)]` 82.** 140파일이 모두 Cargo 루트(41개)에서 `mod` 선언으로 도달하고, 프로덕션 `allow(dead_code)` 는 2파일(serde DTO·Win32)뿐입니다.
+8. **Python 상대/절대 역할 분리.** 패키지 내부는 전부 상대 import 53(level 1), 테스트·스크립트는 전부 절대 자기-import 42 — 상대 그래프 순환 0, `__all__` 2.
+
+## 13. 개선 후보와 트레이드오프 8가지
+
+1. **`agent-ui-guard` `runner↔shrink` 순환 끊기** — `shrink.ts:3` 이 `runner.ts` 의 `runExploration` 을 부르고 `runner.ts:5` 가 `shrinkTrace` 를 부릅니다. `shrinkTrace` 에 `run` 콜백을 주입하거나 `shrink` 를 `runner` 아래로 옮깁니다. 트레이드오프: 콜백 시그니처 한 개가 늘지만 순환·초기화 순서 의존이 사라집니다.
+2. **`ballroom` `ballroom↔keeper` 순환 끊기** — `keeper.ts:1` 의 `agentCanTake`·`KEEPER_ACTOR` 를 `util.ts`·`types.ts` 로 내리면 `keeper → ballroom` 엣지가 사라집니다. 트레이드오프: 공유 상수의 위치가 바뀌어 import 한 줄씩 수정.
+3. **`node:` 프리픽스 누락 6곳** — `Classy/index.js:5`, `damon-agent-core/npm/install.js:3`·`:4`·`:5`·`:124`, `notify-action-hub/notify-on-push/index.js:6`. 트레이드오프: Node 14.18 미만 호환이 필요 없다면 비용 0. ESLint `n/prefer-node-protocol`·Biome `useNodejsImportProtocol` 규칙으로 고정 가능합니다(`developjik.dev/biome.json` 은 이 규칙을 `off` 로 둠).
+4. **`skelekit` `core/assets.ts` 3벌 정리** — 어디서도 import 되지 않습니다. 앱에서 쓰게 하거나 template·core 에서 삭제. 트레이드오프: "core 유틸 모음"으로 의도한 미래용이면 README 에 용도를 적어야 합니다.
+5. **`Classy/public/models/Image.js` 제거(선택)** — 아카이브 리포라 그대로 둬도 무방.
+6. **damon-agent-core 미참조 `pub fn` 10·confluence-studio/export 4 확인** — `peek_head_lines`·`shutdown_shared`·`with_timeout` 등은 테스트·매크로가 없다면 삭제 후보. 트레이드오프: 외부 소비(플러그인·API) 가능성이 있으면 `#[deprecated]` 또는 문서화가 먼저. `protocol.rs` 상수 24개는 공개 API 상수로 남깁니다.
+7. **`sqlite-graph-mcp/test/diff.test.ts:119` bare `require`** — 같은 테스트 파일에서 `import { readFileSync } from 'node:fs'` 또는 `createRequire(import.meta.url)` 로. 트레이드오프: 없음(테스트 1줄).
+8. **`spec-studio` 배럴 자기 참조(`sqlite-store.ts:68`)·`no-circular` 규칙 검토** — `sqlite-store.ts` 가 타입을 `./index` 에서 받지 말고 타입 정의 모듈(`mapping`·`schema` 등)에서 직접 받게 합니다. 트레이드오프: `dependency-cruiser` 에 `no-circular` 를 켜면 타입 전용 순환(`store` 등)이 오탐으로 뜰 수 있어 `tsPreCompilationDeps: false` 같은 타입 제외 설정이 필요합니다. `export *` 81개는 편의 대비 추적성 손실이 있어 신규 배럴은 명시 재수출을 권합니다.
+
+## 14. 개선 우선순위 10줄
+
+1. `agent-ui-guard/src/runner.ts:275`·`src/shrink.ts:56` 값 순환 — `shrinkTrace` 에 콜백 주입 또는 모듈 분리.
+2. `ballroom/src/keeper.ts:160`·`src/ballroom.ts:1600` 값 순환 — `agentCanTake`·`KEEPER_ACTOR` 를 `util`/`types` 로 이동.
+3. `notify-action-hub/notify-on-push/index.js:6` `require('fs')` → `node:fs`.
+4. `damon-agent-core/npm/install.js:3`–`:5`·`:124` bare 내장 모듈 4곳 → `node:`.
+5. `Classy/index.js:5` `require('fs')` → `node:fs`(아카이브라 함께 정리).
+6. `sqlite-graph-mcp/test/diff.test.ts:119` bare `require('node:fs')` → `createRequire` 또는 `import`.
+7. `skelekit/apps/grave-dash/src/core/assets.ts` 3벌 — 사용처 연결 또는 삭제.
+8. `damon-agent-core` 미참조 `pub fn` 10개(`backend/mod.rs:46`·`store.rs:3447` 등) — 테스트/매크로 확인 후 정리.
+9. `confluence-studio` `with_timeout`(`client.rs:59`)·`respond_permission_raw`·`DEFAULT_TICK` + `confluence-export-desktop` 3개 확인.
+10. `spec-studio/packages/store/src/sqlite-store.ts:68` 배럴 자기 참조 타입 분리 + `depcruise` `no-circular` 실험(타입 제외 옵션과 함께).
+
+## 15. 검증 방법과 한계
+
+- **범위**: 2026-12-24 03시 30분경 KST, `developjik` 공개·비포크 리포 29개 기본 브랜치 `HEAD` — `Classy` `eb87864`(아카이브) · `agent-ball` `95bc496` · `agent-eye` `dc86884` · `agent-lounge` `8aa0edd` · `agent-ui-guard` `86d511f` · `agentleak` `e6c19f5` · `assignment-map` `fe4c1e9` · `ballroom` `a5b54f1` · `confluence-export-desktop` `4b1e055` · `confluence-studio` `f5e750d` · `damon-agent-core` `236f041` · `damon-chat-desk` `bbf0d74` · `developjik` `c950b0a` · `developjik-bootcamp-archives` `adce651` · `developjik-examy-archives` `99fe03b` · `developjik.dev` `b797fca` · `harness-bench` `00d4c26` · `homebrew-tap` `a12e9e9` · `ksponco-goldentime` `965ed49` · `livesay` `d2d3ccf` · `mcp-dual` `04d2c82` · `notify-action-hub` `59c230f` · `plugin` `8ce937e` · `plugin-tools` `824245d` · `proofshot` `f5bb449` · `skelekit` `9743580` · `spec-studio` `6cebcbd` · `sqlite-graph-mcp` `45db35b` · `streamscope` `cab5e71`.
+- **확인 방법**: 29개 리포를 §2의 `pinned-repos.txt` SHA로 얕게 클론해 체크아웃하고, §2 코드 블록에서 `ep60_audit.py`(1,833줄)를 그대로 추출해 실행한 **268줄 출력**이 본문 수치와 줄 단위로 일치함을 확인했습니다 — 핵심 줄은 `[SCOPE] pinned repos 29 | HEAD SHA verified 29/29 | mismatch []`, `[SCOPE] tracked files 2942 | non-vendor entries 2725 (files 2709, submodule dirs 16) | buckets {…}`, `[SCOPE] code files 1395 {…} | lines 298487 | bytes 12007733 | repos with prod code 24`, `[MOD] package.json 52 | type {'module': 30, '<unset>': 21, 'commonjs': 1}`, `[MOD] type split: static-import value 2955 · type 433 …`, `[MOD] node: prefix 1039 in 19 builtins … | bare builtin imports 6 in 3 files … | node: ratio 1039/1045 = 99.4%`, `[BARREL] index files 40 … | with re-export 19 … | re-export sites 217 …`, `[GRAPH] nodes 1092 | resolved internal edges 2216 {…} | value 1776 · type-only 440`, `[DYN] raw import( regex over source text 123 in 69 files -> masked 27 | type-position … 25 · runtime import() 2 (prod 0)`, `[CYCLE] full graph (value+type): SCCs 7 / files 16 | value graph: SCCs 3 / files 6 …`, `[CYCLE] verdicts {'type-only': 4, 'real': 2, 'fixture': 1} | unclassified 0 []`, `[RUST] mod declarations 194: … | external mod by repo {'damon-agent-core': 74, 'confluence-export-desktop': 21, 'confluence-studio': 17}`, `[RUST] #[allow(..)] 19 sites {…} | #[expect(..)] 0 | dead_code 9 sites in 4 files`, `[RUST] pub items 1334 | never referenced elsewhere in repo 40 {…}`, `[PY] imports: {'TYPE_CHECKING': 0, '__all__': 2, 'from . import': 0, 'from x import': 231, 'future annotations': 49, 'import x': 279, 'relative': 53} …`, `[CAND] reviewed 21 | {'fp': 11, 'real': 10} | bad 0 []` 중 하나하나입니다. `PYTHONHASHSEED` 0·1·42·12345로 네 번 돌린 출력의 sha256 이 `0ef7784024357b8a87f8debed6179114249999446ad48e2448dd2516ed7082dc` 로 동일했습니다. `[CHECK]` **21/21 True**, 인용 117줄·후보 21줄·불림 경로 23줄이 모두 `bad 0` 입니다.
+- **확인하지 못한 것·한계**: (1) **정적 분석**입니다 — 코드를 실행해 런타임에 실제로 어떤 모듈이 먼저 평가되는지, 순환 2개가 런타임에 문제를 만드는지는 실행으로 재지 않았습니다. 의존성 설치 뒤 생성물(`dist/`·`node_modules/`·`target/`)은 보지 않았습니다. (2) **모듈 해석은 휴리스틱**입니다 — 상대 경로의 확장자 치환(`./x.js`→`x.ts`)·디렉터리 `index.*`·`tsconfig` `paths`·워크스페이스 `exports`(`"."`·문자열 값)만 해석하고, `package.json` `imports`(`#priv`)·조건부 `exports`(import/require 분기)·`node_modules` 재수출·`.mts` 2파일은 해석하지 않았습니다(해석 불가 39개는 전부 자산/픽스처). `require()` 표현식 인자 2개(`damon-chat-desk` 예제)와 변수 동적 import(0개)는 그래프에서 뺐습니다. (3) **타입 위치 판정은 어휘적**입니다 — `import(` 앞 토큰(`=>`·`await`·`return`·`=`)과 닫는 괄호 뒤 `.` 멤버로 판정합니다. `typeof import('./x')` 처럼 런타임 값으로도 쓰이는 타입 쿼리나 여러 줄에 걸친 `import(\n'x'\n)` 는 놓칠 수 있습니다(이 코퍼스에서는 25곳 모두 한 줄). (4) **타입 전용 분류는 문장 단위**입니다 — 인라인 `type` 지정자가 일부만 있는 혼합 import 308문장은 값 import 로 셉니다(그래서 `import` 1,530 중 일부는 같은 문장의 타입 지정자를 포함한 값 엣지). (5) **Rust 미참조 `pub` 40개는 이름 기반 휴리스틱**입니다 — 매크로(`serde`·`tauri::command`·`clap` derive)·리플렉션·외부 크레이트 소비는 이름이 리포 안에 안 나타날 수 있어 실제 미사용과 구분하지 못합니다. `#[allow(dead_code)]` 9개의 판정은 코드를 읽은 수동 분류입니다. (6) **Python 은 상대 import 그래프만** 그렸습니다 — 절대 `confluence_sync_tool.*` 40개는 패키지 경로 규칙상 같은 파일로 해석될 수 있지만 그래프에 넣지 않았고(순환 0 은 상대 엣지 53개 기준), `TYPE_CHECKING` 0·`__all__` 2 는 마스크 기준 집계입니다. (7) **indegree 0 23개의 불림 경로는 수동 표**입니다 — `DEAD_MODULES` 표의 로더 파일·줄·토큰을 `[CHECK]` 로 기계 검증했지만, "그 로더가 정말 실행되는지"는 CI·워크플로 정의를 읽어 판단했습니다. `Classy` vendored 2파일은 분석 JS에서 빠져 있고, `.mts` 2파일은 확장자로만 셌습니다. (8) **개선 후보의 효과·비용은 추정**입니다 — 순환 2개가 실제로 초기화 문제를 일으킨 이력은 확인하지 않았고, `depcruise` `no-circular` 도입 시 오탐 수는 설정을 실제로 켜서 재지 않았습니다.
