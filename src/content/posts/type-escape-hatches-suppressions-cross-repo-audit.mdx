@@ -1,0 +1,1503 @@
+---
+title: '타입 탈출구·억제 지시자 횡단 실측기 — 29개 리포 any 188·as 단언 1,346·비-null ! 752, @ts-ignore 0·eslint-disable 8(전부 ESLint 없는 리포)·biome-ignore 0, Rust unsafe 28(SAFETY 10)·allow 19, Python type: ignore 25·noqa 11·typing.cast 0, 후보 69(실제 43·오탐 26)'
+date: '2026-12-24'
+description: '2026-12-24 18시 15분경 KST에 developjik 공개·비포크 리포 29개(아카이브 Classy 포함)의 기본 브랜치 HEAD SHA를 고정해, 실제 소스코드 안의 타입 탈출구와 억제 지시자를 전수 실측했습니다. 벤더·생성물을 뺀 코드 1,395파일 298,487줄(원본 파일 12,008,007바이트; BOM·CRLF를 벗긴 정규화 텍스트 12,007,733바이트) 가운데 JS/TS 1,094파일(분석 1,092 — Classy vendored 2파일 제외)·Rust 140파일·Python 80파일을 주석·문자열·정규식 리터럴을 마스킹한 사본에서 셉니다. JS/TS의 any 타입은 188곳(`: any` 115·제네릭 괄호 안 any 8·`as any` 65, 프로덕션 46)이고, `as` 단언은 1,346곳(`as any` 65·`as unknown as` 90·객체 타입 203·튜플 6·괄호 타입 7·식별자 타입 975)이며 `as const` 250곳·`satisfies` 7곳은 따로 셉니다. 비-null 단언 `!`은 752곳(프로덕션 190·테스트 552, 확정 할당 5곳 제외)입니다. 억제 지시자는 `@ts-ignore` 0·`@ts-expect-error` 1(이유 동반)·`@ts-nocheck` 0·`eslint-disable` 8(이유 3, 전부 ESLint 설정이 없는 6개 리포)·`biome-ignore` 0·`oxlint-disable` 0입니다. Rust unsafe는 28곳(전부 block, 프로덕션 10·테스트 18)으로 정확한 `// SAFETY:`가 붙은 곳은 10곳(프로덕션 3)이고, `#[allow(...)]`는 19개(dead_code 9·unreachable_code 3·clippy 7)에 이유 주석 8개입니다. Python은 `# type: ignore` 25곳 전부 오류 코드 명시, `# noqa` 11곳 전부 규칙 명시, `typing.Any` 133회(9파일), `typing.cast` 0곳(`ctypes.cast` 1곳은 오탐)입니다. tsconfig를 가진 19개 리포는 strict 19/19이고 프로덕션 타입 탈출구 밀도는 1,000줄당 1.1(confluence-studio)~22.0(agent-eye)입니다. 코드를 읽어 판정한 후보는 69건으로 실제 43건(P1 0·P2 16·P3 27), 정당한 탈출구·오탐 26건이며, 단일 Python 스크립트의 지표 어설션 [CHECK] 104/104가 True입니다.'
+tags: ['TypeScript', 'Rust', '품질', '린트', '아키텍처']
+series: 'build-logs'
+seriesPart: 63
+---
+
+# 타입 탈출구·억제 지시자 횡단 실측기 — 29개 리포 any 188·as 단언 1,346·비-null ! 752, @ts-ignore 0·eslint-disable 8(전부 ESLint 없는 리포)·biome-ignore 0, Rust unsafe 28(SAFETY 10)·allow 19, Python type: ignore 25·noqa 11·typing.cast 0, 후보 69(실제 43·오탐 26)
+
+[TypeScript·린트·빌드 툴체인 횡단 실측기](/posts/ts-lint-build-toolchain-cross-repo-audit)(EP 43)가 `tsconfig.json`과 린터 설정 파일을 가로질러 **타입은 19/19가 strict인데 린트 게이트는 3곳뿐**이라는 결론을 냈습니다. 그런데 설정 파일이 깐깐하다는 것과 **소스코드 안에서 타입을 실제로 얼마나 탈출하는가**는 다른 질문입니다. 이번 EP 63은 설정이 아니라 **코드 안의 탈출구와 억제 지시자**만 셉니다 — `: any`, `as any`, `as unknown as`, 기타 `as <Type>` 단언, 비-null `!`, `@ts-ignore`/`@ts-expect-error`/`@ts-nocheck`, `eslint-disable`/`biome-ignore`/`oxlint-disable`, Rust `unsafe`와 `// SAFETY:`, `#[allow(...)]`, Python `# type: ignore`·`# noqa`·`typing.Any`·`typing.cast`입니다.
+
+[에러 처리·로깅·관측성 횡단 실측기](/posts/error-handling-logging-cross-repo-audit)(EP 46)가 Rust 프로덕션의 `.unwrap()` 62·`.expect()` 25와 테스트 1,978·128을 셌다면, 여기서는 같은 토큰을 **`#[cfg(test)]` 인라인 테스트 블록 경계로 다시 갈라** 프로덕션 51·26과 테스트 1,989·129로 대조하고, `unsafe`·`allow`라는 Rust 고유의 안전성 탈출구를 함께 봅니다. [스키마 검증·직렬화·API 계약 횡단 실측기](/posts/schema-validation-serialization-cross-repo-audit)(EP 51)가 `JSON.parse` 163곳 중 try 94·캐스트 51을 셌다면, 여기서는 그 캐스트가 어떤 모양(`as any`·`as unknown as`·`as <Type>`)인지와 SQLite 행을 `as unknown as`로 꺼내는 자리를 봅니다. [테스트 코드 품질·플레이크 신호 횡단 실측기](/posts/test-quality-flake-signals-mocking-assertions-cross-repo-audit)(EP 62)와 같은 1,395파일·298,487줄 코퍼스에서, 이번엔 테스트가 아니라 **프로덕션 코드가 스스로를 얼마나 믿는지**를 봅니다.
+
+이 글은 2026년 12월 24일 18시 15분경(KST)에 `developjik` 공개·비포크 리포 **29개**(아카이브 `Classy` 포함)의 기본 브랜치 `HEAD`를 SHA로 고정해 얕게 클론하고, 벤더·생성물을 뺀 비벤더 항목 **2,730개**(파일 2,714·서브모듈 16) 가운데 **코드 파일 1,395개**(프로덕션 849·테스트 442·스크립트 78·데모 26, **298,487줄·12,008,007바이트** — BOM·CRLF를 벗긴 정규화 텍스트는 12,007,733바이트)를 정적으로 읽어 쓴 기록입니다. 이 가운데 타입 신호를 스캔한 JS/TS는 **1,094파일 중 분석 1,092파일**입니다 — `Classy`에 커밋된 vendored WebRTC 번들 2파일(`RTC_Socket.js`·`RTC_Multiconnection.js`)은 EP 57~60과 같은 규칙으로 코퍼스 수치에는 넣고 분석용 JS에서만 뺐습니다. 분류 규칙(`prod`/`test`/`script`/`demo`/`doc`)과 벤더 제외(`dist`·`coverage`·`node_modules`·`target`·`.min.js`·`public/app/assets/`)는 EP 51~62와 같습니다. EP 62 스냅샷(12-24 15:15 KST)과 비교하면 바뀐 리포는 **두 곳** — `developjik.dev` `2392f1a` → `b4f8e34`(EP 62 글 머지, doc +1)와 `developjik` `c950b0a` → `63edaff`(3D 잔디 그래프 갱신)이고, 나머지 27개 리포는 SHA가 같으며 코드 코퍼스 수치(1,395파일·298,487줄·정규화 12,007,733바이트)도 그대로입니다. 이 글의 모든 수치는 §2의 단일 Python 스크립트 하나로 다시 나옵니다(표준 라이브러리만, `PYTHONHASHSEED` 무관 결정론).
+
+결론부터 말하면 이렇습니다. **이 코퍼스의 타입은 "any로 뚫기"보다 "좁은 `as`와 `!`로 누르기"로 빠져나갑니다 — 그리고 억제 지시자는 거의 없는데, 있는 `eslint-disable` 8개는 전부 ESLint가 돌지 않는 리포에 있습니다.** JS/TS의 `any` 타입은 **188곳**(프로덕션 46 — `agent-lounge` 34·`agent-ball` 11·`ballroom` 1 세 리포뿐)인 반면, `as` 단언은 **1,346곳**이고 비-null `!`은 **752곳**(프로덕션 190)입니다. `@ts-ignore`는 **0**, `@ts-nocheck`도 **0**, `biome-ignore`·`oxlint-disable`도 **0**이고 `@ts-expect-error`는 `confluence-studio/vite.config.ts:3` 한 곳(이유 동반)뿐입니다. `eslint-disable` **8곳**은 6개 리포에 흩어져 있는데, 그 6개 리포에는 ESLint 설정도 의존성도 없습니다(ESLint를 가진 유일한 리포 `notify-action-hub`에는 억제가 0곳입니다).
+
+두 번째로, **Rust `unsafe`는 28곳 전부 block이고 프로덕션은 10곳인데, `// SAFETY:` 주석이 정확히 붙은 곳은 프로덕션 3곳뿐입니다.** `unsafe` 28곳(프로덕션 10·테스트 18) 중 정확한 대문자 `// SAFETY:`가 3줄 위 이내에 있는 곳은 10곳(프로덕션 3·테스트 7)이고, `damon-agent-core/src/skills_hub/discover.rs:77`은 대문자 규약 대신 소문자 `// Safety:`를 씁니다. 프로덕션 10곳 중 7곳(`damon-agent-core`의 `transport.rs:94`·`:120`·`:344`, `registry.rs:432`, `cli_lifecycle.rs:166`, `mcp_inventory.rs:1022`, `discover.rs:78`)에 정확한 `// SAFETY:`가 없습니다. `#[allow(...)]`는 **19개**로 `dead_code` 9·`unreachable_code` 3·`clippy::*` 7이고, 이유 주석이 붙은 것은 8개입니다. `.unwrap()`/`.expect()`는 `#[cfg(test)]` 경계로 가르면 프로덕션 51·26 vs 테스트 1,989·129로, EP 46의 프로덕션 62·25·테스트 1,978·128과 합계(2,040·155)는 같고 인라인 테스트 블록 분리에서 차이가 납니다.
+
+세 번째로, **Python의 억제 습관은 이 코퍼스에서 가장 깔끔합니다 — 다만 한 파일에 몰려 있습니다.** `# type: ignore` **25곳**은 전부 오류 코드(`[index]`·`[union-attr]`·`[arg-type]` 등)를 명시했고, `# noqa` **11곳**도 전부 규칙 코드(F401·E402·BLE001·D401·N802)를 적었습니다. 그런데 25곳 중 **22곳이 `confluence-export-desktop/src/confluence_sync_tool/cme_backend.py` 한 파일**에 있고, 대부분 `DEFAULT_CME_CONFIG`가 `dict[str, object]`라서 생기는 `# type: ignore[index]`입니다. `typing.Any`는 **133회(9파일)**(프로덕션 68·스크립트 54·테스트 11)이고 `typing.cast`는 **0곳**입니다 — 원시 grep에서 1건 잡히는 `ctypes.cast`는 `typing.cast`가 아닙니다.
+
+네 번째로, **`strict` 19/19는 "타입 탈출구가 없다"는 뜻이 아닙니다.** tsconfig를 가진 19개 리포는 전부 `strict`를 켰지만(18개 명시 + `developjik.dev`는 Astro strict 프리셋), 프로덕션 탈출구 밀도는 1,000줄당 **1.1(`confluence-studio`)~22.0(`agent-eye`)**로 20배 차이가 납니다. `noUncheckedIndexedAccess`는 7곳, `exactOptionalPropertyTypes`는 1곳(`spec-studio`)뿐이라 `arr[i]`가 undefined일 수 있는데도 비-null `!`이 그 자리를 받아냅니다. 프로덕션 비-null `!` 190곳은 `agent-eye/src/crawl.ts` 17·`harness-bench/src/selection.ts` 14·`agent-ui-guard/src/transport.ts` 11·`spec-studio/packages/core/src/transfer.ts` 11·`ballroom/src/sim/phase0.ts` 10에 몰려 있습니다.
+
+다섯 번째로, **코드를 읽어 판정한 후보 69건 중 실제 수정 가치는 43건(P1 0·P2 16·P3 27)이고, 26건은 정당한 탈출구나 오탐입니다.** P1(즉시 고쳐야 할 결함)은 **0건**입니다 — 확인한 비-null `!` 후보 26곳은 대부분 바로 앞 줄의 필터·검증·가드가 undefined를 막고 있었고(`agent-ui-guard/src/runner.ts:307`, `agent-eye/src/crawl.ts:78`, `livesay/src/cli.ts:249`, `proofshot/src/routes.ts:329` 등), `#[allow(...)]`·`# noqa`도 이유가 분명한 정당한 억제가 많았습니다. 실제 수정 가치는 `as any`/`raw: any` 외부 API 경계(`agent-ball/src/core/linear-adapter.ts`), 요청 본문을 `Promise<any>`로 넘기는 `agent-lounge/core/http.ts`, JSONL을 얕게 검사하고 이중 단언하는 `streamscope/src/trace.ts`, SQLite 행을 바로 `GraphNode[]`/`PublishRow`로 단언하는 `sqlite-graph-mcp/src/query.ts`·`spec-studio/packages/store/src/publish-record.ts`, `// SAFETY:` 없는 프로덕션 unsafe 6곳, `cme_backend.py`의 `type: ignore` 22곳, ESLint 없는 리포의 `eslint-disable` 8곳에 있습니다.
+
+이 글의 순서는 ① 한눈에 — 12개 지표 ② 수집 범위와 재현 명령 ③ 코퍼스 — 1,395파일·298,487줄 ④ TypeScript `any` 188 ⑤ `as` 단언 1,346과 `as const` 250 ⑥ 비-null `!` 752 — 프로덕션 190 ⑦ 억제 지시자 — `@ts-*` 1, `eslint-disable` 8, `biome-ignore` 0 ⑧ tsconfig strict 19/19와 리포별 밀도 ⑨ Rust unsafe 28과 `// SAFETY:` 10 ⑩ Rust `#[allow(...)]` 19 ⑪ Rust `unwrap`/`expect` 대조 — 프로덕션 51·26 ⑫ Python — `type: ignore` 25·`noqa` 11·`Any` 133·`cast` 0 ⑬ 언어별 억제 지시자 총괄 ⑭ 결함·위험 후보 69건과 오탐 26건 ⑮ 눈에 띄는 사례 — 긍정 10가지 ⑯ 개선 후보와 트레이드오프 7가지 ⑰ 개선 우선순위 10줄 ⑱ 검증 방법과 한계입니다.
+
+## 1. 한눈에 — 29개 리포, 12개 지표
+
+| 구분 | 실측값 (2026-12-24 18:15 KST) |
+| --- | --- |
+| 범위 | `developjik` 공개·비포크 리포 **29곳**(아카이브 1 `Classy` 포함) · 기본 브랜치 HEAD SHA 핀(29/29 일치) · 추적 파일 **2,947** · 비벤더 항목 **2,730**(파일 2,714·서브모듈 16) · 코드 파일 **1,395**(프로덕션 849·테스트 442·스크립트 78·데모 26) **298,487줄 · 원본 12,008,007바이트**(정규화 12,007,733 + BOM·CRLF 274) · JS/TS 1,094(분석 1,092: 프로덕션 653·테스트 371·스크립트 54·데모 14) · Rust 140(프로덕션 111·테스트 27·스크립트 2) · Python 80(프로덕션 23·테스트 35·스크립트 22) · EP 62 대비 `developjik.dev` `2392f1a`→`b4f8e34`·`developjik` `c950b0a`→`63edaff`만 변경 |
+| JS/TS `any` | **188** = `: any` **115**(프로덕션 33·테스트 82) + 제네릭 괄호 안 any **8**(프로덕션 7·테스트 1) + `as any` **65**(프로덕션 6·테스트 59) · `.any(` 멤버 호출 3은 제외 · 프로덕션 46은 **`agent-lounge` 34·`agent-ball` 11·`ballroom` 1 세 리포뿐** |
+| JS/TS `as` 단언 | **1,346** = `as any` 65 + `as unknown as` **90**(프로덕션 34·테스트 55·데모 1) + 기타 `as <Type>` **1,191** — 객체 타입 `as {` **203**(프로덕션 75)·튜플 `as [` 6(4)·괄호 타입 `as (` 7(7 — 함수 타입 6·인덱스 1)·식별자 타입 **975**(프로덕션 594·테스트 345) · 프로덕션 합계 **720**(as any 6 포함; 밀도 표에선 as any를 any로 셈) · `as const` **250**·`satisfies` **7**은 따로 · import 별칭 54개는 제외 |
+| 비-null `!` | **752**(프로덕션 **190**·테스트 552·데모 5·스크립트 5) · 138파일 · 프로덕션 상위 `agent-eye/src/crawl.ts` 17·`harness-bench/src/selection.ts` 14·`agent-ui-guard/src/transport.ts` 11·`spec-studio/packages/core/src/transfer.ts` 11·`ballroom/src/sim/phase0.ts` 10 · 확정 할당 `let x!: T` 5(프로덕션 2: `streamscope/src/playwright.ts:89`·`:95`)는 비-null에서 제외 |
+| TS 억제 지시자 | `@ts-expect-error` **1**(이유 1 — `confluence-studio/vite.config.ts:3`) · `@ts-ignore` **0** · `@ts-nocheck` **0** · `@ts-check` **0** · `eslint-disable` **8**(6리포, 이유 3) · **ESLint 설정 아래에서 도는 지시자 0** · `biome-ignore` **0** · `oxlint-disable` **0** |
+| Rust `unsafe` | **28**(전부 block — `fn`/`impl`/`trait` 0) = 프로덕션 **10**·테스트 **18** · 정확한 `// SAFETY:` 동반 **10**(프로덕션 3·테스트 7) · 소문자 `// Safety:` 1(`discover.rs:77`) 포함 시 11 · SAFETY 없는 프로덕션 **7**·테스트 **11** |
+| Rust `#[allow]` | **19**(outer 프로덕션 15·outer 테스트 3·inner 테스트 1) · 항목 `dead_code` **9**·`unreachable_code` **3**·`clippy::*` **7**(`await_holding_lock` 2·`too_many_arguments` 2·`cmp_owned` 1·`new_without_default` 1·`type_complexity` 1) · 이유 주석 **8/19** |
+| Rust `unwrap`·`expect` | `#[cfg(test)]` 경계 분리: `.unwrap()` 프로덕션 **51**·테스트 **1,989**(합계 2,040), `.expect()` 프로덕션 **26**·테스트 **129**(합계 155) · EP 46(프로덕션 62·25, 테스트 1,978·128)과 합계 동일 |
+| Python | `# type: ignore` **25**(전부 오류 코드 명시, `cme_backend.py` 22) · `# noqa` **11**(전부 규칙 명시·이유 3) · `typing.Any` **133**(프로덕션 68·스크립트 54·테스트 11, 9파일) · `typing.cast` **0**(`ctypes.cast` 1은 오탐) |
+| tsconfig·밀도 | tsconfig 리포 **19** · `strict` **19/19**(명시 18 + Astro 프리셋 1) · `noUncheckedIndexedAccess` 7 · `exactOptionalPropertyTypes` 1 · 프로덕션 탈출구(any+as+`!`) **950** · 1,000줄당 최대 `agent-eye` **22.0**·중앙값 **11.2**·최소 `confluence-studio` **1.1** |
+| 판정 | 후보 **69** = 실제 **43**(**P1 0**·P2 **16**·P3 **27**) + 정당한 탈출구·오탐 **26** · `[CITE]` 69줄·`[EVIDENCE]` 69/69 `ok` |
+| 검증 | `[CHECK]` **104/104 True** · `PYTHONHASHSEED` 0·1·42·12345 출력 sha256 동일(`d14931f6…`) · 본문 `repo/path:line` 인용 실존 대조 bad 0 |
+
+표에서 먼저 읽히는 다섯 가지입니다. 첫째, **`any`는 적다** — 프로덕션 전체에서 46곳이고 세 리포(`agent-lounge`·`agent-ball`·`ballroom`)에만 있습니다. 둘째, **`as`와 `!`이 많다** — `as` 단언 1,346곳 중 프로덕션 720곳(`as any` 6 포함), 비-null `!` 프로덕션 190곳으로 "any 없이도 타입을 누르는 자리"가 훨씬 많습니다. 셋째, **억제 지시자는 거의 없다** — `@ts-ignore` 0, `biome-ignore` 0, `oxlint-disable` 0, `@ts-expect-error` 1, `eslint-disable` 8. 넷째, **그 8개의 `eslint-disable`이 전부 ESLint 없는 리포에 있다** — 린트 CI가 도는 곳은 `notify-action-hub` 하나뿐인데 거기엔 억제가 없습니다. 다섯째, **Rust 안전성 주석은 `unsafe`의 절반도 못 따라간다** — 28곳 중 정확한 `// SAFETY:`는 10곳(프로덕션 3/10)입니다.
+
+## 2. 수집 범위와 재현 명령 — 29개 SHA 핀과 단일 스크립트
+
+출발점은 2026-12-24 18시 15분경 KST 시점의 `developjik` 공개·비포크 리포 **29개**(아카이브 1 `Classy` 포함)입니다. EP 62 스냅샷(12-24 15:15 KST)과 비교하면 `developjik.dev` `2392f1a` → `b4f8e34`(EP 62 글 머지)와 `developjik` `c950b0a` → `63edaff`(3D 잔디 그래프 갱신) 두 곳만 바뀌었고, 코드 코퍼스 수치는 그대로입니다.
+
+```bash
+# 1) 이 글의 스냅샷: 리포별 기본 브랜치와 HEAD SHA (2026-12-24 18:15 KST)
+cat > pinned-repos.txt <<'EOF'
+Classy master eb87864ca6ac9245e21f66ce30be55574907812a
+agent-ball main 95bc496820801ec09b66890451dd5ca69dd845a2
+agent-eye main dc86884796a2bc700fdcee531bc48e3a5dd9f428
+agent-lounge main 8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f
+agent-ui-guard main 86d511f219573bf60c3946746cb930a47098bf9c
+agentleak main e6c19f5e38950470107a8584e334a4fc46bf0cc8
+assignment-map main fd6631e765e9685eccd744481e21e2344294d23e
+ballroom main a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486
+confluence-export-desktop main 4b1e054d894281c0a0098aa41b4836e5b43a53cc
+confluence-studio master f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20
+damon-agent-core main 236f04186b986d283585db09288968d367953dd5
+damon-chat-desk main bbf0d746a28b3aeb8925fae174d55ff51c48997b
+developjik main 63edaff434fee780cb67d59337150707fe6690c2
+developjik-bootcamp-archives main adce651737807d20fd973931be7f5a5a320e80c1
+developjik-examy-archives main 99fe03bb430bee29222ee3af284561ef5e8d2a97
+developjik.dev main b4f8e340fda6a0d52ede04a32ed0d6f856965cb7
+harness-bench main 00d4c266b490ed4900c60e0fb61ec9e845d934de
+homebrew-tap main a12e9e9f382df2e3af51620fac792b7544095235
+ksponco-goldentime main d9e44e0534379de4ae3454fd7a758156fe02bee5
+livesay main d2d3ccf2a4b350097196e2e6d6f66266467a39cd
+mcp-dual main 04d2c82d3374d8e19588130e871ff0944d3db3af
+notify-action-hub main 59c230fc39b71edbba17ea3800c38bc52fd1b87b
+plugin main 8ce937efe84e85e741d9947b37480fae8a8eda41
+plugin-tools main 824245d8aa4b634caedb933992c80880eb2647a9
+proofshot main f5bb449570780ffe76531b7006af9396404b9800
+skelekit main 97435800281597b24ca860157dd8777244178c52
+spec-studio main 6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396
+sqlite-graph-mcp main 45db35bb83edd02b7fc74304a685ffc55417d4f6
+streamscope main cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1
+# measured_at 2026-12-24 18:15 KST
+EOF
+
+# 2) 각 리포를 핀한 SHA로 얕게 클론 (repos/<이름>/)
+while read -r name branch sha; do
+  case "$name" in \#*|"") continue;; esac
+  git init -q "repos/$name"
+  git -C "repos/$name" remote add origin "https://github.com/developjik/$name.git"
+  git -C "repos/$name" fetch -q --depth 1 origin "$sha"
+  git -C "repos/$name" checkout -q "$sha"
+done < pinned-repos.txt
+
+# 3) 단일 스크립트 실행 — 아래 python 블록을 ep63_audit.py로 저장
+python3 ep63_audit.py > audit_out.txt
+```
+
+아래가 이 글의 모든 수치를 만든 감사 스크립트(**1,115줄**, 표준 라이브러리만 사용 — `collections`·`json`·`pathlib`·`re`·`subprocess`)입니다. 핵심은 여섯 가지입니다.
+
+1. **마스킹 후 스캔**(`mask_js`·`mask_rust`·`mask_py`) — 주석·문자열·정규식 리터럴 내용을 공백으로 바꾼 사본에서 신호를 셉니다(길이·줄바꿈 유지, 템플릿 리터럴의 `${...}` 식은 코드로 남김). 정규식 리터럴 판정은 앞 토큰을 보는 `re.search`로 고쳐(EP 62의 `re.match`는 40자 창의 첫 글자만 봐서 대부분의 정규식 리터럴을 놓쳤습니다) `agentleak/src/score/patterns.ts:34`의 정규식 속 `any` 같은 것을 걸러냅니다. 덕분에 `assignment-map/web/src/data/guides.generated.json:288`의 `@ts-ignore` 문자열이나 주석 속 `unsafe`, 테스트 이름 속 `as any`가 0건으로 빠집니다. `import { a as b } from '...'` 선언 안의 `as` 별칭 54개도 import 선언 스팬을 정확히 잡아 단언에서 제외하고, `Classy`의 vendored 번들 2파일은 분석 풀에서 뺍니다(`VENDOR_EXTRA`).
+2. **JS/TS 탈출구 분류**(`RE_ANY_WORD`·`RE_AS`·`RE_NONNULL`·`RE_DEFINITE`) — `any` 키워드를 단어 위치로 분류해 `: any` 115, 제네릭 괄호(`<`, `,`) 안 any 8, `as any` 65를 `any` 타입 188로 묶습니다. `as` 단언은 `as const` 250·`as any` 65·`as unknown as` 90·객체 타입 `as {` 203·튜플 `as [` 6·괄호 타입 `as (` 7·식별자 타입 975로 나눕니다(`as unknown as X`는 첫 `as unknown`에서 한 번만 세고 뒤의 `as X`는 흡수). 비-null `!`은 식별자·`)`·`]`·`$` 뒤의 `!`(단 `!=` 제외) 중 확정 할당 단언(`let x!: T` 5곳)을 뺀 752를 셉니다.
+3. **억제 지시자 스캐너**(`RE_TS_DIR`·`RE_ESLINT_DIR`·`RE_OTHER_DIR`·`repo_linters`) — `@ts-*`/`eslint-disable`/`biome-ignore`/`oxlint-disable`을 주석 줄에서 세고, 이유 동반(`-- 이유` 또는 직전 주석 줄)과 그 리포에 실제 ESLint/Biome/oxlint 설정·의존성이 있는지(`live`)를 함께 판정합니다. `under_eslint_config 0`이 이 스캔의 핵심 결과입니다.
+4. **Rust 안전성 스캐너**(`RE_UNSAFE`·`RE_ALLOW`·`RE_UNWRAP`·`rust_cfg_test_spans`) — `unsafe` 사이트마다 종류(block/fn/impl/trait)와 프로덕션/테스트를 나누고, `unsafe` 줄 포함 위로 3줄 창에서 정확한 `// SAFETY:`(대소문자 구분)와 소문자 `// Safety:`를 따로 찾습니다. `#[allow(...)]`는 inner/outer·항목·이유를, `.unwrap()`/`.expect()`는 `#[cfg(test)]` 블록 스팬을 테스트로 분리해 셉니다.
+5. **Python 억제 스캐너**(`RE_TYPE_IGNORE`·`RE_NOQA`·`RE_ANY`·`RE_CAST_CALL`) — `# type: ignore[code]`와 `# noqa: RULE`의 코드·규칙 명시 여부, `typing.Any` 사용 횟수, `from typing import cast`가 있는 파일에서만 `cast(`를 셉니다(`ctypes.cast` 1건은 따로 분리).
+6. **후보·증거·지표 어설션**(`CANDIDATES`·`[CITE]`·`[EVIDENCE]`·`[CHECK]`) — 결함·위험 후보 69건을 `(판정, repo, path:line, 줄에 있어야 할 토큰, 설명)`으로 고정해 `[CITE]`로 출력하고, `[EVIDENCE]`가 그 줄에 토큰이 실제로 있는지 다시 읽어 확인합니다(`ok` 69/69). `[CHECK]` **104개**는 스크립트가 계산한 지표를 고정 상수와 비교하는 **지표 어설션**입니다(본문·표를 직접 읽어 대조하지는 않으므로, 본문 수치는 이 출력과 별도로 대조해 확인했습니다). 하나라도 `False`면 `sys.exit(1)`로 종료 코드 1이 됩니다.
+
+그대로 추출해 실행하면 §18에 인용한 **338줄** 출력이 같은 순서로 나옵니다.
+
+```python
+#!/usr/bin/env python3
+"""EP 63 — 타입 탈출구·억제 지시자 횡단 실측
+(developjik 공개·비포크 29개 리포, HEAD SHA 핀).
+
+repos/<이름>/ 에 29개 리포가 pinned-repos.txt의 커밋으로 체크아웃돼 있다고 가정한다.
+Python 3.12 표준 라이브러리만 쓴다.  실행: python3 ep63_audit.py
+출력은 같은 입력이면 항상 같다(PYTHONHASHSEED 무관: 정렬된 순회·정렬된 출력만 쓴다).
+
+측정하는 것
+  JS/TS : `: any` · `<any>` · `as any` · `as unknown as` · 기타 `as <Type>`(as const 분리) ·
+          비-null `!` · `@ts-ignore`/`@ts-expect-error`/`@ts-nocheck` ·
+          eslint-disable / biome-ignore / oxlint-disable (이유 동반 여부)
+  Rust  : unsafe 블록/함수/impl/trait 과 `// SAFETY:` 주석 동반 ·
+          `#[allow(...)]`/`#![allow(...)]` 항목 분포 ·
+          `.unwrap()`/`.expect()` 프로덕션 vs 테스트(인라인 #[cfg(test)] 분리)
+  Python: `# type: ignore`(코드 명시) · `# noqa`(규칙 명시) · `typing.Any` · `typing.cast`
+  설정  : tsconfig strict 수준과 리포별 타입 탈출구 밀도(1,000줄당)
+  판정  : 결함·위험 후보(P1/P2/P3)와 정당한 탈출구/오탐
+"""
+import collections
+import json
+import pathlib
+import re
+import subprocess
+import sys
+
+ROOT = pathlib.Path('repos')
+PIN = pathlib.Path('pinned-repos.txt')
+PINNED = {}
+MEASURED_AT = '?'
+for _line in PIN.read_text(encoding='utf-8').splitlines():
+    _line = _line.strip()
+    if not _line:
+        continue
+    if _line.startswith('#'):
+        if _line.startswith('# measured_at'):
+            MEASURED_AT = _line.split('# measured_at', 1)[1].strip()
+        continue
+    _name, _branch, _sha = _line.split()
+    PINNED[_name] = (_branch, _sha)
+REPOS = sorted(PINNED)
+
+# ---------------------------------------------------------------------------
+# 벤더·생성물 제외와 버킷 기준 (EP 51~62 와 같은 규칙)
+# ---------------------------------------------------------------------------
+VENDOR = re.compile(r'(^|/)(dist|coverage|node_modules|target)/|\.min\.js$|(^|/)public/app/assets/')
+# Classy에 커밋된 vendored WebRTC 번들 2파일 — 코퍼스 수치(EP 57~62)에는 넣고 분석용 JS에서만 뺀다
+VENDOR_EXTRA = {('Classy', 'public/js/RTC_Socket.js'), ('Classy', 'public/js/RTC_Multiconnection.js')}
+TEST_PATH = re.compile(r'(^|/)(test|tests|__tests__|__mocks__|e2e|bombadil|converter-tests|fixtures?)(/|$)', re.I)
+TEST_FILE = re.compile(r'(^|/)(test_[^/]+\.py|[^/]+_test\.py|test-[^/]+\.py)$|\.(test|spec)\.[cm]?[jt]sx?$')
+SCRIPT_PATH = re.compile(r'(^|/)(scripts|tools|examples|\.agents|\.github/scripts)/|^bin/|(^|/)build\.mjs$')
+DEMO_PATH = re.compile(r'(^|/)(demo|demos|sites)/')
+DOC_EXT = {'.md', '.mdx', '.txt', '.rst'}
+CODE_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.rs', '.py',
+            '.html', '.htm', '.astro', '.vue', '.svelte'}
+JS_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'}
+BINARY_EXT = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.woff', '.woff2', '.ttf', '.otf',
+              '.pdf', '.wasm', '.zip', '.lock', '.map', '.svg', '.mp3', '.mp4', '.wav',
+              '.eot', '.mov', '.webm', '.gz', '.tar', '.db', '.sqlite', '.sqlite3', '.o', '.rlib'}
+
+
+def bucket_of(rel):
+    if TEST_PATH.search(rel) or TEST_FILE.search(rel):
+        return 'test'
+    if pathlib.Path(rel).suffix.lower() in DOC_EXT:
+        return 'doc'
+    if SCRIPT_PATH.search(rel):
+        return 'script'
+    if DEMO_PATH.search(rel):
+        return 'demo'
+    return 'prod'
+
+
+def git(repo, *args):
+    return subprocess.run(['git', '-C', str(ROOT / repo), *args],
+                          capture_output=True, text=True).stdout
+
+
+def tracked(repo):
+    return [f for f in git(repo, 'ls-files', '-z').split('\0') if f]
+
+
+def read(repo, rel):
+    return (ROOT / repo / rel).read_text(encoding='utf-8-sig', errors='replace')
+
+
+def sorted_counts(counter):
+    return dict(sorted(counter.items(), key=lambda kv: (-kv[1], kv[0])))
+
+
+def count_lines(text):
+    return text.count('\n') + (0 if text.endswith('\n') or text == '' else 1)
+
+
+# ---------------------------------------------------------------------------
+# 코퍼스 수집
+# ---------------------------------------------------------------------------
+ALL_TRACKED = {}
+FILES = {}
+TEXTS = {}
+NONFILES = []
+for _r in REPOS:
+    _tr = tracked(_r)
+    ALL_TRACKED[_r] = _tr
+    for _rel in _tr:
+        if not _rel or VENDOR.search(_rel):
+            continue
+        _p = ROOT / _r / _rel
+        if not _p.is_file():
+            NONFILES.append(f'{_r}/{_rel}')
+            continue
+        FILES[(_r, _rel)] = bucket_of(_rel)
+        if pathlib.Path(_rel).suffix.lower() not in BINARY_EXT:
+            TEXTS[(_r, _rel)] = read(_r, _rel)
+
+CODE = {k: v for k, v in TEXTS.items() if pathlib.Path(k[1]).suffix.lower() in CODE_EXT}
+JS_ALL = {k: v for k, v in CODE.items() if pathlib.Path(k[1]).suffix.lower() in JS_EXT}
+RS = {k: v for k, v in CODE.items() if k[1].endswith('.rs')}
+PY = {k: v for k, v in CODE.items() if k[1].endswith('.py')}
+
+
+def bucket_counts(keys):
+    return dict(sorted(collections.Counter(FILES[k] for k in keys).items(), key=lambda kv: (-kv[1], kv[0])))
+
+
+# ===========================================================================
+# 0) 범위와 SHA 검증
+# ===========================================================================
+bad_pin = [r for r in REPOS if git(r, 'rev-parse', 'HEAD').strip() != PINNED[r][1]]
+tracked_total = sum(len(ALL_TRACKED[r]) for r in REPOS)
+buckets = collections.Counter(FILES.values())
+code_b = bucket_counts(CODE)
+code_lines = sum(count_lines(v) for v in CODE.values())
+code_bytes = sum(len(v.encode('utf-8')) for v in CODE.values())
+# 원본 파일 크기 — BOM·CRLF 보존(os의 read_bytes)
+code_bytes_raw = sum(len((ROOT / k[0] / k[1]).read_bytes()) for k in CODE)
+print(f'[SCOPE] measured_at {MEASURED_AT} | pinned repos {len(REPOS)} | HEAD SHA verified {len(REPOS) - len(bad_pin)}/{len(REPOS)} | mismatch {sorted(bad_pin)}')
+print(f'[SCOPE] tracked files {tracked_total} | non-vendor entries {sum(buckets.values()) + len(NONFILES)} '
+      f'(files {sum(buckets.values())}, submodule dirs {len(NONFILES)}) | buckets {sorted_counts(buckets)}')
+print(f'[SCOPE] code files {len(CODE)} {code_b} | lines {code_lines} | bytes_normalized {code_bytes} | '
+      f'bytes_raw {code_bytes_raw} (bom+crlf delta {code_bytes_raw - code_bytes})')
+print(f'[SCOPE] JS/TS {len(JS_ALL)} {bucket_counts(JS_ALL)} | Rust {len(RS)} {bucket_counts(RS)} | Python {len(PY)} {bucket_counts(PY)}')
+
+# ===========================================================================
+# 마스킹 — 주석·문자열 내용을 공백으로 바꾼다(길이·줄바꿈 유지)
+# ===========================================================================
+
+
+def mask_js(text):
+    out = list(text)
+    i = 0
+    n = len(text)
+    while i < n:
+        c = text[i]
+        if c == '/' and i + 1 < n and text[i + 1] == '/':
+            j = text.find('\n', i)
+            j = n if j < 0 else j
+            for k in range(i, j):
+                out[k] = ' '
+            i = j
+        elif c == '/' and i + 1 < n and text[i + 1] == '*':
+            j = text.find('*/', i + 2)
+            j = n if j < 0 else j + 2
+            for k in range(i, j):
+                if text[k] != '\n':
+                    out[k] = ' '
+            i = j
+        elif c in '\'"':
+            q = c
+            j = i + 1
+            while j < n:
+                if text[j] == '\\':
+                    j += 2
+                    continue
+                if text[j] == q:
+                    j += 1
+                    break
+                if text[j] == '\n':
+                    break
+                j += 1
+            for k in range(i + 1, min(j - 1, n)):
+                if text[k] != '\n':
+                    out[k] = ' '
+            i = j
+        elif c == '`':
+            # 템플릿 리터럴: 리터럴 부분만 마스킹하고 ${...} 식 안의 코드는 남긴다
+            out[i] = ' '
+            j = i + 1
+            while j < n:
+                if text[j] == '\\':
+                    out[j] = ' '
+                    if j + 1 < n and text[j + 1] != '\n':
+                        out[j + 1] = ' '
+                    j += 2
+                    continue
+                if text[j] == '`':
+                    out[j] = ' '
+                    j += 1
+                    break
+                if text[j] == '$' and j + 1 < n and text[j + 1] == '{':
+                    depth = 1
+                    k = j + 2
+                    while k < n and depth > 0:
+                        if text[k] == '{':
+                            depth += 1
+                        elif text[k] == '}':
+                            depth -= 1
+                        k += 1
+                    inner = text[j + 2:k - 1]
+                    out[j] = out[j + 1] = out[k - 1] = ' '
+                    inner_masked = mask_js(inner)
+                    for idx, ch in enumerate(inner_masked):
+                        out[j + 2 + idx] = ch
+                    j = k
+                    continue
+                if text[j] != '\n':
+                    out[j] = ' '
+                j += 1
+            i = j
+        elif c == '/' and i + 1 < n and text[i + 1] not in '/*' and re.search(r'[=(,:\[\]!&|?{;\n]\s*$', text[max(0, i - 40):i]):
+            j = i + 1
+            cls = False
+            while j < n:
+                if text[j] == '\\':
+                    j += 2
+                    continue
+                if text[j] == '[':
+                    cls = True
+                elif text[j] == ']':
+                    cls = False
+                elif text[j] == '/' and not cls:
+                    j += 1
+                    break
+                elif text[j] == '\n':
+                    break
+                j += 1
+            for k in range(i + 1, min(j - 1, n)):
+                out[k] = ' '
+            i = j
+        else:
+            i += 1
+    return ''.join(out)
+
+
+def mask_rust(text):
+    out = list(text)
+    i = 0
+    n = len(text)
+    while i < n:
+        c = text[i]
+        if c == '/' and i + 1 < n and text[i + 1] == '/':
+            j = text.find('\n', i)
+            j = n if j < 0 else j
+            for k in range(i, j):
+                out[k] = ' '
+            i = j
+        elif c == '/' and i + 1 < n and text[i + 1] == '*':
+            j = text.find('*/', i + 2)
+            j = n if j < 0 else j + 2
+            for k in range(i, j):
+                if text[k] != '\n':
+                    out[k] = ' '
+            i = j
+        elif c == 'r' and i + 1 < n and text[i + 1] in '#"':
+            m = re.match(r'r(#*)"', text[i:])
+            if m:
+                hashes = m.group(1)
+                end = text.find('"' + hashes, i + len(m.group(0)))
+                j = n if end < 0 else end + len(hashes) + 1
+                for k in range(i, j):
+                    if text[k] != '\n':
+                        out[k] = ' '
+                i = j
+                continue
+            i += 1
+        elif c == '"':
+            j = i + 1
+            while j < n:
+                if text[j] == '\\':
+                    j += 2
+                    continue
+                if text[j] == '"':
+                    j += 1
+                    break
+                j += 1
+            for k in range(i + 1, min(j - 1, n)):
+                if text[k] != '\n':
+                    out[k] = ' '
+            i = j
+        elif c == "'":
+            m = re.match(r"'(?:\\.[^']*|[^'\\])'", text[i:])
+            if m:
+                i += len(m.group(0))
+                continue
+            i += 1
+        else:
+            i += 1
+    return ''.join(out)
+
+
+def mask_py(text):
+    out = list(text)
+    i = 0
+    n = len(text)
+    while i < n:
+        c = text[i]
+        if c == '#':
+            j = text.find('\n', i)
+            j = n if j < 0 else j
+            for k in range(i, j):
+                out[k] = ' '
+            i = j
+        elif text.startswith('"""', i) or text.startswith("'''", i):
+            q = text[i:i + 3]
+            j = text.find(q, i + 3)
+            j = n if j < 0 else j + 3
+            for k in range(i, j):
+                if text[k] != '\n':
+                    out[k] = ' '
+            i = j
+        elif c in '"\'':
+            j = i + 1
+            while j < n:
+                if text[j] == '\\':
+                    j += 2
+                    continue
+                if text[j] == c:
+                    j += 1
+                    break
+                if text[j] == '\n':
+                    break
+                j += 1
+            for k in range(i + 1, min(j - 1, n)):
+                if text[k] != '\n':
+                    out[k] = ' '
+            i = j
+        else:
+            i += 1
+    return ''.join(out)
+
+
+def match_close(masked, start, open_ch, close_ch):
+    depth = 0
+    for i in range(start, len(masked)):
+        if masked[i] == open_ch:
+            depth += 1
+        elif masked[i] == close_ch:
+            depth -= 1
+            if depth == 0:
+                return i
+    return -1
+
+
+def rust_cfg_test_spans(masked):
+    """Rust 파일 안 `#[cfg(test)] mod/fn { ... }` 블록의 (start, end) 목록."""
+    spans = []
+    for mt in re.finditer(r'#\[cfg\([^\]]*\btest\b[^\]]*\)\]', masked):
+        m2 = re.match(r'\s*(?:pub(?:\([^)]*\))?\s+)?(?:mod|fn)\s+\w+[^{;]*\{', masked[mt.end():mt.end() + 400])
+        if not m2:
+            continue
+        b = mt.end() + m2.end() - 1
+        e = match_close(masked, b, '{', '}')
+        if e > 0:
+            spans.append((mt.start(), e + 1))
+    spans.sort()
+    merged = []
+    for a, b in spans:
+        if merged and a <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], b))
+        else:
+            merged.append([a, b])
+    return [tuple(x) for x in merged]
+
+
+# 파일별 마스킹 사본 (Classy vendored 2파일은 분석용 JS에서 제외 — EP 57~60 규칙)
+JS_FILES = {}
+JS_EXCLUDED = []
+for _k in sorted(JS_ALL):
+    if _k in VENDOR_EXTRA:
+        JS_EXCLUDED.append(f'{_k[0]}/{_k[1]}')
+        continue
+    JS_FILES[_k] = dict(raw=JS_ALL[_k], masked=mask_js(JS_ALL[_k]), bucket=FILES[_k],
+                        lines=count_lines(JS_ALL[_k]))
+print(f'[SCOPE] analysis JS/TS {len(JS_FILES)} {bucket_counts(JS_FILES)} | excluded vendored {len(JS_EXCLUDED)} {JS_EXCLUDED}')
+RS_FILES = {}
+for _k in sorted(RS):
+    _m = mask_rust(RS[_k])
+    RS_FILES[_k] = dict(raw=RS[_k], masked=_m, bucket=FILES[_k], spans=rust_cfg_test_spans(_m),
+                        lines=count_lines(RS[_k]))
+PY_FILES = {}
+for _k in sorted(PY):
+    PY_FILES[_k] = dict(raw=PY[_k], masked=mask_py(PY[_k]), bucket=FILES[_k],
+                        lines=count_lines(PY[_k]))
+
+
+def line_of(text, pos):
+    return text.count('\n', 0, pos) + 1
+
+
+# ===========================================================================
+# 1) JS/TS — any · as 단언 · 비-null !
+# ===========================================================================
+RE_ANY_WORD = re.compile(r'\bany\b')
+RE_AS_PRE = re.compile(r'\bas\s+$')
+RE_COLON_PRE = re.compile(r':\s*$')
+RE_ANGLE_PRE = re.compile(r'[<,]\s*$')
+RE_MEMBER_PRE = re.compile(r'\.\s*$')
+RE_AS = re.compile(r'\bas\s+(\{|\[|\(|[A-Za-z_$][\w$]*)')
+RE_AS_TOKEN = re.compile(r'\bas\b')
+RE_DOUBLE_AS = re.compile(r'\s+as\b')
+RE_SATISFIES = re.compile(r'\bsatisfies\b')
+RE_NONNULL = re.compile(r'(?<=[\w\)\]\$])!(?![=])')
+RE_DEFINITE = re.compile(r'\b(?:let|var|const)\s+[A-Za-z_$][\w$]*\s*!(?=\s*:)')
+# import/export ... from '...' 선언만 정확히 — 여기 안의 `as`는 별칭이지 단언이 아니다
+RE_IMPORT_DECL = re.compile(
+    r'^[ \t]*(?:'
+    r'import\s+(?:type\s+)?(?:[\w$]+\s*,?\s*)?(?:\*\s*(?:as\s+[\w$]+)?|\{[^}]*\})?\s*from\s*[\'"][^\'"]+[\'"]'
+    r'|export\s+(?:type\s+)?(?:\*(?:\s+as\s+[\w$]+)?|\{[^}]*\})\s*from\s*[\'"][^\'"]+[\'"]'
+    r'|import\s*[\'"][^\'"]+[\'"]'
+    r'|import\s+[\w$]+\s*=\s*require\([^)]*\)'
+    r')[ \t]*;?', re.M)
+
+
+def import_spans(raw):
+    return [(m.start(), m.end()) for m in RE_IMPORT_DECL.finditer(raw)]
+
+
+def inside_spans(pos, spans):
+    for a, b in spans:
+        if a <= pos < b:
+            return True
+    return False
+
+
+# any 타입 사용을 단어 위치로 분류: `: any` / `as` 뒤 / 제네릭 괄호(<, ,) 안 — `.any(`(expect.any) 같은 멤버는 제외
+js_any = collections.Counter()           # 분류별 합계
+js_any_scope = collections.defaultdict(collections.Counter)
+js_as = {'const': 0, 'any': 0, 'double': 0, 'object': 0, 'tuple': 0, 'paren': 0, 'other': 0, 'alias_excluded': 0}
+js_as_scope = collections.defaultdict(collections.Counter)
+js_nonnull = collections.Counter()
+js_nonnull_files = set()
+js_definite = collections.Counter()
+js_satisfies = 0
+# 리포별 프로덕션(prod) 탈출구
+per_repo_esc = collections.defaultdict(lambda: collections.Counter())
+
+for _k in sorted(JS_FILES):
+    _v = JS_FILES[_k]
+    _t = _v['masked']
+    _b = _v['bucket']
+    _repo = _k[0]
+    # 확정 할당 단언(`let x!: T`)은 비-null `!`에서 뺀다
+    _def_pos = set()
+    for _m in RE_DEFINITE.finditer(_t):
+        _def_pos.add(_m.end() - 1)
+        js_definite[_b] += 1
+    # any 키워드 단어 위치 분류
+    for _m in RE_ANY_WORD.finditer(_t):
+        _pre = _t[max(0, _m.start() - 30):_m.start()]
+        if RE_AS_PRE.search(_pre):
+            _cat = 'as_any'
+            js_as['any'] += 1
+            js_as_scope['any'][_b] += 1
+            if _b == 'prod':
+                per_repo_esc[_repo]['any'] += 1
+        elif RE_COLON_PRE.search(_pre):
+            _cat = 'colon_any'
+            if _b == 'prod':
+                per_repo_esc[_repo]['any'] += 1
+        elif RE_ANGLE_PRE.search(_pre):
+            _cat = 'angle_any'
+            if _b == 'prod':
+                per_repo_esc[_repo]['any'] += 1
+        elif RE_MEMBER_PRE.search(_pre):
+            _cat = 'member_any'          # expect.any(...) 같은 메서드
+        else:
+            _cat = 'other_any'
+        js_any[_cat] += 1
+        js_any_scope[_cat][_b] += 1
+    _spans = import_spans(_v['raw'])
+    _skip_until = -1
+    for _m in RE_AS.finditer(_t):
+        if _m.start() < _skip_until:
+            continue
+        if inside_spans(_m.start(), _spans):
+            js_as['alias_excluded'] += 1
+            continue
+        _tok = _m.group(1)
+        if _tok == 'const':
+            _acat = 'const'
+        elif _tok == 'any':
+            _acat = None             # any 키워드 분류에서 이미 as_any로 셈
+        elif _tok == 'unknown' and RE_DOUBLE_AS.match(_t, _m.end()):
+            _acat = 'double'
+            _m2 = RE_AS_TOKEN.search(_t, _m.end())
+            _skip_until = _m2.end() if _m2 else _m.end()
+        elif _tok == '{':
+            _acat = 'object'
+        elif _tok == '[':
+            _acat = 'tuple'
+        elif _tok == '(':
+            _acat = 'paren'
+        else:
+            _acat = 'other'
+        if _acat is not None:
+            js_as[_acat] += 1
+            js_as_scope[_acat][_b] += 1
+            if _acat != 'const' and _b == 'prod':
+                per_repo_esc[_repo]['as'] += 1
+    for _m in RE_SATISFIES.finditer(_t):
+        js_satisfies += 1
+    for _m in RE_NONNULL.finditer(_t):
+        if _m.start() in _def_pos:
+            continue
+        js_nonnull[_b] += 1
+        js_nonnull_files.add(_k)
+        if _b == 'prod':
+            per_repo_esc[_repo]['nonnull'] += 1
+
+js_any_total = js_any['colon_any'] + js_any['angle_any'] + js_any['as_any']
+js_as_assert = js_as['any'] + js_as['double'] + js_as['object'] + js_as['tuple'] + js_as['paren'] + js_as['other']
+print(f'[JS-ANY] type_total {js_any_total} | colon_any {js_any["colon_any"]} {sorted_counts(js_any_scope["colon_any"])} | '
+      f'angle_any {js_any["angle_any"]} {sorted_counts(js_any_scope["angle_any"])} | '
+      f'as_any {js_any["as_any"]} {sorted_counts(js_any_scope["as_any"])} | '
+      f'non_type member_any {js_any["member_any"]} other_any {js_any["other_any"]}')
+print(f'[JS-AS] as_const {js_as["const"]} | as_any {js_as["any"]} | as_unknown_as {js_as["double"]} | '
+      f'as_object {js_as["object"]} | as_tuple {js_as["tuple"]} | as_paren {js_as["paren"]} | '
+      f'as_other_type {js_as["other"]} | import_alias_excluded {js_as["alias_excluded"]} | assertions_total {js_as_assert}')
+print(f'[JS-AS-SCOPE] const {sorted_counts(js_as_scope["const"])} | any {sorted_counts(js_as_scope["any"])} | '
+      f'double {sorted_counts(js_as_scope["double"])} | object {sorted_counts(js_as_scope["object"])} | '
+      f'tuple {sorted_counts(js_as_scope["tuple"])} | paren {sorted_counts(js_as_scope["paren"])} | '
+      f'other {sorted_counts(js_as_scope["other"])}')
+print(f'[JS-NONNULL] total {sum(js_nonnull.values())} {sorted_counts(js_nonnull)} | files {len(js_nonnull_files)} | '
+      f'definite-assignment excluded {sum(js_definite.values())} {sorted_counts(js_definite)} | satisfies {js_satisfies}')
+
+# ===========================================================================
+# 2) JS/TS 억제 지시자 — 주석 안의 @ts-* · eslint-disable · biome-ignore · oxlint
+# ===========================================================================
+RE_TS_DIR = re.compile(r'//\s*(@ts-ignore|@ts-expect-error|@ts-nocheck|@ts-check)\b[ \t]*[-:]?[ \t]*(.*)$')
+RE_ESLINT_DIR = re.compile(r'(?://|/\*)\s*(eslint-disable(?:-next-line|-line)?)\b([^\n]*)$')
+RE_OTHER_DIR = re.compile(r'(?://|/\*)\s*(biome-ignore(?:-all|-start|-end)?|oxlint-disable(?:-next-line|-line)?)\b([^\n]*)$')
+ts_dirs = []
+eslint_dirs = []
+other_dirs = []
+
+for _k in sorted(JS_FILES):
+    _raw = JS_FILES[_k]['raw']
+    _lines = _raw.split('\n')
+    for _i, _line in enumerate(_lines):
+        for _m in RE_TS_DIR.finditer(_line):
+            _rest = _m.group(2).strip().strip('*/').strip()
+            ts_dirs.append(dict(repo=_k[0], rel=_k[1], line=_i + 1, kind=_m.group(1),
+                                reason=bool(_rest), text=_line.strip()))
+        for _m in RE_ESLINT_DIR.finditer(_line):
+            _rest = _m.group(2).strip().strip('*/').strip()
+            # 같은 줄의 `-- 이유` 또는 바로 위 주석 줄을 이유로 인정
+            _reason = bool(re.search(r'(?:^|\s)--\s+\S', _rest))
+            if not _reason and _i > 0:
+                _prev = _lines[_i - 1].strip()
+                if (_prev.startswith('//') or _prev.endswith('*/')) and not re.search(r'eslint-disable|@ts-', _prev):
+                    _reason = True
+            eslint_dirs.append(dict(repo=_k[0], rel=_k[1], line=_i + 1, kind=_m.group(1),
+                                    reason=_reason, text=_line.strip()))
+        for _m in RE_OTHER_DIR.finditer(_line):
+            _rest = _m.group(2).strip().strip('*/').strip()
+            other_dirs.append(dict(repo=_k[0], rel=_k[1], line=_i + 1, kind=_m.group(1),
+                                   reason=bool(_rest), text=_line.strip()))
+
+# 리포에 ESLint/Biome 설정이 있는지 (지시자가 실제로 도는 린터 아래인지)
+def repo_linters(repo):
+    out = set()
+    for _rel in ALL_TRACKED[repo]:
+        _base = pathlib.Path(_rel).name
+        if re.match(r'eslint\.config\.(?:m?[jc]?js|ts)$', _base) or _base.startswith('.eslintrc'):
+            out.add('eslint')
+        if _base in ('biome.json', 'biome.jsonc'):
+            out.add('biome')
+        if _base.startswith('.oxlintrc'):
+            out.add('oxlint')
+        if _base == 'package.json':
+            try:
+                _t = TEXTS.get((repo, _rel), '')
+                if '"eslint"' in _t:
+                    out.add('eslint-pkg')
+                if '"@biomejs/biome"' in _t:
+                    out.add('biome-pkg')
+                if '"oxlint"' in _t:
+                    out.add('oxlint-pkg')
+            except Exception:
+                pass
+    return out
+
+
+LINTERS = {r: repo_linters(r) for r in REPOS}
+ts_dir_kinds = collections.Counter(d['kind'] for d in ts_dirs)
+eslint_repos = collections.Counter(d['repo'] for d in eslint_dirs)
+eslint_live = [d for d in eslint_dirs if 'eslint' in LINTERS[d['repo']] or 'eslint-pkg' in LINTERS[d['repo']]]
+print(f'[SUPP-JS] @ts-* total {len(ts_dirs)} kinds {sorted_counts(ts_dir_kinds)} | with_reason {sum(1 for d in ts_dirs if d["reason"])}')
+print(f'[SUPP-JS] eslint-disable total {len(eslint_dirs)} | with_reason {sum(1 for d in eslint_dirs if d["reason"])} | '
+      f'repos {sorted_counts(eslint_repos)} | under_eslint_config {len(eslint_live)}')
+print(f'[SUPP-JS] biome-ignore/oxlint total {len(other_dirs)} | with_reason {sum(1 for d in other_dirs if d["reason"])}')
+for _d in ts_dirs:
+    print(f'  [TS-DIR] {_d["repo"]}/{_d["rel"]}:{_d["line"]} {_d["kind"]} reason={_d["reason"]} :: {_d["text"][:120]}')
+for _d in eslint_dirs:
+    _live = 'eslint' in LINTERS[_d['repo']] or 'eslint-pkg' in LINTERS[_d['repo']]
+    print(f'  [ESLINT-DIR] {_d["repo"]}/{_d["rel"]}:{_d["line"]} {_d["kind"]} reason={_d["reason"]} live={_live} :: {_d["text"][:120]}')
+
+# ===========================================================================
+# 3) Rust — unsafe · SAFETY · allow · unwrap/expect
+# ===========================================================================
+RE_UNSAFE = re.compile(r'\bunsafe\s*(\{|fn\b|impl\b|trait\b)')
+RE_ALLOW = re.compile(r'#(!?)\[allow\(([^)]*)\)\]')
+RE_UNWRAP = re.compile(r'\.(unwrap|expect)\s*\(')
+RE_SAFETY_EXACT = re.compile(r'//\s*SAFETY\s*:')
+RE_SAFETY_ANY = re.compile(r'//\s*safety\s*:', re.I)
+
+unsafe_sites = []
+for _k in sorted(RS_FILES):
+    _v = RS_FILES[_k]
+    _t = _v['masked']
+    _raw = _v['raw']
+    _lines = _raw.split('\n')
+    for _m in RE_UNSAFE.finditer(_t):
+        _ln = line_of(_t, _m.start())
+        _kind = {'{': 'block', 'fn': 'fn', 'impl': 'impl', 'trait': 'trait'}[_m.group(1)]
+        _in_test = _v['bucket'] == 'test' or inside_spans(_m.start(), _v['spans'])
+        _ctx = _lines[max(0, _ln - 4):_ln]  # 현재 줄 포함 위로 3줄
+        _safe_exact = any(RE_SAFETY_EXACT.search(x) for x in _ctx)
+        _safe_any = any(RE_SAFETY_ANY.search(x) for x in _ctx)
+        unsafe_sites.append(dict(repo=_k[0], rel=_k[1], line=_ln, kind=_kind,
+                                 scope='test' if _in_test else 'prod',
+                                 exact=_safe_exact, anycase=_safe_any,
+                                 text=_lines[_ln - 1].strip()))
+
+allow_attrs = []
+allow_items = collections.Counter()
+for _k in sorted(RS_FILES):
+    _v = RS_FILES[_k]
+    _t = _v['masked']
+    _raw = _v['raw']
+    _lines = _raw.split('\n')
+    for _m in RE_ALLOW.finditer(_t):
+        _ln = line_of(_t, _m.start())
+        _in_test = _v['bucket'] == 'test' or inside_spans(_m.start(), _v['spans'])
+        _inner = 'inner' if _m.group(1) == '!' else 'outer'
+        _items = [x.strip() for x in _m.group(2).split(',') if x.strip()]
+        for _it in _items:
+            allow_items[_it] += 1
+        _line = _lines[_ln - 1]
+        _after = _line[_line.find(']') + 1:] if ']' in _line else ''
+        _reason = '//' in _after
+        if not _reason and _ln > 1 and _lines[_ln - 2].strip().startswith('//'):
+            _reason = True
+        allow_attrs.append(dict(repo=_k[0], rel=_k[1], line=_ln, inner=_inner,
+                                scope='test' if _in_test else 'prod', items=_items,
+                                reason=_reason, text=_line.strip()))
+
+rust_we = collections.Counter()
+for _k in sorted(RS_FILES):
+    _v = RS_FILES[_k]
+    _t = _v['masked']
+    for _m in RE_UNWRAP.finditer(_t):
+        _kind = _m.group(1)
+        _in_test = _v['bucket'] == 'test' or inside_spans(_m.start(), _v['spans'])
+        rust_we[(_kind, 'test' if _in_test else 'prod')] += 1
+
+unsafe_kind = collections.Counter((s['kind'], s['scope']) for s in unsafe_sites)
+unsafe_with_exact = collections.Counter(s['scope'] for s in unsafe_sites if s['exact'])
+unsafe_with_any = collections.Counter(s['scope'] for s in unsafe_sites if s['anycase'])
+allow_scope = collections.Counter((a['inner'], a['scope']) for a in allow_attrs)
+print(f'[RS-UNSAFE] sites {len(unsafe_sites)} {dict(sorted(unsafe_kind.items()))} | '
+      f'SAFETY exact {sum(unsafe_with_exact.values())}/{len(unsafe_sites)} {dict(sorted(unsafe_with_exact.items()))} | '
+      f'case-insensitive {sum(unsafe_with_any.values())} | '
+      f'prod without SAFETY {sum(1 for s in unsafe_sites if s["scope"] == "prod" and not s["exact"])} | '
+      f'test without SAFETY {sum(1 for s in unsafe_sites if s["scope"] == "test" and not s["exact"])}')
+print(f'[RS-ALLOW] total {len(allow_attrs)} {dict(sorted(allow_scope.items()))} | with_reason {sum(1 for a in allow_attrs if a["reason"])} | '
+      f'items {sorted_counts(allow_items)}')
+for _s in unsafe_sites:
+    print(f'  [UNSAFE] {_s["repo"]}/{_s["rel"]}:{_s["line"]} {_s["scope"]} {_s["kind"]} SAFETY={_s["exact"]} :: {_s["text"][:110]}')
+for _a in allow_attrs:
+    print(f'  [ALLOW] {_a["repo"]}/{_a["rel"]}:{_a["line"]} {_a["scope"]} {_a["inner"]} items={",".join(_a["items"])} reason={_a["reason"]} :: {_a["text"][:110]}')
+print(f'[RS-UNWRAP] span-split unwrap prod {rust_we[("unwrap", "prod")]} test {rust_we[("unwrap", "test")]} | '
+      f'expect prod {rust_we[("expect", "prod")]} test {rust_we[("expect", "test")]}')
+
+# ===========================================================================
+# 4) Python — type: ignore · noqa · typing.Any · typing.cast
+# ===========================================================================
+RE_TYPE_IGNORE = re.compile(r'#\s*type:\s*ignore(?:\[([^\]]+)\])?')
+RE_NOQA = re.compile(r'#\s*noqa(?::\s*([A-Za-z0-9]+(?:(?:[,\s]+)[A-Za-z0-9]+)*))?')
+RE_ANY = re.compile(r'\bAny\b')
+RE_CAST_CALL = re.compile(r'\bcast\s*\(')
+
+py_type_ignore = []
+py_noqa = []
+py_any = collections.Counter()
+py_any_files = set()
+py_cast = []
+ctypes_cast = 0
+for _k in sorted(PY_FILES):
+    _v = PY_FILES[_k]
+    _raw = _v['raw']
+    _m = _v['masked']
+    _b = _v['bucket']
+    _lines = _raw.split('\n')
+    for _i, _line in enumerate(_lines):
+        for _mm in RE_TYPE_IGNORE.finditer(_line):
+            _code = (_mm.group(1) or '').strip()
+            py_type_ignore.append(dict(repo=_k[0], rel=_k[1], line=_i + 1, bucket=_b,
+                                       code=_code, has_code=bool(_code), text=_line.strip()))
+        for _mm in RE_NOQA.finditer(_line):
+            _codes = (_mm.group(1) or '').strip()
+            _reason = bool(re.search(r'\s-\s\S|\s--\s\S', _line[_mm.end():]))
+            py_noqa.append(dict(repo=_k[0], rel=_k[1], line=_i + 1, bucket=_b,
+                                codes=_codes, has_code=bool(_codes), reason=_reason,
+                                text=_line.strip()))
+    for _mm in RE_ANY.finditer(_m):
+        py_any[_b] += 1
+        py_any_files.add(_k)
+    if re.search(r'\bfrom\s+typing\s+import\b[^\n]*\bcast\b', _raw):
+        for _mm in RE_CAST_CALL.finditer(_m):
+            py_cast.append(dict(repo=_k[0], rel=_k[1], line=line_of(_m, _mm.start()),
+                                text=_lines[line_of(_m, _mm.start()) - 1].strip()))
+    for _mm in RE_CAST_CALL.finditer(_m):
+        # ctypes.cast / ast.literal_eval 등 typing.cast가 아닌 호출
+        _pre = _m[max(0, _mm.start() - 12):_mm.start()]
+        if re.search(r'ctypes\.$', _pre):
+            ctypes_cast += 1
+
+ti_code = sum(1 for d in py_type_ignore if d['has_code'])
+noqa_code = sum(1 for d in py_noqa if d['has_code'])
+print(f'[PY-SUPP] type:ignore {len(py_type_ignore)} (with_code {ti_code}, bare {len(py_type_ignore) - ti_code}) '
+      f'{sorted_counts(collections.Counter(d["bucket"] for d in py_type_ignore))} | '
+      f'noqa {len(py_noqa)} (with_rule {noqa_code}, bare {len(py_noqa) - noqa_code}, with_reason {sum(1 for d in py_noqa if d["reason"])}) '
+      f'{sorted_counts(collections.Counter(d["bucket"] for d in py_noqa))}')
+print(f'[PY-ANY] Any {sum(py_any.values())} {sorted_counts(py_any)} | files {len(py_any_files)} | '
+      f'by_repo {sorted_counts(collections.Counter(k[0] for k in py_any_files))}')
+print(f'[PY-CAST] typing.cast {len(py_cast)} | ctypes.cast (not typing) {ctypes_cast}')
+
+# ===========================================================================
+# 5) tsconfig strict 수준과 리포별 탈출구 밀도
+# ===========================================================================
+def strip_jsonc(s):
+    s = re.sub(r'//[^\n]*', '', s)
+    s = re.sub(r'/\*.*?\*/', '', s, flags=re.S)
+    s = re.sub(r',(\s*[}\]])', r'\1', s)
+    return s
+
+
+tsconfig_files = {}
+for _r in REPOS:
+    _fs = []
+    for _rel in sorted(ALL_TRACKED[_r]):
+        if VENDOR.search(_rel):
+            continue
+        if not re.search(r'(^|/)tsconfig[^/]*\.json$', _rel):
+            continue
+        if re.search(r'(^|/)(fixtures?|test|tests)/', _rel):
+            continue
+        try:
+            _d = json.loads(strip_jsonc(read(_r, _rel)))
+        except Exception:
+            _d = {}
+        _co = _d.get('compilerOptions', {}) if isinstance(_d, dict) else {}
+        _ext = _d.get('extends', '') if isinstance(_d, dict) else ''
+        _fs.append(dict(rel=_rel, co=_co, ext=str(_ext)))
+    if _fs:
+        tsconfig_files[_r] = _fs
+
+ts_repos = sorted(tsconfig_files)
+strict_repos = []
+astro_ext_repos = []
+nuia_repos = []
+exact_repos = []
+for _r in ts_repos:
+    _fs = tsconfig_files[_r]
+    _strict = any(f['co'].get('strict') is True for f in _fs)
+    _astro = any('astro/tsconfigs/strict' in f['ext'] for f in _fs)
+    if _strict or _astro:
+        strict_repos.append(_r)
+    if _astro:
+        astro_ext_repos.append(_r)
+    if any(f['co'].get('noUncheckedIndexedAccess') is True for f in _fs):
+        nuia_repos.append(_r)
+    if any(f['co'].get('exactOptionalPropertyTypes') is True for f in _fs):
+        exact_repos.append(_r)
+
+# 리포별 프로덕션 JS/TS 줄 수와 탈출구 밀도
+ts_prod_lines = collections.Counter()
+for _k in sorted(JS_FILES):
+    if JS_FILES[_k]['bucket'] == 'prod':
+        ts_prod_lines[_k[0]] += JS_FILES[_k]['lines']
+
+density_rows = []
+for _r in ts_repos:
+    _lines = ts_prod_lines.get(_r, 0)
+    _c = per_repo_esc.get(_r, collections.Counter())
+    _tot = _c.get('any', 0) + _c.get('as', 0) + _c.get('nonnull', 0)
+    _per1k = round(_tot * 1000 / _lines, 1) if _lines else 0.0
+    density_rows.append(dict(repo=_r, lines=_lines, any=_c.get('any', 0), as_cast=_c.get('as', 0),
+                             nonnull=_c.get('nonnull', 0), total=_tot, per1k=_per1k,
+                             strict=_r in strict_repos))
+density_rows.sort(key=lambda d: (-d['per1k'], d['repo']))
+
+print(f'[TSCONFIG] repos {len(ts_repos)} | strict {len(strict_repos)}/{len(ts_repos)} '
+      f'(explicit {len(strict_repos) - len(astro_ext_repos)}, astro-preset {astro_ext_repos}) | '
+      f'noUncheckedIndexedAccess {len(nuia_repos)} | exactOptionalPropertyTypes {len(exact_repos)}')
+for _d in density_rows:
+    print(f'[DENSITY] {_d["repo"]:28s} lines {_d["lines"]:6d} any {_d["any"]:3d} as {_d["as_cast"]:3d} '
+          f'nonnull {_d["nonnull"]:3d} total {_d["total"]:4d} per1k {_d["per1k"]:5.1f} strict {_d["strict"]}')
+
+# ===========================================================================
+# 6) 결함·위험 후보 판정 (P1/P2/P3 · 오탐) — 코드를 읽고 판정한 결과를 고정
+# ===========================================================================
+# (verdict, repo, rel, line, token, note)
+CANDIDATES = [
+    # ---- P2: 수정 가치 있음 ----
+    ('P2', 'agent-ball', 'src/core/linear-adapter.ts', 30, 'as any',
+     'Linear GraphQL 응답 JSON.parse 결과를 as any로 받아 수동 필드 검증(convert)에만 의존'),
+    ('P2', 'agent-ball', 'src/core/linear-adapter.ts', 57, 'raw: any',
+     '외부 API 응답을 raw: any로 받는 convert — rawIssue가 검증 결과가 아닌 원본 any를 반환'),
+    ('P2', 'agent-ball', 'src/core/linear-adapter.ts', 74, 'filter: any',
+     'GraphQL IssueFilter 객체가 any — 오타 필터도 캐스팅에선 통과'),
+    ('P2', 'agent-lounge', 'core/http.ts', 129, 'Promise<any>',
+     'readJson()이 모든 API 요청 본문을 Promise<any>로 반환 — 스키마 검증 없이 핸들러로'),
+    ('P2', 'agent-lounge', 'core/http.ts', 178, 'Record<string, any>',
+     'obj() 헬퍼가 요청 본문을 Record<string, any>로만 좁힘 — 본문 타입 계약 부재'),
+    ('P2', 'streamscope', 'src/trace.ts', 56, 'as unknown as',
+     'JSONL 메타 레코드를 record.kind 확인만 하고 Trace[meta]로 이중 단언'),
+    ('P2', 'streamscope', 'src/trace.ts', 60, 'as unknown as',
+     'JSONL 프레임을 t_ms/seq/event 존재만 보고 TraceFrame으로 이중 단언'),
+    ('P2', 'sqlite-graph-mcp', 'src/query.ts', 66, 'as unknown as GraphNode[]',
+     'SQLite 행을 decodeNode 전에 GraphNode[]로 이중 단언하고 row as never로 다시 단언'),
+    ('P2', 'spec-studio', 'packages/store/src/publish-record.ts', 134, 'as unknown as PublishRow',
+     'sqlite-store의 중앙 oneRow<T> 헬퍼를 두고 publish-record는 직접 PublishRow로 단언'),
+    ('P2', 'confluence-export-desktop', 'src/confluence_sync_tool/cme_backend.py', 125, '# type: ignore[index]',
+     'cme_backend.py 한 파일에 # type: ignore 22개 — DEFAULT_CME_CONFIG가 dict[str, object]라 중첩 접근을 억제'),
+    ('P2', 'damon-agent-core', 'src/backend/transport.rs', 94, 'unsafe {',
+     'Win32 Job Object unsafe 블록에 // SAFETY: 주석 없음(함수 문서 주석만 있음)'),
+    ('P2', 'damon-agent-core', 'src/backend/transport.rs', 120, 'unsafe { CloseHandle',
+     'CloseHandle unsafe 블록에 // SAFETY: 주석 없음'),
+    ('P2', 'damon-agent-core', 'src/backend/transport.rs', 344, 'unsafe {',
+     '프로세스 그룹 kill(-pid) unsafe 블록에 // SAFETY: 주석 없음(일반 주석만)'),
+    ('P2', 'damon-agent-core', 'src/backend/registry.rs', 432, 'unsafe {',
+     'RegGetValueW unsafe 블록에 // SAFETY: 주석 없음'),
+    ('P2', 'damon-agent-core', 'src/cli_lifecycle.rs', 166, 'unsafe {',
+     'kill_tree safe 래퍼 안 libc::kill unsafe 블록에 // SAFETY: 주석 없음'),
+    ('P2', 'damon-agent-core', 'src/mcp_inventory.rs', 1022, 'unsafe {',
+     'kill(-pid) unsafe 블록에 // SAFETY: 주석 없음'),
+    # ---- P3: 위생·낮은 가치 ----
+    ('P3', 'agent-ball', 'src/core/linear-adapter.ts', 63, 'Promise<any>',
+     'rawIssue 반환형 Promise<any> — convert가 검증하지만 호출부는 any를 씀'),
+    ('P3', 'agent-ball', 'src/core/linear-adapter.ts', 90, 'raw: any',
+     'comment()도 raw: any — convert와 같은 패턴'),
+    ('P3', 'agent-lounge', 'runtime/pg.ts', 13, '(pg as any).types',
+     'pg CommonJS 기본 내보내기의 types 접근을 as any로 — 타입 선언으로 대체 가능'),
+    ('P3', 'agent-lounge', 'src/cli.ts', 12, 'as any',
+     'CLI 오류 출력에서 (json as any).error — 응답 타입 없음'),
+    ('P3', 'agent-lounge', 'src/cli.ts', 13, 'as any',
+     'api()가 응답을 any로 반환'),
+    ('P3', 'damon-chat-desk', 'src/lib/rpc.ts', 401, 'as unknown as SocketLike',
+     '브라우저 WebSocket을 자체 SocketLike로 이중 단언 — 구조가 어긋나면 런타임에만 드러남'),
+    ('P3', 'harness-bench', 'src/store.ts', 147, 'as unknown as { transaction',
+     'better-sqlite3 transaction 메서드를 인라인 타입으로 이중 단언해 꺼내 씀'),
+    ('P3', 'livesay', 'src/capture.ts', 54, 'as unknown as MinimalPage',
+     'Playwright Page를 자체 MinimalPage로 이중 단언'),
+    ('P3', 'livesay', 'src/capture.ts', 60, 'as unknown as () => boolean',
+     'probeReady 함수를 waitForFunction 콜백 타입으로 이중 단언'),
+    ('P3', 'proofshot', 'src/axe.ts', 25, 'window as unknown as',
+     'page.evaluate 안 window.axe 타입을 인라인 이중 단언'),
+    ('P3', 'agent-eye', 'src/metrics/bill.ts', 52, 'window as unknown as',
+     'window.Readability 접근을 이중 단언'),
+    ('P3', 'confluence-export-desktop', 'scripts/generate_icons.py', 25, '# type: ignore[return-value]',
+     'lerp()가 tuple[int, ...]를 반환하는데 tuple[4] 반환형을 타입 무시로 통과'),
+    ('P3', 'confluence-export-desktop', 'scripts/generate_icons.py', 25, 'return-value',
+     '같은 줄 — 타입 무시 코드는 명시돼 있음(양호한 억제 습관, 리턴 타입만 손볼 것)'),
+    ('P3', 'spec-studio', 'test/contract/test_schema.py', 513, '# noqa: BLE001',
+     'except Exception에 noqa: BLE001 — 76행은 이유를 달았는데 513행은 이유 없음'),
+    ('P3', 'damon-agent-core', 'src/skills_hub/discover.rs', 77, '// Safety:',
+     'unsafe(78행) 앞 주석이 // SAFETY: 대문자 규약이 아니라 // Safety: 소문자'),
+    ('P3', 'damon-agent-core', 'src/patch/anchor.rs', 114, '#[allow(clippy::too_many_arguments)]',
+     'too_many_arguments 허용에 이유 주석 없음'),
+    ('P3', 'damon-agent-core', 'src/store.rs', 2434, '#[allow(clippy::too_many_arguments)]',
+     'too_many_arguments 허용에 이유 주석 없음'),
+    ('P3', 'damon-agent-core', 'src/rpc.rs', 3206, '#[allow(clippy::type_complexity)]',
+     'type_complexity 허용에 이유 주석 없음'),
+    ('P3', 'agent-lounge', 'core/db.ts', 16, 'eslint-disable-next-line',
+     'ESLint가 없는 리포의 eslint-disable 주석 — 죽은 억제 지시자'),
+    ('P3', 'confluence-export-desktop', 'ui/src/run/RunModal.tsx', 109, 'eslint-disable-next-line',
+     'ESLint가 없는 리포 — react-hooks/exhaustive-deps를 이유 없이 억제'),
+    ('P3', 'confluence-studio', 'src/components/ChatPanel.tsx', 200, 'eslint-disable-next-line',
+     'ESLint가 없는 리포 — react-hooks/exhaustive-deps를 이유 없이 억제'),
+    ('P3', 'confluence-studio', 'src/components/PageEditor.tsx', 58, 'eslint-disable-next-line',
+     'ESLint가 없는 리포 — react-hooks/exhaustive-deps를 이유 없이 억제'),
+    ('P3', 'damon-chat-desk', 'src/components/ConnectPanel.tsx', 36, 'eslint-disable-next-line',
+     'ESLint가 없는 리포 — react-hooks/exhaustive-deps를 이유 없이 억제'),
+    ('P3', 'harness-bench', 'src/testrun.ts', 19, 'eslint-disable-next-line no-control-regex',
+     'ESLint가 없는 리포 — no-control-regex 억제(위 주석 설명은 있음)'),
+    ('P3', 'plugin-tools', 'plugins/plugin-builder/build/adapters/base.js', 72, 'eslint-disable-next-line no-control-regex',
+     'ESLint가 없는 리포 — no-control-regex 억제(위 주석 설명은 있음)'),
+    ('P3', 'plugin-tools', 'plugins/plugin-builder/build/core/ir.js', 39, 'eslint-disable-next-line no-control-regex',
+     'ESLint가 없는 리포 — no-control-regex 억제(위 주석 설명은 있음)'),
+    ('P3', 'damon-agent-core', 'src/backend/transport.rs', 651, 'unsafe { libc::kill(pid, 0)',
+     '테스트의 kill(pid, 0) unsafe 블록에 // SAFETY: 주석 없음'),
+    # ---- 오탐: 정당한 탈출구 / 코드가 아닌 텍스트 ----
+    ('FP', 'confluence-export-desktop', 'src/confluence_sync_tool/gui.py', 1282, '# type: ignore[attr-defined]',
+     'Windows 전용 os.startfile — 크로스 플랫폼 타입 확인용 정당한 억제'),
+    ('FP', 'confluence-export-desktop', 'src/confluence_sync_tool/validation.py', 161, '# noqa: F401',
+     'import 가용성 탐지 — try 안에서 패키지 존재만 확인하는 정당한 noqa'),
+    ('FP', 'spec-studio', '.agents/skills/verify-spec-studio/verify.py', 29, '# noqa: E402',
+     'sys.path 조작 뒤 import — 모듈 배치상 정당한 E402'),
+    ('FP', 'damon-agent-core', 'src/service.rs', 232, '#[allow(unreachable_code)]',
+     'cfg(target_os) 분기가 전부 return하는 플랫폼 코드 뒤 도달 불가 문 — 정당'),
+    ('FP', 'damon-agent-core', 'src/mission.rs', 257, '#[allow(clippy::cmp_owned)]',
+     '같은 줄 이유 주석 "token-string semantics by design" 동반 — 정당'),
+    ('FP', 'damon-agent-core', 'src/backend/transport.rs', 63, '#[allow(dead_code)]',
+     'Win32 Job 핸들 — Drop이 정리라는 주석 동반, cfg로 플랫폼 분리 — 정당'),
+    ('FP', 'confluence-studio', 'src-tauri/src/confluence/client.rs', 460, '#[allow(dead_code)]',
+     'serde 역직렬화 모델 필드 — API 응답 스키마 보존용 — 정당'),
+    ('FP', 'damon-agent-core', 'tests/mcp_probe.rs', 269, '#[allow(clippy::await_holding_lock)]',
+     '바로 위 주석이 의도적 보유와 교착 없음을 설명 — 정당'),
+    ('FP', 'agent-ball', 'src/core/linear-adapter.ts', 139, 'byName.get(n)!',
+     '바로 앞 .filter(n => byName.has(n)) — get이 undefined일 수 없음 — 정당'),
+    ('FP', 'agent-eye', 'src/crawl.ts', 78, 'p.report!',
+     'complete = pages.filter(p => p.report && …) — 필터가 report를 보장 — 정당'),
+    ('FP', 'agent-ui-guard', 'src/runner.ts', 307, 'actionsByName.get(planned.action)!',
+     '140~144행에서 계획의 모든 action 이름을 미리 검증 — 정당'),
+    ('FP', 'ksponco-goldentime', 'src/lib/backtest.ts', 233, 'day.find((c) => c.hour === predictedHour)!',
+     'predictedHour가 같은 day 배열의 lowest() 결과라 반드시 존재 — 정당'),
+    ('FP', 'ksponco-goldentime', 'src/lib/backtest.ts', 197, 'c.predicted as number',
+     'scored = predicted !== null && m !== null && … 불변식이라 null이 아님 — 정당'),
+    ('FP', 'livesay', 'src/cli.ts', 249, 'before.find(old => old.profile === report.profile)!',
+     '바로 위 줄에서 프로필 집합이 다르면 fail() — 정당'),
+    ('FP', 'proofshot', 'src/routes.ts', 329, 'out.find(r=>`${normalizeRoute(r.route)}|${r.component??""}`===key)!',
+     'seen.has(key)일 때만 실행되고 out에는 같은 key가 이미 push됨 — 정당'),
+    ('FP', 'proofshot', 'src/axe.ts', 29, 'snapshot.uncertain!',
+     '14행에서 uncertain: [], incomplete: 0으로 초기화 — 정당'),
+    ('FP', 'ksponco-goldentime', 'src/hooks/useRecent.ts', 59, 'lastData!',
+     'if (lastData) 블록 안 — 정당'),
+    ('FP', 'spec-studio', 'packages/core/src/project.ts', 305, 'screens.find((s) => s.id === id)!',
+     '296~300행에서 길이·중복·존재를 전수 검증 — 정당'),
+    ('FP', 'spec-studio', 'packages/store/src/sqlite-store.ts', 124, 'as unknown as T | undefined',
+     '한 곳에 모으겠다는 주석이 붙은 중앙 헬퍼 — 의도된 단언'),
+    ('FP', 'agent-lounge', 'core/migrate.ts', 159, 'cache.get(col.table)!',
+     '바로 위 줄에서 cache.has가 false면 set — 정당'),
+    ('FP', 'agent-lounge', 'core/service.ts', 1508, 'roomRows.get(rid)!',
+     '1486~1492행에서 모든 target 방을 조회해 roomRows에 채움 — 정당'),
+    ('FP', 'confluence-export-desktop', 'src/confluence_sync_tool/security.py', 141, 'ctypes.cast(',
+     'ctypes.cast — typing.cast가 아니다(정규식 오탐)'),
+    ('FP', 'assignment-map', 'web/src/data/guides.generated.json', 288, '@ts-ignore',
+     '가이드 JSON 데이터 안의 문자열 — 코드가 아니어서 스캐너 대상 밖(정규식만의 오탐)'),
+    ('FP', 'agent-ui-guard', 'src/transport.ts', 111, 'run!.terminal',
+     '바로 위 줄 if (!run) return — 정당'),
+    ('FP', 'agentleak', 'src/scan.ts', 294, 'userAgents.find((u) => u.kind === \'browser\')!.userAgent',
+     'ALL_USER_AGENTS 첫 원소가 kind browser로 고정 — 정당'),
+    ('FP', 'damon-agent-core', 'src/config.rs', 364, '// SAFETY: daemon startup',
+     'SAFETY 주석이 unsafe 줄보다 2줄 위 — 3줄 창으로 동반 확인됨'),
+]
+
+cite_bad = []
+evidence_bad = []
+verdict_count = collections.Counter()
+for _c in CANDIDATES:
+    _verdict, _repo, _rel, _ln, _tok, _note = _c
+    verdict_count[_verdict] += 1
+    _p = ROOT / _repo / _rel
+    if not _p.is_file():
+        cite_bad.append(f'{_repo}/{_rel}:{_ln} missing file')
+        continue
+    _fl = _p.read_text(encoding='utf-8-sig', errors='replace').split('\n')
+    if _ln < 1 or _ln > len(_fl):
+        cite_bad.append(f'{_repo}/{_rel}:{_ln} out of range')
+        continue
+    if _tok not in _fl[_ln - 1]:
+        evidence_bad.append(f'{_verdict} {_repo}/{_rel}:{_ln} token {_tok!r} not in line: {_fl[_ln - 1].strip()[:120]}')
+
+print(f'[CANDIDATES] total {len(CANDIDATES)} | P1 {verdict_count["P1"]} P2 {verdict_count["P2"]} P3 {verdict_count["P3"]} FP {verdict_count["FP"]} | '
+      f'cite_bad {len(cite_bad)} | evidence_bad {len(evidence_bad)}')
+for _b in cite_bad:
+    print(f'  [CITE-BAD] {_b}')
+for _b in evidence_bad:
+    print(f'  [EVIDENCE-BAD] {_b}')
+for _c in CANDIDATES:
+    print(f'[CITE] {_c[0]} {_c[1]}/{_c[2]}:{_c[3]} :: {_c[5]}')
+for _c in CANDIDATES:
+    _verdict, _repo, _rel, _ln, _tok, _note = _c
+    _fl = (ROOT / _repo / _rel).read_text(encoding='utf-8-sig', errors='replace').split('\n')
+    _ok = 1 <= _ln <= len(_fl) and _tok in _fl[_ln - 1]
+    print(f'[EVIDENCE] {"ok" if _ok else "MISS"} {_repo}/{_rel}:{_ln} :: {_tok}')
+
+# ===========================================================================
+# 7) [CHECK] — 본문 핵심 수치
+# ===========================================================================
+checks = []
+
+
+def check(name, cond):
+    checks.append((name, bool(cond)))
+
+
+cs = dict(sorted(collections.Counter(FILES[k] for k in CODE).items()))
+check('pinned_repos_29', len(REPOS) == 29)
+check('head_sha_verified_29', len(REPOS) - len(bad_pin) == 29)
+check('code_files_1395', len(CODE) == 1395)
+check('code_lines_298487', code_lines == 298487)
+check('code_bytes_norm_12007733', code_bytes == 12007733)
+check('code_bytes_raw_12008007', code_bytes_raw == 12008007)
+check('code_bytes_delta_274', code_bytes_raw - code_bytes == 274)
+check('js_files_1094', len(JS_ALL) == 1094)
+check('js_analysis_1092', len(JS_FILES) == 1092)
+check('js_excluded_2', len(JS_EXCLUDED) == 2)
+check('rs_files_140', len(RS) == 140)
+check('py_files_80', len(PY) == 80)
+check('js_any_total_188', js_any_total == 188)
+check('colon_any_115', js_any['colon_any'] == 115)
+check('colon_any_prod_33', js_any_scope['colon_any'].get('prod', 0) == 33)
+check('angle_any_8', js_any['angle_any'] == 8)
+check('angle_any_prod_7', js_any_scope['angle_any'].get('prod', 0) == 7)
+check('as_any_65', js_any['as_any'] == 65)
+check('as_any_prod_6', js_any_scope['as_any'].get('prod', 0) == 6)
+check('member_any_3', js_any['member_any'] == 3)
+check('other_any_0', js_any['other_any'] == 0)
+check('any_prod_46', js_any_total - sum(js_any_scope[c].get('prod', 0) for c in ()) == 188 and
+      js_any_scope['colon_any'].get('prod', 0) + js_any_scope['angle_any'].get('prod', 0) + js_any_scope['as_any'].get('prod', 0) == 46)
+check('as_const_250', js_as['const'] == 250)
+check('as_unknown_as_90', js_as['double'] == 90)
+check('as_object_203', js_as['object'] == 203)
+check('as_object_prod_75', js_as_scope['object'].get('prod', 0) == 75)
+check('as_tuple_6', js_as['tuple'] == 6)
+check('as_paren_7', js_as['paren'] == 7)
+check('as_other_type_975', js_as['other'] == 975)
+check('as_other_prod_594', js_as_scope['other'].get('prod', 0) == 594)
+check('as_assertions_1346', js_as_assert == 1346)
+check('import_alias_54', js_as['alias_excluded'] == 54)
+check('as_double_prod_34', js_as_scope['double'].get('prod', 0) == 34)
+check('as_prod_720', js_as_scope['any'].get('prod', 0) + js_as_scope['double'].get('prod', 0) + js_as_scope['object'].get('prod', 0) + js_as_scope['tuple'].get('prod', 0) + js_as_scope['paren'].get('prod', 0) + js_as_scope['other'].get('prod', 0) == 720)
+check('as_prod_nonany_714', js_as_scope['double'].get('prod', 0) + js_as_scope['object'].get('prod', 0) + js_as_scope['tuple'].get('prod', 0) + js_as_scope['paren'].get('prod', 0) + js_as_scope['other'].get('prod', 0) == 714)
+check('as_test_583', js_as_scope['any'].get('test', 0) + js_as_scope['double'].get('test', 0) + js_as_scope['object'].get('test', 0) + js_as_scope['other'].get('test', 0) == 583)
+check('as_script_demo_43', js_as_scope['double'].get('demo', 0) + js_as_scope['object'].get('script', 0) + js_as_scope['object'].get('demo', 0) + js_as_scope['tuple'].get('script', 0) + js_as_scope['other'].get('script', 0) + js_as_scope['other'].get('demo', 0) == 43)
+check('nonnull_total_752', sum(js_nonnull.values()) == 752)
+check('nonnull_prod_190', js_nonnull.get('prod', 0) == 190)
+check('nonnull_test_552', js_nonnull.get('test', 0) == 552)
+check('nonnull_files_138', len(js_nonnull_files) == 138)
+check('definite_5', sum(js_definite.values()) == 5)
+check('definite_prod_2', js_definite.get('prod', 0) == 2)
+check('satisfies_7', js_satisfies == 7)
+check('ts_dir_total_1', len(ts_dirs) == 1)
+check('ts_expect_error_1', ts_dir_kinds.get('@ts-expect-error', 0) == 1)
+check('ts_ignore_0', ts_dir_kinds.get('@ts-ignore', 0) == 0)
+check('ts_nocheck_0', ts_dir_kinds.get('@ts-nocheck', 0) == 0)
+check('eslint_disable_8', len(eslint_dirs) == 8)
+check('eslint_reason_3', sum(1 for d in eslint_dirs if d['reason']) == 3)
+check('eslint_live_0', len(eslint_live) == 0)
+check('eslint_repo_count_6', len(eslint_repos) == 6)
+check('biome_oxlint_0', len(other_dirs) == 0)
+check('unsafe_28', len(unsafe_sites) == 28)
+check('unsafe_block_28', unsafe_kind.get(('block', 'prod'), 0) + unsafe_kind.get(('block', 'test'), 0) == 28)
+check('unsafe_prod_10', unsafe_kind.get(('block', 'prod'), 0) == 10)
+check('unsafe_test_18', unsafe_kind.get(('block', 'test'), 0) == 18)
+check('unsafe_safety_exact_10', sum(unsafe_with_exact.values()) == 10)
+check('unsafe_safety_prod_3', unsafe_with_exact.get('prod', 0) == 3)
+check('unsafe_safety_test_7', unsafe_with_exact.get('test', 0) == 7)
+check('unsafe_prod_without_7', sum(1 for s in unsafe_sites if s['scope'] == 'prod' and not s['exact']) == 7)
+check('unsafe_test_without_11', sum(1 for s in unsafe_sites if s['scope'] == 'test' and not s['exact']) == 11)
+check('allow_19', len(allow_attrs) == 19)
+check('allow_outer_prod_15', allow_scope.get(('outer', 'prod'), 0) == 15)
+check('allow_outer_test_3', allow_scope.get(('outer', 'test'), 0) == 3)
+check('allow_inner_test_1', allow_scope.get(('inner', 'test'), 0) == 1)
+check('allow_dead_code_9', allow_items.get('dead_code', 0) == 9)
+check('allow_unreachable_3', allow_items.get('unreachable_code', 0) == 3)
+check('allow_clippy_7', sum(v for k, v in allow_items.items() if k.startswith('clippy::')) == 7)
+check('allow_reason_8', sum(1 for a in allow_attrs if a['reason']) == 8)
+check('unwrap_prod_51', rust_we[('unwrap', 'prod')] == 51)
+check('unwrap_test_1989', rust_we[('unwrap', 'test')] == 1989)
+check('unwrap_total_2040', rust_we[('unwrap', 'prod')] + rust_we[('unwrap', 'test')] == 2040)
+check('expect_prod_26', rust_we[('expect', 'prod')] == 26)
+check('expect_test_129', rust_we[('expect', 'test')] == 129)
+check('py_type_ignore_25', len(py_type_ignore) == 25)
+check('py_type_ignore_code_25', ti_code == 25)
+check('py_noqa_11', len(py_noqa) == 11)
+check('py_noqa_rule_11', noqa_code == 11)
+check('py_any_133', sum(py_any.values()) == 133)
+check('py_any_prod_68', py_any.get('prod', 0) == 68)
+check('py_any_files_9', len(py_any_files) == 9)
+check('py_typing_cast_0', len(py_cast) == 0)
+check('ctypes_cast_1', ctypes_cast == 1)
+check('ts_repos_19', len(ts_repos) == 19)
+check('strict_repos_19', len(strict_repos) == 19)
+check('nuia_repos_7', len(nuia_repos) == 7)
+check('exactopt_repos_1', len(exact_repos) == 1)
+check('candidates_69', len(CANDIDATES) == 69)
+check('candidates_p1_0', verdict_count['P1'] == 0)
+check('candidates_p2_16', verdict_count['P2'] == 16)
+check('candidates_p3_27', verdict_count['P3'] == 27)
+check('candidates_fp_26', verdict_count['FP'] == 26)
+check('cite_bad_0', len(cite_bad) == 0)
+check('evidence_bad_0', len(evidence_bad) == 0)
+check('cme_backend_type_ignore_22', sum(1 for d in py_type_ignore if d['rel'].endswith('cme_backend.py')) == 22)
+check('noqa_reason_3', sum(1 for d in py_noqa if d['reason']) == 3)
+check('unsafe_case_insensitive_11', sum(unsafe_with_any.values()) == 11)
+
+# 리포별 밀도 표 대표값
+check('density_top_repo_agent-eye', density_rows[0]['repo'] == 'agent-eye')
+check('density_top_per1k_22.0', density_rows[0]['per1k'] == 22.0)
+check('density_bottom_confluence-studio', density_rows[-1]['repo'] == 'confluence-studio')
+check('density_bottom_per1k_1.1', density_rows[-1]['per1k'] == 1.1)
+check('density_total_950', sum(d['total'] for d in density_rows) == 950)
+check('density_median_11.2', density_rows[len(density_rows) // 2]['per1k'] == 11.2)
+
+fail = [n for n, ok in checks if not ok]
+print(f'[CHECK] {len(checks) - len(fail)}/{len(checks)} True')
+for _n, _ok in checks:
+    print(f'  [{"PASS" if _ok else "FAIL"}] {_n}')
+if fail:
+    print(f'[CHECK-FAILED] {fail}')
+    sys.exit(1)
+```
+
+## 3. 코퍼스 — 1,395파일·298,487줄, 세 언어의 분포
+
+[EP 62](/posts/test-quality-flake-signals-mocking-assertions-cross-repo-audit)와 같은 스냅샷 규칙에서 코드 파일은 **1,395개**(프로덕션 849·테스트 442·스크립트 78·데모 26), **298,487줄**입니다. 파일 크기는 **원본 12,008,007바이트**, BOM·CRLF를 벗긴 정규화 텍스트 기준 **12,007,733바이트**(차이 274)입니다. 이 글의 스캔 대상은 이 가운데 타입이 있는 세 언어 — **JS/TS 1,094**(분석 1,092 — `Classy` vendored 2파일 제외: 프로덕션 653·테스트 371·스크립트 54·데모 14), **Rust 140**(프로덕션 111·테스트 27·스크립트 2), **Python 80**(프로덕션 23·테스트 35·스크립트 22) — 1,314파일이며, 나머지 81파일은 HTML·Astro·Vue·Svelte입니다.
+
+| 언어 | 파일 | 프로덕션 | 테스트 | 스크립트 | 데모 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| JS/TS | 1,094 (분석 1,092) | 655 (653) | 371 | 54 | 14 |
+| Rust | 140 | 111 | 27 | 2 | 0 |
+| Python | 80 | 23 | 35 | 22 | 0 |
+| 합계 | 1,314 | 789 | 433 | 78 | 14 |
+
+버킷 규칙은 EP 51~62와 같습니다 — `test/`·`tests/`·`e2e/`·`fixtures/` 아래나 `*.test.*`/`*.spec.*`는 테스트, `scripts/`·`tools/`·`examples/`·`.agents/`·`.github/scripts/`·`bin/`는 스크립트, `demo/`·`demos/`·`sites/`는 데모, 나머지는 프로덕션입니다. `dist/`·`coverage/`·`node_modules/`·`target/`·`*.min.js`·`public/app/assets/`는 벤더·생성물로 제외했습니다. 참고로 `plugin-tools/plugins/plugin-builder/build/`는 이름과 달리 생성물이 아니라 소스입니다 — `package.json`의 테스트가 `build/tests/*.test.js`를 직접 돌리기 때문입니다.
+
+## 4. TypeScript `any` 188 — 프로덕션 46은 세 리포에만 있다
+
+`any` 키워드를 단어 위치로 세면 **188곳**입니다. `: any`(타입 주석) **115**(프로덕션 33·테스트 82), 제네릭 괄호(`<`, `,`) 안의 any **8**(프로덕션 7·테스트 1), `as any` **65**(프로덕션 6·테스트 59)입니다. `.any(…)` 멤버 호출(`expect.any(Number)` 3곳)은 타입이 아니라서 뺐고, 정규식 리터럴 안의 `any`도 마스킹으로 빠집니다.
+
+| 형태 | 합계 | 프로덕션 | 테스트 |
+| --- | ---: | ---: | ---: |
+| `: any` | 115 | 33 | 82 |
+| 제네릭 괄호 안 any (`Promise<any>`·`Record<string, any>`) | 8 | 7 | 1 |
+| `as any` | 65 | 6 | 59 |
+| **합계** | **188** | **46** | **142** |
+
+프로덕션 `any` 46곳은 **`agent-lounge` 34·`agent-ball` 11·`ballroom` 1 세 리포뿐**이고, 나머지 16개 TS 리포는 프로덕션 `any`가 0곳입니다.
+
+- **`agent-ball` 11곳은 `agent-ball/src/core/linear-adapter.ts` 한 파일에 모여 있습니다.** `JSON.parse(text) as any`(`:30`), GraphQL 필터 `const filter: any`(`:74`), Linear 응답을 받는 `convert(raw: any)`(`:57`)·`comment(raw: any)`(`:90`)·`Promise<any>`(`:4`, `:63`), `.map((r: any) => …)`(`:82`), `.filter((l: any) => …)`(`:133`)입니다. 외부 API 경계라는 점은 분명하지만 `convert()`가 수동 필드 검증을 하고 `rawIssue()`는 검증 결과가 아니라 원본 `data.issue`(any)를 반환합니다.
+- **`agent-lounge` 34곳은 SQL 바인딩 `params: any[]` 계열이 대부분입니다.** 드라이버 인터페이스 `agent-lounge/core/db.ts:25-28`, Node SQLite `agent-lounge/runtime/node-sqlite.ts:9`·`:33`, Postgres `agent-lounge/runtime/pg.ts:19`·`:84`·`:137`, Worker `agent-lounge/worker/db.ts:10`·`:24`, 서비스 빌더 `agent-lounge/core/service.ts:2243`·`:2299`가 같은 `params: any[]`를 반복합니다. 나머지는 `Row = Record<string, any>`(`agent-lounge/core/db.ts:10`), 요청 본문 `readJson()`이 `Promise<any>`(`agent-lounge/core/http.ts:129`), `obj()`가 `Record<string, any>`(`agent-lounge/core/http.ts:178` — 반환형과 `as Record<string, any>` 양쪽이라 2회), 핸들러 2곳의 `obj(await readJson(req)) as any`(`agent-lounge/core/http.ts:513`·`:617`), CLI 2곳(`agent-lounge/src/cli.ts:12`·`:13`), `(pg as any).types`(`agent-lounge/runtime/pg.ts:13`)입니다.
+- **`ballroom` 1곳은 `export type Row = Record<string, any>`**(`ballroom/src/db.ts:15`)입니다.
+
+테스트 쪽 `any` 142곳은 대부분 응답 JSON을 편하게 꺼내는 용도입니다 — `agent-lounge/test/`와 `agent-ball/test/linear-adapter.test.ts`입니다. `: any` 115곳 중 82곳(71.3%)이 테스트입니다.
+
+## 5. `as` 단언 1,346과 `as const` 250 — 객체 타입 리터럴 단언 203을 포함하면
+
+`as` 단언은 **1,346곳**입니다. `as any` **65**(프로덕션 6·테스트 59), `as unknown as` **90**(프로덕션 34·테스트 55·데모 1), 기타 `as <Type>` **1,191**입니다. 기타 1,191은 타입의 첫 토큰으로 다시 나뉩니다 — 객체 타입 리터럴 `as { … }` **203**(프로덕션 75·테스트 124·스크립트 3·데모 1), 튜플 `as [ … ]` **6**(프로덕션 4·스크립트 2), 괄호 타입 `as (…)` **7**(전부 프로덕션 — 그중 6곳이 함수 타입 `(msg: string) => void` 꼴, 1곳은 `(typeof SPECNODE_SUBTYPES)[number]` 인덱스 타입), 식별자 타입 `as Record<…>`·`as Error` 등 **975**(프로덕션 594·테스트 345·스크립트 28·데모 8)입니다. 프로덕션 단언은 모두 **720곳**(`as any` 6 포함)입니다. 밀도 표에서는 `as any`를 `any` 쪽에 세므로 표의 `as` 열 합계는 714(720−6)입니다. `as const` **250**(프로덕션 132·테스트 116·데모 1·스크립트 1)은 리터럴 타입을 좁히는 정반대 도구라 따로 셌고, `import { a as b } from '...'` 별칭 `as` 54개는 import 선언 스팬으로 제외했습니다.
+
+| `as` 분류 | 합계 | 프로덕션 | 테스트 | 스크립트·데모 |
+| --- | ---: | ---: | ---: | ---: |
+| `as any` | 65 | 6 | 59 | 0 |
+| `as unknown as` | 90 | 34 | 55 | 1 |
+| `as { … }` 객체 타입 | 203 | 75 | 124 | 4 |
+| `as [ … ]` 튜플 | 6 | 4 | 0 | 2 |
+| `as (…)` 괄호 타입 (함수 6·인덱스 1) | 7 | 7 | 0 | 0 |
+| `as <식별자>` (그 밖) | 975 | 594 | 345 | 36 |
+| **단언 합계** | **1,346** | **720** | **583** | **43** |
+| `as const` (단언 아님) | 250 | 132 | 116 | 2 |
+| import 별칭 `as` (제외) | 54 | — | — | — |
+
+식별자 타입 975곳에서 가장 많이 나오는 타입 토큰은 `string` **267**, `Record` **122**, `Error` **78**, `number` **49**, `Array` **33**, `T` **29**, `unknown` **27**, `never` **26**, `HTMLElement` **19**, `Pin` **15**입니다. `(error as Error).message` 같은 좁히기와 `Record<string, unknown>` 캐스팅처럼 무해한 자리가 많지만, 프로덕션만 720곳으로 `any`(46곳)의 15배가 넘습니다. "strict 19/19"인 코퍼스에서 타입을 누르는 실제 자리는 `any`가 아니라 `as`입니다.
+
+객체 타입 리터럴 `as { … }` 203곳은 "필드 하나만 확인하고 캐스팅"하는 패턴이 많습니다 — `const code = (error as { code?: unknown } | null)?.code`(`agent-ball/src/core/engine.ts:362`), `parseJson(output, …) as { comments?: unknown }`(`agent-ball/src/core/github-adapter.ts:105`), `(label as { name: string }).name`(`agent-ball/src/core/github-adapter.ts:204`)처럼 런타임 `typeof` 확인 뒤에 붙는 객체 단언입니다. 파일별로는 `spec-studio/packages/store/src/sqlite-store.ts` 8곳, `sqlite-graph-mcp/src/db.ts` 6곳, `proofshot/src/serve.ts` 4곳, `spec-studio/apps/desktop/src/main/index.ts` 4곳, `agent-ball/src/core/github-adapter.ts` 3곳 순입니다. 튜플 단언은 `ballroom/src/commands.ts:85`(`tokens as [string, ...string[]]`)처럼 구조 분해 결과에 붙습니다.
+
+`as unknown as` 90곳은 47개 파일에 흩어져 있습니다. 프로덕션에서 눈에 띄는 곳은 웹 플랫폼 타입과의 구조 차이를 누르는 자리입니다 — `agent-lounge/core/http.ts:94`·`:375`(`body as unknown as BodyInit`), `agent-lounge/runtime/node.ts:127`, `damon-chat-desk/src/lib/rpc.ts:401`(`new WebSocket(url) as unknown as SocketLike`), `damon-chat-desk/src/sw.ts:6`, `harness-bench/src/store.ts:147`, `livesay/src/capture.ts:54`·`:60`, `proofshot/src/axe.ts:25`, `agent-eye/src/metrics/bill.ts:52`·`:56`, `spec-studio/packages/store/src/publish-record.ts:134`·`:149`·`:178`·`:205`, `spec-studio/packages/store/src/sqlite-store.ts:124`·`:128`, `sqlite-graph-mcp/src/query.ts:66`·`:80`·`:116`·`:287`·`:341`·`:353`, `sqlite-graph-mcp/src/diff.ts:62`·`:93`, `streamscope/src/trace.ts:56`·`:60`입니다. 테스트 쪽 55곳은 vi.mock·가짜 fetch·가짜 transport를 만들 때 `as unknown as typeof fetch`·`as unknown as InvariantContext`처럼 쓰입니다(`damon-chat-desk/src/lib/daemon.test.ts:167`·`agent-ui-guard/tests/dsl.test.ts:10` 등). 괄호 타입 단언 7곳 중 6곳은 함수 타입입니다 — `livesay/src/probe/runtime.ts:176`·`:212`, `skelekit/apps/grave-dash/src/core/store.ts:59`, `skelekit/apps/oppboard/src/core/store.ts:59`, `skelekit/template/src/core/store.ts:59`, `spec-studio/packages/store/src/sqlite-store.ts:212`. 나머지 1곳은 `subtype as (typeof SPECNODE_SUBTYPES)[number]`(`spec-studio/packages/protocol/src/object.ts:58`)로 괄호를 인덱스 접근에 쓴 경우라 함수 타입은 6곳입니다.
+
+`as const` 250곳은 `agent-ball`·`ballroom`·`spec-studio` 등에서 상수 배열·객체의 리터럴 타입을 고정하는 데 쓰입니다. `satisfies`는 **7곳**뿐인데, `spec-studio/packages/protocol/src/object.ts:18`·`:24`는 `as const satisfies Record<...>`로 "값도 리터럴로 고정하면서 키 집합도 타입 검사기로 검증"하는 가장 좋은 형태입니다. 나머지는 `confluence-studio/src/demo/index.ts:621`·`:630`·`:650`, `developjik.dev/src/pages/og/[slug].png.ts:25`, `spec-studio/apps/daemon/test/ai.test.ts:241`입니다.
+
+## 6. 비-null `!` 752 — 프로덕션 190, 138파일
+
+포스트픽스 `!`(non-null assertion)은 **752곳**으로 138파일에 있습니다. **프로덕션 190**·테스트 552·데모 5·스크립트 5입니다. 확정 할당 단언(`let x!: T`) 5곳(프로덕션 2 — `streamscope/src/playwright.ts:89`·`:95`, 테스트 3 — `agent-ball/test/lock.test.ts:69`, `damon-chat-desk/src/lib/desk-session-status.test.ts:252`, `streamscope/test/proxy.test.ts:193`)은 `!`이 "표현식이 null이 아니다"가 아니라 "나중에 할당된다"는 뜻이라 따로 세고 비-null 합계에서는 뺐습니다. `: any`와 달리 프로덕션 비중이 25.3%로 낮지 않습니다 — 테스트에서 픽스처를 꺼낼 때도 쓰지만, 프로덕션에서 `find()`·`get()`·인덱스 접근 결과를 곧장 `!`로 누르는 자리가 190곳입니다.
+
+프로덕션 비-null `!`이 많은 파일은 `agent-eye/src/crawl.ts` **17**, `harness-bench/src/selection.ts` **14**, `agent-ui-guard/src/transport.ts` **11**, `spec-studio/packages/core/src/transfer.ts` **11**, `ballroom/src/sim/phase0.ts` **10**, `agent-eye/src/crawl-input.ts` 8, `agentleak/src/crawl.ts` 8, `spec-studio/apps/web/src/App.tsx` 8, `agent-lounge/core/service.ts` 7, `agentleak/src/scan.ts` 7, `confluence-export-desktop/ui/src/ipc.ts` 7, `streamscope/src/faults.ts` 5입니다.
+
+표본을 코드까지 읽어 보면 **대부분 바로 위의 가드·필터가 undefined를 막고 있습니다**. 예를 들어 `agent-ui-guard/src/runner.ts:307`의 `actionsByName.get(planned.action)!`은 `:140-144`에서 계획의 모든 action 이름을 미리 검증하고, `agent-eye/src/crawl.ts:78`의 `p.report!`는 `complete = pages.filter(p => p.report && …)` 필터를 통과한 원소에만 쓰이며, `spec-studio/packages/core/src/project.ts:305`의 `screens.find(...)!`는 `:296-300`에서 길이·중복·존재를 전수 검증한 뒤입니다. 위험해 보이지만 실제로는 안전한 이 26곳은 §14에서 오탐(정당한 탈출구)으로 분류했습니다.
+
+## 7. 억제 지시자 — `@ts-*` 1, `eslint-disable` 8, `biome-ignore` 0
+
+| 지시자 | 합계 | 이유 동반 | 비고 |
+| --- | ---: | ---: | --- |
+| `@ts-expect-error` | **1** | 1 | `confluence-studio/vite.config.ts:3` — `type error without @types/node package` |
+| `@ts-ignore` | **0** | — | — |
+| `@ts-nocheck` | **0** | — | — |
+| `@ts-check` | **0** | — | — |
+| `eslint-disable*` | **8** | 3 | 6개 리포 — **ESLint 설정·의존성이 있는 리포 0곳** |
+| `biome-ignore*` | **0** | — | `developjik.dev`가 유일한 Biome 리포인데 0 |
+| `oxlint-disable*` | **0** | — | — |
+
+`@ts-expect-error` 1곳은 `confluence-studio/vite.config.ts:3`의 `// @ts-expect-error type error without @types/node package`이고 이유가 붙어 있습니다. `@ts-ignore`·`@ts-nocheck`은 29개 리포 전체에서 **0곳**입니다. TypeScript를 "끄는" 지시자를 쓴 곳은 이 한 곳뿐입니다.
+
+`eslint-disable*` 8곳은 다음 8줄입니다.
+
+| 리포 | 파일:줄 | 규칙 | 이유 | ESLint 설정 |
+| --- | --- | --- | --- | --- |
+| `confluence-studio` | `src/components/ChatPanel.tsx:200` | `react-hooks/exhaustive-deps` | 없음 | 없음 |
+| `confluence-studio` | `src/components/PageEditor.tsx:58` | `react-hooks/exhaustive-deps` | 없음 | 없음 |
+| `confluence-export-desktop` | `ui/src/run/RunModal.tsx:109` | `react-hooks/exhaustive-deps` | 없음 | 없음 |
+| `damon-chat-desk` | `src/components/ConnectPanel.tsx:36` | `react-hooks/exhaustive-deps` | 없음 | 없음 |
+| `harness-bench` | `src/testrun.ts:19` | `no-control-regex` | 없음 | 없음 |
+| `plugin-tools` | `plugins/plugin-builder/build/adapters/base.js:72` | `no-control-regex` | 직전 줄 주석 | 없음 |
+| `plugin-tools` | `plugins/plugin-builder/build/core/ir.js:39` | `no-control-regex` | 직전 줄 주석 | 없음 |
+| `agent-lounge` | `core/db.ts:16` | `@typescript-eslint/no-empty-interface` | 직전 JSDoc | 없음 |
+
+이 표에서 두 가지가 드러납니다. 첫째, **8개의 `eslint-disable`은 전부 ESLint가 도는 리포에 있지 않습니다.** 스크립트가 리포별로 ESLint/Biome/oxlint 설정 파일과 `package.json` 의존성을 확인한 결과 `under_eslint_config`는 **0**입니다. EP 43에서 ESLint를 가진 유일한 리포로 확인된 `notify-action-hub`(`notify-action-hub/eslint.config.mjs`·`package.json` `eslint ^10.16.0`)에는 `eslint-disable`이 **한 곳도 없습니다**. 즉 이 8줄은 린터가 읽지 않는 **죽은 주석**입니다. 둘째, `react-hooks/exhaustive-deps` 4곳(`ChatPanel.tsx:200`·`PageEditor.tsx:58`·`RunModal.tsx:109`·`ConnectPanel.tsx:36`)은 모두 이유 없이 의존성 배열을 억제합니다 — React Compiler·exhaustive-deps 린트를 실제로 켤 때 다시 봐야 할 자리입니다.
+
+`biome-ignore`가 0인 점은 EP 43과 맞물립니다 — `developjik.dev`(Biome 2.6.9)가 이 코퍼스에서 유일하게 규칙 기반 린터를 CI에 두고 있는데, 그 리포에는 `biome-ignore`도 `@ts-expect-error`도 0입니다.
+
+## 8. tsconfig strict 19/19와 리포별 밀도 — 1.1~22.0
+
+tsconfig를 가진 리포는 **19곳**이고, `strict`를 켠 곳은 **19/19**입니다(18곳 명시 + `developjik.dev`는 `astro/tsconfigs/strict` 프리셋). `noUncheckedIndexedAccess`는 7곳, `exactOptionalPropertyTypes`는 1곳(`spec-studio`)뿐입니다. `strict`는 켜져 있어도 `arr[i]`가 undefined일 수 있는 두 번째 계단은 대부분 열려 있고, 그 틈을 비-null `!`이 메웁니다.
+
+리포별로 **프로덕션 JS/TS 줄 수 대비 타입 탈출구(any + as 단언 + 비-null `!`)** 밀도를 재면 차이가 20배입니다(표의 `as`에는 `as unknown as`·객체/튜플/함수 타입 단언을 포함하고 `as any`는 `any` 쪽에 셉니다).
+
+| 리포 | 프로덕션 JS/TS 줄 | any | as | `!` | 합계 | 1,000줄당 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `agent-eye` | 3,902 | 0 | 56 | 30 | 86 | **22.0** |
+| `sqlite-graph-mcp` | 4,504 | 0 | 66 | 3 | 69 | 15.3 |
+| `mcp-dual` | 3,737 | 0 | 56 | 0 | 56 | 15.0 |
+| `proofshot` | 3,433 | 0 | 36 | 10 | 46 | 13.4 |
+| `agent-ui-guard` | 2,555 | 0 | 11 | 19 | 30 | 11.7 |
+| `confluence-export-desktop` | 2,613 | 0 | 22 | 8 | 30 | 11.5 |
+| `skelekit` | 3,566 | 0 | 37 | 4 | 41 | 11.5 |
+| `agent-ball` | 4,232 | 11 | 36 | 1 | 48 | 11.3 |
+| `harness-bench` | 3,836 | 0 | 28 | 15 | 43 | 11.2 |
+| `ksponco-goldentime` | 2,060 | 0 | 17 | 6 | 23 | 11.2 |
+| `streamscope` | 3,284 | 0 | 27 | 9 | 36 | 11.0 |
+| `ballroom` | 7,098 | 1 | 53 | 22 | 76 | 10.7 |
+| `livesay` | 3,769 | 0 | 35 | 4 | 39 | 10.3 |
+| `agentleak` | 3,043 | 0 | 13 | 17 | 30 | 9.9 |
+| `agent-lounge` | 11,489 | 34 | 38 | 12 | 84 | 7.3 |
+| `damon-chat-desk` | 13,240 | 0 | 79 | 2 | 81 | 6.1 |
+| `spec-studio` | 20,937 | 0 | 100 | 28 | 128 | 6.1 |
+| `developjik.dev` | 702 | 0 | 1 | 0 | 1 | 1.4 |
+| `confluence-studio` | 2,715 | 0 | 3 | 0 | 3 | 1.1 |
+
+19곳 합계는 **950**이고 중앙값은 11.2(`harness-bench`·`ksponco-goldentime` 동률)입니다. 읽히는 것은 세 가지입니다. 첫째, **`agent-eye`가 22.0으로 가장 높습니다** — `any` 0인데 `as` 56·`!` 30입니다. DOM·브라우저 평가(`window as unknown as { Readability… }` `agent-eye/src/metrics/bill.ts:52`)와 크롤링 파서의 배열 인덱스(`agent-eye/src/crawl.ts`, `agent-eye/src/crawl-input.ts:44`)가 몰려 있습니다. 둘째, **가장 깐깐한 `spec-studio`(8옵션)도 6.1입니다** — 코드가 20,937줄로 가장 커서 총량 128곳이지만 밀도는 하위권입니다. 셋째, **`confluence-studio`(1.1)와 `developjik.dev`(1.4)는 사실상 탈출구가 없습니다**. `any`가 0인 16개 리포는 모두 `as`+`!`로만 밀도가 결정됩니다 — strict 아래에서도 단언과 `!`은 컴파일러가 막지 못합니다.
+
+## 9. Rust unsafe 28과 `// SAFETY:` 10 — 프로덕션 10곳 중 3곳
+
+Rust의 `unsafe`는 **28곳**으로 전부 `unsafe { ... }` 블록이고 `unsafe fn`·`unsafe impl`·`unsafe trait`는 **0곳**입니다. 프로덕션 **10**·테스트 **18**입니다. 모두 `damon-agent-core`(27)와 `confluence-export-desktop`(2곳 중 2) — 정확히는 `confluence-export-desktop` 2곳, `damon-agent-core` 26곳, 합 28곳입니다.
+
+`unsafe` 줄 포함 위로 3줄 창에서 정확한 대문자 `// SAFETY:`를 찾으면 **10/28**입니다 — 프로덕션 **3**(`confluence-export-desktop/src-tauri/src/credentials.rs:72`→`:73`, `:77`→`:78`, `damon-agent-core/src/config.rs:364`→`:366`), 테스트 **7**(`damon-agent-core/src/mcp_inventory.rs:1399`→`:1401`, `:1478`→`:1479`, `skills_hub/targets.rs:265`→`:266`, `:285`→`:286`, `tests/api.rs:131`→`:132`, `:144`→`:145`, `:156`→`:157`)입니다. 대소문자를 무시하면 11곳이 되는데, 추가 1곳은 `damon-agent-core/src/skills_hub/discover.rs:77`의 소문자 `// Safety:`(`unsafe`는 `:78`)입니다 — `clippy::undocumented_unsafe_blocks` 류 규약은 정확히 `// SAFETY:`를 요구하므로 소문자는 사실상 미동반입니다.
+
+프로덕션 `unsafe` 10곳의 SAFETY 현황은 이렇습니다.
+
+| 위치 | 무엇을 하는가 | 정확한 `// SAFETY:` |
+| --- | --- | --- |
+| `confluence-export-desktop/src-tauri/src/credentials.rs:73` | Win32 `CredReadW` FFI | 있음(`:72`) |
+| `confluence-export-desktop/src-tauri/src/credentials.rs:78` | `CREDENTIALW` 포인터 참조 | 있음(`:77`) |
+| `damon-agent-core/src/config.rs:366` | `std::env::set_var` (단일 스레드 시작 시점) | 있음(`:364`) |
+| `damon-agent-core/src/skills_hub/discover.rs:78` | `MaybeUninit` 슬롯 `assume_init` | 소문자 `// Safety:`(`:77`) |
+| `damon-agent-core/src/backend/transport.rs:94` | Win32 Job Object 생성·할당 | **없음** |
+| `damon-agent-core/src/backend/transport.rs:120` | `CloseHandle` | **없음** |
+| `damon-agent-core/src/backend/transport.rs:344` | 유닉스 프로세스 그룹 `kill(-pid)` | **없음** |
+| `damon-agent-core/src/backend/registry.rs:432` | `RegGetValueW` 레지스트리 읽기 | **없음** |
+| `damon-agent-core/src/cli_lifecycle.rs:166` | `libc::kill(-(pid as i32), SIGKILL)` | **없음** |
+| `damon-agent-core/src/mcp_inventory.rs:1022` | `libc::kill(-(pid as i32), SIGKILL)` | **없음** |
+
+테스트 18곳은 SAFETY 7·미동반 11입니다. 미동반 11곳은 `damon-agent-core/tests/mcp_probe.rs:314`·`:360`·`:379`·`:452`(환경변수 `set_var`/`remove_var`), `tests/rpc.rs:2233`·`:2293`·`:2305`·`:2367`·`:2397`·`:2467`, `src/backend/transport.rs:651`(`kill(pid, 0)` 생존 확인)입니다. 테스트 환경변수 변경이야 안전하지만, `unsafe`를 쓰는 이유(다른 스레드가 env를 읽지 않음·직렬화)를 한 줄 남기면 다음 사람이 확인할 수 있습니다.
+
+## 10. Rust `#[allow(...)]` 19 — `dead_code` 9·`unreachable_code` 3·`clippy::*` 7
+
+`#[allow(...)]`·`#![allow(...)]`은 **19개**입니다. outer 프로덕션 15·outer 테스트 3·inner 테스트 1(`damon-agent-core/tests/common/mod.rs:3` `#![allow(dead_code)]`)입니다. 항목별로는 `dead_code` **9**, `unreachable_code` **3**, `clippy::*` **7**입니다.
+
+| 항목 | 개수 | 대표 위치 | 이유 주석 |
+| --- | ---: | --- | --- |
+| `dead_code` | 9 | `confluence-studio/src-tauri/src/confluence/client.rs:460`·`:475`·`:482`·`:484`·`:486` (serde 필드 5), `damon-agent-core/src/backend/transport.rs:63`·`:128` | 4곳(`transport.rs:63`, `tests/common/mod.rs:3`, `tests/mission.rs:1159`) |
+| `unreachable_code` | 3 | `damon-agent-core/src/service.rs:232`·`:322`·`:419` | 0 |
+| `clippy::await_holding_lock` | 2 | `damon-agent-core/tests/mcp_probe.rs:269`·`:369` | 2(직전 주석) |
+| `clippy::too_many_arguments` | 2 | `damon-agent-core/src/patch/anchor.rs:114`, `damon-agent-core/src/store.rs:2434` | 1(`store.rs:2434`) |
+| `clippy::cmp_owned` | 1 | `damon-agent-core/src/mission.rs:257` | 1(같은 줄 `// token-string semantics by design`) |
+| `clippy::new_without_default` | 1 | `confluence-export-desktop/src-tauri/src/error.rs:85` | 0 |
+| `clippy::type_complexity` | 1 | `damon-agent-core/src/rpc.rs:3206` | 1(직전 주석) |
+
+이유 주석이 붙은 것은 **8/19**입니다. `service.rs`의 `#[allow(unreachable_code)]` 3곳은 `#[cfg(target_os)]` 분기가 전부 `return`하는 코드 뒤에 남은 `Err(…)`·문자열 반환으로, 플랫폼별 컴파일에서 필요한 정당한 허용입니다. `client.rs`의 `dead_code` 5곳은 serde 역직렬화 모델의 필드(`message`·`representation`·`webui`·`download`·`next`)라 API 스키마 보존용으로 정당합니다. 반면 `too_many_arguments` 2곳 중 1곳(`anchor.rs:114`)과 `new_without_default`(`error.rs:85`)는 이유가 없습니다.
+
+## 11. Rust `unwrap`·`expect` 대조 — 프로덕션 51·26 vs 테스트 1,989·129
+
+EP 46은 같은 코퍼스에서 프로덕션 `.unwrap()` 62·`.expect()` 25, 테스트 1,978·128을 셌습니다. 이 글은 `#[cfg(test)]` 블록 스팬을 테스트로 분리해 다시 셌습니다 — `.unwrap()` **프로덕션 51·테스트 1,989**(합계 2,040, EP 46의 62+1,978과 같음), `.expect()` **프로덕션 26·테스트 129**(합계 155). EP 46과 프로덕션 차이 11은 `src/` 안 인라인 테스트 블록의 `unwrap`을 테스트로 옮긴 것입니다 — 즉 **프로덕션 파일 안에 숨어 있던 `unwrap` 11곳이 사실은 테스트 코드**였습니다.
+
+`unsafe`·`allow`와의 대조가 이 절의 요점입니다. 프로덕션 `unwrap`/`expect` 77곳(51+26)은 실패 시 패닉이지만 타입 시스템은 Option/Result를 명시하게 만듭니다. 반면 `unsafe` 10곳·`allow` 15곳은 컴파일러 검사를 직접 끄는 자리이고, 그중 `unsafe` 7곳은 `// SAFETY:`가 없습니다. 검사를 여는 탈출구(`unwrap`)는 77곳이고, 검사 자체를 끄거나 누르는 탈출구(`unsafe`+`allow`+`as`·`!`)가 더 많습니다.
+
+## 12. Python — `type: ignore` 25(전부 코드 명시), `noqa` 11, `Any` 133, `cast` 0
+
+Python 80파일(프로덕션 23·테스트 35·스크립트 22)에서 억제 지시자는 **36개**(`type: ignore` 25 + `noqa` 11)입니다.
+
+| 지시자 | 합계 | 버킷 | 명시 | 이유·비고 |
+| --- | ---: | --- | --- | --- |
+| `# type: ignore[...]` | **25** | 프로덕션 24·스크립트 1 | 오류 코드 **25/25**(100%) | `[index]` 18·`[union-attr]` 3·`[arg-type,index]` 1·`[attr-defined]` 1·`[return-value]` 1·`[return-value]`(generate_icons) 1 — 정확히는 25곳 중 22곳이 `cme_backend.py` |
+| `# noqa: RULE` | **11** | 스크립트 6·테스트 4·프로덕션 1 | 규칙 코드 **11/11**(100%) | `F401` 3·`E402` 4·`BLE001` 2·`D401` 1·`N802` 1 · 이유 텍스트 **3** |
+| `typing.Any` | **133** | 프로덕션 68·스크립트 54·테스트 11 | 9파일 | `spec-studio` 5파일·`confluence-export-desktop` 2파일·`damon-agent-core` 2파일 |
+| `typing.cast` | **0** | — | — | `ctypes.cast` 1(`confluence-export-desktop/src/confluence_sync_tool/security.py:141`)은 오탐 |
+
+`type: ignore`의 분포가 가장 말이 많습니다 — **25곳 중 22곳이 `confluence-export-desktop/src/confluence_sync_tool/cme_backend.py` 한 파일**입니다. 코드별로 `[index]` 18·`[union-attr]` 3·`[arg-type,index]` 1이고, 대부분 `DEFAULT_CME_CONFIG`(타입 `dict[str, object]`)를 `config["export"]["output_path"]`처럼 두 단계 이상 파고들 때 나옵니다(`cme_backend.py:72`·`:125`·`:127`·`:128`·`:133`·`:138`·`:141`·`:144`~`:155`·`:161`·`:192`·`:193`). 나머지 3곳은 `confluence-export-desktop/scripts/generate_icons.py:25`(`[return-value]`), `confluence-export-desktop/src/confluence_sync_tool/gui.py:1131`(`[index]`), `gui.py:1282`(`os.startfile`의 `[attr-defined]`)입니다. 오류 코드를 100% 명시한 습관은 좋지만, **한 파일에 억제 22개가 몰린 것은 타입을 흉내 낸 것**입니다 — `TypedDict` 하나로 대부분 없앨 수 있습니다.
+
+`# noqa` 11곳도 전부 규칙을 명시했습니다. `spec-studio`의 검증 스크립트 4곳이 `E402`(`from verifylib import …` 뒤 변수 분리를 위해 `sys.path` 조작 뒤 import — `spec-studio/.agents/skills/verify-spec-studio/verify.py:29`), `F401` 3곳은 가용성 탐지(`confluence-export-desktop/src/confluence_sync_tool/validation.py:161`)나 부수 효과 import, `BLE001` 2곳은 `spec-studio/test/contract/test_schema.py:76`(이유 있음)·`:513`(이유 없음), `D401`·`N802`은 `spec-studio/test/e2e/mock_llm.py:196`·`:199`(이유 있음)입니다.
+
+`typing.Any` 133회는 `dict[str, Any]` 같은 JSON 경계 타입입니다. `confluence-export-desktop/src/confluence_sync_tool/models.py:40`·`:64`·`:68`·`:84`·`:103`·`:120`, `storage.py:17`·`:32`·`:41`·`:63`·`:116`·`:120`·`:156`·`:166`·`:170`, `damon-agent-core/python/src/damon_agent/client.py:34`·`:112`·`:499`·`:510`·`:677`·`:700`·`:702`·`:709`·`:715`·`:733`·`:777`·`:804`·`:880`·`:925`·`:928`·`:943`·`:951`·`:952`·`:993`·`:1000`·`:1013`·`:1030`·`:1037`·`:1044`·`:1095`·`:1105`·`:1114`·`:1116`·`:1126`·`:1128`·`:1144`·`:1151`·`:1162`·`:1164`·`:1184`·`:1189`·`:1192`·`:1198`·`:1201`·`:1213`·`:1224`·`:1226`·`:1228`·`:1233`·`:1245`·`:1250`, `damon-agent-core/python/tests/test_client.py:24`·`:46`·`:72`·`:209`·`:624`·`:652`·`:683`·`:693`·`:766`·`:782`, `spec-studio/.agents/skills/verify-spec-studio/verifylib.py:46`·`:52`·`:99`·`:113`·`:121`·`:126`·`:137`·`:170`·`:171`·`:232`·`:248`·`:250`·`:324`·`:330`·`:338`·`:357`·`:362`·`:377`·`:389`·`:397`·`:402`·`:413` 등입니다(JSON·JSON-RPC 경계라 정당한 `Any`가 많습니다).
+
+## 13. 언어별 억제 지시자 총괄
+
+| 언어 | 탈출구 | 억제 지시자 | 합계 | 비고 |
+| --- | --- | --- | ---: | --- |
+| JS/TS | `any` 188·`as` 단언 1,346·`!` 752 | `@ts-*` 1·`eslint-disable` 8·`biome-ignore` 0·`oxlint` 0 | **9** | 억제 지시자 9곳 중 8곳이 ESLint 없는 리포 |
+| Rust | `unsafe` 28·`allow` 19 | `// SAFETY:` 10·`#[allow]` 이유 8 | **47** | `unsafe` 프로덕션 10 중 SAFETY 3 |
+| Python | `Any` 133·`cast` 0 | `type: ignore` 25·`noqa` 11 | **36** | 코드·규칙 명시율 36/36(100%) |
+
+숫자만 놓고 보면 **억제 지시자는 29개 리포에서 36개(Python)+47개(Rust)+9개(JS/TS)**이고, 그중 이유·코드가 붙은 비율은 Python이 가장 높고 Rust `unsafe`가 가장 낮습니다. JS/TS는 지시자를 거의 쓰지 않는 대신 **`as`·`!`로 같은 일을 합니다** — `@ts-expect-error`를 아끼는 대신 `as unknown as` 90곳으로 컴파일러를 통과시키는 셈입니다.
+
+## 14. 결함·위험 후보 69건과 오탐 26건
+
+스크립트의 `CANDIDATES`는 후보 69건을 `(판정, repo, path:line, 토큰, 설명)`으로 고정합니다. 69건 모두 파일·줄이 실존하고(`cite_bad 0`) 그 줄에 기대한 토큰이 실제로 있습니다(`evidence_bad 0`, `[EVIDENCE] ok 69/69`). 판정은 코드를 직접 읽고 내렸습니다.
+
+| 판정 | 건수 | 의미 |
+| --- | ---: | --- |
+| **P1** | **0** | 즉시 고쳐야 할 결함 — 표본 전수 확인 결과 없음 |
+| **P2** | **16** | 수정 가치 있음 — 외부 경계 `any`, 얕은 검증 뒤 이중 단언, SAFETY 없는 unsafe, 파일 단위 타입 무시 집중 |
+| **P3** | **27** | 위생·낮은 가치 — 이유 없는 허용, 죽은 `eslint-disable`, 이중 단언, 정규식 소문자 규약 |
+| **오탐·정당** | **26** | 바로 위 가드·필터·초기화가 보장하거나 공식 규약상 정당, 또는 코드가 아닌 텍스트 |
+
+**P2 16건**은 이렇습니다.
+
+| 위치 | 판정 근거 |
+| --- | --- |
+| `agent-ball/src/core/linear-adapter.ts:30` | `JSON.parse(text) as any` — Linear GraphQL 응답을 수동 필드 검증(`convert`)에만 의존 |
+| `agent-ball/src/core/linear-adapter.ts:57` | `convert(raw: any)` — `rawIssue`가 검증 결과가 아닌 원본 any를 반환 |
+| `agent-ball/src/core/linear-adapter.ts:74` | `const filter: any` — GraphQL 필터 오타도 캐스팅에서 통과 |
+| `agent-lounge/core/http.ts:129` | `readJson()`이 모든 API 요청 본문을 `Promise<any>`로 반환 |
+| `agent-lounge/core/http.ts:178` | `obj()`가 요청 본문을 `Record<string, any>`로만 좁힘 |
+| `streamscope/src/trace.ts:56` | JSONL 메타 레코드를 `record.kind` 확인만 하고 `as unknown as Trace['meta']` |
+| `streamscope/src/trace.ts:60` | JSONL 프레임을 `t_ms`/`seq`/`event` 존재만 보고 `as unknown as TraceFrame` |
+| `sqlite-graph-mcp/src/query.ts:66` | SQLite 행을 decode 전에 `as unknown as GraphNode[]`, 이어서 `row as never` |
+| `spec-studio/packages/store/src/publish-record.ts:134` | `sqlite-store`의 중앙 `oneRow<T>` 헬퍼가 있는데 직접 `as unknown as PublishRow` |
+| `confluence-export-desktop/src/confluence_sync_tool/cme_backend.py:125` | 한 파일에 `# type: ignore` 22개 — `dict[str, object]` 중첩 접근 억제 |
+| `damon-agent-core/src/backend/transport.rs:94` | Win32 Job Object unsafe 블록에 `// SAFETY:` 없음 |
+| `damon-agent-core/src/backend/transport.rs:120` | `CloseHandle` unsafe 블록에 `// SAFETY:` 없음 |
+| `damon-agent-core/src/backend/transport.rs:344` | 프로세스 그룹 `kill(-pid)` unsafe 블록에 `// SAFETY:` 없음 |
+| `damon-agent-core/src/backend/registry.rs:432` | `RegGetValueW` unsafe 블록에 `// SAFETY:` 없음 |
+| `damon-agent-core/src/cli_lifecycle.rs:166` | `kill_tree` 래퍼 안 `libc::kill` unsafe 블록에 `// SAFETY:` 없음 |
+| `damon-agent-core/src/mcp_inventory.rs:1022` | `kill(-pid)` unsafe 블록에 `// SAFETY:` 없음 |
+
+**P3 27건**은 다섯 묶음입니다. (1) 남은 `any`·`as any` 5곳 — `agent-ball/src/core/linear-adapter.ts:63`·`:90`, `agent-lounge/runtime/pg.ts:13`, `agent-lounge/src/cli.ts:12`·`:13`. (2) 웹 플랫폼 타입 회피용 `as unknown as` 6곳 — `damon-chat-desk/src/lib/rpc.ts:401`, `harness-bench/src/store.ts:147`, `livesay/src/capture.ts:54`·`:60`, `proofshot/src/axe.ts:25`, `agent-eye/src/metrics/bill.ts:52`. (3) 이유 없는 Python·Rust 허용 — `confluence-export-desktop/scripts/generate_icons.py:25`, `spec-studio/test/contract/test_schema.py:513`, `damon-agent-core/src/patch/anchor.rs:114`, `damon-agent-core/src/store.rs:2434`, `damon-agent-core/src/rpc.rs:3206`, `damon-agent-core/src/skills_hub/discover.rs:77`(소문자 `// Safety:`), `damon-agent-core/src/backend/transport.rs:651`(테스트 unsafe SAFETY 없음). (4) ESLint 없는 리포의 죽은 `eslint-disable` 8곳 — `agent-lounge/core/db.ts:16`, `confluence-export-desktop/ui/src/run/RunModal.tsx:109`, `confluence-studio/src/components/ChatPanel.tsx:200`, `confluence-studio/src/components/PageEditor.tsx:58`, `damon-chat-desk/src/components/ConnectPanel.tsx:36`, `harness-bench/src/testrun.ts:19`, `plugin-tools/plugins/plugin-builder/build/adapters/base.js:72`, `plugin-tools/plugins/plugin-builder/build/core/ir.js:39`. (5) 중복 후보 1건(`generate_icons.py:25`의 같은 줄을 코드·리턴값으로 두 번 셈).
+
+**오탐·정당 26건**은 대부분 "바로 위 가드"입니다. 비-null `!` 15곳 — `agent-ball/src/core/linear-adapter.ts:139`(`byName.has(n)` 필터), `agent-eye/src/crawl.ts:78`(`complete` 필터), `agent-ui-guard/src/runner.ts:307`(`:140-144` 계획 검증), `ksponco-goldentime/src/lib/backtest.ts:233`(`lowest()`가 같은 `day` 원소), `ksponco-goldentime/src/lib/backtest.ts:197`(`scored` 불변식), `livesay/src/cli.ts:249`(직전 `fail()`), `proofshot/src/routes.ts:329`(`seen.has(key)`), `proofshot/src/axe.ts:29`(`:14` 초기화), `ksponco-goldentime/src/hooks/useRecent.ts:59`(`if (lastData)`), `spec-studio/packages/core/src/project.ts:305`(`:296-300` 검증), `agent-lounge/core/migrate.ts:159`(바로 위 `set`), `agent-lounge/core/service.ts:1508`(`:1486-1492` `roomRows` 채움), `agent-ui-guard/src/transport.ts:111`(`if (!run) return`), `agentleak/src/scan.ts:294`(고정 목록 첫 원소가 `browser`), `spec-studio/packages/store/src/sqlite-store.ts:124`(중앙 헬퍼 주석). 정당한 억제·형식 — `confluence-export-desktop/src/confluence_sync_tool/gui.py:1282`(Windows 전용 `os.startfile`), `validation.py:161`(가용성 탐지 import), `spec-studio/.agents/skills/verify-spec-studio/verify.py:29`(E402), `damon-agent-core/src/service.rs:232`(`cfg(target_os)` 뒤 unreachable), `mission.rs:257`(같은 줄 이유 주석), `backend/transport.rs:63`(Drop이 정리, cfg), `confluence-studio/src-tauri/src/confluence/client.rs:460`(serde 모델 필드), `tests/mcp_probe.rs:269`(직전 주석이 의도 설명), `src/config.rs:364`(SAFETY 2줄 위 동반). 오탐 — `confluence-export-desktop/src/confluence_sync_tool/security.py:141`(`ctypes.cast`), `assignment-map/web/src/data/guides.generated.json:288`(JSON 문자열 속 `@ts-ignore`).
+
+## 15. 눈에 띄는 사례 — 긍정 10가지
+
+1. **`strict` 19/19** — tsconfig를 가진 모든 리포가 strict이고, EP 43의 19/19와 같습니다. 그 위에 `noUncheckedIndexedAccess` 7곳, `exactOptionalPropertyTypes` 1곳(`spec-studio`).
+2. **`# type: ignore` 25/25에 오류 코드 명시** — `[index]`·`[union-attr]`·`[arg-type,index]`처럼 코드를 적는 습관이 100%입니다. 코드 없는 맨 `type: ignore`는 0곳입니다.
+3. **`# noqa` 11/11에 규칙 명시** — `F401`·`E402`·`BLE001`·`D401`·`N802`. 맨 `# noqa` 0곳입니다.
+4. **`@ts-ignore` 0·`@ts-nocheck` 0·`biome-ignore` 0·`oxlint-disable` 0** — 타입 검사기를 끄는 지시자는 `confluence-studio/vite.config.ts:3`의 `@ts-expect-error` 1곳뿐이고 이유가 붙어 있습니다.
+5. **`as const satisfies` 2곳** — `spec-studio/packages/protocol/src/object.ts:18`·`:24`처럼 리터럴 고정과 키 집합 검증을 한 번에 하는 `satisfies` 7곳이 있습니다.
+6. **Win32 FFI에 `// SAFETY:` 동반** — `confluence-export-desktop/src-tauri/src/credentials.rs:72`은 "`key` is a valid NUL-terminated wide string and `ptr` is a valid out-param", `:77`은 "`ptr` points at a credential owned by the credential manager until CredFree"라고 근거를 적습니다.
+7. **이유 있는 `#[allow]` 8곳** — `damon-agent-core/src/mission.rs:257`(같은 줄 `// token-string semantics by design`), `src/backend/transport.rs:63`(Drop이 정리), `tests/mcp_probe.rs:269`(직전 주석이 의도적 보유를 설명).
+8. **SQLite 단언을 한 곳에 모은 헬퍼** — `spec-studio/packages/store/src/sqlite-store.ts:118`의 주석 "`node:sqlite` types rows as …; this is the one place we assert"와 `oneRow<T>`·`allRows<T>`(`:119`·`:127`)가 단언 지점을 중앙화했습니다.
+9. **단언 전에 런타임 검증기** — `agent-eye/src/audit.ts:18`·`:24`의 `validateEye`·`validateLeak`이 스키마·필드 타입을 확인한 뒤에만 `:47`~`:74`의 `as Obj` 캐스팅을 합니다.
+10. **가드가 곧바로 앞에 있는 비-null `!`** — `agent-ui-guard/src/runner.ts:140-144`→`:307`, `spec-studio/packages/core/src/project.ts:296-300`→`:305`, `proofshot/src/axe.ts:14`→`:29`처럼 한 줄·한 블록의 불변식이 보이는 곳이 프로덕션 비-null의 다수입니다.
+
+## 16. 개선 후보와 트레이드오프 7가지
+
+1. **프로덕션 `unsafe` 7곳에 `// SAFETY:` 한 줄을 추가하고 `undocumented_unsafe_blocks`를 켭니다.** `damon-agent-core/src/backend/transport.rs:94`·`:120`·`:344`, `registry.rs:432`, `cli_lifecycle.rs:166`, `mcp_inventory.rs:1022`, `skills_hub/discover.rs:78`입니다. 트레이드오프: SAFETY 주석은 기계적으로 검증되지 않으므로 형식만 맞추는 일이 생길 수 있어 리뷰 규칙을 함께 두는 편이 낫습니다. `discover.rs:77`은 대소문자만 고치면 됩니다.
+2. **죽은 `eslint-disable` 8곳을 정리합니다.** 6개 리포 어디에도 ESLint 설정이 없으므로 이 주석들은 아무 일도 하지 않습니다. `react-hooks/exhaustive-deps` 4곳(`ChatPanel.tsx:200`·`PageEditor.tsx:58`·`RunModal.tsx:109`·`ConnectPanel.tsx:36`)은 린트를 도입할 때 의미가 생기므로, 도입하거나 이유를 붙여 남기거나 지웁니다. 트레이드오프: ESLint를 새로 붙이면 의존성·CI 시간이 늘어납니다 — EP 43의 "린트 게이트 3곳" 결정과 함께 봅니다.
+3. **외부 API 경계의 `any` 42곳을 타입 선언으로 바꿉니다.** `agent-ball/src/core/linear-adapter.ts:4`·`:57`·`:90`의 `LinearIssueNode`/`LinearCommentNode` 타입과 `convert()`의 반환형, `agent-lounge/core/http.ts:129`의 `readJson<T>` 제네릭(호출부에서 최소 검증). 트레이드오프: 외부 API 스키마가 바뀔 때 타입이 거짓 안전감을 줄 수 있어 `convert()`의 런타임 검증은 그대로 둡니다.
+4. **`as unknown as` 프로덕션 34곳을 줄입니다.** `spec-studio/packages/store/src/publish-record.ts:134`·`:149`·`:178`·`:205`는 `sqlite-store.ts:119`의 `oneRow<T>`·`allRows<T>`를 쓰면 중앙화 원칙이 유지됩니다. `sqlite-graph-mcp/src/query.ts:66`은 행을 `as unknown as GraphNode[]`로 단언한 뒤 `row as never`로 다시 단언하므로, `decodeNode(row as unknown)`로 한 번만 좁히는 편이 낫습니다. `streamscope/src/trace.ts:56`·`:60`은 검사 필드가 늘면 같이 커집니다. 트레이드오프: 행 타입 제네릭은 `sqlite3`의 행 타입과 어긋날 수 있어 컬럼 추가 시 함께 고쳐야 합니다.
+5. **`cme_backend.py`의 `type: ignore` 22개를 `TypedDict`로 거둡니다.** `DEFAULT_CME_CONFIG`에 `CmeConfig`·`CmeExportSettings` `TypedDict`를 두면 `[index]` 18·`[union-attr]` 3이 대부분 사라집니다. 트레이드오프: 설정 키가 유연해야 한다면 `TypedDict(total=False)`로 맞춰야 합니다.
+6. **`noUncheckedIndexedAccess`를 7/19에서 점진 확대합니다.** 현재 `agent-eye`처럼 밀도 높은 리포는 `arr[i]!`이 많아 한 번에 켜면 수정량이 큽니다. `spec-studio`의 8옵션 설정을 신규 리포 기본값으로 두고 기존은 분기별로 켜는 것이 현실적입니다.
+7. **이유 없는 `#[allow]` 11곳과 `noqa` 1곳에 이유를 붙입니다.** `anchor.rs:114`, `rpc.rs:3206`은 이미 주석이 있는 것과 같은 형식으로, `error.rs:85`·`service.rs:232`·`:322`·`:419`는 짧게, `test_schema.py:513`은 `:76`처럼 이유 한 줄을 붙입니다. 트레이드오프: 이유 주석 규칙을 린트로 강제하지 않으면 다시 빈다 — Rust는 `clippy::allow_attributes_without_reason`이 후보입니다.
+
+## 17. 개선 우선순위 10줄
+
+1. `damon-agent-core` 프로덕션 `unsafe` 7곳에 `// SAFETY:` 추가 + `discover.rs:77` 대소문자 수정.
+2. ESLint 없는 리포의 `eslint-disable` 8곳 정리(지우거나 이유를 붙여 남김).
+3. `agent-ball/src/core/linear-adapter.ts`에 Linear 응답 노드 타입(`any` 11 → typed).
+4. `agent-lounge/core/http.ts`의 `readJson`·`obj`를 제네릭/검증 타입으로(요청 본문 `any` 31 정리).
+5. `cme_backend.py` `TypedDict`로 `# type: ignore` 22곳 정리.
+6. `spec-studio/packages/store/src/publish-record.ts`가 `sqlite-store`의 `oneRow`·`allRows`를 재사용.
+7. `streamscope/src/trace.ts` 메타·프레임에 최소 스키마 검증 함수 추가.
+8. `sqlite-graph-mcp/src/query.ts`의 이중 단언(`as unknown as GraphNode[]`+`as never`)을 한 번으로.
+9. `anchor.rs:114`·`rpc.rs:3206`·`error.rs:85`·`service.rs:232`·`:322`·`:419`·`test_schema.py:513`에 이유 주석.
+10. `noUncheckedIndexedAccess`를 신규 리포 기본값으로, 기존 12곳은 분기별 확대.
+
+## 18. 검증 방법과 한계
+
+- **확인 방법**: 29개 리포를 §2의 `pinned-repos.txt` SHA로 체크아웃하고, 이 글 §2 코드 블록에서 `ep63_audit.py`(1,115줄)를 그대로 추출해 실행해 아래 출력이 본문 수치와 일치함을 확인했습니다. 출력은 **338줄**이고, `PYTHONHASHSEED` 0·1·42·12345에서 모두 같은 sha256(`d14931f63c43cfe854df78fa2f08dfbf7854ecdd6b7f4d379ff9eee25a89f8b9`)이 나옵니다. 첫 줄들은 §1·§3의 값과 같습니다: `pinned repos 29 | HEAD SHA verified 29/29`, `tracked files 2947 | non-vendor entries 2730 (files 2714, submodule dirs 16)`, `code files 1395 {'prod': 849, 'test': 442, 'script': 78, 'demo': 26} | lines 298487 | bytes_normalized 12007733 | bytes_raw 12008007 (bom+crlf delta 274)`, `JS-ANY type_total 188 ... colon_any 115 ... angle_any 8 ... as_any 65 ... member_any 3 other_any 0`, `JS-AS ... as_unknown_as 90 ... as_object 203 ... as_tuple 6 ... as_paren 7 ... as_other_type 975 ... assertions_total 1346`, `JS-NONNULL total 752 ... definite-assignment excluded 5 ...`, `RS-UNSAFE sites 28 ... SAFETY exact 10/28`, `RS-ALLOW total 19`, `PY-SUPP type:ignore 25 ...`, `PY-ANY Any 133 ...`, `TSCONFIG repos 19 | strict 19/19`. `[CHECK] 104/104 True`는 스크립트가 계산한 지표가 고정 상수와 모두 일치한다는 뜻입니다(지표 어설션 — 본문·표를 직접 읽어 대조하는 것은 아니므로, 본문 수치는 이 출력과 대조해 별도로 확인했습니다). 본문의 `repo/path:line` 인용은 전부 실존 파일·줄과 대조해 `bad 0`이고, 후보 69건은 `[EVIDENCE]`가 그 줄의 토큰을 다시 읽어 `ok 69/69`를 확인했습니다.
+- **확인하지 못한 것·한계**: (1) **정적 텍스트 분석**입니다 — 29개 리포에 의존성을 설치해 `tsc`·`biome`·`cargo clippy`를 실제로 돌려 타입 오류·린트 위반·`unsafe` 경고를 센 결과가 아닙니다. (2) 마스킹·정규식 기반이라 동적 코드나 매크로가 만드는 패턴, TSX의 타입 단언 중 정규식이 놓친 형태(제네릭 중첩 등)는 놓칠 수 있습니다. `as`의 기타 `<Type>` 분류는 타입의 첫 토큰(`{`·`[`·`(`·식별자)만 보는 어휘 판정이고, import 선언 스팬 제외(54개)도 정규식 휴리스틱입니다. `any` 키워드 분류는 앞 30자 문맥(`:` / `as ` / `<`·`,` / `.`)으로 위치를 정하므로 `as (any)` 같은 희귀 문법은 놓칠 수 있습니다. (3) 정규식 리터럴 마스킹은 EP 62의 `re.match`(40자 창의 첫 글자만 봄)를 `re.search`로 고쳐 다시 셌습니다 — 이 때문에 EP 62 계열 수치와 1~7건 차이가 날 수 있습니다. (4) 비-null `!`은 `[\w\)\]\$]!` 앞 토큰 규칙으로 세고 확정 할당 단언 5곳(`let x!: T`)은 별도로 뺐습니다 — 클래스 필드 확정 할당은 0곳이지만 `!` 연산자와의 미묘한 문법 차이는 정규식 한계입니다. (5) Rust `// SAFETY:` 동반 여부는 `unsafe` 줄 위 3줄 창으로 판정했습니다 — 더 멀리 있는 주석은 동반으로 세지 않으며, 반대로 일반 주석을 SAFETY로 오인하지 않도록 대소문자를 구분했습니다. (6) 프로덕션/테스트 분리는 JS/Python은 파일 경로 버킷, Rust는 `tests/` 버킷 + `#[cfg(test)]` 스팬입니다 — 파일 하나 안에서 `#[cfg(test)]` 밖에 있는 테스트 헬퍼는 프로덕션으로 잡힙니다. (7) 후보 판정(P1/P2/P3/오탐)은 코드를 읽은 수동 판정이며, P1 0건은 "런타임 결함을 증명하지 못했다"는 뜻입니다. (8) 인용 줄 번호는 이 스냅샷 SHA 기준입니다 — 이후 커밋으로 줄이 밀리면 `[EVIDENCE]`가 맞지 않게 됩니다. (9) 아카이브 `Classy`(master)는 EP 51~62와 같은 규칙으로 포함했고, `Classy`의 vendored 번들 2파일은 코퍼스 수치에 넣되 분석용 JS/TS 1,092파일에서는 뺐습니다. `plugin-tools`의 `plugins/plugin-builder/build/`는 소스로 포함했습니다. (10) `code_bytes`는 원본 파일 크기(12,008,007)와 BOM·CRLF를 벗긴 정규화 텍스트(12,007,733)를 함께 적었습니다 — EP 51~62의 12,007,733은 정규화 기준입니다.
+
