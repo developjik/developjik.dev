@@ -1,0 +1,1812 @@
+---
+title: '코드 중복·복제 클론·재구현 유틸리티 횡단 실측기 — 29개 리포 동일 파일 44그룹(158파일)·8줄 창 클론 12,562줄(5.35%)·유틸리티 42종 147정의·리포 간 동일 바디 함수 70그룹·후보 81(실제 59·오탐 22)'
+date: '2026-12-25'
+description: '2026-12-25 03시 16분경 KST에 developjik 공개·비포크 리포 29개(아카이브 Classy 포함)의 기본 브랜치 HEAD SHA를 고정해, 파일 바이트 동일성·정규화 블록 클론·재구현 유틸리티 함수를 전수 실측했습니다. 벤더·생성물을 뺀 텍스트 파일 2,555개(코드 1,395파일 298,487줄, 정규화 12,007,733바이트) 가운데 JS/TS 1,092·Rust 140·Python 80파일(합 1,312파일, 234,832 정규화 코드 줄)을 주석 제거·공백 정규화 뒤 8줄 창(정보 줄 6줄 이상)으로 비교해 2,658개 창 그룹·6,506 인스턴스, 덮인 줄 12,562줄(5.35%; 프로덕션 5,886·테스트 5,198·스크립트 1,392·데모 86)을 찾았습니다. 그중 리포 간 그룹 676(1,380 인스턴스), 리포 내 그룹 1,982(5,126 인스턴스)이고 최장 블록은 proofshot과 sqlite-graph-mcp의 dependabot-impact.mjs 513줄(22,692바이트 바이트 동일)입니다. 바이트 SHA-256 동일 파일은 44그룹 158파일(리포 간 21그룹 95파일·리포 내 23그룹 63파일; SECURITY.md 18개·dependabot.yml 14개·.nvmrc 9개·LICENSE 6묶음·skelekit 템플릿 코어 8파일×3벌·converter 스크립트 5파일·dependabot-impact 2파일)이고, 중복 초과분은 160,075바이트입니다. 함수 7,994개(JS/TS 4,336·Rust 2,856·Python 802)를 추출해 이름이 2개 이상 리포에서 정의된 438개(1,763정의)를 찾았고, 그중 유틸리티 카탈로그 50개 이름(15군) 중 42개가 2개 이상 리포에서 재구현(147정의, 6개만 단일 리포)됐습니다 — sleep 10리포 16정의 7변형·truncate 7리포 7변형·escapeHtml 6리포 5변형·parseArgs 6리포 6변형(295줄)·round 6리포 4변형·formatBytes 4리포 3변형(1,000/1,024 기준 혼용). 같은 이름·같은 바디(공백 제거 해시)가 리포 간 일치하는 함수는 70그룹 162정의(proofshot↔sqlite-graph-mcp 32·confluence-export-desktop↔confluence-studio 16·agent-eye↔agentleak 6)이며, agent-eye↔agentleak 사이트맵 파서는 하드닝 4줄이 eye에만 들어가 갈라진 드리프트 사례입니다. 검토 후보 81건 중 실제 개선 가치는 59건(P1 0·P2 16·P3 43)이고 정당·오탐이 22건이며, 단일 스크립트의 지표 어설션 [CHECK] 171/171과 후보 증거 [EVIDENCE] 81/81이 True입니다.'
+tags: ['품질', '아키텍처', '유지보수', 'TypeScript', 'Rust']
+series: 'build-logs'
+seriesPart: 66
+---
+
+# 코드 중복·복제 클론·재구현 유틸리티 횡단 실측기 — 29개 리포 동일 파일 44그룹(158파일)·8줄 창 클론 12,562줄(5.35%)·유틸리티 42종 147정의·리포 간 동일 바디 함수 70그룹·후보 81(실제 59·오탐 22)
+
+[코드 주석·TODO·문서 주석·죽은 코드 횡단 실측기](/posts/comments-todo-docstrings-dead-code-cross-repo-audit)(EP 65)가 같은 1,395파일·298,487줄 코퍼스에서 코드 안의 **말**(주석·문서·표지)을 셌다면, 이번 EP 66은 코드 자체의 **복제**를 셉니다 — 바이트가 같은 파일이 몇 벌인지, 주석과 공백을 걷어낸 뒤 연 8줄 이상이 똑같은 블록이 리포 안·리포 사이에 얼마나 있는지, 같은 이름의 유틸리티 함수(`escapeHtml`, `truncate`, `parseArgs`, `sleep`, `formatBytes`, `readJson` …)가 몇 개 리포에서 몇 가지 구현으로 다시 쓰였는지, 그중 어디가 실제로 갈라졌는지입니다.
+
+[코드 복잡도·함수 길이·중첩·파일 비대화·매직 넘버 횡단 실측기](/posts/code-complexity-function-size-nesting-magic-numbers-cross-repo-audit)(EP 64)가 함수의 **모양**(길이·중첩·매직 넘버)을 봤다면 여기서는 같은 코드가 **여러 번 나타나는지**를 봅니다. EP 64의 복잡도·함수 줄 수 지표는 다시 세지 않고, [파일시스템·원자적 쓰기 횡단 실측기](/posts/filesystem-atomic-writes-temp-permissions-cross-repo-audit)(EP 54)가 `rename`·`fsync` 패턴을 셌던 영역에서는 "같은 원자적 쓰기 함수가 4가지 이름으로 4개 리포에 있다"는 **재구현 사실**만 다룹니다. [암호화·해싱 횡단 실측기](/posts/crypto-hashing-random-id-token-cross-repo-audit)(EP 58)의 `sha256` 16곳 중에서 함수로 정의된 3곳이 왜 셋인지(라이브러리 1·스트리밍 1·브라우저 순수 JS 1)도 여기서 갈립니다. [CLI·설정·종료 코드 횡단 실측기](/posts/cli-config-exit-code-cross-repo-audit)(EP 48)가 "파서 라이브러리 0"을 확인했던 `parseArgs`는 6개 리포에서 6가지 구현·295줄로 재확인됐습니다. [skelekit 구축기](/posts/skelekit-build-log)(EP 39)가 "코어 8파일 바이트 동일"을 설계로 증명했다면, 이 글은 그 바이트 동일이 전체 44그룹 중 어디에 속하는지(의도된 템플릿 경계)를 가려냅니다.
+
+이 글은 2026년 12월 25일 03시 16분경(KST)에 `developjik` 공개·비포크 리포 **29개**(아카이브 `Classy` 포함)의 기본 브랜치 `HEAD`를 SHA로 고정해 얕게 클론하고, 벤더·생성물을 뺀 비벤더 항목 **2,733개**(파일 2,717·서브모듈 16) 가운데 바이너리를 뺀 텍스트 파일 **2,555개**와 그중 **코드 파일 1,395개**(프로덕션 849·테스트 442·스크립트 78·데모 26, **298,487줄·12,007,733바이트**)를 정적으로 읽어 쓴 기록입니다. 블록 클론·함수 추출 대상은 JS/TS **1,092파일**·Rust **140파일**·Python **80파일**(합 1,312파일, **234,832 정규화 코드 줄**)이고, `Classy`에 커밋된 vendored WebRTC 번들 2파일(`RTC_Socket.js`·`RTC_Multiconnection.js`)은 EP 57~65와 같은 규칙으로 코퍼스 수치에는 넣고 분석에서만 뺐습니다. 분류 규칙(`prod`/`test`/`script`/`demo`/`doc`)과 벤더 제외(`dist`·`coverage`·`node_modules`·`target`·`.min.js`·`public/app/assets/`)도 EP 51~65와 같습니다. EP 65 스냅샷(12-25 00:15 KST)과 비교하면 바뀐 리포는 **두 곳** — `developjik.dev` `6cad0fe` → `3515e19`(EP 65 글 머지, doc +1), `ksponco-goldentime` `751e9eb` → `a468665`(실시간 주차 스냅샷 `public/data/realtime-history.json` +1) — 이고 나머지 27개 리포는 SHA가 같으며, **코드 코퍼스 수치(1,395파일·298,487줄·정규화 12,007,733바이트)도 그대로**입니다. 이 글의 모든 수치는 §2의 단일 Python 스크립트 하나로 다시 나옵니다(표준 라이브러리만, `PYTHONHASHSEED` 무관 결정론).
+
+결론부터 말하면 이렇습니다. **이 코퍼스에서 복제는 "제도화된 곳"에 몰려 있고, 나머지는 4% 안쪽으로 잦아듭니다.** 정규화 8줄 창으로 비교했을 때 클론이 덮은 코드 줄은 **12,562줄(5.35%)**이고, 그중 절반 가까운 **3,251줄**이 세 가족 — `skelekit` 템플릿 3벌(1,709줄, 리포 전체의 48.4%), `proofshot`↔`sqlite-graph-mcp`의 `dependabot-impact.mjs`(1,012줄), `confluence-export-desktop`↔`confluence-studio`의 converter 스크립트·테스트(530줄) — 에서 나옵니다. 이 셋을 빼면 클론 커버리지는 **9,311줄(3.96%)**이고, 리포 간 클론에 한정하면 **274줄**뿐입니다. 나머지 4%의 대부분은 `damon-agent-core` 백엔드 어댑터 9종(리포 자체 클론 3,466줄)과 `spec-studio` e2e 테스트(1,334줄) 같은 **한 리포 안의 반복**입니다.
+
+두 번째로, **파일 단위 바이트 동일은 44그룹·158파일이지만 실제 코드는 20그룹·53인스턴스뿐입니다.** 44그룹 중 리포 간 21그룹·리포 내 23그룹이고, 가장 큰 그룹은 `SECURITY.md` 18개 리포(777B)·`.github/dependabot.yml` 14개 리포(391B)·`LICENSE` 12개(1,067B)처럼 정책·라이선스·설정 상용구입니다. 실코드 복제는 `skelekit` 템플릿 코어 8파일×3벌(24인스턴스), `confluence-export-desktop`↔`confluence-studio`의 동일 스크립트·테스트 5파일, `proofshot`↔`sqlite-graph-mcp`의 `dependabot-impact.mjs`(513줄, 22.7KB)·워크플로, `agent-eye`·`agent-ui-guard`·`agentleak`·`livesay` 4개 리포의 `runtime-smoke.mjs`(18줄)가 전부입니다. 중복을 한 벌로 줄이면 아낄 수 있는 바이트는 **160,075바이트**입니다.
+
+세 번째로, **함수 수준에서 "같은 이름·같은 바디"인 리포 간 사본은 70그룹·162정의이고, 그 절반 이상이 두 쌍에 몰려 있습니다.** 함수 7,994개(JS/TS 4,336·Rust 2,856·Python 802) 중 이름이 2개 이상 리포에서 정의된 이름은 **438개**(1,763정의), 5개 이상 리포에서 정의된 이름도 **42개**입니다. 같은 이름 안에서 공백 제거 바디 해시(주석 제거·리터럴 유지)가 일치한 리포 간 그룹 70개 중 32개가 `proofshot`↔`sqlite-graph-mcp`(dependabot-impact 스크립트 한 벌), 16개가 `confluence-export-desktop`↔`confluence-studio`(converter 스크립트), 6개가 `agent-eye`↔`agentleak`(사이트맵 파서)이고, 나머지 11그룹은 `round`(3리포)·`escapeHtml`(2리포)·`clamp`(2리포)·`formatBytes`(2리포)·`unique`(2리포)·`sleep`·`nowIso` 등 작은 유틸리티입니다.
+
+네 번째로, **유틸리티 42종이 리포 2곳 이상에서 다시 구현됐고, 구현이 갈라진 곳이 뚜렷합니다.** 카탈로그 50개 이름(15군) 중 42개가 2개 이상 리포(147정의), 6개는 단일 리포, 2개(`safePath`·`fetchWithTimeout`)는 동명 정의가 0개이고, `sleep` 10리포 16정의 7변형, `truncate` 7리포 7변형, `escapeHtml` 6리포 5변형, `parseArgs` 6리포 6변형(합 295줄), `round` 6리포 4변형(바디는 3리포 동일·기본값만 2/3/0), `nowIso` 5리포 4변형, `stamp` 5리포 5변형, `formatBytes` 4리포 3변형(1,000 기준 1곳·1,024 기준 3곳)입니다. 드리프트가 실제 결함 쪽으로 기운 곳은 `agent-eye`↔`agentleak`의 사이트맵 파서(엔티티 검증·`locCount` 하드닝이 eye에만)와 `plugin-eval`의 `escapeHtml`(`'` 이스케이프 누락 — 다만 지금은 속성에 쓰지 않음)입니다. 반대로 `damon-agent-core`의 27줄 순수 JS `sha256`은 브라우저의 `http://` 컨텍스트에서 `crypto.subtle`이 없다는 문서화된 이유가 있어 **정당한 재구현**입니다.
+
+다섯 번째로, **코드를 읽어 판정한 후보 81건 중 실제 개선 가치는 59건(P1 0·P2 16·P3 43)이고 22건은 정당하거나 측정 구조상 오탐입니다.** P1(즉시 고쳐야 할 결함)은 **0건**입니다. P2 16건은 `dependabot-impact.mjs` 쌍둥이(2), converter 스크립트 쌍둥이(4), 사이트맵 파서 드리프트(2), `damon-agent-core` 어댑터 3쌍(6), `plugin-builder` 어댑터 쌍(2), `agent-lounge/core/schema.ts`의 SQLite↔Postgres 인덱스 배열 중복(1), `spec-studio` e2e 최장 클론 59줄(1)입니다.
+
+이 글의 순서는 ① 한눈에 — 12개 지표 ② 수집 범위와 재현 명령 ③ 코퍼스와 실측 방법 — 1,312파일·234,832줄 ④ 동일 파일 — 바이트 해시 44그룹 ⑤ 정규화 블록 클론 — 8줄 창 12,562줄 ⑥ 리포 내 클론 — 반복이 사는 곳 ⑦ 리포 간 클론 — 20개 리포 쌍 ⑧ 함수 추출과 이름 충돌 — 438개 이름 ⑨ 재구현 유틸리티 42종 — 변형과 드리프트 ⑩ 의도적 복제 vs 정리 가치 ⑪ boilerplate 동일 파일 ⑫ 리포별 요약 ⑬ 언어별·판정별 총괄 ⑭ 검토 후보 81건과 오탐 22건 ⑮ 눈에 띄는 사례 — 긍정 10가지 ⑯ 개선 후보와 트레이드오프 7가지 ⑰ 개선 우선순위 10줄 ⑱ 검증 방법과 한계입니다.
+
+## 1. 한눈에 — 29개 리포, 12개 지표
+
+| 구분 | 실측값 (2026-12-25 03:16 KST) |
+| --- | --- |
+| 범위 | `developjik` 공개·비포크 리포 **29곳**(아카이브 1 `Classy` 포함) · 기본 브랜치 HEAD SHA 핀(29/29 일치) · 추적 파일 **2,950** · 비벤더 항목 **2,733**(파일 2,717·서브모듈 16) · 텍스트 파일 **2,555** · 코드 파일 **1,395**(프로덕션 849·테스트 442·스크립트 78·데모 26) **298,487줄 · 원본 12,008,007바이트**(정규화 12,007,733 + BOM·CRLF 274) · 분석 1,312파일(JS/TS 1,092: 프로덕션 653·테스트 371·스크립트 54·데모 14 · Rust 140 · Python 80) **234,832 정규화 코드 줄** · EP 65 스냅샷 대비 `developjik.dev`(EP 65 글)+`ksponco-goldentime`(스냅샷 JSON)만 변경 — 코드 코퍼스 동일 |
+| 동일 파일 (바이트) | SHA-256 동일 **44그룹 · 158파일**(리포 간 **21그룹·95파일**, 리포 내 **23그룹·63파일**) · 중복 초과분 **160,075바이트** · 리포 간 상위: `SECURITY.md` **18**·`dependabot.yml` **14**·`LICENSE` **12/5/4/3/2/2**·`.nvmrc` **9**·`runtime-smoke.mjs` **4**·`dependabot-impact.mjs` **2**·converter 스크립트·테스트 **5파일**(80·78·59·30·20줄) · 실코드 20그룹·53인스턴스(리포 간 8·리포 내 4·템플릿 코어 8) · 정규화만 같은 그룹 3(LICENSE·빈 파일) |
+| 블록 클론 (8줄 창) | 주석 제거·공백 정규화 코드 234,832줄 · 창 크기 **8줄**, 정보 줄 **6줄 이상** → 유효 창 **193,469** · 중복 창 그룹 **2,658**·인스턴스 **6,506** · 덮인 줄 **12,562(5.35%)** = 프로덕션 **5,886**·테스트 **5,198**·스크립트 **1,392**·데모 **86** · 클론 있는 파일 **269/1,312** · 최장 블록 **513줄**(dependabot-impact.mjs) |
+| 리포 내 vs 리포 간 | 리포 간 그룹 **676**(1,380 인스턴스)·리포 내 그룹 **1,982**(5,126 인스턴스) · 리포 간 덮인 줄 **1,780** · 교차 클론 있는 리포 쌍 **20** · 최대 쌍: `damon-agent-core`(자가) 3,466·`spec-studio`(자가) 1,334·`skelekit`(자가) 1,214·`proofshot`↔`sqlite-graph-mcp` **513**·`confluence-export-desktop`↔`confluence-studio` **259**·`agent-eye`↔`agentleak` **86** |
+| 클론 밀도 | 리포별 1위 **`skelekit` 48.4%**(1,709/3,530)·`notify-action-hub` 12.1%(151)·`proofshot` 10.2%(553)·`sqlite-graph-mcp` 8.7%(577)·`damon-agent-core` 7.5%(4,745) · 파일 1위 `damon-agent-core/tests/rpc.rs` **806/5,038**(16%)·`dependabot-impact.mjs` 506/513(99%)·`agent-lounge/core/schema.ts` 266/536(50%)·`claude.rs` 41%·`qwen.rs` 39% |
+| 세 가족 제외 | `skelekit`(1,709)+`dependabot-impact`(1,012)+converter 스크립트·테스트(530) 제외 → **9,311줄**(원 코퍼스 대비 3.96%·남은 파일 228,640줄 대비 **4.07%**), 그중 리포 간 **274줄** · 잔여 상위 `rpc.rs` 806·`store.rs` 369·`channels.rs` 351·`schema.ts` 266·`qwen.rs` 236 |
+| 함수 추출 | 함수 **7,994**(JS/TS **4,336**·Rust **2,856**·Python **802**; 프로덕션 6,227·테스트 1,319·스크립트 345·데모 103) · 서로 다른 이름 **6,162** · 2개 이상 리포 이름 **438**(1,763정의) · 3개 이상 **145** · 5개 이상 **42** |
+| 동일 바디 함수 | 같은 이름·같은 정규화 바디(주석 제거·리터럴 유지·공백 제거 해시) 리포 간 **70그룹·162정의**(17개 리포 조합) · `proofshot`↔`sqlite-graph-mcp` **32**·`confluence-export-desktop`↔`confluence-studio` **16**·`agent-eye`↔`agentleak` **6** · 3줄 이하 사소 28·4줄 이상 42 · `round` 3리포·`escapeHtml` 2·`clamp` 2·`formatBytes` 2·`unique` 2 |
+| 재구현 유틸리티 | 카탈로그 **50개 이름·15군**(정의 48·동명 정의 0인 이름 2 = `safePath`·`fetchWithTimeout`), 그중 **42개**가 2개 이상 리포(**147정의**), 단일 리포 6 · `sleep` **10리포 16정의 7변형**·`truncate` 7/7/7·`escapeHtml` 6/6/5·`parseArgs` 6/6/6(**295줄**)·`round` 6/6/4·`nowIso` 5/5/4·`stamp` 5/5/5·`formatBytes` 4/4/3·`esc` 3/3/3·`formatDuration` 3/3/3·`readJson` 3/4·`writeJson` 3/3 · 이름군: html-escape 15정의/13리포·json-io 19/8·date-format 21/15·number-format 16/10·cli-parse 10/9·atomic-write 6/4·hash 7/5 |
+| boilerplate | `SECURITY.md` 18·`dependabot.yml` 14(+2+2)·`.nvmrc` 9(22.12.0)·LICENSE 6묶음(12·5·4·3·2·2)·Vite `vite-env.d.ts` 2·Tauri `build.rs` 2·spec-studio 모노레포 `vitest.config.ts` 4벌·`tsconfig.json` 5벌·plugin 6키트 `.claude-plugin`≡`.cursor-plugin` 매니페스트 4쌍·skelekit tsconfig·vite·README 3벌 · 정규화 JSON(키 정렬) 교차 동일 **0그룹** · YAML 주석 제거 동일 4그룹 |
+| 판정 | 후보 **81** = 실제 **59**(**P1 0**·P2 **16**·P3 **43**) + 정당·오탐 **22** · `[CITE]` 81줄·`[EVIDENCE]` 81/81 `ok` · P2: dependabot-impact(2)·converter 스크립트(4)·사이트맵 드리프트(2)·어댑터 3쌍(6)·plugin-builder(2)·schema 인덱스(1)·e2e 59줄(1) |
+| 검증 | `[CHECK]` **171/171 True** · `PYTHONHASHSEED` 0·1·42·12345 출력 sha256 동일(`70feca12…`) · 본문 `repo/path:line` 인용 실존 대조 bad 0 · MDX에서 추출한 스크립트 재실행 출력 **651줄** 바이트 동일 |
+
+표에서 먼저 읽히는 다섯 가지입니다. 첫째, **복제는 제도화된 세 가족에 몰려 있다** — `skelekit` 템플릿 3벌·`dependabot-impact.mjs` 쌍둥이·converter 스크립트 쌍둥이가 클론 덮인 줄의 26%(3,251/12,562)를 차지하고, 셋을 빼면 원 코퍼스 대비 3.96%(남은 파일 228,640줄 대비 4.07%)·리포 간은 274줄로 떨어집니다. 둘째, **바이트 동일의 대부분은 코드가 아니다** — 44그룹 158파일 중 실코드는 20그룹 53인스턴스이고 나머지는 정책(`SECURITY.md` 18)·설정(`dependabot.yml` 14·`.nvmrc` 9)·라이선스(6묶음)입니다. 셋째, **리포 간 클론은 20개 리포 쌍에 갇혀 있다** — 최장 블록(run) 기준 교차 쌍은 10쌍이고 `proofshot`↔`sqlite-graph-mcp` 513줄, `confluence-export-desktop`↔`confluence-studio` 259줄, `agent-eye`↔`agentleak` 86줄이 크고 나머지 7쌍은 17줄 이하(`agent-eye`↔`agent-ui-guard`·`agent-eye`↔`livesay` 17, `proofshot`↔`streamscope` 15, `agent-eye`↔`harness-bench`·`agent-eye`↔`sqlite-graph-mcp` 14, `harness-bench`↔`streamscope` 9, `confluence-studio`↔`damon-agent-core` 8)입니다. 넷째, **함수 복제는 "한 벌의 스크립트"에서 나온다** — 70개 동일 바디 그룹 중 48개가 dependabot-impact와 converter 스크립트 두 쌍에서 나옵니다. 다섯째, **유틸리티 드리프트는 실제로 있다** — 사이트맵 파서 하드닝이 eye에만 반영됐고, `formatBytes`는 같은 "KB" 라벨이 1,000과 1,024로 갈리며, `escapeHtml`은 6개 중 1개만 `'`를 빠뜨립니다(다만 현재 쓰임은 안전).
+
+## 2. 수집 범위와 재현 명령 — 29개 SHA 핀과 단일 스크립트
+
+출발점은 2026-12-25 03시 16분경 KST 시점의 `developjik` 공개·비포크 리포 **29개**(아카이브 1 `Classy` 포함)입니다. EP 65 스냅샷(12-25 00:15 KST)과 비교하면 `developjik.dev` `6cad0fe` → `3515e19`(EP 65 글 머지, doc +1), `ksponco-goldentime` `751e9eb` → `a468665`(실시간 주차현황 스냅샷 JSON +1) 두 곳만 바뀌었고, 코드 코퍼스 수치(1,395파일·298,487줄·12,007,733바이트)는 그대로입니다.
+
+```bash
+# 1) 이 글의 스냅샷: 리포별 기본 브랜치와 HEAD SHA (2026-12-25 03:16 KST)
+cat > pinned-repos.txt <<'EOF'
+Classy master eb87864ca6ac9245e21f66ce30be55574907812a
+agent-ball main 95bc496820801ec09b66890451dd5ca69dd845a2
+agent-eye main dc86884796a2bc700fdcee531bc48e3a5dd9f428
+agent-lounge main 8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f
+agent-ui-guard main 86d511f219573bf60c3946746cb930a47098bf9c
+agentleak main e6c19f5e38950470107a8584e334a4fc46bf0cc8
+assignment-map main fd6631e765e9685eccd744481e21e2344294d23e
+ballroom main a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486
+confluence-export-desktop main 4b1e054d894281c0a0098aa41b4836e5b43a53cc
+confluence-studio master f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20
+damon-agent-core main 236f04186b986d283585db09288968d367953dd5
+damon-chat-desk main bbf0d746a28b3aeb8925fae174d55ff51c48997b
+developjik main 63edaff434fee780cb67d59337150707fe6690c2
+developjik-bootcamp-archives main adce651737807d20fd973931be7f5a5a320e80c1
+developjik-examy-archives main 99fe03bb430bee29222ee3af284561ef5e8d2a97
+developjik.dev main 3515e19bf3d7fea644547919afd21dde810dbd0a
+harness-bench main 00d4c266b490ed4900c60e0fb61ec9e845d934de
+homebrew-tap main a12e9e9f382df2e3af51620fac792b7544095235
+ksponco-goldentime main a468665b4bf4754094b51c68c87dc50de10ed055
+livesay main d2d3ccf2a4b350097196e2e6d6f66266467a39cd
+mcp-dual main 04d2c82d3374d8e19588130e871ff0944d3db3af
+notify-action-hub main 59c230fc39b71edbba17ea3800c38bc52fd1b87b
+plugin main 8ce937efe84e85e741d9947b37480fae8a8eda41
+plugin-tools main 824245d8aa4b634caedb933992c80880eb2647a9
+proofshot main f5bb449570780ffe76531b7006af9396404b9800
+skelekit main 97435800281597b24ca860157dd8777244178c52
+spec-studio main 6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396
+sqlite-graph-mcp main 45db35bb83edd02b7fc74304a685ffc55417d4f6
+streamscope main cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1
+# measured_at 2026-12-25 03:16 KST
+EOF
+
+# 2) 각 리포를 핀한 SHA로 얕게 클론 (repos/<이름>/)
+while read -r name branch sha; do
+  case "$name" in \#*|"") continue;; esac
+  git init -q "repos/$name"
+  git -C "repos/$name" remote add origin "https://github.com/developjik/$name.git"
+  git -C "repos/$name" fetch -q --depth 1 origin "$sha"
+  git -C "repos/$name" checkout -q "$sha"
+done < pinned-repos.txt
+
+# 3) 단일 스크립트 실행 — 아래 python 블록을 ep66_audit.py로 저장
+python3 ep66_audit.py > audit_out.txt
+```
+
+아래가 이 글의 모든 수치를 만든 감사 스크립트(**1,366줄**, 표준 라이브러리만 사용 — `ast`·`bisect`·`collections`·`hashlib`·`json`·`pathlib`·`re`·`subprocess`·`sys`)입니다. 핵심은 일곱 가지입니다.
+
+1. **코퍼스와 주석 제거 사본**(`lex_js`·`lex_rs`·`lex_py`) — EP 65의 어휘 스캐너를 그대로 씁니다. 파일마다 문자열·정규식·템플릿 리터럴 내용을 공백으로 바꾼 `masked`(주석까지 지운 사본 — 구조·중괄호 짝·함수 추출용)와 주석 스팬만 공백으로 바꾼 `nc`(문자열은 남김 — 클론 줄 정규화·바디 해시용)를 만듭니다. 분석 대상은 EP 65와 같은 JS/TS 1,092·Rust 140·Python 80파일(1,312)이고, 정규화 코드 줄은 `nc`에서 빈 줄을 뺀 뒤 공백을 한 칸으로 접어 정렬한 **234,832줄**입니다.
+2. **동일 파일**(`RAW_GROUPS`·`NORM_GROUPS`·`EXACT`) — 바이너리를 뺀 텍스트 파일 2,555개의 원본 바이트 SHA-256과, BOM·CRLF·후행 공백을 정리한 정규화 해시를 각각 묶습니다. 그룹을 `license`·`security`·`ci`·`nvmrc`·`empty`·`template-core`(`*/src/core/*`)·`code`·`config`·`doc-other`로 나눠 boilerplate와 실코드 사본을 분리하고, 중복 초과 바이트(그룹 크기 × (인스턴스−1))를 셉니다.
+3. **블록 클론**(`clone_windows`) — 각 파일의 정규화 줄에 "정보 줄" 표시를 붙입니다(`import…`·`export … from`·`use …;`·`const x = require(` 같은 import 줄, `});` 같은 구두점 전용 줄, 2자 이하 줄은 비정보). 8줄 창(K=8)마다 정보 줄이 6줄 이상일 때만 창 해시(`sha256[:16]`)를 만들고, 같은 해시가 2곳 이상에 나오면 **창 그룹**입니다. 그룹에 속한 모든 창 위치가 덮는 줄의 합집합이 클론 줄이고, 그룹의 리포 집합 크기로 리포 간(≥2)·리포 내(1)를 가릅니다. 최장 블록은 그룹의 첫 위치와 나머지 위치 사이를 좌우로 최대한 늘려(`RUNS`) 구하며, K를 6·10·12로 바꿔도 결론이 유지되는지 민감도(`CLONE-SENS`)를 냅니다.
+4. **함수 추출**(`RE_JS_FN`·`RE_JS_ASSN`·`RE_RS_FN`·`ast`) — `masked`에서 JS/TS `function` 선언·`const x = (…) =>`·`const x = function` 화살표/표현식(표현식 바디는 `;`이나 ASI 줄바꿈까지, 타입 리터럴 반환 `{ … }` 뒤 본문 `{`는 따로 건너뜀), Rust `fn`, Python `def`(`ast.parse`의 `lineno`·`end_lineno`)를 뽑습니다. 바디를 공백 제거해 해시(`body_hash`)하되, 문자열 리터럴을 지운 `masked`가 아니라 주석만 지운 `nc`의 바디를 해시해 리터럴만 다른 함수를 구분합니다(매개변수도 따로 해시해 `ph` — 같은 바디·다른 기본값 구분). 화살표 함수는 매개변수 바로 뒤에 `=>`(또는 반환 타입 `: …` 뒤 `=>`)가 오는 경우만 인정해, 세미콜론 없는 상수 할당이 뒤의 함수 본문을 빌려 함수로 세어지지 않게 했습니다. 함수 7,994개 중 JS/TS 4,336·Rust 2,856·Python 802입니다.
+5. **이름 충돌과 유틸리티 카탈로그**(`BY_NAME`·`MULTI_NAMES`·`UTIL_GROUPS`) — 이름이 2개 이상 리포에서 정의된 438개(1,763정의)를 세고, 그 안에서 같은 바디 해시가 리포 2곳 이상에서 나온 그룹을 `FUNC-IDENT`로 묶습니다(70그룹·162정의). 유틸리티는 15군 50개 이름을 카탈로그로 고정했습니다(HTML 이스케이프·ANSI 제거·JSON 입출력·원자적 쓰기·날짜 포맷·수치 포맷·절단·슬러그/경로·CLI 파싱·레코드 가드·sleep·해시·텍스트 정규화·fetch 래퍼·기타). 각 이름의 리포 수·정의 수·바디 변형 수·줄 수·매개변수 해시를 `[UTIL-NAME]`으로 출력합니다.
+6. **boilerplate와 리포별 요약** — 동일 파일 그룹에서 kind별 묶음(`BOILER`: `SECURITY.md` 18·`dependabot.yml` 14·`.nvmrc` 9·LICENSE 6묶음)을 뽑고, 리포마다 코드 줄·정규화 줄·클론 덮인 줄·클론 비율·교차/내부 그룹 수·동일 파일 인스턴스·함수 수·유틸리티 정의 수를 `[REPO-ROW]` 한 줄로 냅니다.
+7. **후보·증거·지표 어설션**(`CANDIDATES`·`[CITE]`·`[EVIDENCE]`·`[CHECK]`) — 검토 후보 81건을 `(판정, repo, rel, 줄, 줄에 있어야 할 토큰, 설명)`으로 고정해 `[CITE]`로 출력하고, `[EVIDENCE]`가 그 줄에 토큰이 실제로 있는지 다시 읽어 확인합니다(`ok` 81/81). `[CHECK]` **171개**는 스크립트가 계산한 지표를 고정 상수와 비교하는 **지표 어설션**입니다. 중괄호 짝·TS 타입 리터럴 반환·화살표 표현식 바디·`body_hash` 공백 무시 같은 회귀 방지 픽스처도 함께 어설션합니다.
+
+그대로 추출해 실행하면 §18에 인용한 **687줄** 출력이 같은 순서로 나옵니다.
+
+```python
+"""EP 66 — 코드 중복·복사-붙여넣기 클론·재구현 유틸리티 횡단 실측
+(developjik 공개·비포크 29개 리포, HEAD SHA 핀).
+
+repos/<이름>/ 에 29개 리포가 pinned-repos.txt의 커밋으로 체크아웃돼 있다고 가정한다.
+Python 3.12 표준 라이브러리만 쓴다.  실행: python3 ep66_audit.py
+출력은 같은 입력이면 항상 같다(PYTHONHASHSEED 무관: 정렬된 순회·정렬된 출력만 쓴다).
+
+측정하는 것
+  동일 파일   : 추적 파일의 바이트 SHA-256 동일 그룹(리포 내·리포 간) · BOM/CRLF/후행 공백만 다른 정규화 동일 그룹 ·
+              boilerplate(라이선스·SECURITY·dependabot·.nvmrc)와 실코드 사본 분리
+  블록 클론   : 주석 제거·공백 정규화 뒤 연 8줄 창(K=8) · 정보 줄 6줄 이상 · 해시 일치 창을 같은 클론으로 묶어
+              덮인 정규화 코드 줄(리포 내/리포 간, 프로덕션/테스트/스크립트/데모) · 최장 블록 · 리포 쌍별 · 파일별 비율
+  함수 추출   : JS/TS function·화살표 함수, Rust fn, Python def의 정규화 바디 해시·매개변수·줄 수
+  유틸리티    : 같은 이름이 2개 이상 리포에서 정의된 유틸리티 함수군(이스케이프·JSON·원자적 쓰기·날짜·절단·슬러그·
+              CLI 파싱·경로·가드·sleep·해시·fetch 등)의 리포 수·구현 변형 수·리포 간 동일 바디·드리프트
+  판정        : 코드를 읽어 판정한 검토 후보(P1/P2/P3)와 정당·오탐(FP) — [CITE] · [EVIDENCE]
+  검증        : [CHECK] 지표 어설션 · PYTHONHASHSEED 무관 결정론 출력
+"""
+import ast
+import bisect
+import collections
+import hashlib
+import json
+import pathlib
+import re
+import subprocess
+import sys
+
+ROOT = pathlib.Path('repos')
+PIN = pathlib.Path('pinned-repos.txt')
+PINNED = {}
+MEASURED_AT = '?'
+for _line in PIN.read_text(encoding='utf-8').splitlines():
+    _line = _line.strip()
+    if not _line:
+        continue
+    if _line.startswith('#'):
+        if _line.startswith('# measured_at'):
+            MEASURED_AT = _line.split('# measured_at', 1)[1].strip()
+        continue
+    _name, _branch, _sha = _line.split()
+    PINNED[_name] = (_branch, _sha)
+REPOS = sorted(PINNED)
+
+VENDOR = re.compile(r'(^|/)(dist|coverage|node_modules|target)/|\.min\.js$|(^|/)public/app/assets/')
+VENDOR_EXTRA = {('Classy', 'public/js/RTC_Socket.js'), ('Classy', 'public/js/RTC_Multiconnection.js')}
+TEST_PATH = re.compile(r'(^|/)(test|tests|__tests__|__mocks__|e2e|bombadil|converter-tests|fixtures?)(/|$)', re.I)
+TEST_FILE = re.compile(r'(^|/)(test_[^/]+\.py|[^/]+_test\.py|test-[^/]+\.py)$|\.(test|spec)\.[cm]?[jt]sx?$')
+SCRIPT_PATH = re.compile(r'(^|/)(scripts|tools|examples|\.agents|\.github/scripts)/|^bin/|(^|/)build\.mjs$')
+DEMO_PATH = re.compile(r'(^|/)(demo|demos|sites)/')
+DOC_EXT = {'.md', '.mdx', '.txt', '.rst'}
+CODE_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.rs', '.py', '.html', '.htm', '.astro', '.vue', '.svelte'}
+JS_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'}
+BINARY_EXT = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.woff', '.woff2', '.ttf', '.otf', '.pdf', '.wasm', '.zip', '.lock', '.map', '.svg', '.mp3', '.mp4', '.wav', '.eot', '.mov', '.webm', '.gz', '.tar', '.db', '.sqlite', '.sqlite3', '.o', '.rlib'}
+CONFIG_EXT = {'.json', '.yml', '.yaml', '.toml', '.sh', '.mjs', '.ts', '.js', '.cjs', '.txt'}
+
+
+def bucket_of(rel):
+    if TEST_PATH.search(rel) or TEST_FILE.search(rel):
+        return 'test'
+    if pathlib.Path(rel).suffix.lower() in DOC_EXT:
+        return 'doc'
+    if SCRIPT_PATH.search(rel):
+        return 'script'
+    if DEMO_PATH.search(rel):
+        return 'demo'
+    return 'prod'
+
+
+def git(repo, *args):
+    return subprocess.run(['git', '-C', str(ROOT / repo), *args], capture_output=True, text=True).stdout
+
+
+def tracked(repo):
+    return [f for f in git(repo, 'ls-files', '-z').split('\x00') if f]
+
+
+def read(repo, rel):
+    return (ROOT / repo / rel).read_text(encoding='utf-8-sig', errors='replace')
+
+
+def sorted_counts(counter):
+    return dict(sorted(counter.items(), key=lambda kv: (-kv[1], kv[0])))
+
+
+def count_lines(text):
+    return text.count('\n') + (0 if text.endswith('\n') or text == '' else 1)
+
+
+def sha256(b):
+    return hashlib.sha256(b).hexdigest()
+
+
+def norm_text_hash(text):
+    t = text.replace('\r\n', '\n')
+    lines = [ln.rstrip() for ln in t.split('\n')]
+    while lines and lines[-1] == '':
+        lines.pop()
+    return sha256('\n'.join(lines).encode('utf-8'))
+
+
+ALL_TRACKED = {}
+FILES = {}
+TEXTS = {}
+RAWS = {}
+NONFILES = []
+for _r in REPOS:
+    _tr = tracked(_r)
+    ALL_TRACKED[_r] = _tr
+    for _rel in _tr:
+        if not _rel or VENDOR.search(_rel):
+            continue
+        _p = ROOT / _r / _rel
+        if not _p.is_file():
+            NONFILES.append(f'{_r}/{_rel}')
+            continue
+        FILES[_r, _rel] = bucket_of(_rel)
+        _ext = pathlib.Path(_rel).suffix.lower()
+        if _ext not in BINARY_EXT:
+            _b = _p.read_bytes()
+            _t = _b.decode('utf-8-sig', errors='replace').replace('\r\n', '\n')
+            RAWS[_r, _rel] = _b
+            TEXTS[_r, _rel] = _t
+CODE = {k: v for k, v in TEXTS.items() if pathlib.Path(k[1]).suffix.lower() in CODE_EXT}
+JS_ALL = {k: v for k, v in CODE.items() if pathlib.Path(k[1]).suffix.lower() in JS_EXT}
+RS = {k: v for k, v in CODE.items() if k[1].endswith('.rs')}
+PY = {k: v for k, v in CODE.items() if k[1].endswith('.py')}
+
+
+def bucket_counts(keys):
+    return dict(sorted(collections.Counter((FILES[k] for k in keys)).items(), key=lambda kv: (-kv[1], kv[0])))
+
+
+bad_pin = [r for r in REPOS if git(r, 'rev-parse', 'HEAD').strip() != PINNED[r][1]]
+tracked_total = sum(len(ALL_TRACKED[r]) for r in REPOS)
+buckets = collections.Counter(FILES.values())
+code_b = bucket_counts(CODE)
+code_lines_total = sum(count_lines(v) for v in CODE.values())
+code_bytes_total = sum(len(v.encode('utf-8')) for v in CODE.values())
+code_bytes_raw = sum(len(RAWS[k]) for k in CODE)
+print(f'[SCOPE] measured_at {MEASURED_AT} | pinned repos {len(REPOS)} | HEAD SHA verified {len(REPOS) - len(bad_pin)}/{len(REPOS)} | mismatch {sorted(bad_pin)}')
+print(f'[SCOPE] tracked files {tracked_total} | non-vendor entries {sum(buckets.values()) + len(NONFILES)} (files {sum(buckets.values())}, submodule dirs {len(NONFILES)}) | buckets {sorted_counts(buckets)}')
+print(f'[SCOPE] text files (non-binary) {len(TEXTS)} | code files {len(CODE)} {code_b} | lines {code_lines_total} | bytes_normalized {code_bytes_total} | bytes_raw {code_bytes_raw} (bom+crlf delta {code_bytes_raw - code_bytes_total})')
+print(f'[SCOPE] JS/TS {len(JS_ALL)} {bucket_counts(JS_ALL)} | Rust {len(RS)} {bucket_counts(RS)} | Python {len(PY)} {bucket_counts(PY)}')
+
+
+# ===== 0) 어휘 스캐너 — 주석 스팬을 비운 사본과 문자열을 비운 사본 =====
+#   masked : 문자열 + 주석 내용을 공백으로(구조·중괄호 짝·함수 추출용)
+#   nc     : 주석만 공백으로(문자열은 남김 — 클론 줄 정규화·바디 해시용)
+def _blank(arr, a, b):
+    n = len(arr)
+    if a < 0:
+        a = 0
+    if b > n:
+        b = n
+    for k in range(a, b):
+        if arr[k] != '\n':
+            arr[k] = ' '
+
+
+def lex_js(text):
+    n = len(text)
+    masked = list(text)
+    safe = list(text)
+    comments = []
+    i = 0
+    while i < n:
+        c = text[i]
+        if c == '/' and i + 1 < n and text[i + 1] == '/':
+            j = text.find('\n', i)
+            j = n if j < 0 else j
+            comments.append((i, j, 'line'))
+            _blank(masked, i, j)
+            i = j
+        elif c == '/' and i + 1 < n and text[i + 1] == '*':
+            j = text.find('*/', i + 2)
+            j = n if j < 0 else j + 2
+            if text.startswith('/**', i) and not text.startswith('/***', i) and not text.startswith('/**/', i):
+                kind = 'jsdoc'
+            else:
+                kind = 'block'
+            comments.append((i, j, kind))
+            _blank(masked, i, j)
+            i = j
+        elif c in '\'"':
+            q = c
+            j = i + 1
+            while j < n:
+                if text[j] == '\\':
+                    j += 2
+                    continue
+                if text[j] == q:
+                    j += 1
+                    break
+                if text[j] == '\n':
+                    break
+                j += 1
+            _blank(masked, i + 1, min(j - 1, n))
+            _blank(safe, i + 1, min(j - 1, n))
+            i = j
+        elif c == '`':
+            _blank(masked, i, i + 1)
+            _blank(safe, i, i + 1)
+            j = i + 1
+            while j < n:
+                if text[j] == '\\':
+                    _blank(masked, j, j + 2)
+                    _blank(safe, j, j + 2)
+                    j += 2
+                    continue
+                if text[j] == '`':
+                    _blank(masked, j, j + 1)
+                    _blank(safe, j, j + 1)
+                    j += 1
+                    break
+                if text[j] == '$' and j + 1 < n and text[j + 1] == '{':
+                    depth = 1
+                    k = j + 2
+                    while k < n and depth > 0:
+                        if text[k] == '{':
+                            depth += 1
+                        elif text[k] == '}':
+                            depth -= 1
+                        k += 1
+                    inner = text[j + 2:k - 1]
+                    im, isf, ic = lex_js(inner)
+                    for idx, ch in enumerate(im):
+                        masked[j + 2 + idx] = ch
+                    for idx, ch in enumerate(isf):
+                        safe[j + 2 + idx] = ch
+                    for (a, b, kd) in ic:
+                        comments.append((j + 2 + a, j + 2 + b, kd))
+                    _blank(masked, j, j + 2)
+                    _blank(safe, j, j + 2)
+                    _blank(masked, k - 1, k + 1)
+                    _blank(safe, k - 1, k + 1)
+                    j = k
+                    continue
+                _blank(masked, j, j + 1)
+                _blank(safe, j, j + 1)
+                j += 1
+            i = j
+        elif c == '/' and i + 1 < n and text[i + 1] not in '/*' and re.search(r'[=(,:\[\]!&|?{};>\n]\s*$|\b(?:return|typeof|case|in|of|do|else|yield|await|void|delete|throw|new)\s+$', text[max(0, i - 40):i]):
+            j = i + 1
+            cls = False
+            while j < n:
+                if text[j] == '\\':
+                    j += 2
+                    continue
+                if text[j] == '[':
+                    cls = True
+                elif text[j] == ']':
+                    cls = False
+                elif text[j] == '/' and not cls:
+                    j += 1
+                    break
+                elif text[j] == '\n':
+                    break
+                j += 1
+            _blank(masked, i + 1, min(j - 1, n))
+            _blank(safe, i + 1, min(j - 1, n))
+            i = j
+        else:
+            i += 1
+    return ''.join(masked), ''.join(safe), comments
+
+
+def lex_rs(text):
+    n = len(text)
+    masked = list(text)
+    safe = list(text)
+    comments = []
+    i = 0
+    while i < n:
+        c = text[i]
+        if c == '/' and i + 1 < n and text[i + 1] == '/':
+            j = text.find('\n', i)
+            j = n if j < 0 else j
+            if text.startswith('///', i) and not text.startswith('////', i):
+                kind = 'line_doc'
+            elif text.startswith('//!', i):
+                kind = 'inner_doc'
+            else:
+                kind = 'line'
+            comments.append((i, j, kind))
+            _blank(masked, i, j)
+            i = j
+        elif c == '/' and i + 1 < n and text[i + 1] == '*':
+            depth = 1
+            j = i + 2
+            while j < n and depth > 0:
+                if text.startswith('/*', j):
+                    depth += 1
+                    j += 2
+                elif text.startswith('*/', j):
+                    depth -= 1
+                    j += 2
+                else:
+                    j += 1
+            if text.startswith('/**', i) and not text.startswith('/***', i) and not text.startswith('/**/', i):
+                kind = 'block_doc'
+            elif text.startswith('/*!', i):
+                kind = 'inner_doc'
+            else:
+                kind = 'block'
+            comments.append((i, j, kind))
+            _blank(masked, i, j)
+            i = j
+        elif c == 'r' and i + 1 < n and text[i + 1] in '#"':
+            m = re.match(r'r(#*)"', text[i:])
+            if m:
+                hashes = m.group(1)
+                end = text.find('"' + hashes, i + len(m.group(0)))
+                j = n if end < 0 else end + len(hashes) + 1
+                _blank(masked, i, j)
+                _blank(safe, i, j)
+                i = j
+                continue
+            i += 1
+        elif c == '"':
+            j = i + 1
+            while j < n:
+                if text[j] == '\\':
+                    j += 2
+                    continue
+                if text[j] == '"':
+                    j += 1
+                    break
+                j += 1
+            _blank(masked, i + 1, min(j - 1, n))
+            _blank(safe, i + 1, min(j - 1, n))
+            i = j
+        elif c == "'":
+            m = re.match(r"'(?:\\.[^']*|[^'\\])'", text[i:])
+            if m:
+                i += len(m.group(0))
+                continue
+            i += 1
+        else:
+            i += 1
+    return ''.join(masked), ''.join(safe), comments
+
+
+def lex_py(text):
+    n = len(text)
+    masked = list(text)
+    safe = list(text)
+    comments = []
+    i = 0
+    while i < n:
+        c = text[i]
+        if c == '#':
+            j = text.find('\n', i)
+            j = n if j < 0 else j
+            comments.append((i, j, 'line'))
+            _blank(masked, i, j)
+            i = j
+        elif text.startswith('"""', i) or text.startswith("'''", i):
+            q = text[i:i + 3]
+            j = text.find(q, i + 3)
+            j = n if j < 0 else j + 3
+            _blank(masked, i, j)
+            _blank(safe, i, j)
+            i = j
+        elif c in '"\'':
+            j = i + 1
+            while j < n:
+                if text[j] == '\\':
+                    j += 2
+                    continue
+                if text[j] == c:
+                    j += 1
+                    break
+                if text[j] == '\n':
+                    break
+                j += 1
+            _blank(masked, i + 1, min(j - 1, n))
+            _blank(safe, i + 1, min(j - 1, n))
+            i = j
+        else:
+            i += 1
+    return ''.join(masked), ''.join(safe), comments
+
+
+DOCS = {}
+for _k in sorted(JS_ALL):
+    if _k in VENDOR_EXTRA:
+        continue
+    _t = JS_ALL[_k]
+    _m, _s, _c = lex_js(_t)
+    DOCS[_k] = _t
+for _k in sorted(RS):
+    _m, _s, _c = lex_rs(RS[_k])
+    DOCS[_k] = RS[_k]
+for _k in sorted(PY):
+    _m, _s, _c = lex_py(PY[_k])
+    DOCS[_k] = PY[_k]
+ANALYSIS = sorted(DOCS)
+DOC_JS = [k for k in ANALYSIS if k in JS_ALL]
+DOC_RS = [k for k in ANALYSIS if k[1].endswith('.rs')]
+DOC_PY = [k for k in ANALYSIS if k[1].endswith('.py')]
+
+FDOC = {}
+for _k in ANALYSIS:
+    _t = DOCS[_k]
+    _ext = pathlib.Path(_k[1]).suffix.lower()
+    if _ext in JS_EXT:
+        _m, _s, _c = lex_js(_t)
+        _lang = 'js'
+    elif _ext == '.rs':
+        _m, _s, _c = lex_rs(_t)
+        _lang = 'rs'
+    else:
+        _m, _s, _c = lex_py(_t)
+        _lang = 'py'
+    _arr = list(_t)
+    for (_a, _b, _kd) in _c:
+        _blank(_arr, _a, _b)
+    _starts = [0]
+    for _idx, _ch in enumerate(_t):
+        if _ch == '\n':
+            _starts.append(_idx + 1)
+    # 정규화 줄(주석 제거·공백 접기) + 원본 줄 번호 + 정보 줄 여부
+    _raw = ''.join(_arr).split('\n')
+    _orig = _t.split('\n')
+    _nls = []
+    _olines = []
+    for _i, _ln in enumerate(_raw):
+        _s2 = re.sub(r'\s+', ' ', _ln).strip()
+        if not _s2:
+            continue
+        _nls.append(_s2)
+        _olines.append(_i + 1)
+    FDOC[_k] = dict(text=_t, masked=_m, nc=''.join(_arr), comments=_c, starts=_starts, lang=_lang,
+                    nls=_nls, olines=_olines, bucket=FILES[_k], raw_lines=_orig)
+NORM_LINES_TOTAL = sum(len(FDOC[_k]['nls']) for _k in ANALYSIS)
+_STR_ONLY = 0
+for _k in ANALYSIS:
+    _d = FDOC[_k]
+    _nc_l = _d['nc'].split('\n')
+    _mk_l = _d['masked'].split('\n')
+    for _a, _b in zip(_nc_l, _mk_l):
+        if _a.strip() and not _b.strip():
+            _STR_ONLY += 1
+print(f'[SCOPE] analysis files {len(ANALYSIS)} (JS/TS {len(DOC_JS)}, Rust {len(DOC_RS)}, Python {len(DOC_PY)}) {bucket_counts(ANALYSIS)} | comment spans {sum(len(FDOC[_k]["comments"]) for _k in ANALYSIS)} | normalized code lines {NORM_LINES_TOTAL}')
+
+# ===== 1) 동일 파일 — 바이트 해시 / 정규화 해시 =====
+RAW_GROUPS = collections.defaultdict(list)
+NORM_GROUPS = collections.defaultdict(list)
+for _k in sorted(TEXTS):
+    RAW_GROUPS[sha256(RAWS[_k])].append(_k)
+    NORM_GROUPS[norm_text_hash(TEXTS[_k])].append(_k)
+RAW_DUP = [sorted(v) for v in RAW_GROUPS.values() if len(v) >= 2]
+RAW_DUP.sort(key=lambda v: (-len(v), v[0]))
+NORM_ONLY = []
+for _h, _v in NORM_GROUPS.items():
+    if len(_v) >= 2 and len({sha256(RAWS[_k]) for _k in _v}) > 1:
+        NORM_ONLY.append(sorted(_v))
+NORM_ONLY.sort(key=lambda v: (-len(v), v[0]))
+
+
+def exact_kind(paths, ext, size):
+    base = pathlib.Path(paths[0][1]).name.lower()
+    rel = paths[0][1]
+    if size == 0:
+        return 'empty'
+    if base.startswith('license') or base.startswith('licence'):
+        return 'license'
+    if base == 'security.md':
+        return 'security'
+    if base in ('dependabot.yml', 'dependabot.yaml') or '/.github/workflows/' in ('/' + rel) or base == 'ci.yml':
+        return 'ci'
+    if base == '.nvmrc':
+        return 'nvmrc'
+    if '/src/core/' in '/' + rel:
+        return 'template-core'
+    if ext in CODE_EXT:
+        return 'code'
+    if ext in CONFIG_EXT:
+        return 'config'
+    return 'doc-other'
+
+
+EXACT = []
+for _v in RAW_DUP:
+    _repos = sorted({k[0] for k in _v})
+    _ext = pathlib.Path(_v[0][1]).suffix.lower()
+    _size = len(RAWS[_v[0]])
+    EXACT.append(dict(files=_v, repos=_repos, cross=len(_repos) >= 2, ext=_ext, size=_size,
+                      kind=exact_kind(_v, _ext, _size), lines=count_lines(TEXTS[_v[0]])))
+_cross = [g for g in EXACT if g['cross']]
+_intra = [g for g in EXACT if not g['cross']]
+_inst = sum(len(g['files']) for g in EXACT)
+_inst_cross = sum(len(g['files']) for g in _cross)
+_inst_intra = sum(len(g['files']) for g in _intra)
+_dup_bytes = sum(g['size'] * (len(g['files']) - 1) for g in EXACT)
+print(f'\n[EXACT] raw-identical groups {len(EXACT)} | instances {_inst} | cross-repo {len(_cross)} (instances {_inst_cross}) | intra-repo {len(_intra)} (instances {_inst_intra}) | norm-only(non-raw) groups {len(NORM_ONLY)} | duplicate excess bytes {_dup_bytes}')
+print('[EXACT-KIND] ' + ', '.join(f'{k} {c}' for k, c in sorted(collections.Counter((g['kind'], g['cross']) for g in EXACT).items())))
+for _g in sorted(_cross, key=lambda g: (-len(g['files']), -g['size'], g['files'][0])):
+    _names = ' ; '.join(f'{r}/{rel}' for r, rel in _g['files'])
+    print(f'[EXACT-CROSS] n={len(_g["files"])} {_g["size"]}B {_g["lines"]}L {_g["ext"] or "(none)"} {_g["kind"]} :: {_names}')
+for _g in sorted(_intra, key=lambda g: (-g['size'], -len(g['files']), g['files'][0])):
+    _names = ' ; '.join(f'{rel}' for r, rel in _g['files'])
+    print(f'[EXACT-INTRA] n={len(_g["files"])} {_g["size"]}B {_g["lines"]}L {_g["ext"] or "(none)"} {_g["kind"]} :: {_names} (repo {_g["repos"][0]})')
+for _v in NORM_ONLY:
+    print(f'[EXACT-NORM] n={len(_v)} :: ' + ' ; '.join(f'{r}/{rel}' for r, rel in _v) + f' (first-bytes {len(RAWS[_v[0]])})')
+
+
+# ===== 2) 정규화 블록 클론 — K=8줄 창, 정보 줄 6줄 이상 =====
+K = 8
+MININFO = 6
+INFO_IMPORT = re.compile(r'^(?:import\b|export\s+(?:type\s+)?\{[^}]*\}\s+from\b|export\s+\*\s+from\b|export\s+[^;]*\s+from\s+[\'"]|use\s+[\w:{}, *]+;|from\s+\S+\s+import\b|#include\b|const\s+[\w${}\[\], ]+=\s*require\()')
+INFO_PUNCT = re.compile(r'^[\W_]+$')
+
+
+def informative(lines):
+    return [not (INFO_IMPORT.match(s) or INFO_PUNCT.match(s) or len(s) <= 2) for s in lines]
+
+
+for _k in ANALYSIS:
+    _d = FDOC[_k]
+    _d['info'] = informative(_d['nls'])
+
+
+def clone_windows(kK, kmin):
+    by_hash = collections.defaultdict(list)
+    for _k in ANALYSIS:
+        _d = FDOC[_k]
+        _n = len(_d['nls'])
+        _info = _d['info']
+        for _i in range(_n - kK + 1):
+            if sum(_info[_i:_i + kK]) < kmin:
+                continue
+            _h = sha256('\n'.join(_d['nls'][_i:_i + kK]).encode())[:16]
+            by_hash[_h].append((_k, _i))
+    return by_hash
+
+
+WIN_BY_HASH = clone_windows(K, MININFO)
+SEEDS = {h: sorted(v) for h, v in WIN_BY_HASH.items() if len(v) >= 2}
+_win_inf = sum(v for v in (len(FDOC[_k]['nls']) - K + 1 for _k in ANALYSIS))
+_inf_windows = 0
+for _k in ANALYSIS:
+    _d = FDOC[_k]
+    _info = _d['info']
+    for _i in range(len(_d['nls']) - K + 1):
+        if sum(_info[_i:_i + K]) >= MININFO:
+            _inf_windows += 1
+COVERED = collections.defaultdict(set)   # (k, line_idx) -> set(hashes)
+CROSS_COV = set()
+for _h, _v in SEEDS.items():
+    _repos = {k[0] for k, i in _v}
+    for (_k, _i) in _v:
+        for _j in range(_i, _i + K):
+            COVERED[(_k, _j)].add(_h)
+            if len(_repos) >= 2:
+                CROSS_COV.add((_k, _j))
+_cov_total = len(COVERED)
+_cov_bucket = sorted_counts(collections.Counter(FILES[k] for (k, j) in COVERED))
+_cross_groups = sum(1 for v in SEEDS.values() if len({k[0] for k, i in v}) >= 2)
+_intra_groups = len(SEEDS) - _cross_groups
+_cross_inst = sum(len(v) for v in SEEDS.values() if len({k[0] for k, i in v}) >= 2)
+_intra_inst = sum(len(v) for v in SEEDS.values()) - _cross_inst
+print(f'\n[CLONE] window {K} normalized lines, informative >= {MININFO} | informative windows {_inf_windows} | seed groups {len(SEEDS)} | instances {sum(len(v) for v in SEEDS.values())} | cross-repo groups {_cross_groups} (instances {_cross_inst}) | intra-repo groups {_intra_groups} (instances {_intra_inst})')
+print(f'[CLONE] covered normalized lines {_cov_total}/{NORM_LINES_TOTAL} = {_cov_total / NORM_LINES_TOTAL * 100:.2f}% | cross-covered {len(CROSS_COV)} | by bucket {_cov_bucket}')
+_self_only = sum(1 for (k, j) in COVERED if len(COVERED[(k, j)]) >= 1 and (k, j) not in CROSS_COV)
+_self_files = sum(1 for k in ANALYSIS if len(FDOC[k]['nls']) > 0)
+_xpairs = set()
+for _h, _v in SEEDS.items():
+    _rs = sorted({k[0] for k, i in _v})
+    for _i in range(len(_rs)):
+        for _j in range(_i + 1, len(_rs)):
+            _xpairs.add((_rs[_i], _rs[_j]))
+print(f'[CLONE] files with >=1 covered line {len({k for k, j in COVERED})}/{len(ANALYSIS)} | repo pairs with >=1 cross group {len(_xpairs)}')
+
+# 최장 블록 — 창 그룹의 첫 위치와 나머지 위치마다 좌우 최대로 늘려 중복 제거
+RUNS = {}
+for _h, _v in SEEDS.items():
+    _p0 = _v[0]
+    for _q in _v[1:]:
+        _a = FDOC[_p0[0]]['nls']
+        _b = FDOC[_q[0]]['nls']
+        _s1, _s2 = _p0[1], _q[1]
+        while _s1 > 0 and _s2 > 0 and _a[_s1 - 1] == _b[_s2 - 1]:
+            _s1 -= 1
+            _s2 -= 1
+        _e1, _e2 = _p0[1] + K, _q[1] + K
+        while _e1 < len(_a) and _e2 < len(_b) and _a[_e1] == _b[_e2]:
+            _e1 += 1
+            _e2 += 1
+        RUNS.setdefault((_p0[0], _s1, _q[0], _s2, _e1 - _s1), _e1 - _s1)
+RUN_LIST = sorted(RUNS, key=lambda x: (-x[4], x[0], x[1], x[2], x[3]))
+_run_lines = sum(x[4] for x in RUN_LIST)
+print(f'[CLONE-RUN] maximal distinct runs {len(RUN_LIST)} | runs >= 12 lines {sum(1 for x in RUN_LIST if x[4] >= 12)} | runs >= 20 lines {sum(1 for x in RUN_LIST if x[4] >= 20)} | sum run lines {_run_lines}')
+
+
+def run_line(kk, s):
+    d = FDOC[kk]
+    return d['olines'][min(s, len(d['olines']) - 1)]
+
+
+def run_endline(kk, s, L):
+    d = FDOC[kk]
+    return d['olines'][min(s + L - 1, len(d['olines']) - 1)]
+
+
+for (_k1, _s1, _k2, _s2, _L) in RUN_LIST[:40]:
+    print(f'[CLONE-RUN] L={_L} :: {_k1[0]}/{_k1[1]}:{run_line(_k1, _s1)}-{run_endline(_k1, _s1, _L)} <-> {_k2[0]}/{_k2[1]}:{run_line(_k2, _s2)} [{FDOC[_k1]["bucket"]}/{FDOC[_k2]["bucket"]}]')
+
+_pair_lines = collections.Counter()
+for (_k1, _s1, _k2, _s2, _L) in RUN_LIST:
+    _pair_lines[tuple(sorted([_k1[0], _k2[0]]))] += _L
+print('\n[CLONE-PAIRS]')
+for _rp, _n in sorted(_pair_lines.items(), key=lambda kv: (-kv[1], kv[0])):
+    print(f'[CLONE-PAIRS] {" / ".join(_rp)} {_n}')
+
+# 파일별·리포별 커버리지
+_fcov = collections.Counter()
+for (k, j) in COVERED:
+    _fcov[k] += 1
+_ftot = {k: len(FDOC[k]['nls']) for k in ANALYSIS}
+print('\n[CLONE-FILES]')
+for _k, _n in sorted(_fcov.items(), key=lambda kv: (-kv[1], kv[0]))[:30]:
+    print(f'[CLONE-FILES] {_k[0]}/{_k[1]} {_n}/{_ftot[_k]} {_n / _ftot[_k] * 100:.0f}%')
+
+_rcov = collections.Counter()
+_rtot = collections.Counter()
+_rcross = collections.Counter()
+_rfile = collections.Counter()
+for _k in ANALYSIS:
+    _rtot[_k[0]] += len(FDOC[_k]['nls'])
+for (k, j) in COVERED:
+    _rcov[k[0]] += 1
+for (k, j) in CROSS_COV:
+    _rcross[k[0]] += 1
+for _k in {k for k, j in COVERED}:
+    _rfile[_k[0]] += 1
+
+# 민감도 — K를 바꿔도 같은 결론인지
+SENS = []
+for _kk in (6, 8, 10, 12):
+    _bh = clone_windows(_kk, _kk - 2)
+    _sd = {h: v for h, v in _bh.items() if len(v) >= 2}
+    _cv = set()
+    _xg = sum(1 for v in _sd.values() if len({k[0] for k, i in v}) >= 2)
+    for _h, _v in _sd.items():
+        for (_k, _i) in _v:
+            for _j in range(_i, _i + _kk):
+                _cv.add((_k, _j))
+    SENS.append((_kk, len(_sd), _xg, len(_cv), len(_cv) / NORM_LINES_TOTAL * 100))
+for _kk, _ng, _xg, _cv, _pct in SENS:
+    print(f'[CLONE-SENS] K={_kk} info>={_kk - 2} | groups {_ng} | cross-groups {_xg} | covered {_cv} ({_pct:.2f}%)')
+
+
+# 세 가족(의도된 템플릿·스크립트 사본·converter 하네스) 제외 잔여 커버리지
+FAMILY = {
+    'skelekit': lambda k: k[0] == 'skelekit',
+    'dependabot-impact': lambda k: k[1].endswith('.github/scripts/dependabot-impact.mjs') or k[1].startswith('.github/workflows/dependabot-impact.yml'),
+    'converter-tests': lambda k: (k[0] in ('confluence-export-desktop', 'confluence-studio') and (k[1].startswith('scripts/') or k[1].startswith('converter-tests/'))),
+}
+_fam_hits = {nm: sum(1 for (k, j) in COVERED if fn(k)) for nm, fn in FAMILY.items()}
+_residual = {(k, j) for (k, j) in COVERED if not any(fn(k) for fn in FAMILY.values())}
+_residual_cross = {(k, j) for (k, j) in CROSS_COV if not any(fn(k) for fn in FAMILY.values())}
+RETAINED_LINES = sum(len(FDOC[k]['nls']) for k in ANALYSIS if not any(fn(k) for fn in FAMILY.values()))
+print(f'[CLONE-EXCL] families ' + ', '.join(f'{nm} {n}' for nm, n in _fam_hits.items()) + f' | residual covered {len(_residual)} | share of full corpus {len(_residual) / NORM_LINES_TOTAL * 100:.2f}% | retained normalized lines {RETAINED_LINES} | coverage of retained files {len(_residual) / RETAINED_LINES * 100:.2f}% | residual cross {len(_residual_cross)}')
+_res_prod = sum(1 for (k, j) in _residual if FILES[k] == 'prod')
+print(f'[CLONE-EXCL] residual prod covered {_res_prod} | all prod covered {_cov_bucket["prod"]}')
+
+# ===== 3) 함수 추출 — JS/TS function·화살표, Rust fn, Python def =====
+def match_pair(m, i, o, c):
+    depth = 0
+    n = len(m)
+    while i < n:
+        ch = m[i]
+        if ch == o:
+            depth += 1
+        elif ch == c:
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return n - 1
+
+
+def match_brace(m, i):
+    return match_pair(m, i, '{', '}')
+
+
+def scan_to_body_brace(m, j):
+    # 매개변수 뒤: 선택적 반환 타입을 건너뛰고 본문 '{' 위치. ':' '<' '(' ',' '|' '&' 뒤의 '{'는 TS 타입 리터럴이라 짝까지 건너뛴다.
+    n = len(m)
+    depth = 0
+    while j < n:
+        ch = m[j]
+        if ch in '([':
+            depth += 1
+        elif ch in ')]':
+            depth = max(0, depth - 1)
+        elif ch == '{':
+            if depth == 0:
+                k = j - 1
+                while k >= 0 and m[k] in ' \t\r\n':
+                    k -= 1
+                prev = m[k] if k >= 0 else ''
+                if prev in ':<(,|&':
+                    j = match_brace(m, j) + 1
+                    continue
+                return j
+        elif ch == '}':
+            if depth == 0:
+                return -1
+        elif ch == ';' and depth == 0:
+            return -1
+        j += 1
+    return -1
+
+
+def scan_arrow(m, j):
+    # 매개변수(또는 단일 식별자) 바로 뒤에서만 '=>'를 인정한다.
+    # 공백을 건너뛴 뒤 '=>'가 오거나, 반환 타입 ': ...' 뒤에 '=>'가 와야 한다.
+    # ')' 뒤에 ';'·연산자·다른 호출이 오면 화살표 함수가 아니다(세미콜론 없는 상수 할당을 함수로 세지 않는다).
+    n = len(m)
+    while j < n and m[j] in ' \t\r\n':
+        j += 1
+    if m.startswith('=>', j):
+        return j
+    if j < n and m[j] == ':':
+        depth = 0
+        k = j + 1
+        while k < n:
+            ch = m[k]
+            if ch in '([{':
+                depth += 1
+            elif ch in ')]}':
+                if depth == 0:
+                    return None
+                depth -= 1
+            elif ch == ';' and depth == 0:
+                return None
+            elif ch == '>' and k > 0 and m[k - 1] == '=' and depth == 0:
+                return k - 1
+            k += 1
+    return None
+
+
+def arrow_body_end(m, j):
+    n = len(m)
+    k = j
+    while k < n and m[k] in ' \t\r\n':
+        k += 1
+    if k < n and m[k] == '{':
+        return match_brace(m, k)
+    depth = 0
+    while k < n:
+        ch = m[k]
+        if ch in '([{':
+            depth += 1
+        elif ch in ')]}':
+            if depth == 0:
+                return k - 1
+            depth -= 1
+        elif ch == ';' and depth <= 0:
+            return k
+        elif ch == '\n' and depth <= 0:
+            nx = m[k + 1:k + 40].lstrip()
+            if not nx or (nx[0] not in '.,?:+|&)]' and not (nx[0] == '=' and not nx.startswith('=='))):
+                return k - 1
+        k += 1
+    return n - 1
+
+
+RE_JS_FN = re.compile(r'(?:^|\n)[ \t]*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)\s*(?:<[^>{}()]*>)?\s*\(', re.M)
+RE_JS_ASSN = re.compile(r'(?:^|\n)[ \t]*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=\n]+)?=\s*', re.M)
+RE_RS_FN = re.compile(r'(?:^|\n)[ \t]*(?:pub(?:\([^)]*\))?\s+)?(?:default\s+)?(?:const\s+)?(?:async\s+)?(?:unsafe\s+)?(?:extern\s+"[^"]*"\s+)?fn\s+([A-Za-z_]\w*)\s*(?:<[^{}()]*>)?\s*\(', re.M)
+
+
+def body_hash(text):
+    return sha256(re.sub(r'\s+', '', text).encode())[:12]
+
+
+def ln_of(f, pos):
+    return bisect.bisect_right(f['starts'], pos)
+
+
+FUNCS = []
+
+
+def push_func(name, k, start_pos, end_pos, params, body_text, lang, kind):
+    f = FDOC[k]
+    line = ln_of(f, start_pos)
+    endline = ln_of(f, end_pos)
+    FUNCS.append(dict(name=name, repo=k[0], rel=k[1], line=line, end=endline, lang=lang, bucket=f['bucket'],
+                      h=body_hash(body_text), n=endline - line + 1,
+                      ph=sha256(re.sub(r'\s+', '', params).encode())[:12], params=re.sub(r'\s+', ' ', params).strip(), kind=kind))
+
+
+for _k in ANALYSIS:
+    _f = FDOC[_k]
+    _m = _f['masked']
+    _nc = _f['nc']
+    _t = _f['text']
+    _L = _f['lang']
+    if _L == 'js':
+        for _mm in RE_JS_FN.finditer(_m):
+            _nm = _mm.group(1)
+            _po = _m.find('(', _mm.end() - 1)
+            _pc = match_pair(_m, _po, '(', ')')
+            _bb = scan_to_body_brace(_m, _pc + 1)
+            if _bb < 0:
+                continue
+            _be = match_brace(_m, _bb)
+            push_func(_nm, _k, _mm.start(1), _be, _nc[_po:_pc + 1], _nc[_bb:_be + 1], 'JS/TS', 'function')
+        for _mm in RE_JS_ASSN.finditer(_m):
+            _nm = _mm.group(1)
+            _j = _mm.end()
+            if _m.startswith('async', _j) and (_j + 5 >= len(_m) or not (_m[_j + 5].isalnum() or _m[_j + 5] in '_$')):
+                _j += 5
+                while _j < len(_m) and _m[_j] in ' \t\r\n':
+                    _j += 1
+            if _m.startswith('function', _j):
+                _po = _m.find('(', _j)
+                _pc = match_pair(_m, _po, '(', ')')
+                _bb = scan_to_body_brace(_m, _pc + 1)
+                if _bb < 0:
+                    continue
+                _be = match_brace(_m, _bb)
+                push_func(_nm, _k, _mm.start(1), _be, _nc[_po:_pc + 1], _nc[_bb:_be + 1], 'JS/TS', 'fn-expr')
+                continue
+            _k2 = _j
+            while _k2 < len(_m) and _m[_k2] in ' \t\r\n':
+                _k2 += 1
+            if _k2 < len(_m) and _m[_k2] == '(':
+                _pc = match_pair(_m, _k2, '(', ')')
+                _params = _nc[_k2:_pc + 1]
+                _after = _pc + 1
+            else:
+                _mm2 = re.match(r'[A-Za-z_$][\w$]*', _m[_k2:])
+                if not _mm2:
+                    continue
+                _params = _mm2.group(0)
+                _after = _k2 + len(_params)
+            _ar = scan_arrow(_m, _after)
+            if _ar is None:
+                continue
+            _be = arrow_body_end(_m, _ar + 2)
+            push_func(_nm, _k, _mm.start(1), _be, _params, _nc[_ar + 2:_be + 1], 'JS/TS', 'arrow')
+    elif _L == 'rs':
+        for _mm in RE_RS_FN.finditer(_m):
+            _nm = _mm.group(1)
+            _po = _m.find('(', _mm.end() - 1)
+            _pc = match_pair(_m, _po, '(', ')')
+            _j = _pc + 1
+            _depth = 0
+            _bb = -1
+            while _j < len(_m):
+                _ch = _m[_j]
+                if _ch == '{' and _depth == 0:
+                    _bb = _j
+                    break
+                if _ch == ';' and _depth == 0:
+                    break
+                if _ch in '([':
+                    _depth += 1
+                elif _ch in ')]':
+                    _depth = max(0, _depth - 1)
+                _j += 1
+            if _bb < 0:
+                continue
+            _be = match_brace(_m, _bb)
+            push_func(_nm, _k, _mm.start(1), _be, _nc[_po:_pc + 1], _nc[_bb:_be + 1], 'Rust', 'fn')
+    else:
+        try:
+            _tree = ast.parse(_t)
+        except Exception:
+            _tree = None
+        if _tree is not None:
+            for _node in ast.walk(_tree):
+                if isinstance(_node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    _body = '\n'.join(_t.split('\n')[_node.lineno:_node.end_lineno])
+                    _args = ast.unparse(_node.args) if hasattr(ast, 'unparse') else ''
+                    _line = _node.lineno
+                    FUNCS.append(dict(name=_node.name, repo=_k[0], rel=_k[1], line=_line, end=_node.end_lineno, lang='Python',
+                                      bucket=_f['bucket'], h=body_hash(_body), n=_node.end_lineno - _line + 1,
+                                      ph=sha256(re.sub(r'\s+', '', _args).encode())[:12], params='(' + re.sub(r'\s+', ' ', _args).strip() + ')', kind='def'))
+
+FUNCS.sort(key=lambda d: (d['repo'], d['rel'], d['line'], d['name']))
+BY_NAME = collections.defaultdict(list)
+for _d in FUNCS:
+    BY_NAME[_d['name']].append(_d)
+MULTI_NAMES = {n: v for n, v in BY_NAME.items() if len({d['repo'] for d in v}) >= 2}
+_func_lang = sorted_counts(collections.Counter(d['lang'] for d in FUNCS))
+_func_bucket = sorted_counts(collections.Counter(d['bucket'] for d in FUNCS))
+_multi_defs = sum(len(v) for v in MULTI_NAMES.values())
+_top_names = sorted(MULTI_NAMES.items(), key=lambda kv: (-len({d['repo'] for d in kv[1]}), -len(kv[1]), kv[0]))[:25]
+print('[FUNC-TOP] ' + ', '.join(f'{n} {len({d["repo"] for d in v})}r/{len(v)}d' for n, v in _top_names))
+print(f'\n[FUNC] functions {len(FUNCS)} {_func_lang} {_func_bucket} | distinct names {len(BY_NAME)} | names in >=2 repos {len(MULTI_NAMES)} ({_multi_defs} defs) | names in >=3 repos {sum(1 for v in MULTI_NAMES.values() if len({d["repo"] for d in v}) >= 3)} | names in >=5 repos {sum(1 for v in MULTI_NAMES.values() if len({d["repo"] for d in v}) >= 5)}')
+
+# 리포 간 동일 바디 함수(이름 무관 같은 이름 안에서 바디 해시 일치)
+IDENT = []
+for _n, _v in MULTI_NAMES.items():
+    _byh = collections.defaultdict(list)
+    for _d in _v:
+        _byh[_d['h']].append(_d)
+    for _h, _ds in _byh.items():
+        if len({d['repo'] for d in _ds}) >= 2:
+            IDENT.append((_n, _ds))
+IDENT.sort(key=lambda x: (-len({d['repo'] for d in x[1]}), -x[1][0]['n'], x[0]))
+_ident_repos = sorted({tuple(sorted({d['repo'] for d in ds})) for n, ds in IDENT})
+print(f'[FUNC-IDENT] same-name identical-body groups across repos {len(IDENT)} | repo-set {len(_ident_repos)} | defs {sum(len(ds) for n, ds in IDENT)}')
+_rs_count = collections.Counter(tuple(sorted({d["repo"] for d in ds})) for n, ds in IDENT)
+for _rs, _c in sorted(_rs_count.items(), key=lambda kv: (-kv[1], kv[0])):
+    print(f'[FUNC-IDENT-REPOS] {" / ".join(_rs)} {_c}')
+_triv = [n for n, ds in IDENT if ds[0]['n'] <= 3]
+print(f'[FUNC-IDENT] trivial(<=3 lines) {len(_triv)} | larger {len(IDENT) - len(_triv)}')
+for _n, _ds in IDENT[:45]:
+    print(f'[FUNC-IDENT] {_n} repos={len({d["repo"] for d in _ds})} defs={len(_ds)} lines={_ds[0]["n"]} :: ' + ', '.join(f'{d["repo"]}/{d["rel"]}:{d["line"]}' for d in _ds[:8]))
+
+# ===== 4) 재구현 유틸리티 — 이름군별 리포 수·변형 수·드리프트 =====
+UTIL_GROUPS = [
+    ('html-escape', ['escapeHtml', 'esc', 'escape_html', 'escapeCell']),
+    ('strip-ansi', ['stripAnsi']),
+    ('json-io', ['readJson', 'writeJson', 'read_json', 'write_json', 'get_json']),
+    ('atomic-write', ['atomicWrite', 'writeFileAtomic', 'atomic_write_text', 'atomic_write_bytes']),
+    ('date-format', ['formatDate', 'formatDuration', 'formatMs', 'formatClock', 'nowIso', 'stamp', 'relativeTime']),
+    ('number-format', ['formatBytes', 'formatPercent', 'formatTokens', 'round', 'clamp']),
+    ('truncate', ['truncate']),
+    ('slug-path', ['slugify', 'slug', 'sanitize_component', 'toPosix', 'resolveRelative', 'joinUrl', 'safePath']),
+    ('cli-parse', ['parseArgs', 'parseArgv', 'parseOptions']),
+    ('record-guard', ['isRecord']),
+    ('sleep', ['sleep']),
+    ('hash', ['sha256', 'sha256Hex', 'contentHash']),
+    ('text-normalize', ['normalizeText']),
+    ('fetch-wrap', ['fetchText', 'fetchJson', 'fetchWithTimeout']),
+    ('misc', ['shortSha', 'unique', 'pad', 'isFile']),
+]
+UTIL_NAMES = [n for _, ns in UTIL_GROUPS for n in ns]
+_util_multi_names = [n for n in UTIL_NAMES if len({d['repo'] for d in BY_NAME.get(n, [])}) >= 2]
+_util_any_names = [n for n in UTIL_NAMES if BY_NAME.get(n)]
+_util_single = [n for n in UTIL_NAMES if BY_NAME.get(n) and len({d['repo'] for d in BY_NAME[n]}) == 1]
+_util_absent = [n for n in UTIL_NAMES if not BY_NAME.get(n)]
+_util_defs_multi = sum(len(BY_NAME[n]) for n in _util_multi_names)
+_util_repo_pairs = set()
+for _n in _util_multi_names:
+    _rs = sorted({d['repo'] for d in BY_NAME[_n]})
+    for _i in range(len(_rs)):
+        for _j in range(_i + 1, len(_rs)):
+            _util_repo_pairs.add((_n, _rs[_i], _rs[_j]))
+print(f'\n[UTIL] catalog names {len(UTIL_NAMES)} | names with >=1 definition {len(_util_any_names)} | reimplemented in >=2 repos {len(_util_multi_names)} names / {_util_defs_multi} defs | single-repo only {len(_util_single)} | absent {len(_util_absent)}')
+print('[UTIL] multi-repo names: ' + ', '.join(f'{n}({len({d["repo"] for d in BY_NAME[n]})}/{len(BY_NAME[n])}def/{len({d["h"] for d in BY_NAME[n]})}var)' for n in sorted(_util_multi_names, key=lambda n: (-len({d['repo'] for d in BY_NAME[n]}), n))))
+print('[UTIL] single-repo names: ' + ', '.join(_util_single))
+print('[UTIL] absent names: ' + ', '.join(_util_absent))
+for _n in sorted(_util_multi_names, key=lambda n: (-len({d['repo'] for d in BY_NAME[n]}), n)):
+    _v = sorted(BY_NAME[_n], key=lambda d: (d['repo'], d['rel'], d['line']))
+    print(f'[UTIL-NAME] {_n} repos={len({d["repo"] for d in _v})} defs={len(_v)} variants={len({d["h"] for d in _v})} lines={min(d["n"] for d in _v)}-{max(d["n"] for d in _v)} :: ' + ' | '.join(f'{d["repo"]}/{d["rel"]}:{d["line"]} {d["lang"]} {d["bucket"]} h={d["h"]} n={d["n"]} ph={d["ph"]}' for d in _v))
+
+# 유틸리티 이름군별 요약(리포 합집합)
+print('\n[UTIL-GROUP]')
+for _cat, _names in UTIL_GROUPS:
+    _ds = [d for n in _names for d in BY_NAME.get(n, [])]
+    _reps = sorted({d['repo'] for d in _ds})
+    _mnames = [n for n in _names if len({d['repo'] for d in BY_NAME.get(n, [])}) >= 2]
+    if not _ds:
+        print(f'[UTIL-GROUP] {_cat} | defs 0 | repos 0 | names -')
+        continue
+    print(f'[UTIL-GROUP] {_cat} | defs {len(_ds)} | repos {len(_reps)} | variants {len({(d["name"], d["h"]) for d in _ds})} | multi-names {",".join(_mnames) if _mnames else "-"} | repos {",".join(_reps)}')
+
+
+# ===== 5) boilerplate 동일 파일 요약 =====
+_boiler = collections.OrderedDict()
+for _g in sorted(EXACT, key=lambda g: (-len(g['files']), g['files'][0])):
+    if _g['kind'] in ('license', 'security', 'ci', 'nvmrc', 'empty'):
+        _key = (_g['kind'], _g['files'][0][1] if _g['kind'] != 'license' else 'LICENSE')
+        _boiler.setdefault(f'{_g["kind"]}:{len(_g["files"])}', []).append(_g)
+print('\n[BOILER]')
+_bseen = set()
+for _g in sorted(EXACT, key=lambda g: (-len(g['files']), g['files'][0])):
+    if _g['kind'] not in ('license', 'security', 'ci', 'nvmrc'):
+        continue
+    _base = pathlib.Path(_g['files'][0][1]).name
+    _line = f'[BOILER] {_g["kind"]} n={len(_g["files"])} {_g["size"]}B {_base} :: ' + ', '.join(r for r, _ in _g['files'])
+    print(_line)
+
+# ===== 6) 리포별 요약 =====
+_r_funcs = collections.Counter(d['repo'] for d in FUNCS)
+_r_util = collections.Counter(d['repo'] for d in FUNCS if d['name'] in _util_multi_names)
+_r_cross_g = collections.defaultdict(set)
+for _h, _v in SEEDS.items():
+    _rs = sorted({k[0] for k, i in _v})
+    if len(_rs) >= 2:
+        for _r in _rs:
+            _r_cross_g[_r].add(_h)
+_r_intra_g = collections.defaultdict(set)
+for _h, _v in SEEDS.items():
+    _rs = {k[0] for k, i in _v}
+    if len(_rs) == 1:
+        _r_intra_g[next(iter(_rs))].add(_h)
+_r_dupf = collections.Counter()
+for _g in EXACT:
+    for _r, _ in _g['files']:
+        _r_dupf[_r] += 1
+_r_code = collections.Counter()
+for _k, _v in CODE.items():
+    _r_code[_k[0]] += count_lines(_v)
+_lang_rows = {}
+for _lg, _ks in (('JS/TS', DOC_JS), ('Rust', DOC_RS), ('Python', DOC_PY)):
+    _nl = sum(len(FDOC[k]['nls']) for k in _ks)
+    _nf = sum(1 for d in FUNCS if d['lang'] == _lg)
+    _nu = sum(1 for d in FUNCS if d['lang'] == _lg and d['name'] in _util_multi_names)
+    _ncl = sum(1 for (k, j) in COVERED if k in set(_ks))
+    _lvl = sum(1 for g in IDENT if g[1][0]['lang'] == _lg)
+    _lang_rows[_lg] = (_ks, _nl, _nf, _nu, _ncl, _lvl)
+print('\n[LANG-ROW] lang | files | norm | covered | pct | funcs | utildefs | ident_groups')
+for _lg in ('JS/TS', 'Rust', 'Python'):
+    _ks, _nl, _nf, _nu, _ncl, _lvl = _lang_rows[_lg]
+    print(f'[LANG-ROW] {_lg} | {len(_ks)} | {_nl} | {_ncl} | {_ncl / _nl * 100:.2f} | {_nf} | {_nu} | {_lvl}')
+print('\n[REPO-ROW] repo | code | norm | covered | pct | xgroups | igroups | dupfiles | funcs | utildefs')
+for _r in sorted(REPOS, key=lambda r: (-_rtot.get(r, 0), r)):
+    if _rtot.get(_r, 0) == 0:
+        continue
+    _n = _rcov.get(_r, 0)
+    _t = _rtot.get(_r, 0)
+    print(f'[REPO-ROW] {_r} | {_r_code.get(_r, 0)} | {_t} | {_n} | {_n / _t * 100:.1f} | {len(_r_cross_g.get(_r, ()))} | {len(_r_intra_g.get(_r, ()))} | {_r_dupf.get(_r, 0)} | {_r_funcs.get(_r, 0)} | {_r_util.get(_r, 0)}')
+print(f'[REPO-ROW] (repos without analysis files: {", ".join(r for r in REPOS if _rtot.get(r, 0) == 0)})')
+
+
+# ===== 7) 검토 후보 — (판정, repo, rel, 줄, 줄에 있어야 할 토큰, 설명) =====
+CANDIDATES = [
+    # --- P2: 구조 개선 가치가 뚜렷한 클론·드리프트 ---
+    ('P2', 'proofshot', '.github/scripts/dependabot-impact.mjs', 1, 'import { execFileSync }', '513줄(22,692B) 스크립트가 sqlite-graph-mcp과 바이트 동일 — 워크플로(988B)·함수 37개까지 쌍둥이'),
+    ('P2', 'sqlite-graph-mcp', '.github/scripts/dependabot-impact.mjs', 1, 'import { execFileSync }', '같은 513줄 사본 — 두 리포 중 한 곳만 고치면 Dependabot 코멘트가 어긋난다'),
+    ('P2', 'confluence-export-desktop', 'scripts/check-converter-coverage.py', 2, 'Enforce >=80%', '74줄 80% 커버리지 게이트가 confluence-studio와 바이트 동일'),
+    ('P2', 'confluence-studio', 'scripts/check-converter-coverage.py', 2, 'Enforce >=80%', '같은 74줄 게이트 사본 + test-converter-coverage.py 59줄·check-converter-lock.py 20줄까지 5파일 동일'),
+    ('P2', 'agent-eye', 'src/crawl-input.ts', 10, 'function decodeXml', '사이트맵 파서 클론이 드리프트 — eye는 엔티티 검증·locCount를 강화, agentleak은 구버전(4곳 차이)'),
+    ('P2', 'agentleak', 'src/crawl.ts', 35, 'function decodeXml', '구버전 사본 — 하드닝 4줄이 eye에만 들어갔다(parseSitemap·decodeXml 바디 상이)'),
+    ('P2', 'damon-agent-core', 'src/backend/claude.rs', 84, 'mcp_servers.is_empty', 'claude↔qwen MCP 플래그 블록 43줄 동일 — 9개 어댑터에 3,466 클론 줄(리포 자체 클론의 73%)'),
+    ('P2', 'damon-agent-core', 'src/backend/qwen.rs', 86, 'mcp_servers.is_empty', 'qwen은 claude의 MCP 블록을 주석만 바꿔 복사 — streamjson과도 37줄 동일'),
+    ('P2', 'damon-agent-core', 'src/backend/droid.rs', 435, 'transport.subscribe', 'droid↔zcode 35줄 동일 루프 — 액션 루프 골격을 어댑터마다 복제'),
+    ('P2', 'damon-agent-core', 'src/backend/zcode.rs', 379, 'transport.subscribe', 'droid의 35줄 사본 — codex/droid/zcode 3중복 25줄 블록도 공유'),
+    ('P2', 'damon-agent-core', 'src/backend/codex.rs', 219, 'transport.subscribe', 'codex↔omp 34줄 동일 — droid·zcode까지 3중복 25줄 블록'),
+    ('P2', 'damon-agent-core', 'src/backend/omp.rs', 425, 'transport.subscribe', 'codex의 34줄 사본'),
+    ('P2', 'plugin-tools', 'plugins/plugin-builder/build/adapters/claude-code.js', 216, 'hook event', 'claude-code↔codex 어댑터 훅 변환 39줄 동일 — 어댑터 3종이 같은 변환 블록을 복제'),
+    ('P2', 'plugin-tools', 'plugins/plugin-builder/build/adapters/codex.js', 241, 'hook event', 'claude-code의 39줄 사본'),
+    ('P2', 'agent-lounge', 'core/schema.ts', 257, 'CREATE UNIQUE INDEX IF NOT EXISTS agents_live_name', 'SQLite 인덱스 21문장 배열이 Postgres 배열(:526)과 통째로 동일 — 22줄 중복(파일 50%가 클론)'),
+    ('P2', 'spec-studio', 'test/e2e/w_e1.py', 103, 'def main() -> int:', 'e2e 최장 테스트 클론 59줄(w_e1↔w_f2f3) — 트리거 보일러플레이트'),
+    # --- P3: 위생·낮은 가치 ---
+    ('P3', 'spec-studio', 'test/e2e/w4_doc.py', 90, 'def main() -> int:', 'w4_doc↔w_v1 27줄·w_p2 23줄 e2e 클론'),
+    ('P3', 'spec-studio', 'packages/core/test/brief.test.ts', 12, 'const AT = ', 'ideas.test.ts와 34줄 동일 테스트 헬퍼'),
+    ('P3', 'spec-studio', 'packages/core/src/project.ts', 679, 'const updated = {', '같은 파일 48줄 간격으로 22줄 자가 클론(프로덕션)'),
+    ('P3', 'spec-studio', 'eval/src/cases.ts', 77, 'switch (kind) {', 'eval/src/main.ts:70과 26줄 동일(프로덕션)'),
+    ('P3', 'plugin-tools', 'plugins/plugin-eval/src/evaluators/python.js', 72, 'const checks = [];', 'typescript.js와 22줄 동일 — 언어별 평가기 골격'),
+    ('P3', 'plugin-tools', 'plugins/plugin-eval/src/renderers/html.js', 1, 'function escapeHtml', "6개 리포 escapeHtml 중 유일하게 ' 이스케이프 누락 — 지금은 속성에 안 써서 무해, 속성 이스케이프로 쓰면 구멍"),
+    ('P3', 'damon-agent-core', 'src/bin/damon-discord.rs', 20, 'bot_token: String,', 'discord↔telegram 20줄·slack 19줄 동일 — 봇 실행 진입점 골격'),
+    ('P3', 'damon-agent-core', 'src/store.rs', 613, 'plan_id TEXT NOT NULL,', 'store.rs 3,804줄 안 21줄 자가 클론 — 스키마·쿼리 반복'),
+    ('P3', 'damon-agent-core', 'src/store.rs', 3624, 'Ok(MemoryEntry {', '같은 파일 19줄 자가 클론'),
+    ('P3', 'mcp-dual', 'src/shim.ts', 271, 'return {', '같은 파일 204줄 간격 25줄 자가 클론'),
+    ('P3', 'agent-eye', 'src/extract.ts', 10, '"a[href]",', '같은 파일 34줄 간격 26줄 자가 클론(셀렉터 목록)'),
+    ('P3', 'agent-lounge', 'test/helpers.ts', 28, 'async function call(', '같은 파일 50줄 간격 31줄 자가 클론 — 테스트 헬퍼'),
+    ('P3', 'damon-agent-core', 'tests/rpc.rs', 31, 'async fn serve', 'rpc.rs 5,038줄 중 806줄(16%) 테스트 자가 클론 — serve() 헬퍼가 worktree.rs·api.rs와도 중복'),
+    ('P3', 'harness-bench', 'test/scorer.test.ts', 5, 'function summary', 'test/store.test.ts:39와 28줄 동일 테스트 헬퍼'),
+    ('P3', 'damon-agent-core', 'tests/channels.rs', 872, 'let cfg = test_config();', ':1222와 27줄 동일 — channels.rs 22%가 클론'),
+    ('P3', 'damon-chat-desk', 'src/lib/desk-handshake.test.ts', 1, "from 'vitest'", '26줄 헤더 클론 — desk-*.test.ts 4파일이 같은 import·헬퍼로 시작'),
+    ('P3', 'harness-bench', 'scripts/runtime-smoke.mjs', 17, 'harness-bench', 'runtime-smoke 파생본 19줄 — 4개 리포는 18줄 바이트 동일, mcp-dual은 26줄'),
+    ('P3', 'mcp-dual', 'scripts/runtime-smoke.mjs', 1, 'Production-only package smoke test', 'runtime-smoke 26줄 파생본 — 6개 리포가 같은 스모크 스크립트 가족'),
+    ('P3', 'agent-lounge', 'web/src/lib/image.ts', 162, 'export function formatBytes', '1000 기준("KB"=1,000) — agent-eye·spec-studio·damon-chat-desk는 1024 기준이라 같은 라벨이 다른 값'),
+    ('P3', 'agent-eye', 'src/format.ts', 60, 'export function truncate', 'visualWidth 기반 절단 — 7개 리포 truncate 7변형 중 하나'),
+    ('P3', 'agentleak', 'src/report/util.ts', 29, 'export function truncate', '공백 접기+slice 절단 — agent-ball·proofshot과 같은 계열'),
+    ('P3', 'livesay', 'src/text.ts', 47, 'export function truncate', '기본값 max=160 — 유일'),
+    ('P3', 'streamscope', 'src/replay.ts', 74, 'function sleep(ms: number, signal?: AbortSignal)', 'sleep 16개 정의 7변형 중 유일하게 AbortSignal로 취소 가능'),
+    ('P3', 'ballroom', 'src/util.ts', 102, 'export function sleep(ms: number)', '1줄 sleep 판 — 취소 불가(7변형)'),
+    ('P3', 'harness-bench', 'src/util.ts', 20, 'export function round(value: number, digits = 2)', 'round 바디는 agent-eye·proofshot과 동일, 기본값만 2/3/0으로 다르다'),
+    ('P3', 'proofshot', 'src/util.ts', 83, 'export function round(value: number, digits = 3)', '같은 바디·기본값 3'),
+    ('P3', 'agent-eye', 'src/metrics/delta.ts', 123, 'export function round(value: number, digits = 0)', '같은 바디·기본값 0'),
+    ('P3', 'confluence-export-desktop', 'src-tauri/src/converter/emit.rs', 917, 'fn escape_html', 'Rust escape_html 2판 — & < >만 이스케이프(JS판 5글자)'),
+    ('P3', 'damon-agent-core', 'src/channel.rs', 2583, 'fn escape_html(s: &str)', 'Rust escape_html 2판 — 같은 3글자 이스케이프를 5줄로'),
+    ('P3', 'plugin-tools', 'plugins/plugin-eval/src/lib/files.js', 77, 'export async function readJson', '같은 이름 readJson이 파일 읽기·HTTP 본문 읽기·stdin 읽기로 4가지 뜻'),
+    ('P3', 'ballroom', 'src/http.ts', 482, 'async function readJson(req: IncomingMessage, limit: number)', 'HTTP 본문 readJson 22줄 — agent-lounge/core/http.ts:129와 다른 구현'),
+    ('P3', 'mcp-dual', 'src/shim.ts', 754, 'function writeJson(response: ServerResponse', 'HTTP 응답 writeJson 9줄 — streamscope/src/proxy.ts:100과 다른 구현'),
+    ('P3', 'streamscope', 'src/proxy.ts', 100, 'function writeJson(res: http.ServerResponse', 'HTTP 응답 writeJson 6줄'),
+    ('P3', 'confluence-export-desktop', 'src/confluence_sync_tool/fs_policy.py', 126, 'def atomic_write_text', '원자적 쓰기 4가지 이름이 4개 리포에 — atomic_write_text/bytes·writeFileAtomic·atomicWrite'),
+    ('P3', 'confluence-studio', 'src-tauri/src/jobs/mod.rs', 77, 'fn atomic_write_text', 'Rust atomic_write_text 3줄 — Python 판 14줄과 같은 이름'),
+    ('P3', 'harness-bench', 'src/store.ts', 210, 'export function writeFileAtomic', 'writeFileAtomic 5줄 — 네 번째 원자적 쓰기 이름'),
+    ('P3', 'plugin-tools', 'plugins/plugin-builder/build/core/marketplace-writer.js', 312, 'function atomicWrite', 'atomicWrite 54줄 — 네 번째 원자적 쓰기 구현'),
+    ('P3', 'agent-lounge', 'core/instructions.ts', 135, 'export function escapeHtml(s: string)', 'escapeHtml 6개 리포 5변형 — 정규식+맵 판'),
+    ('P3', 'proofshot', 'src/util.ts', 4, 'export function toPosix(filePath: string)', 'toPosix 쌍둥이 — 따옴표 스타일만 다르다(sqlite-graph-mcp/src/util.ts:4)'),
+    ('P3', 'sqlite-graph-mcp', 'src/util.ts', 4, 'export function toPosix(p: string)', 'toPosix 쌍둥이 — 의미 동일·문법만 다름'),
+    ('P3', 'agent-lounge', 'public/app/index.html', 1, '<!doctype html>', 'public/index.html과 바이트 동일(26줄) — 빌드 산출물이 소스 옆에 커밋됨'),
+    ('P3', 'proofshot', 'demo/before/pricing/index.html', 1, '<!doctype html>', 'demo/after/pricing/index.html과 바이트 동일(110줄) — before/after 데모가 같은 페이지'),
+    ('P3', 'notify-action-hub', 'notify-on-issue/index.js', 1, "const core = require('@actions/core')", '7개 액션 헤더 22줄 동일 — 공통 모듈은 common/notify.js로 있지만 require 블록은 각자'),
+    # --- 정당·오탐 ---
+    ('FP', 'skelekit', 'template/src/core/router.ts', 15, 'export interface Route', '템플릿 경계: 코어 8파일(테스트 5·프로덕션 3)이 template·oppboard·grave-dash 3벌 바이트 동일 — 의도된 설계'),
+    ('FP', 'skelekit', 'apps/oppboard/src/core/router.ts', 15, 'export interface Route', '같은 템플릿 사본(oppboard)'),
+    ('FP', 'skelekit', 'apps/grave-dash/src/core/router.ts', 15, 'export interface Route', '같은 템플릿 사본(grave-dash)'),
+    ('FP', 'skelekit', 'template/src/core/loop.ts', 13, 'export interface LoopOptions', 'loop.ts도 3벌 — 템플릿 코어 8파일 중 하나'),
+    ('FP', 'skelekit', 'template/tsconfig.json', 1, '{', 'tsconfig·vite.config·README도 3벌 — 생성물 설정'),
+    ('FP', 'notify-action-hub', 'common/notify.js', 1, 'notify-action-hub 공통 알림 모듈', '의도적 공유 코어 — 각 액션 dist는 ncc 독립 번들이라야 하므로 common/notify.js로 공유(정당)'),
+    ('FP', 'plugin', 'devx-kit/.claude-plugin/plugin.json', 1, '{', '.claude-plugin/.cursor-plugin 매니페스트 동일 — 플랫폼이 각자 경로를 읽으므로 쌍둥이(정당)'),
+    ('FP', 'damon-agent-core', 'src/relay-client.js', 164, 'function sha256(data)', '브라우저용 순수 JS sha256 27줄 — http(비보안 컨텍스트)에서 crypto.subtle이 없다는 문서화된 이유(정당)'),
+    ('FP', 'damon-agent-core', 'npm/client.mjs', 874, 'async function sha256(...chunks)', 'npm 클라이언트 스트리밍 sha256 — Node·Workers 양쪽에서 같은 코드가 돌아야 한다'),
+    ('FP', 'harness-bench', 'src/util.ts', 106, 'export function escapeHtml(text: string)', 'escapeHtml 5줄 동일 바디(streamscope) — 5글자 체인이라 통합 이득 < 의존 비용'),
+    ('FP', 'agent-eye', 'src/tokens.ts', 84, 'export function formatBytes(bytes: number)', 'formatBytes 5줄 동일 바디(spec-studio) — UI 유틸이라 통합 이득 작음'),
+    ('FP', 'ballroom', 'src/ballroom.ts', 1610, 'function clamp(value: number, min: number, max: number)', 'clamp 4줄 동일 바디(sqlite-graph-mcp/src/util.ts:8) — 가장 짧은 동일 바디 쌍'),
+    ('FP', 'harness-bench', 'src/util.ts', 16, 'export function unique<T>', 'unique 3줄 동일 바디(sqlite-graph-mcp) — 사소'),
+    ('FP', 'agent-ball', 'SECURITY.md', 1, '# Security Policy', '보안 정책 템플릿 18개 리포 동일 — 정책 문서라 공유 대상(정당)'),
+    ('FP', 'agent-ball', '.github/dependabot.yml', 1, 'version: 2', 'dependabot.yml 391B가 14개 리포 동일 — 통일된 설정(정당)'),
+    ('FP', 'agent-ball', '.nvmrc', 1, '22.12.0', '.nvmrc 9개 리포 동일 — Node 버전 고정(정당)'),
+    ('FP', 'confluence-export-desktop', 'LICENSE', 1, 'MIT License', 'LICENSE 12+5+4+3+2+2 묶음 — 라이선스 텍스트(정당)'),
+    ('FP', 'agent-eye', 'scripts/runtime-smoke.mjs', 1, 'Production-only package smoke test', '스모크 스크립트 4개 리포 바이트 동일(18줄) — CI용 18줄 템플릿(정당), 2개 리포만 파생'),
+    ('FP', 'confluence-export-desktop', 'src-tauri/build.rs', 1, 'fn main()', 'Tauri 표준 build.rs 3줄 — 생성된 상용구'),
+    ('FP', 'confluence-studio', 'src/vite-env.d.ts', 1, '/// <reference types="vite/client" />', 'Vite 표준 1줄 — vite-env.d.ts 2개 리포 동일'),
+    ('FP', 'spec-studio', 'apps/web/vitest.config.ts', 1, "import { defineConfig } from 'vitest/config'", '모노레포 패키지 4곳의 동일 vitest 설정(11줄) — 각 패키지 독립 실행'),
+    ('FP', 'spec-studio', 'packages/core/tsconfig.json', 1, '{', '모노레포 패키지 5곳의 동일 tsconfig(8줄) — 각 패키지가 extends로 못 묶는 구조'),
+]
+
+_cite_bad = 0
+_ev_bad = 0
+_verdict_counts = collections.Counter()
+print('\n[CHECK] — 아래는 스크립트가 계산한 지표의 고정 상수 어설션입니다')
+_CHECK = []
+
+
+def check(name, cond):
+    _CHECK.append((name, bool(cond)))
+    return bool(cond)
+
+
+for (_v, _repo, _rel, _ln, _tok, _note) in CANDIDATES:
+    _verdict_counts[_v] += 1
+    _p = ROOT / _repo / _rel
+    if not _p.is_file():
+        _cite_bad += 1
+        print(f'[CITE] {_v} {_repo}/{_rel}:{_ln} :: {_tok} :: MISSING-FILE')
+        continue
+    _ls = _p.read_text(encoding='utf-8-sig', errors='replace').replace('\r\n', '\n').split('\n')
+    if _ln < 1 or _ln > len(_ls):
+        _cite_bad += 1
+        print(f'[CITE] {_v} {_repo}/{_rel}:{_ln} :: {_tok} :: OUT-OF-RANGE({len(_ls)})')
+        continue
+    _lt = _ls[_ln - 1]
+    _ok = _tok in _lt
+    if not _ok:
+        _ev_bad += 1
+    print(f'[CITE] {_v} {_repo}/{_rel}:{_ln} :: {_tok} :: {_note}')
+    print(f'[EVIDENCE] {"ok" if _ok else "MISS"} {_repo}/{_rel}:{_ln} :: {_tok} :: {_lt.strip()[:120]}')
+print(f'[CITE-SUMMARY] total {len(CANDIDATES)} | P1 {_verdict_counts["P1"]} | P2 {_verdict_counts["P2"]} | P3 {_verdict_counts["P3"]} | FP {_verdict_counts["FP"]} | cite_bad {_cite_bad} | evidence_bad {_ev_bad}')
+
+
+# ===== 8) [CHECK] — 지표 고정 상수 어설션 + 회귀 방지 픽스처 =====
+check('scope.repos', len(REPOS) == 29)
+check('scope.pin_verified', len(REPOS) - len(bad_pin) == 29)
+check('scope.tracked_files', tracked_total == 2950)
+check('scope.nonvendor_files', sum(buckets.values()) == 2717)
+check('scope.nonvendor_dirs', len(NONFILES) == 16)
+check('scope.text_files', len(TEXTS) == 2555)
+check('scope.code_files', len(CODE) == 1395)
+check('scope.code_lines', code_lines_total == 298487)
+check('scope.bytes_normalized', code_bytes_total == 12007733)
+check('scope.bytes_raw', code_bytes_raw == 12008007)
+check('scope.analysis_files', len(ANALYSIS) == 1312)
+check('scope.analysis_js', len(DOC_JS) == 1092)
+check('scope.analysis_rs', len(DOC_RS) == 140)
+check('scope.analysis_py', len(DOC_PY) == 80)
+check('scope.norm_lines', NORM_LINES_TOTAL == 234832)
+check('scope.str_only_lines', _STR_ONLY == 5528)
+check('scope.comment_spans', sum(len(FDOC[_k]['comments']) for _k in ANALYSIS) == 19060)
+
+check('exact.groups', len(EXACT) == 44)
+check('exact.instances', _inst == 158)
+check('exact.cross_groups', len(_cross) == 21)
+check('exact.cross_instances', _inst_cross == 95)
+check('exact.intra_groups', len(_intra) == 23)
+check('exact.intra_instances', _inst_intra == 63)
+check('exact.norm_only', len(NORM_ONLY) == 3)
+check('exact.excess_bytes', _dup_bytes == 160075)
+check('exact.security_18', any(g['kind'] == 'security' and len(g['files']) == 18 for g in EXACT))
+check('exact.dependabot_14', any(g['kind'] == 'ci' and g['files'][0][1].endswith('dependabot.yml') and len(g['files']) == 14 for g in EXACT))
+check('exact.nvmrc_9', any(g['kind'] == 'nvmrc' and len(g['files']) == 9 for g in EXACT))
+check('exact.skelekit_core_8', sum(1 for g in EXACT if g['kind'] == 'template-core') == 8)
+check('exact.cross_code_8', sum(1 for g in EXACT if g['kind'] == 'code' and g['cross']) == 8)
+check('exact.intra_code_4', sum(1 for g in EXACT if g['kind'] == 'code' and not g['cross']) == 4)
+check('exact.dependabot_impact_bytes', any(g['size'] == 22692 and len(g['files']) == 2 for g in EXACT))
+check('exact.converter_scripts_5', sum(1 for g in EXACT if g['cross'] and g['files'][0][0] == 'confluence-export-desktop' and g['files'][0][1].startswith(('scripts/', 'converter-tests/'))) == 5)
+
+check('clone.inf_windows', _inf_windows == 193469)
+check('clone.seeds', len(SEEDS) == 2658)
+check('clone.instances', sum(len(v) for v in SEEDS.values()) == 6506)
+check('clone.cross_groups', _cross_groups == 676)
+check('clone.cross_instances', _cross_inst == 1380)
+check('clone.intra_groups', _intra_groups == 1982)
+check('clone.intra_instances', _intra_inst == 5126)
+check('clone.covered', _cov_total == 12562)
+check('clone.covered_pct', round(_cov_total / NORM_LINES_TOTAL * 100, 2) == 5.35)
+check('clone.cross_covered', len(CROSS_COV) == 1780)
+check('clone.covered_prod', _cov_bucket['prod'] == 5886)
+check('clone.covered_test', _cov_bucket['test'] == 5198)
+check('clone.covered_script', _cov_bucket['script'] == 1392)
+check('clone.covered_demo', _cov_bucket['demo'] == 86)
+check('clone.files_with_cov', len({k for k, j in COVERED}) == 269)
+check('clone.repo_pairs', len(_xpairs) == 20)
+check('clone.runs', len(RUN_LIST) == 562)
+check('clone.runs_ge12', sum(1 for x in RUN_LIST if x[4] >= 12) == 251)
+check('clone.runs_ge20', sum(1 for x in RUN_LIST if x[4] >= 20) == 63)
+check('clone.run_lines', _run_lines == 8617)
+check('clone.longest', RUN_LIST[0][4] == 513)
+check('clone.skelekit_covered', sum(1 for (k, j) in COVERED if k[0] == 'skelekit') == 1709)
+check('clone.skelekit_pct', round(_rcov['skelekit'] / _rtot['skelekit'] * 100, 1) == 48.4)
+check('clone.damon_covered', _rcov['damon-agent-core'] == 4745)
+check('clone.damon_pct', round(_rcov['damon-agent-core'] / _rtot['damon-agent-core'] * 100, 1) == 7.5)
+check('clone.spec_covered', _rcov['spec-studio'] == 1572)
+check('clone.proofshot_cross', _rcross['proofshot'] == 519 and _rcross['sqlite-graph-mcp'] == 519)
+check('clone.sens_k6', SENS[0][3] == 18360)
+check('clone.sens_k8', SENS[1][3] == 12562)
+check('clone.sens_k10', SENS[2][3] == 9279)
+check('clone.sens_k12', SENS[3][3] == 7528)
+check('clone.residual_covered', len(_residual) == 9311)
+check('clone.residual_share_full', round(len(_residual) / NORM_LINES_TOTAL * 100, 2) == 3.96)
+check('clone.residual_retained_lines', RETAINED_LINES == 228640)
+check('clone.residual_pct_of_retained', round(len(_residual) / RETAINED_LINES * 100, 2) == 4.07)
+check('clone.residual_cross', len(_residual_cross) == 274)
+
+check('func.total', len(FUNCS) == 7994)
+check('func.js', _func_lang['JS/TS'] == 4336)
+check('func.rs', _func_lang['Rust'] == 2856)
+check('func.py', _func_lang['Python'] == 802)
+check('func.names', len(BY_NAME) == 6162)
+check('func.multi_names', len(MULTI_NAMES) == 438)
+check('func.multi_defs', _multi_defs == 1763)
+check('func.multi_ge3', sum(1 for v in MULTI_NAMES.values() if len({d['repo'] for d in v}) >= 3) == 145)
+check('func.multi_ge5', sum(1 for v in MULTI_NAMES.values() if len({d['repo'] for d in v}) >= 5) == 42)
+check('func.ident_groups', len(IDENT) == 70)
+check('func.ident_defs', sum(len(ds) for n, ds in IDENT) == 162)
+check('func.ident_repo_set', len(_ident_repos) == 17)
+check('func.ident_dependabot_pair', _rs_count[('proofshot', 'sqlite-graph-mcp')] == 32)
+check('func.ident_confluence_pair', _rs_count[('confluence-export-desktop', 'confluence-studio')] == 16)
+check('func.ident_crawl_pair', _rs_count[('agent-eye', 'agentleak')] == 6)
+check('func.ident_trivial', len(_triv) == 28)
+check('func.ident_larger', len(IDENT) - len(_triv) == 42)
+
+check('util.catalog', len(UTIL_NAMES) == 50)
+check('util.multi_names', len(_util_multi_names) == 42)
+check('util.multi_defs', _util_defs_multi == 147)
+check('util.single', len(_util_single) == 6)
+check('util.absent', len(_util_absent) == 2)
+check('util.absent_names', sorted(_util_absent) == ['fetchWithTimeout', 'safePath'])
+
+
+def _u(n):
+    return BY_NAME.get(n, [])
+
+
+def _urepos(n):
+    return len({d['repo'] for d in _u(n)})
+
+
+def _uvar(n):
+    return len({d['h'] for d in _u(n)})
+
+
+check('util.sleep', (_urepos('sleep'), len(_u('sleep')), _uvar('sleep')) == (10, 16, 7))
+check('util.truncate', (_urepos('truncate'), len(_u('truncate')), _uvar('truncate')) == (7, 7, 7))
+check('util.escapeHtml', (_urepos('escapeHtml'), len(_u('escapeHtml')), _uvar('escapeHtml')) == (6, 6, 5))
+check('util.parseArgs', (_urepos('parseArgs'), len(_u('parseArgs')), _uvar('parseArgs')) == (6, 6, 6))
+check('util.round', (_urepos('round'), len(_u('round')), _uvar('round')) == (6, 6, 4))
+check('util.nowIso', (_urepos('nowIso'), len(_u('nowIso')), _uvar('nowIso')) == (5, 5, 4))
+check('util.stamp', (_urepos('stamp'), len(_u('stamp')), _uvar('stamp')) == (5, 5, 5))
+check('util.formatBytes', (_urepos('formatBytes'), len(_u('formatBytes')), _uvar('formatBytes')) == (4, 4, 3))
+check('util.readJson', (_urepos('readJson'), len(_u('readJson'))) == (3, 4))
+check('util.writeJson', (_urepos('writeJson'), len(_u('writeJson'))) == (3, 3))
+check('util.read_json', (_urepos('read_json'), len(_u('read_json'))) == (3, 7))
+check('util.atomic_write_bytes', (_urepos('atomic_write_bytes'), len(_u('atomic_write_bytes'))) == (2, 2))
+check('util.sha256', (_urepos('sha256'), len(_u('sha256')), _uvar('sha256')) == (2, 3, 3))
+check('util.sha256Hex', _urepos('sha256Hex') == 2)
+check('util.clamp', (_urepos('clamp'), _uvar('clamp')) == (2, 1))
+check('util.unique', (_urepos('unique'), _uvar('unique')) == (3, 2))
+check('util.toPosix', (_urepos('toPosix'), _uvar('toPosix')) == (2, 2))
+check('util.get_json', (_urepos('get_json'), len(_u('get_json'))) == (2, 3))
+check('util.sanitize_component', (_urepos('sanitize_component'), len(_u('sanitize_component'))) == (2, 2))
+check('util.slug', _urepos('slug') == 3)
+check('util.escape_html', (_urepos('escape_html'), _uvar('escape_html')) == (2, 2))
+check('util.atomic_write_text', (_urepos('atomic_write_text'), _uvar('atomic_write_text')) == (2, 2))
+check('util.single_names', sorted(_util_single) == ['atomicWrite', 'formatDate', 'isRecord', 'slugify', 'stripAnsi', 'writeFileAtomic'])
+
+# 유틸리티 이름군
+_ug = {}
+for _cat, _names in UTIL_GROUPS:
+    _ds = [d for n in _names for d in BY_NAME.get(n, [])]
+    _ug[_cat] = (len(_ds), len({d['repo'] for d in _ds}), len({(d['name'], d['h']) for d in _ds}))
+check('lang.js_norm', _lang_rows['JS/TS'][1] == 151904)
+check('lang.rs_norm', _lang_rows['Rust'][1] == 68546)
+check('lang.py_norm', _lang_rows['Python'][1] == 14382)
+check('lang.js_cov', _lang_rows['JS/TS'][4] == 6518 and round(_lang_rows['JS/TS'][4] / _lang_rows['JS/TS'][1] * 100, 2) == 4.29)
+check('lang.rs_cov', _lang_rows['Rust'][4] == 4883 and round(_lang_rows['Rust'][4] / _lang_rows['Rust'][1] * 100, 2) == 7.12)
+check('lang.py_cov', _lang_rows['Python'][4] == 1161 and round(_lang_rows['Python'][4] / _lang_rows['Python'][1] * 100, 2) == 8.07)
+check('lang.js_util', _lang_rows['JS/TS'][3] == 123)
+check('lang.rs_util', _lang_rows['Rust'][3] == 17)
+check('lang.py_util', _lang_rows['Python'][3] == 7)
+check('lang.js_funcs', _lang_rows['JS/TS'][2] == 4336)
+check('lang.rs_funcs', _lang_rows['Rust'][2] == 2856)
+check('lang.py_funcs', _lang_rows['Python'][2] == 802)
+check('util.group.html', _ug['html-escape'] == (15, 13, 13))
+check('util.group.json', _ug['json-io'] == (19, 8, 19))
+check('util.group.atomic', _ug['atomic-write'] == (6, 4, 6))
+check('util.group.date', _ug['date-format'] == (21, 15, 20))
+check('util.group.number', _ug['number-format'] == (16, 10, 12))
+check('util.group.cli', _ug['cli-parse'] == (10, 9, 10))
+check('util.group.sleep', _ug['sleep'] == (16, 10, 7))
+check('util.group.hash', _ug['hash'] == (7, 5, 7))
+check('util.group.fetch', _ug['fetch-wrap'] == (6, 4, 4))
+
+# 드리프트 시그니처 — 같은 이름·다른 바디를 실제로 확인
+def _defh(name, repo):
+    return [d['h'] for d in _u(name) if d['repo'] == repo]
+
+
+def _defp(name, repo):
+    return [d['ph'] for d in _u(name) if d['repo'] == repo]
+
+
+check('drift.escapeHtml_plugin_eval', _defh('escapeHtml', 'plugin-tools') != _defh('escapeHtml', 'harness-bench'))
+check('drift.escapeHtml_same_bd', _defh('escapeHtml', 'harness-bench') == _defh('escapeHtml', 'streamscope'))
+check('drift.crawl_sitemap_body', _defh('parseSitemap', 'agent-eye') != _defh('parseSitemap', 'agentleak'))
+check('drift.crawl_httpUrl_same', _defh('httpUrl', 'agent-eye') == _defh('httpUrl', 'agentleak'))
+check('drift.round_body_same', _defh('round', 'agent-eye') == _defh('round', 'harness-bench') == _defh('round', 'proofshot'))
+check('drift.round_param_diff', len({_defp('round', r)[0] for r in ('agent-eye', 'harness-bench', 'proofshot')}) == 3)
+check('drift.clamp_same', _defh('clamp', 'ballroom') == _defh('clamp', 'sqlite-graph-mcp') == ['8d7ebaaca1df'])
+check('drift.unique_same', _defh('unique', 'harness-bench') == _defh('unique', 'sqlite-graph-mcp'))
+check('drift.formatBytes_same', _defh('formatBytes', 'agent-eye') == _defh('formatBytes', 'spec-studio'))
+check('drift.formatBytes_diff_lounge', _defh('formatBytes', 'agent-lounge') != _defh('formatBytes', 'agent-eye'))
+check('drift.toPosix_diff_only_style', _defh('toPosix', 'proofshot') != _defh('toPosix', 'sqlite-graph-mcp'))
+check('drift.truncate_all_diff', len({_defh('truncate', d['repo'])[0] for d in _u('truncate')}) == 7)
+check('drift.sleep_variants', _uvar('sleep') == 7 and len({d['repo'] for d in _u('sleep') if d['bucket'] == 'prod'}) == 5)
+check('drift.parseArgs_lines', sum(d['n'] for d in _u('parseArgs')) == 295)
+check('drift.parseArgs_no_lib', all('node:util' not in FDOC[(d['repo'], d['rel'])]['text'] for d in _u('parseArgs')))
+
+# 회귀 방지 픽스처 — 합성 문자열
+check('fixture.body_hash_ws', body_hash('  return a + b;\n') == body_hash('return a+b;'))
+check('fixture.info_import_false', informative(['import x from "y"'])[0] is False)
+check('fixture.info_code_true', informative(['const x = compute(a, b);'])[0] is True)
+check('fixture.info_punct_false', informative(['});'])[0] is False)
+check('fixture.info_short_false', informative(['x'])[0] is False)
+check('fixture.norm_line', re.sub(r'\s+', ' ', '  const  x = 1;  ').strip() == 'const x = 1;')
+_m, _s, _c = lex_js('const u = "https://x//y.js"; // real\n')
+check('fixture.lex_js_string_slashes', len(_c) == 1)
+_m2, _s2, _c2 = lex_js('const s = `// not a comment`;\n')
+check('fixture.lex_js_template_comment_ignored', len(_c2) == 0)
+_mr, _sr, _cr = lex_rs('/// doc\npub fn f() {}\n')
+check('fixture.lex_rs_line_doc', len(_cr) == 1 and _cr[0][2] == 'line_doc')
+_mp, _sp, _cp = lex_py('x = "# not comment"  # real\n')
+check('fixture.lex_py_hash_in_string', len(_cp) == 1)
+check('fixture.match_brace', match_brace('fn a() { if x { y } }', 7) == 20)
+check('fixture.scan_to_body_type_literal', scan_to_body_brace('): { a: number } {', 2) == 17)
+check('fixture.scan_to_body_plain', scan_to_body_brace('): Promise<void> {', 2) == 17)
+check('fixture.scan_arrow', scan_arrow('(a) => a', 4) == 4)
+check('fixture.arrow_body_expr', arrow_body_end('a) =>\n  x\n    .y();\n', 6) == 18)
+check('fixture.arrow_body_block', arrow_body_end(' => { return 1; }\n', 3) == 16)
+check('fixture.scan_arrow_rejects_call', scan_arrow('(a) + 1\nconst g = () => 1', 4) is None)
+check('fixture.scan_arrow_rejects_semicolonless', scan_arrow('\nconst x = y\nconst g = () => 1', 0) is None)
+check('fixture.scan_arrow_accepts_typed', scan_arrow('): Promise<void> => 1', 1) is not None)
+check('fixture.body_hash_keeps_literals', body_hash('return "red";') != body_hash('return "blue";'))
+
+_ok_n = sum(1 for _n, _c in _CHECK if _c)
+_bad = [n for n, c in _CHECK if not c]
+for _n, _c in _CHECK:
+    print(f'[CHECK] {_n} = {_c}')
+print(f'[CHECK-TOTAL] {_ok_n}/{len(_CHECK)} True' + (f' | FAILED {_bad}' if _bad else ''))
+if _bad:
+    sys.exit(1)
+```
+
+## 3. 코퍼스와 실측 방법 — 1,312파일·234,832 정규화 줄
+
+EP 65와 같은 29개 리포 스냅샷에서 추적 파일은 **2,950개**(EP 64 대비 +1, EP 65 대비 +1: `developjik.dev`의 EP 65 글 + `ksponco-goldentime`의 실시간 주차 스냅샷 JSON), 비벤더 항목 2,733개(파일 2,717·서브모듈 16), 바이너리를 뺀 텍스트 파일 **2,555개**, 코드 파일은 **1,395개**(프로덕션 849·테스트 442·스크립트 78·데모 26)로 **298,487줄·원본 12,008,007바이트**(BOM·CRLF를 벗긴 정규화 12,007,733바이트)입니다. 이 가운데 블록 클론·함수 추출을 돌린 대상은 **JS/TS 1,092·Rust 140·Python 80파일(합 1,312파일, 프로덕션 787·테스트 433·스크립트 78·데모 14)**이고, 어휘 스캐너가 잡은 주석 스팬은 19,060개입니다. 나머지 83개 코드 파일은 `.html` 58·`.astro` 21·`.vue`/`.svelte` 4로 클론 창·함수 추출에서 빠졌습니다.
+
+주석을 지운 사본 `nc`에서 빈 줄을 뺀 뒤 줄마다 공백을 한 칸으로 접은 **정규화 코드 줄은 234,832줄**입니다. EP 65의 "코드 줄 229,304"와 정확히 **5,528줄** 차이가 나는데, 이는 정의 차이입니다 — EP 65는 문자열·주석을 모두 공백으로 지운 `masked`에서 코드 토큰이 남는 줄만 셌고, 여기서는 주석만 지운 `nc`의 비어 있지 않은 줄을 셉니다. 그래서 `masked`에서는 공백이지만 `nc`에서는 남는 **"문자열·템플릿 리터럴·docstring 내용만 있는 줄"** 5,528줄(JS/TS 3,641·Python 899·Rust 988)이 포함되고, 클론 비교에서는 이 줄들이 실제 코드 내용(템플릿 안의 HTML·SQL·테스트 벡터)이므로 포함하는 게 맞습니다.
+
+블록 클론은 세 단계로 잽니다. (1) 줄마다 "정보 줄"을 표시합니다 — import/require/`use`/`from … import`/`#include` 줄, `});`처럼 구두점만 있는 줄, 2자 이하 줄은 비정보입니다. (2) 8줄 창(K=8)에서 정보 줄이 6줄 이상일 때만 창 해시(`sha256[:16]`)를 만들고, 같은 해시가 2곳 이상에 나오면 같은 **창 그룹**입니다. (3) 그룹에 속한 모든 창 위치가 덮는 줄의 합집합이 "클론이 덮은 줄"이고, 그룹의 리포 집합 크기로 리포 간(≥2)·리포 내(1)를 가릅니다. 창 크기와 정보 줄 임계값을 바꿔도 결론이 유지되는지 민감도도 냅니다.
+
+| K (창 줄 수) | 정보 줄 임계 | 창 그룹 | 리포 간 그룹 | 덮인 줄 | 비율 |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 6 | 4 | 3,959 | 771 | 18,360 | 7.82% |
+| **8** | **6** | **2,658** | **676** | **12,562** | **5.35%** |
+| 10 | 8 | 1,938 | 598 | 9,279 | 3.95% |
+| 12 | 10 | 1,468 | 504 | 7,528 | 3.21% |
+
+K를 6에서 12로 키우면 덮인 줄이 7.82%→3.21%로 줄지만 순위는 그대로입니다(최장 블록 `dependabot-impact.mjs` 513줄, `skelekit` 코어, converter 스크립트, `damon-agent-core` 어댑터). 아래 수치는 모두 **K=8·정보 줄 6줄** 기준입니다.
+
+## 4. 동일 파일 — 바이트 SHA-256 44그룹 158파일, 실코드는 20그룹
+
+바이너리를 뺀 텍스트 파일 2,555개의 원본 바이트 SHA-256이 같은 그룹은 **44그룹·158파일**입니다. 리포 간 **21그룹·95파일**, 리포 내 **23그룹·63파일**이고, 그룹 크기 × (인스턴스−1)로 계산한 **중복 초과분은 160,075바이트**입니다. BOM·CRLF·후행 공백만 다르거나 빈 파일이라 정규화 해시만 같은 그룹이 3개 더 있습니다(LICENSE 16파일·빈 파일 3개·`LICENSE-APACHE`≡`LICENSE` 2파일).
+
+44그룹을 종류로 나누면 **실코드(code·template-core)가 20그룹 53인스턴스, boilerplate가 24그룹 105인스턴스**입니다. 리포 간 실코드 8그룹 18인스턴스는 다음과 같습니다.
+
+| 파일 | 인스턴스 | 크기 | 무슨 파일인가 |
+| --- | ---: | ---: | --- |
+| `scripts/runtime-smoke.mjs` | 4 (`agent-eye`·`agent-ui-guard`·`agentleak`·`livesay`) | 1,535B | 프로덕션 패키지 스모크 스크립트 18줄 |
+| `.github/scripts/dependabot-impact.mjs` | 2 (`proofshot`↔`sqlite-graph-mcp`) | **22,692B** | Dependabot 영향 분석 스크립트 **513줄** |
+| `scripts/test-converter-llvm.py` | 2 (`confluence-export-desktop`↔`confluence-studio`) | 4,109B | converter LLVM 테스트 80줄 |
+| `scripts/check-converter-coverage.py` | 2 (같은 쌍) | 3,776B | 80% 커버리지 게이트 74줄 |
+| `scripts/test-converter-coverage.py` | 2 (같은 쌍) | 2,973B | 게이트 회귀 테스트 52줄 |
+| `scripts/check-converter-lock.py` | 2 (같은 쌍) | 875B | 락파일 정렬 검사 20줄 |
+| `src-tauri/build.rs` | 2 (같은 쌍) | 39B | Tauri 표준 3줄 빌드 스크립트 |
+| `src/vite-env.d.ts` | 2 (`confluence-studio`·`ksponco-goldentime`) | 38B | Vite 표준 1줄 타입 참조 |
+
+리포 내 실코드 4그룹은 `proofshot`의 `demo/before/pricing/index.html`≡`demo/after/pricing/index.html`(110줄), `agent-lounge`의 `public/app/index.html`≡`public/index.html`(26줄), `spec-studio` 모노레포 4패키지의 동일 `vitest.config.ts`(11줄), `skelekit` 3벌의 `vite.config.ts`(5줄)이고, **`skelekit` 템플릿 코어 8그룹**(`router`·`ui`·`assets`·`loop`·`store` 5개 프로덕션 + `loop.test`·`router.test`·`store.test` 3개 테스트, 각 3벌 = 24인스턴스)이 따로 있습니다. `router.ts` 132줄·`loop.ts` 111줄·`store.test.ts` 110줄처럼 코어 파일은 3벌 모두 바이트가 같습니다.
+
+boilerplate 24그룹의 몸통은 **`SECURITY.md` 18리포(777B)·`.github/dependabot.yml` 14리포(391B)·`.nvmrc` 9리포(`22.12.0`)·`LICENSE` 6묶음(12·5·4·3·2·2파일)**입니다. 그 밖에 `plugin` 6키트의 `.claude-plugin/`·`.cursor-plugin/` 아래 같은 `plugin.json` 4쌍, `skelekit` 3벌의 `tsconfig.json`·`README.md`, `spec-studio` 5패키지의 동일 `tsconfig.json`(8줄), `plugin`의 `continuous-learning-kit/hooks/claude.json`≡`codex.json`, `damon-chat-desk`의 `.github/workflows/bombadil.yml`≡`docs/bombadil.workflow.yml`, `plugin-tools`의 `AGENTS.md`≡`CLAUDE.md`(8B), `confluence-export-desktop`↔`confluence-studio`의 `converter-tests/README.md`·`dependabot.yml`이 있습니다.
+
+설정 파일을 JSON으로 파싱해 키를 정렬한 정규화 해시로 비교하면 **리포 간 동일 그룹은 0개**입니다 — `tsconfig.json`·`package.json`은 리포마다 값이 조금씩 다릅니다. YAML은 주석·후행 공백을 지운 정규화 해시로 비교하면 4그룹이 같은데, 위의 dependabot.yml 세 묶음(14·2·2)과 `dependabot-impact.yml`(2)입니다.
+
+## 5. 정규화 블록 클론 — 8줄 창 2,658그룹, 12,562줄(5.35%)
+
+유효 창 **193,469개** 가운데 같은 해시가 2곳 이상인 창 그룹이 **2,658개**, 그 그룹에 속한 창 인스턴스가 **6,506개**입니다. 클론이 덮은 정규화 코드 줄은 **12,562/234,832 = 5.35%**이고, 버킷별로는 프로덕션 **5,886**·테스트 **5,198**·스크립트 **1,392**·데모 **86**입니다. 리포 간 그룹은 **676개(1,380 인스턴스)**, 리포 내 그룹은 **1,982개(5,126 인스턴스)**이고, 리포 간 그룹이 덮은 줄은 **1,780줄**입니다. 클론이 한 줄이라도 덮은 파일은 **269/1,312**입니다.
+
+창 그룹을 좌우로 최대로 늘려 중복을 제거한 **최장 블록(run)은 562개**, 그중 12줄 이상 **251개**·20줄 이상 **63개**이고 길이 합은 8,617줄입니다. 상위 20개입니다.
+
+| 줄 | 파일 A | 파일 B | 버킷 |
+| ---: | --- | --- | --- |
+| **513** | `proofshot/.github/scripts/dependabot-impact.mjs:1`–560 | `sqlite-graph-mcp/.github/scripts/dependabot-impact.mjs:1` | script/script |
+| 122 | `skelekit/apps/grave-dash/src/core/loop.test.ts:5`–159 | `skelekit/apps/oppboard/src/core/loop.test.ts:5` | test/test |
+| 122 | `skelekit/apps/grave-dash/src/core/loop.test.ts:5`–159 | `skelekit/template/src/core/loop.test.ts:5` | test/test |
+| 87 | `skelekit/apps/grave-dash/src/core/store.test.ts:5`–110 | `skelekit/apps/oppboard/src/core/store.test.ts:5` | test/test |
+| 83 | `skelekit/apps/grave-dash/src/core/router.ts:15`–132 | `skelekit/apps/oppboard/src/core/router.ts:15` | prod/prod |
+| 80 | `confluence-export-desktop/scripts/test-converter-llvm.py:2`–84 | `confluence-studio/scripts/test-converter-llvm.py:2` | test/test |
+| 77 | `skelekit/apps/grave-dash/src/core/loop.ts:13`–111 | `skelekit/template/src/core/loop.ts:13` | prod/prod |
+| 74 | `confluence-export-desktop/scripts/check-converter-coverage.py:2`–78 | `confluence-studio/scripts/check-converter-coverage.py:2` | script/script |
+| 59 | `spec-studio/test/e2e/w_e1.py:103`–170 | `spec-studio/test/e2e/w_f2f3.py:84` | test/test |
+| 52 | `skelekit/apps/grave-dash/src/core/assets.ts:13`–82 | `skelekit/apps/oppboard/src/core/assets.ts:13` | prod/prod |
+| 52 | `skelekit/apps/grave-dash/src/core/ui.ts:11`–91 | `skelekit/apps/oppboard/src/core/ui.ts:11` | prod/prod |
+| 51 | `skelekit/apps/grave-dash/src/core/store.ts:10`–77 | `skelekit/apps/oppboard/src/core/store.ts:10` | prod/prod |
+| 43 | `damon-agent-core/src/backend/claude.rs:83`–132 | `damon-agent-core/src/backend/qwen.rs:85` | prod/prod |
+| 39 | `plugin-tools/plugins/plugin-builder/build/adapters/claude-code.js:216`–256 | `plugin-tools/plugins/plugin-builder/build/adapters/codex.js:241` | prod/prod |
+| 37 | `damon-agent-core/src/backend/qwen.rs:549`–587 | `damon-agent-core/src/backend/streamjson.rs:1380` | prod/prod |
+| 36 | `confluence-export-desktop/converter-tests/tests/golden.rs:1`–40 | `confluence-studio/converter-tests/tests/golden.rs:1` | test/test |
+| 35 | `damon-agent-core/src/backend/droid.rs:435`–471 | `damon-agent-core/src/backend/zcode.rs:379` | prod/prod |
+| 34 | `damon-agent-core/src/backend/codex.rs:219`–254 | `damon-agent-core/src/backend/omp.rs:425` | prod/prod |
+| 34 | `spec-studio/packages/core/test/brief.test.ts:12`–46 | `spec-studio/packages/core/test/ideas.test.ts:16` | test/test |
+| 33 | `damon-agent-core/tests/mission.rs:480`–512 | `damon-agent-core/tests/mission.rs:551` | test/test |
+
+세 가족을 빼면 잔여 클론은 **9,311줄**(원 코퍼스 대비 3.96%, 세 가족 파일을 뺀 남은 파일 228,640줄 대비 **4.07%**)이고, 그중 리포 간 클론은 **274줄**뿐입니다. 세 가족은 `skelekit`(덮인 줄 1,709, 리포 정규화 줄의 48.4%), `dependabot-impact` 쌍(1,012), converter 스크립트·테스트(530)입니다. 잔여 클론의 상위 파일은 `damon-agent-core/tests/rpc.rs` 806·`src/store.rs` 369·`tests/channels.rs` 351·`agent-lounge/core/schema.ts` 266·`damon-agent-core/src/backend/qwen.rs` 236·`tests/api.rs` 222·`src/backend/claude.rs` 186·`tests/mission.rs` 180입니다.
+
+리포별로 클론이 덮은 줄이 많은 파일 상위 15개입니다.
+
+| 파일 | 덮인 줄/전체 | 비율 |
+| --- | ---: | ---: |
+| `damon-agent-core/tests/rpc.rs` | 806/5,038 | 16% |
+| `proofshot/.github/scripts/dependabot-impact.mjs` | 506/513 | 99% |
+| `sqlite-graph-mcp/.github/scripts/dependabot-impact.mjs` | 506/513 | 99% |
+| `damon-agent-core/src/store.rs` | 369/3,804 | 10% |
+| `damon-agent-core/tests/channels.rs` | 351/1,594 | 22% |
+| `agent-lounge/core/schema.ts` | 266/536 | 50% |
+| `damon-agent-core/src/backend/qwen.rs` | 236/612 | 39% |
+| `damon-agent-core/tests/api.rs` | 222/489 | 45% |
+| `damon-agent-core/src/backend/claude.rs` | 186/453 | 41% |
+| `damon-agent-core/tests/mission.rs` | 180/1,046 | 17% |
+| `damon-agent-core/src/rpc.rs` | 151/3,234 | 5% |
+| `damon-agent-core/src/backend/streamjson.rs` | 142/1,157 | 12% |
+| `damon-agent-core/src/mission.rs` | 134/1,162 | 12% |
+| `damon-agent-core/src/backend/omp.rs` | 131/1,006 | 13% |
+| `spec-studio/test/e2e/w_e1.py` | 121/313 | 39% |
+
+## 6. 리포 내 클론 — damon-agent-core 3,466줄·spec-studio 1,334줄·skelekit 1,214줄
+
+리포 내 클론(최장 블록 길이 합) 상위는 **`damon-agent-core` 3,466·`spec-studio` 1,334·`skelekit` 1,214·`plugin-tools` 273·`damon-chat-desk` 265·`agent-lounge` 261·`confluence-export-desktop` 170·`notify-action-hub` 154·`mcp-dual` 143**입니다. 규모 큰 리포의 클론은 대부분 "같은 리포 안의 형제 파일"에서 나옵니다.
+
+**`damon-agent-core`(3,466줄) — 백엔드 어댑터 9종이 절반을 차지합니다.** 코딩 에이전트 백엔드 어댑터 `claude.rs`·`qwen.rs`가 MCP 서버 플래그를 만드는 43줄 블록을 그대로 공유하고(`claude.rs:83`↔`qwen.rs:85`), 같은 쌍이 36·22·21·20줄 블록을 더 공유합니다. `droid.rs`↔`zcode.rs` 35줄(`:435`↔`:379`), `codex.rs`↔`omp.rs` 34줄(`:219`↔`:425`), `qwen.rs`↔`streamjson.rs` 37줄, `codex`↔`droid`↔`zcode` 3중복 25줄 블록이 있습니다. 어댑터별 파일 하나가 통째로 복사된 게 아니라 **액션 루프·MCP 플래그·이벤트 파싱 블록이 어댑터마다 복제**된 형태입니다. 그 밖에 `src/store.rs`(3,804줄) 안의 SQL 스키마·쿼리 반복 21줄(`:613`↔`:950`)·19줄(`:3624`↔`:3677`), `src/bin/damon-discord.rs`↔`damon-telegram.rs` 20줄·`damon-slack.rs` 19줄, `tests/rpc.rs` 806줄(16%)·`tests/channels.rs` 351줄(22%)·`tests/api.rs` 222줄(45%)가 있습니다. 테스트 쪽은 `serve()` 헬퍼가 `rpc.rs:31`과 `worktree.rs:24`에 같은 모양으로 있습니다.
+
+**`spec-studio`(1,334줄) — e2e 테스트가 절반입니다.** `test/e2e/w_e1.py:103`↔`w_f2f3.py:84` 59줄이 최장이고 `w4_doc.py:90`↔`w_v1.py:89` 27줄·`w_p2` 23줄, `w_f2f3`↔`w_v1` 22줄이 이어집니다. 프로덕션에서는 `packages/core/src/project.ts` 109줄(10%, `:679`↔`:727` 22줄)과 `eval/src/cases.ts:77`↔`eval/src/main.ts:70` 26줄이 가장 큽니다. `packages/core/test/brief.test.ts:12`↔`ideas.test.ts:16` 34줄은 테스트 픽스처 헬퍼입니다.
+
+**`skelekit`(1,214줄) — 의도된 템플릿 복제입니다.** 코어 8파일이 `template`·`apps/oppboard`·`apps/grave-dash` 3벌로 바이트 동일하고(§4), 클론 창도 3벌 사이에서 잡힙니다. 같은 리포 안의 3벌 복제라 "리포 내"로 집계되지만, 실제로는 템플릿에서 앱을 뽑는 설계 그 자체라 정리 대상이 아닙니다(§10).
+
+**`plugin-tools`(273줄)** — `plugin-builder`의 `build/adapters/claude-code.js:216`↔`codex.js:241` 39줄이 최장이고 `plugin-eval`의 `evaluators/python.js:72`↔`typescript.js:73` 22줄이 뒤따릅니다. **`agent-lounge`(261줄)** — `test/helpers.ts:28`↔`:78` 31줄, `core/schema.ts:257`↔`:526` 22줄(SQLite↔Postgres 인덱스), `test/property.test.ts` 20줄. **`notify-action-hub`(154줄)** — 7개 액션 `index.js`의 머리 22줄(`notify-on-issue/index.js:1` 등)이 같은 require·구조분해 블록입니다. **`mcp-dual`(143줄)** — `src/shim.ts:271`↔`:475` 25줄 자가 클론. **`damon-chat-desk`(265줄)** — `src/lib/desk-handshake.test.ts:1` 등 `desk-*.test.ts` 4파일이 같은 26·21·20줄 머리로 시작합니다.
+
+## 7. 리포 간 클론 — 20개 리포 쌍, 최장 블록은 10쌍
+
+창 그룹 기준으로 리포 간 클론이 있는 리포 쌍은 **20쌍**이고, 최장 블록(run)으로 잡힌 교차 쌍은 10쌍입니다.
+
+| 리포 쌍 | 최장 블록 합 | 대표 블록 | 성격 |
+| --- | ---: | --- | --- |
+| `proofshot`↔`sqlite-graph-mcp` | 513 | `dependabot-impact.mjs` 1–560줄(513줄) | Dependabot 영향 스크립트 통째 사본 |
+| `confluence-export-desktop`↔`confluence-studio` | 259 | test-converter-llvm 80·check-converter-coverage 74·test-converter-coverage 52·golden.rs 36 | converter 검증 하네스 통째 사본(스크립트 5파일+테스트) |
+| `agent-eye`↔`agentleak` | 86 | `crawl-input.ts`↔`crawl.ts` 19~13줄 블록 6개 | 사이트맵·크롤 유틸 클론(함수 6개 동일 바디) |
+| `agent-eye`↔`agent-ui-guard` | 17 | `runtime-smoke.mjs` 18줄(바이트 동일) | 스모크 스크립트 |
+| `agent-eye`↔`livesay` | 17 | `runtime-smoke.mjs` | 스모크 스크립트 |
+| `proofshot`↔`streamscope` | 15 | `runtime-smoke.mjs` 계열 | 스모크 스크립트 |
+| `agent-eye`↔`harness-bench` | 14 | `runtime-smoke.mjs` | 스모크 스크립트 |
+| `agent-eye`↔`sqlite-graph-mcp` | 14 | `runtime-smoke.mjs` | 스모크 스크립트 |
+| `harness-bench`↔`streamscope` | 9 | `escapeHtml` 동일 바디(8줄) | 유틸리티 함수 |
+| `confluence-studio`↔`damon-agent-core` | 8 | Rust `fn new` 3줄 계열 | Rust 헬퍼 |
+
+`agent-eye`↔`agentleak`의 클론은 흥미롭습니다. `agent-eye/src/crawl-input.ts`(92줄)와 `agentleak/src/crawl.ts`(262줄)는 이름이 같은 함수 6개(`httpUrl`·`integer`·`boundedText`·`sitemapText`·`isLoc`·`plain`)가 바디 해시까지 같고, `parseSitemap`은 창 클론으로 잡히지만 바디는 다릅니다 — eye 쪽이 엔티티 검증 루프와 `locCount` 검사를 추가한 **강화판**이고 agentleak 쪽은 구버전입니다(§9). `runtime-smoke.mjs`는 4개 리포에서 18줄 바이트 동일이고, `harness-bench`(19줄)·`mcp-dual`(26줄)은 그 파생본입니다 — 6개 리포가 같은 스모크 스크립트 가족입니다.
+
+## 8. 함수 추출과 이름 충돌 — 함수 7,994개, 이름 438개가 2개 이상 리포
+
+마스킹 사본에서 함수를 뽑으면 **7,994개**(JS/TS **4,336**·Rust **2,856**·Python **802**; 프로덕션 6,227·테스트 1,319·스크립트 345·데모 103)이고 서로 다른 이름은 **6,162개**입니다. 이름이 2개 이상 리포에서 정의된 이름은 **438개(1,763정의)**, 3개 이상 **145개**, 5개 이상 **42개**입니다. 상위 25개 이름은 대부분 일반명사입니다 — `run` 17리포/53정의, `main` 14/56, `sleep` 10/16, `App` 9/9, `render` 8/15, `stop` 8/11, `fail` 8/10, `read` 7/17, `send` 7/16, `check` 7/15, `load` 7/14, `push` 7/10, `handle` 7/8, `truncate` 7/7, `close` 6/17, `tick` 6/17, `finish` 6/11, `request` 6/11, `write` 6/11, `walk` 6/9, `call` 6/8, `record` 6/8, `escapeHtml` 6/6, `parseArgs` 6/6, `round` 6/6.
+
+이름이 같다는 것만으로는 복제가 아닙니다(`run`은 CLI 진입점·테스트 러너·툴 함수에서 다 나옵니다). 그래서 두 가지로 좁혔습니다. 첫째, **같은 이름 안에서 바디 해시(주석 제거·리터럴 유지·공백 제거)가 리포 2곳 이상에서 일치**하는 그룹 — 70그룹·162정의·17개 리포 조합입니다. 둘째, **유틸리티 카탈로그** 50개 이름(15군)으로 좁힌 재구현 통계입니다.
+
+같은 바디 그룹 70개를 리포 조합으로 나누면 **`proofshot`↔`sqlite-graph-mcp` 32**(dependabot-impact 스크립트 한 벌), **`confluence-export-desktop`↔`confluence-studio` 16**(converter 스크립트·테스트), **`agent-eye`↔`agentleak` 6**(`httpUrl`·`integer`·`boundedText`·`sitemapText`·`isLoc`·`plain`), `confluence-studio`↔`damon-agent-core` 3(Rust `new`·`default_true` 등 3줄 이하 헬퍼), 9개 리포의 `run` 1(`runtime-smoke.mjs`의 1줄 `run` 함수), 3개 리포의 `round` 1(`agent-eye`·`harness-bench`·`proofshot`)이고, 나머지 11그룹은 2~3개 리포씩의 작은 유틸리티(`escapeHtml`·`clamp`·`formatBytes`·`unique`·`sleep`·`nowIso`·`onKey` 등)입니다. 3줄 이하 사소한 그룹이 28개, 4줄 이상이 **42개**입니다.
+
+## 9. 재구현 유틸리티 42종 — 변형과 드리프트
+
+유틸리티 카탈로그는 15군 50개 이름입니다. 그중 정의가 있는 이름 48개, **2개 이상 리포에서 재구현된 이름 42개(147정의)**, 단일 리포만 있는 이름 6개(`stripAnsi`·`atomicWrite`·`writeFileAtomic`·`formatDate`·`slugify`·`isRecord`), 동명 정의가 아예 없는 이름 2개(`safePath`·`fetchWithTimeout`)입니다. `safePath` 대신 `confluence-export-desktop`의 `fs_policy.py:43`에 `safe_join`이 1곳 있고, 타임아웃 fetch는 `AbortSignal.timeout`으로 11개 파일에서 씁니다.
+
+| 군 | 이름 | 정의 | 리포 | 변형 | 읽히는 것 |
+| --- | --- | ---: | ---: | ---: | --- |
+| html-escape | `escapeHtml`·`esc`·`escape_html`·`escapeCell` | 15 | 13 | 13 | 6개 리포가 같은 이름 `escapeHtml`을 5가지 구현으로 |
+| json-io | `readJson`·`writeJson`·`read_json`·`write_json`·`get_json` | 19 | 8 | 19 | 같은 이름이 파일 읽기·HTTP 본문 읽기·HTTP 응답 쓰기로 갈림 |
+| atomic-write | `atomicWrite`·`writeFileAtomic`·`atomic_write_text`·`atomic_write_bytes` | 6 | 4 | 6 | 같은 패턴이 4가지 이름으로 4개 리포에 |
+| date-format | `formatDate`·`formatDuration`·`formatMs`·`formatClock`·`nowIso`·`stamp`·`relativeTime` | 21 | 15 | 20 | 날짜 포맷이 15개 리포에 20변형 |
+| number-format | `formatBytes`·`formatPercent`·`formatTokens`·`round`·`clamp` | 16 | 10 | 12 | `formatBytes` 1,000/1,024 혼용, `round` 바디 동일·기본값 3가지 |
+| truncate | `truncate` | 7 | 7 | 7 | 7개 리포 7변형 — 폭 기반·공백 접기·기본값 160 |
+| slug-path | `slugify`·`slug`·`sanitize_component`·`toPosix`·`resolveRelative`·`joinUrl`·`safePath` | 12 | 8 | 12 | Python↔Rust 쌍둥이 `sanitize_component`, 따옴표만 다른 `toPosix` |
+| cli-parse | `parseArgs`·`parseArgv`·`parseOptions` | 10 | 9 | 10 | 6개 리포 `parseArgs` 6변형·합 295줄 |
+| record-guard | `isRecord` | 1 | 1 | 1 | 1곳뿐 |
+| sleep | `sleep` | 16 | 10 | 7 | 10개 리포 16정의 7변형 — 취소 가능한 판은 1곳 |
+| hash | `sha256`·`sha256Hex`·`contentHash` | 7 | 5 | 7 | 3정의 — node:crypto 1·웹크립토 1·순수 JS 27줄 1 |
+| text-normalize | `normalizeText` | 2 | 2 | 2 | 명칭만 같고 규칙이 다름 |
+| fetch-wrap | `fetchText`·`fetchJson`·`fetchWithTimeout` | 6 | 4 | 4 | `fetchText` 4리포 3변형 |
+| misc | `shortSha`·`unique`·`pad`·`isFile` | 14 | 10 | 13 | `unique` 3리포 2변형(2리포 동일 바디) |
+
+이름별 상위 통계입니다.
+
+| 이름 | 리포 | 정의 | 변형 | 줄 수 | 드리프트·메모 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `sleep` | 10 | 16 | 7 | 1–12 | `streamscope/src/replay.ts:74`만 `AbortSignal`을 받아 취소 가능(12줄). 나머지는 `new Promise((r) => setTimeout(r, ms))` 1줄 판(테스트·데모·스크립트 포함)이고, `ballroom/src/util.ts:102`·`plugin-builder/build/core/lockfile.js:105`는 3줄 판 |
+| `truncate` | 7 | 7 | 7 | 3–12 | `agent-eye/src/format.ts:60`은 `visualWidth`(한글 폭) 기반, `agentleak/src/report/util.ts:29`은 공백을 한 칸으로 접어 자르고, `livesay/src/text.ts:47`은 기본값 `max=160`+`trimEnd`, `agent-ball/src/cli/format.ts:8`은 `width<=1` 특례, `proofshot/src/a11y.ts:348`은 가장 단순한 `slice(0,max-1)+…`, Rust `confluence-export-desktop/src-tauri/src/confluence/client.rs:288`은 문자 경계 절단 |
+| `escapeHtml` | 6 | 6 | 5 | 3–8 | `harness-bench/src/util.ts:106`≡`streamscope/src/ui/panel.ts:28`(5글자 체인), `livesay/src/report.ts:132`(같은 5글자, 여러 줄 체인), `agent-lounge/core/instructions.ts:135`(정규식+맵), `spec-studio/packages/core/src/outputs/html.ts:32`(상수 맵) — 5종 모두 `'`까지 이스케이프. `plugin-tools/plugins/plugin-eval/src/renderers/html.js:1`만 `& < > "` 4글자로 `'` 누락 |
+| `parseArgs` | 6 | 6 | 6 | 34–84 | `agent-ball/src/cli/run.ts:175`(44줄)·`harness-bench/src/cli.ts:96`(37)·`mcp-dual/bin/cli.ts:66`(47)·`plugin-builder/build/core/cli.js:102`(84)·`proofshot/src/cli.ts:353`(49)·`sqlite-graph-mcp/bin/cli.ts:45`(34) — 합 **295줄**, 전부 수제. `--flag=value`·`--`는 공통이나 `--no-` 부정(mcp-dual)·`-h/-v`(harness-bench·proofshot)·`opts.strict`(plugin-builder)·`--help`를 명령으로 선처리(sqlite-graph-mcp)가 각각 다름 |
+| `round` | 6 | 6 | 4 | 3–4 | `agent-eye/src/metrics/delta.ts:123`(기본 0)·`harness-bench/src/util.ts:20`(기본 2)·`proofshot/src/util.ts:83`(기본 3)은 **바디 해시가 같고 매개변수 기본값만 다름**. `ksponco-goldentime/src/lib/backtest.ts:120`·`spec-studio/packages/core/src/project.ts:78`은 같은 공식의 다른 표기, `plugin-eval/src/core/observed-usage.js:6`은 다른 구현 |
+| `nowIso` | 5 | 5 | 4 | 1–3 | `ballroom/src/util.ts:6`만 주입 가능한 `clock`을 받는 3줄 판, 나머지는 `new Date().toISOString()` 1줄(2리포 동일 바디) |
+| `stamp` | 5 | 5 | 5 | 3–9 | `agentleak`·`assignment-map`·`damon-agent-core`(Rust)·`damon-chat-desk`·`spec-studio`가 모두 다른 5변형 |
+| `formatBytes` | 4 | 4 | 3 | 4–6 | `agent-eye/src/tokens.ts:84`≡`spec-studio/apps/web/src/model/downloads.ts:34`(1,024 기준·` B`/` KB`/` MB`), `damon-chat-desk/src/lib/inspector.ts:409`(1,024·`B`/`KB`만), `agent-lounge/web/src/lib/image.ts:162`(**1,000 기준**·`0KB`·`KB`=1,000) |
+| `formatDuration` | 3 | 3 | 3 | 4–9 | `harness-bench/src/util.ts:39`(ms→s→`m ss`s), `mcp-dual/src/report.ts:40`(ms/s만), `confluence-export-desktop/ui/src/store.tsx:188`(다른 표기) |
+| `esc` | 3 | 3 | 3 | 1–3 | `agent-eye/src/report/html.ts:8`·`assignment-map/web/scripts/generate-feeds.mjs:74`·`proofshot/examples/livesay-pack/run.mjs:158` |
+| `readJson` | 3 | 4 | 4 | 3–22 | `plugin-tools/plugins/plugin-eval/src/lib/files.js:77`(파일 읽기 3줄)·`plugin-tools/plugins/plugin-builder/build/core/cli.js:14`(파일 읽기 13줄)·`agent-lounge/core/http.ts:129`(요청 본문 10줄·상한 413)·`ballroom/src/http.ts:482`(요청 본문 22줄·청크 수집) — 같은 이름이 **파일/HTTP 두 뜻** |
+| `writeJson` | 3 | 3 | 3 | 3–9 | `plugin-eval`(파일 쓰기 3줄)·`streamscope/src/proxy.ts:100`(응답 6줄)·`mcp-dual/src/shim.ts:754`(응답 9줄·`extraHeaders`) |
+| `read_json` | 3 | 7 | 7 | 4–17 | Python `storage.py:17`(13줄)·`verifylib.py:46`(4줄), Rust `storage.rs:8`(12줄), Rust 테스트 헬퍼 4개 |
+| `formatMs` | 3 | 3 | 3 | 4–5 | `agent-ui-guard/src/analyze.ts:11`·`damon-chat-desk/src/lib/targets.ts:112`·`livesay/src/text.ts:52` |
+| `sha256` | 2 | 3 | 3 | 3–27 | `ballroom/src/util.ts:22`(node:crypto 3줄), `damon-agent-core/npm/client.mjs:874`(웹크립토 청크 9줄), `damon-agent-core/src/relay-client.js:164`(**순수 JS 27줄** — `http://` 컨텍스트에는 `crypto.subtle`이 없다는 헤더 주석이 이유) |
+| `atomic_write_bytes`·`atomic_write_text` | 2 | 2+2 | 2+2 | 3–18 | `confluence-export-desktop/src/confluence_sync_tool/fs_policy.py:126`(Python 14줄)·`confluence-studio/src-tauri/src/jobs/mod.rs:77`(Rust 3줄) — 같은 이름의 Python↔Rust 쌍. 여기에 `harness-bench/src/store.ts:210` `writeFileAtomic`(5줄)·`plugin-builder/build/core/marketplace-writer.js:312` `atomicWrite`(54줄)를 더하면 원자적 쓰기가 **4개 리포 4가지 이름** |
+| `escape_html` | 2 | 2 | 2 | 3–5 | `confluence-export-desktop/src-tauri/src/converter/emit.rs:917`(3줄)·`damon-agent-core/src/channel.rs:2583`(5줄) — 둘 다 `& < >`만 |
+| `sanitize_component` | 2 | 2 | 2 | 12–18 | `confluence-export-desktop/src/confluence_sync_tool/fs_policy.py:25`(Python 12줄)·`confluence-studio/src-tauri/src/jobs/export.rs:190`(Rust 18줄) — 같은 규칙(예약어·120자)을 두 언어로 |
+| `toPosix` | 2 | 2 | 2 | 3–3 | `proofshot/src/util.ts:4`·`sqlite-graph-mcp/src/util.ts:4` — `filePath.replace(/\\/g, "/")` vs `p.replace(/\\/g, '/')`, **따옴표 스타일만 다름** |
+| `clamp` | 2 | 2 | 1 | 4–4 | `ballroom/src/ballroom.ts:1610`≡`sqlite-graph-mcp/src/util.ts:8` — 바이트 동일 바디(해시 `8d7ebaaca1df`) |
+| `unique` | 3 | 3 | 2 | 3–3 | `harness-bench/src/util.ts:16`≡`sqlite-graph-mcp/src/util.ts:13`, `plugin-eval/src/core/scoring.js:39`은 다른 판 |
+| `formatPercent`·`formatTokens`·`formatClock`·`relativeTime`·`shortSha`·`joinUrl`·`resolveRelative`·`normalizeText`·`contentHash`·`isFile`·`pad` | 2–5 | 2–7 | 2–7 | 1–12 | 각각 2~5개 리포에서 2~7변형 — 같은 이름·다른 규칙 |
+
+드리프트 판정을 세 가지로 정리하면 이렇습니다. **(1) 하드닝 한쪽 누락 — `agent-eye`↔`agentleak` 사이트맵 파서.** `agent-eye/src/crawl-input.ts:10`의 `decodeXml`은 `&amp;` 류 5종·`&#x…`·`&#…`만 허용하고 잘못된 엔티티를 던지지만, `agentleak/src/crawl.ts:35`의 같은 함수는 `&([^;]+);`를 통째로 받습니다(검증 루프 없음). `parseSitemap`도 eye는 `<url>`/`<sitemap>` 당 `loc` 정확히 1개(`locCount`)를 검사하지만 agentleak은 검사하지 않습니다. 두 파일은 같은 출처로 보이는데(함수 6개 바디 동일) **하드닝 4줄이 eye에만** 들어갔습니다. **(2) 어휘·기준 불일치 — `formatBytes` 1,000 vs 1,024, `escapeHtml` `'` 누락.** 같은 "KB" 라벨이 `agent-lounge` UI에서는 1,000바이트, 나머지 세 리포에서는 1,024바이트로 계산되고, `plugin-eval`의 `escapeHtml`만 `'`(&#39;)를 이스케이프하지 않습니다. 다만 `plugin-eval`의 호출 20여 곳을 모두 확인하면 요소 내용(`<li>${escapeHtml(...)}</li>`)에만 쓰이고 속성에는 쓰지 않아 지금 상태로는 결함이 아닙니다 — 속성에도 쓰기 시작하면 그때 구멍이 됩니다. **(3) 의미 갈라짐 — `readJson`·`writeJson`, `sleep`, `truncate`.** `readJson`은 파일 읽기(plugin-tools)와 HTTP 본문 읽기(agent-lounge·ballroom)가 같은 이름이고, `sleep`은 취소 가능한 판이 1곳(streamscope)뿐이며, `truncate`는 폭 기반·문자 수 기반·공백 접기 기반이 섞여 있습니다.
+
+## 10. 의도적 복제 vs 정리 가치
+
+클론 12,562줄을 "정리 대상"과 "정당한 복제"로 가르면 **정당한 복제가 절반을 넘습니다**. 정당 복제의 경계는 세 가지입니다.
+
+1. **템플릿에서 앱을 뽑는 경계 — `skelekit`.** `template/src/core/`와 `apps/oppboard/src/core/`·`apps/grave-dash/src/core/`의 코어 8파일이 바이트 동일(§4)이고, 클론 커버리지도 48.4%입니다. 이는 [skelekit 구축기](/posts/skelekit-build-log)가 설계로 증명한 "코어 8파일 바이트 동일" 그 자체라 정리 대상이 아닙니다. 템플릿이 코어를 바꾸면 앱들도 함께 바뀌어야 하므로, 오히려 **바이트 동일이 유지되는지 검사하는 게이트**가 있으면 좋습니다(지금은 있지 않음 — §15).
+2. **독립 실행 번들이어야 하는 경계 — `notify-action-hub`.** 7개 GitHub Action은 각자 `dist/index.js`가 ncc 독립 번들이어야 해서 `common/notify.js`(265줄)를 공유하고 각 액션은 상대경로 `require('../common/notify')`만 합니다. 7개 `index.js`에 남은 22줄 헤더 중복은 이 구조의 대가로 보고 정당으로 분류했습니다. GitHub Actions에서 한 액션 = 한 디렉터리가 강제되므로 공통 모듈을 패키지로 배포하는 것보다 이 편이 단순합니다.
+3. **플랫폼이 각자 경로를 읽는 경계 — `plugin` 6키트.** 각 키트의 `.claude-plugin/`·`.cursor-plugin/` 아래 `plugin.json`이 같은 내용이어야 플랫폼이 각자 읽습니다(4쌍 바이트 동일). 마찬가지로 `spec-studio` 모노레포의 패키지별 `vitest.config.ts`(4벌)·`tsconfig.json`(5벌), `skelekit` 3벌의 `tsconfig`·`vite.config`도 각 패키지가 독립 실행되기 위한 반복입니다.
+4. **런타임 제약 — `damon-agent-core/src/relay-client.js`의 순수 JS `sha256`(27줄).** 파일 머리 주석이 이유를 적어 둡니다: `crypto.subtle`은 보안 컨텍스트(HTTPS)에만 있는데 자체 호스팅 relay는 보통 `ws://`(http)이므로 페이지가 거기서도 동작해야 합니다. `npm/client.mjs`의 웹크립토 `sha256`(9줄)과 바디가 다른 것은 의도입니다. `ballroom/src/util.ts:22`의 node:crypto 3줄과 합치면 "같은 함수 3정의"지만 셋 다 이유가 다릅니다.
+5. **5줄 이하 유틸리티는 통합 이득 < 의존 비용.** `clamp`(4줄, 동일 바디)·`unique`(3줄, 동일 바디)·`escapeHtml`(5줄, `harness-bench`≡`streamscope`)·`formatBytes`(5줄, `agent-eye`≡`spec-studio`)처럼 동일 바디인 유틸도 3~5줄이라 공유 패키지를 두면 오히려 의존성·릴리스 관리 비용이 큽니다. 이 글은 이들을 정당·오탐(FP)으로 분류했습니다.
+6. **정책·설정 boilerplate — `SECURITY.md` 18·`dependabot.yml` 14·`.nvmrc` 9·LICENSE 6묶음.** 파일이 같은 게 바람직한 문서·설정이므로 정당입니다.
+
+반대로 **정리 가치가 있는 복제**는 세 가족을 뺀 잔여 9,311줄(원 코퍼스 대비 3.96%·남은 파일 대비 4.07%)입니다. 이 중 P2 16건이 "구조 개선 가치가 뚜렷한" 것, P3 43건이 "위생·낮은 가치"입니다.
+
+## 11. boilerplate 동일 파일
+
+동일 파일 44그룹 중 boilerplate(kind가 license·security·ci·nvmrc)는 **24그룹**입니다. 리포 간 그룹과 인스턴스 수는 다음과 같습니다.
+
+| kind | 파일 | 리포 수 | 크기 | 비고 |
+| --- | --- | ---: | ---: | --- |
+| security | `SECURITY.md` | 18 | 777B | 18/29 리포가 같은 보안 정책 |
+| ci | `.github/dependabot.yml` | 14 | 391B | + 별도 2리포 묶음 2개(confluence 쌍 582B, plugin·skelekit 211B) |
+| license | `LICENSE` | 12·5·4·3·2·2 | 1,066~1,081B | 6묶음(연도·저작자 표기가 조금씩 다름) |
+| nvmrc | `.nvmrc` | 9 | 8B | `22.12.0` |
+| ci | `dependabot-impact.yml` | 2 | 988B | proofshot↔sqlite-graph-mcp |
+| ci | `bombadil.yml` | 2(같은 리포) | 3,184B | `.github/workflows/` ≡ `docs/` |
+| config | `plugin.json` 4쌍·`tsconfig` 3+5·`hooks/*.json` | — | — | plugin 키트·모노레포·skelekit |
+
+특징적인 것은 **정책·설정 boilerplate가 리포 간 21그룹 중 13그룹**이라는 점입니다. 반대로 `tsconfig.json`·`package.json` 같은 JSON 설정은 리포 간에 한 그룹도 같지 않습니다(JSON 파싱 후 키 정렬 정규화 해시 비교 — 0그룹). `LICENSE` 6묶음은 1,066B(4리포)·1,067B(12)·1,079B(5)·1,080B(3)·1,081B(2)·1,066B 변형으로 연도·이름이 다른 판본입니다.
+
+## 12. 리포별 요약 — 분석 파일이 있는 24개 리포
+
+아래 표는 분석 파일(JS/TS·Rust·Python)이 있는 24개 리포를 정규화 줄 내림차순으로 정리한 것입니다. `developjik`·`developjik-bootcamp-archives`·`developjik-examy-archives`·`homebrew-tap`·`plugin` 5개 리포는 문서·설정만 있어 빠졌습니다. `코드`는 코드 파일 줄, `정규화`는 주석 제거·공백 접기 뒤 줄, `클론`은 클론이 덮은 정규화 줄·비율, `교차`/`내부`는 그 리포가 낀 리포 간/리포 내 창 그룹 수, `동일 파일`은 바이트 동일 인스턴스 수, `함수`는 추출 함수 수, `유틸`은 2개 이상 리포에서 재구현된 유틸리티 이름의 정의 수입니다.
+
+| 리포 | 코드 | 정규화 | 클론 | 비율 | 교차 | 내부 | 동일 파일 | 함수 | 유틸 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `damon-agent-core` | 86,007 | 63,014 | 4,745 | 7.5% | 1 | 740 | 2 | 2,543 | 14 |
+| `spec-studio` | 33,307 | 28,544 | 1,572 | 5.5% | 0 | 272 | 13 | 693 | 17 |
+| `damon-chat-desk` | 20,682 | 17,338 | 407 | 2.3% | 0 | 54 | 4 | 398 | 7 |
+| `agent-lounge` | 16,576 | 13,727 | 489 | 3.6% | 0 | 115 | 2 | 334 | 6 |
+| `confluence-export-desktop` | 14,193 | 12,677 | 477 | 3.8% | 203 | 28 | 9 | 691 | 11 |
+| `plugin-tools` | 13,243 | 11,664 | 516 | 4.4% | 0 | 109 | 7 | 361 | 10 |
+| `confluence-studio` | 12,425 | 10,269 | 335 | 3.3% | 204 | 12 | 10 | 416 | 5 |
+| `assignment-map` | 12,818 | 9,977 | 18 | 0.2% | 0 | 2 | 3 | 539 | 5 |
+| `ballroom` | 9,589 | 7,821 | 42 | 0.5% | 0 | 3 | 1 | 141 | 6 |
+| `sqlite-graph-mcp` | 7,731 | 6,600 | 577 | 8.7% | 433 | 6 | 4 | 230 | 8 |
+| `streamscope` | 6,621 | 5,615 | 134 | 2.4% | 8 | 17 | 3 | 146 | 5 |
+| `proofshot` | 6,607 | 5,403 | 553 | 10.2% | 433 | 3 | 7 | 173 | 11 |
+| `agent-ball` | 6,112 | 5,352 | 16 | 0.3% | 0 | 1 | 4 | 166 | 4 |
+| `harness-bench` | 5,953 | 5,248 | 76 | 1.4% | 8 | 20 | 3 | 181 | 8 |
+| `mcp-dual` | 5,586 | 4,973 | 247 | 5.0% | 0 | 38 | 3 | 129 | 4 |
+| `agent-eye` | 5,449 | 4,896 | 251 | 5.1% | 37 | 37 | 5 | 155 | 6 |
+| `livesay` | 6,060 | 4,820 | 67 | 1.4% | 8 | 8 | 5 | 163 | 9 |
+| `agentleak` | 4,406 | 4,002 | 103 | 2.6% | 37 | 5 | 5 | 105 | 4 |
+| `agent-ui-guard` | 4,665 | 3,886 | 33 | 0.8% | 8 | 2 | 5 | 121 | 4 |
+| `skelekit` | 4,907 | 3,530 | 1,709 | 48.4% | 0 | 480 | 35 | 122 | 0 |
+| `ksponco-goldentime` | 3,848 | 3,225 | 20 | 0.6% | 0 | 3 | 4 | 125 | 3 |
+| `notify-action-hub` | 3,667 | 1,252 | 151 | 12.1% | 0 | 22 | 1 | 40 | 0 |
+| `developjik.dev` | 3,025 | 645 | 24 | 3.7% | 0 | 5 | 2 | 15 | 0 |
+| `Classy` | 5,010 | 354 | 0 | 0.0% | 0 | 0 | 1 | 7 | 0 |
+
+리포별로 읽히는 특징입니다. **`skelekit`이 클론 비율 48.4%로 압도적 1위** — 템플릿 3벌 때문입니다. **`notify-action-hub` 12.1%**는 7개 액션 헤더 22줄의 몫이고, **`proofshot` 10.2%·`sqlite-graph-mcp` 8.7%**는 서로의 dependabot-impact 사본(각 506줄)이 만든 값입니다. **`damon-agent-core`는 절대량 1위 4,745줄(7.5%)**로 리포 내 클론 그룹이 740개 — 백엔드 어댑터·store.rs·테스트입니다. **`agent-ball`(0.3%)·`assignment-map`(0.2%)·`ballroom`(0.5%)·`ksponco-goldentime`(0.6%)·`agent-ui-guard`(0.8%)**는 클론이 사실상 없습니다. `agent-lounge`는 `core/schema.ts` 한 파일(266줄, 50%)이 리포 클론의 절반을 차지합니다.
+
+## 13. 언어별·판정별 총괄
+
+| 언어 | 분석 파일 | 정규화 줄 | 클론 덮인 줄 | 클론 비율 | 함수 | 유틸리티 정의 | 동일 바디 그룹 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| JS/TS | 1,092 | 151,904 | 6,518 | 4.29% | 4,336 | 123 | 49 |
+| Rust | 140 | 68,546 | 4,883 | 7.12% | 2,856 | 17 | 8 |
+| Python | 80 | 14,382 | 1,161 | 8.07% | 802 | 7 | 13 |
+| **합** | **1,312** | **234,832** | **12,562** | **5.35%** | **7,994** | **147** | **70** |
+
+언어별 클론 비율은 **Python 8.07% > Rust 7.12% > JS/TS 4.29%** 순이지만, 이 순서는 크기보다 **구성**이 만든 것입니다. Python은 `spec-studio` e2e(1,161줄 중 상당수)와 `confluence-export-desktop`↔`confluence-studio` converter 스크립트(530줄)가 대부분이고, Rust는 `damon-agent-core` 어댑터·테스트(4,883줄 중 거의 전부)가 만든 값입니다. JS/TS는 클론 절대량이 가장 많지만(6,518줄) 코퍼스가 151,904줄로 커서 비율이 가장 낮습니다 — `skelekit` 템플릿(1,709줄)과 스모크 스크립트·유틸리티(약 300줄)를 빼면 3% 아래로 떨어집니다.
+
+판정별 총괄입니다.
+
+| 판정 | 건수 | 의미 | 묶음 |
+| --- | ---: | --- | --- |
+| **P1** | **0** | 즉시 고쳐야 할 결함 | 없음 — 드리프트 2건도 현재 쓰임에서는 결함이 아님 |
+| **P2** | **16** | 구조 개선 가치가 뚜렷 | dependabot-impact 쌍둥이 2·converter 스크립트 쌍둥이 4·사이트맵 드리프트 2·`damon-agent-core` 어댑터 3쌍 6·plugin-builder 어댑터 2·schema 인덱스 1·e2e 59줄 1 |
+| **P3** | **43** | 위생·낮은 가치 | 테스트 클론 10·프로덕션 자가 클론 11·유틸리티 변형·드리프트 16·마이너 파일 동일 6 |
+| **정당·오탐** | **22** | 의도된 복제·사소·문서 | skelekit 5·공유 코어/매니페스트 2·런타임 제약 2·5줄 이하 동일 유틸 4·정책·설정 5·표준 상용구 4 |
+
+## 14. 검토 후보 81건과 오탐 22건
+
+스크립트의 `CANDIDATES`는 후보 81건을 `(판정, repo, rel, 줄, 토큰, 설명)`으로 고정합니다. 81건 모두 파일·줄이 실존하고(`cite_bad 0`) 그 줄에 기대한 토큰이 실제로 있습니다(`evidence_bad 0`, `[EVIDENCE] ok 81/81`). 판정은 코드를 직접 읽고 내렸습니다.
+
+**P2 16건:**
+
+| 위치 | 판정 근거 |
+| --- | --- |
+| `proofshot/.github/scripts/dependabot-impact.mjs:1` | 513줄(22,692B) 스크립트가 `sqlite-graph-mcp`과 바이트 동일 — 워크플로(988B)·함수 37개까지 쌍둥이 |
+| `sqlite-graph-mcp/.github/scripts/dependabot-impact.mjs:1` | 같은 513줄 사본 — 두 리포 중 한 곳만 고치면 Dependabot 코멘트가 어긋난다 |
+| `confluence-export-desktop/scripts/check-converter-coverage.py:2` | 74줄 80% 커버리지 게이트가 `confluence-studio`와 바이트 동일 |
+| `confluence-studio/scripts/check-converter-coverage.py:2` | 같은 74줄 게이트 사본 + `test-converter-coverage.py` 59줄·`check-converter-lock.py` 20줄까지 5파일 동일 |
+| `agent-eye/src/crawl-input.ts:10` | 사이트맵 파서 클론이 드리프트 — eye는 엔티티 검증·`locCount`를 강화, `agentleak`은 구버전(4곳 차이) |
+| `agentleak/src/crawl.ts:35` | 구버전 사본 — 하드닝 4줄이 eye에만 들어갔다(`parseSitemap`·`decodeXml` 바디 상이) |
+| `damon-agent-core/src/backend/claude.rs:84` | claude↔qwen MCP 플래그 블록 43줄 동일 — 9개 어댑터에 3,466 클론 줄(리포 자체 클론의 73%) |
+| `damon-agent-core/src/backend/qwen.rs:86` | qwen은 claude의 MCP 블록을 주석만 바꿔 복사 — `streamjson`과도 37줄 동일 |
+| `damon-agent-core/src/backend/droid.rs:435` | droid↔zcode 35줄 동일 루프 — 액션 루프 골격을 어댑터마다 복제 |
+| `damon-agent-core/src/backend/zcode.rs:379` | droid의 35줄 사본 — codex/droid/zcode 3중복 25줄 블록도 공유 |
+| `damon-agent-core/src/backend/codex.rs:219` | codex↔omp 34줄 동일 — droid·zcode까지 3중복 25줄 블록 |
+| `damon-agent-core/src/backend/omp.rs:425` | codex의 34줄 사본 |
+| `plugin-tools/plugins/plugin-builder/build/adapters/claude-code.js:216` | claude-code↔codex 어댑터 훅 변환 39줄 동일 — 어댑터 3종이 같은 변환 블록을 복제 |
+| `plugin-tools/plugins/plugin-builder/build/adapters/codex.js:241` | claude-code의 39줄 사본 |
+| `agent-lounge/core/schema.ts:257` | SQLite 인덱스 21문장 배열이 Postgres 배열(`:526`)과 통째로 동일 — 22줄 중복(파일 50%가 클론) |
+| `spec-studio/test/e2e/w_e1.py:103` | e2e 최장 테스트 클론 59줄(`w_e1`↔`w_f2f3`) — 트리거 보일러플레이트 |
+
+**P3 43건**은 여섯 묶음입니다. (1) **테스트 클론 10개** — `spec-studio/test/e2e/w4_doc.py:90`(27줄)·`packages/core/test/brief.test.ts:12`(34줄)·`damon-agent-core/tests/rpc.rs:31`(5,038줄 중 806줄=16%)·`tests/channels.rs:872`(:1222와 27줄)·`harness-bench/test/scorer.test.ts:5`(store.test.ts와 28줄)·`damon-chat-desk/src/lib/desk-handshake.test.ts:1`(26줄 헤더)·`agent-lounge/test/helpers.ts:28`(31줄) 등. (2) **프로덕션 자가 클론 11개** — `spec-studio/packages/core/src/project.ts:679`(22줄)·`eval/src/cases.ts:77`(26줄)·`plugin-eval/src/evaluators/python.js:72`(22줄)·`damon-discord.rs:20`(20줄)·`store.rs:613`·`:3624`·`mcp-dual/src/shim.ts:271`(25줄)·`agent-eye/src/extract.ts:10`(26줄). (3) **유틸리티 변형·드리프트 16개** — `escapeHtml`(`plugin-eval`) `'` 누락, `formatBytes` 1,000 기준(`agent-lounge`), `truncate` 3변형, `sleep` 취소 불가 판, `round` 기본값 3종, `escape_html` Rust 2판, `readJson`/`writeJson` 의미 갈라짐, `atomic_write_*`·`writeFileAtomic`·`atomicWrite` 4가지 이름, `toPosix` 따옴표 차이. (4) **마이너 파일 동일 6개** — `agent-lounge/public/app/index.html`≡`public/index.html`, `proofshot` before≡after 데모 HTML, 7개 액션 헤더 22줄(`notify-on-issue/index.js:1`), `runtime-smoke` 파생본 2개(`harness-bench`:17·`mcp-dual`:1).
+
+**정당·오탐 22건**은 다섯 묶음입니다. (1) **skelekit 템플릿 5개** — `template/src/core/router.ts:15`·`apps/oppboard/...`·`apps/grave-dash/...`·`loop.ts:13`·`template/tsconfig.json:1`(코어 8파일 3벌 + 설정 3벌, 설계상 의도). (2) **공유 코어·플랫폼 경계 2개** — `notify-action-hub/common/notify.js:1`(ncc 독립 번들), `plugin/devx-kit/.claude-plugin/plugin.json:1`(플랫폼별 매니페스트). (3) **런타임 제약 2개** — `damon-agent-core/src/relay-client.js:164`(http에서 `crypto.subtle` 없음), `npm/client.mjs:874`(웹크립토 청크). (4) **5줄 이하 동일 유틸 4개** — `harness-bench/src/util.ts:106`(escapeHtml)·`agent-eye/src/tokens.ts:84`(formatBytes)·`ballroom/src/ballroom.ts:1610`(clamp)·`harness-bench/src/util.ts:16`(unique). (5) **정책·설정·상용구 9개** — `SECURITY.md` 18·`.github/dependabot.yml` 14·`.nvmrc` 9·`LICENSE` 6묶음·`runtime-smoke.mjs` 4리포·`build.rs`·`vite-env.d.ts`·`vitest.config.ts` 4벌·`tsconfig.json` 5벌.
+
+## 15. 눈에 띄는 사례 — 긍정 10가지
+
+1. **정책·설정 boilerplate가 통일돼 있습니다** — `SECURITY.md` 18리포, `.github/dependabot.yml` 14리포(391B), `.nvmrc` 9리포(`22.12.0`), `LICENSE` 6묶음. 새 리포를 만들 때 같은 파일을 복사하는 규율이 실제로 지켜지고 있습니다.
+2. **`skelekit`의 코어 8파일 바이트 동일** — 템플릿·oppboard·grave-dash 3벌이 `router` 132줄·`loop` 111줄·`store` 77줄·`ui` 91줄·`assets` 82줄 + 테스트 3파일까지 바이트가 같습니다. "코어를 복사하되 바이트가 같아야 한다"는 설계가 문서가 아니라 실측으로 확인됩니다.
+3. **`notify-action-hub`는 공통 코어를 한 곳으로 모았습니다** — 7개 액션이 `common/notify.js`(265줄)를 공유하고 각 `index.js`는 54~79줄(단 `notify-on-push` 201줄)만 남습니다. "공통 알림 모듈" 주석이 있는 것만 빼면 각 액션에 남은 중복은 22줄 헤더뿐입니다.
+4. **`damon-agent-core`의 순수 JS `sha256`은 이유가 적혀 있습니다** — `relay-client.js:164`의 27줄 구현 위에 "The crypto is pure JS on purpose: crypto.subtle only exists in secure contexts"라는 헤더가 있습니다. 같은 리포의 `npm/client.mjs:874`는 웹크립토를 쓰고, `ballroom/src/util.ts:22`은 node:crypto 3줄입니다 — 셋 다 환경이 달라서 정당합니다.
+5. **5줄 이하 유틸은 복제해도 나쁘지 않습니다** — `clamp`(4줄)·`unique`(3줄)·`escapeHtml`(5줄)·`formatBytes`(5줄)는 동일 바디지만 공유 패키지를 만들면 의존성·버전 관리 비용이 더 큽니다. "동일 바디 = 정리 대상"이 아니라는 좋은 반례입니다.
+6. **런타임 스모크 스크립트는 4개 리포에서 바이트 동일** — `agent-eye`·`agent-ui-guard`·`agentleak`·`livesay`의 `scripts/runtime-smoke.mjs`가 18줄 그대로 같고, `harness-bench`(19줄)·`mcp-dual`(26줄)은 거기에 1~8줄을 더한 파생본입니다. "프로덕션 패키지 스모크"라는 목적이 같은 가족이라 의도된 복제로 봤습니다.
+7. **GitHub Actions는 SHA로 핀** — (EP 41에서 이미 확인했지만) 워크플로 파일 중복은 dependabot-impact 쌍의 1건(988B)뿐이고, 나머지 `.github/workflows/ci.yml`은 리포마다 다릅니다.
+8. **테스트 파일의 클론은 대부분 보일러플레이트** — `spec-studio` e2e 59줄, `agent-lounge` `helpers.ts` 31줄, `damon-chat-desk` `desk-*.test.ts` 26줄 헤더처럼 테스트의 "같은 준비 코드"가 대부분입니다. 프로덕션 클론(5,886줄)은 테스트 클론(5,198줄)과 비슷한 규모지만, 절반이 `skelekit` 템플릿·converter 스크립트·`damon-agent-core` 어댑터입니다.
+9. **JSON 설정은 리포 간에 한 벌도 같지 않습니다** — `tsconfig.json`·`package.json`을 키 정렬 정규화 해시로 비교하면 리포 간 동일 0그룹. "복사한 설정"이 아니라 리포마다 조정된 설정이라는 뜻입니다.
+10. **드리프트가 실제 결함으로 번진 곳은 아직 0** — `plugin-eval`의 `escapeHtml` `'` 누락은 호출 20여 곳이 모두 요소 내용이라 무해하고, `formatBytes` 1,000/1,024 차이는 UI 표시 값 차이, 사이트맵 하드닝 누락은 agentleak이 별도 리포라 현재 동작에는 영향이 없습니다. P1 0건의 근거입니다.
+
+## 16. 개선 후보와 트레이드오프 7가지
+
+1. **`dependabot-impact.mjs` 쌍둥이를 한 곳으로 모읍니다.** 513줄(22,692B)·워크플로 988B·함수 37개가 `proofshot`과 `sqlite-graph-mcp`에 바이트 동일합니다. 방법은 셋: (a) 한 리포를 정본으로 두고 다른 리포가 raw URL로 받아 실행, (b) composite action으로 패키징해 양쪽 워크플로가 `uses:`로 호출, (c) 최소한 파일 머리에 "정본은 어디" 주석과 동기화 체크 CI. 트레이드오프: (a)·(b)는 외부 의존이 생겨 네트워크·권한 실패 지점이 늘고, (c)는 사람이 잊으면 다시 갈라집니다. 22KB·37함수면 (b) composite action이 가장 깔끔하지만, GitHub App 권한·태그 관리가 필요합니다.
+2. **converter 스크립트·테스트 5파일을 공유합니다.** `confluence-export-desktop`↔`confluence-studio`가 `scripts/`의 Python 4개(80·74·52·20줄)와 `converter-tests/README.md`·`golden.rs` 36줄까지 바이트 동일합니다. 두 리포는 converter 세대가 달라 앞으로도 같이 진화할 가능성이 크니, 공통 하네스를 별도 리포(또는 git submodule)로 두고 양쪽이 같은 커밋을 가리키게 하는 게 자연스럽습니다. 트레이드오프: submodule은 체크아웃 절차가 복잡해지고, 별도 리포는 버전 태그 관리가 늘어납니다. 5파일·250줄 규모라면 "정본 리포 + 변경 시 동기 PR" 규칙이 더 가벼울 수 있습니다.
+3. **사이트맵 파서 하드닝을 `agentleak`에도 넣습니다.** `agent-eye/src/crawl-input.ts:10`의 `decodeXml` 엔티티 검증 루프(4줄)와 `parseSitemap`의 `locCount` 검사(3곳)를 `agentleak/src/crawl.ts:35`에 백포트하거나, 두 리포가 같은 `crawl-input` 모듈을 공유하게 합니다. 트레이드오프: 두 리포는 각자 독립 배포되는 CLI라 공유 패키지(사내 npm)를 두면 배포가 묶입니다. 4~7줄 백포트가 즉시 할 수 있는 최소 조치이고, 그 뒤 `parseSitemap`은 창 클론(19줄)으로 남으니 통합 여부는 따로 판단하면 됩니다.
+4. **`damon-agent-core` 백엔드 어댑터의 공통 블록을 trait/헬퍼로 뽑습니다.** `claude.rs`↔`qwen.rs`의 MCP 플래그 43줄, `droid`↔`zcode` 35줄, `codex`↔`omp` 34줄, `codex`↔`droid`↔`zcode` 25줄 블록이 같은 리포 안에 있습니다. 어댑터 9종이 "명령행 인자 조립 → 이벤트 파싱 → 액션 루프"라는 같은 골격을 갖고 있으니 `BackendAdapter` 공통 헬퍼(`mcp_args()`, `spawn_action_loop()`)로 3~4개 블록을 뺄 수 있습니다. 트레이드오프: 어댑터마다 CLI 플래그 의미가 조금씩 달라(예: qwen의 `--mcp-config` 계약) 과도한 추상화는 분기를 헬퍼 안으로 끌어들입니다. "같은 43줄 중 실제로 같은 것만" 뽑는 규칙(예: MCP 서버 JSON 직렬화·구독 루프)이 안전합니다.
+5. **`agent-lounge/core/schema.ts`의 SQLite↔Postgres 인덱스 배열을 하나로.** `SQLITE_INDEXES`와 `PG_INDEXES`가 21문장 22줄 그대로 같습니다. 공통 `INDEX_STATEMENTS` 하나를 양쪽이 씁니다. 트레이드오프: Postgres에서만 필요한 인덱스(예: `USING gin`·부분 인덱스 문법 차이)가 생기면 다시 갈라집니다. 지금 21문장이 양쪽에서 유효하다는 게 확인됐으니 공통 상수로 두고, 차이가 생기면 그 문장만 분리하는 편이 낫습니다.
+6. **유틸리티 드리프트를 규칙으로 막습니다.** (a) `formatBytes`는 1,000/1,024 기준을 상수 이름(`SI`·`IEC`)이나 함수 이름(`formatBytesSI`)으로 드러내고, (b) `escapeHtml`은 `plugin-eval`에 `'`를 추가해 6개 리포 모두 5글자로 맞추며, (c) `sleep`은 취소가 필요한 곳(`streamscope/src/replay.ts:74`)만 `AbortSignal` 인자를 받는 규약을 문서화합니다. 트레이드오프: `plugin-eval`의 `escapeHtml`에 `'`를 더하면 출력 HTML이 달라지므로 스냅샷 테스트가 있으면 갱신해야 합니다(현재 호출처가 요소 내용뿐이라 실제 표시는 같습니다).
+7. **5줄 이하 동일 유틸과 boilerplate는 건드리지 않습니다.** `clamp`·`unique`·`escapeHtml`·`formatBytes` 같은 3~5줄 유틸, `SECURITY.md`·`dependabot.yml`·`.nvmrc`·`LICENSE`·skelekit·plugin 매니페스트는 "정당·오탐 22건"으로 분류했고 손대지 않는 것이 맞습니다. 트레이드오프: 리포 하나가 늘면 같은 파일이 하나 더 늘어납니다 — 바이트 중복은 늘지만 유지비가 코드보다 훨씬 낮습니다.
+
+## 17. 개선 우선순위 10줄
+
+1. `proofshot/.github/scripts/dependabot-impact.mjs:1`·`sqlite-graph-mcp/.github/scripts/dependabot-impact.mjs:1` — 513줄 쌍둥이의 정본을 정하고 composite action 또는 동기화 체크.
+2. `confluence-export-desktop/scripts/check-converter-coverage.py:2` 등 5파일 — converter 하네스 공유 또는 정본+동기 PR 규칙.
+3. `agentleak/src/crawl.ts:35`·`agent-eye/src/crawl-input.ts:10` — 사이트맵 파서 하드닝 4~7줄 백포트.
+4. `damon-agent-core/src/backend/claude.rs:84`·`qwen.rs:86` — MCP 플래그 43줄 블록을 공통 헬퍼로.
+5. `damon-agent-core/src/backend/droid.rs:435`·`zcode.rs:379`·`codex.rs:219`·`omp.rs:425` — 액션 루프 35·34·25줄 블록을 공통 골격으로.
+6. `plugin-tools/plugins/plugin-builder/build/adapters/claude-code.js:216`·`codex.js:241` — 훅 변환 39줄 공유.
+7. `agent-lounge/core/schema.ts:257` — SQLite↔Postgres 인덱스 21문장 배열 공통화.
+8. `plugin-tools/plugins/plugin-eval/src/renderers/html.js:1` — `escapeHtml`에 `'` 추가 + `formatBytes` 1,000/1,024 기준 명시.
+9. `streamscope/src/replay.ts:74`·`ballroom/src/util.ts:102` — `sleep` 취소 가능 판 규약 문서화.
+10. `spec-studio/test/e2e/w_e1.py:103`·`w_f2f3.py:84`·`damon-agent-core/tests/rpc.rs:31` — e2e·테스트 헬퍼 클론은 다음 리팩터 때 합치기(지금은 P3).
+
+## 18. 검증 방법과 한계
+
+- **확인 방법**: 29개 리포를 §2의 `pinned-repos.txt` SHA로 체크아웃하고, 이 글 §2 코드 블록에서 `ep66_audit.py`(**1,366줄**)를 그대로 추출해 실행해 아래 출력이 본문 수치와 일치함을 확인했습니다. 출력은 **687줄**이고, `PYTHONHASHSEED` 0·1·42·12345에서 모두 같은 sha256(`70feca1222cd49a46071b2cb009a007ecfab401ff1e7e16bd60f002b35226826`)이 나옵니다. 첫 줄들은 §1·§3의 값과 같습니다: `measured_at 2026-12-25 03:16 KST | pinned repos 29 | HEAD SHA verified 29/29 | mismatch []`, `tracked files 2950 | non-vendor entries 2733 (files 2717, submodule dirs 16) | buckets {'prod': 1570, 'test': 503, 'doc': 501, 'script': 107, 'demo': 36}`, `text files (non-binary) 2555 | code files 1395 {...} | lines 298487 | bytes_normalized 12007733 | bytes_raw 12008007 (bom+crlf delta 274)`, `analysis files 1312 (JS/TS 1092, Rust 140, Python 80) {...} | comment spans 19060 | normalized code lines 234832`, `raw-identical groups 44 | instances 158 | cross-repo 21 (instances 95) | intra-repo 23 (instances 63) | norm-only(non-raw) groups 3 | duplicate excess bytes 160075`, `window 8 normalized lines, informative >= 6 | informative windows 193469 | seed groups 2658 | instances 6506 | cross-repo groups 676 (instances 1380) | intra-repo groups 1982 (instances 5126)`, `covered normalized lines 12562/234832 = 5.35% | cross-covered 1780 | by bucket {'prod': 5886, 'test': 5198, 'script': 1392, 'demo': 86}`, `functions 7994 {'JS/TS': 4336, 'Rust': 2856, 'Python': 802} {...} | distinct names 6162 | names in >=2 repos 438 (1763 defs) | names in >=3 repos 145 | names in >=5 repos 42`, `same-name identical-body groups across repos 70 | repo-set 17 | defs 162`, `catalog names 50 | names with >=1 definition 48 | reimplemented in >=2 repos 42 names / 147 defs | single-repo only 6 | absent 2`, `[CITE-SUMMARY] total 81 | P1 0 | P2 16 | P3 43 | FP 22 | cite_bad 0 | evidence_bad 0`. `[CHECK] 171/171 True`는 스크립트가 계산한 지표가 고정 상수와 모두 일치한다는 뜻입니다(지표 어설션 — 본문·표를 직접 읽어 대조하는 것은 아니므로, 본문 수치는 이 출력과 대조해 별도로 확인했습니다). `body_hash` 공백 무시·TS 타입 리터럴 반환 건너뛰기·화살표 표현식 바디·`match_brace` 같은 회귀 방지 픽스처도 함께 어설션합니다. 세 가족 제외 커버리지는 분모도 같은 규칙으로 빼서 남은 파일 228,640줄 기준 4.07%로 계산했습니다. 본문의 `repo/path:line` 인용은 전부 실존 파일·줄과 대조해 `bad 0`이고, 후보 81건은 `[EVIDENCE]`가 그 줄의 토큰을 다시 읽어 `ok 81/81`을 확인했습니다. MDX에서 추출한 스크립트를 다시 실행한 출력은 `audit_out.txt`와 바이트 동일입니다.
+- **확인하지 못한 것·한계**: (1) **정적 텍스트 분석**입니다 — 29개 리포에 의존성을 설치해 `jscpd`·`PMD CPD` 같은 전용 클론 도구나 TypeScript 컴파일러를 돌린 것이 아닙니다. (2) **클론 정의는 휴리스틱**입니다 — 주석 제거는 EP 65의 어휘 스캐너(문자열·정규식·템플릿 리터럴 인식)를 그대로 쓰지만, 클론 줄 정규화는 "공백 접기·빈 줄 제거"뿐이라 **식별자 이름을 바꾼 클론**(rename)이나 의미가 같은 다른 구현은 잡지 못합니다. 반대로 상수 표·테스트 데이터처럼 우연히 같은 8줄(예: `"a[href]",` 같은 셀렉터 목록)은 잡힐 수 있고, 정보 줄 조건(정보 줄 6/8 이상·import·구두점 제외)으로 줄였을 뿐입니다. 창 크기 8·정보 6은 민감도 표(§3)를 보고 고른 값입니다. (3) **함수 추출은 정규식 기반**입니다 — JS/TS 클래스 메서드·객체 리터럴 메서드·`export default function()` 익명·`satisfies`·고차 함수 반환(`const f = wrapper(...)`)은 빠지고, 중첩 함수는 포함됩니다. Python만 `ast`를 씁니다. 그래서 "함수 7,994개"는 하한에 가깝고, 유틸리티 통계는 카탈로그 50개 이름으로 좁혀서 봅니다. (4) **바디 해시는 공백 제거 문자열 해시**라 같은 의미의 다른 표기(따옴표 스타일·`var` vs `const`·연산자 순서)는 다른 변형으로 셉니다 — `toPosix`의 2변형이 그 예입니다. 반대로 매개변수 기본값은 바디 밖이라 `round` 3리포가 "같은 바디"로 잡히고, 이를 구분하려고 매개변수 해시(`ph`)를 따로 냈습니다. (5) **동일 파일 판정은 바이트 단위**입니다 — 줄바꿈·BOM·후행 공백이 다르면 정규화 해시로는 같아도 "바이트 동일"에는 넣지 않았고(정규화만 같은 그룹 3개는 따로 표시), 라이선스 머리 주석 유무 같은 미세 차이는 다른 파일로 셉니다. (6) **리포 분류(`prod`/`test`/`script`/`demo`)는 경로 휴리스틱**입니다 — `scripts/` 아래 유틸리티 스크립트도 `script` 버킷이고, `.github/scripts/`도 `script`입니다. 그래서 `dependabot-impact.mjs`는 `script` 버킷의 클론으로, `test/e2e`는 `test`로 집계됩니다. (7) **스냅샷은 시점 고정**입니다 — 2026-12-25 03:16 KST의 29개 SHA 기준이며, 그 뒤 커밋이 쌓이면 수치는 달라집니다. `developjik.dev`·`ksponco-goldentime`처럼 스냅샷 JSON을 자주 갱신하는 리포도 있습니다.
