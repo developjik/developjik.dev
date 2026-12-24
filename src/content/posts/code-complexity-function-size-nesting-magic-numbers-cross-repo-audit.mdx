@@ -1,0 +1,2232 @@
+---
+title: '코드 복잡도·함수 길이·중첩·파일 비대화·매직 넘버 횡단 실측기 — 29개 리포 함수 13,258개(프로덕션 7,422)·중앙값 9줄·>100줄 332, 6단 중첩 JS 1·Rust 7단 7·Python 8단 1, 6,033줄 ui.html, 숫자 리터럴 29,088·인라인 매직 6,251, 타임아웃 리터럴 613, 후보 72(실제 52·오탐 20)'
+date: '2026-12-24'
+description: '2026-12-24 21시 15분경 KST에 developjik 공개·비포크 리포 29개(아카이브 Classy 포함)의 기본 브랜치 HEAD SHA를 고정해, 실제 소스코드의 복잡도를 전수 실측했습니다. 벤더·생성물을 뺀 코드 1,395파일 298,487줄(원본 12,008,007바이트; BOM·CRLF를 벗긴 정규화 텍스트 12,007,733바이트) 가운데 JS/TS 1,092파일(분석 기준·Classy vendored 2파일 제외)·Rust 140파일·Python 80파일을 주석·문자열·정규식 리터럴을 마스킹한 사본에서 셉니다. 블록 본문 함수 13,258개(JS/TS 9,600·Rust 2,856·Python 802, 프로덕션 7,422)의 길이 중앙값은 JS/TS 9·Rust 12·Python 8줄이고 100줄 초과가 JS/TS 240·Rust 77·Python 15(합계 332)이며 최장은 damon-agent-core/src/rpc.rs의 dispatch 1,909줄(Rust)·spec-studio의 App 1,628줄(JS/TS)·spec-studio test_schema.py의 main 441줄(Python)입니다. 제어 흐름 중첩(안쪽 함수 제외)은 JS/TS 최대 6단(indexCodeFileHeuristic)·Rust 최대 7단(7개 함수)·Python 최대 8단(스크립트 1개, 프로덕션 최대 5단)이고 5단 이상은 JS/TS 15·Rust 41·Python 24개입니다. 코드 파일 중앙값 110줄·최대 6,033줄(src/ui.html)로 500줄 초과 116·1,000줄 초과 44개입니다. 매개변수 5개 이상은 JS/TS 43·Rust 42(7개 이상 6)·Python 19개이며 최다는 Rust anchor_one 9개·Python render 9개·JS/TS playBeats 8개입니다. 결정점+1 복잡도 근사 최대는 JS/TS handleFetch 239·Rust dispatch 504·Python ws_handler 89(프로덕션 최대 validate_schedule 32)이고 15 이상이 JS/TS 379·Rust 125·Python 29개입니다. 숫자 리터럴 29,088개 중 0·1·2·-1을 뺀 매직 넘버 후보 프로덕션+스크립트 6,524개(명명 상수 273, 인라인 6,251)이고 타임아웃·지연 리터럴 613개(JS 타이머 85·timeout 리터럴 81·Rust Duration 235·Python sleep 23·timeout= 189), 120자 초과 줄 JS/TS 3,137·Rust 179·Python 158개, 5회 이상 멤버 체인 줄 JS/TS 2,129·Rust 40·Python 14개입니다. 코드를 읽어 판정한 후보 72건 중 실제 수정 가치는 52건(P1 0·P2 16·P3 36)이고 정당·오탐이 20건이며, 단일 Python 스크립트의 지표 어설션 [CHECK] 156/156가 True입니다.'
+tags: ['품질', '아키텍처', 'TypeScript', 'Rust', '유지보수']
+series: 'build-logs'
+seriesPart: 64
+---
+
+# 코드 복잡도·함수 길이·중첩·파일 비대화·매직 넘버 횡단 실측기 — 29개 리포 함수 13,258개(프로덕션 7,422)·중앙값 9줄·>100줄 332, 6단 중첩 JS 1·Rust 7단 7·Python 8단 1, 6,033줄 ui.html, 숫자 리터럴 29,088·인라인 매직 6,251, 타임아웃 리터럴 613, 후보 72(실제 52·오탐 20)
+
+[타입 탈출구·억제 지시자 횡단 실측기](/posts/type-escape-hatches-suppressions-cross-repo-audit)(EP 63)가 같은 1,395파일·298,487줄 코퍼스에서 코드가 타입을 어떻게 탈출하는지(`any` 188·`as` 단언 1,346·비-null `!` 752·Rust `unsafe` 28)를 셌다면, 이번 EP 64는 **타입이 아니라 모양**을 셉니다 — 함수가 몇 줄인지, 안에 제어 블록이 몇 단 겹치는지, 매개변수가 몇 개인지, 조건 분기가 몇 개인지, 한 파일이 몇 줄까지 커졌는지, 그리고 코드에 숫자가 이름 없이 몇 개 박혀 있는지입니다.
+
+[테스트 코드 품질·플레이크 신호 횡단 실측기](/posts/test-quality-flake-signals-mocking-assertions-cross-repo-audit)(EP 62)가 테스트 407파일 76,153줄을 셌다면 여기서는 프로덕션·테스트·스크립트를 모두 합친 **블록 본문 함수 13,258개**를 재고, [모듈 그래프·순환 의존·ESM/CJS 경계·데드 코드 신호 횡단 실측기](/posts/module-graph-circular-deps-esm-cjs-cross-repo-audit)(EP 60)가 모듈 사이의 엣지 2,248개를 봤다면 여기서는 **모듈 안부**를 봅니다. [웹 성능·번들·코드 스플리팅·에셋 로딩 횡단 실측기](/posts/web-perf-bundle-splitting-assets-loading-cross-repo-audit)(EP 61)가 번들 크기를 셌다면, 이번엔 번들이 만들어지기 전 소스 파일의 줄 수(최대 6,033줄 `src/ui.html`)입니다. EP 43(TS·린트·빌드 툴체인 횡단 실측기)의 엄격한 `strict` 19/19와 대조해서 보면, **설정은 깐깐한데 함수 하나하나는 얼마나 긴가**가 이 글의 질문입니다.
+
+이 글은 2026년 12월 24일 21시 15분경(KST)에 `developjik` 공개·비포크 리포 **29개**(아카이브 `Classy` 포함)의 기본 브랜치 `HEAD`를 SHA로 고정해 얕게 클론하고, 벤더·생성물을 뺀 비벤더 항목 **2,731개**(파일 2,715·서브모듈 16) 가운데 **코드 파일 1,395개**(프로덕션 849·테스트 442·스크립트 78·데모 26, **298,487줄·12,008,007바이트** — BOM·CRLF를 벗긴 정규화 텍스트는 12,007,733바이트)를 정적으로 읽어 쓴 기록입니다. 이 가운데 함수·중첩·매개변수·숫자를 스캔한 JS/TS는 **1,094파일 중 분석 1,092파일**입니다 — `Classy`에 커밋된 vendored WebRTC 번들 2파일(`RTC_Socket.js`·`RTC_Multiconnection.js`)은 EP 57~63과 같은 규칙으로 코퍼스 수치에는 넣고 분석용 JS에서만 뺐습니다. 분류 규칙(`prod`/`test`/`script`/`demo`/`doc`)과 벤더 제외(`dist`·`coverage`·`node_modules`·`target`·`.min.js`·`public/app/assets/`)도 EP 51~63과 같습니다. EP 63 스냅샷(12-24 18:15 KST)과 비교하면 바뀐 리포는 **두 곳** — `developjik.dev` `b4f8e34` → `5dcabf1`(EP 63 글 머지, doc +1)와 `ksponco-goldentime` `d9e44e0` → `751e9eb`(`public/data/realtime-history.json` 1줄 스냅샷 갱신, 데이터만)이고, 나머지 27개 리포는 SHA가 같으며 코드 코퍼스 수치(1,395파일·298,487줄·정규화 12,007,733바이트)도 그대로입니다. 이 글의 모든 수치는 §2의 단일 Python 스크립트 하나로 다시 나옵니다(표준 라이브러리만, `PYTHONHASHSEED` 무관 결정론).
+
+결론부터 말하면 이렇습니다. **함수 길이의 중앙값은 8~12줄로 작지만, 꼬리가 아주 길고 — 그 꼬리는 대부분 \"신을 컴포넌트\"와 \"거대 match/라우터 함수\"입니다.** 블록 본문 함수 13,258개 가운데 100줄 초과가 **332개**(JS/TS 240·Rust 77·Python 15)이고 200줄 초과가 89개입니다. 최장은 `damon-agent-core/src/rpc.rs:701`의 `dispatch` **1,909줄**(cx 504·depth 7)이고, 그다음이 `spec-studio/apps/web/src/App.tsx:127`의 `App` **1,628줄**(`useState` 28·`useEffect` 9·cx 118), `spec-studio/packages/core/src/project.ts:353`의 `executeActive` **864줄**(cx 178)입니다. **1,000줄을 넘는 코드 파일은 44개**이고 최대는 `damon-agent-core/src/ui.html` **6,033줄**(249,774바이트)입니다.
+
+두 번째로, **중첩은 JS/TS보다 Rust가 더 깊습니다.** 안쪽 함수를 빼고 제어 블록만 세면 JS/TS 최대는 **6단**(`sqlite-graph-mcp/src/indexer.ts:851` `indexCodeFileHeuristic`, for→while→if→if→for→if)이고 5단 이상은 15개(프로덕션 12)인데, Rust는 최대 **7단**이 **7개 함수**(`rpc.rs:701` `dispatch`, `channel.rs:879` `handle_command`, `exporter/mod.rs:49` `run_export`, `channel.rs:1609` `run_turn`, `slack.rs:462` `recv`, `client.rs:793` `run`, `convert.rs:546` `inline_storage`)이고 5단 이상이 **41개**입니다. Python은 스크립트 `generate_icon_v2.py:39` `build`가 8단(픽셀 래스터 루프)까지 가지만 프로덕션 최대는 **5단**(9개 함수)입니다.
+
+세 번째로, **매개변수 목록은 짧고, 긴 곳은 열거된 매개변수 묶음입니다.** JS/TS 매개변수 5개 이상은 **43개**(프로덕션 37), Rust는 5개 이상 42개·**7개 이상 6개**(self 제외), Python은 5개 이상 19개(프로덕션 11)입니다. 최다는 `damon-agent-core/src/patch/anchor.rs:115` `anchor_one` **9개**(바로 위 114줄에 `#[allow(clippy::too_many_arguments)]`), `assignment-map/pipeline/shorts/renderer.py:688` `render` **9개**, `damon-chat-desk/src/lib/demo.ts:1116` `playBeats` **8개**입니다. Rust의 `#[allow(clippy::too_many_arguments)]`는 2곳(`anchor.rs:114`, `store.rs:2434`)뿐입니다.
+
+네 번째로, **결정점+1 복잡도 근사**는 JS/TS 최대 **239**(`agent-lounge/core/http.ts:293` `handleFetch`)·Rust 최대 **504**(`dispatch`)·Python 최대 **89**(스크립트 `mock-daemon.py:164` `ws_handler`, 프로덕션 최대 **32** `validation.py:104` `validate_schedule`)이고, 15 이상이 JS/TS 379·Rust 125·Python 29개입니다. 1,000줄당 결정점 밀도는 JS/TS 178.5·Rust 118.6·Python 170.9로 JS/TS가 가장 빽빽합니다.
+
+다섯 번째로, **숫자와 타임아웃은 JS/TS에 리터럴로 박혀 있고 Rust는 const로 이름을 붙이는데, 그 50/50입니다.** 숫자 리터럴은 총 **29,088개**(JS/TS 21,231·Rust 4,837·Python 3,020)이고 0·1·2·-1을 뺀 매직 넘버 후보(프로덕션+스크립트) **6,524개** 중 이름 있는 상수 선언 줄은 273개뿐이라 **인라인 매직 6,251개**가 남습니다. 1,000줄당 인라인 매직은 `skelekit` **88.6**~`sqlite-graph-mcp` **10.4**로 8.5배 차이입니다. 타임아웃·지연 리터럴 **613개**(JS 타이머 85·JS timeout/delay 81·Rust `Duration::from_*` 235·Python `sleep` 23·`timeout=` 189) 가운데 Rust 프로덕션 Duration 89개는 **이름 있는 const 39·인라인 50**으로 갈립니다. JS/TS 프로덕션 타이머 33개·timeout 리터럴 24개는 전부 인라인이고, 그중 `settle(timeoutMs = 3_000)`·`click({ timeout: 2_500 })`·`AbortSignal.timeout(15_000)`처럼 같은 개념에 값이 제각각입니다.
+
+여섯 번째로, **코드를 읽어 판정한 후보 72건 중 실제 수정 가치는 52건(P1 0·P2 16·P3 36)이고, 20건은 정당하거나 측정 구조상 착시입니다.** P1(즉시 고쳐야 할 결함)은 **0건**입니다. 후보의 대부분은 긴 함수·깊은 중첩·과다 매개변수·반복되는 매직 리터럴이고, 정당·오탐에는 vendored 번들 2파일, 클래식 스크립트 전체를 감싸는 IIFE 래퍼 2개, 초→일·분→ms·시:분:초 같은 단위 변환 상수, 이름 붙은 `const` 타임아웃, HTML 템플릿 리터럴 한 줄(1,276~1,420자)이 들어갑니다.
+
+이 글의 순서는 ① 한눈에 — 12개 지표 ② 수집 범위와 재현 명령 ③ 코퍼스 — 1,395파일·298,487줄과 함수 13,258개 ④ 함수 길이 분포 ⑤ 중첩 깊이 ⑥ 파일 비대화 ⑦ 매개변수 개수 ⑧ 조건 분기·복잡도 근사 ⑨ 매직 넘버 ⑩ 타임아웃·지연 리터럴 ⑪ 긴 줄·긴 체인 ⑫ 리포별 요약 ⑬ 언어별 총괄 ⑭ 검토 후보 72건과 오탐 20건 ⑮ 눈에 띄는 사례 — 긍정 10가지 ⑯ 개선 후보와 트레이드오프 7가지 ⑰ 개선 우선순위 10줄 ⑱ 검증 방법과 한계입니다.
+
+## 1. 한눈에 — 29개 리포, 12개 지표
+
+| 구분 | 실측값 (2026-12-24 21:15 KST) |
+| --- | --- |
+| 범위 | `developjik` 공개·비포크 리포 **29곳**(아카이브 1 `Classy` 포함) · 기본 브랜치 HEAD SHA 핀(29/29 일치) · 추적 파일 **2,948** · 비벤더 항목 **2,731**(파일 2,715·서브모듈 16) · 코드 파일 **1,395**(프로덕션 849·테스트 442·스크립트 78·데모 26) **298,487줄 · 원본 12,008,007바이트**(정규화 12,007,733 + BOM·CRLF 274) · JS/TS 1,094(분석 1,092: 프로덕션 653·테스트 371·스크립트 54·데모 14) · Rust 140(프로덕션 111·테스트 27·스크립트 2) · Python 80(프로덕션 23·테스트 35·스크립트 22) · EP 63 스냅샷 대비 `developjik.dev` `b4f8e34`→`5dcabf1`·`ksponco-goldentime` `d9e44e0`→`751e9eb`만 변경(코드 코퍼스 동일) |
+| 함수 수 | **13,258**(프로덕션 **7,422**) = JS/TS **9,600**(arrow 5,010·function 3,390·method 1,200; 프로덕션 5,171·테스트 4,027·스크립트 233·데모 169) + Rust **2,856**(프로덕션 1,831·테스트 1,025) + Python **802**(프로덕션 420·테스트 250·스크립트 132) · 블록 본문 `{...}` 함수만(식 본문 화살표 제외) |
+| 함수 길이 | 중앙값 **JS/TS 9·Rust 12·Python 8줄**(프로덕션 8·11·8.5) · 100줄 초과 **332**(JS/TS 240·Rust 77·Python 15; 프로덕션 173·55·2) · 200줄 초과 **89**(64·19·6) · 최장 **`rpc.rs:701` dispatch 1,909줄**(Rust)·**`App.tsx:127` App 1,628줄**(JS/TS)·**`generator.py:1005` main 441줄**(Python) |
+| 중첩 깊이 | 제어 블록 중첩(안쪽 함수 제외) · JS/TS 최대 **6단**(1개, `indexCodeFileHeuristic`)·5단 이상 **15**(프로덕션 12) · Rust 최대 **7단**(**7개**: dispatch·handle_command·run_export·run_turn·slack recv·client run·inline_storage)·5단 이상 **41**(전부 프로덕션)·6단 이상 13 · Python 최대 **8단**(스크립트 `build` 1개)·프로덕션 최대 **5단**(9개)·5단 이상 24 |
+| 파일 비대화 | 코드 파일 1,395개 중앙값 **110줄**·p90 450·p99 1,696·최대 **6,033줄**(`damon-agent-core/src/ui.html`, 249,774바이트) · 500줄 초과 **116**·1,000줄 초과 **44**·2,000줄 초과 **10** · 프로덕션 1,000줄 초과 38 · 상위 `tests/rpc.rs` 6,018·`store.rs` 4,688·`rpc.rs` 3,960·`channel.rs` 3,021·`core/service.ts` 2,697 · vendored `RTC_Multiconnection.js` 2,386·`RTC_Socket.js` 2,057은 코퍼스에만 포함 |
+| 매개변수 | JS/TS 4개 이상 **145**(프로덕션 121)·5개 이상 **43**(37)·6개 이상 13·최다 **8**(`demo.ts:1116` playBeats) · Rust 4개 이상 **124**(프로덕션 112)·5개 이상 **42**(39)·7개 이상 **6**(프로덕션 6, self 제외)·최다 **9**(`anchor.rs:115` anchor_one) · Python 4개 이상 **45**(프로덕션 27)·5개 이상 **19**(11)·최다 **9**(`renderer.py:688` render) · `#[allow(clippy::too_many_arguments)]` 2곳 |
+| 복잡도 근사 | 결정점(`if`·`for`·`while`·`case`/`match`/`except`·`catch`·`&&`/`\|\|`/`??`·삼항·Rust `=>`·`?`) + 1 · JS/TS 최대 **239**(`core/http.ts:293` handleFetch)·15 이상 **379**(프로덕션 352)·25 이상 144·40 이상 51 · Rust 최대 **504**(`rpc.rs:701` dispatch)·15 이상 **125**(프로덕션 122)·25 이상 46 · Python 최대 **89**(스크립트 `ws_handler`)·프로덕션 최대 **32**(`validate_schedule`)·15 이상 29(프로덕션 16) · 1,000줄당 결정점 JS/TS 178.5·Rust 118.6·Python 170.9 |
+| 매직 넘버 | 숫자 리터럴 **29,088**(JS/TS 21,231·Rust 4,837·Python 3,020, Rust 인라인 `#[cfg(test)]`는 테스트로 분리) · 0·1·2·-1 제외 후보(프로덕션+스크립트) **6,524**(JS/TS 4,755·Rust 664·Python 1,105) · 그중 명명 상수 선언 줄 **273**·**인라인 6,251**(JS/TS 4,582·Rust 578·Python 1,091) · 1,000줄당 인라인 `skelekit` **88.6**~`sqlite-graph-mcp` **10.4** · JS/TS 상위 값 3(217)·200(212)·4(193)·8(145)·10(123)·1000(119) |
+| 타임아웃·지연 | 리터럴 **613** = JS `setTimeout`/`setInterval` **85**(프로덕션 33·테스트 48·스크립트 3·데모 1) + JS timeout/delay 프로퍼티 **81**(프로덕션 24·스크립트 9·테스트 47·데모 1) + Rust `Duration::from_*` **235**(프로덕션 89·테스트 146; 프로덕션은 명명 const 39·인라인 50) + Python `sleep` **23**(스크립트 10·테스트 13) + Python `timeout=` **189**(프로덕션 2·스크립트 41·테스트 146) |
+| 긴 줄·긴 체인 | 120자 초과 줄 **JS/TS 3,137**(>160 1,017·>200 526, 최장 1,420자)·Rust **179**(111·75, 최장 1,177자)·Python **158**(32·20, 최장 816자) · 한 줄 멤버 접근 5회 이상 **JS/TS 2,129**(7회 이상 536)·Rust 40(1)·Python 14(8) |
+| 판정 | 후보 **72** = 실제 **52**(**P1 0**·P2 **16**·P3 **36**) + 정당·오탐 **20** · `[CITE]` 72줄·`[EVIDENCE]` 72/72 `ok` |
+| 검증 | `[CHECK]` **156/156 True** · `PYTHONHASHSEED` 0·1·42·12345 출력 sha256 동일(`9557711f…`) · 본문 `repo/path:line` 인용 실존 대조 bad 0 |
+
+표에서 먼저 읽히는 다섯 가지입니다. 첫째, **중앙값은 작다** — 함수 길이 중앙값 8~12줄, 파일 중앙값 110줄. 둘째, **꼬리가 두껍다** — 100줄 넘는 함수 332개, 1,000줄 넘는 파일 44개, 최장 함수 `dispatch` 1,909줄. 셋째, **긴 함수의 주범은 런타임 코드다** — 최장 JS/TS 12개 중 9개가 React/웹 컴포넌트이고, 최장 Rust 12개 중 10개가 `damon-agent-core`입니다. 넷째, **Rust가 제어 중첩과 매개변수에서 더 깊고 길다** — 5단 이상 중첩 41개(Rust) vs 15개(JS/TS), 7개 이상 매개변수 6개(Rust) vs 0개(JS/TS). 다섯째, **숫자는 이름 없이 박혀 있다** — 프로덕션+스크립트 인라인 매직 6,251개, 그중 Rust `Duration` 프로덕션 89개 중 50개가 인라인입니다.
+
+## 2. 수집 범위와 재현 명령 — 29개 SHA 핀과 단일 스크립트
+
+출발점은 2026-12-24 21시 15분경 KST 시점의 `developjik` 공개·비포크 리포 **29개**(아카이브 1 `Classy` 포함)입니다. EP 63 스냅샷(12-24 18:15 KST)과 비교하면 `developjik.dev` `b4f8e34` → `5dcabf1`(EP 63 글 머지, doc +1)과 `ksponco-goldentime` `d9e44e0` → `751e9eb`(실시간 주차현황 JSON 스냅샷 1줄, 데이터만) 두 곳만 바뀌었고, 코드 코퍼스 수치는 그대로입니다.
+
+```bash
+# 1) 이 글의 스냅샷: 리포별 기본 브랜치와 HEAD SHA (2026-12-24 21:15 KST)
+cat > pinned-repos.txt <<'EOF'
+Classy master eb87864ca6ac9245e21f66ce30be55574907812a
+agent-ball main 95bc496820801ec09b66890451dd5ca69dd845a2
+agent-eye main dc86884796a2bc700fdcee531bc48e3a5dd9f428
+agent-lounge main 8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f
+agent-ui-guard main 86d511f219573bf60c3946746cb930a47098bf9c
+agentleak main e6c19f5e38950470107a8584e334a4fc46bf0cc8
+assignment-map main fd6631e765e9685eccd744481e21e2344294d23e
+ballroom main a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486
+confluence-export-desktop main 4b1e054d894281c0a0098aa41b4836e5b43a53cc
+confluence-studio master f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20
+damon-agent-core main 236f04186b986d283585db09288968d367953dd5
+damon-chat-desk main bbf0d746a28b3aeb8925fae174d55ff51c48997b
+developjik main 63edaff434fee780cb67d59337150707fe6690c2
+developjik-bootcamp-archives main adce651737807d20fd973931be7f5a5a320e80c1
+developjik-examy-archives main 99fe03bb430bee29222ee3af284561ef5e8d2a97
+developjik.dev main 5dcabf1e94cd1a9077a693e6ce2fc768226e4429
+harness-bench main 00d4c266b490ed4900c60e0fb61ec9e845d934de
+homebrew-tap main a12e9e9f382df2e3af51620fac792b7544095235
+ksponco-goldentime main 751e9ebcfaccce9bc76ed64b82a71562dc8cb89e
+livesay main d2d3ccf2a4b350097196e2e6d6f66266467a39cd
+mcp-dual main 04d2c82d3374d8e19588130e871ff0944d3db3af
+notify-action-hub main 59c230fc39b71edbba17ea3800c38bc52fd1b87b
+plugin main 8ce937efe84e85e741d9947b37480fae8a8eda41
+plugin-tools main 824245d8aa4b634caedb933992c80880eb2647a9
+proofshot main f5bb449570780ffe76531b7006af9396404b9800
+skelekit main 97435800281597b24ca860157dd8777244178c52
+spec-studio main 6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396
+sqlite-graph-mcp main 45db35bb83edd02b7fc74304a685ffc55417d4f6
+streamscope main cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1
+# measured_at 2026-12-24 21:15 KST
+EOF
+
+# 2) 각 리포를 핀한 SHA로 얕게 클론 (repos/<이름>/)
+while read -r name branch sha; do
+  case "$name" in \#*|"") continue;; esac
+  git init -q "repos/$name"
+  git -C "repos/$name" remote add origin "https://github.com/developjik/$name.git"
+  git -C "repos/$name" fetch -q --depth 1 origin "$sha"
+  git -C "repos/$name" checkout -q "$sha"
+done < pinned-repos.txt
+
+# 3) 단일 스크립트 실행 — 아래 python 블록을 ep64_audit.py로 저장
+python3 ep64_audit.py > audit_out.txt
+```
+
+아래가 이 글의 모든 수치를 만든 감사 스크립트(**1,781줄**, 표준 라이브러리만 사용 — `bisect`·`collections`·`json`·`pathlib`·`re`·`subprocess`·`sys`)입니다. 핵심은 여섯 가지입니다.
+
+1. **코퍼스와 마스킹**(`mask_js`·`mask_rust`·`mask_py`) — EP 57~63과 같은 규칙입니다. 주석·문자열·정규식 리터럴 내용을 공백으로 바꾼 사본에서 함수 경계와 신호를 셉니다(길이·줄바꿈 유지, 템플릿 리터럴의 `${...}` 식은 코드로 남김). `Classy`의 vendored 번들 2파일은 분석용 JS에서 빠지고(`VENDOR_EXTRA`), Rust는 `#[cfg(test)]` 블록 스팬을 테스트로 분리합니다. 숫자 리터럴도 같은 규칙으로 Rust 인라인 `#[cfg(test)]` 안의 리터럴을 테스트 버킷으로 보냅니다(프로덕션 파일의 숫자 2,425개 중 807개가 인라인 테스트 안이라 이 분리가 없으면 프로덕션 매직이 33% 부풀려집니다).
+2. **JS/TS 블록 함수 스캐너**(`scan_js_functions`·`_find_return_type_paren`) — `{`를 찾을 때마다 바로 앞 토큰을 거슬러 올라가 `=> {`(화살표), `name(...) {`(메서드·`constructor`·`get`/`set`), `function name(...) {`(선언문)를 판별합니다. TS의 반환 타입(`): string {`·`): Promise<{ ... }> {`·`): { ... } | null {`), 제네릭 매개변수(`fn<T>(`)와 제네릭 제약의 타입 리터럴, `function*` 제너레이터를 처리합니다. `if (x) {`·`for (...) {` 같은 제어 블록은 키워드로 걸러냅니다. 식 본문 화살표(`x => x + 1`)는 스캔하지 않습니다.
+3. **Rust·Python 함수 스캐너**(`scan_rs_functions`·`scan_py_functions`) — Rust는 `fn 이름<제네릭>(매개변수) -> 반환 타입 where ... {`에서 괄호·제네릭·`where`를 건너뛰고 본문 `{...}` 끝까지를 함수로 잡으며, `self`/`&self`/`&mut self`는 매개변수에서 뺍니다. Python은 `def`/`async def` 줄의 들여쓰기를 기준으로 더 얕은 들여쓰리가 나올 때까지를 본문으로 보고, 괄호 잔여(`(`·`[`·`{` 깊이 > 0)인 연속 줄은 블록 깊이에서 건너뜁니다.
+4. **중첩 깊이와 매개변수**(`js_brace_classes`·`classify_rs_brace`·`_range_depths_excl`·`_py_depth_excl`) — JS/TS는 `{`를 `func`(함수 본문)·`flow`(`if`/`for`/`while`/`switch`/`catch`/`else`/`do`/`try`/`finally`)·`other`(객체 리터럴 등)로 분류하고 **안쪽 함수 본문은 빼고** `flow`만 셉니다(Rust는 `if`/`else`/`for`/`while`/`loop`/`match`와 매치 arm `=> {` 블록, 클로저·구조체 리터럴 제외; Python은 들여쓰기 단계에서 안쪽 `def` 제외). 매개변수는 최상위 쉼표로 나눠 세고 TS 수정자·`this`·Rust/Python `self`는 뺍니다.
+5. **복잡도 근사·매직 넘버·타임아웃·긴 줄**(`RE_JS_DEC`·`RE_RS_DEC`·`RE_PY_DEC`·`RE_NUM`·`RE_JS_TIMER`·`RE_RS_DUR` 등) — 함수 본문 안 결정점 수(안쪽 함수 결정점은 빼서 각자 셈)에 1을 더해 **cx**(결정점+1)로 둡니다. 숫자 리터럴은 `0`·`1`·`2`·`-1`을 뺀 나머지를 매직 후보로 보고, 그 줄이 `const`/`static`/`정규식 상수` 선언 줄이면 **명명 상수**로 따로 뺍니다. 타임아웃은 `setTimeout`/`setInterval` 지연 인자, `timeout`/`timeoutMs`/`delay` 프로퍼티, Rust `Duration::from_*(N)`, Python `sleep(N)`/`timeout=N`을 셉니다. 120/160/200자 초과 줄은 원본 파일 기준, 멤버 체인은 한 줄의 `.이름`(JS/TS) 또는 `.이름(`(Rust·Python) 5회 이상을 셉니다.
+6. **후보·증거·지표 어설션**(`CANDIDATES`·`[CITE]`·`[EVIDENCE]`·`[CHECK]`) — 검토 후보 72건을 `(판정, repo, rel, 줄, 줄에 있어야 할 토큰, 설명)`으로 고정해 `[CITE]`로 출력하고, `[EVIDENCE]`가 그 줄에 토큰이 실제로 있는지 다시 읽어 확인합니다(`ok` 72/72). `[CHECK]` **156개**는 스크립트가 계산한 지표를 고정 상수와 비교하는 **지표 어설션**입니다(본문·표를 직접 읽어 대조하지는 않으므로, 본문 수치는 이 출력과 별도로 대조해 확인했습니다). 하나라도 `False`면 `sys.exit(1)`로 종료 코드 1이 됩니다.
+
+그대로 추출해 실행하면 §18에 인용한 **718줄** 출력이 같은 순서로 나옵니다.
+
+```python
+"""EP 64 — 코드 복잡도·함수 길이·중첩 깊이·파일 비대화·매직 넘버 횡단 실측
+(developjik 공개·비포크 29개 리포, HEAD SHA 핀).
+
+repos/<이름>/ 에 29개 리포가 pinned-repos.txt의 커밋으로 체크아웃돼 있다고 가정한다.
+Python 3.12 표준 라이브러리만 쓴다.  실행: python3 ep64_audit.py
+출력은 같은 입력이면 항상 같다(PYTHONHASHSEED 무관: 정렬된 순회·정렬된 출력만 쓴다).
+
+측정하는 것
+  JS/TS : 블록 본문 함수(function · 화살표 {} · 메서드)의 길이(줄) · 제어 블록 중첩 깊이(안쪽 함수 제외) ·
+          매개변수 개수 · 결정점(if/for/while/case/catch/&&/||/??/삼항) 근사 복잡도
+  Rust  : fn 길이 · 제어 블록(if/else/for/while/loop/match+arm) 중첩 · 매개변수(self 제외, clippy 기준 7) ·
+          결정점(if/else/for/while/loop/match/=>/&&/||/? ) 근사 복잡도
+  Python: def 길이 · 들여쓰기 블록 중첩 · 매개변수(self/cls 제외) · 결정점(if/elif/for/while/except/and/or)
+  공통  : 파일 크기(줄·바이트) · 매직 넘버 후보(0·1·2·-1 제외 숫자 리터럴, 명명 상수 분리) ·
+          타임아웃·지연 리터럴 · 120/160/200자 초과 줄 · 5+/7+ 멤버 체인 · 리포별 요약
+  판정  : 검토 후보(P1/P2/P3)와 정당·오탐(FP) — [CITE] · [EVIDENCE]
+"""
+import bisect
+import collections
+import json
+import pathlib
+import re
+import subprocess
+import sys
+ROOT = pathlib.Path('repos')
+PIN = pathlib.Path('pinned-repos.txt')
+PINNED = {}
+MEASURED_AT = '?'
+for _line in PIN.read_text(encoding='utf-8').splitlines():
+    _line = _line.strip()
+    if not _line:
+        continue
+    if _line.startswith('#'):
+        if _line.startswith('# measured_at'):
+            MEASURED_AT = _line.split('# measured_at', 1)[1].strip()
+        continue
+    _name, _branch, _sha = _line.split()
+    PINNED[_name] = (_branch, _sha)
+REPOS = sorted(PINNED)
+VENDOR = re.compile('(^|/)(dist|coverage|node_modules|target)/|\\.min\\.js$|(^|/)public/app/assets/')
+VENDOR_EXTRA = {('Classy', 'public/js/RTC_Socket.js'), ('Classy', 'public/js/RTC_Multiconnection.js')}
+TEST_PATH = re.compile('(^|/)(test|tests|__tests__|__mocks__|e2e|bombadil|converter-tests|fixtures?)(/|$)', re.I)
+TEST_FILE = re.compile('(^|/)(test_[^/]+\\.py|[^/]+_test\\.py|test-[^/]+\\.py)$|\\.(test|spec)\\.[cm]?[jt]sx?$')
+SCRIPT_PATH = re.compile('(^|/)(scripts|tools|examples|\\.agents|\\.github/scripts)/|^bin/|(^|/)build\\.mjs$')
+DEMO_PATH = re.compile('(^|/)(demo|demos|sites)/')
+DOC_EXT = {'.md', '.mdx', '.txt', '.rst'}
+CODE_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.rs', '.py', '.html', '.htm', '.astro', '.vue', '.svelte'}
+JS_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'}
+BINARY_EXT = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.woff', '.woff2', '.ttf', '.otf', '.pdf', '.wasm', '.zip', '.lock', '.map', '.svg', '.mp3', '.mp4', '.wav', '.eot', '.mov', '.webm', '.gz', '.tar', '.db', '.sqlite', '.sqlite3', '.o', '.rlib'}
+
+# 벤더·생성물 제외와 버킷 기준 (EP 51~63 과 같은 규칙)
+def bucket_of(rel):
+    if TEST_PATH.search(rel) or TEST_FILE.search(rel):
+        return 'test'
+    if pathlib.Path(rel).suffix.lower() in DOC_EXT:
+        return 'doc'
+    if SCRIPT_PATH.search(rel):
+        return 'script'
+    if DEMO_PATH.search(rel):
+        return 'demo'
+    return 'prod'
+
+def git(repo, *args):
+    return subprocess.run(['git', '-C', str(ROOT / repo), *args], capture_output=True, text=True).stdout
+
+def tracked(repo):
+    return [f for f in git(repo, 'ls-files', '-z').split('\x00') if f]
+
+def read(repo, rel):
+    return (ROOT / repo / rel).read_text(encoding='utf-8-sig', errors='replace')
+
+def sorted_counts(counter):
+    return dict(sorted(counter.items(), key=lambda kv: (-kv[1], kv[0])))
+
+def count_lines(text):
+    return text.count('\n') + (0 if text.endswith('\n') or text == '' else 1)
+ALL_TRACKED = {}
+FILES = {}
+TEXTS = {}
+NONFILES = []
+for _r in REPOS:
+    _tr = tracked(_r)
+    ALL_TRACKED[_r] = _tr
+    for _rel in _tr:
+        if not _rel or VENDOR.search(_rel):
+            continue
+        _p = ROOT / _r / _rel
+        if not _p.is_file():
+            NONFILES.append(f'{_r}/{_rel}')
+            continue
+        FILES[_r, _rel] = bucket_of(_rel)
+        if pathlib.Path(_rel).suffix.lower() not in BINARY_EXT:
+            TEXTS[_r, _rel] = read(_r, _rel)
+CODE = {k: v for k, v in TEXTS.items() if pathlib.Path(k[1]).suffix.lower() in CODE_EXT}
+JS_ALL = {k: v for k, v in CODE.items() if pathlib.Path(k[1]).suffix.lower() in JS_EXT}
+RS = {k: v for k, v in CODE.items() if k[1].endswith('.rs')}
+PY = {k: v for k, v in CODE.items() if k[1].endswith('.py')}
+
+def bucket_counts(keys):
+    return dict(sorted(collections.Counter((FILES[k] for k in keys)).items(), key=lambda kv: (-kv[1], kv[0])))
+bad_pin = [r for r in REPOS if git(r, 'rev-parse', 'HEAD').strip() != PINNED[r][1]]
+tracked_total = sum((len(ALL_TRACKED[r]) for r in REPOS))
+buckets = collections.Counter(FILES.values())
+code_b = bucket_counts(CODE)
+code_lines = sum((count_lines(v) for v in CODE.values()))
+code_bytes = sum((len(v.encode('utf-8')) for v in CODE.values()))
+code_bytes_raw = sum((len((ROOT / k[0] / k[1]).read_bytes()) for k in CODE))
+print(f'[SCOPE] measured_at {MEASURED_AT} | pinned repos {len(REPOS)} | HEAD SHA verified {len(REPOS) - len(bad_pin)}/{len(REPOS)} | mismatch {sorted(bad_pin)}')
+print(f'[SCOPE] tracked files {tracked_total} | non-vendor entries {sum(buckets.values()) + len(NONFILES)} (files {sum(buckets.values())}, submodule dirs {len(NONFILES)}) | buckets {sorted_counts(buckets)}')
+print(f'[SCOPE] code files {len(CODE)} {code_b} | lines {code_lines} | bytes_normalized {code_bytes} | bytes_raw {code_bytes_raw} (bom+crlf delta {code_bytes_raw - code_bytes})')
+print(f'[SCOPE] JS/TS {len(JS_ALL)} {bucket_counts(JS_ALL)} | Rust {len(RS)} {bucket_counts(RS)} | Python {len(PY)} {bucket_counts(PY)}')
+
+# 마스킹 — 주석·문자열 내용을 공백으로 바꾼다(길이·줄바꿈 유지)
+def mask_js(text):
+    out = list(text)
+    i = 0
+    n = len(text)
+    while i < n:
+        c = text[i]
+        if c == '/' and i + 1 < n and (text[i + 1] == '/'):
+            j = text.find('\n', i)
+            j = n if j < 0 else j
+            for k in range(i, j):
+                out[k] = ' '
+            i = j
+        elif c == '/' and i + 1 < n and (text[i + 1] == '*'):
+            j = text.find('*/', i + 2)
+            j = n if j < 0 else j + 2
+            for k in range(i, j):
+                if text[k] != '\n':
+                    out[k] = ' '
+            i = j
+        elif c in '\'"':
+            q = c
+            j = i + 1
+            while j < n:
+                if text[j] == '\\':
+                    j += 2
+                    continue
+                if text[j] == q:
+                    j += 1
+                    break
+                if text[j] == '\n':
+                    break
+                j += 1
+            for k in range(i + 1, min(j - 1, n)):
+                if text[k] != '\n':
+                    out[k] = ' '
+            i = j
+        elif c == '`':
+            out[i] = ' '
+            j = i + 1
+            while j < n:
+                if text[j] == '\\':
+                    out[j] = ' '
+                    if j + 1 < n and text[j + 1] != '\n':
+                        out[j + 1] = ' '
+                    j += 2
+                    continue
+                if text[j] == '`':
+                    out[j] = ' '
+                    j += 1
+                    break
+                if text[j] == '$' and j + 1 < n and (text[j + 1] == '{'):
+                    depth = 1
+                    k = j + 2
+                    while k < n and depth > 0:
+                        if text[k] == '{':
+                            depth += 1
+                        elif text[k] == '}':
+                            depth -= 1
+                        k += 1
+                    inner = text[j + 2:k - 1]
+                    out[j] = out[j + 1] = out[k - 1] = ' '
+                    inner_masked = mask_js(inner)
+                    for idx, ch in enumerate(inner_masked):
+                        out[j + 2 + idx] = ch
+                    j = k
+                    continue
+                if text[j] != '\n':
+                    out[j] = ' '
+                j += 1
+            i = j
+        elif c == '/' and i + 1 < n and (text[i + 1] not in '/*') and re.search('[=(,:\\[\\]!&|?{;\\n]\\s*$', text[max(0, i - 40):i]):
+            j = i + 1
+            cls = False
+            while j < n:
+                if text[j] == '\\':
+                    j += 2
+                    continue
+                if text[j] == '[':
+                    cls = True
+                elif text[j] == ']':
+                    cls = False
+                elif text[j] == '/' and (not cls):
+                    j += 1
+                    break
+                elif text[j] == '\n':
+                    break
+                j += 1
+            for k in range(i + 1, min(j - 1, n)):
+                out[k] = ' '
+            i = j
+        else:
+            i += 1
+    return ''.join(out)
+
+def mask_rust(text):
+    out = list(text)
+    i = 0
+    n = len(text)
+    while i < n:
+        c = text[i]
+        if c == '/' and i + 1 < n and (text[i + 1] == '/'):
+            j = text.find('\n', i)
+            j = n if j < 0 else j
+            for k in range(i, j):
+                out[k] = ' '
+            i = j
+        elif c == '/' and i + 1 < n and (text[i + 1] == '*'):
+            j = text.find('*/', i + 2)
+            j = n if j < 0 else j + 2
+            for k in range(i, j):
+                if text[k] != '\n':
+                    out[k] = ' '
+            i = j
+        elif c == 'r' and i + 1 < n and (text[i + 1] in '#"'):
+            m = re.match('r(#*)"', text[i:])
+            if m:
+                hashes = m.group(1)
+                end = text.find('"' + hashes, i + len(m.group(0)))
+                j = n if end < 0 else end + len(hashes) + 1
+                for k in range(i, j):
+                    if text[k] != '\n':
+                        out[k] = ' '
+                i = j
+                continue
+            i += 1
+        elif c == '"':
+            j = i + 1
+            while j < n:
+                if text[j] == '\\':
+                    j += 2
+                    continue
+                if text[j] == '"':
+                    j += 1
+                    break
+                j += 1
+            for k in range(i + 1, min(j - 1, n)):
+                if text[k] != '\n':
+                    out[k] = ' '
+            i = j
+        elif c == "'":
+            m = re.match("'(?:\\\\.[^']*|[^'\\\\])'", text[i:])
+            if m:
+                i += len(m.group(0))
+                continue
+            i += 1
+        else:
+            i += 1
+    return ''.join(out)
+
+def mask_py(text):
+    out = list(text)
+    i = 0
+    n = len(text)
+    while i < n:
+        c = text[i]
+        if c == '#':
+            j = text.find('\n', i)
+            j = n if j < 0 else j
+            for k in range(i, j):
+                out[k] = ' '
+            i = j
+        elif text.startswith('"""', i) or text.startswith("'''", i):
+            q = text[i:i + 3]
+            j = text.find(q, i + 3)
+            j = n if j < 0 else j + 3
+            for k in range(i, j):
+                if text[k] != '\n':
+                    out[k] = ' '
+            i = j
+        elif c in '"\'':
+            j = i + 1
+            while j < n:
+                if text[j] == '\\':
+                    j += 2
+                    continue
+                if text[j] == c:
+                    j += 1
+                    break
+                if text[j] == '\n':
+                    break
+                j += 1
+            for k in range(i + 1, min(j - 1, n)):
+                if text[k] != '\n':
+                    out[k] = ' '
+            i = j
+        else:
+            i += 1
+    return ''.join(out)
+
+def match_close(masked, start, open_ch, close_ch):
+    depth = 0
+    for i in range(start, len(masked)):
+        if masked[i] == open_ch:
+            depth += 1
+        elif masked[i] == close_ch:
+            depth -= 1
+            if depth == 0:
+                return i
+    return -1
+
+def rust_cfg_test_spans(masked):
+    """Rust 파일 안 `#[cfg(test)] mod/fn { ... }` 블록의 (start, end) 목록."""
+    spans = []
+    for mt in re.finditer('#\\[cfg\\([^\\]]*\\btest\\b[^\\]]*\\)\\]', masked):
+        m2 = re.match('\\s*(?:pub(?:\\([^)]*\\))?\\s+)?(?:mod|fn)\\s+\\w+[^{;]*\\{', masked[mt.end():mt.end() + 400])
+        if not m2:
+            continue
+        b = mt.end() + m2.end() - 1
+        e = match_close(masked, b, '{', '}')
+        if e > 0:
+            spans.append((mt.start(), e + 1))
+    spans.sort()
+    merged = []
+    for a, b in spans:
+        if merged and a <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], b))
+        else:
+            merged.append([a, b])
+    return [tuple(x) for x in merged]
+# 파일별 마스킹 사본 (Classy vendored 2파일은 분석 JS에서 제외)
+JS_FILES = {}
+JS_EXCLUDED = []
+for _k in sorted(JS_ALL):
+    if _k in VENDOR_EXTRA:
+        JS_EXCLUDED.append(f'{_k[0]}/{_k[1]}')
+        continue
+    JS_FILES[_k] = dict(raw=JS_ALL[_k], masked=mask_js(JS_ALL[_k]), bucket=FILES[_k], lines=count_lines(JS_ALL[_k]))
+print(f'[SCOPE] analysis JS/TS {len(JS_FILES)} {bucket_counts(JS_FILES)} | excluded vendored {len(JS_EXCLUDED)} {JS_EXCLUDED}')
+RS_FILES = {}
+for _k in sorted(RS):
+    _m = mask_rust(RS[_k])
+    RS_FILES[_k] = dict(raw=RS[_k], masked=_m, bucket=FILES[_k], spans=rust_cfg_test_spans(_m), lines=count_lines(RS[_k]))
+PY_FILES = {}
+for _k in sorted(PY):
+    PY_FILES[_k] = dict(raw=PY[_k], masked=mask_py(PY[_k]), bucket=FILES[_k], lines=count_lines(PY[_k]))
+
+def line_of(text, pos):
+    return text.count('\n', 0, pos) + 1
+
+def _bal(line):
+    b = 0
+    for c in line:
+        if c in '([{':
+            b += 1
+        elif c in ')]}':
+            b -= 1
+    return b
+
+# JS/TS 제어 중첩 — { 를 func/flow/other 로 분류하고 안쪽 함수는 빼고 잰다
+def js_brace_classes(t, funcs):
+    """classify every '{' in masked JS text: func / flow / other."""
+    cls = {}
+    body_opens = {f['body_open'] for f in funcs}
+    pos = 0
+    while True:
+        pos = t.find('{', pos)
+        if pos < 0:
+            break
+        if pos in body_opens:
+            cls[pos] = 'func'
+            pos += 1
+            continue
+        p = prev_nonspace(t, pos)
+        c = 'other'
+        if p >= 0 and t[p] == ')':
+            op = match_paren_back(t, p)
+            if op >= 0:
+                q = prev_nonspace(t, op)
+                tok, _ = word_before(t, q + 1) if q >= 0 else ('', 0)
+                if tok in CONTROL_KW:
+                    c = 'flow'
+        elif p >= 0 and (t[p].isalpha() or t[p] == '_'):
+            tok, ts = word_before(t, p + 1)
+            before = prev_nonspace(t, ts)
+            if tok in ('else', 'do', 'try', 'finally') and (before < 0 or not (t[before].isalnum() or t[before] in '_$.')):
+                c = 'flow'
+        cls[pos] = c
+        pos += 1
+    return cls
+
+def js_depths(t, funcs, classes):
+    out = {}
+    for f in funcs:
+        depth = 0
+        mx_control = 0
+        mx_all = 0
+        stack = []
+        i = f['body_open'] + 1
+        end = f['end']
+        while i < end:
+            ch = t[i]
+            if ch == '{':
+                c = classes.get(i, 'other')
+                stack.append(c)
+                if c in ('flow', 'func'):
+                    depth += 1
+                    if depth > mx_control:
+                        mx_control = depth
+                if len(stack) > mx_all:
+                    mx_all = len(stack)
+            elif ch == '}':
+                if stack:
+                    c = stack.pop()
+                    if c in ('flow', 'func'):
+                        depth -= 1
+            i += 1
+        out[f['body_open']] = (mx_control, mx_all)
+    return out
+FLOW_KW = {'if', 'else', 'for', 'while', 'loop', 'match'}
+STOP_KW = {'struct', 'enum', 'impl', 'trait', 'mod', 'const', 'static', 'fn', 'where'}
+
+# Rust 제어 중첩 — if/else/for/while/loop/match/arm({=>) 블록
+def classify_rs_brace(t, pos, func_bodies):
+    if pos in func_bodies:
+        return 'func'
+    p = prev_nonspace(t, pos)
+    if p >= 1 and t[p] == '>' and (t[p - 1] == '='):
+        return 'flow'
+    j = p
+    depth_p = depth_b = 0
+    steps = 0
+    while j >= 0 and steps < 500:
+        c = t[j]
+        steps += 1
+        if c == ')':
+            depth_p += 1
+        elif c == '(':
+            if depth_p > 0:
+                depth_p -= 1
+            else:
+                return 'other'
+        elif c == ']':
+            depth_b += 1
+        elif c == '[':
+            if depth_b > 0:
+                depth_b -= 1
+            else:
+                return 'other'
+        elif depth_p == 0 and depth_b == 0:
+            if c in ';{}':
+                return 'other'
+            if c == '=' and j > 0 and (t[j - 1] not in '=!<>') and (j + 1 >= len(t) or t[j + 1] != '>'):
+                return 'other'
+            if c.isalpha() or c == '_':
+                k = j
+                while k >= 0 and (t[k].isalnum() or t[k] == '_'):
+                    k -= 1
+                word = t[k + 1:j + 1]
+                before = prev_nonspace(t, k + 1)
+                if before >= 0 and t[before] in '.:':
+                    pass
+                elif word in FLOW_KW:
+                    return 'flow'
+                elif word in STOP_KW:
+                    return 'other'
+                j = k + 1
+        j -= 1
+    return 'other'
+
+def rs_classes(t, funcs):
+    bodies = {f['body_open'] for f in funcs}
+    cls = {}
+    pos = 0
+    while True:
+        pos = t.find('{', pos)
+        if pos < 0:
+            break
+        cls[pos] = classify_rs_brace(t, pos, bodies)
+        pos += 1
+    return cls
+
+def rs_depths(t, funcs, classes):
+    out = {}
+    for f in funcs:
+        depth = 0
+        mx = 0
+        mx_all = 0
+        stack = []
+        i = f['body_open'] + 1
+        end = f['end']
+        while i < end:
+            ch = t[i]
+            if ch == '{':
+                c = classes.get(i, 'other')
+                stack.append(c)
+                if c in ('flow', 'func'):
+                    depth += 1
+                    if depth > mx:
+                        mx = depth
+                if len(stack) > mx_all:
+                    mx_all = len(stack)
+            elif ch == '}':
+                if stack:
+                    c = stack.pop()
+                    if c in ('flow', 'func'):
+                        depth -= 1
+            i += 1
+        out[f['body_open']] = (mx, mx_all)
+    return out
+'JS/TS function extraction from masked text (stdlib only).'
+CONTROL_KW = {'if', 'for', 'while', 'switch', 'catch', 'with'}
+MODIFIERS = {'get', 'set', 'async', 'static', 'public', 'private', 'protected', 'override', 'readonly', 'abstract', 'declare'}
+
+# JS/TS 블록 함수 스캐너 (function · {} 화살표 · 메서드 + TS 반환 타입)
+def line_index(t):
+    starts = [0]
+    for m in re.finditer('\n', t):
+        starts.append(m.end())
+    return lambda p: bisect.bisect_right(starts, p)
+
+def prev_nonspace(t, i):
+    j = i - 1
+    while j >= 0 and t[j] in ' \t\r\n':
+        j -= 1
+    return j
+
+def match_paren_back(t, close_idx):
+    depth = 0
+    j = close_idx
+    while j >= 0:
+        c = t[j]
+        if c == ')':
+            depth += 1
+        elif c == '(':
+            depth -= 1
+            if depth == 0:
+                return j
+        j -= 1
+    return -1
+
+def match_close_fwd(t, open_idx, oc='{', cc='}'):
+    depth = 0
+    n = len(t)
+    j = open_idx
+    while j < n:
+        c = t[j]
+        if c == oc:
+            depth += 1
+        elif c == cc:
+            depth -= 1
+            if depth == 0:
+                return j
+        j += 1
+    return -1
+
+def word_before(t, end):
+    j = end - 1
+    while j >= 0 and (t[j].isalnum() or t[j] in '_$'):
+        j -= 1
+    return (t[j + 1:end], j + 1)
+
+def _match_open_back(t, close_idx):
+    depth = 0
+    k = close_idx
+    while k >= 0:
+        if t[k] == '}':
+            depth += 1
+        elif t[k] == '{':
+            depth -= 1
+            if depth == 0:
+                return k
+        k -= 1
+    return -1
+
+def _find_return_type_paren(t, brace_pos):
+    """For `...): Type {` return the index of the ')' before `:` else -1.
+    Walks backwards over a TS type annotation (balanced <>, (), [], {})."""
+    j = prev_nonspace(t, brace_pos)
+    if j < 0:
+        return -1
+    if t[j] in ':<|&,([=?':
+        return -1
+    depth_angle = depth_paren = depth_brack = depth_brace = 0
+    steps = 0
+    while j >= 0 and steps < 400:
+        c = t[j]
+        steps += 1
+        if c == '}':
+            if depth_brace == 0 and j != prev_nonspace(t, brace_pos) and (depth_angle == 0):
+                opb = _match_open_back(t, j)
+                qb = prev_nonspace(t, opb) if opb >= 0 else -1
+                if not (qb >= 0 and t[qb] in ':<|&,([='):
+                    return -1
+            depth_brace += 1
+        elif c == '{':
+            if depth_brace > 0:
+                depth_brace -= 1
+            else:
+                return -1
+        elif c == '>':
+            if j - 1 >= 0 and t[j - 1] == '=':
+                j -= 2
+                continue
+            depth_angle += 1
+        elif c == '<':
+            if depth_angle > 0:
+                depth_angle -= 1
+            else:
+                return -1
+        elif c == ')':
+            depth_paren += 1
+        elif c == '(':
+            if depth_paren > 0:
+                depth_paren -= 1
+            else:
+                return -1
+        elif c == ']':
+            depth_brack += 1
+        elif c == '[':
+            if depth_brack > 0:
+                depth_brack -= 1
+            else:
+                return -1
+        elif c == ';' or (c == '=' and (j == 0 or t[j - 1] not in '=!<>')):
+            if depth_angle == depth_paren == depth_brack == depth_brace == 0:
+                return -1
+        elif c == ':':
+            if depth_angle == depth_paren == depth_brack == depth_brace == 0:
+                q = prev_nonspace(t, j)
+                if q >= 0 and t[q] == ')':
+                    return q
+                return -1
+        j -= 1
+    return -1
+
+def _name_from_prefix(t, start, kind):
+    pre = t[max(0, start - 120):start]
+    if kind == 'arrow':
+        m = re.search('(?:const|let|var)\\s+([A-Za-z_$][\\w$]*)\\s*(?::[^=]+)?=\\s*(?:async\\s*)?$', pre)
+        if m:
+            return m.group(1)
+        m = re.search('([A-Za-z_$][\\w$]*)\\s*[:=]\\s*(?:async\\s*)?$', pre)
+        if m:
+            return m.group(1)
+        return ''
+    return ''
+
+def scan_js_functions(t, include_arrow=True):
+    """Return list of dicts for block-bodied functions/methods in masked JS/TS text."""
+    funcs = []
+    n = len(t)
+    pos = 0
+    lo = line_index(t)
+    while True:
+        pos = t.find('{', pos)
+        if pos < 0:
+            break
+        p = prev_nonspace(t, pos)
+        if p < 0:
+            pos += 1
+            continue
+        pc = t[p]
+        kind = None
+        params_open = params_close = -1
+        start = -1
+        name = ''
+        if pc == '>' and p - 1 >= 0 and (t[p - 1] == '='):
+            if not include_arrow:
+                pos += 1
+                continue
+            q = prev_nonspace(t, p - 2)
+            if q >= 0 and t[q] == ')':
+                op = match_paren_back(t, q)
+                if op < 0:
+                    pos += 1
+                    continue
+                params_open, params_close = (op, q)
+                start = op
+            elif q >= 0 and (t[q].isalnum() or t[q] in '_$'):
+                nm, nj = word_before(t, q + 1)
+                params_open, params_close = (nj, q + 1)
+                start = nj
+            else:
+                pos += 1
+                continue
+            kind = 'arrow'
+            name = _name_from_prefix(t, start, kind)
+        else:
+            close_paren = p if pc == ')' else -1
+            if close_paren < 0:
+                close_paren = _find_return_type_paren(t, pos)
+            if close_paren < 0:
+                pos += 1
+                continue
+            op = match_paren_back(t, close_paren)
+            if op < 0:
+                pos += 1
+                continue
+            q = prev_nonspace(t, op)
+            if q >= 0 and t[q] == '*':
+                q = prev_nonspace(t, q)
+            if q >= 0 and t[q] == '>':
+                depth = 0
+                k = q
+                while k >= 0:
+                    if t[k] == '>':
+                        depth += 1
+                    elif t[k] == '<':
+                        depth -= 1
+                        if depth == 0:
+                            break
+                    k -= 1
+                q = prev_nonspace(t, k) if k >= 0 else -1
+            tok, tok_start = word_before(t, q + 1) if q >= 0 else ('', -1)
+            if not tok:
+                pos += 1
+                continue
+            if tok in CONTROL_KW:
+                pos += 1
+                continue
+            before_tok = prev_nonspace(t, tok_start)
+            if before_tok >= 0 and t[before_tok] == '.':
+                pos += 1
+                continue
+            is_func_kw = False
+            if tok == 'function':
+                is_func_kw = True
+                name = ''
+            else:
+                bt = ''
+                if before_tok >= 0 and (t[before_tok].isalnum() or t[before_tok] in '_$'):
+                    bt, bt_start = word_before(t, before_tok + 1)
+                if bt == 'function':
+                    is_func_kw = True
+                    name = tok
+                    fs = bt_start
+                    star = False
+                    k = prev_nonspace(t, tok_start)
+                    if k >= 0 and t[k] == '*':
+                        star = True
+                    start = fs
+                    kind = 'function'
+                    params_open, params_close = (op, close_paren)
+                elif tok in ('get', 'set'):
+                    pos += 1
+                    continue
+                else:
+                    kind = 'method'
+                    name = tok
+                    start = tok_start
+                    params_open, params_close = (op, close_paren)
+            if is_func_kw and kind is None:
+                kind = 'function'
+                start = tok_start
+                params_open, params_close = (op, close_paren)
+            elif is_func_kw and kind == 'function':
+                pass
+        close = match_close_fwd(t, pos)
+        if close < 0:
+            pos += 1
+            continue
+        if params_close < params_open:
+            pos += 1
+            continue
+        funcs.append(dict(start=start, name_start=start, body_open=pos, end=close, kind=kind, name=name, params_open=params_open, params_close=params_close, start_line=lo(start), end_line=lo(close), body_open_line=lo(pos)))
+        pos += 1
+    return funcs
+'Rust fn extraction from masked text.'
+import bisect, re
+
+def match_paren_fwd(t, open_idx):
+    depth = 0
+    j = open_idx
+    n = len(t)
+    while j < n:
+        c = t[j]
+        if c == '(':
+            depth += 1
+        elif c == ')':
+            depth -= 1
+            if depth == 0:
+                return j
+        j += 1
+    return -1
+RE_FN = re.compile('\\bfn\\s+(r#[A-Za-z_]\\w*|[A-Za-z_]\\w*)')
+
+# Rust fn 스캐너 (제네릭·반환 타입·where 절 건너뛰기)
+def scan_rs_functions(t):
+    lo = line_index(t)
+    funcs = []
+    for m in RE_FN.finditer(t):
+        name = m.group(1)
+        j = m.end()
+        while j < len(t) and t[j] in ' \t\r\n':
+            j += 1
+        if j < len(t) and t[j] == '<':
+            depth = 0
+            while j < len(t):
+                if t[j] == '<':
+                    depth += 1
+                elif t[j] == '>':
+                    depth -= 1
+                    if depth == 0:
+                        j += 1
+                        break
+                j += 1
+            while j < len(t) and t[j] in ' \t\r\n':
+                j += 1
+        if j >= len(t) or t[j] != '(':
+            continue
+        op = j
+        cp = match_paren_fwd(t, op)
+        if cp < 0:
+            continue
+        k = cp + 1
+        depth_p = depth_b = depth_a = 0
+        body = -1
+        while k < len(t):
+            c = t[k]
+            if c == '(':
+                depth_p += 1
+            elif c == ')':
+                depth_p = max(0, depth_p - 1)
+            elif c == '[':
+                depth_b += 1
+            elif c == ']':
+                depth_b = max(0, depth_b - 1)
+            elif c == '{':
+                if depth_p == 0 and depth_b == 0:
+                    body = k
+                    break
+                depth_a += 1
+            elif c == '}':
+                depth_a = max(0, depth_a - 1)
+            elif c == ';' and depth_p == 0 and (depth_b == 0) and (depth_a == 0):
+                break
+            k += 1
+        if body < 0:
+            continue
+        end = match_close_fwd(t, body)
+        if end < 0:
+            continue
+        funcs.append(dict(start=m.start(), name=name, body_open=body, end=end, params_open=op, params_close=cp, start_line=lo(m.start()), end_line=lo(end)))
+    return funcs
+'Python def extraction from masked text.'
+import re
+RE_DEF = re.compile('^([ \\t]*)(async\\s+)?def\\s+([A-Za-z_]\\w*)\\s*\\(')
+
+# Python def 스캐너 (들여쓰기 블록 끝 찾기)
+def scan_py_functions(raw, masked):
+    raw_lines = raw.split('\n')
+    mask_lines = masked.split('\n')
+    funcs = []
+    i = 0
+    n = len(raw_lines)
+    while i < n:
+        line = mask_lines[i]
+        m = RE_DEF.match(line)
+        if not m:
+            i += 1
+            continue
+        indent = len(m.group(1).expandtabs(4))
+        name = m.group(3)
+        depth = 0
+        j = i
+        col = m.end() - 1
+        close_row = None
+        while j < n:
+            s = mask_lines[j]
+            k = col if j == i else 0
+            while k < len(s):
+                c = s[k]
+                if c == '(':
+                    depth += 1
+                elif c == ')':
+                    depth -= 1
+                    if depth == 0:
+                        close_row = j
+                        break
+                k += 1
+            if close_row is not None:
+                break
+            j += 1
+        if close_row is None:
+            i += 1
+            continue
+        if close_row == i:
+            ptext = raw_lines[i][m.end() - 1:col]
+        joined_mask = '\n'.join(mask_lines[i:close_row + 1])
+        op = m.end() - 1
+        depth = 0
+        cp = -1
+        for idx in range(op, len(joined_mask)):
+            if joined_mask[idx] == '(':
+                depth += 1
+            elif joined_mask[idx] == ')':
+                depth -= 1
+                if depth == 0:
+                    cp = idx
+                    break
+        if cp < 0:
+            i += 1
+            continue
+        joined_raw = '\n'.join(raw_lines[i:close_row + 1])
+        ptext = joined_raw[op + 1:cp]
+        colon = joined_mask.find(':', cp)
+        body_start_row = close_row
+        if colon < 0:
+            r = close_row + 1
+            while r < n and ':' not in mask_lines[r]:
+                r += 1
+            if r >= n:
+                i += 1
+                continue
+            body_start_row = r
+            colon = -1
+        end_row = body_start_row
+        r = body_start_row + 1
+        while r < n:
+            s = raw_lines[r]
+            if s.strip() == '':
+                r += 1
+                continue
+            ind = len(s) - len(s.lstrip(' \t'))
+            ind = len(s[:len(s) - len(s.lstrip(' \t'))].expandtabs(4))
+            if ind > indent:
+                end_row = r
+                r += 1
+                continue
+            break
+        funcs.append(dict(name=name, start_line=i + 1, end_line=end_row + 1, params_text=ptext, indent=indent))
+        i += 1
+    return funcs
+
+# ===== 1) 함수·중첩·매개변수·복잡도 근사 지표 =====
+def _py_depth_excl(masked, fn, all_funcs):
+    """함수 안 들여쓰기 블록 최대 깊이 — 안쪽 def 블록은 빼고 잰다(각자 따로 측정)."""
+    lines = masked.split('\n')
+    children = [g for g in all_funcs if g is not fn and fn['start_line'] < g['start_line'] and (g['end_line'] <= fn['end_line']) and (g['indent'] > fn['indent'])]
+    child_ranges = [(g['start_line'], g['end_line']) for g in children]
+    stack = []
+    bal = 0
+    mx = 0
+    r = fn['start_line']
+    while r < fn['end_line']:
+        if any((a <= r + 1 <= b for a, b in child_ranges)):
+            r += 1
+            continue
+        line = lines[r]
+        if bal > 0:
+            bal += _bal(line)
+            r += 1
+            continue
+        if line.strip() == '':
+            r += 1
+            continue
+        ind = len(line[:len(line) - len(line.lstrip(' \t'))].expandtabs(4))
+        if ind <= fn['indent']:
+            break
+        while stack and ind < stack[-1]:
+            stack.pop()
+        if not stack or ind > stack[-1]:
+            stack.append(ind)
+        if len(stack) > mx:
+            mx = len(stack)
+        bal += _bal(line)
+        r += 1
+    return mx
+
+def _range_depths_excl(t, funcs, classes, open_key='body_open', end_key='end'):
+    """함수별 최대 제어 블록 중첩(안쪽 함수 본문은 빼고). classes: '{' 위치 -> func/flow/other."""
+    order = sorted(range(len(funcs)), key=lambda i: funcs[i][open_key])
+    parent = {}
+    stack = []
+    for i in order:
+        f = funcs[i]
+        while stack:
+            p = funcs[stack[-1]]
+            if p[open_key] < f[open_key] and f[end_key] < p[end_key]:
+                break
+            stack.pop()
+        parent[i] = stack[-1] if stack else None
+        stack.append(i)
+    children = collections.defaultdict(list)
+    for i, p in parent.items():
+        if p is not None:
+            children[p].append(i)
+    res = {}
+    for i, f in enumerate(funcs):
+        skip = sorted(((funcs[c][open_key], funcs[c][end_key]) for c in children[i]))
+        depth = 0
+        mx = 0
+        st = []
+        si = 0
+        pos = f[open_key] + 1
+        end = f[end_key]
+        while pos < end:
+            if si < len(skip) and pos == skip[si][0]:
+                pos = skip[si][1]
+                si += 1
+                continue
+            ch = t[pos]
+            if ch == '{':
+                c = classes.get(pos, 'other')
+                st.append(c)
+                if c in ('flow', 'func'):
+                    depth += 1
+                    if depth > mx:
+                        mx = depth
+            elif ch == '}':
+                if st:
+                    c = st.pop()
+                    if c in ('flow', 'func'):
+                        depth -= 1
+            pos += 1
+        res[i] = mx
+    return res
+
+def _split_params_generic(seg, openers='([{<', closers=')]}>'):
+    parts = []
+    depth = 0
+    cur = []
+    i = 0
+    while i < len(seg):
+        c = seg[i]
+        if c in openers:
+            depth += 1
+        elif c in closers:
+            if depth > 0:
+                depth -= 1
+        elif c == ',' and depth == 0:
+            parts.append(''.join(cur))
+            cur = []
+            i += 1
+            continue
+        cur.append(c)
+        i += 1
+    parts.append(''.join(cur))
+    return [p.strip() for p in parts if p.strip()]
+
+def _count_js_params(t, f):
+    if f['kind'] == 'arrow' and t[f['params_open']] != '(':
+        seg = t[f['params_open']:f['params_close']].strip()
+        return 1 if seg else 0
+    ps = _split_params_generic(t[f['params_open'] + 1:f['params_close']])
+    n = 0
+    for p in ps:
+        s = re.sub('^(?:(?:public|private|protected|readonly)\\s+)+', '', p.strip())
+        if re.match('^this\\s*[?:]', s):
+            continue
+        if s:
+            n += 1
+    return n
+
+def _count_rs_params(t, f):
+    ps = _split_params_generic(t[f['params_open'] + 1:f['params_close']])
+    n = 0
+    for p in ps:
+        s = p.strip()
+        if s in ('self', '&self', '&mut self', 'mut self'):
+            continue
+        if re.match("^(?:&\\s*)?(?:'\\w+\\s+)?(?:mut\\s+)?self$", s):
+            continue
+        if s:
+            n += 1
+    return n
+
+def _count_py_params(ptext):
+    ps = _split_params_generic(ptext, '([{', ')]}')
+    n = 0
+    for p in ps:
+        s = p.strip()
+        if s in ('self', 'cls', '*', '/'):
+            continue
+        if s.startswith('*'):
+            s = s.lstrip('*')
+        if not s:
+            continue
+        n += 1
+    return n
+
+def _inside_spans(pos, spans):
+    for a, b in spans:
+        if a <= pos < b:
+            return True
+    return False
+RE_JS_DEC = re.compile('\\b(?:if|for|while|case|catch)\\b|&&|\\|\\||\\?\\?')
+RE_RS_DEC = re.compile('\\b(?:if|for|while|loop|match)\\b|&&|\\|\\||=>|(?<=[\\w\\)\\]])[?](?=\\s*[;,\\)\\.\\]\\}])')
+RE_PY_DEC = re.compile('\\b(?:if|elif|for|while|except|and|or)\\b')
+
+def _js_decision_hits(t):
+    hits = [m.start() for m in RE_JS_DEC.finditer(t)]
+    for m in re.finditer('\\?', t):
+        i = m.start()
+        if i > 0 and t[i - 1] == '?':
+            continue
+        if i + 1 < len(t) and t[i + 1] in '?.':
+            continue
+        if i + 1 < len(t) and t[i + 1] == ':':
+            continue
+        hits.append(i)
+    hits.sort()
+    return hits
+
+def _rs_decision_hits(t):
+    return sorted((m.start() for m in RE_RS_DEC.finditer(t)))
+
+def _py_decision_hits(t):
+    return sorted((m.start() for m in RE_PY_DEC.finditer(t)))
+
+def _function_own_counts(funcs, spans, hits):
+    """funcs: list of (start, end) char offsets. 반환: 각 함수의 직계 자식 본문을 뺀 결정점 수."""
+    n = len(funcs)
+    order = sorted(range(n), key=lambda i: (funcs[i][0], -funcs[i][1]))
+    children = [[] for _ in range(n)]
+    stack = []
+    for i in order:
+        a, b = funcs[i]
+        while stack and (not (funcs[stack[-1]][0] <= a and b <= funcs[stack[-1]][1])):
+            stack.pop()
+        if stack:
+            children[stack[-1]].append(i)
+        stack.append(i)
+    raw = [bisect.bisect_left(hits, b) - bisect.bisect_left(hits, a) for a, b in funcs]
+    total = [0] * n
+    for i in sorted(range(n), key=lambda i: funcs[i][1] - funcs[i][0]):
+        t = raw[i]
+        for c in children[i]:
+            t -= total[c]
+        total[i] = t
+    return total
+# 세 언어 함수 레코드 수집 (길이·중첩·복잡도·매개변수)
+FUNCS = []
+for _k in sorted(JS_FILES):
+    _v = JS_FILES[_k]
+    _t = _v['masked']
+    _fs = scan_js_functions(_t)
+    if not _fs:
+        continue
+    _hits = _js_decision_hits(_t)
+    _spans = [(f['body_open'], f['end']) for f in _fs]
+    _own = _function_own_counts(_spans, None, _hits)
+    _classes = js_brace_classes(_t, _fs)
+    _depths = _range_depths_excl(_t, _fs, _classes)
+    for _i, _f in enumerate(_fs):
+        FUNCS.append(dict(lang='JS', repo=_k[0], rel=_k[1], bucket=_v['bucket'], kind=_f['kind'], name=_f['name'] or '<anonymous>', sl=_f['start_line'], el=_f['end_line'], length=_f['end_line'] - _f['start_line'] + 1, depth=_depths[_i], cx=_own[_i] + 1, params=_count_js_params(_t, _f)))
+for _k in sorted(RS_FILES):
+    _v = RS_FILES[_k]
+    _t = _v['masked']
+    _fs = scan_rs_functions(_t)
+    if not _fs:
+        continue
+    _hits = _rs_decision_hits(_t)
+    _spans = [(f['body_open'], f['end']) for f in _fs]
+    _own = _function_own_counts(_spans, None, _hits)
+    _classes = rs_classes(_t, _fs)
+    _depths = _range_depths_excl(_t, _fs, _classes)
+    for _i, _f in enumerate(_fs):
+        _scope = 'test' if _v['bucket'] == 'test' or _inside_spans(_f['body_open'], _v['spans']) else 'prod'
+        FUNCS.append(dict(lang='RS', repo=_k[0], rel=_k[1], bucket=_scope, orig_bucket=_v['bucket'], kind='fn', name=_f['name'], sl=_f['start_line'], el=_f['end_line'], length=_f['end_line'] - _f['start_line'] + 1, depth=_depths[_i], cx=_own[_i] + 1, params=_count_rs_params(_t, _f)))
+for _k in sorted(PY_FILES):
+    _v = PY_FILES[_k]
+    _t = _v['masked']
+    _fs = scan_py_functions(_v['raw'], _t)
+    if not _fs:
+        continue
+    _hits = _py_decision_hits(_t)
+    _ls = [0]
+    for _j, _ch in enumerate(_t):
+        if _ch == '\n':
+            _ls.append(_j + 1)
+    _spans = [(_ls[f['start_line'] - 1], _ls[f['end_line']] if f['end_line'] < len(_ls) else len(_t)) for f in _fs]
+    _own = _function_own_counts(_spans, None, _hits)
+    for _i, _f in enumerate(_fs):
+        FUNCS.append(dict(lang='PY', repo=_k[0], rel=_k[1], bucket=_v['bucket'], kind='def', name=_f['name'], sl=_f['start_line'], el=_f['end_line'], length=_f['end_line'] - _f['start_line'] + 1, depth=_py_depth_excl(_t, _f, _fs), cx=_own[_i] + 1, params=_count_py_params(_f['params_text'])))
+FUNC_BY_LANG = {l: [f for f in FUNCS if f['lang'] == l] for l in ('JS', 'RS', 'PY')}
+F_PROD = {l: [f for f in FUNC_BY_LANG[l] if f['bucket'] == 'prod'] for l in ('JS', 'RS', 'PY')}
+
+# 출력 헬퍼
+def fmt_num(x):
+    if isinstance(x, float):
+        return str(int(x)) if x == int(x) else f'{x:.1f}'
+    return str(x)
+
+def med(vs):
+    n = len(vs)
+    if n == 0:
+        return 0
+    if n % 2:
+        return vs[n // 2]
+    return (vs[n // 2 - 1] + vs[n // 2]) / 2
+
+def pct(vs, p):
+    if not vs:
+        return 0
+    return vs[min(len(vs) - 1, int(len(vs) * p))]
+
+def dist_line(vs):
+    vs = sorted(vs)
+    return f'n {len(vs)} median {fmt_num(med(vs))} p90 {fmt_num(pct(vs, 0.9))} p99 {fmt_num(pct(vs, 0.99))} max {fmt_num(vs[-1] if vs else 0)}'
+
+def _thresh_line(vs, ths):
+    return ' '.join((f'>{t} {sum((1 for x in vs if x > t))}' for t in ths))
+
+def _ge_line(vs, ths):
+    return ' '.join((f'>={t} {sum((1 for x in vs if x >= t))}' for t in ths))
+# ---- 함수 수 ----
+print(f"[FUNC] JS/TS {len(FUNC_BY_LANG['JS'])} {dict(sorted(collections.Counter((f['kind'] for f in FUNC_BY_LANG['JS'])).items()))} by_bucket {sorted_counts(collections.Counter((f['bucket'] for f in FUNC_BY_LANG['JS'])))}")
+print(f"[FUNC] Rust {len(FUNC_BY_LANG['RS'])} {sorted_counts(collections.Counter((f['bucket'] for f in FUNC_BY_LANG['RS'])))} | Python {len(FUNC_BY_LANG['PY'])} {sorted_counts(collections.Counter((f['bucket'] for f in FUNC_BY_LANG['PY'])))} | all {len(FUNCS)} prod {sum((len(F_PROD[l]) for l in F_PROD))}")
+for _l in ('JS', 'RS', 'PY'):
+    _a = sorted((f['length'] for f in FUNC_BY_LANG[_l]))
+    _p = sorted((f['length'] for f in F_PROD[_l]))
+    # 함수 길이 분포와 상위
+    print(f'[LENGTH] {_l} all {dist_line(_a)} | {_thresh_line(_a, (40, 60, 100, 200))}')
+    print(f'[LENGTH] {_l} prod {dist_line(_p)} | {_thresh_line(_p, (40, 60, 100, 200))}')
+for _l in ('JS', 'RS', 'PY'):
+    for _f in sorted(F_PROD[_l], key=lambda f: (-f['length'], f['repo'], f['rel'], f['sl']))[:12]:
+        print(f"[LENGTH-TOP] {_l} {_f['length']} {_f['repo']}/{_f['rel']}:{_f['sl']} {_f['name']} cx={_f['cx']} d={_f['depth']} p={_f['params']}")
+for _l in ('JS', 'RS', 'PY'):
+    _a = collections.Counter((f['depth'] for f in FUNC_BY_LANG[_l]))
+    _p = collections.Counter((f['depth'] for f in F_PROD[_l]))
+    # 중첩 깊이 분포와 상위
+    print(f'[NEST] {_l} all {dict(sorted(_a.items()))} | prod {dict(sorted(_p.items()))} | >=5 all {sum((v for k, v in _a.items() if k >= 5))} prod {sum((v for k, v in _p.items() if k >= 5))} | >=6 all {sum((v for k, v in _a.items() if k >= 6))} prod {sum((v for k, v in _p.items() if k >= 6))} | max all {max(_a)} prod {max(_p)}')
+for _l in ('JS', 'RS', 'PY'):
+    for _f in sorted(F_PROD[_l], key=lambda f: (-f['depth'], -f['length'], f['repo'], f['rel'], f['sl']))[:10]:
+        print(f"[NEST-TOP] {_l} d={_f['depth']} {_f['repo']}/{_f['rel']}:{_f['sl']} {_f['name']} len={_f['length']} cx={_f['cx']}")
+for _l in ('JS', 'RS', 'PY'):
+    _sub = [f for f in FUNC_BY_LANG[_l] if f['bucket'] != 'prod' and f['depth'] >= 5]
+    for _f in sorted(_sub, key=lambda f: (-f['depth'], -f['length'], f['repo'], f['rel'], f['sl']))[:5]:
+        print(f"[NEST-TOP-NONPROD] {_l} d={_f['depth']} {_f['bucket']} {_f['repo']}/{_f['rel']}:{_f['sl']} {_f['name']} len={_f['length']}")
+for _l in ('JS', 'RS', 'PY'):
+    _a = collections.Counter((f['params'] for f in FUNC_BY_LANG[_l]))
+    _p = collections.Counter((f['params'] for f in F_PROD[_l]))
+    _ths = (4, 5, 6) if _l != 'RS' else (4, 5, 7)
+    # 매개변수 개수 분포와 상위
+    print(f'[PARAMS] {_l} all {dict(sorted(_a.items()))} | prod {dict(sorted(_p.items()))} | ' + ' '.join((f'>={t} all {sum((v for k, v in _a.items() if k >= t))} prod {sum((v for k, v in _p.items() if k >= t))}' for t in _ths)) + f' | max {max(_a)}')
+for _l in ('JS', 'RS', 'PY'):
+    for _f in sorted(F_PROD[_l], key=lambda f: (-f['params'], -f['length'], f['repo'], f['rel'], f['sl']))[:8]:
+        print(f"[PARAMS-TOP] {_l} p={_f['params']} {_f['repo']}/{_f['rel']}:{_f['sl']} {_f['name']} len={_f['length']} cx={_f['cx']}")
+TMA_ALLOWS = []
+for _k in sorted(RS_FILES):
+    _lines = RS_FILES[_k]['raw'].split('\n')
+    for _i, _line in enumerate(_lines):
+        if 'too_many_arguments' in _line:
+            TMA_ALLOWS.append(f'{_k[0]}/{_k[1]}:{_i + 1}')
+print(f'[PARAMS-ALLOW] clippy::too_many_arguments {len(TMA_ALLOWS)} {TMA_ALLOWS}')
+for _l in ('JS', 'RS', 'PY'):
+    _a = sorted((f['cx'] for f in FUNC_BY_LANG[_l]))
+    _p = sorted((f['cx'] for f in F_PROD[_l]))
+    # 결정점 + 1 복잡도 근사
+    print(f'[CX] {_l} all {dist_line(_a)} | {_ge_line(_a, (10, 15, 25, 40))}')
+    print(f'[CX] {_l} prod {dist_line(_p)} | {_ge_line(_p, (10, 15, 25, 40))}')
+for _l in ('JS', 'RS', 'PY'):
+    for _f in sorted(F_PROD[_l], key=lambda f: (-f['cx'], -f['length'], f['repo'], f['rel'], f['sl']))[:12]:
+        print(f"[CX-TOP] {_l} cx={_f['cx']} len={_f['length']} {_f['repo']}/{_f['rel']}:{_f['sl']} {_f['name']} d={_f['depth']} p={_f['params']}")
+for _l in ('JS', 'RS', 'PY'):
+    _files = {'JS': JS_FILES, 'RS': RS_FILES, 'PY': PY_FILES}[_l]
+    _plines = sum((v['lines'] for v in _files.values() if v['bucket'] == 'prod'))
+    _dec = sum((f['cx'] - 1 for f in F_PROD[_l]))
+    print(f'[CX-DENSITY] {_l} prod_funcs {len(F_PROD[_l])} decisions {_dec} prod_lines {_plines} per1k {(round(_dec * 1000 / _plines, 1) if _plines else 0)}')
+_FILE_ROWS = []
+for _k, _text in CODE.items():
+    _nl = count_lines(_text)
+    _nb = len(_text.encode('utf-8'))
+    _FILE_ROWS.append((_nl, _nb, _k[0], _k[1], FILES[_k], pathlib.Path(_k[1]).suffix.lower()))
+_FILE_LINES = sorted((r[0] for r in _FILE_ROWS))
+# ===== 2) 파일 크기·줄 수 =====
+print(f'[FILES] code {len(_FILE_ROWS)} lines {code_lines} bytes_norm {code_bytes} | median {fmt_num(med(_FILE_LINES))} p90 {pct(_FILE_LINES, 0.9)} p99 {pct(_FILE_LINES, 0.99)} max {_FILE_LINES[-1]} | ' + ' '.join((f'>{t} {sum((1 for x in _FILE_LINES if x > t))}' for t in (300, 500, 800, 1000, 1500, 2000))))
+for _b in ('prod', 'test', 'script', 'demo'):
+    _bl = sorted((r[0] for r in _FILE_ROWS if r[4] == _b))
+    print(f'[FILES-BUCKET] {_b} n {len(_bl)} median {fmt_num(med(_bl))} max {_bl[-1]} | ' + ' '.join((f'>{t} {sum((1 for x in _bl if x > t))}' for t in (500, 1000, 2000))))
+for _suf, _nm in (('.ts', 'TS'), ('.tsx', 'TSX'), ('.js', 'JS'), ('.mjs', 'MJS'), ('.jsx', 'JSX'), ('.rs', 'Rust'), ('.py', 'Python'), ('.html', 'HTML'), ('.astro', 'Astro')):
+    _sl = sorted((r[0] for r in _FILE_ROWS if r[5] == _suf))
+    if _sl:
+        print(f'[FILES-EXT] {_nm} n {len(_sl)} lines {sum(_sl)} median {fmt_num(med(_sl))} max {_sl[-1]} >500 {sum((1 for x in _sl if x > 500))} >1000 {sum((1 for x in _sl if x > 1000))}')
+for _r in sorted(_FILE_ROWS, key=lambda r: (-r[0], r[2], r[3]))[:18]:
+    print(f'[FILES-TOP] {_r[0]} lines {_r[1]} bytes {_r[4]} {_r[2]}/{_r[3]}')
+RE_NUM = re.compile('(?<![\\w$.])-?(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|\\d[\\d_]*(?:\\.\\d[\\d_]*)?(?:[eE][+-]?\\d+)?)n?(?![\\w$])')
+TRIVIAL = (0, 1, 2, -1, 0.0, 1.0, -1.0)
+
+def _parse_num(s):
+    s = s.strip().replace('_', '')
+    neg = s.startswith('-')
+    v = s.lstrip('-')
+    try:
+        if v.lower().startswith('0x'):
+            x = int(v, 16)
+        elif v.lower().startswith('0b'):
+            x = int(v, 2)
+        elif v.lower().startswith('0o'):
+            x = int(v, 8)
+        elif '.' in v or 'e' in v.lower():
+            x = float(v)
+        else:
+            x = int(v)
+        return -x if neg else x
+    except ValueError:
+        return None
+RE_CONST_JS = re.compile('^\\s*(?:export\\s+)?(?:const|let|var)\\s+[A-Za-z_$][\\w$]*\\s*(?::[^=]+)?=\\s*-?[0-9][\\d_\\.eExXbBoOn]*\\s*;?\\s*(?://.*)?$')
+RE_CONST_RS = re.compile('^\\s*(?:pub(?:\\([^)]*\\))?\\s+)?(?:const|static)\\s+[A-Za-z_]\\w*\\s*:[^=]+=\\s*-?[0-9][\\d_\\.eExXbBoOn]*(?:[uif]\\d*(?:size)?)?\\s*;')
+RE_CONST_PY = re.compile('^[A-Z][A-Z0-9_]*\\s*(?::[^=]+)?=\\s*-?[0-9][\\d_\\.eExXbBoOn]*\\s*(?:#.*)?$')
+MAGIC = {}
+for _l, _files, _cre in (('JS', JS_FILES, RE_CONST_JS), ('RS', RS_FILES, RE_CONST_RS), ('PY', PY_FILES, RE_CONST_PY)):
+    _total = collections.Counter()
+    _cand = collections.Counter()
+    _const = collections.Counter()
+    _vals = collections.Counter()
+    _byfile = collections.Counter()
+    for _k in sorted(_files):
+        _v = _files[_k]
+        _t = _v['masked']
+        _rawlines = _v['raw'].split('\n')
+        _lines = _t.split('\n')
+        _b = _v['bucket']
+        _spans = _v.get('spans', []) if _l == 'RS' else []
+        for _m in RE_NUM.finditer(_t):
+            _val = _parse_num(_m.group(0))
+            if _val is None:
+                continue
+            _b = 'test' if _v['bucket'] == 'test' or (_spans and _inside_spans(_m.start(), _spans)) else _v['bucket']
+            _total[_b] += 1
+            if _val in TRIVIAL:
+                continue
+            _cand[_b] += 1
+            _ln = _t.count('\n', 0, _m.start())
+            if _cre.match(_rawlines[_ln]):
+                _const[_b] += 1
+            elif _b in ('prod', 'script'):
+                _vals[_val] += 1
+                _byfile[_k] += 1
+    MAGIC[_l] = dict(total=_total, cand=_cand, const=_const, vals=_vals, byfile=_byfile)
+    _ps = ('prod', 'script')
+    _pt = sum((_total[b] for b in _ps))
+    _pc = sum((_cand[b] for b in _ps))
+    _pk = sum((_const[b] for b in _ps))
+    # ===== 3) 매직 넘버 — 숫자 리터럴과 명명 상수 =====
+    print(f'[MAGIC] {_l} numeric all {sum(_total.values())} {dict(sorted(_total.items()))} | prod+script {_pt} | magic_cand(excl 0/1/2/-1) all {sum(_cand.values())} prod+script {_pc} | named_const_literal prod+script {_pk} | inline_magic prod+script {_pc - _pk}')
+    print(f'[MAGIC-VALUES] {_l} top inline_values {[(k, v) for k, v in _vals.most_common(12)]}')
+    for _k, _n in _byfile.most_common(6):
+        print(f'[MAGIC-TOP] {_l} {_n} {_k[0]}/{_k[1]}')
+_prod_lines_repo = collections.Counter()
+for _k in sorted(JS_FILES):
+    if JS_FILES[_k]['bucket'] == 'prod':
+        _prod_lines_repo[_k[0]] += JS_FILES[_k]['lines']
+for _k in sorted(RS_FILES):
+    if RS_FILES[_k]['bucket'] == 'prod':
+        _prod_lines_repo[_k[0]] += RS_FILES[_k]['lines']
+for _k in sorted(PY_FILES):
+    if PY_FILES[_k]['bucket'] == 'prod':
+        _prod_lines_repo[_k[0]] += PY_FILES[_k]['lines']
+_inline_by_repo = collections.Counter()
+for _l in ('JS', 'RS', 'PY'):
+    _files = {'JS': JS_FILES, 'RS': RS_FILES, 'PY': PY_FILES}[_l]
+    for _k, _n in MAGIC[_l]['byfile'].items():
+        if _files[_k]['bucket'] == 'prod':
+            _inline_by_repo[_k[0]] += _n
+for _r in sorted(_prod_lines_repo, key=lambda r: (-round(_inline_by_repo[r] * 1000 / _prod_lines_repo[r], 1) if _prod_lines_repo[r] else 0, r)):
+    if _prod_lines_repo[_r]:
+        print(f'[MAGIC-DENSITY] {_r} inline_magic {_inline_by_repo[_r]} prod_lines {_prod_lines_repo[_r]} per1k {round(_inline_by_repo[_r] * 1000 / _prod_lines_repo[_r], 1)}')
+RE_JS_TIMER = re.compile('\\b(setTimeout|setInterval)\\s*\\([^\\n;]*?,\\s*(-?\\d[\\d_]*(?:\\.\\d+)?)\\s*\\)')
+RE_JS_TMO = re.compile('\\b(?:timeout|timeoutMs|delay|interval|retryDelay|maxDelay|minDelay)\\s*[:=]\\s*(-?\\d[\\d_]*(?:\\.\\d+)?)\\b', re.I)
+RE_RS_DUR = re.compile('Duration::from_(nanos|micros|millis|secs|mins|hours)\\s*\\(\\s*(-?\\d[\\d_]*)\\s*\\)')
+RE_PY_SLEEP = re.compile('\\b(?:time\\.sleep|sleep)\\s*\\(\\s*(-?\\d[\\d_]*(?:\\.\\d+)?)\\s*\\)')
+RE_PY_TMO = re.compile('\\btimeout\\s*=\\s*(-?\\d[\\d_]*(?:\\.\\d+)?)')
+TMO = {}
+_tmo = collections.Counter()
+_js_timer_sites = []
+_js_tmo_sites = []
+for _k in sorted(JS_FILES):
+    _v = JS_FILES[_k]
+    _t = _v['masked']
+    _raw = _v['raw'].split('\n')
+    for _m in RE_JS_TIMER.finditer(_t):
+        _ln = _t.count('\n', 0, _m.start()) + 1
+        _tmo['js_timer:' + _v['bucket']] += 1
+        _js_timer_sites.append((_v['bucket'], _k[0], _k[1], _ln, _raw[_ln - 1].strip()))
+    for _m in RE_JS_TMO.finditer(_t):
+        _ln = _t.count('\n', 0, _m.start()) + 1
+        _tmo['js_timeout:' + _v['bucket']] += 1
+        _js_tmo_sites.append((_v['bucket'], _k[0], _k[1], _ln, _raw[_ln - 1].strip()))
+_rs_dur_const = _rs_dur_inline = 0
+_rs_dur_sites = []
+for _k in sorted(RS_FILES):
+    _v = RS_FILES[_k]
+    _t2 = _v['masked']
+    _raw = _v['raw'].split('\n')
+    _lines = _t2.split('\n')
+    for _m in RE_RS_DUR.finditer(_t2):
+        _ln = _t2.count('\n', 0, _m.start()) + 1
+        _is_test = _v['bucket'] == 'test' or _inside_spans(_m.start(), _v['spans'])
+        _tmo['rs_duration:' + ('test' if _is_test else 'prod')] += 1
+        if not _is_test:
+            if RE_CONST_RS.match(_raw[_ln - 1]) or re.search('\\bconst\\s+[A-Z_]+\\s*:', _raw[_ln - 1]):
+                _rs_dur_const += 1
+            else:
+                _rs_dur_inline += 1
+            _rs_dur_sites.append((_k[0], _k[1], _ln, _raw[_ln - 1].strip()))
+_py_sleep_sites = []
+_py_tmo_sites = []
+for _k in sorted(PY_FILES):
+    _v = PY_FILES[_k]
+    _t2 = _v['masked']
+    _raw = _v['raw'].split('\n')
+    for _m in RE_PY_SLEEP.finditer(_t2):
+        _ln = _t2.count('\n', 0, _m.start()) + 1
+        _tmo['py_sleep:' + _v['bucket']] += 1
+        _py_sleep_sites.append((_v['bucket'], _k[0], _k[1], _ln, _raw[_ln - 1].strip()))
+    for _m in RE_PY_TMO.finditer(_t2):
+        _ln = _t2.count('\n', 0, _m.start()) + 1
+        _tmo['py_timeout:' + _v['bucket']] += 1
+        _py_tmo_sites.append((_v['bucket'], _k[0], _k[1], _ln, _raw[_ln - 1].strip()))
+# ---- 타임아웃·지연 리터럴 분포와 사이트 ----
+print(f"[TIMEOUT] JS timer {_tmo['js_timer:prod'] + _tmo['js_timer:script'] + _tmo['js_timer:test'] + _tmo['js_timer:demo']} {dict(sorted(((k.split(':')[1], v) for k, v in _tmo.items() if k.startswith('js_timer:'))))} | JS timeout/delay literal {sum((v for k, v in _tmo.items() if k.startswith('js_timeout:')))} {dict(sorted(((k.split(':')[1], v) for k, v in _tmo.items() if k.startswith('js_timeout:'))))}")
+print(f"[TIMEOUT] Rust Duration {_tmo['rs_duration:prod'] + _tmo['rs_duration:test']} {dict(sorted(((k.split(':')[1], v) for k, v in _tmo.items() if k.startswith('rs_duration:'))))} | prod named-const {_rs_dur_const} inline {_rs_dur_inline} | Python sleep {sum((v for k, v in _tmo.items() if k.startswith('py_sleep:')))} {dict(sorted(((k.split(':')[1], v) for k, v in _tmo.items() if k.startswith('py_sleep:'))))} | Python timeout= {sum((v for k, v in _tmo.items() if k.startswith('py_timeout:')))} {dict(sorted(((k.split(':')[1], v) for k, v in _tmo.items() if k.startswith('py_timeout:'))))}")
+for _s in [s for s in _js_timer_sites if s[0] == 'prod'][:25]:
+    print(f'[TIMEOUT-SITE] JS-timer {_s[1]}/{_s[2]}:{_s[3]} :: {_s[4][:120]}')
+for _s in [s for s in _js_tmo_sites if s[0] == 'prod'][:25]:
+    print(f'[TIMEOUT-SITE] JS-timeout {_s[1]}/{_s[2]}:{_s[3]} :: {_s[4][:120]}')
+for _s in _rs_dur_sites[:20]:
+    print(f'[TIMEOUT-SITE] RS-duration {_s[0]}/{_s[1]}:{_s[2]} :: {_s[3][:120]}')
+for _s in [s for s in _py_sleep_sites if s[0] in ('prod', 'script')][:10]:
+    print(f'[TIMEOUT-SITE] PY-sleep {_s[1]}/{_s[2]}:{_s[3]} :: {_s[4][:120]}')
+LONG = {}
+for _l, _files in (('JS', JS_FILES), ('RS', RS_FILES), ('PY', PY_FILES)):
+    _c120 = _c160 = _c200 = _all_lines = 0
+    _byfile = collections.Counter()
+    _longest = (0, '', '', 0, '')
+    _rows = []
+    for _k in sorted(_files):
+        _raw = _files[_k]['raw']
+        _lines = _raw.split('\n')
+        _all_lines += count_lines(_raw)
+        for _i, _line in enumerate(_lines):
+            _len = len(_line)
+            if _len > 120:
+                _c120 += 1
+                _byfile[_k] += 1
+                _rows.append((_len, _k[0], _k[1], _i + 1, _line.strip()[:90]))
+            if _len > 160:
+                _c160 += 1
+            if _len > 200:
+                _c200 += 1
+            if _len > _longest[0]:
+                _longest = (_len, _k[0], _k[1], _i + 1, _line.strip()[:90])
+    LONG[_l] = (_c120, _c160, _c200, _all_lines, _byfile)
+    # ===== 5) 긴 줄·긴 메서드 체인 =====
+    print(f'[LINES] {_l} lines {_all_lines} >120 {_c120} >160 {_c160} >200 {_c200} | max {_longest[0]} {_longest[1]}/{_longest[2]}:{_longest[3]}')
+    _rows.sort(key=lambda r: (-r[0], r[1], r[2], r[3]))
+    for _r in _rows[:5]:
+        print(f'[LINES-TOP] {_l} {_r[0]} {_r[1]}/{_r[2]}:{_r[3]} :: {_r[4]}')
+    for _k, _n in _byfile.most_common(5):
+        print(f'[LINES-BYFILE] {_l} {_n} {_k[0]}/{_k[1]}')
+CHAIN = {}
+for _l, _files in (('JS', JS_FILES), ('RS', RS_FILES), ('PY', PY_FILES)):
+    _c5 = _c7 = 0
+    _byfile = collections.Counter()
+    _rows = []
+    for _k in sorted(_files):
+        _t = _files[_k]['masked']
+        _rawlines = _files[_k]['raw'].split('\n')
+        for _i, _line in enumerate(_t.split('\n')):
+            if _l == 'JS':
+                _n = len(re.findall('\\??\\.[A-Za-z_$][\\w$]*', _line))
+            else:
+                _n = len(re.findall('\\.[A-Za-z_]\\w*\\s*\\(', _line))
+            if _n >= 5:
+                _c5 += 1
+                _byfile[_k] += 1
+                _rows.append((_n, _k[0], _k[1], _i + 1, _rawlines[_i].strip()[:90]))
+            if _n >= 7:
+                _c7 += 1
+    CHAIN[_l] = (_c5, _c7, _byfile)
+    print(f'[CHAIN] {_l} lines>={5} {_c5} lines>={7} {_c7}')
+    _rows.sort(key=lambda r: (-r[0], r[1], r[2], r[3]))
+    for _r in _rows[:5]:
+        print(f'[CHAIN-TOP] {_l} {_r[0]} {_r[1]}/{_r[2]}:{_r[3]} :: {_r[4]}')
+    for _k, _n in _byfile.most_common(4):
+        print(f'[CHAIN-BYFILE] {_l} {_n} {_k[0]}/{_k[1]}')
+REPO_ROWS = []
+for _r in REPOS:
+    _files_n = sum((1 for k in CODE if k[0] == _r))
+    _lines_n = sum((count_lines(CODE[k]) for k in CODE if k[0] == _r))
+    _pf = [f for f in FUNCS if f['repo'] == _r and f['bucket'] == 'prod']
+    _plen = sorted((f['length'] for f in _pf))
+    _maxd = max((f['depth'] for f in _pf), default=0)
+    _cx15 = sum((1 for f in _pf if f['cx'] >= 15))
+    _magic = _inline_by_repo.get(_r, 0)
+    _pl = _prod_lines_repo.get(_r, 0)
+    _l120 = sum((LONG['JS'][4].get(k, 0) for k in JS_FILES if k[0] == _r)) + sum((LONG['RS'][4].get(k, 0) for k in RS_FILES if k[0] == _r)) + sum((LONG['PY'][4].get(k, 0) for k in PY_FILES if k[0] == _r))
+    REPO_ROWS.append(dict(repo=_r, files=_files_n, lines=_lines_n, prod_lines=_pl, fn=len(_pf), med=med(_plen) if _plen else 0, p90=pct(_plen, 0.9) if _plen else 0, gt50=sum((1 for x in _plen if x > 50)), maxdepth=_maxd, cx15=_cx15, magic_per1k=round(_magic * 1000 / _pl, 1) if _pl else 0.0, l120=_l120))
+for _d in REPO_ROWS:
+    print(f"[REPO] {_d['repo']:28s} files {_d['files']:3d} lines {_d['lines']:6d} prod_lines {_d['prod_lines']:6d} fn {_d['fn']:5d} med {fmt_num(_d['med']):>5s} p90 {fmt_num(_d['p90']):>5s} >50 {_d['gt50']:3d} maxd {_d['maxdepth']} cx15 {_d['cx15']:3d} magic1k {_d['magic_per1k']:5.1f} long120 {_d['l120']:4d}")
+# ===== 7) 검토 후보 — (판정, repo, rel, line, token, note) =====
+CANDIDATES = [
+    # ---- P2: 구조 개선 가치가 뚜렷한 곳 ----
+    ('P2', 'spec-studio', 'apps/web/src/App.tsx', 127, 'export default function App()', '한 함수가 1,628줄(저장소 최장) — useState 28·useEffect 9·cx 118. 파일 전체가 App 컴포넌트 하나'),
+    ('P2', 'spec-studio', 'packages/core/src/project.ts', 353, 'function executeActive(', 'executeActive 864줄·cx 178·분기 177 — 커맨드 디스패치 전체가 한 함수'),
+    ('P2', 'damon-agent-core', 'src/rpc.rs', 701, 'async fn dispatch(', 'dispatch 1,909줄·cx 504·depth 7 — 148개 => arm을 한 함수 안 인라인 처리'),
+    ('P2', 'damon-agent-core', 'src/channel.rs', 879, 'async fn handle_command(', 'handle_command 627줄·cx 126·depth 7 — !명령 처리기 한 함수에 전체 분기'),
+    ('P2', 'confluence-export-desktop', 'src-tauri/src/exporter/mod.rs', 49, 'pub async fn run_export(', 'run_export 444줄·cx 104·depth 7·매개변수 6개 — 내보내기 파이프라인 단일 함수'),
+    ('P2', 'damon-agent-core', 'src/store.rs', 493, 'pub async fn open(', 'Store::open 645줄·cx 84 — 스키마 마이그레이션+초기화가 한 함수'),
+    ('P2', 'agent-lounge', 'core/http.ts', 293, 'export async function handleFetch(', 'handleFetch 366줄·cx 239(저장소 최고) — HTTP 라우팅 전체가 한 함수'),
+    ('P2', 'ballroom', 'src/http.ts', 49, 'async function handle(req: IncomingMessage', 'handle 370줄·cx 152 — REST 라우트 전부가 중첩 if 체인 안'),
+    ('P2', 'assignment-map', 'web/src/views/Opportunities.jsx', 154, 'export default function Opportunities(', 'Opportunities 586줄·cx 147 — 목록 뷰 필터·정렬·상태가 한 컴포넌트'),
+    ('P2', 'confluence-studio', 'src/components/ChatPanel.tsx', 30, 'export function ChatPanel()', 'ChatPanel 447줄·cx 62 — 채팅 스트리밍·상태·폼 전체가 한 컴포넌트'),
+    ('P2', 'sqlite-graph-mcp', 'src/indexer.ts', 851, 'function indexCodeFileHeuristic(', 'indexCodeFileHeuristic 164줄·cx 52·depth 6(for→while→if→if→for→if) — 저장소 최고 중첩'),
+    ('P2', 'damon-agent-core', 'src/slack.rs', 462, 'async fn recv(&self) -> anyhow::Result<Option<Incoming>>', 'Slack recv() 146줄·depth 7 — loop 안 match 3중첩에 재연결/파싱/디스패치가 섞임'),
+    ('P2', 'damon-agent-core', 'src/patch/anchor.rs', 115, 'fn anchor_one(', 'anchor_one 매개변수 9개(저장소 최다) — 바로 위 114줄에 #[allow(clippy::too_many_arguments)]'),
+    ('P2', 'agent-eye', 'src/metrics/action-truth.ts', 121, 'timeout: 2_500', '클릭 타임아웃 2_500ms 인라인 리터럴 — 호출마다 다른 값(2_500·3_000·1_000)이 흩어져 있음'),
+    ('P2', 'damon-agent-core', 'src/rpc.rs', 3535, 'json!({"name": "session.create"', '한 줄 1,177자 — rpc_methods()의 스키마 JSON을 한 줄에 밀어 넣음(저장소 최장 줄)'),
+    ('P2', 'damon-agent-core', 'src/ui.html', 1, '<!DOCTYPE html>', 'ui.html 6,033줄·249,774바이트(저장소 최대 파일) — CSS·JS 인라인 UI 한 파일'),
+
+    # ---- P3: 위생·낮은 가치 ----
+    ('P3', 'confluence-studio', 'src/components/JobsPanel.tsx', 85, 'export function JobsPanel(', 'JobsPanel 628줄 — 목록·폼·진행률 UI가 한 컴포넌트'),
+    ('P3', 'spec-studio', 'apps/web/src/components/GraphView.tsx', 75, 'export function GraphView(props: GraphViewProps)', 'GraphView 522줄·cx 51 — 그래프 렌더링·인터랙션 한 컴포넌트'),
+    ('P3', 'spec-studio', 'apps/web/src/components/PublishModal.tsx', 74, 'export function PublishModal({', 'PublishModal 462줄·cx 39 — 게시 마법사 한 컴포넌트'),
+    ('P3', 'agent-lounge', 'web/src/components/Composer.tsx', 62, 'export function Composer(', 'Composer 430줄 — 입력·첨부·프리뷰·키 처리 한 컴포넌트'),
+    ('P3', 'spec-studio', 'apps/daemon/src/server.ts', 272, 'export async function startDaemon(', 'startDaemon 405줄·cx 113 — 서버 생성·라우팅·종료가 한 함수'),
+    ('P3', 'agent-eye', 'src/cli.ts', 160, 'export async function runCli(', 'runCli 212줄·cx 111 — CLI 서브커맨드 전체 분기'),
+    ('P3', 'damon-agent-core', 'src/bin/damon.rs', 272, 'async fn main() -> anyhow::Result<()>', 'CLI main 348줄·cx 108·depth 6 — 서브커맨드 처리 전체가 main'),
+    ('P3', 'damon-agent-core', 'src/channel.rs', 1609, 'async fn run_turn(self: &Arc<Self>, ctx: TurnCtx<\'_>)', 'run_turn 343줄·depth 7 — 턴 실행 루프와 분기'),
+    ('P3', 'assignment-map', 'pipeline/shorts/generator.py', 1005, 'def main():', 'generator.py main 152줄·cx 31 — Python 프로덕션 최장 함수'),
+    ('P3', 'confluence-export-desktop', 'src/confluence_sync_tool/validation.py', 104, 'def validate_schedule(', 'validate_schedule 51줄·cx 32 — Python 프로덕션 최고 cx'),
+    ('P3', 'damon-chat-desk', 'src/lib/desk.ts', 2037, 'async respondPlan(', 'respondPlan 101줄·cx 40·depth 5'),
+    ('P3', 'proofshot', 'src/report.ts', 65, 'export function buildReportMarkdown(', 'buildReportMarkdown 156줄·cx 51·depth 5'),
+    ('P3', 'confluence-studio', 'src-tauri/src/confluence/convert.rs', 546, 'fn inline_storage(nodes: &[&Node]) -> String', 'inline_storage 73줄·depth 7 — 재귀 매치 안 중첩 if'),
+    ('P3', 'confluence-export-desktop', 'scripts/generate_icon_v2.py', 39, 'def build() -> bytes:', 'build 56줄·depth 8(스크립트 최고) — 픽셀 래스터 루프 8단 들여쓰기'),
+    ('P3', 'damon-agent-core', 'python/tests/test_client.py', 72, 'async def _handle(self, ws: Any, path: Optional[str] = None)', '_handle 135줄·depth 6 — 테스트용 가짜 WebSocket 핸들러'),
+    ('P3', 'damon-agent-core', 'src/rpc.rs', 3207, 'async fn drive_turn(', 'drive_turn 매개변수 7개(self 없음)'),
+    ('P3', 'damon-agent-core', 'src/store.rs', 2435, 'pub async fn create_project_full(', 'create_project_full self 제외 7개 — 2434줄 allow(too_many_arguments)'),
+    ('P3', 'damon-chat-desk', 'src/lib/demo.ts', 1116, 'private async *playBeats(', 'playBeats 매개변수 8개 — JS/TS 최다 매개변수'),
+    ('P3', 'assignment-map', 'pipeline/shorts/renderer.py', 688, 'def render(script, out_path', 'render 매개변수 9개 — Python 최다 매개변수'),
+    ('P3', 'spec-studio', 'packages/store/src/sqlite-store.ts', 1063, '#appendLog(', '#appendLog 252줄·cx 59·매개변수 6개'),
+    ('P3', 'agent-eye', 'src/browser.ts', 104, 'timeoutMs = 3_000', 'settle() 기본 타임아웃 3_000ms 인라인 — 같은 파일 88줄은 30_000'),
+    ('P3', 'damon-agent-core', 'src/slack.rs', 480, 'Duration::from_secs(60)', 'Slack 하트비트 타임아웃 60s 인라인 — 469줄 sleep 5s도 같은 함수'),
+    ('P3', 'damon-agent-core', 'src/api.rs', 424, 'Duration::from_secs(60)', '유휴 폴링 sleep 60s 인라인 — 명명 상수 아님'),
+    ('P3', 'harness-bench', 'src/git.ts', 100, 'timeoutMs: 180_000', 'git 명령 타임아웃 180s 인라인 — 155줄에 같은 값 반복'),
+    ('P3', 'mcp-dual', 'src/stdio.ts', 121, 'timeoutMs = 10_000', '기본 타임아웃 10_000ms — stdio.ts·shim.ts 4곳에 같은 리터럴'),
+    ('P3', 'assignment-map', 'pipeline/shorts/generator.py', 410, 'guard < 5000', '루프 안전 가드 5000 — 매직 넘버로 종료 조건을 고정'),
+    ('P3', 'agent-eye', 'src/extract.ts', 127, 'clip(label, 120)', 'clip(…, 120) — 같은 파일 120 리터럴 12곳 반복'),
+    ('P3', 'spec-studio', 'test/e2e/w_rich.py', 12, "page.get_by_role('button'", '한 줄 816자 — 세미콜론으로 문장 10개 이상을 한 줄에 이어 붙임(저장소 최장 줄)'),
+    ('P3', 'spec-studio', 'apps/web/src/components/DocPanel.tsx', 743, '<section className="rich-editor">', '한 줄 1,166자 JSX — 에디터 한 화면을 한 줄에'),
+    ('P3', 'agent-lounge', 'core/http.ts', 599, 'if (rest === "/messages" && method === "GET")', '한 줄 247자 — if 안에 assert·json·ownerMessages 호출을 세미콜론으로 몰아넣음'),
+    ('P3', 'agent-lounge', 'core/service.ts', 1417, 'product_self_declared', '한 줄 283자 — 객체 필드 12개를 한 줄 반환'),
+    ('P3', 'damon-agent-core', 'src/store.rs', 1, 'use rusqlite::OptionalExtension;', '파일 4,688줄(198,387바이트) — state·migration·query·FTS·프로젝트가 한 모듈'),
+    ('P3', 'damon-agent-core', 'tests/rpc.rs', 1, 'Wire-protocol v2 surface tests', '파일 6,018줄(212,854바이트) — RPC 표면 테스트 단일 파일'),
+    ('P3', 'damon-agent-core', 'src/rpc.rs', 1, '//!', '파일 3,960줄 — dispatch·run_turn·drive_turn·rpc_methods 등 RPC 전부'),
+    ('P3', 'agent-lounge', 'core/service.ts', 1, '런타임 공통 RoomService', '파일 2,697줄·181,197바이트 — 세 런타임 공통 서비스 한 파일'),
+    ('P3', 'confluence-export-desktop', 'src/confluence_sync_tool/gui.py', 1, 'from __future__ import annotations', '파일 1,867줄 — Qt UI 전체(빌드·일정·에디터)가 한 파일'),
+
+    # ---- FP: 정당한 예외·오탐·측정 구조상 착시 ----
+    ('FP', 'Classy', 'public/js/RTC_Multiconnection.js', 1, "'use strict';", 'vendored WebRTC 번들 2,386줄 — 외부 코드, 분석용 JS에서 제외(EP 57~63 규칙). 파일 크기 상위에만 잡힘'),
+    ('FP', 'Classy', 'public/js/RTC_Socket.js', 1, '/*!', 'vendored WebRTC 번들 2,057줄 — 같은 이유로 분석 제외'),
+    ('FP', 'damon-agent-core', 'src/relay-client.js', 34, '(function (global) {', '클래식 스크립트 전체를 감싸는 IIFE 790줄 — 파일 분할 대신 전역 노출용 래퍼(내부 함수 중첩은 각자 측정)'),
+    ('FP', 'damon-agent-core', 'src/stream-reveal.js', 14, '(function (global) {', '같은 클래식 스크립트 래퍼 438줄 — MIT 포팅 코드, 헤더에 출처 명시'),
+    ('FP', 'damon-agent-core', 'src/bin/damon.rs', 672, '86_400', 'secs % 86_400, time / 3600 — 초→일·시 변환의 자명한 단위 상수'),
+    ('FP', 'damon-agent-core', 'python/src/damon_agent/client.py', 397, '0xE1 << 120', 'GF(2^128) AES 곱셈 상수 — 알고리즘 정의 상수'),
+    ('FP', 'confluence-studio', 'src-tauri/src/damon/client.rs', 41, 'HEALTH_PROBE_TIMEOUT', 'HEALTH_PROBE_TIMEOUT: Duration::from_millis(1500) — 이름 붙은 상수(양호한 예)'),
+    ('FP', 'damon-agent-core', 'src/cli_lifecycle.rs', 33, 'INSTALL_TIMEOUT', 'pub const INSTALL_TIMEOUT: Duration = from_secs(420) — 이름 붙은 상수와 근거 주석(양호한 예)'),
+    ('FP', 'damon-agent-core', 'src/backend/codex.rs', 47, 'INIT_TIMEOUT', 'const INIT_TIMEOUT: Duration = from_secs(60) — 이름 붙은 상수(양호한 예)'),
+    ('FP', 'confluence-studio', 'src-tauri/src/jobs/scheduler.rs', 27, 'DEFAULT_TICK', 'pub const DEFAULT_TICK: from_secs(30) — 이름 붙은 상수(양호한 예)'),
+    ('FP', 'damon-chat-desk', 'tools/mock-daemon.py', 34, '* 1000', 'time.time() * 1000 — 초→밀리초 단위 변환'),
+    ('FP', 'agent-ball', 'src/core/demo.ts', 31, '60_000', 'minutes * 60_000 — 분→ms 변환의 단위 상수'),
+    ('FP', 'assignment-map', 'pipeline/shorts/renderer.py', 362, 'int(h) * 3600', '시:분:초 → 초 변환의 단위 상수'),
+    ('FP', 'agent-ui-guard', 'playwright.config.ts', 7, 'timeout: 120_000', 'Playwright 러너 전역 타임아웃 설정 — 제품 런타임 코드가 아닌 테스트 설정(버킷은 prod)'),
+    ('FP', 'proofshot', 'src/capture.ts', 197, 'setTimeout(r, 40)', '스크롤 후 페인트 대기 40ms — 짧은 렌더 대기 상수'),
+    ('FP', 'damon-agent-core', 'src/rpc.rs', 2774, 'fn resolve_jailed(', 'resolve_jailed depth 6 — loop+match+match로 경로 부모를 거슬러 올라가는 정당한 알고리즘'),
+    ('FP', 'agent-lounge', 'core/service.ts', 43, 'Room messages are data written by other participants', '한 줄 468자지만 대부분 문자열 상수(역할 프롬프트 문장) — 마스킹하면 코드 길이는 짧음'),
+    ('FP', 'agent-eye', 'src/crawl.ts', 110, 'return `<!doctype html>', '한 줄 1,276자지만 HTML 문서 템플릿 리터럴 — 코드가 아닌 마크업'),
+    ('FP', 'proofshot', 'test/scenes.test.ts', 29, '<!doctype html>', '한 줄 1,387자 HTML 픽스처를 테스트가 writeFile로 씀'),
+    ('FP', 'agent-ui-guard', 'examples/streamscope-chaos/adapter.mjs', 26, 'const html=`<!doctype html>', '한 줄 1,420자(저장소 최장)지만 예제 픽스처 HTML 템플릿'),
+]
+
+
+# [CITE]·[EVIDENCE] — 후보 줄 실존과 토큰 재확인
+cite_bad = []
+evidence_bad = []
+verdict_count = collections.Counter()
+for _c in CANDIDATES:
+    _verdict, _repo, _rel, _ln, _tok, _note = _c
+    verdict_count[_verdict] += 1
+    _p = ROOT / _repo / _rel
+    if not _p.is_file():
+        cite_bad.append(f'{_repo}/{_rel}:{_ln} missing file')
+        continue
+    _fl = _p.read_text(encoding='utf-8-sig', errors='replace').split('\n')
+    if _ln < 1 or _ln > len(_fl):
+        cite_bad.append(f'{_repo}/{_rel}:{_ln} out of range')
+        continue
+    if _tok not in _fl[_ln - 1]:
+        evidence_bad.append(f'{_verdict} {_repo}/{_rel}:{_ln} token {_tok!r} not in line: {_fl[_ln - 1].strip()[:120]}')
+print(f"[CANDIDATES] total {len(CANDIDATES)} | P1 {verdict_count['P1']} P2 {verdict_count['P2']} P3 {verdict_count['P3']} FP {verdict_count['FP']} | actual {verdict_count['P1'] + verdict_count['P2'] + verdict_count['P3']} | cite_bad {len(cite_bad)} | evidence_bad {len(evidence_bad)}")
+for _b in cite_bad:
+    print(f'  [CITE-BAD] {_b}')
+for _b in evidence_bad:
+    print(f'  [EVIDENCE-BAD] {_b}')
+for _c in CANDIDATES:
+    print(f'[CITE] {_c[0]} {_c[1]}/{_c[2]}:{_c[3]} :: {_c[5]}')
+for _c in CANDIDATES:
+    _verdict, _repo, _rel, _ln, _tok, _note = _c
+    _fl = (ROOT / _repo / _rel).read_text(encoding='utf-8-sig', errors='replace').split('\n')
+    _ok = 1 <= _ln <= len(_fl) and _tok in _fl[_ln - 1]
+    print(f"[EVIDENCE] {('ok' if _ok else 'MISS')} {_repo}/{_rel}:{_ln} :: {_tok}")
+# ===== 8) [CHECK] — 스크립트가 계산한 지표의 고정 상수 어설션 =====
+checks = []
+
+def check(name, cond):
+    checks.append((name, bool(cond)))
+
+def _sum_items(d, key):
+    return sum((v for k, v in d.items() if k.startswith(key)))
+check('pinned_repos_29', len(REPOS) == 29)
+check('head_sha_verified_29', len(REPOS) - len(bad_pin) == 29)
+check('tracked_files_2948', tracked_total == 2948)
+check('nonvendor_entries_2731', sum(buckets.values()) + len(NONFILES) == 2731)
+check('code_files_1395', len(CODE) == 1395)
+check('code_lines_298487', code_lines == 298487)
+check('code_bytes_norm_12007733', code_bytes == 12007733)
+check('code_bytes_raw_12008007', code_bytes_raw == 12008007)
+check('js_files_1094', len(JS_ALL) == 1094)
+check('js_analysis_1092', len(JS_FILES) == 1092)
+check('rs_files_140', len(RS) == 140)
+check('py_files_80', len(PY) == 80)
+check('js_funcs_9600', len(FUNC_BY_LANG['JS']) == 9600)
+check('js_arrow_5010', sum((1 for f in FUNC_BY_LANG['JS'] if f['kind'] == 'arrow')) == 5010)
+check('js_function_3390', sum((1 for f in FUNC_BY_LANG['JS'] if f['kind'] == 'function')) == 3390)
+check('js_method_1200', sum((1 for f in FUNC_BY_LANG['JS'] if f['kind'] == 'method')) == 1200)
+check('js_prod_5171', len(F_PROD['JS']) == 5171)
+check('rs_funcs_2856', len(FUNC_BY_LANG['RS']) == 2856)
+check('rs_prod_1831', len(F_PROD['RS']) == 1831)
+check('py_funcs_802', len(FUNC_BY_LANG['PY']) == 802)
+check('py_prod_420', len(F_PROD['PY']) == 420)
+check('funcs_all_13258', len(FUNCS) == 13258)
+check('funcs_prod_7422', sum((len(F_PROD[l]) for l in F_PROD)) == 7422)
+check('len_js_all_med_9', med(sorted((f['length'] for f in FUNC_BY_LANG['JS']))) == 9)
+check('len_js_all_p90_38', pct(sorted((f['length'] for f in FUNC_BY_LANG['JS'])), 0.9) == 38)
+check('len_js_all_max_1628', max((f['length'] for f in FUNC_BY_LANG['JS'])) == 1628)
+check('len_js_prod_med_8', med(sorted((f['length'] for f in F_PROD['JS']))) == 8)
+check('len_js_prod_gt100_173', sum((1 for f in F_PROD['JS'] if f['length'] > 100)) == 173)
+check('len_js_prod_gt200_52', sum((1 for f in F_PROD['JS'] if f['length'] > 200)) == 52)
+check('len_rs_all_med_12', med(sorted((f['length'] for f in FUNC_BY_LANG['RS']))) == 12)
+check('len_rs_all_max_1909', max((f['length'] for f in FUNC_BY_LANG['RS'])) == 1909)
+check('len_rs_prod_gt100_55', sum((1 for f in F_PROD['RS'] if f['length'] > 100)) == 55)
+check('len_rs_prod_gt200_16', sum((1 for f in F_PROD['RS'] if f['length'] > 200)) == 16)
+check('len_py_all_med_8', med(sorted((f['length'] for f in FUNC_BY_LANG['PY']))) == 8)
+check('len_py_all_max_441', max((f['length'] for f in FUNC_BY_LANG['PY'])) == 441)
+check('len_py_prod_max_152', max((f['length'] for f in F_PROD['PY'])) == 152)
+check('longest_js_app_1628', max(F_PROD['JS'], key=lambda f: f['length'])['name'] == 'App')
+check('longest_rs_dispatch_1909', max(F_PROD['RS'], key=lambda f: f['length'])['name'] == 'dispatch')
+check('longest_py_main_152', max(F_PROD['PY'], key=lambda f: f['length'])['name'] == 'main')
+check('nest_js_max_6', max((f['depth'] for f in FUNC_BY_LANG['JS'])) == 6)
+check('nest_js_ge5_15', sum((1 for f in FUNC_BY_LANG['JS'] if f['depth'] >= 5)) == 15)
+check('nest_js_prod_ge5_12', sum((1 for f in F_PROD['JS'] if f['depth'] >= 5)) == 12)
+check('nest_js_depth6_indexer', [f['name'] for f in F_PROD['JS'] if f['depth'] == 6] == ['indexCodeFileHeuristic'])
+check('nest_rs_max_7', max((f['depth'] for f in FUNC_BY_LANG['RS'])) == 7)
+check('nest_rs_ge5_41', sum((1 for f in FUNC_BY_LANG['RS'] if f['depth'] >= 5)) == 41)
+check('nest_rs_ge6_13', sum((1 for f in FUNC_BY_LANG['RS'] if f['depth'] >= 6)) == 13)
+check('nest_rs_depth7_7', sum((1 for f in FUNC_BY_LANG['RS'] if f['depth'] == 7)) == 7)
+check('nest_py_max_8', max((f['depth'] for f in FUNC_BY_LANG['PY'])) == 8)
+check('nest_py_prod_max_5', max((f['depth'] for f in F_PROD['PY'])) == 5)
+check('nest_py_ge5_24', sum((1 for f in FUNC_BY_LANG['PY'] if f['depth'] >= 5)) == 24)
+check('nest_py_depth8_build', [f['name'] for f in FUNC_BY_LANG['PY'] if f['depth'] == 8] == ['build'])
+check('params_js_ge4_all_145', sum((1 for f in FUNC_BY_LANG['JS'] if f['params'] >= 4)) == 145)
+check('params_js_ge5_all_43', sum((1 for f in FUNC_BY_LANG['JS'] if f['params'] >= 5)) == 43)
+check('params_js_ge5_prod_37', sum((1 for f in F_PROD['JS'] if f['params'] >= 5)) == 37)
+check('params_js_max_8', max((f['params'] for f in FUNC_BY_LANG['JS'])) == 8)
+check('params_js_max_playBeats', [f['name'] for f in F_PROD['JS'] if f['params'] == 8] == ['playBeats'])
+check('params_rs_ge5_all_42', sum((1 for f in FUNC_BY_LANG['RS'] if f['params'] >= 5)) == 42)
+check('params_rs_ge7_all_6', sum((1 for f in FUNC_BY_LANG['RS'] if f['params'] >= 7)) == 6)
+check('params_rs_max_9', max((f['params'] for f in FUNC_BY_LANG['RS'])) == 9)
+check('params_rs_max_anchor_one', [f['name'] for f in F_PROD['RS'] if f['params'] == 9] == ['anchor_one'])
+check('params_py_ge5_all_19', sum((1 for f in FUNC_BY_LANG['PY'] if f['params'] >= 5)) == 19)
+check('params_py_ge5_prod_11', sum((1 for f in F_PROD['PY'] if f['params'] >= 5)) == 11)
+check('params_py_max_9', max((f['params'] for f in FUNC_BY_LANG['PY'])) == 9)
+check('params_py_max_render', [f['name'] for f in F_PROD['PY'] if f['params'] == 9] == ['render'])
+check('tma_allow_2', len(TMA_ALLOWS) == 2)
+check('cx_js_max_239', max((f['cx'] for f in FUNC_BY_LANG['JS'])) == 239)
+check('cx_js_handleFetch', max(F_PROD['JS'], key=lambda f: f['cx'])['name'] == 'handleFetch')
+check('cx_js_all_ge15_379', sum((1 for f in FUNC_BY_LANG['JS'] if f['cx'] >= 15)) == 379)
+check('cx_js_all_ge25_144', sum((1 for f in FUNC_BY_LANG['JS'] if f['cx'] >= 25)) == 144)
+check('cx_js_all_ge40_51', sum((1 for f in FUNC_BY_LANG['JS'] if f['cx'] >= 40)) == 51)
+check('cx_js_prod_ge15_352', sum((1 for f in F_PROD['JS'] if f['cx'] >= 15)) == 352)
+check('cx_js_prod_ge25_137', sum((1 for f in F_PROD['JS'] if f['cx'] >= 25)) == 137)
+check('cx_js_prod_ge40_49', sum((1 for f in F_PROD['JS'] if f['cx'] >= 40)) == 49)
+check('cx_rs_max_504', max((f['cx'] for f in FUNC_BY_LANG['RS'])) == 504)
+check('cx_rs_dispatch', max(F_PROD['RS'], key=lambda f: f['cx'])['name'] == 'dispatch')
+check('cx_rs_prod_ge15_122', sum((1 for f in F_PROD['RS'] if f['cx'] >= 15)) == 122)
+check('cx_rs_prod_ge25_44', sum((1 for f in F_PROD['RS'] if f['cx'] >= 25)) == 44)
+check('cx_rs_prod_ge40_16', sum((1 for f in F_PROD['RS'] if f['cx'] >= 40)) == 16)
+check('cx_py_all_max_89', max((f['cx'] for f in FUNC_BY_LANG['PY'])) == 89)
+check('cx_py_prod_max_32', max((f['cx'] for f in F_PROD['PY'])) == 32)
+check('cx_py_prod_max_validate_schedule', max(F_PROD['PY'], key=lambda f: f['cx'])['name'] == 'validate_schedule')
+check('cx_py_prod_ge15_16', sum((1 for f in F_PROD['PY'] if f['cx'] >= 15)) == 16)
+check('cx_density_js_178_5', round(sum((f['cx'] - 1 for f in F_PROD['JS'])) * 1000 / sum((v['lines'] for v in JS_FILES.values() if v['bucket'] == 'prod')), 1) == 178.5)
+check('cx_density_rs_118_6', round(sum((f['cx'] - 1 for f in F_PROD['RS'])) * 1000 / sum((v['lines'] for v in RS_FILES.values() if v['bucket'] == 'prod')), 1) == 118.6)
+check('cx_density_py_170_9', round(sum((f['cx'] - 1 for f in F_PROD['PY'])) * 1000 / sum((v['lines'] for v in PY_FILES.values() if v['bucket'] == 'prod')), 1) == 170.9)
+check('files_median_110', med(_FILE_LINES) == 110)
+check('files_p90_450', pct(_FILE_LINES, 0.9) == 450)
+check('files_gt500_116', sum((1 for x in _FILE_LINES if x > 500)) == 116)
+check('files_gt1000_44', sum((1 for x in _FILE_LINES if x > 1000)) == 44)
+check('files_gt2000_10', sum((1 for x in _FILE_LINES if x > 2000)) == 10)
+check('files_max_6033', _FILE_LINES[-1] == 6033)
+check('files_top_ui_html', max(_FILE_ROWS, key=lambda r: r[0])[2:4] == ('damon-agent-core', 'src/ui.html'))
+check('files_prod_gt1000_38', sum((1 for r in _FILE_ROWS if r[4] == 'prod' and r[0] > 1000)) == 38)
+check('files_test_gt1000_5', sum((1 for r in _FILE_ROWS if r[4] == 'test' and r[0] > 1000)) == 5)
+check('magic_js_numeric_all_21231', sum(MAGIC['JS']['total'].values()) == 21231)
+check('magic_js_numeric_ps_11648', sum((MAGIC['JS']['total'][b] for b in ('prod', 'script'))) == 11648)
+check('magic_js_cand_ps_4755', sum((MAGIC['JS']['cand'][b] for b in ('prod', 'script'))) == 4755)
+check('magic_js_const_ps_173', sum((MAGIC['JS']['const'][b] for b in ('prod', 'script'))) == 173)
+check('magic_js_inline_ps_4582', sum((MAGIC['JS']['cand'][b] for b in ('prod', 'script'))) - sum((MAGIC['JS']['const'][b] for b in ('prod', 'script'))) == 4582)
+check('magic_rs_numeric_all_4837', sum(MAGIC['RS']['total'].values()) == 4837)
+check('magic_rs_numeric_ps_1623', sum((MAGIC['RS']['total'][b] for b in ('prod', 'script'))) == 1623)
+check('magic_rs_cand_ps_664', sum((MAGIC['RS']['cand'][b] for b in ('prod', 'script'))) == 664)
+check('magic_rs_const_ps_86', sum((MAGIC['RS']['const'][b] for b in ('prod', 'script'))) == 86)
+check('magic_rs_inline_ps_578', sum((MAGIC['RS']['cand'][b] for b in ('prod', 'script'))) - sum((MAGIC['RS']['const'][b] for b in ('prod', 'script'))) == 578)
+check('magic_py_numeric_all_3020', sum(MAGIC['PY']['total'].values()) == 3020)
+check('magic_py_numeric_ps_1891', sum((MAGIC['PY']['total'][b] for b in ('prod', 'script'))) == 1891)
+check('magic_py_cand_ps_1105', sum((MAGIC['PY']['cand'][b] for b in ('prod', 'script'))) == 1105)
+check('magic_py_const_ps_14', sum((MAGIC['PY']['const'][b] for b in ('prod', 'script'))) == 14)
+check('magic_py_inline_ps_1091', sum((MAGIC['PY']['cand'][b] for b in ('prod', 'script'))) - sum((MAGIC['PY']['const'][b] for b in ('prod', 'script'))) == 1091)
+check('magic_total_numeric_29088', sum((sum(MAGIC[l]['total'].values()) for l in ('JS', 'RS', 'PY'))) == 29088)
+check('magic_total_cand_ps_6524', sum((sum((MAGIC[l]['cand'][b] for b in ('prod', 'script'))) for l in ('JS', 'RS', 'PY'))) == 6524)
+check('magic_total_inline_ps_6251', sum((sum((MAGIC[l]['cand'][b] for b in ('prod', 'script'))) - sum((MAGIC[l]['const'][b] for b in ('prod', 'script'))) for l in ('JS', 'RS', 'PY'))) == 6251)
+check('magic_density_top_skelekit', max(_prod_lines_repo, key=lambda r: _inline_by_repo[r] / _prod_lines_repo[r] if _prod_lines_repo[r] else 0) == 'skelekit')
+check('magic_density_top_88_6', round(_inline_by_repo['skelekit'] * 1000 / _prod_lines_repo['skelekit'], 1) == 88.6)
+check('magic_density_bottom_sqlite', min((r for r in _prod_lines_repo if _prod_lines_repo[r]), key=lambda r: _inline_by_repo[r] / _prod_lines_repo[r]) == 'sqlite-graph-mcp')
+check('tmo_js_timer_all_85', sum((v for k, v in _tmo.items() if k.startswith('js_timer:'))) == 85)
+check('tmo_js_timer_prod_33', _tmo['js_timer:prod'] == 33)
+check('tmo_js_timer_test_48', _tmo['js_timer:test'] == 48)
+check('tmo_js_timeout_all_81', sum((v for k, v in _tmo.items() if k.startswith('js_timeout:'))) == 81)
+check('tmo_js_timeout_prod_24', _tmo['js_timeout:prod'] == 24)
+check('tmo_rs_duration_all_235', _tmo['rs_duration:prod'] + _tmo['rs_duration:test'] == 235)
+check('tmo_rs_duration_prod_89', _tmo['rs_duration:prod'] == 89)
+check('tmo_rs_dur_const_39', _rs_dur_const == 39)
+check('tmo_rs_dur_inline_50', _rs_dur_inline == 50)
+check('tmo_py_sleep_23', sum((v for k, v in _tmo.items() if k.startswith('py_sleep:'))) == 23)
+check('tmo_py_timeout_189', sum((v for k, v in _tmo.items() if k.startswith('py_timeout:'))) == 189)
+check('tmo_py_timeout_prod_2', _tmo['py_timeout:prod'] == 2)
+check('lines_js_178096', LONG['JS'][3] == 178096)
+check('lines_js_gt120_3137', LONG['JS'][0] == 3137)
+check('lines_js_gt200_526', LONG['JS'][2] == 526)
+check('lines_js_max_1420', max((len(l) for v in JS_FILES.values() for l in v['raw'].split('\n'))) == 1420)
+check('lines_rs_max_1177', max((len(l) for v in RS_FILES.values() for l in v['raw'].split('\n'))) == 1177)
+check('lines_py_max_816', max((len(l) for v in PY_FILES.values() for l in v['raw'].split('\n'))) == 816)
+check('lines_rs_84794', LONG['RS'][3] == 84794)
+check('lines_rs_gt120_179', LONG['RS'][0] == 179)
+check('lines_py_16937', LONG['PY'][3] == 16937)
+check('lines_py_gt120_158', LONG['PY'][0] == 158)
+check('chain_js_ge5_2129', CHAIN['JS'][0] == 2129)
+check('chain_js_ge7_536', CHAIN['JS'][1] == 536)
+check('chain_rs_ge5_40', CHAIN['RS'][0] == 40)
+check('chain_py_ge5_14', CHAIN['PY'][0] == 14)
+check('chain_py_ge7_8', CHAIN['PY'][1] == 8)
+_repo_map = {d['repo']: d for d in REPO_ROWS}
+check('repo_damon_prod_lines_58687', _repo_map['damon-agent-core']['prod_lines'] == 58687)
+check('repo_damon_fn_1676', _repo_map['damon-agent-core']['fn'] == 1676)
+check('repo_damon_gt50_160', _repo_map['damon-agent-core']['gt50'] == 160)
+check('repo_spec_files_154', _repo_map['spec-studio']['files'] == 154)
+check('repo_classy_prod_lines_430', _repo_map['Classy']['prod_lines'] == 430)
+check('repo_zero_code_5', sum((1 for d in REPO_ROWS if d['files'] == 0)) == 5)
+check('candidates_72', len(CANDIDATES) == 72)
+check('candidates_p1_0', verdict_count['P1'] == 0)
+check('candidates_p2_16', verdict_count['P2'] == 16)
+check('candidates_p3_36', verdict_count['P3'] == 36)
+check('candidates_fp_20', verdict_count['FP'] == 20)
+check('candidates_actual_52', verdict_count['P1'] + verdict_count['P2'] + verdict_count['P3'] == 52)
+check('cite_bad_0', len(cite_bad) == 0)
+check('evidence_bad_0', len(evidence_bad) == 0)
+# 결과
+fail = [n for n, ok in checks if not ok]
+print(f'[CHECK] {len(checks) - len(fail)}/{len(checks)} True')
+for _n, _ok in checks:
+    print(f"  [{('PASS' if _ok else 'FAIL')}] {_n}")
+if fail:
+    print(f'[CHECK-FAILED] {fail}')
+    sys.exit(1)
+
+```
+
+## 3. 코퍼스 — 1,395파일·298,487줄과 함수 13,258개
+
+EP 63과 같은 29개 리포 스냅샷에서 추적 파일은 2,948개(EP 63 대비 +1, `developjik.dev`의 EP 63 글), 비벤더 항목 2,731개(파일 2,715·서브모듈 16), 코드 파일은 1,395개(프로덕션 849·테스트 442·스크립트 78·데모 26)로 **298,487줄·원본 12,008,007바이트**(BOM·CRLF를 벗긴 정규화 12,007,733바이트)입니다. 이 가운데 함수·중첩·매개변수·숫자를 스캔한 대상은 JS/TS 1,092파일(178,096줄 — `Classy` vendored 2파일 제외)·Rust 140파일(84,794줄)·Python 80파일(16,937줄)입니다. 나머지 83개 코드 파일은 `.html` 58·`.astro` 23·`.vue`/`.svelte` 등으로, 줄 수 통계(§6)에는 넣되 함수 스캔은 하지 않았습니다.
+
+| 언어 | 파일(분석) | 줄(분석) | 블록 함수 | 종류 | 프로덕션 | 테스트 | 스크립트·데모 |
+| --- | ---: | ---: | ---: | --- | ---: | ---: | ---: |
+| JS/TS | 1,092 | 178,096 | **9,600** | arrow 5,010·function 3,390·method 1,200 | 5,171 | 4,027 | 233·169 |
+| Rust | 140 | 84,794 | **2,856** | fn(`#[cfg(test)]` 분리) | 1,831 | 1,025 | 0(스크립트 2파일은 prod에 포함) |
+| Python | 80 | 16,937 | **802** | def | 420 | 250 | 132(스크립트) |
+| **합계** | **1,312** | **279,827** | **13,258** | | **7,422** | **5,302** | **534** |
+
+파일 확장자별로 보면 TS 747파일 122,986줄·TSX 98파일 20,118줄·JS 125파일 23,906줄(벤더 2파일 포함)·MJS 101파일 12,897줄·JSX 22파일 2,560줄·Rust 140파일 84,794줄·Python 80파일 16,937줄·HTML 58파일 11,894줄·Astro 23파일 2,323줄입니다. **Rust 파일의 중앙값이 370줄로 TS(105줄)의 3.5배**이고, 500줄 초과 Rust 파일이 58개(1,000줄 초과 28개)입니다 — Rust 모듈이 TS 모듈보다 훨씬 뭉쳐 있습니다.
+
+함수 정의에 대해 미리 밝혀 둘 것이 넷 있습니다. (1) **블록 본문 `{...}`을 가진 함수만** 셉니다 — `function` 선언·함수 표현식·블록 화살표(`=> {`)·클래스/객체 메서드·`constructor`·`get`/`set`이 대상이고, 식 본문 화살표(`x => x + 1`)는 제외합니다. (2) 함수의 줄 길이는 **시그니처 첫 줄부터 닫는 `}` 줄까지**로 잽니다(그 안에 선언된 안쪽 함수의 줄도 포함). (3) 화살표 함수 이름은 앞 문맥의 `const name =` / `name:`에서 추정하고 못 찾으면 `<anonymous>`로 둡니다. (4) JS/TS에서 `{` 역추적 스캐너가 못 잡은 `function` 키워드는 3,413개 중 23개(0.7%)로, 대부분 제네릭 제약 안에 `=>`가 들어간 `function track<T extends { close: () => ... }>(...)` 같은 형태이거나 속성 키 이름 `function:`입니다.
+
+## 4. 함수 길이 분포 — 중앙값 8~12줄, 꼬리 332개
+
+| 언어 | 구분 | n | 중앙값 | p90 | p99 | 최대 | >40 | >60 | >100 | >200 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| JS/TS | 전체 | 9,600 | 9 | 38 | 172 | 1,628 | 884 | 496 | 240 | 64 |
+| JS/TS | 프로덕션 | 5,171 | 8 | 43 | 202 | 1,628 | 550 | 312 | 173 | 52 |
+| Rust | 전체 | 2,856 | 12 | 52 | 159 | 1,909 | 409 | 217 | 77 | 19 |
+| Rust | 프로덕션 | 1,831 | 11 | 47 | 165 | 1,909 | 227 | 119 | 55 | 16 |
+| Python | 전체 | 802 | 8 | 32 | 152 | 441 | 54 | 34 | 15 | 6 |
+| Python | 프로덕션 | 420 | 8.5 | 31 | 77 | 152 | 25 | 11 | 2 | 0 |
+
+절반 이상의 함수는 10줄 안쪽입니다(JS/TS 중앙값 9·Rust 12·Python 8). 그런데 **p99가 152~202줄**이고, **100줄 초과 함수가 332개**(프로덕션 230), 200줄 초과가 89개입니다. JS/TS는 테스트 파일(4,027개)이 전체의 42%를 차지해 전체 중앙값(9)이 프로덕션(8)보다 조금 높고, p99는 전체(172)보다 프로덕션(202)이 더 깁니다 — 긴 함수는 프로덕션에 몰려 있습니다.
+
+**JS/TS 최장 12개 (프로덕션):**
+
+| 줄 | 위치 | 이름 | cx | 중첩 | 매개변수 |
+| ---: | --- | --- | ---: | ---: | ---: |
+| 1,628 | `spec-studio/apps/web/src/App.tsx:127` | App | 118 | 4 | 0 |
+| 864 | `spec-studio/packages/core/src/project.ts:353` | executeActive | 178 | 3 | 3 |
+| 790 | `damon-agent-core/src/relay-client.js:34` | `<anonymous>` (IIFE) | 27 | 0 | 1 |
+| 628 | `confluence-studio/src/components/JobsPanel.tsx:85` | JobsPanel | 26 | 0 | 1 |
+| 586 | `assignment-map/web/src/views/Opportunities.jsx:154` | Opportunities | 147 | 0 | 1 |
+| 522 | `spec-studio/apps/web/src/components/GraphView.tsx:75` | GraphView | 51 | 0 | 1 |
+| 462 | `spec-studio/apps/web/src/components/PublishModal.tsx:74` | PublishModal | 39 | 0 | 1 |
+| 447 | `confluence-studio/src/components/ChatPanel.tsx:30` | ChatPanel | 62 | 0 | 0 |
+| 438 | `damon-agent-core/src/stream-reveal.js:14` | `<anonymous>` (IIFE) | 36 | 0 | 1 |
+| 430 | `agent-lounge/web/src/components/Composer.tsx:62` | Composer | 37 | 0 | 1 |
+| 406 | `agent-lounge/web/src/hooks/useWorkspace.ts:79` | useWorkspace | 40 | 2 | 1 |
+| 405 | `spec-studio/apps/daemon/src/server.ts:272` | startDaemon | 113 | 3 | 1 |
+
+**Rust 최장 12개 (프로덕션):**
+
+| 줄 | 위치 | 이름 | cx | 중첩 | 매개변수 |
+| ---: | --- | --- | ---: | ---: | ---: |
+| 1,909 | `damon-agent-core/src/rpc.rs:701` | dispatch | 504 | 7 | 4 |
+| 645 | `damon-agent-core/src/store.rs:493` | open | 84 | 3 | 1 |
+| 627 | `damon-agent-core/src/channel.rs:879` | handle_command | 126 | 7 | 5 |
+| 444 | `confluence-export-desktop/src-tauri/src/exporter/mod.rs:49` | run_export | 104 | 7 | 6 |
+| 348 | `damon-agent-core/src/bin/damon.rs:272` | main | 108 | 6 | 0 |
+| 343 | `damon-agent-core/src/channel.rs:1609` | run_turn | 56 | 7 | 2 |
+| 259 | `damon-agent-core/src/relay.rs:428` | tunnel_once | 44 | 5 | 4 |
+| 248 | `damon-agent-core/src/mission.rs:851` | settle | 33 | 5 | 1 |
+| 235 | `damon-agent-core/src/bin/damond.rs:73` | main | 60 | 5 | 0 |
+| 233 | `confluence-studio/src-tauri/src/jobs/export.rs:375` | run_export | 35 | 5 | 4 |
+| 229 | `damon-agent-core/src/rpc.rs:3207` | drive_turn | 42 | 4 | 7 |
+| 223 | `damon-agent-core/src/worktree.rs:471` | create | 56 | 3 | 5 |
+
+**Python 최장 12개 (프로덕션):**
+
+| 줄 | 위치 | 이름 | cx | 중첩 | 매개변수 |
+| ---: | --- | --- | ---: | ---: | ---: |
+| 152 | `assignment-map/pipeline/shorts/generator.py:1005` | main | 31 | 4 | 0 |
+| 108 | `assignment-map/pipeline/shorts/generator.py:730` | build_script | 22 | 3 | 6 |
+| 85 | `confluence-export-desktop/src/confluence_sync_tool/gui.py:452` | _build_jobs | 3 | 2 | 0 |
+| 77 | `confluence-export-desktop/src/confluence_sync_tool/cme_backend.py:246` | _execute_cme | 13 | 5 | 4 |
+| 77 | `confluence-export-desktop/src/confluence_sync_tool/gui.py:538` | _build_editor | 3 | 1 | 0 |
+| 67 | `confluence-export-desktop/src/confluence_sync_tool/gui.py:384` | _build_settings | 2 | 2 | 0 |
+| 65 | `assignment-map/pipeline/shorts/renderer.py:453` | draw_static | 6 | 3 | 2 |
+| 63 | `assignment-map/pipeline/shorts/renderer.py:688` | render | 15 | 4 | 9 |
+| 63 | `confluence-export-desktop/src/confluence_sync_tool/gui.py:316` | _build | 2 | 2 | 0 |
+| 63 | `damon-agent-core/python/src/damon_agent/client.py:510` | start | 15 | 2 | 3 |
+| 61 | `assignment-map/collector/fetch_news.py:234` | collect | 18 | 4 | 2 |
+| 57 | `assignment-map/pipeline/shorts/generator.py:197` | score_posting | 23 | 2 | 2 |
+
+앞의 두 `relay-client.js:34`·`stream-reveal.js:14` `<anonymous>`(790·438줄)는 **파일 전체를 `(function (global) { ... })(...)`로 감싼 클래식 스크립트 IIFE**입니다. 파일 단위 모듈 대신 전역 객체로 노출하는 구조라 함수 길이 통계에는 파일 전체가 1개 함수로 잡힙니다. 아래 중첩 통계는 이미 안쪽 함수를 빼고 재므로 이 IIFE의 중첩은 0입니다. Python 전체 최장 함수는 테스트 파일 `spec-studio/test/contract/test_schema.py:106`의 `main` 441줄이지만, 프로덕션 최장은 `assignment-map/pipeline/shorts/generator.py:1005` `main` 152줄입니다.
+
+## 5. 중첩 깊이 — JS/TS 6단 1개, Rust 7단 7개, Python 8단 1개
+
+중첩 깊이는 **한 함수 안에서 동시에 열려 있는 제어 블록의 최대 수**입니다. JS/TS는 `{`를 `flow`(if/for/while/switch/catch/else/do/try/finally)로 분류된 것만 세고 객체 리터럴(`other`)은 빼며, 안쪽 함수(중첩 콜백 포함) 본문은 그 함수의 몫으로 돌려 밖에서는 세지 않습니다. Rust는 `if`/`else`/`for`/`while`/`loop`/`match`와 매치 arm 블록(`=> {`), Python은 들여쓰기 단계에서 안쪽 `def`를 뺀 값을 셉니다.
+
+| 언어 | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | ≥5 | ≥6 | 최대 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| JS/TS 전체 | 7,252 | 1,654 | 493 | 144 | 42 | 14 | 1 | — | — | **15** | 1 | 6 |
+| JS/TS 프로덕션 | 3,402 | 1,183 | 417 | 124 | 33 | 11 | 1 | — | — | **12** | 1 | 6 |
+| Rust 전체 | 1,884 | 545 | 221 | 130 | 35 | 28 | 6 | 7 | — | **41** | **13** | 7 |
+| Python 전체 | 18 | 326 | 274 | 110 | 50 | 20 | 2 | 1 | 1 | **24** | 4 | 8 |
+| Python 프로덕션 | — | 176 | 151 | 62 | 22 | 9 | — | — | — | **9** | 0 | 5 |
+
+**JS/TS 최고 중첩**은 `sqlite-graph-mcp/src/indexer.ts:851` `indexCodeFileHeuristic`(164줄·cx 52·**6단**)입니다 — import 패턴 `for` → `while (pattern.exec)` → `if` → `if` → `for` → `if`가 그대로 여섯 겹입니다. 5단은 11개(프로덕션)로 `agent-eye/src/run/runner.ts:257` `runAcceptance`(199줄·cx 68), `proofshot/src/report.ts:65` `buildReportMarkdown`(156줄·cx 51), `damon-chat-desk/src/lib/desk.ts:2037` `respondPlan`(101줄·cx 40), `plugin-tools/plugins/plugin-builder/build/core/ir.js:257` `validateClaudeNamespace`, `proofshot/src/capture.ts:66` `captureSide`, `plugin-tools/plugins/plugin-builder/build/core/cli.js:245` `renderHybrid`, `plugin-tools/plugins/plugin-builder/build/core/renderer.js:55` `promote`, `proofshot/src/routes.ts:360` `stripComments`, `livesay/src/probe/runtime.ts:327` 익명 콜백이 있습니다. 테스트 쪽 5단 3개는 모두 `agent-lounge/test/property.test.ts`(69·96·124줄의 프로퍼티 테스트 헬퍼)입니다.
+
+**Rust 7단 7개**는 `damon-agent-core/src/rpc.rs:701` `dispatch`(1,909줄), `channel.rs:879` `handle_command`(627), `confluence-export-desktop/src-tauri/src/exporter/mod.rs:49` `run_export`(444), `channel.rs:1609` `run_turn`(343), `slack.rs:462` `recv`(146), `client.rs:793` `run`(77), `confluence-studio/src-tauri/src/confluence/convert.rs:546` `inline_storage`(73)입니다. 6단 6개는 `damon.rs:272` `main`, `store.rs:1694` `fts5_query`, `damon.rs:1268` `run_turn`, `confluence-studio/src-tauri/src/confluence/convert.rs:482` `collect_rows`, `confluence-export-desktop/src-tauri/src/converter/emit.rs:51` `block` 등으로, **Rust 5단 이상 41개가 전부 프로덕션**입니다. Rust의 깊은 중첩은 `match` arm이 한 겹 더하는 구조 때문입니다(`match` → arm `{` → `if` → `match` → arm → `if` → `if`).
+
+**Python 최고 중첩 8단**은 스크립트 `confluence-export-desktop/scripts/generate_icon_v2.py:39` `build`(56줄)로, 1024×1024 아이콘을 픽셀 루프로 그리는 코드입니다(`for y` → `for x` → `if` → `if` → `for ly` → `if` → `if` → `if`). 7단은 테스트 `spec-studio/test/e2e/diagnostics.py:24` `capturing_playwright`, 6단은 `damon-agent-core/python/tests/test_client.py:72` `_handle`(135줄)와 스크립트 `generate_icons.py:193` `downsample`입니다. **Python 프로덕션 최대는 5단** 9개(`cme_backend.py:246` `_execute_cme`, `generator.py:385` `fit_scenes`, `renderer.py:615` `pick_latest`, `client.py:804` `_supervise`, `client.py:356` `_aes_block`, `fetch_news.py:97` `parse_rss`, `startup.py:20` `set_windows_auto_start`, `generator.py:476` `prize_phrase`, `scheduler.py:67` `schedule_occurrences_between`)입니다.
+
+## 6. 파일 비대화 — 1,000줄 초과 44개, 최대 6,033줄 ui.html
+
+| 순위 | 줄 | 바이트 | 버킷 | 파일 |
+| ---: | ---: | ---: | --- | --- |
+| 1 | 6,033 | 249,774 | prod | `damon-agent-core/src/ui.html` |
+| 2 | 6,018 | 212,854 | test | `damon-agent-core/tests/rpc.rs` |
+| 3 | 4,688 | 198,387 | prod | `damon-agent-core/src/store.rs` |
+| 4 | 3,960 | 193,305 | prod | `damon-agent-core/src/rpc.rs` |
+| 5 | 3,021 | 130,942 | prod | `damon-agent-core/src/channel.rs` |
+| 6 | 2,697 | 181,197 | prod | `agent-lounge/core/service.ts` |
+| 7 | 2,430 | 81,866 | test | `damon-agent-core/tests/store.rs` |
+| 8 | 2,386 | 166,798 | prod | `Classy/public/js/RTC_Multiconnection.js` (vendored) |
+| 9 | 2,311 | 90,755 | prod | `damon-chat-desk/src/lib/desk.ts` |
+| 10 | 2,057 | 100,192 | prod | `Classy/public/js/RTC_Socket.js` (vendored) |
+| 11 | 1,872 | 63,818 | test | `damon-agent-core/tests/channels.rs` |
+| 12 | 1,867 | 80,297 | prod | `confluence-export-desktop/src/confluence_sync_tool/gui.py` |
+| 13 | 1,754 | 59,446 | prod | `spec-studio/apps/web/src/App.tsx` |
+| 14 | 1,696 | 55,501 | prod | `spec-studio/packages/store/src/sqlite-store.ts` |
+| 15 | 1,672 | 59,582 | prod | `ballroom/src/ballroom.ts` |
+| 16 | 1,634 | 57,725 | prod | `sqlite-graph-mcp/src/indexer.ts` |
+| 17 | 1,548 | 60,091 | prod | `damon-agent-core/src/mcp_inventory.rs` |
+| 18 | 1,489 | 53,962 | prod | `damon-agent-core/src/backend/streamjson.rs` |
+
+코드 파일 1,395개의 줄 수는 중앙값 110·p90 450·p99 1,696이고, **500줄 초과 116개 · 800줄 초과 57개 · 1,000줄 초과 44개 · 1,500줄 초과 17개 · 2,000줄 초과 10개**입니다. 버킷별로는 프로덕션 849개 중 500줄 초과 89·1,000줄 초과 38·2,000줄 초과 8, 테스트 442개 중 1,000줄 초과 5, 스크립트 78개는 최대 620줄로 1,000줄 초과 0, 데모 26개는 최대 1,342줄입니다.
+
+상위 18개 중 **9개가 `damon-agent-core`**이고, 1위 `src/ui.html`은 CSS와 JS를 인라인으로 품은 단일 HTML UI입니다(249,774바이트). `src/store.rs`는 SQLite 세션·메시지·FTS·프로젝트 저장소가, `src/rpc.rs`는 RPC `dispatch`·`run_turn`·`drive_turn`·`rpc_methods`가 한 파일에 있습니다. 8·10위의 `Classy` vendored WebRTC 번들 2파일은 코퍼스 줄 수 집계(EP 57~63 규칙)에는 들어가지만 분석용 JS 1,092파일에서는 빠져 §4~§5·§7~§11의 함수·숫자 통계에는 포함되지 않습니다.
+
+## 7. 매개변수 개수 — 5개 이상 JS/TS 43·Rust 42·Python 19
+
+| 언어 | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | ≥4 | ≥5 | ≥6/≥7 | 최다 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| JS/TS 전체 | 4,367 | 3,256 | 1,384 | 448 | 102 | 30 | 10 | 2 | 1 | — | 145 | **43** | 13 | 8 |
+| Rust 전체 | 1,271 | 788 | 471 | 202 | 82 | 29 | 7 | 5 | — | 1 | 124 | **42** | 6(≥7) | 9 |
+| Python 전체 | 302 | 241 | 144 | 70 | 26 | 6 | 4 | 8 | — | 1 | 45 | **19** | 13 | 9 |
+
+프로덕션만 보면 JS/TS 4개 이상 121·5개 이상 37·6개 이상 12, Rust 4개 이상 112·5개 이상 39·7개 이상 6(전부 프로덕션), Python 4개 이상 27·5개 이상 11·6개 이상 6입니다. **매개변수 4개 이상 함수의 비율은 1~2%**로 낮지만, 긴 것들은 대부분 \"한 번에 넘기기\" 목록입니다.
+
+- **JS/TS 최다**: `damon-chat-desk/src/lib/demo.ts:1116` `playBeats` **8개**(beat 목록·target·wire·sessionId·steerKey·profile·opts·control), `proofshot/src/diff.ts:140` `padTo` 7개(`source, width, height, r, g, b, a` — RGBA 4개를 색 튜플로 묶을 수 있음), `agent-lounge/runtime/node.ts:152` `serve` 7개(서버 글루), 6개 10개(`sqlite-store.ts:1063` `#appendLog` 252줄·cx 59, `desk.ts:1602` `eventsFor`, `desk.ts:1551` `runSlot`, `ballroom.ts:613` `mutate`, `skelekit/apps/grave-dash/src/renderer.ts:441` `drawHUD`, `demo.ts:461` `runDemoTool`, `spec-studio/packages/ai/src/index.ts:80` `resolveApiKey`, `mcp-dual/src/check.ts:51` `check`, `skelekit/apps/grave-dash/src/renderer.ts:195` `drawFog`, `damon-agent-core/sites/assets/js/main.mjs:939` `roundRectPath`).
+- **Rust 최다**: `damon-agent-core/src/patch/anchor.rs:115` `anchor_one` **9개**(114줄에 `#[allow(clippy::too_many_arguments)]`), 7개 5개 — `rpc.rs:3207` `drive_turn`, `rpc.rs:3088` `run_turn`, `channel.rs:2045` `watch_add`, `store.rs:2435` `create_project_full`(2434줄 allow 동반), `mission.rs:716` `MissionScheduler::new`. 6개는 `exporter/mod.rs:49` `run_export`·`channel.rs:571` `handle_message`·`prompts.rs:344` `update`·`prompts.rs:313` `create`·`telegram.rs:52`/`:254` `send_photo`·`anchor.rs:288` `verify_removals`. Rust `#[allow(clippy::too_many_arguments)]`는 `anchor.rs:114`·`store.rs:2434` 2곳으로, 9개인 `anchor_one`과 7개인 `create_project_full`에만 붙어 있습니다.
+- **Python 최다**: `assignment-map/pipeline/shorts/renderer.py:688` `render` **9개**(`script, out_path, voice, fps, silent, keep_temp, tts_fallback, rates, allow_expired` — 대부분 기본값 있는 옵션), 7개 8개 — `scheduler.py:100` `scheduler_event`, `scheduler.py:182` `__init__`, `generator.py:328` `grow_piece`, `generate_icon_v2.py:25` `inside_rounded_rect`, `generate_icons.py:73` `fill_rounded_rect`, `live_confluence_smoke.py:66` `run_cli`, `confluence-export-desktop/scripts/test-converter-coverage.py:12` `run_gate`, `confluence-studio/scripts/test-converter-coverage.py:12` `run_gate`. 6개는 `generator.py:730` `build_script`, `renderer.py:520` `render_frame`, `generate_icons.py:153` `draw_arc`, `verifylib.py:377` `create_pin`.
+
+## 8. 조건 분기·복잡도 근사 — 결정점+1, 최대 JS/TS 239·Rust 504·Python 89
+
+복잡도는 **McCabe 순환 복잡도의 어휘 근사**로 셉니다. 함수 본문(안쪽 함수 제외) 안의 결정점 수에 1을 더한 값이고, 결정점은 JS/TS `if`·`for`·`while`·`case`·`catch`·`&&`·`||`·`??`·삼항 `?`, Rust `if`·`for`·`while`·`loop`·`match`·`=>`(매치 arm)·`&&`·`||`·`?`(try 연산자), Python `if`·`elif`·`for`·`while`·`except`·`and`·`or`입니다. `else`·`switch` 자체·함수 호출은 세지 않습니다.
+
+| 언어 | 구분 | n | 중앙값 | p90 | p99 | 최대 | ≥10 | ≥15 | ≥25 | ≥40 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| JS/TS | 전체 | 9,600 | 1 | 8 | 30 | 239 | 722 | 379 | 144 | 51 |
+| JS/TS | 프로덕션 | 5,171 | 3 | 11 | 39 | 239 | 661 | 352 | 137 | 49 |
+| Rust | 전체 | 2,856 | 1 | 8 | 32 | 504 | 245 | 125 | 46 | 16 |
+| Rust | 프로덕션 | 1,831 | 2 | 11 | 36 | 504 | 234 | 122 | 44 | 16 |
+| Python | 전체 | 802 | 2 | 9 | 22 | 89 | 66 | 29 | 7 | 1 |
+| Python | 프로덕션 | 420 | 2 | 9 | 22 | 32 | 34 | 16 | 3 | 0 |
+
+**JS/TS 상위 8개**: `agent-lounge/core/http.ts:293` `handleFetch` **239**(366줄·5매개변수), `spec-studio/packages/core/src/project.ts:353` `executeActive` **178**(864줄), `ballroom/src/http.ts:49` `handle` **152**(370줄), `assignment-map/web/src/views/Opportunities.jsx:154` `Opportunities` **147**(586줄), `spec-studio/apps/web/src/App.tsx:127` `App` **118**(1,628줄), `spec-studio/apps/daemon/src/server.ts:272` `startDaemon` **113**(405줄), `agent-eye/src/cli.ts:160` `runCli` **111**(212줄), `agentleak/src/cli.ts:85` `main` **76**(205줄). 그 뒤 `agent-eye/src/run/runner.ts:257` `runAcceptance` 68, `confluence-studio/src/components/ChatPanel.tsx:30` `ChatPanel` 62, `agentleak/src/browser/extract.ts:23` `extractPage` 62, `assignment-map/web/src/components/DetailPane.jsx:81` `DetailPane` 61이 이어집니다.
+
+**Rust 상위 8개**: `damon-agent-core/src/rpc.rs:701` `dispatch` **504**(1,909줄·매치 arm 148개), `channel.rs:879` `handle_command` **126**(627줄), `bin/damon.rs:272` `main` **108**(348줄), `confluence-export-desktop/src-tauri/src/exporter/mod.rs:49` `run_export` **104**(444줄), `store.rs:493` `open` **84**(645줄), `bin/damond.rs:73` `main` **60**(235줄), `channel.rs:1609` `run_turn` **56**(343줄), `worktree.rs:471` `create` **56**(223줄). 이어서 `channel.rs:571` `handle_message` 50, `bin/damon.rs:755` `skills_command` 45, `relay.rs:428` `tunnel_once` 44, `rpc.rs:3207` `drive_turn` 42.
+
+**Python 상위는 assignment-map의 쇼츠 생성기와 validation.py에 몰립니다.** 전체 1위는 스크립트 `damon-chat-desk/tools/mock-daemon.py:164` `ws_handler` **89**(263줄), 프로덕션 1위는 `confluence-export-desktop/src/confluence_sync_tool/validation.py:104` `validate_schedule` **32**(51줄), `assignment-map/pipeline/shorts/generator.py:1005` `main` 31(152줄), `generator.py:385` `fit_scenes` 29(56줄), `generator.py:197` `score_posting` 23, `generator.py:730` `build_script` 22, `renderer.py:264` `build_facts` 22, `generator.py:149` `score_event` 19, `generator.py:556` `evidence_sentence` 19, `fetch_news.py:234` `collect` 18, `renderer.py:615` `pick_latest` 18, `fetch_news.py:97` `parse_rss` 17, `gui.py:176` `_run_counts` 17이 이어집니다.
+
+결정점 밀도(프로덕션 함수 결정점 합 ÷ 프로덕션 줄 × 1,000)는 **JS/TS 178.5(21,628/121,187줄) · Rust 118.6(7,813/65,854) · Python 170.9(1,282/7,502)**입니다. Rust는 함수가 길어도 줄당 결정점은 가장 적습니다 — 긴 함수의 길이가 분기보다 데이터·문서 주석·포맷에서 오는 경우가 많다는 뜻입니다.
+
+## 9. 매직 넘버 — 숫자 리터럴 29,088, 인라인 매직 6,251
+
+숫자 리터럴은 마스킹 사본에서 세고, `0`·`1`·`2`·`-1`(그리고 `0.0`·`1.0`·`-1.0`)을 뺀 나머지를 **매직 넘버 후보**로 둡니다. 같은 줄이 `const NAME = 123`(JS/TS)·`const/static NAME: T = 123`(Rust)·`UPPER_CASE = 123`(Python) 꼴의 **명명 상수 선언 줄**이면 따로 세어 인라인에서 뺍니다. Rust는 인라인 `#[cfg(test)]` 블록 안 리터럴을 테스트 버킷으로 돌렸습니다.
+
+| 언어 | 숫자 리터럴 전체 | 프로덕션+스크립트 | 후보(전체) | 후보(프로덕션+스크립트) | 명명 상수(프로덕션+스크립트) | **인라인 매직** |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| JS/TS | 21,231 | 11,648 | 9,305 | 4,755 | 173 | **4,582** |
+| Rust | 4,837 | 1,623 | 2,251 | 664 | 86 | **578** |
+| Python | 3,020 | 1,891 | 1,690 | 1,105 | 14 | **1,091** |
+| **합계** | **29,088** | **15,162** | **13,246** | **6,524** | **273** | **6,251** |
+
+버킷별 숫자 리터럴은 JS/TS가 프로덕션 10,773·스크립트 875·테스트 9,088·데모 495, Rust가 프로덕션 1,618·스크립트 5·테스트 3,214(인라인 `#[cfg(test)]` 807개 포함), Python이 프로덕션 1,032·스크립트 859·테스트 1,129입니다. **매직 후보 6,524개 중 이름이 붙은 상수는 273개(4.2%)뿐**이고, 1,000줄당 인라인 매직은 리포별로 8.5배 차이가 납니다.
+
+**리포별 인라인 매직 밀도(프로덕션 1,000줄당, 상위·하위):** `skelekit` **88.6**(316/3,566줄)·`agentleak` 74.9·`ksponco-goldentime` 54.4·`agent-lounge` 54.1·`agent-eye` 52.5·`assignment-map` 50.6 … `agent-ui-guard` 17.6·`streamscope` 15.8·`plugin-tools` 15.6·`notify-action-hub` 12.5·`confluence-studio` 12.0·`sqlite-graph-mcp` **10.4**(47/4,504줄). `skelekit`의 316개는 대부분 게임 렌더러(`apps/grave-dash/src/renderer.ts` 252개)의 좌표·속도 상수이고, `agentleak`은 스캔 규칙의 패턴 상수(228개)입니다. 최저 `sqlite-graph-mcp`는 SQL·파서 상수를 이름으로 뺀 결과입니다.
+
+**프로덕션+스크립트 인라인 값 상위:** JS/TS `3` 217·`200` 212·`4` 193·`8` 145·`10` 123·`1000` 119·`16` 115·`100` 113·`60` 108·`400` 106, Rust `5` 48·`3` 48·`4` 43·`60` 35·`30` 27·`1024` 25, Python `4` 88·`3` 61·`60` 44·`255` 41·`16` 37·`8` 36. `200`(HTTP 200)과 `255`(RGBA 알파)처럼 도메인 표준값이 많지만, `60`·`1000`·`3600`처럼 **시간 단위**로 보이는 값이 반복됩니다. **인라인 매직 최다 파일**은 JS/TS `damon-agent-core/src/relay-client.js` 391·`skelekit/apps/grave-dash/src/renderer.ts` 252·`agent-lounge/core/service.ts` 229, Rust `damon-agent-core/src/rpc.rs` 82·`store.rs` 78·`relay.rs` 46, Python `assignment-map/pipeline/shorts/renderer.py` 167·`damon-agent-core/python/src/damon_agent/client.py` 153·`confluence-export-desktop/scripts/generate_icons.py` 139입니다.
+
+## 10. 타임아웃·지연 리터럴 — 613개, JS/TS는 인라인·Rust는 절반이 이름
+
+| 언어·패턴 | 전체 | 프로덕션 | 스크립트 | 테스트 | 데모 | 비고 |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| JS `setTimeout`/`setInterval` 지연 인자 | **85** | 33 | 3 | 48 | 1 | 전부 인라인 리터럴 |
+| JS `timeout`/`timeoutMs`/`delay`/`interval` 프로퍼티 | **81** | 24 | 9 | 47 | 1 | 기본값·호출 옵션 전부 리터럴 |
+| Rust `Duration::from_*(N)` | **235** | 89 | — | 146 | — | 프로덕션 89 = **명명 const 39 + 인라인 50** |
+| Python `sleep(N)` | **23** | 0 | 10 | 13 | — | 전부 스크립트·테스트 |
+| Python `timeout=N` | **189** | 2 | 41 | 146 | — | `spec-studio` 176곳(대부분 test/e2e) |
+| **합계** | **613** | | | | | |
+
+**JS/TS 프로덕션 타이머 33개**는 `agent-lounge` 13·`streamscope` 5·`spec-studio` 5·`damon-chat-desk` 8 등으로 UI 포커스 복귀(`setTimeout(..., 0)`), 복사 완료 배지(`setCopied(false), 1600`·`1200`·`1500`), 토스트 지우기(3200·2600·5000), `URL.revokeObjectURL(url), 1000`/`2000`/`10_000`, 폴링 인터벌(`RoomPanel.tsx:248` 60_000·`store.tsx:98` 30_000·`DetailPane.jsx:38` 30000·`Gauge.tsx:37` 1000·`Transcript.tsx:171` 250)처럼 **비슷한 시간에 값이 제각각**입니다. 프로덕션 timeout/delay 리터럴 24개는 `agent-eye/src/browser.ts:104` `settle(..., timeoutMs = 3_000)`(같은 파일 88줄은 30_000), `agent-eye/src/metrics/action-truth.ts:121` `click({ timeout: 2_500 })`, `agent-ball/src/core/linear-adapter.ts:12` `AbortSignal.timeout(15_000)`, `agent-ui-guard/src/actions.ts:60`·`:88` `timeout: 1_000`, `agent-ui-guard/src/guard.ts:272` `ready(timeoutMs = 3_000)`, `mcp-dual/src/stdio.ts:121`·`:137` `timeoutMs = 10_000`(shim.ts 167·416에도 같은 값), `harness-bench/src/git.ts:100`·`:155` `timeoutMs: 180_000`, `damon-chat-desk/src/lib/rpc.ts:164` `timeoutMs = 8000`, `livesay/src/capture.ts:32` `timeoutMs = 30_000`, `streamscope/src/playwright.ts:155` `timeoutMs = 10_000`, `spec-studio/apps/web/src/model/daemon.ts:221` `timeoutMs = 1600`입니다. Playwright 설정 3곳(`agent-ui-guard/playwright.config.ts:7` 120_000, `agentleak/playwright.config.ts:5` 120_000, `livesay/playwright.config.ts:7` 120_000)은 파일 버킷이 prod라 프로덕션에 들어가 있지만 실제로는 테스트 러너 설정입니다.
+
+**Rust 프로덕션 Duration 89개는 39개가 이름 있는 const, 50개가 인라인**입니다. 이름 있는 쪽은 `damon-agent-core/src/backend/codex.rs:47`·`droid.rs:78`·`omp.rs:43`·`zcode.rs:71`의 `INIT_TIMEOUT: from_secs(60)`·`CONTROL_TIMEOUT: from_secs(30)`, `cli_lifecycle.rs:28`~`:33`의 `VERSION_TIMEOUT 10`·`NPM_VIEW_TIMEOUT 15`·`INSTALL_TIMEOUT 420`, `api.rs:22`·`:24` `AUTH_TOKEN_TTL 60`·`WS_TICKET_TTL 60`, `client.rs:106`~`:109` `RECONNECT_WAIT 10`·`RECONNECT_MIN 100ms`·`RECONNECT_MAX 5s`, `confluence-studio/src-tauri/src/damon/client.rs:35`~`:41` `DEFAULT_CALL_TIMEOUT_SECS 300`·`HELLO_TIMEOUT 3s`·`HEALTH_PROBE_TIMEOUT 1500ms`, `jobs/scheduler.rs:27` `DEFAULT_TICK 30s`처럼 규율이 분명합니다. 인라인 50개는 `damon-agent-core/src/api.rs:424` `sleep(from_secs(60))`·`:907` `from_secs(600)`(주석은 "10 minutes"로 설명), `slack.rs:469` `sleep(from_secs(5))`·`:480` `timeout(from_secs(60))`, `bin/damon-relay.rs:268` `timeout(from_secs(10))`, `backend/opencode.rs:82` `timeout(from_secs(30))`·`:391` `sleep(from_secs(2))`·`:432` `sleep(from_millis(500))`, `backend/transport.rs:632`·`:649` `from_secs(5)`·`:643`·`:659` `from_millis(50)`처럼 **한 번 쓰고 버리는 sleep/timeout**에 집중됩니다. **Rust 테스트 146개**는 대부분 대기 상한이라 프로덕션과 성격이 다릅니다.
+
+**Python**은 프로덕션에 `timeout=` 2개(`assignment-map/collector/fetch_news.py:87` timeout=25, `damon-agent-core/python/src/damon_agent/client.py` 1곳)뿐이고, `sleep` 23개는 전부 스크립트·테스트(`mock-daemon.py`·`mock-openai.py`·`verify.py`), `timeout=` 189개 중 176개가 `spec-studio`의 e2e 테스트입니다.
+
+## 11. 긴 줄·긴 체인 — JS/TS 120자 초과 3,137줄, 최장 1,420자
+
+| 언어 | 분석 줄 수 | >120자 | >160자 | >200자 | 최장 줄 | ≥5 멤버 접근 줄 | ≥7 |
+| --- | ---: | ---: | ---: | ---: | --- | ---: | ---: |
+| JS/TS | 178,096 | **3,137** | 1,017 | 526 | 1,420자 `agent-ui-guard/examples/streamscope-chaos/adapter.mjs:26` | **2,129** | 536 |
+| Rust | 84,794 | **179** | 111 | 75 | 1,177자 `damon-agent-core/src/rpc.rs:3535` | 40 | 1 |
+| Python | 16,937 | **158** | 32 | 20 | 816자 `spec-studio/test/e2e/w_rich.py:12` | 14 | 8 |
+
+긴 줄은 원본 파일 기준(문자열·템플릿 포함)입니다. JS/TS 120자 초과 3,137줄은 1,000줄당 17.6줄로 Rust(2.1)·Python(9.3)보다 빽빽하고, 파일별로는 `agent-lounge/core/service.ts` 246·`agent-lounge/test/v5-multiroom.test.ts` 89·`agent-lounge/core/http.ts` 65·`agent-lounge/test/room.test.ts` 44·`agent-lounge/core/instructions.ts` 40에 몰립니다. **JS/TS 최장 5줄 중 4줄은 HTML 템플릿·JSX 한 줄**입니다 — `adapter.mjs:26`(1,420자 예제 픽스처 HTML), `proofshot/test/scenes.test.ts:29`(1,387자 테스트 HTML), `agent-eye/src/crawl.ts:110`(1,276자 인라인 프레임 HTML), `spec-studio/apps/web/src/components/DocPanel.tsx:743`(1,166자 JSX 편집 화면). 다섯 번째 `proofshot/examples/livesay-pack/run.mjs:160`(1,162자)도 HTML입니다. **Rust 최장 5줄은 전부 `damon-agent-core/src/rpc.rs`의 `json!` 스키마 한 줄**로, `:3535` 1,177자(`session.create`)·`:3625` 1,160자(`worktree.create`)·`:3572` 843자(`turn.start`)·`:3577` 769자(`plan.respond`)·`:3546` 700자(`mission.create`)이고 이 파일 하나에 120자 초과 줄이 113개입니다. Python 최장은 테스트 `w_rich.py:12` 816자(한 줄에 세미콜론으로 10여 문장)이고, 프로덕션 쪽은 `confluence-export-desktop/src/confluence_sync_tool/cli.py` 13줄·`gui.py` 9줄·`cme_backend.py` 8줄입니다.
+
+멤버 체인은 JS/TS가 한 줄에 `.이름`/`?.이름` 접근 5회 이상인 줄 2,129개(7회 이상 536)로, `DocPanel.tsx:743` 42회·`agent-eye/test/unit/audit.test.ts:14` 40회(한 줄 테스트)·`agentleak/tests/e2e/vectors-cli.spec.ts:12` 39회인데, 이 상위권은 한 줄에 문장을 몰아넣은 미니파이드풍 테스트·JSX가 차지합니다. Rust 40줄·Python 14줄은 사실상 전부 테스트·예제이고, Rust 프로덕션 최다인 `converter/emit.rs:362`는 `.map(|i| header.first().and_then(|r| r.get(i).copied()).map(align_of).unwrap_or('l'))` 7단계 체인입니다.
+
+## 12. 리포별 요약 — 코드가 있는 24개 리포
+
+아래 표는 코드 파일이 있는 24개 리포(프로덕션 함수 기준 — JS/Python은 `prod` 버킷, Rust는 `#[cfg(test)]` 제외)를 줄 수 내림차순으로 정리한 것입니다. `developjik`·`developjik-bootcamp-archives`·`developjik-examy-archives`·`homebrew-tap`·`plugin` 5개 리포는 코드 파일이 0개(문서·설정만)라 빠졌습니다. `Classy`는 프로덕션 함수·줄이 분석용 JS 기준이라 vendored 2파일(4,443줄)이 빠져 있습니다.
+
+| 리포 | 파일 | 줄 | 프로덕션 줄 | 함수(prod) | 중앙값 | p90 | >50줄 | 최대 중첩 | cx≥15 | 매직/1k | 120자+ |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `damon-agent-core` | 107 | 86,007 | 58,687 | 1,676 | 11 | 48 | 160 | 7 | 106 | 18.8 | 182 |
+| `spec-studio` | 154 | 33,307 | 20,937 | 713 | 9 | 46 | 64 | 4 | 39 | 27.2 | 232 |
+| `damon-chat-desk` | 94 | 20,682 | 13,240 | 577 | 8 | 40 | 40 | 5 | 27 | 24.8 | 250 |
+| `agent-lounge` | 78 | 16,576 | 11,489 | 550 | 7 | 35 | 33 | 5 | 36 | 54.1 | 723 |
+| `confluence-export-desktop` | 87 | 14,193 | 11,450 | 517 | 9 | 32 | 31 | 7 | 19 | 26.9 | 142 |
+| `plugin-tools` | 72 | 13,243 | 9,961 | 396 | 12 | 50 | 37 | 5 | 39 | 15.6 | 128 |
+| `assignment-map` | 107 | 12,818 | 8,809 | 424 | 8 | 34 | 24 | 5 | 35 | 50.6 | 243 |
+| `confluence-studio` | 46 | 12,425 | 8,701 | 350 | 9 | 36 | 17 | 7 | 15 | 12.0 | 33 |
+| `ballroom` | 44 | 9,589 | 7,098 | 312 | 8 | 42 | 22 | 4 | 20 | 28.6 | 39 |
+| `sqlite-graph-mcp` | 77 | 7,731 | 4,504 | 158 | 11.5 | 51 | 17 | 6 | 21 | 10.4 | 30 |
+| `streamscope` | 44 | 6,621 | 3,284 | 174 | 8 | 37 | 13 | 3 | 17 | 15.8 | 180 |
+| `proofshot` | 44 | 6,607 | 3,433 | 119 | 11 | 68 | 17 | 5 | 17 | 28.5 | 227 |
+| `agent-ball` | 37 | 6,112 | 4,232 | 224 | 8 | 31 | 7 | 4 | 12 | 31.0 | 99 |
+| `livesay` | 52 | 6,060 | 3,769 | 138 | 9 | 47 | 11 | 5 | 9 | 20.7 | 122 |
+| `harness-bench` | 43 | 5,953 | 3,836 | 185 | 7 | 44 | 17 | 4 | 12 | 36.8 | 133 |
+| `mcp-dual` | 26 | 5,586 | 3,737 | 158 | 9 | 39 | 9 | 4 | 8 | 24.4 | 87 |
+| `agent-eye` | 44 | 5,449 | 3,902 | 152 | 7 | 54 | 16 | 5 | 27 | 52.5 | 302 |
+| `Classy` | 11 | 5,010 | 430 | 43 | 8 | 29 | 2 | 2 | 0 | 44.2 | 3 |
+| `skelekit` | 46 | 4,907 | 3,566 | 177 | 7 | 50 | 17 | 4 | 7 | 88.6 | 0 |
+| `agent-ui-guard` | 40 | 4,665 | 2,555 | 116 | 10 | 44 | 6 | 4 | 7 | 17.6 | 101 |
+| `agentleak` | 41 | 4,406 | 3,043 | 99 | 9 | 52 | 10 | 4 | 12 | 74.9 | 180 |
+| `ksponco-goldentime` | 42 | 3,848 | 2,060 | 102 | 9 | 51 | 11 | 3 | 5 | 54.4 | 34 |
+| `notify-action-hub` | 29 | 3,667 | 1,118 | 45 | 11 | 53 | 7 | 3 | 0 | 12.5 | 1 |
+| `developjik.dev` | 30 | 3,025 | 702 | 17 | 10 | 37 | 1 | 2 | 0 | 42.7 | 3 |
+
+리포별로 읽히는 특징입니다. **`damon-agent-core`가 모든 절대량 1위** — 프로덕션 함수 1,676개·>50줄 160개·cx≥15 106개·최대 중첩 7단인데, 매직 밀도는 18.8/1k로 중하위입니다(보일러플레이트보다 구조적 길이). **`spec-studio`는 함수 수 713개(프로덕션)로 두 번째**지만 깊이는 얕고(최대 4단) >50줄 64개·cx≥15 39개로 컴포넌트 비대가 주문제입니다. **`skelekit`**은 매직 밀도 88.6/1k로 최고(게임 렌더러 상수), **`sqlite-graph-mcp`**는 최저 10.4/1k이고 유일하게 최대 중첩 6단(JS/TS)을 가진 리포입니다. `agent-eye`는 >120자 줄 302개(6,000줄 안팎 리포 중 최다)로 `core/http.ts`·테스트의 한 줄 문장이 많습니다.
+
+## 13. 언어별 총괄
+
+| 지표 | JS/TS | Rust | Python |
+| --- | ---: | ---: | ---: |
+| 분석 파일·줄 | 1,092 · 178,096 | 140 · 84,794 | 80 · 16,937 |
+| 블록 함수(전체/프로덕션) | 9,600 / 5,171 | 2,856 / 1,831 | 802 / 420 |
+| 함수 길이 중앙값(전체/프로덕션) | 9 / 8 | 12 / 11 | 8 / 8.5 |
+| >100줄 함수(전체/프로덕션) | 240 / 173 | 77 / 55 | 15 / 2 |
+| 최장 함수 | 1,628(App) | 1,909(dispatch) | 441(test main)·152(prod main) |
+| 중첩 ≥5 (전체/프로덕션) | 15 / 12 | 41 / 41 | 24 / 9 |
+| 최대 중첩 | 6 | 7 | 8(script)·5(prod) |
+| 매개변수 ≥5 (전체/프로덕션) | 43 / 37 | 42 / 39 | 19 / 11 |
+| 최다 매개변수 | 8(playBeats) | 9(anchor_one) | 9(render) |
+| cx 최대(전체/프로덕션) | 239 / 239 | 504 / 504 | 89 / 32 |
+| cx ≥15 (전체/프로덕션) | 379 / 352 | 125 / 122 | 29 / 16 |
+| 1,000줄당 결정점 | 178.5 | 118.6 | 170.9 |
+| 120자 초과 줄 / 1,000줄 | 17.6 | 2.1 | 9.3 |
+
+세 언어의 성격이 갈립니다. **JS/TS는 함수 수와 분기 밀도가 가장 높고, 긴 함수의 원인은 웹 컴포넌트·라우터**입니다(최장 12개 중 9개가 컴포넌트, cx 상위에 `handleFetch`·`handle`·`startDaemon`·`runCli`). **Rust는 함수 수는 JS/TS의 30%인데 중첩·cx·매개변수의 최댓값을 다 가져가고**, 결정점 밀도는 가장 낮습니다 — `dispatch`의 cx 504는 148개 match arm+조건에서 오고, 5단 이상 41개가 전부 프로덕션입니다. **Python은 표본이 작고 평평**하며(프로덕션 420개, >100줄 2개, cx≥15 16개), 대신 스크립트·테스트 쪽(`ws_handler` 263줄·`test_schema.py` main 441줄·`generate_icon_v2.py` 8단)에 꼬리가 있습니다. 매직 밀도는 리포가 아니라 도메인이 결정합니다 — 게임 렌더러(`skelekit` 88.6)·패턴 규칙(`agentleak` 74.9)이 높고 SQL/파서(`sqlite-graph-mcp` 10.4)가 낮습니다.
+
+## 14. 검토 후보 72건과 오탐 20건
+
+스크립트의 `CANDIDATES`는 후보 72건을 `(판정, repo, rel, 줄, 토큰, 설명)`으로 고정합니다. 72건 모두 파일·줄이 실존하고(`cite_bad 0`) 그 줄에 기대한 토큰이 실제로 있습니다(`evidence_bad 0`, `[EVIDENCE] ok 72/72`). 판정은 코드를 직접 읽고 내렸습니다.
+
+| 판정 | 건수 | 의미 |
+| --- | ---: | --- |
+| **P1** | **0** | 즉시 고쳐야 할 결함 — 표본 전수 확인 결과 런타임 결함을 입증하지 못함 |
+| **P2** | **16** | 구조 개선 가치가 뚜렷 — 최장 함수·고복잡도 라우터·최고 중첩·9개 매개변수·인라인 타임아웃·1,177자 한 줄·6,033줄 HTML |
+| **P3** | **36** | 위생·낮은 가치 — 긴 컴포넌트, 깊은 match 중첩, 7개 매개변수, 반복 매직 리터럴, 긴 줄, 2,000줄대 파일 |
+| **정당·오탐** | **20** | vendored 번들·클래식 스크립트 IIFE·단위 변환 상수·명명된 const 타임아웃·HTML 템플릿 한 줄·문자열 상수 한 줄·정당한 알고리즘 중첩 |
+
+**P2 16건:**
+
+| 위치 | 판정 근거 |
+| --- | --- |
+| `spec-studio/apps/web/src/App.tsx:127` | `App` 1,628줄(최장)·`useState` 28·`useEffect` 9·cx 118 — 파일 전체가 컴포넌트 하나 |
+| `spec-studio/packages/core/src/project.ts:353` | `executeActive` 864줄·cx 178 — 커맨드 디스패치 전체가 한 함수 |
+| `damon-agent-core/src/rpc.rs:701` | `dispatch` 1,909줄·cx 504·depth 7 — 148개 `=>` arm 인라인 |
+| `damon-agent-core/src/channel.rs:879` | `handle_command` 627줄·cx 126·depth 7 |
+| `confluence-export-desktop/src-tauri/src/exporter/mod.rs:49` | `run_export` 444줄·cx 104·depth 7·매개변수 6 |
+| `damon-agent-core/src/store.rs:493` | `open` 645줄·cx 84 — 마이그레이션+초기화가 한 함수 |
+| `agent-lounge/core/http.ts:293` | `handleFetch` 366줄·cx 239(최고) — HTTP 라우팅 전체 |
+| `ballroom/src/http.ts:49` | `handle` 370줄·cx 152 — 중첩 if 라우트 체인 |
+| `assignment-map/web/src/views/Opportunities.jsx:154` | `Opportunities` 586줄·cx 147 |
+| `confluence-studio/src/components/ChatPanel.tsx:30` | `ChatPanel` 447줄·cx 62 |
+| `sqlite-graph-mcp/src/indexer.ts:851` | `indexCodeFileHeuristic` 164줄·cx 52·**depth 6**(for→while→if→if→for→if) |
+| `damon-agent-core/src/slack.rs:462` | `recv` 146줄·**depth 7** — loop+match 3중첩에 재연결·파싱·디스패치 |
+| `damon-agent-core/src/patch/anchor.rs:115` | `anchor_one` **매개변수 9개**(114줄 `#[allow(clippy::too_many_arguments)]`) |
+| `agent-eye/src/metrics/action-truth.ts:121` | `click({ timeout: 2_500 })` 인라인 — 같은 개념이 1,000·2_500·3_000으로 흩어짐 |
+| `damon-agent-core/src/rpc.rs:3535` | 한 줄 **1,177자** `json!` — 최장 줄 |
+| `damon-agent-core/src/ui.html:1` | **6,033줄·249,774바이트** — CSS·JS 인라인 UI 한 파일 |
+
+**P3 36건**은 다섯 묶음입니다. (1) **긴 함수·깊은 중첩 16개** — `JobsPanel.tsx:85`(628줄), `GraphView.tsx:75`(522), `PublishModal.tsx:74`(462), `Composer.tsx:62`(430), `spec-studio/apps/daemon/src/server.ts:272`(405줄·cx 113), `agent-eye/src/cli.ts:160`(212·cx 111), `damon-agent-core/src/bin/damon.rs:272`(348·cx 108·d6), `damon-agent-core/src/channel.rs:1609` `run_turn`(343·d7), `assignment-map/pipeline/shorts/generator.py:1005` `main`(152·cx 31), `confluence-export-desktop/src/confluence_sync_tool/validation.py:104` `validate_schedule`(51·cx 32), `damon-chat-desk/src/lib/desk.ts:2037` `respondPlan`(101·cx 40·d5), `proofshot/src/report.ts:65` `buildReportMarkdown`(156·cx 51·d5), `confluence-studio/src-tauri/src/confluence/convert.rs:546` `inline_storage`(73·d7), `confluence-export-desktop/scripts/generate_icon_v2.py:39` `build`(56·d8), `damon-agent-core/python/tests/test_client.py:72` `_handle`(135·d6), `spec-studio/packages/store/src/sqlite-store.ts:1063` `#appendLog`(252·cx 59·p6). (2) **매개변수 7~9개 4개** — `damon-agent-core/src/rpc.rs:3207` `drive_turn`(7), `store.rs:2435` `create_project_full`(7·allow 동반), `damon-chat-desk/src/lib/demo.ts:1116` `playBeats`(8), `assignment-map/pipeline/shorts/renderer.py:688` `render`(9). (3) **인라인 타임아웃·매직 리터럴 7개** — `agent-eye/src/browser.ts:104`(timeoutMs 3_000), `damon-agent-core/src/slack.rs:480`(from_secs(60)), `src/api.rs:424`(from_secs(60)), `harness-bench/src/git.ts:100`(timeoutMs 180_000), `mcp-dual/src/stdio.ts:121`(timeoutMs 10_000), `assignment-map/pipeline/shorts/generator.py:410`(`guard < 5000`), `agent-eye/src/extract.ts:127`(clip 120 — 같은 파일 12곳). (4) **긴 줄 4개** — `spec-studio/test/e2e/w_rich.py:12`(816자), `spec-studio/apps/web/src/components/DocPanel.tsx:743`(1,166자), `agent-lounge/core/http.ts:599`(247자 다중 문장), `agent-lounge/core/service.ts:1417`(283자). (5) **2,000줄대 파일 5개** — `damon-agent-core/src/store.rs:1`(4,688), `damon-agent-core/tests/rpc.rs:1`(6,018), `damon-agent-core/src/rpc.rs:1`(3,960), `agent-lounge/core/service.ts:1`(2,697), `confluence-export-desktop/src/confluence_sync_tool/gui.py:1`(1,867).
+
+**정당·오탐 20건**은 네 묶음입니다. (1) **외부·구조상 착시 4개** — `Classy/public/js/RTC_Multiconnection.js:1`(vendored 2,386줄)·`RTC_Socket.js:1`(vendored 2,057줄), `damon-agent-core/src/relay-client.js:34`(클래식 스크립트 전체 IIFE 790줄), `stream-reveal.js:14`(IIFE 438줄, MIT 포팅). (2) **단위 변환·알고리즘·명명 상수 10개** — `bin/damon.rs:672`(`86_400`·`3600` 초→일·시), `python/src/damon_agent/client.py:397`(`0xE1 << 120` GF(2^128) 상수), `damon/client.rs:41`(`HEALTH_PROBE_TIMEOUT`), `cli_lifecycle.rs:33`(`INSTALL_TIMEOUT`), `codex.rs:47`(`INIT_TIMEOUT`), `scheduler.rs:27`(`DEFAULT_TICK`), `mock-daemon.py:34`(`* 1000`), `demo.ts:31`(`60_000` 분→ms), `renderer.py:362`(`h*3600+mi*60`), `rpc.rs:2774`(`resolve_jailed` depth 6 — 부모 경로 순회 알고리즘). (3) **테스트 설정·렌더 대기 2개** — `playwright.config.ts:7`(러너 설정 120_000), `proofshot/src/capture.ts:197`(스크롤 후 40ms 페인트 대기). (4) **문자열·HTML 템플릿 한 줄 4개** — `agent-lounge/core/service.ts:43`(468자 문자열 상수), `agent-eye/src/crawl.ts:110`(1,276자 HTML 템플릿), `proofshot/test/scenes.test.ts:29`(1,387자 HTML 픽스처), `agent-ui-guard/examples/streamscope-chaos/adapter.mjs:26`(1,420자 예제 HTML).
+
+## 15. 눈에 띄는 사례 — 긍정 10가지
+
+1. **Rust 타임아웃은 절반 가까이 이름이 있다** — 프로덕션 `Duration::from_*` 89개 중 39개가 `const`/`static`(`INIT_TIMEOUT 60s`·`CONTROL_TIMEOUT 30s`·`DEFAULT_CALL_TIMEOUT_SECS 300`·`HEALTH_PROBE_TIMEOUT 1500ms`·`INSTALL_TIMEOUT 420s`·`DEFAULT_TICK 30s`·`RECONNECT_WAIT/MIN/MAX`)로 이름이 붙고, `backend/{codex,droid,omp,zcode}.rs`가 같은 이름·같은 값을 공유합니다.
+2. **함수 대부분은 짧다** — 중앙값 JS/TS 9·Rust 12·Python 8줄, 프로덕션도 8·11·8.5줄이라 절반이 그 이하입니다.
+3. **2,000줄 초과 프로덕션 함수 0개** — 프로덕션 200줄 초과는 JS/TS 52개(5,171개의 1.0%)·Rust 16개(0.9%)·Python 0개입니다. 꼬리는 좁고 뚜렷합니다.
+4. **Python 프로덕션은 가장 평평** — 420개 함수 중 >100줄 2개, cx≥15 16개, 최고 cx 32(`validate_schedule`), 최대 중첩 5단 9개.
+5. **Rust 테스트 헬퍼는 얕다** — 5단 이상 41개가 전부 프로덕션이고, 테스트 파일(`tests/`·인라인 `#[cfg(test)]`) 함수에서는 5단 이상이 0개입니다.
+6. **최저 매직 밀도 리포들** — `sqlite-graph-mcp` 10.4/1k(47/4,504줄)·`confluence-studio` 12.0(104/8,701)·`notify-action-hub` 12.5(14/1,118)로, SQL·파서·알림 액션의 상수를 이름으로 잘 뺐습니다.
+7. **`notify-action-hub`는 가장 얕고 단순** — 프로덕션 함수 45개·최대 중첩 3단·cx≥15 0개·120자 초과 줄 1개.
+8. **Rust 인라인 `#[cfg(test)]` 분리** — 프로덕션 파일의 숫자 리터럴 2,425개 중 807개(33%)를 테스트로 돌려 프로덕션 매직 밀도(`damon-agent-core` 18.8/1k 등)가 테스트 상수로 오염되지 않았습니다.
+9. **긴 줄 대부분은 코드가 아니다** — JS/TS 최장 5줄 중 4줄이 HTML·JSX 템플릿이고, `service.ts:43` 468자도 문자열 상수입니다. 마스킹하면 코드 길이는 짧습니다.
+10. **클래식 스크립트 2개의 헤더 문서** — `relay-client.js`(프로토콜 v2 바이트 일치 계약·RFC 7748/AES-GCM 벡터 설명)와 `stream-reveal.js`(MIT 출처·함수 설계 메모)는 790·438줄 IIFE지만 처음 30줄이 계약 문서입니다.
+
+## 16. 개선 후보와 트레이드오프 7가지
+
+1. **`rpc.rs` `dispatch`(1,909줄·cx 504·depth 7)를 메서드별 핸들러로 쪼갭니다.** `match method`는 `(handler, capability)` 매핑만 남기고 각 arm 본문을 `async fn handle_session_create(...) -> Result<Value>` 꼴로 옮깁니다. `handle_command`(627줄·cx 126)·`run_turn`(343줄)·`exporter/mod.rs` `run_export`(444줄·depth 7)도 같은 패턴입니다. 트레이드오프: 핸들러가 `state`/`conn`/`params`를 받는 시그니처가 늘어 `drive_turn`처럼 7개 매개변수가 되는 자리가 생길 수 있어 `RequestCtx` 구조체를 함께 두는 편이 좋습니다.
+2. **신을 컴포넌트 6개를 쪼갭니다.** `App.tsx`(1,628줄·useState 28), `Opportunities.jsx`(586), `GraphView.tsx`(522), `PublishModal.tsx`(462), `ChatPanel.tsx`(447), `Composer.tsx`(430)·`JobsPanel.tsx`(628)입니다. 상태는 화면 단위 훅(`useWorkspace`가 이미 406줄의 선례)으로 내리고 프레젠테이션을 분리합니다. 트레이드오프: 상태 끌어올리기·리렌더 경계를 잘못 자르면 오히려 prop-drilling이 늘어납니다.
+3. **라우터 함수를 라우트 테이블로 바꿉니다.** `handleFetch`(366줄·cx 239)와 `handle`(370줄·cx 152)는 `(method, path) → handler` 테이블로 옮기면 cx가 핸들러별 10~20으로 떨어집니다. 트레이드오프: 인증·CORS·오류 매핑 미들웨어 순서를 명시적으로 관리해야 하고, 동적 경로 매칭(`/rooms/:id/...`)의 타입 좁히기를 손봐야 합니다.
+4. **Rust 7단 중첩 7개를 평탄화합니다.** `slack.rs` `recv`(146줄)는 연결·읽기·파싱·디스패치를 별도 `async fn`으로, `convert.rs` `inline_storage`(73줄)는 태그별 포매터 함수로, `client.rs` `run`(77줄)은 redial 루프를 헬퍼로 뺍니다. `collect_rows`(35줄·d6)와 `exporter/mod.rs:51` `block`(82줄·d6)도 같이 봅니다. 트레이드오프: `?`·`return` 경로가 흩어지면 오류 매핑을 한 곳에서 보기 어려워집니다 — `Result` 타입을 그대로 유지하고 로깅만 남기는 규칙이 필요합니다.
+5. **매개변수 묶음을 구조체로 바꿉니다.** `anchor_one` 9개는 `AnchorInput { index, total, hunk, old, original, tokens, nominal, floor, opts }`, `drive_turn`/`run_turn` 7개는 `TurnCtx`, `renderer.py` `render` 9개는 `RenderOptions` dataclass, `demo.ts` `playBeats` 8개는 `PlayBeatCtx`, `scheduler.py` `scheduler_event` 7개는 이벤트 객체로 묶습니다. 그러면 `anchor.rs:114`·`store.rs:2434`의 `#[allow(clippy::too_many_arguments)]` 2개가 필요 없어집니다. 트레이드오프: 호출부 수정과 구조체 정의 보일러플레이트가 생기며, 필드가 많은 구조체는 다시 `clippy::too_many_arguments` 대신 `struct` 분리 문제로 돌아옵니다.
+6. **타임아웃·반복 매직을 상수로 모읍니다.** JS/TS 프로덕션 타이머 33개·timeout 리터럴 24개 중 반복·의미 있는 것 — `settle` 기본 3_000 vs 20_000/30_000, 클릭 타임아웃 1_000·2_500, `mcp-dual` 10_000 4곳, `harness-bench` 180_000 2곳을 `TIMEOUTS` 모듈이나 함수 기본값으로 두고, `extract.ts`의 `clip(…, 120)` 12곳은 `CLIP_CHARS`로, `generator.py:410` `guard < 5000`·`gui.py:563` `setRange(1, 3600)`·`api.rs:424`/`:907` 60/600초는 이름 있는 상수로 바꿉니다. 트레이드오프: 상수 남발은 `3`·`4` 같은 저차 상수까지 의미를 과장하므로 반복 3회 이상·시간 단위 값만 대상으로 합니다.
+7. **2,000줄대 파일 6개를 모듈로 나눕니다.** `store.rs`(4,688)·`rpc.rs`(3,960)·`channel.rs`(3,021)·`service.ts`(2,697)·`desk.ts`(2,311)·`gui.py`(1,867)입니다. Rust는 `store/{migrations,queries,projects,metrics}.rs`처럼 `mod`, TS는 `core/service/{rooms,messages,agents}.ts`, Python은 `gui/{jobs,editor,settings}.py`로 나눌 수 있습니다. 트레이드오프: Rust `pub(crate)` 가시성·테스트 이동이 따라오고, 한 파일 안의 함수 길이 문제(§4)는 모듈을 나눠도 그대로 남습니다 — 파일 분할과 함수 분리는 별개의 작업입니다.
+
+## 17. 개선 우선순위 10줄
+
+1. `damon-agent-core/src/rpc.rs:701` `dispatch`를 `RequestCtx` 기반 메서드별 핸들러로 분리 — cx 504·depth 7의 최대 꼬리.
+2. `spec-studio/apps/web/src/App.tsx:127` `App`(1,628줄·useState 28)을 화면별 컴포넌트·훅으로 분해.
+3. `spec-studio/packages/core/src/project.ts:353` `executeActive`(864줄·cx 178)와 `agent-lounge/core/http.ts:293` `handleFetch`(cx 239)를 핸들러 테이블로.
+4. `damon-agent-core/src/channel.rs:879` `handle_command`(627줄·d7)·`channel.rs:1609` `run_turn`(343줄·d7)·`exporter/mod.rs:49` `run_export`(444줄·d7)를 평탄화.
+5. `damon-agent-core/src/ui.html`(6,033줄)에서 CSS·JS를 분리 파일로 꺼냄.
+6. `anchor_one` 9개·`render` 9개·`playBeats` 8개·`drive_turn`/`run_turn` 7개 매개변수를 구조체/옵션 객체로 — `#[allow(clippy::too_many_arguments)]` 2개 제거.
+7. `agent-eye/src/browser.ts:104`·`action-truth.ts:121`·`agent-ui-guard/src/actions.ts:60`·`mcp-dual/src/stdio.ts:121`·`harness-bench/src/git.ts:100` 타임아웃 기본값을 상수/설정으로 통일.
+8. `sqlite-graph-mcp/src/indexer.ts:851` `indexCodeFileHeuristic`(depth 6)을 import·export·선언 3개 함수로 분리.
+9. `damon-agent-core/src/slack.rs:462` `recv`·`client.rs:793` `run`·`confluence-studio/src-tauri/src/confluence/convert.rs:546` `inline_storage`의 7단 match 중첩 평탄화.
+10. `rpc.rs:3535`~`:3625` `json!` 스키마 한 줄 5개를 `include_str!`/ 구조화 JSON으로 옮기고, `agent-lounge/core/service.ts`·`http.ts`의 한 줄 다중 문장을 나눔.
+
+## 18. 검증 방법과 한계
+
+- **확인 방법**: 29개 리포를 §2의 `pinned-repos.txt` SHA로 체크아웃하고, 이 글 §2 코드 블록에서 `ep64_audit.py`(**1,781줄**)를 그대로 추출해 실행해 아래 출력이 본문 수치와 일치함을 확인했습니다. 출력은 **718줄**이고, `PYTHONHASHSEED` 0·1·42·12345에서 모두 같은 sha256(`9557711f92f36dbe5d6ab8cc55a5e07356955a6890f0cfd76c4a009dfad1cc21`)이 나옵니다. 첫 줄들은 §1·§3의 값과 같습니다: `pinned repos 29 | HEAD SHA verified 29/29`, `tracked files 2948 | non-vendor entries 2731 (files 2715, submodule dirs 16)`, `code files 1395 {'prod': 849, 'test': 442, 'script': 78, 'demo': 26} | lines 298487 | bytes_normalized 12007733 | bytes_raw 12008007 (bom+crlf delta 274)`, `[FUNC] JS/TS 9600 ... by_bucket {'prod': 5171, 'test': 4027, 'script': 233, 'demo': 169}`, `[FUNC] Rust 2856 {'prod': 1831, 'test': 1025} | Python 802 {'prod': 420, 'test': 250, 'script': 132} | all 13258 prod 7422`, `[LENGTH] JS prod n 5171 median 8 p90 43 p99 202 max 1628`, `[NEST] RS all ... >=5 all 41 prod 41 | >=6 all 13 prod 13 | max all 7 prod 7`, `[CX] JS prod ... max 239 | >=10 661 >=15 352 >=25 137 >=40 49`, `[FILES] code 1395 lines 298487 ... max 6033`, `[MAGIC] JS numeric all 21231 ... inline_magic prod+script 4582`, `[TIMEOUT] JS timer 85 ... | Rust Duration 235 ... prod named-const 39 inline 50`, `[CANDIDATES] total 72 | P1 0 P2 16 P3 36 FP 20 | actual 52 | cite_bad 0 | evidence_bad 0`. `[CHECK] 156/156 True`는 스크립트가 계산한 지표가 고정 상수와 모두 일치한다는 뜻입니다(지표 어설션 — 본문·표를 직접 읽어 대조하는 것은 아니므로, 본문 수치는 이 출력과 대조해 별도로 확인했습니다). 본문의 `repo/path:line` 인용은 전부 실존 파일·줄과 대조해 `bad 0`이고, 후보 72건은 `[EVIDENCE]`가 그 줄의 토큰을 다시 읽어 `ok 72/72`를 확인했습니다. MDX에서 추출한 스크립트를 다시 실행한 출력은 `audit_out.txt`와 바이트 동일입니다.
+- **확인하지 못한 것·한계**: (1) **정적 텍스트 분석**입니다 — 29개 리포에 의존성을 설치해 TypeScript 컴파일러·ESLint·`clippy`·`ruff`를 실제로 돌려 경고를 센 결과가 아닙니다. 함수 판정은 `{` 역추적과 키워드 휴리스틱이라 제네릭 제약 안에 `=>`가 있는 `function` 등 23/3,413개(0.7%)를 놓쳤고, 식 본문 화살표는 제외했으며, `{` 역추적이 객체 메서드 shorthand·`constructor`·`get`/`set`을 메서드로 잡더라도 `class` 필드에 할당된 함수나 즉시 호출 표현식은 이름이 `<anonymous>`로 남습니다. (2) **함수 길이는 시그니처 줄~닫는 `}` 줄**의 줄 수이고 빈 줄·주석을 포함하며 안에 선언된 안쪽 함수 줄도 포함합니다. `relay-client.js:34`·`stream-reveal.js:14`처럼 파일 전체를 감싼 IIFE는 파일 전체가 1개 함수로 잡힙니다. (3) **중첩**은 JS/TS `flow` 분류가 `)` 앞 제어 키워드와 `else`/`do`/`try`/`finally` 후행만 보므로 `try { } catch (e) { }`·`if/else if`는 정상이지만 `for await`·라벨·`switch` arm을 중첩으로 세지 않고 객체 리터럴은 뺍니다. Rust는 `if`/`else`/`for`/`while`/`loop`/`match`/`=>`만 세고 클로저·구조체 리터럴·`async {}` 블록·`unsafe {}`는 빼며, 조건 안의 구조체 리터럴·클로저가 중간에 끼면 ±1단 오차가 날 수 있습니다. Python은 들여쓰기 기반으로 괄호 잔여 줄을 건너뛰지만 한 줄 블록(`if x: return`)은 중첩으로 세지 않고, `match/case`·`with` 블록은 들여쓰기 단계로 셉니다. (4) **cx는 어휘 근사**입니다 — McCabe 고전 정의(제어 구조)와 달리 `&&`·`||`·`??`·삼항·Rust `?`·`=>` arm을 포함하므로 값이 큽니다(특히 `dispatch` 504는 148개 arm의 몫이 큼). `else if`는 `if`로, `switch`의 `case`는 `case`로 셉니다. (5) **매직 넘버**는 `0`·`1`·`2`·`-1`만 빼는 단순 규칙이라 `3`·`4` 같은 저차 상수도 포함합니다. 명명 상수 판별은 같은 줄 정규식(`const`/`static`/대문자 상수 할당)뿐이라 여러 줄에 걸친 상수 선언·enum 값·배열 안 숫자는 인라인으로 잡힙니다. Rust 인라인 `#[cfg(test)]`는 테스트 버킷으로 뺐지만 JS/Python 파일 안의 테스트 도우미는 파일 버킷 그대로입니다. (6) **타임아웃**은 5개 패턴(`setTimeout`/`setInterval` 지연 인자·`timeout`/`timeoutMs`/`delay`/`interval` 프로퍼티·Rust `Duration::from_*`·Python `sleep`·`timeout=`)만 세므로 `deadline`·`wait`·`intervalMs`·`60 * 1000` 같은 계산식은 빠집니다. Playwright 설정 파일은 버킷이 `prod`라 프로덕션 timeout에 포함되어 있습니다. (7) **긴 줄**은 원본 파일 기준(문자열·HTML 템플릿 포함)이라 템플릿 한 줄이 과대 계상되고, 체인은 한 줄의 `.이름`/`.이름(` 빈도라 한 줄에 짧은 체인이 여러 개면 합산됩니다(예: `cells.iter().all(...) && cells.iter().any(...)` 6회). (8) 후보 판정(P1/P2/P3/FP)은 코드를 읽은 수동 판정이며, P1 0건은 "런타임 결함을 증명하지 못했다"는 뜻입니다. (9) 인용 줄 번호는 이 스냅샷 SHA 기준입니다 — 이후 커밋으로 줄이 밀리면 `[EVIDENCE]`가 맞지 않게 됩니다. (10) 아카이브 `Classy`(master)는 EP 51~63과 같은 규칙으로 포함했고, `Classy`의 vendored 번들 2파일은 코퍼스 줄 수(§6)에는 넣되 분석용 JS/TS 1,092파일·함수·숫자 통계에서는 뺐습니다. `plugin-tools`의 `plugins/plugin-builder/build/`는 소스로 포함했습니다. 파일 크기 통계(§6)도 1,395개 코드 파일 전체(HTML·Astro·vendored 포함) 기준이고, 함수 수·길이·중첩·매개변수·cx·매직·타임아웃·긴 줄 통계는 JS/TS 1,092 + Rust 140 + Python 80 = 1,312파일 기준입니다.
