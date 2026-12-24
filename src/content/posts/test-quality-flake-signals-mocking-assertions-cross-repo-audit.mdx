@@ -1,0 +1,1499 @@
+---
+title: '테스트 코드 품질·플레이크 신호·모킹·시간/난수 의존·어설션 밀도 횡단 실측기 — 407파일 76,153줄·3,519케이스, .only 0·조건부 skip 28, Rust sleep 63·가짜 타이머 5파일, Math.random 4(전부 임시 파일명), 스냅샷 0·restoreMocks 0/21, 어설션 3.55/케이스, 후보 49(실제 33·오탐 16)'
+date: '2026-12-24'
+description: '2026-12-24 15시 15분경 KST에 developjik 공개·비포크 리포 29개(아카이브 Classy 포함)의 기본 브랜치 HEAD SHA를 고정해 테스트 코드 내부의 품질·플레이크 신호를 정적으로 실측했습니다. 테스트 케이스를 담은 파일은 407개(전용 334 + Rust 인라인 #[cfg(test)] 73), 76,153줄 3,157,005바이트로 프로덕션 코드 849파일 210,967줄의 36.1%입니다. 리포 22/29에 테스트가 있고 7곳은 0개입니다. 러너별 파일은 Vitest 197(15개 리포)·cargo 97(3개 리포)·node:test 79(6개 리포)·Playwright 17(4개 리포)·unittest 12·pytest 1이고, 블록 파서로 센 테스트 케이스는 3,519개(Vitest 1,843·cargo 780·node:test 695·unittest 104·Playwright 76·pytest 20)입니다. 비활성·집중 표시는 .only 0·.todo 0·#[ignore] 0·xit 0으로 하나도 없고, 조건부 skip은 28곳입니다 — agent-lounge의 skip: EXTERNAL 옵션 18곳, damon-agent-core의 바이너리·환경변수 게이트 2곳, mcp-dual의 describe.skipIf 1곳, proofshot의 it.skipIf(win32) 4곳, unittest.skipIf 1곳, 런타임 t.skip 1곳, it.skip 변수 1곳입니다. 타이머·대기는 setTimeout 58곳(24파일)·setInterval 2곳·Promise+setTimeout 고정 대기 36곳, Rust sleep 63곳(13파일), Python time.sleep 2곳이고 가짜 타이머는 5파일 24사이트(ksponco 테스트 3파일이 대부분)에서 씁니다. 시계는 Date.now() 49곳(19파일)·new Date() 무인자 3곳·리터럴 날짜 8곳, Rust SystemTime/Instant/Utc::now 71곳, Python 0곳입니다. Math.random()은 4곳뿐이고 전부 agent-lounge의 임시 DB 파일명 접미사이며, 시드 고정 RNG는 2파일(createRng(1337), --seed 0)입니다. fetch() 99곳은 전부 loopback 서버나 주입된 가짜 fetch를 향하고 loopback 밖 리터럴 호출은 0건, in-process 서버 더블이 35파일에 있습니다. 훅은 70곳(51파일), vitest 설정 21개 전부 restoreMocks·clearMocks·mockReset·resetMocks 미설정(수동 복원 6파일)이고, 스냅샷 매처는 0, golden 픽스처 비교는 2파일입니다. 임시 디렉터리는 수동 생성 91곳(68파일) 중 24파일이 정리 표시가 없습니다. 어설션은 테스트 케이스 블록 안에 12,477개로 케이스당 3.55개(리포 최소 skelekit 1.4·최대 agent-lounge 7.3)이며, 어설션 0 후보 25건을 코드로 판정해 실제 1건(damon_live.rs)과 오탐 24건으로 갈랐습니다. 결함·개선 후보는 49건으로 실제 33건(P1 2·P2 11·P3 20)과 오탐 16건입니다.'
+tags: ['테스트', '품질', 'CI/CD', 'TypeScript', 'Rust']
+series: 'build-logs'
+seriesPart: 62
+---
+
+# 테스트 코드 품질·플레이크 신호·모킹·시간/난수 의존·어설션 밀도 횡단 실측기 — 407파일 76,153줄·3,519케이스, .only 0·조건부 skip 28, Rust sleep 63·가짜 타이머 5파일, Math.random 4(전부 임시 파일명), 스냅샷 0·restoreMocks 0/21, 어설션 3.55/케이스, 후보 49(실제 33·오탐 16)
+
+[테스트 스택·CI 게이트 횡단 실측기](/posts/test-stack-ci-gates-cross-repo-audit)(EP 36)가 "어떤 러너로 몇 개 테스트를 돌리고 CI가 어디서 막는가"를 셌다면, 이번 EP 62는 **테스트 파일 안쪽의 신뢰성과 유지보수성**만 셉니다 — 비활성·집중 표시(`.only`·`.skip`·`#[ignore]`), 실제 타이머와 고정 대기(`setTimeout`·`sleep`·폴링), 가짜 타이머 채택, 시계 의존(`Date.now()`·`new Date()`·`SystemTime::now()`), 난수와 시드, 실제 네트워크 호출, 격리·정리 위생(`beforeEach`·`restoreAllMocks`·임시 디렉터리), 모킹·더블 전략(`vi.mock`·`vi.spyOn`·wiremock·수제 fake·스냅샷·golden), 어설션 밀도와 "케이스 블록에 어설션이 0개인 후보", 고정 포트·절대경로·환경변수 변조, 그리고 큰 테스트 파일과 인라인 픽스처입니다.
+
+[TypeScript·린트·빌드 툴체인 횡단 실측기](/posts/ts-lint-build-toolchain-cross-repo-audit)(EP 43)가 TS 7.0.2 15곳과 린트 게이트 3곳을, [의존성·락파일 위생 횡단 실측기](/posts/dependency-lockfile-hygiene-cross-repo-audit)(EP 45)이 coverage 206파일을, [비동기·동시성·리소스 정리 횡단 실측기](/posts/async-concurrency-cleanup-cross-repo-audit)(EP 50)이 `setInterval` 28곳 중 해제 22곳을 셌다면, 여기서는 **같은 타이머를 테스트 안에서만** 다시 셉니다. EP 50이 프로덕션 코드의 `setInterval`을 봤다면, EP 62의 `setTimeout` 58곳·`sleep` 63곳은 전부 테스트가 흔들리지 않게 만드는 장치입니다. [파일시스템·원자적 쓰기·임시파일 횡단 실측기](/posts/filesystem-atomic-writes-temp-permissions-cross-repo-audit)(EP 54)가 프로덕션의 임시 파일을 봤다면, 여기서는 테스트가 만든 임시 디렉터리를 정리하는지 봅니다. [암호화·해싱·난수·토큰 횡단 실측기](/posts/crypto-hashing-random-id-token-cross-repo-audit)(EP 58)가 `Math.random` 24곳을 봤다면, 여기서는 테스트 안의 `Math.random()` **4곳**이 진짜 난수 의존인지 임시 파일명인지 갈라보고, 시드 고정 RNG가 어디에 있는지 찾습니다. EP 36의 "3,592테스트"는 러너 리포트 기준이고, 여기서는 소스의 테스트 블록을 직접 파싱해 **3,519개**로 셉니다 — `it.each` 한 줄을 1개로 세고, Rust `#[cfg(test)]` 모듈 안의 `#[test]`/`#[tokio::test]`를 모두 포함한 수치입니다.
+
+이 글은 2026년 12월 24일 15시 15분경(KST)에 `developjik` 공개·비포크 리포 **29개**(아카이브 `Classy` 포함)의 기본 브랜치 `HEAD`를 SHA로 고정해 얕게 클론하고, 벤더·생성물을 뺀 비벤더 항목 **2,729개**(파일 2,713·서브모듈 16) 가운데 **코드 파일 1,395개**(프로덕션 849·테스트 442·스크립트 78·데모 26, **298,487줄·12,007,733바이트**)를 정적으로 읽어 쓴 기록입니다. 분류 규칙(`prod`/`test`/`script`/`demo`/`doc`)과 벤더 제외(`dist`·`coverage`·`node_modules`·`target`·`.min.js`·`public/app/assets/`)는 EP 51~61과 같습니다. EP 61 스냅샷(12-24 12:15 KST)과 비교하면 바뀐 리포는 **`developjik.dev` 하나**(`75db288` → `2392f1a`, EP 61 MDX 1개 머지로 doc +1)이고, 나머지 28개 리포는 SHA가 같으며 코드 코퍼스 수치(코드 1,395파일·298,487줄·12,007,733바이트)도 그대로입니다. 이 글의 모든 수치는 §2의 단일 Python 스크립트 하나로 다시 나옵니다(표준 라이브러리만, `PYTHONHASHSEED` 무관 결정론).
+
+결론부터 말하면 이렇습니다. **이 코퍼스의 테스트는 "끄지도, 몰래 시키지도" 않지만, 시간에 기대는 자리가 63번의 Rust sleep과 28번의 조건부 skip에 몰려 있습니다.** 비활성·집중 표시(`.only`·`.todo`·`xit`·`#[ignore]`)는 **0건**이고, 조건부 skip 28곳 중 **18곳이 `agent-lounge`의 `{ skip: EXTERNAL }`**(외부 서버 모드에서 DB 직접 조회 테스트를 건너뜀)입니다. 타이머는 가짜 타이머 5파일 24사이트가 있는 반면, 실제 sleep·고정 대기는 Rust 63곳·JS `setTimeout` 58곳·고정 `new Promise(r => setTimeout(r, N))` 36곳입니다. 그중 `agent-lounge/test/v5-multiroom.test.ts:672`의 `elapsed >= 1800` 하한 단언과 `confluence-studio/src-tauri/tests/jobs.rs:437`의 400ms 러너를 전제한 고정 100ms/700ms 대기가 P1 후보입니다.
+
+두 번째로, **시간·난수 의존은 생각보다 훨씬 깨끗하고, 남은 난수 4곳은 전부 임시 파일명입니다.** `Math.random()`은 **4곳(4파일)** 전부 `agent-lounge/test/agent-delete.test.ts:15`처럼 임시 SQLite 파일명 접미사(`-${Math.random().toString(36).slice(2, 8)}`)에 쓰이고, 단언값을 만들지 않습니다. 시드 고정 RNG는 `agent-ui-guard/tests/rng.test.ts:6`의 `createRng(1337)`과 `harness-bench/test/selection.test.ts:54`의 `--seed 0` 두 파일에 있고, `spec-studio/packages/core/test/purity.test.ts:32`의 `Date.now()`·`Math.random()`·`fetch()` 패턴은 **소스 스캔용 정규식**이라 마스킹 후 0건입니다. `new Date()` 무인자는 **3곳**뿐이고, `Date.now()` 49곳은 대부분 폴링 헬퍼의 마감 시각(`deadline = Date.now() + ms`)이라 "경과 시간 상한 단언" 5곳(§14)만 flake 후보로 남습니다. Rust는 `SystemTime::now`/`Instant::now`/`Utc::now` 71곳이 있는데, 대부분은 15초 마감 폴링 헬퍼(`damon-agent-core/tests/channels.rs:63`의 `wait_for_sent`)와 `now`를 인자로 주입하는 결정적 테스트입니다.
+
+세 번째로, **네트워크는 테스트 안에 없다고 해도 됩니다 — 외부 리터럴 호출 0건, 포트도 전부 0번 바인드입니다.** `fetch()` **99곳(17파일)**은 전부 `127.0.0.1:${port}`의 인프로세스 서버나 주입한 가짜 `fetch`를 향하고, `http://`·`https://` 리터럴로 외부 호스트를 부르는 `fetch`/`page.goto`/`urlopen`은 **0건**입니다. 테스트 문자열 속 호스트는 `example.com` 135·`company.atlassian.net` 28(파서 픽스처)·`github.com` 25(픽스처)처럼 전부 데이터입니다. 서버를 띄우는 테스트는 **31곳(20파일)**이 `listen(0, \"127.0.0.1\")`·`TcpListener::bind(\"127.0.0.1:0\")`로 임시 포트를 받으며, **고정 숫자 포트로 listen하는 곳은 0건**입니다. 고정 포트는 Playwright `webServer` 2곳(`ksponco-goldentime/playwright.config.ts:4`의 4179 + `--strictPort`, `agentleak/playwright.config.ts:14`의 4319)과 spec-studio e2e 스크립트(`spec-studio/test/e2e/w_e1.py:44`의 8799)에만 있습니다.
+
+네 번째로, **모킹은 "라이브러리보다 손"이고, 스냅샷은 아예 없습니다.** `vi.mock` 4 · `vi.spyOn` 23 · `vi.fn` 50 · `vi.stubGlobal` 7이고, Node 내장 `mock.method`/`mock.module`과 `jest.*`는 0입니다. Python은 `unittest.mock` 3곳이 전부이고, Rust는 `wiremock` 14곳이 `confluence-studio/src-tauri/tests/confluence_client.rs` 한 파일에, 손으로 만든 `Mock`/`Fake` 구조체 52곳이 9파일에 있습니다. 스냅샷 매처(`toMatchSnapshot`·`toMatchInlineSnapshot`·`toMatchFileSnapshot`)는 **0건**이고, golden 픽스처 비교는 `confluence-export-desktop/converter-tests/tests/golden.rs:15`·`confluence-studio/converter-tests/tests/golden.rs:15` 두 파일이 `cases.json` 20케이스 이상을 고정합니다. 다만 **vitest 설정 21개(13개 리포) 전부가 `restoreMocks`·`clearMocks`·`mockReset`·`resetMocks`를 설정하지 않았고**, 복원은 파일별 `afterEach`·`try/finally` 6파일의 수동 호출에만 의존합니다.
+
+다섯 번째로, **어설션 0 후보 25건 중 실제는 1건이고, 정리를 빠뜨린 임시 디렉터리가 24파일입니다.** 테스트 케이스 블록 안에 어설션이 없는 후보는 **25건(12파일)**인데, 코드를 읽어 보면 24건이 `wait_for_sent`·`expectApiError`·`until`·`drift::catalog_matches`·wiremock `wait_until_satisfied` 같은 **헬퍼 위임**이거나 `validate_job()`·`lockfile.acquire→release` 같은 **예외 미발생 검증**, `.expect(...)` panic 기반 단언입니다. 실제 문제는 `confluence-studio/src-tauri/tests/damon_live.rs:79`의 라이브 테스트 하나 — `DAMON_LIVE=1`이 없으면 `:82`에서 조용히 `return`하고, 이름(`live_list_sessions_parses_real_created_at`)과 달리 단언이 0이고 `:84`에 `ws://127.0.0.1:9470`이 하드코딩돼 있습니다. 임시 디렉터리는 수동 생성 **91곳(68파일)** 중 **24파일**이 정리 표시(`rm`·`rmSync`·`afterEach`·`finally`)가 없는데, `ballroom/tests/helpers.ts:41`의 harness처럼 **헬퍼 한 곳이 파일 전체의 테스트마다** 새 디렉터리를 만드는 구조가 특히 눈에 띕니다.
+
+이 글의 순서는 ① 한눈에 — 14개 지표 ② 수집 범위와 재현 명령 ③ 테스트 코퍼스 — 407파일·76,153줄·36.1% ④ 테스트 케이스 3,519개와 러너 분포 ⑤ 비활성·집중 — `.only` 0, 조건부 skip 28 ⑥ 타이머·고정 대기 159 vs 가짜 타이머 5파일 ⑦ 시간 의존 — `Date.now()` 49·무인자 `new Date()` 3 ⑧ 난수와 시드 — `Math.random()` 4, 전부 임시 파일명 ⑨ 네트워크 — 외부 호출 0·loopback 235 ⑩ 격리·정리 — 훅 70, 임시 디렉터리 누락 24파일 ⑪ 모킹·더블 전략 — 스냅샷 0, restoreMocks 0/21 ⑫ 어설션 밀도 — 3.55/케이스 ⑬ 어설션 0 후보 25건 ⑭ 포트·경로·환경변수 ⑮ 큰 테스트와 인라인 픽스처 ⑯ 결함 후보와 오탐 — 49건, 실제 33·오탐 16 ⑰ 눈에 띄는 사례 — 긍정 12가지 ⑱ 개선 후보와 트레이드오프 8가지 ⑲ 개선 우선순위 10줄 ⑳ 검증 방법과 한계입니다.
+
+## 1. 한눈에 — 29개 리포, 14개 지표
+
+| 구분 | 실측값 (2026-12-24 15:15 KST) |
+| --- | --- |
+| 범위 | `developjik` 공개·비포크 리포 **29곳**(아카이브 1 `Classy` 포함) · 기본 브랜치 HEAD SHA 핀(29/29 일치) · 추적 파일 **2,946** · 비벤더 항목 **2,729**(파일 2,713·서브모듈 16) · 코드 파일 **1,395**(프로덕션 849·테스트 442·스크립트 78·데모 26) **298,487줄·12,007,733바이트** · JS 1,094 · Rust 140 · Python 80 · EP 61 대비 `developjik.dev` `75db288`→`2392f1a`(EP 61 MDX +1, doc 496→497)만 변경 |
+| 테스트 코퍼스 | 테스트 케이스 파일 **407**(전용 334 + Rust 인라인 `#[cfg(test)]` 73) · **76,153줄·3,157,005바이트** · 전용 66,446줄(확장자 `.ts` 239·`.mjs` 24·`.rs` 24·`.js` 23·`.py` 15·`.tsx` 9) + Rust `#[cfg(test)]` 블록 77개 9,707줄 · 테스트 지원 파일 109(6,718줄) · 프로덕션 코드 849파일 210,967줄 대비 **줄 36.1%·파일 47.9%·바이트 38.1%** · 테스트 있는 리포 **22/29**, 0개 7곳(`Classy`·`developjik`·아카이브 2·`developjik.dev`·`homebrew-tap`·`plugin`) |
+| 러너·케이스 | 테스트 파일 **407** = Vitest **197**(15리포) · cargo **97**(3리포) · node:test **79**(6리포) · Playwright **17**(4리포) · unittest 12(3리포) · pytest 1 · 기타 4 · 케이스 **3,519** = Vitest **1,843** · cargo **780**(sync 502·tokio 278) · node:test **695** · unittest **104** · Playwright **76** · pytest 20 · Rust 780·JS 2,614·Python 125 · 케이스당 어설션 **3.55** |
+| 비활성·집중 | `.only` **0** · `.todo` **0** · `xit`/`xdescribe` 0 · `#[ignore]` **0** · 조건부 skip **28곳**(5파일의 `{ skip: ... }` 20 — `agent-lounge`의 `{ skip: EXTERNAL }` 18 포함 · `skipIf`/`runIf` 5 · `t.skip()` 1 · `it.skip` 변수 1 · `@unittest.skipIf` 1) |
+| 타이머·대기 | `setTimeout` **58**(24파일) · `setInterval` **2** · `Promise+setTimeout` 고정 대기 **36** · Rust sleep **63**(13파일) · Python `time.sleep` 2 · deadline/폴링 루프 **159**(24파일) · 가짜 타이머 **24사이트·5파일**(`ksponco` 3파일 18 · `agent-ball` 3 · `damon-chat-desk` 3) |
+| 시간 의존 | `Date.now()` **49**(19파일) · `new Date()` 무인자 **3** · `new Date()` 전체 60 · 리터럴 날짜 8 · `performance.now()` 0 · Rust `SystemTime/Instant/Utc::now` **71**(12파일) · Python `datetime.now`/`time.time` **0** · 실시간 경계 단언 5곳(§14) |
+| 난수·시드 | `Math.random()` **4**(4파일, 전부 임시 DB 파일명 접미사) · `crypto` 난수 10(`damon-agent-core/npm/relay.test.mjs`) · Rust `rand`/`Uuid::new_v4` 57 · Python 0 · 시드 고정 RNG **2파일**(`agent-ui-guard/tests/rng.test.ts:6` `createRng(1337)` · `harness-bench/test/selection.test.ts:54` `--seed 0`) |
+| 네트워크 | `fetch()` **99**(17파일) 전부 loopback·가짜 fetch · `reqwest::Client` 4 · Python `urlopen`/`requests` 0 · `page.goto` 26 · **loopback 밖 리터럴 호출 0** · loopback 참조 235(73파일) · 인프로세스 서버 더블 **83**(35파일) · 외부 호스트는 픽스처(`example.com` 135 등) |
+| 격리·정리 | 훅 `beforeEach/afterEach/beforeAll/afterAll` **70**(51파일) · node:test `before/after/t.after` 15(8파일) · Python `setUp/tearDown/addCleanup` 4(2파일) · 수동 mock 복원 **8**(6파일) · 임시 디렉터리 수동 생성 **91**(68파일)·RAII/컨텍스트 35(7파일) · **정리 없는 파일 24** · 환경변수 변조 30(10파일)·복원 18(9파일) |
+| 모킹·더블 | `vi.mock` **4**(3파일) · `vi.spyOn` **23**(5파일) · `vi.fn` **50**(8파일) · `vi.stubGlobal` 7 · `mock.method/module` **0** · `jest.*` 0 · Python `unittest.mock` 3 · Rust `wiremock` **14**(1파일) · 수제 `Mock/Fake` 구조체 **52**(9파일) · `:memory:`/`Store::in_memory` **70** · **스냅샷 0** · golden 픽스처 **2파일** · vitest 설정 **21개 전부 `restoreMocks` 0** |
+| 어설션 밀도 | 테스트 스코프 어설션 토큰 **12,630**(JS 9,054·Rust 3,145·Python 431) · 케이스 블록 안 **12,477** = JS 8,921·Rust 3,128·Python 428 · **3.55/케이스**(JS 3.41·Rust 4.01·Python 3.42) · 리포 최소 `skelekit` **1.4**·중앙 `damon-chat-desk` 3.2·최대 `agent-lounge` **7.3** · 케이스 전체 0어설션 파일 1(`src/rpc/permission.rs`) · 어설션 0 후보 **25** |
+| 설정 | vitest 설정 **21개(13개 리포)**: `restoreMocks` 0·`clearMocks` 0·`mockReset` 0·`setupFiles` 0·`globalSetup` 0 · `testTimeout` 8파일·`hookTimeout` 7 · `fileParallelism:false` 3 · `pool:'forks'` 4 · Playwright 설정 4: `workers:1` 3·`fullyParallel:false` 3 · `webServer` 2 · `reuseExistingServer` `!CI` 1·`false` 1 · `strictPort` 1 |
+| 포트·경로 | `listen(0)`/`bind :0` **31**(20파일) · **고정 숫자 listen 0** · loopback 리터럴 포트 참조 64(9470 45는 가짜 baseUrl 문자열 · 1234 6 · 5173 3 · 8787 3) · Playwright·e2e 고정 포트 4179·4319·8799(·8787·5173) · 절대경로 리터럴 **33**(7파일, 대부분 경로 포맷 픽스처) |
+| 큰 테스트 | 1,000줄 초과 **5파일** · 2,000줄 초과 **2**(`damon-agent-core/tests/rpc.rs` 6,019 · `tests/store.rs` 2,431) · 300자 초과 줄 **90** · 2,000자 이상 인라인 리터럴 **125**(76파일, `rpc.rs` 24) |
+| 검증 | `[CHECK]` **38/38 True** · `[CITE]` 후보 **49**(실제 33=P1 2·P2 11·P3 20, 오탐 16) bad 0 · `[EVIDENCE]` 49줄 `ok` · `PYTHONHASHSEED` 0·1·42·12345 출력 sha256 동일(`589c38a0…`) · 본문 `repo/path:line` 인용 실존 대조 |
+
+표에서 먼저 읽히는 다섯 가지입니다. 첫째, **테스트를 끄거나 몰래만 돌리는 표시가 0건**입니다 — `.only` 0, `.todo` 0, `#[ignore]` 0. 둘째, **조건부 skip 28곳 중 18곳이 `agent-lounge`의 외부 서버 모드 가드**라, 기본 CI에서는 아무것도 건너뛰지 않지만 `ACR_EXTERNAL_BASE`를 켜면 18개가 조용히 빠집니다. 셋째, **시간은 주로 Rust에 있습니다** — `thread::sleep`·`tokio::time::sleep` 63곳이 13파일에 몰려 있고, 이 중 다수가 15초 마감 폴링(`wait_for_sent`)이지만 고정 100ms·400ms·700ms 뒤 단언하는 곳이 `confluence-studio/src-tauri/tests/jobs.rs`에 있습니다. 넷째, **임시 디렉터리를 만드는 68파일 중 24파일이 정리 표시가 없습니다** — Rust 35곳의 `TempDir::new`/`TemporaryDirectory`처럼 RAII·컨텍스트로 자동 정리되는 곳과 대비됩니다. 다섯째, **어설션 밀도 3.55/케이스는 고르지만 리포 편차가 5배**(1.4~7.3)이고, 케이스 블록에 어설션이 없는 25건은 재검토 결과 24건이 헬퍼 위임·예외 미발생·panic 기반이라 실제 문제는 라이브 테스트 1건뿐입니다.
+
+## 2. 수집 범위와 재현 명령 — 29개 SHA 핀과 단일 스크립트
+
+출발점은 2026-12-24 15시 15분경 KST 시점의 `developjik` 공개·비포크 리포 **29개**(아카이브 1 `Classy` 포함)입니다. EP 61 스냅샷(12-24 12:15 KST)과 비교하면 `developjik.dev` `75db288` → `2392f1a`(EP 61 글 머지, MDX 1개 추가)만 바뀌었고 테스트 코퍼스 수치는 변화가 없습니다(테스트 파일 407·3,519케이스 동일).
+
+```bash
+# 1) 이 글의 스냅샷: 리포별 기본 브랜치와 HEAD SHA (2026-12-24 15:15 KST)
+cat > pinned-repos.txt <<'EOF'
+Classy master eb87864ca6ac9245e21f66ce30be55574907812a
+agent-ball main 95bc496820801ec09b66890451dd5ca69dd845a2
+agent-eye main dc86884796a2bc700fdcee531bc48e3a5dd9f428
+agent-lounge main 8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f
+agent-ui-guard main 86d511f219573bf60c3946746cb930a47098bf9c
+agentleak main e6c19f5e38950470107a8584e334a4fc46bf0cc8
+assignment-map main fd6631e765e9685eccd744481e21e2344294d23e
+ballroom main a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486
+confluence-export-desktop main 4b1e054d894281c0a0098aa41b4836e5b43a53cc
+confluence-studio master f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20
+damon-agent-core main 236f04186b986d283585db09288968d367953dd5
+damon-chat-desk main bbf0d746a28b3aeb8925fae174d55ff51c48997b
+developjik main c950b0aa7856e55089ff72d67e909416c571b57a
+developjik-bootcamp-archives main adce651737807d20fd973931be7f5a5a320e80c1
+developjik-examy-archives main 99fe03bb430bee29222ee3af284561ef5e8d2a97
+developjik.dev main 2392f1ae64cd8f214a000116fd9f22a96fa0444d
+harness-bench main 00d4c266b490ed4900c60e0fb61ec9e845d934de
+homebrew-tap main a12e9e9f382df2e3af51620fac792b7544095235
+ksponco-goldentime main d9e44e0534379de4ae3454fd7a758156fe02bee5
+livesay main d2d3ccf2a4b350097196e2e6d6f66266467a39cd
+mcp-dual main 04d2c82d3374d8e19588130e871ff0944d3db3af
+notify-action-hub main 59c230fc39b71edbba17ea3800c38bc52fd1b87b
+plugin main 8ce937efe84e85e741d9947b37480fae8a8eda41
+plugin-tools main 824245d8aa4b634caedb933992c80880eb2647a9
+proofshot main f5bb449570780ffe76531b7006af9396404b9800
+skelekit main 97435800281597b24ca860157dd8777244178c52
+spec-studio main 6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396
+sqlite-graph-mcp main 45db35bb83edd02b7fc74304a685ffc55417d4f6
+streamscope main cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1
+# measured_at 2026-12-24 15:15 KST
+EOF
+
+# 2) 각 리포를 핀한 SHA로 얕게 클론 (repos/<이름>/)
+while read -r name branch sha; do
+  case "$name" in \#*|"") continue;; esac
+  git init -q "repos/$name"
+  git -C "repos/$name" remote add origin "https://github.com/developjik/$name.git"
+  git -C "repos/$name" fetch -q --depth 1 origin "$sha"
+  git -C "repos/$name" checkout -q "$sha"
+done < pinned-repos.txt
+
+# 3) 단일 스크립트 실행 — 아래 python 블록을 ep62_audit.py로 저장
+python3 ep62_audit.py > audit_out.txt
+```
+
+아래가 이 글의 모든 수치를 만든 감사 스크립트(**1,087줄**, 표준 라이브러리만 사용 — `collections`·`pathlib`·`re`·`subprocess`)입니다. 핵심은 여섯 가지입니다.
+
+1. **테스트 파일 판정과 Rust 인라인 테스트 경계**(`classify_test_file`·`rust_cfg_test_spans`) — JS/TS는 `*.test.*`/`*.spec.*` 파일명이나 `test/`·`tests/`·`e2e/` 아래에서 `it(`/`test(`/`describe(`를 실제로 부르는 파일만, Python은 `def test_`가 있는 테스트 파일만, Rust는 `tests/` 아래 통합 테스트와 `src/`의 `#[cfg(test)]` 모듈(중괄호 짝으로 범위를 잘라 9,707줄)만 셉니다. 그래서 `damon-agent-core/src/rpc.rs`(3,961줄) 같은 프로덕션 코드가 테스트 줄 수에 섞이지 않습니다.
+2. **마스킹 후 신호 스캔**(`mask_js`·`mask_rust`·`mask_py`) — 주석·문자열·정규식 리터럴 내용을 공백으로 바꾼 사본에서 신호를 셉니다(길이·줄바꿈 유지, 템플릿 리터럴의 `${...}` 식은 코드로 남김). 덕분에 `spec-studio/packages/core/test/purity.test.ts:32`의 `Math.random()` 정규식 패턴이나 테스트 이름 문자열 안의 `fetch(`가 0건으로 빠지고, `Math.random()`이 템플릿 식 안에 있는 4곳은 잡힙니다.
+3. **테스트 케이스 블록 파서**(`JS_TEST`·`RS_TEST`·`py_cases`) — JS는 `it(`/`test(` 호출의 괄호 짝을 맞춰 본문을 잘라 안의 `expect(`/`assert(` 수를 세고(`it.each([...])(...)`는 체인 호출까지 확장), Rust는 `#[test]`/`#[tokio::test]` 뒤 `fn` 본문의 `assert!`/`assert_eq!`/`assert_ne!`/`assert_matches!`를, Python은 들여쓰기로 `def test_` 본문을 잘라 `assert*`/`pytest.raises`를 셉니다. 이 블록 안에서 어설션이 0인 케이스가 §13의 후보다운데, 결과는 **수동 판정**으로 실제 1·오탐 24로 나눴습니다.
+4. **플레이크 신호 스캐너**(`hits`) — 타이머(`setTimeout`·`setInterval`·`thread::sleep`·`tokio::time::sleep`·`time.sleep`), 가짜 타이머(`vi.useFakeTimers`·`advanceTimersByTime`·`page.clock`), 시계(`Date.now`·`new Date()` 무인자·`SystemTime::now`·`Instant::now`·`Utc::now`), 난수(`Math.random`·`getRandomValues`·`Uuid::new_v4`·시드 `createRng(\d+)`), 네트워크(`fetch(`·loopback 밖 리터럴 호출), 훅·모의 복원, 임시 디렉터리(`mkdtemp*` vs `TempDir::new`·`TemporaryDirectory`·정리 토큰), 고정 포트 리터럴을 정규식으로 셉니다.
+5. **러너 설정 파서**(`VITEST_CFG`·`PW_CFG`) — 리포 트리의 `vitest*.config.*` 21개와 `playwright.config.*` 4개에서 `restoreMocks`·`clearMocks`·`mockReset`·`setupFiles`·`testTimeout`·`fileParallelism`·`pool`·`workers`·`webServer`·`reuseExistingServer`·`strictPort`를 셉니다. **21개 설정 전부 `restoreMocks` 0**이 이 스캔의 핵심 결과입니다.
+6. **후보·증거·자기 검증**(`CANDIDATES`·`ZERO_VERDICT`·`[CHECK]`) — 결함 후보 49건을 `(판정, repo, path:line, 줄에 있어야 할 토큰, 설명)`으로 고정해 `[CITE]`로 출력하고, `[EVIDENCE]`가 그 줄에 토큰이 실제로 있는지 다시 읽어 확인합니다(`ok` 49/49). `[CHECK]` 38개는 이 글의 모든 수치를 스크립트 결과와 비교해 `True`를 요구합니다.
+
+그대로 추출해 실행하면 §20에 인용한 **303줄** 출력이 같은 순서로 나옵니다.
+
+```python
+#!/usr/bin/env python3
+"""EP 62 — 테스트 코드 품질·플레이크 신호·모킹·시간/난수 의존·어설션 밀도 횡단 실측
+(developjik 공개·비포크 29개 리포, HEAD SHA 핀).
+
+repos/<이름>/ 에 29개 리포가 pinned-repos.txt의 커밋으로 체크아웃돼 있다고 가정한다.
+Python 3.12 표준 라이브러리만 쓴다.  실행: python3 ep62_audit.py
+출력은 같은 입력이면 항상 같다(PYTHONHASHSEED 무관: 정렬된 순회·정렬된 출력만 쓴다).
+"""
+import collections
+import pathlib
+import re
+import subprocess
+
+ROOT = pathlib.Path('repos')
+PIN = pathlib.Path('pinned-repos.txt')
+PINNED = {}
+MEASURED_AT = '?'
+for _line in PIN.read_text(encoding='utf-8').splitlines():
+    _line = _line.strip()
+    if not _line:
+        continue
+    if _line.startswith('#'):
+        if _line.startswith('# measured_at'):
+            MEASURED_AT = _line.split('# measured_at', 1)[1].strip()
+        continue
+    _name, _branch, _sha = _line.split()
+    PINNED[_name] = (_branch, _sha)
+REPOS = sorted(PINNED)
+
+# ---------------------------------------------------------------------------
+# 벤더·번들 제외 기준 (EP 51~61 과 같은 규칙)
+# ---------------------------------------------------------------------------
+VENDOR = re.compile(r'(^|/)(dist|coverage|node_modules|target)/|\.min\.js$|(^|/)public/app/assets/')
+TEST_PATH = re.compile(r'(^|/)(test|tests|__tests__|__mocks__|e2e|bombadil|converter-tests|fixtures?)(/|$)', re.I)
+TEST_FILE = re.compile(r'(^|/)(test_[^/]+\.py|[^/]+_test\.py|test-[^/]+\.py)$|\.(test|spec)\.[cm]?[jt]sx?$')
+SCRIPT_PATH = re.compile(r'(^|/)(scripts|tools|examples|\.agents|\.github/scripts)/|^bin/|(^|/)build\.mjs$')
+DEMO_PATH = re.compile(r'(^|/)(demo|demos|sites)/')
+DOC_EXT = {'.md', '.mdx', '.txt', '.rst'}
+CODE_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.rs', '.py',
+            '.html', '.htm', '.astro', '.vue', '.svelte'}
+JS_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'}
+BINARY_EXT = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.woff', '.woff2', '.ttf', '.otf',
+              '.pdf', '.wasm', '.zip', '.lock', '.map', '.svg', '.mp3', '.mp4', '.wav',
+              '.eot', '.mov', '.webm', '.gz', '.tar', '.db', '.sqlite', '.sqlite3', '.o', '.rlib'}
+
+
+def bucket_of(rel):
+    if TEST_PATH.search(rel) or TEST_FILE.search(rel):
+        return 'test'
+    if pathlib.Path(rel).suffix.lower() in DOC_EXT:
+        return 'doc'
+    if SCRIPT_PATH.search(rel):
+        return 'script'
+    if DEMO_PATH.search(rel):
+        return 'demo'
+    return 'prod'
+
+
+def git(repo, *args):
+    return subprocess.run(['git', '-C', str(ROOT / repo), *args],
+                          capture_output=True, text=True).stdout
+
+
+def tracked(repo):
+    return [f for f in git(repo, 'ls-files', '-z').split('\0') if f]
+
+
+def read(repo, rel):
+    return (ROOT / repo / rel).read_text(encoding='utf-8-sig', errors='replace')
+
+
+def sorted_counts(counter):
+    return dict(sorted(counter.items(), key=lambda kv: (-kv[1], kv[0])))
+
+
+# ---------------------------------------------------------------------------
+# 코퍼스 수집 (EP 51~61 과 같은 규칙)
+# ---------------------------------------------------------------------------
+ALL_TRACKED = {}
+FILES = {}
+TEXTS = {}
+NONFILES = []
+for _r in REPOS:
+    _tr = tracked(_r)
+    ALL_TRACKED[_r] = _tr
+    for _rel in _tr:
+        if not _rel or VENDOR.search(_rel):
+            continue
+        _p = ROOT / _r / _rel
+        if not _p.is_file():
+            NONFILES.append(f'{_r}/{_rel}')
+            continue
+        FILES[(_r, _rel)] = bucket_of(_rel)
+        if pathlib.Path(_rel).suffix.lower() not in BINARY_EXT:
+            TEXTS[(_r, _rel)] = read(_r, _rel)
+
+CODE = {k: v for k, v in TEXTS.items() if pathlib.Path(k[1]).suffix.lower() in CODE_EXT}
+JS_ALL = {k: v for k, v in CODE.items() if pathlib.Path(k[1]).suffix.lower() in JS_EXT}
+RS = {k: v for k, v in CODE.items() if k[1].endswith('.rs')}
+PY = {k: v for k, v in CODE.items() if k[1].endswith('.py')}
+
+
+def bucket_counts(keys):
+    return dict(sorted(collections.Counter(FILES[k] for k in keys).items(), key=lambda kv: -kv[1]))
+
+
+# ===========================================================================
+# 0) 범위와 SHA 검증
+# ===========================================================================
+bad_pin = [r for r in REPOS if git(r, 'rev-parse', 'HEAD').strip() != PINNED[r][1]]
+tracked_total = sum(len(ALL_TRACKED[r]) for r in REPOS)
+buckets = collections.Counter(FILES.values())
+code_b = bucket_counts(CODE)
+code_lines = sum(v.count('\n') + (0 if v.endswith('\n') else 1) for v in CODE.values())
+code_bytes = sum(len(v.encode('utf-8')) for v in CODE.values())
+print(f'[SCOPE] measured_at {MEASURED_AT} | pinned repos {len(REPOS)} | HEAD SHA verified {len(REPOS) - len(bad_pin)}/{len(REPOS)} | mismatch {sorted(bad_pin)}')
+print(f'[SCOPE] tracked files {tracked_total} | non-vendor entries {sum(buckets.values()) + len(NONFILES)} '
+      f'(files {sum(buckets.values())}, submodule dirs {len(NONFILES)}) | buckets {sorted_counts(buckets)}')
+print(f'[SCOPE] code files {len(CODE)} {code_b} | lines {code_lines} | bytes {code_bytes}')
+print(f'[SCOPE] JS {len(JS_ALL)} {bucket_counts(JS_ALL)} | Rust {len(RS)} {bucket_counts(RS)} | Python {len(PY)} {bucket_counts(PY)}')
+
+
+# ===========================================================================
+# 1) 테스트 코드 분류 — 전용 테스트 파일 + Rust 인라인 #[cfg(test)] 블록
+# ===========================================================================
+JS_TEST_NAME = re.compile(r'\.(test|spec)\.[cm]?[jt]sx?$|(^|/)test-[^/]+\.[cm]?[jt]sx?$')
+JS_TEST_DIR = re.compile(r'(^|/)(test|tests|__tests__|e2e)/')
+JS_TEST_CALL = re.compile(r'(?<![\w.$])(?:it|test|describe)\s*(?:\.\w+\s*(?:\([^()]*\))?\s*)?\(')
+RS_TEST_ATTR = re.compile(r'#\[(tokio::)?test\b[^\]]*\]')
+RS_TESTS_DIR = re.compile(r'(^|/)tests?/')
+PY_TEST_DEF = re.compile(r'^\s*(?:async\s+)?def test_', re.M)
+PY_TEST_NAME = re.compile(r'(^|/)test_[^/]+\.py$|(^|/)[^/]+_test\.py$')
+
+
+def classify_test_file(repo, rel, text):
+    """테스트 케이스를 담은 소스 파일이면 lang 코드, 아니면 None."""
+    ext = pathlib.Path(rel).suffix.lower()
+    if ext in JS_EXT:
+        if JS_TEST_NAME.search(rel):
+            return 'js'
+        if JS_TEST_DIR.search(rel) and JS_TEST_CALL.search(text):
+            return 'js'
+        return None
+    if ext == '.py':
+        if re.search(r'(^|/)(tests?|__tests__)/', rel) and PY_TEST_DEF.search(text):
+            return 'py'
+        if PY_TEST_NAME.search(rel):
+            return 'py'
+        return None
+    if ext == '.rs' and RS_TEST_ATTR.search(text):
+        if RS_TESTS_DIR.search(rel):
+            return 'rs-dedicated'
+        return 'rs-inline'
+    return None
+
+
+TEST_FILES = {}
+for key in sorted(CODE):
+    lang = classify_test_file(key[0], key[1], CODE[key])
+    if lang:
+        TEST_FILES[key] = lang
+
+TEST_SUPPORT = sorted(k for k in CODE if FILES[k] == 'test' and k not in TEST_FILES)
+SUPPORT_EXT = collections.Counter(pathlib.Path(k[1]).suffix.lower() for k in TEST_SUPPORT)
+
+
+def js_runner_of(key):
+    repo, rel = key
+    text = CODE[key]
+    if '@playwright/test' in text:
+        return 'playwright'
+    if 'node:test' in text:
+        return 'node:test'
+    if 'vitest' in text:
+        return 'vitest'
+    if re.search(r'(^|/)e2e/', rel) and re.search(r"from\s+['\"]\./fixtures", text):
+        return 'playwright'
+    if repo == 'damon-chat-desk' and '/bombadil/' in rel:
+        return 'bombadil'
+    return 'js-other'
+
+
+def runner_of(key):
+    lang = TEST_FILES[key]
+    if lang == 'js':
+        return js_runner_of(key)
+    if lang == 'py':
+        text = CODE[key]
+        if 'pytest' in text and 'unittest' not in text:
+            return 'pytest'
+        if 'unittest' in text:
+            return 'unittest'
+        return 'py-other'
+    if lang.startswith('rs'):
+        return 'cargo'
+    return 'other'
+
+
+RUNNERS = {k: runner_of(k) for k in TEST_FILES}
+
+
+# ---------------------------------------------------------------------------
+# 마스킹 — 주석·문자열 내용을 공백으로 바꾼다(길이·줄바꿈 유지)
+# ---------------------------------------------------------------------------
+def mask_js(text):
+    out = list(text)
+    i = 0
+    n = len(text)
+    while i < n:
+        c = text[i]
+        if c == '/' and i + 1 < n and text[i + 1] == '/':
+            j = text.find('\n', i)
+            j = n if j < 0 else j
+            for k in range(i, j):
+                out[k] = ' '
+            i = j
+        elif c == '/' and i + 1 < n and text[i + 1] == '*':
+            j = text.find('*/', i + 2)
+            j = n if j < 0 else j + 2
+            for k in range(i, j):
+                if text[k] != '\n':
+                    out[k] = ' '
+            i = j
+        elif c in '\'"':
+            q = c
+            j = i + 1
+            while j < n:
+                if text[j] == '\\':
+                    j += 2
+                    continue
+                if text[j] == q:
+                    j += 1
+                    break
+                if text[j] == '\n':
+                    break
+                j += 1
+            for k in range(i + 1, min(j - 1, n)):
+                if text[k] != '\n':
+                    out[k] = ' '
+            i = j
+        elif c == '`':
+            # 템플릿 리터럴: 리터럴 부분만 마스킹하고 ${...} 식 안의 코드는 남긴다
+            out[i] = ' '
+            j = i + 1
+            while j < n:
+                if text[j] == '\\':
+                    out[j] = ' '
+                    if j + 1 < n and text[j + 1] != '\n':
+                        out[j + 1] = ' '
+                    j += 2
+                    continue
+                if text[j] == '`':
+                    out[j] = ' '
+                    j += 1
+                    break
+                if text[j] == '$' and j + 1 < n and text[j + 1] == '{':
+                    depth = 1
+                    k = j + 2
+                    while k < n and depth > 0:
+                        if text[k] == '{':
+                            depth += 1
+                        elif text[k] == '}':
+                            depth -= 1
+                        k += 1
+                    inner = text[j + 2:k - 1]
+                    out[j] = out[j + 1] = out[k - 1] = ' '
+                    inner_masked = mask_js(inner)
+                    for idx, ch in enumerate(inner_masked):
+                        out[j + 2 + idx] = ch
+                    j = k
+                    continue
+                if text[j] != '\n':
+                    out[j] = ' '
+                j += 1
+            i = j
+        elif c == '/' and i + 1 < n and text[i + 1] not in '/*' and re.match(r'[=(,:\[\]!&|?{;\n]\s*$', text[max(0, i - 40):i]):
+            j = i + 1
+            cls = False
+            while j < n:
+                if text[j] == '\\':
+                    j += 2
+                    continue
+                if text[j] == '[':
+                    cls = True
+                elif text[j] == ']':
+                    cls = False
+                elif text[j] == '/' and not cls:
+                    j += 1
+                    break
+                elif text[j] == '\n':
+                    break
+                j += 1
+            for k in range(i + 1, min(j - 1, n)):
+                out[k] = ' '
+            i = j
+        else:
+            i += 1
+    return ''.join(out)
+
+
+def mask_rust(text):
+    out = list(text)
+    i = 0
+    n = len(text)
+    while i < n:
+        c = text[i]
+        if c == '/' and i + 1 < n and text[i + 1] == '/':
+            j = text.find('\n', i)
+            j = n if j < 0 else j
+            for k in range(i, j):
+                out[k] = ' '
+            i = j
+        elif c == '/' and i + 1 < n and text[i + 1] == '*':
+            j = text.find('*/', i + 2)
+            j = n if j < 0 else j + 2
+            for k in range(i, j):
+                if text[k] != '\n':
+                    out[k] = ' '
+            i = j
+        elif c == 'r' and i + 1 < n and text[i + 1] in '#"':
+            m = re.match(r'r(#*)"', text[i:])
+            if m:
+                hashes = m.group(1)
+                end = text.find('"' + hashes, i + len(m.group(0)))
+                j = n if end < 0 else end + len(hashes) + 1
+                for k in range(i, j):
+                    if text[k] != '\n':
+                        out[k] = ' '
+                i = j
+                continue
+            i += 1
+        elif c == '"':
+            j = i + 1
+            while j < n:
+                if text[j] == '\\':
+                    j += 2
+                    continue
+                if text[j] == '"':
+                    j += 1
+                    break
+                j += 1
+            for k in range(i + 1, min(j - 1, n)):
+                if text[k] != '\n':
+                    out[k] = ' '
+            i = j
+        elif c == "'":
+            m = re.match(r"'(?:\\.[^']*|[^'\\])'", text[i:])
+            if m:
+                i += len(m.group(0))
+                continue
+            i += 1
+        else:
+            i += 1
+    return ''.join(out)
+
+
+def mask_py(text):
+    out = list(text)
+    i = 0
+    n = len(text)
+    while i < n:
+        c = text[i]
+        if c == '#':
+            j = text.find('\n', i)
+            j = n if j < 0 else j
+            for k in range(i, j):
+                out[k] = ' '
+            i = j
+        elif text.startswith('"""', i) or text.startswith("'''", i):
+            q = text[i:i + 3]
+            j = text.find(q, i + 3)
+            j = n if j < 0 else j + 3
+            for k in range(i, j):
+                if text[k] != '\n':
+                    out[k] = ' '
+            i = j
+        elif c in '"\'':
+            j = i + 1
+            while j < n:
+                if text[j] == '\\':
+                    j += 2
+                    continue
+                if text[j] == c:
+                    j += 1
+                    break
+                if text[j] == '\n':
+                    break
+                j += 1
+            for k in range(i + 1, min(j - 1, n)):
+                if text[k] != '\n':
+                    out[k] = ' '
+            i = j
+        else:
+            i += 1
+    return ''.join(out)
+
+
+def match_close(masked, start, open_ch, close_ch):
+    depth = 0
+    for i in range(start, len(masked)):
+        if masked[i] == open_ch:
+            depth += 1
+        elif masked[i] == close_ch:
+            depth -= 1
+            if depth == 0:
+                return i
+    return -1
+
+
+def rust_cfg_test_spans(masked):
+    spans = []
+    for mt in re.finditer(r'#\[cfg\([^\]]*\btest\b[^\]]*\)\]', masked):
+        m2 = re.match(r'\s*(?:pub(?:\([^)]*\))?\s+)?(?:mod|fn)\s+\w+[^{;]*\{', masked[mt.end():mt.end() + 400])
+        if not m2:
+            continue
+        b = mt.end() + m2.end() - 1
+        e = match_close(masked, b, '{', '}')
+        if e > 0:
+            spans.append((mt.start(), e + 1))
+    spans.sort()
+    merged = []
+    for a, b in spans:
+        if merged and a <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], b))
+        else:
+            merged.append((a, b))
+    return merged
+
+
+SCOPES = {}
+for key in sorted(TEST_FILES):
+    lang = TEST_FILES[key]
+    raw = CODE[key]
+    if lang == 'js':
+        masked = mask_js(raw)
+        spans = [(0, len(raw))]
+    elif lang == 'py':
+        masked = mask_py(raw)
+        spans = [(0, len(raw))]
+    elif lang == 'rs-dedicated':
+        masked = mask_rust(raw)
+        spans = [(0, len(raw))]
+    else:  # rs-inline
+        masked = mask_rust(raw)
+        spans = rust_cfg_test_spans(masked) or [(0, len(raw))]
+    SCOPES[key] = dict(lang=lang, kind='inline' if lang == 'rs-inline' else 'dedicated',
+                       runner=RUNNERS[key], raw=raw, masked=masked, spans=spans)
+
+
+def span_lines(text, a, b):
+    seg = text[a:b]
+    return seg.count('\n') + 1
+
+
+def hits(rx, langs=None, use_raw=False, scopes=None):
+    out = []
+    pool = scopes if scopes is not None else SCOPES
+    for key in sorted(pool):
+        sc = pool[key]
+        if langs and sc['lang'] not in langs:
+            continue
+        text = sc['raw'] if use_raw else sc['masked']
+        lines = sc['raw'].split('\n')
+        for a, b in sc['spans']:
+            for m in re.finditer(rx, text[a:b]):
+                ln = text[:a + m.start()].count('\n') + 1
+                out.append((key[0], key[1], ln, lines[ln - 1].strip()[:160]))
+    return out
+
+
+def hit_files(rx, langs=None, use_raw=False):
+    return sorted({f'{r}/{rel}' for r, rel, _, _ in hits(rx, langs, use_raw)})
+
+
+# ===========================================================================
+# 2) 테스트 코퍼스 규모와 러너 분포
+# ===========================================================================
+test_lines = 0
+test_bytes = 0
+for key, sc in SCOPES.items():
+    for a, b in sc['spans']:
+        seg = sc['raw'][a:b]
+        test_lines += seg.count('\n') + (0 if seg.endswith('\n') else 1)
+        test_bytes += len(seg.encode('utf-8'))
+
+dedicated = sorted(k for k in SCOPES if SCOPES[k]['kind'] == 'dedicated')
+inline_rs = sorted(k for k in SCOPES if SCOPES[k]['kind'] == 'inline')
+ded_ext = collections.Counter(pathlib.Path(k[1]).suffix.lower() for k in dedicated)
+inline_spans = sum(len(SCOPES[k]['spans']) for k in inline_rs)
+inline_lines = sum(span_lines(SCOPES[k]['raw'], a, b) for k in inline_rs for a, b in SCOPES[k]['spans'])
+
+prod_code = sorted(k for k in CODE if FILES[k] == 'prod')
+prod_lines = sum(CODE[k].count('\n') + (0 if CODE[k].endswith('\n') else 1) for k in prod_code)
+prod_bytes = sum(len(CODE[k].encode('utf-8')) for k in prod_code)
+test_repos = sorted({k[0] for k in TEST_FILES})
+zero_test_repos = [r for r in REPOS if r not in test_repos]
+
+print()
+print(f'[TESTS] test code files {len(TEST_FILES)} (dedicated {len(dedicated)} + rust-inline {len(inline_rs)}) | '
+      f'test lines {test_lines} | test bytes {test_bytes}')
+print(f'[TESTS] dedicated by ext {dict(sorted(ded_ext.items()))} | dedicated lines {test_lines - inline_lines} | rust cfg(test) blocks {inline_spans} in {len(inline_rs)} files, {inline_lines} lines')
+print(f'[TESTS] test support files {len(TEST_SUPPORT)} {dict(sorted(SUPPORT_EXT.items()))} '
+      f'| lines {sum(CODE[k].count(chr(10)) + 1 for k in TEST_SUPPORT)}')
+print(f'[TESTS] prod code files {len(prod_code)} lines {prod_lines} bytes {prod_bytes} | '
+      f'test/prod lines {test_lines / prod_lines * 100:.1f}% | test/prod files {len(TEST_FILES) / len(prod_code) * 100:.1f}% | '
+      f'test/prod bytes {test_bytes / prod_bytes * 100:.1f}%')
+print(f'[TESTS] repos with tests {len(test_repos)}/{len(REPOS)} | zero-test repos {len(zero_test_repos)}: {zero_test_repos}')
+
+runner_files = collections.Counter(RUNNERS.values())
+runner_repos = collections.defaultdict(set)
+for k, r in RUNNERS.items():
+    runner_repos[r].add(k[0])
+print(f'[RUNNER] test files by runner {sorted_counts(runner_files)}')
+for r in ('vitest', 'node:test', 'playwright', 'cargo', 'unittest', 'pytest', 'bombadil', 'py-other', 'js-other'):
+    if r in runner_repos:
+        print(f'[RUNNER] {r}: files {runner_files[r]} repos {len(runner_repos[r])} {sorted(runner_repos[r])}')
+print('[RUNNER] per repo: ' + ' | '.join(
+    f'{r}:' + ','.join(f'{k}={v}' for k, v in sorted(collections.Counter(
+        RUNNERS[x] for x in TEST_FILES if x[0] == r).items(), key=lambda kv: (-kv[1], kv[0])))
+    for r in test_repos))
+
+
+# ===========================================================================
+# 3) 테스트 케이스 블록 추출 — JS it/test, Rust #[test]/#[tokio::test], Python def test_
+# ===========================================================================
+JS_ASSERT = re.compile(r'(?<![\w.$])(?:expect|assert)\s*(?:\.\s*[A-Za-z_]\w*\s*)?\(')
+JS_TYPEASSERT = re.compile(r'(?<![\w.$])(?:expectTypeOf|assertType)\s*\(')
+JS_TEST = re.compile(r'(?<![\w.$])(?:it|test)\s*(?:\.\s*(?:only|skip|todo|concurrent|sequential|fails|each)\s*)?\(')
+RS_TEST = re.compile(r'#\[(tokio::)?test\b[^\]]*\]')
+RS_ASSERT = re.compile(r'\b(?:debug_)?assert(?:_eq|_ne|_matches)?!\s*[\(\[!]')
+RS_PANIC = re.compile(r'\bpanic!\s*\(|\.expect\s*\(|\.unwrap\s*\(|\.unwrap_err\s*\(')
+PY_ASSERT = re.compile(r'\b(?:assert\w*|pytest\.raises|pytest\.warns)\s*[\( ]')
+
+CASES = []
+for key in sorted(SCOPES):
+    sc = SCOPES[key]
+    lang = sc['lang']
+    raw = sc['raw']
+    masked = sc['masked']
+    runner = sc['runner']
+    if lang == 'js':
+        for a, b in sc['spans']:
+            for mt in JS_TEST.finditer(masked[a:b]):
+                open_i = a + mt.end() - 1
+                if 'each' in mt.group(0):
+                    arr_close = match_close(masked, open_i, '(', ')')
+                    if arr_close > 0:
+                        k = arr_close + 1
+                        while k < len(masked) and masked[k] in ' \t\n':
+                            k += 1
+                        if k < len(masked) and masked[k] == '(':
+                            open_i = k
+                close = match_close(masked, open_i, '(', ')')
+                if close < 0 or close >= b:
+                    continue
+                span = masked[open_i:close + 1]
+                asserts = len(JS_ASSERT.findall(span))
+                typea = len(JS_TYPEASSERT.findall(span))
+                line = masked[:a + mt.start()].count('\n') + 1
+                name = raw[open_i + 1:min(close, open_i + 200)].split('\n')[0].strip()[:70]
+                prefix = masked[mt.start():open_i]
+                CASES.append(dict(repo=key[0], rel=key[1], line=line, lang='js', runner=runner,
+                                  name=name, asserts=asserts, typea=typea,
+                                  panic=0, should_panic=False, tokio=False,
+                                  skipped=('.skip' in prefix), len=close - open_i + 1))
+    elif lang.startswith('rs'):
+        for a, b in sc['spans']:
+            seg = masked[a:b]
+            for mt in RS_TEST.finditer(seg):
+                abs_start = a + mt.start()
+                fm = re.search(r'\bfn\s+([A-Za-z_]\w*)\s*\(', masked[abs_start:a + b])
+                if not fm:
+                    continue
+                p_open = abs_start + fm.end() - 1
+                p_close = match_close(masked, p_open, '(', ')')
+                if p_close < 0:
+                    continue
+                brace = masked.find('{', p_close)
+                if brace < 0 or brace >= a + b:
+                    continue
+                end = match_close(masked, brace, '{', '}')
+                if end < 0 or end >= a + b:
+                    continue
+                body = masked[brace:end + 1]
+                asserts = len(RS_ASSERT.findall(body))
+                panic = len(RS_PANIC.findall(body))
+                should_panic = 'should_panic' in masked[abs_start:brace]
+                line = masked[:abs_start].count('\n') + 1
+                CASES.append(dict(repo=key[0], rel=key[1], line=line, lang='rs', runner='cargo',
+                                  name=fm.group(1), asserts=asserts, typea=0,
+                                  panic=panic, should_panic=should_panic,
+                                  tokio=bool(mt.group(1)), skipped=False, len=end - brace + 1))
+    elif lang == 'py':
+        raw_lines = raw.split('\n')
+        masked_lines = masked.split('\n')
+        for a, b in sc['spans']:
+            first = raw[:a].count('\n')
+            last = raw[:b].count('\n')
+            i = first
+            while i <= min(last, len(raw_lines) - 1):
+                m = re.match(r'^(\s*)(?:async\s+)?def\s+(test_\w+)\s*\(', raw_lines[i])
+                if not m:
+                    i += 1
+                    continue
+                indent = len(m.group(1))
+                j = i + 1
+                while j < len(raw_lines):
+                    if raw_lines[j].strip() == '' or raw_lines[j].lstrip().startswith('#'):
+                        j += 1
+                        continue
+                    ind = len(raw_lines[j]) - len(raw_lines[j].lstrip(' '))
+                    if ind <= indent:
+                        break
+                    j += 1
+                body = '\n'.join(masked_lines[i:j])
+                asserts = len(PY_ASSERT.findall(body))
+                CASES.append(dict(repo=key[0], rel=key[1], line=i + 1, lang='py', runner=runner,
+                                  name=m.group(2), asserts=asserts, typea=0,
+                                  panic=0, should_panic=False, tokio=False, skipped=False,
+                                  len=j - i))
+                i = j
+
+cases_by_lang = collections.Counter(c['lang'] for c in CASES)
+cases_by_runner = collections.Counter(c['runner'] for c in CASES)
+asserts_by_lang = collections.Counter()
+for c in CASES:
+    asserts_by_lang[c['lang']] += c['asserts']
+total_asserts = sum(c['asserts'] for c in CASES)
+rs_tokio = sum(1 for c in CASES if c['lang'] == 'rs' and c['tokio'])
+rs_sync = sum(1 for c in CASES if c['lang'] == 'rs' and not c['tokio'])
+print()
+print(f'[CASES] total test cases {len(CASES)} {sorted_counts(cases_by_lang)} | by runner {sorted_counts(cases_by_runner)}')
+print(f'[CASES] rust sync fn {rs_sync} / tokio {rs_tokio} | python unittest {sum(1 for c in CASES if c["runner"] == "unittest")} / pytest {sum(1 for c in CASES if c["runner"] == "pytest")}')
+print(f'[CASES] case-block assertions {total_asserts} {dict(sorted(asserts_by_lang.items()))} | density {total_asserts / len(CASES):.2f} per case | '
+      f'js {asserts_by_lang["js"] / max(1, cases_by_lang["js"]):.2f} rs {asserts_by_lang["rs"] / max(1, cases_by_lang["rs"]):.2f} py {asserts_by_lang["py"] / max(1, cases_by_lang["py"]):.2f}')
+repo_cases = collections.Counter(c['repo'] for c in CASES)
+repo_asserts = collections.Counter()
+for c in CASES:
+    repo_asserts[c['repo']] += c['asserts']
+print('[CASES] per repo: ' + ' | '.join(
+    f'{r}:{repo_cases[r]} cases/{repo_asserts[r]} asserts/{repo_asserts[r] / repo_cases[r]:.1f}' for r in test_repos))
+
+
+# ===========================================================================
+# 4) 비활성·집중 실행 — .only/.todo/#[ignore] vs 조건부 skip
+# ===========================================================================
+js_only = hits(r'\b(?:it|test|describe|context)\.only\s*\(|\b(?:fit|fdescribe)\s*\(', ['js'])
+js_todo = hits(r'\.todo\b', ['js'])
+js_xit = hits(r'\b(?:xit|xdescribe)\s*\(', ['js'])
+rs_ignore = hits(r'#\[ignore\b', ['rs-dedicated', 'rs-inline'])
+py_skip_dec = hits(r'@unittest\.skip(?:If|Unless)?\b|@pytest\.mark\.skip\w*', ['py'])
+py_skip_test = hits(r'\.skipTest\s*\(', ['py'])
+skip_opt = hits(r'\{\s*skip\s*:', ['js'])
+skip_call = hits(r'\b(?:it|test|describe|context)\.skip\s*\(', ['js'])
+skip_if = hits(r'\b(?:it|test|describe|context)\.skipIf\s*\(|\b(?:it|test)\.runIf\s*\(', ['js'])
+t_skip = hits(r'\bt\.skip\s*\(', ['js'])
+it_skip_var = hits(r'\bit\.skip\b', ['js'])
+cond_skip_sites = len(skip_opt) + len(skip_call) + len(skip_if) + len(t_skip) + len(it_skip_var) + len(py_skip_dec) + len(py_skip_test)
+print()
+print(f'[SKIP] focused .only {len(js_only)} {sorted({h[0] + "/" + h[1] for h in js_only})} | .todo {len(js_todo)} | xit/xdescribe {len(js_xit)} | #[ignore] {len(rs_ignore)}')
+print(f'[SKIP] conditional skip sites {cond_skip_sites}: skip-option {{skip:}} {len(skip_opt)} in {len({h[0] + "/" + h[1] for h in skip_opt})} files | '
+      f'skip() {len(skip_call)} | skipIf/runIf() {len(skip_if)} | t.skip() {len(t_skip)} | it.skip var {len(it_skip_var)} | '
+      f'@skip decorator {len(py_skip_dec)} | skipTest() {len(py_skip_test)}')
+for h in skip_opt:
+    print(f'[SKIP]   option {h[0]}/{h[1]}:{h[2]}')
+for h in skip_call + skip_if + t_skip + it_skip_var + py_skip_dec + py_skip_test:
+    print(f'[SKIP]   gated  {h[0]}/{h[1]}:{h[2]} {h[3][:110]}')
+
+
+# ===========================================================================
+# 5) 플레이크 위험 신호 — 실제 타이머·수면, 가짜 타이머, 시계, 난수
+# ===========================================================================
+settimeout = hits(r'\bsetTimeout\s*\(', ['js'])
+setinterval = hits(r'\bsetInterval\s*\(', ['js'])
+fixed_wait = hits(r'new Promise\s*(?:<[^>]*>)?\s*\(\s*(?:\([^)]*\)|[A-Za-z_]\w*)\s*=>\s*setTimeout\s*\(', ['js'])
+rs_sleep = hits(r'\b(?:std::)?(?:thread::sleep|tokio::time::sleep|time::sleep)\s*\(', ['rs-dedicated', 'rs-inline'])
+py_sleep = hits(r'\btime\.sleep\s*\(', ['py'])
+fake = hits(r'\bvi\.useFakeTimers\s*\(|\bvi\.advanceTimersByTime(?:Async)?\s*\(|\bvi\.runAllTimers(?:Async)?\s*\(|\bvi\.setSystemTime\s*\(|\bvi\.useRealTimers\s*\(|\bpage\.clock\.|mock\.timers|vi\.unstubAllGlobals\s*\(', ['js'])
+fake_files = sorted({h[0] + '/' + h[1] for h in fake})
+poll_deadline = hits(r'\bdeadline\b|\bwhile\s*\([^)]*(?:Date\.now|elapsed)|for\s*\([^;]*;[^;]*< *\d{2,3};', ['js', 'rs-dedicated', 'rs-inline'])
+print()
+print(f'[TIMER] setTimeout {len(settimeout)} in {len({h[0] + "/" + h[1] for h in settimeout})} files | setInterval {len(setinterval)} in {len({h[0] + "/" + h[1] for h in setinterval})} files | '
+      f'Promise+setTimeout fixed waits {len(fixed_wait)}')
+print(f'[TIMER] rust sleep {len(rs_sleep)} in {len({h[0] + "/" + h[1] for h in rs_sleep})} files | python time.sleep {len(py_sleep)} in {len({h[0] + "/" + h[1] for h in py_sleep})} files')
+print(f'[TIMER] deadline/poll loops {len(poll_deadline)} in {len({h[0] + "/" + h[1] for h in poll_deadline})} files')
+print(f'[FAKE] fake-timer sites {len(fake)} in {len(fake_files)} files: {fake_files}')
+fake_by_file = collections.Counter(h[0] + '/' + h[1] for h in fake)
+print('[FAKE] per file: ' + ' | '.join(f'{k}={v}' for k, v in sorted(fake_by_file.items())))
+
+date_now = hits(r'\bDate\.now\s*\(', ['js'])
+new_date_noarg = hits(r'\bnew\s+Date\s*\(\s*\)', ['js'])
+new_date_all = hits(r'\bnew\s+Date\s*\(', ['js'])
+new_date_lit = [h for h in hits(r'\bnew\s+Date\s*\(\s*[\'"`]', ['js'], use_raw=True)]
+perf_now = hits(r'\bperformance\.now\s*\(', ['js'])
+rs_now = hits(r'\bSystemTime::now\s*\(|\bInstant::now\s*\(|\bUtc::now\s*\(|\bLocal::now\s*\(', ['rs-dedicated', 'rs-inline'])
+py_now = hits(r'\bdatetime\.(?:now|utcnow)\s*\(|\btime\.time\s*\(', ['py'])
+print()
+print(f'[CLOCK] Date.now() {len(date_now)} in {len({h[0] + "/" + h[1] for h in date_now})} files | new Date() no-arg {len(new_date_noarg)} | new Date() total {len(new_date_all)} | '
+      f'new Date(literal) {len(new_date_lit)} | performance.now() {len(perf_now)}')
+print(f'[CLOCK] Rust SystemTime/Instant/Utc::now {len(rs_now)} in {len({h[0] + "/" + h[1] for h in rs_now})} files | Python datetime.now/time.time {len(py_now)} in {len({h[0] + "/" + h[1] for h in py_now})} files')
+for h in new_date_noarg:
+    print(f'[CLOCK]   new Date() {h[0]}/{h[1]}:{h[2]} {h[3][:100]}')
+
+math_random = hits(r'\bMath\.random\s*\(', ['js'])
+crypto_random = hits(r'\b(?:randomUUID|getRandomValues|randomBytes)\s*\(', ['js', 'py'])
+rs_random = hits(r'\brand::|\bthread_rng\b|\bUuid::new_v4\b', ['rs-dedicated', 'rs-inline'])
+py_random = hits(r'\brandom\.\w+|\buuid\.uuid4\b', ['py'])
+seeded = hits(r'\bcreateRng\s*\(\s*\d+|--seed\b|seedrandom|mulberry32|\bseed\s*=\s*\d+', ['js', 'py', 'rs-dedicated', 'rs-inline'], use_raw=True)
+print()
+print(f'[RANDOM] Math.random() {len(math_random)} in {len({h[0] + "/" + h[1] for h in math_random})} files | crypto random {len(crypto_random)} | '
+      f'Rust rand/uuid {len(rs_random)} | Python random/uuid {len(py_random)}')
+for h in math_random:
+    print(f'[RANDOM]   Math.random {h[0]}/{h[1]}:{h[2]} {h[3][:110]}')
+print(f'[RANDOM] seeded RNG sites {len(seeded)} in {len({h[0] + "/" + h[1] for h in seeded})} files: {sorted({h[0] + "/" + h[1] for h in seeded})}')
+
+
+# ===========================================================================
+# 6) 실제 네트워크 — loopback 밖 호출이 있는가
+# ===========================================================================
+fetch_calls = hits(r'\bfetch\s*\(', ['js'])
+rs_reqwest = hits(r'\breqwest::Client\b', ['rs-dedicated', 'rs-inline'])
+py_net = hits(r'\burllib\.request\b|\brequests\.(?:get|post)\b|\bhttp\.client\b', ['py'])
+goto_calls = hits(r'\.goto\s*\(', ['js'])
+ext_call = hits(r'(?:fetch|urlopen|page\.goto|axios\.\w+)\s*\(\s*[`\'"]https?://(?!127\.0\.0\.1|localhost)', ['js', 'py'], use_raw=True)
+loopback = hits(r'(?:127\.0\.0\.1|localhost)', ['js', 'rs-dedicated', 'rs-inline', 'py'], use_raw=True)
+host_counter = collections.Counter()
+for key in sorted(SCOPES):
+    for h in re.finditer(r'https?://([A-Za-z0-9._-]+)', SCOPES[key]['raw']):
+        host_counter[h.group(1)] += 1
+server_doubles = hits(r'\bcreateServer\s*\(|\bTcpListener::bind\s*\(|MockServer::start\b|\bThreadingHTTPServer\b|\bhttp\.createServer\s*\(', ['js', 'rs-dedicated', 'rs-inline', 'py'])
+print()
+print(f'[NET] fetch() calls {len(fetch_calls)} in {len({h[0] + "/" + h[1] for h in fetch_calls})} files | reqwest::Client {len(rs_reqwest)} | python urlopen/requests {len(py_net)} | page.goto {len(goto_calls)}')
+print(f'[NET] external-literal fetch/urlopen/goto calls {len(ext_call)} {[(h[0] + "/" + h[1] + ":" + str(h[2])) for h in ext_call]}')
+print(f'[NET] loopback refs {len(loopback)} in {len({h[0] + "/" + h[1] for h in loopback})} files | in-process server doubles (createServer/TcpListener/MockServer) {len(server_doubles)} in {len({h[0] + "/" + h[1] for h in server_doubles})} files')
+print('[NET] top URL hosts in test strings: ' + ', '.join(f'{h}={c}' for h, c in host_counter.most_common(12)))
+
+
+# ===========================================================================
+# 7) 격리·정리 위생 — 훅, 모의 복원, 임시 디렉터리
+# ===========================================================================
+hooks = hits(r'\b(?:beforeEach|afterEach|beforeAll|afterAll)\s*\(', ['js'])
+node_hooks = hits(r'(?<![\w.])(?:before|after)\s*\(|\bt\.after\s*\(', ['js'])
+py_hooks = hits(r'\bdef (?:setUp|tearDown)(?:Class)?\s*\(|\baddCleanup\s*\(', ['py'])
+print()
+print(f'[HOOK] beforeEach/afterEach/beforeAll/afterAll {len(hooks)} in {len({h[0] + "/" + h[1] for h in hooks})} files | '
+      f'node:test before/after/t.after {len(node_hooks)} in {len({h[0] + "/" + h[1] for h in node_hooks})} files | '
+      f'python setUp/tearDown/addCleanup {len(py_hooks)} in {len({h[0] + "/" + h[1] for h in py_hooks})} files')
+
+vi_mock = hits(r'\bvi\.mock\s*\(', ['js'])
+vi_spy = hits(r'\bvi\.spyOn\s*\(', ['js'])
+vi_fn = hits(r'\bvi\.fn\s*\(', ['js'])
+vi_stub = hits(r'\bvi\.stubGlobal\s*\(|\bvi\.stubEnv\s*\(', ['js'])
+node_mock = hits(r'\bmock\.(?:method|module|fn|timers)\s*\(', ['js'])
+py_mock = hits(r'\bunittest\.mock\b|\bMagicMock\b|\bAsyncMock\b|\bmonkeypatch\b|\bmock\.patch(?:\.object)?\s*\(', ['py'])
+rs_wiremock = hits(r'\bMockServer::start\b|\bwiremock::', ['rs-dedicated', 'rs-inline'])
+rs_fake = hits(r'\b(?:struct|impl)\s+(?:Mock|Fake|Stub)\w*|\bMock[A-Z]\w*\s*\{|\bFake[A-Z]\w*\s*\{', ['rs-dedicated', 'rs-inline'])
+in_memory = hits(r':memory:|\bStore::in_memory\b', ['js', 'rs-dedicated', 'rs-inline'], use_raw=True)
+snapshot = hits(r'toMatchSnapshot|toMatchInlineSnapshot|toMatchFileSnapshot|toThrowErrorMatchingSnapshot', ['js'])
+golden = hits(r'golden_convert\s*\(|fixtures/cases\.json|insta::|assert_(?:debug_)?snapshot!|toMatchFileSnapshot', ['js', 'rs-dedicated', 'rs-inline', 'py'], use_raw=True)
+restore = hits(r'restoreAllMocks|resetAllMocks|clearAllMocks|unstubAllGlobals\s*\(|mockRestore\s*\(|mock\.restoreAll', ['js'])
+mock_files = sorted({h[0] + '/' + h[1] for h in vi_mock + vi_spy + vi_fn + vi_stub + node_mock})
+restore_files = sorted({h[0] + '/' + h[1] for h in restore})
+unrestored = [f for f in mock_files if f not in restore_files]
+print(f'[MOCK] vi.mock {len(vi_mock)} in {len({h[0] + "/" + h[1] for h in vi_mock})} files | vi.spyOn {len(vi_spy)} in {len({h[0] + "/" + h[1] for h in vi_spy})} | '
+      f'vi.fn {len(vi_fn)} in {len({h[0] + "/" + h[1] for h in vi_fn})} | vi.stubGlobal/Env {len(vi_stub)} | node mock.* {len(node_mock)} | jest.* 0(0 hits 제외)')
+print(f'[MOCK] Python unittest.mock/MagicMock/monkeypatch {len(py_mock)} in {len({h[0] + "/" + h[1] for h in py_mock})} files | Rust wiremock/MockServer {len(rs_wiremock)} in {len({h[0] + "/" + h[1] for h in rs_wiremock})} files | '
+      f'Rust hand-rolled Mock/Fake structs {len(rs_fake)} in {len({h[0] + "/" + h[1] for h in rs_fake})} files | in-memory DB (:memory:/Store::in_memory) {len(in_memory)}')
+print(f'[MOCK] snapshot matchers {len(snapshot)} | golden fixture refs {len(golden)} in {len({h[0] + "/" + h[1] for h in golden})} files: {sorted({h[0] + "/" + h[1] for h in golden})}')
+print(f'[MOCK] mock creation files {len(mock_files)} | manual restore sites {len(restore)} in {len(restore_files)} files | mocked files without restore token {len(unrestored)}: {unrestored}')
+
+
+# ===========================================================================
+# 8) 임시 디렉터리·환경변수·하드코딩 경로·포트
+# ===========================================================================
+MKDTEMP = r'\bmkdtemp(?:Sync)?\s*\(|\bfs\.mkdtemp\s*\(|\btempfile\.mkdtemp\s*\(|\bmkstemp\s*\('
+TEMPDIR_AUTO = r'\bTempDir::new\s*\(|\btempdir\s*\(\s*\)|\bTemporaryDirectory\s*\('
+CLEANUP = r'\brmSync\s*\(|\brm\s*\(|\bremove_dir_all\b|\brmtree\s*\(|\.dispose\s*\(|\baddCleanup\s*\(|\bt\.after\s*\('
+mk = hits(MKDTEMP, None)
+td = hits(TEMPDIR_AUTO, None)
+manual_files = sorted({h[0] + '/' + h[1] for h in mk})
+auto_files = sorted({h[0] + '/' + h[1] for h in td})
+clean_files = sorted({h[0] + '/' + h[1] for h in hits(CLEANUP, None)})
+noclean = [f for f in manual_files if f not in clean_files]
+print()
+print(f'[TEMP] manual temp creates {len(mk)} in {len(manual_files)} files | RAII/context temp (TempDir::new/tempdir()/TemporaryDirectory) {len(td)} in {len(auto_files)} files')
+print(f'[TEMP] manual-temp files with cleanup token {len([f for f in manual_files if f in clean_files])}/{len(manual_files)} | without cleanup {len(noclean)}: {noclean}')
+
+env_mut = hits(r'process\.env\.\w+\s*=[^=]|os\.environ\[[^\]]+\]\s*=|std::env::set_var\s*\(', None)
+env_rm = hits(r'process\.env\.\w+\s*=|std::env::remove_var\s*\(|os\.environ\.pop\s*\(', None)
+abs_path = hits(r'/Users/|/home/[a-z]|[A-Z]:\\\\|/workspace/', None, use_raw=True)
+print(f'[ENV] env mutation sites {len(env_mut)} in {len({h[0] + "/" + h[1] for h in env_mut})} files | cleanup/remove sites {len(env_rm)} in {len({h[0] + "/" + h[1] for h in env_rm})} files')
+for h in env_mut:
+    print(f'[ENV]   {h[0]}/{h[1]}:{h[2]} {h[3][:110]}')
+print(f'[PATH] hardcoded absolute path literals (Users/home/drive/workspace) {len(abs_path)} in {len({h[0] + "/" + h[1] for h in abs_path})} files: {sorted({h[0] + "/" + h[1] for h in abs_path})}')
+
+listen_zero = hits(r'\.listen\s*\(\s*0\b|TcpListener::bind\s*\(\s*"127\.0\.0\.1:0"|TcpListener::bind\s*\(\s*\(\s*"127\.0\.0\.1"\s*,\s*0\s*\)\s*\)', None)
+listen_fixed = hits(r'\.listen\s*\(\s*[1-9]\d{1,4}\b|TcpListener::bind\s*\(\s*"[^"]*:[1-9]\d+"', None)
+port_lit = hits(r'(?:127\.0\.0\.1|localhost):[1-9]\d+', None, use_raw=True)
+port_counter = collections.Counter(re.search(r':([1-9]\d+)', h[3]).group(1) for h in port_lit if re.search(r':([1-9]\d+)', h[3]))
+print(f'[PORT] ephemeral listen(0)/bind :0 sites {len(listen_zero)} in {len({h[0] + "/" + h[1] for h in listen_zero})} files | fixed numeric listen {len(listen_fixed)}')
+print(f'[PORT] literal loopback port refs in test code {len(port_lit)} | ports {dict(sorted(port_counter.items(), key=lambda kv: (-kv[1], kv[0])))}')
+
+
+# ===========================================================================
+# 9) 러너 설정 파일 (vitest 21, playwright 4)
+# ===========================================================================
+VITEST_CFG = sorted(k for k in FILES if re.search(r'(^|/)vitest[^/]*\.config\.[cm]?[jt]s$', k[1]))
+PW_CFG = sorted(k for k in FILES if 'playwright.config' in k[1])
+
+
+def cfg_sum(files, rx):
+    return sum(len(re.findall(rx, TEXTS[k])) for k in files)
+
+
+def cfg_files(files, rx):
+    return sorted(f'{k[0]}/{k[1]}' for k in files if re.search(rx, TEXTS[k]))
+
+
+vitest_repos = sorted({k[0] for k in VITEST_CFG})
+print()
+print(f'[CFG] vitest configs {len(VITEST_CFG)} in {len(vitest_repos)} repos: {vitest_repos}')
+print(f'[CFG] vitest restoreMocks {cfg_sum(VITEST_CFG, r"restoreMocks")} | clearMocks {cfg_sum(VITEST_CFG, r"clearMocks")} | mockReset {cfg_sum(VITEST_CFG, r"mockReset")} | resetMocks {cfg_sum(VITEST_CFG, r"resetMocks")} | '
+      f'setupFiles {cfg_sum(VITEST_CFG, r"setupFiles")} | globalSetup {cfg_sum(VITEST_CFG, r"globalSetup")} | sequence {cfg_sum(VITEST_CFG, r"\bsequence\b")}')
+print(f'[CFG] vitest testTimeout {len(cfg_files(VITEST_CFG, r"testTimeout"))} files | hookTimeout {len(cfg_files(VITEST_CFG, r"hookTimeout"))} | '
+      f'fileParallelism:false {len(cfg_files(VITEST_CFG, r"fileParallelism\s*:\s*false"))} | pool forks {len(cfg_files(VITEST_CFG, r"""pool\s*:\s*['"]forks['"]"""))} | singleFork {cfg_sum(VITEST_CFG, r"singleFork")} | '
+      f'environment node {len(cfg_files(VITEST_CFG, r"""environment\s*:\s*['"]node['"]"""))}')
+print(f'[CFG] playwright configs {len(PW_CFG)}: {[f"{k[0]}/{k[1]}" for k in PW_CFG]} | workers 1 {cfg_sum(PW_CFG, r"workers\s*:\s*1")} | fullyParallel:false {cfg_sum(PW_CFG, r"fullyParallel\s*:\s*false")} | '
+      f'webServer {len(cfg_files(PW_CFG, r"webServer"))} | reuseExistingServer !CI {cfg_sum(PW_CFG, r"reuseExistingServer\s*:\s*!")} / false {cfg_sum(PW_CFG, r"reuseExistingServer\s*:\s*false")} | strictPort {cfg_sum(PW_CFG, r"strictPort")}')
+for k in PW_CFG:
+    for m in re.finditer(r'(?:127\.0\.0\.1|localhost):[1-9]\d+', TEXTS[k]):
+        ln = TEXTS[k][:m.start()].count('\n') + 1
+        print(f'[CFG]   playwright port {k[0]}/{k[1]}:{ln} {TEXTS[k].splitlines()[ln - 1].strip()[:110]}')
+
+
+# ===========================================================================
+# 10) 어설션 밀도·픽스처 크기
+# ===========================================================================
+js_assert_all = hits(r'(?<![\w.$])(?:expect|assert)\s*(?:\.\s*[A-Za-z_]\w*\s*)?\(', ['js'])
+rs_assert_all = hits(RS_ASSERT, ['rs-dedicated', 'rs-inline'])
+py_assert_all = hits(PY_ASSERT, ['py'])
+zero_assert_cases = [c for c in CASES if c['asserts'] == 0 and c['typea'] == 0 and not c['should_panic']]
+zero_assert_files = sorted({f"{c['repo']}/{c['rel']}" for c in zero_assert_cases})
+file_case = collections.Counter()
+file_assert = collections.Counter()
+for c in CASES:
+    file_case[c['repo'] + '/' + c['rel']] += 1
+    file_assert[c['repo'] + '/' + c['rel']] += c['asserts']
+no_assert_files = sorted(f for f in file_case if file_assert[f] == 0)
+dens = sorted((repo_asserts[r] / repo_cases[r], r) for r in test_repos)
+print()
+print(f'[ASSERT] assertion tokens in test scope: js {len(js_assert_all)} | rust {len(rs_assert_all)} | python {len(py_assert_all)} | total {len(js_assert_all) + len(rs_assert_all) + len(py_assert_all)}')
+print(f'[ASSERT] density per case: min {dens[0][1]} {dens[0][0]:.1f} | median {dens[len(dens) // 2][1]} {dens[len(dens) // 2][0]:.1f} | max {dens[-1][1]} {dens[-1][0]:.1f}')
+print(f'[ASSERT] files with zero assertions across all cases {len(no_assert_files)}: {no_assert_files}')
+
+size_list = []
+for key in sorted(SCOPES):
+    sc = SCOPES[key]
+    n = sum(span_lines(sc['raw'], a, b) for a, b in sc['spans'])
+    size_list.append((n, key[0] + '/' + key[1]))
+size_list.sort(key=lambda x: (-x[0], x[1]))
+long_lines = sum(1 for key in sorted(SCOPES) for a, b in SCOPES[key]['spans']
+                 for ln in SCOPES[key]['raw'][a:b].split('\n') if len(ln) > 300)
+BIG_LIT = re.compile(r'`[^`]{2000,}`|"""[^"]{2000,}"""|r#"[^#]{2000,}')
+big_lits = []
+for key in sorted(SCOPES):
+    sc = SCOPES[key]
+    c = sum(len(BIG_LIT.findall(sc['raw'][a:b])) for a, b in sc['spans'])
+    if c:
+        big_lits.append((c, key[0] + '/' + key[1]))
+big_lits.sort(key=lambda x: (-x[0], x[1]))
+print(f'[FIXTURE] test files >1000 lines {sum(1 for n, _ in size_list if n > 1000)} | >2000 lines {sum(1 for n, _ in size_list if n > 2000)} | '
+      f'largest: {[(f, n) for n, f in size_list[:5]]}')
+print(f'[FIXTURE] lines >300 chars {long_lines} | inline literal blocks >=2000 chars {sum(c for c, _ in big_lits)} in {len(big_lits)} files; top: {big_lits[:5]}')
+
+
+# ===========================================================================
+# 11) 어설션 0 후보 수동 판정
+# ===========================================================================
+ZERO_VERDICT = {
+    ('confluence-studio', 'src-tauri/tests/damon_live.rs', 78): ('REAL', 'DAMON_LIVE 미설정 시 조용히 return, 단언 0, 하드코딩 ws://127.0.0.1:9470'),
+    ('ballroom', 'tests/conformance.supplements.test.ts', 380): ('FP', 'expectApiError 헬퍼가 단언'),
+    ('confluence-export-desktop', 'tests/test_cme_backend.py', 101): ('FP', 'validate_job() 예외 미발생 검증(의도)'),
+    ('confluence-studio', 'src-tauri/tests/confluence_client.rs', 304): ('FP', 'wiremock wait_until_satisfied()가 단언'),
+    ('damon-agent-core', 'npm/client.test.mjs', 463): ('FP', 'until() 헬퍼가 throw로 단언'),
+    ('damon-agent-core', 'src/backend/streamjson.rs', 1279): ('FP', '.expect("timed out...") panic 기반 단언'),
+    ('plugin-tools', 'plugins/plugin-builder/build/tests/lockfile.test.js', 15): ('FP', 'acquire→release 예외 미발생 검증(의도)'),
+}
+RPC_DRIFT = [
+    ('damon-agent-core', 'src/rpc/permission.rs', 147), ('damon-agent-core', 'src/rpc/permission.rs', 153),
+    ('damon-agent-core', 'src/rpc/permission.rs', 160), ('damon-agent-core', 'src/rpc/plan.rs', 256),
+    ('damon-agent-core', 'src/rpc/plan.rs', 262), ('damon-agent-core', 'src/rpc/plan.rs', 269),
+    ('damon-agent-core', 'src/rpc/session.rs', 1119), ('damon-agent-core', 'src/rpc/session.rs', 1127),
+    ('damon-agent-core', 'src/rpc/session.rs', 1134), ('damon-agent-core', 'src/rpc/turn.rs', 381),
+    ('damon-agent-core', 'src/rpc/turn.rs', 389), ('damon-agent-core', 'src/rpc/turn.rs', 396),
+]
+for k in RPC_DRIFT:
+    ZERO_VERDICT[k] = ('FP', 'drift::catalog_matches/fields_are_checked 헬퍼 또는 panic 기반')
+for k in [('damon-agent-core', 'tests/channels.rs', 166), ('damon-agent-core', 'tests/channels.rs', 425),
+          ('damon-agent-core', 'tests/channels.rs', 442), ('damon-agent-core', 'tests/channels.rs', 459),
+          ('damon-agent-core', 'tests/channels.rs', 1391), ('damon-agent-core', 'tests/channels.rs', 1519)]:
+    ZERO_VERDICT[k] = ('FP', 'wait_for_sent 헬퍼가 단언')
+
+print()
+unreviewed = [c for c in zero_assert_cases if (c['repo'], c['rel'], c['line']) not in ZERO_VERDICT]
+zero_real = [c for c in zero_assert_cases if ZERO_VERDICT.get((c['repo'], c['rel'], c['line']), ('?',))[0] == 'REAL']
+print(f'[ZERO] zero-assertion test cases {len(zero_assert_cases)} in {len(zero_assert_files)} files | REAL {len(zero_real)} | FP {len(zero_assert_cases) - len(zero_real) - len(unreviewed)} | unreviewed {len(unreviewed)}')
+for c in zero_assert_cases:
+    v, note = ZERO_VERDICT.get((c['repo'], c['rel'], c['line']), ('UNREVIEWED', '미검토'))
+    print(f'[ZERO] {v} {c["repo"]}/{c["rel"]}:{c["line"]} {c["name"][:58]} — {note}')
+
+
+# ===========================================================================
+# 12) 결함·개선 후보 수동 판정 (P1/P2/P3/오탐) — [CITE] 와 [EVIDENCE]
+# ===========================================================================
+# (verdict, repo, rel, line, token, note) — token 은 해당 줄에 실제로 있어야 하는 문자열
+CANDIDATES = [
+    # --- 실제 개선 후보 ---
+    ('P1', 'agent-lounge', 'test/v5-multiroom.test.ts', 672, 'elapsed >= 1800',
+     '실시간 하한 단언(elapsed>=1800ms) + :676 setTimeout 700ms로 응답 인터리브 — CI 부하에서 flake'),
+    ('P1', 'confluence-studio', 'src-tauri/tests/jobs.rs', 437, 'from_millis(400)',
+     '러너 400ms 점유를 전제로 :456·:472 100ms, :492 700ms 고정 sleep 뒤 단언 — 고정 대기 경쟁'),
+    ('P2', 'ballroom', 'tests/worker.e2e.test.ts', 95, 'setTimeout(resolve, 400)',
+     '고정 sleep 400ms(:99 40ms) 뒤 이벤트 순서 단언 — 폴링 헬퍼 없음'),
+    ('P2', 'damon-agent-core', 'tests/client.rs', 314, 'from_secs(9)',
+     '재연결 대기(~10초)를 elapsed>=9s로 단언 — 테스트가 10초 기다리고 경계가 좁음'),
+    ('P2', 'agent-ui-guard', 'e2e/shrink.spec.ts', 67, 'toBeLessThan(2500)',
+     'Date.now() 경과 2500ms 상한 단언 — 느린 CI 러너에서 flake'),
+    ('P2', 'agent-eye', 'test/e2e/crawl.test.ts', 72, "'&'.repeat(100000)",
+     'Date.now() 경과 시간 상한 단언(ReDoS 시간 측정) — 부하에 따라 흔들림'),
+    ('P3', 'harness-bench', 'test/testrun.test.ts', 305, 'toBeLessThan(4_000)',
+     'result.durationMs < 4000 상한 단언 — 실제 시간 의존'),
+    ('P3', 'agent-lounge', 'test/room.test.ts', 473, 'setTimeout(r2, 500)',
+     '고정 500ms 대기(:486도)로 비동기 상태를 기다림'),
+    ('P3', 'damon-chat-desk', 'src/lib/desk-session-status.test.ts', 236, 'setTimeout(resolve, 70)',
+     '고정 70ms sleep 뒤 상태 단언'),
+    ('P3', 'streamscope', 'test/proxy.test.ts', 148, 'Date.now() - started < 3000',
+     '3초 스핀 폴링(20ms sleep, :249·:301·:335에도) — 부하 시 3초 초과 가능'),
+    ('P3', 'damon-agent-core', 'tests/api.rs', 153, 'from_millis(5)',
+     'TTL 만료를 thread::sleep(5ms)으로 재는 실시간 대기'),
+    ('P2', 'damon-chat-desk', 'src/lib/rpc.test.ts', 121, 'vi.useFakeTimers()',
+     '가짜 타이머를 try/finally 없이 :131에서 복원 — 단언 실패 시 가짜 타이머 누수'),
+    ('P2', 'ksponco-goldentime', 'playwright.config.ts', 4, '--strictPort',
+     '고정 포트 4179 + --strictPort — 동시 실행/점유 시 즉시 실패'),
+    ('P2', 'agentleak', 'playwright.config.ts', 14, '--port 4319',
+     '고정 포트 4319 webServer + :16 reuseExistingServer:!CI — 로컬에서 낡은 서버 재사용'),
+    ('P3', 'spec-studio', 'test/e2e/w_e1.py', 44, '8799',
+     'MOCK_LLM_URL 기본 127.0.0.1:8799 고정(DAEMON_PORT 8787·WEB_URL 5173, :42-:44; w_f2f3.py·w_p2.py도)'),
+    ('P2', 'confluence-studio', 'src-tauri/tests/damon_live.rs', 79, 'live_list_sessions_parses_real_created_at',
+     'DAMON_LIVE 미설정 시 :82에서 조용히 return, 단언 0, :84에 ws://127.0.0.1:9470 하드코딩 — 이름과 달리 파싱 검증 없음'),
+    ('P2', 'plugin-tools', 'plugins/plugin-builder/build/tests/lockfile.test.js', 11, 'mkdtempSync',
+     'tmpTarget()가 테스트마다 임시 디렉터리를 만들고 정리 안 함(같은 패턴 8파일)'),
+    ('P2', 'ballroom', 'tests/helpers.ts', 41, 'artifactsDir = mkdtempSync',
+     'harness()마다 artifactsDir 생성, stop()(:77)은 b.close()만 — 테스트마다 임시 디렉터리 누적'),
+    ('P3', 'agent-ball', 'test/server.test.ts', 30, 'agent-ball-web-',
+     'mkdtemp(agent-ball-web-) 정리 없음'),
+    ('P3', 'proofshot', 'test/scenes.test.ts', 26, 'proofshot-scenes-',
+     'mkdtemp 5곳 정리 없음(+ observer.test.ts:8 proofshot-observer-)'),
+    ('P3', 'livesay', 'e2e/audit.spec.ts', 17, 'livesay-e2e-',
+     'afterAll(:20)은 demo.close()만 호출 — workdir 정리 없음(baseline.spec.ts도 동일)'),
+    ('P3', 'agentleak', 'tests/e2e/scan.spec.ts', 177, 'agentleak-e2e-',
+     'beforeAll에서 mkdtemp한 dir 정리 없음(vectors-cli.spec.ts:13는 finally에서 rm)'),
+    ('P3', 'agentleak', 'tests/unit/crawl.test.ts', 35, 'crawl-json-',
+     'mkdtempSync(crawl-json-) 정리 없음'),
+    ('P3', 'assignment-map', 'web/tests/feeds.test.mjs', 11, 'am-feeds-',
+     'mkdtempSync(am-feeds-) 정리 없음'),
+    ('P3', 'damon-agent-core', 'npm/relay.test.mjs', 136, 'damon-relay-e2e-',
+     'mkdtempSync(damon-relay-e2e-) 정리 없음'),
+    ('P2', 'agent-lounge', 'test/property.test.ts', 13, '{ skip: EXTERNAL }',
+     'ACR_EXTERNAL_BASE 설정 시 18개 테스트가 조용히 skip(property 10·turn-status 4·webhook 4)'),
+    ('P3', 'agent-lounge', 'test/driver-contract.test.ts', 139, 't.skip(',
+     'TEST_DATABASE_URL 미설정 시 런타임 t.skip — pg 계약 대체 검증'),
+    ('P3', 'harness-bench', 'test/integration.test.ts', 20, 'const runIf = ENABLED ? it : it.skip',
+     '환경변수 ENABLED로 통합 스위트 전체를 it.skip으로 전환'),
+    ('P3', 'damon-agent-core', 'npm/relay.test.mjs', 133, '{ skip: !RELAY_BIN',
+     'RELAY_BIN/DAMD_BIN 없으면 E2E 테스트 skip'),
+    ('P3', 'mcp-dual', 'test/cli.test.ts', 40, 'describe.skipIf(!existsSync(cli))',
+     'CLI 빌드 산출물 없으면 CLI 스위트 전체 skip'),
+    ('P3', 'agent-ball', 'vitest.config.ts', 4, 'test: {',
+     'vitest 설정 21개 전부 restoreMocks/clearMocks/mockReset 미설정 — 복원은 파일별 수동 6파일뿐'),
+    ('P3', 'spec-studio', 'test/e2e/w_e1.py', 46, '/workspace/.tools/chromium/pack/chromium',
+     'CHROMIUM 기본값이 작업 환경 절대경로 — 다른 기계에서는 Path.exists()로 None 폴백(:115)'),
+    ('P3', 'agent-eye', 'test/unit/audit.test.ts', 9, 'eye-audit-',
+     'mkdtempSync(eye-audit-) 정리 없음 — audit.test.ts 단일 파일에서 생성'),
+    # --- 오탐 ---
+    ('FP', 'spec-studio', 'packages/core/test/purity.test.ts', 32, 'Math.random()',
+     'Math.random()·Date.now()·new Date()·fetch() 패턴은 소스 스캔용 정규식/라벨 — 마스킹 후 0'),
+    ('FP', 'agent-lounge', 'test/agent-delete.test.ts', 15, 'Math.random()',
+     '임시 DB 파일명 충돌 방지 접미사 — 난수 의존 단언 아님'),
+    ('FP', 'agent-lounge', 'test/v2-ui.test.ts', 248, 'new Date().toISOString()',
+     'presenceLabel에 현재 시각 전달 — 결과는 결정적(온라인)'),
+    ('FP', 'streamscope', 'test/serve.test.ts', 46, 'new Date()',
+     'replay trace 메타의 startedAt 문자열 — 시계 의존 단언 아님'),
+    ('FP', 'damon-agent-core', 'tests/channels.rs', 426, 'bridge_question_option_reply_answers_the_card',
+     '어설션 0 규칙에 걸렸으나 wait_for_sent 헬퍼가 단언'),
+    ('FP', 'damon-agent-core', 'npm/client.test.mjs', 463, 'reconnect auto-resumes touched sessions',
+     'until() 헬퍼가 타임아웃 시 throw — 헬퍼 위임'),
+    ('FP', 'ballroom', 'tests/conformance.supplements.test.ts', 380, 'a missing room budget is refused at creation',
+     'expectApiError 헬퍼가 단언'),
+    ('FP', 'confluence-export-desktop', 'tests/test_cme_backend.py', 101, 'test_validate_job_accepts_cme_org_and_multiple_urls',
+     'validate_job() 예외 미발생으로 검증하는 의도된 테스트'),
+    ('FP', 'plugin-tools', 'plugins/plugin-builder/build/tests/lockfile.test.js', 15, 'acquire then release allows re-acquire',
+     'acquire→release 예외 미발생 검증(의도)'),
+    ('FP', 'confluence-studio', 'src-tauri/tests/confluence_client.rs', 305, 'delete_page_succeeds',
+     'wiremock wait_until_satisfied()가 단언 — 어설션 0 오탐'),
+    ('FP', 'damon-agent-core', 'src/backend/streamjson.rs', 1280, 'persistent_session_fails_turn_when_process_dies',
+     '.expect("timed out...")·matches! panic 기반 단언'),
+    ('FP', 'damon-agent-core', 'src/logs.rs', 53, '.skip(skip)',
+     '.skip() 규칙이 이터레이터 메서드에 걸림 — 비활성 테스트 아님'),
+    ('FP', 'agent-ui-guard', 'e2e/websocket.spec.ts', 37, 'ws://127.0.0.1:1/binary',
+     '합성 WebSocket trace 데이터 — 실제 연결 아님'),
+    ('FP', 'agent-lounge', 'test/webhook.test.ts', 99, '127.0.0.1:8080/hook',
+     'SSRF 허용 경계 검증용 픽스처 URL — listen 바인드 아님(:100 0.0.0.0은 거부 픽스처)'),
+    ('FP', 'confluence-export-desktop', 'tests/test_engine.py', 47, 'os.environ["APPDATA"] = str(appdata)',
+     '환경변수 변경은 finally(:63)에서 복원 — 정상 패턴'),
+    ('FP', 'assignment-map', 'collector/tests/parsers.test.mjs', 178, 'Date.now()',
+     '임시 파일명 am-canary-${Date.now()}.json — 시계 의존 단언 아님'),
+]
+
+p1 = sum(1 for c in CANDIDATES if c[0] == 'P1')
+p2 = sum(1 for c in CANDIDATES if c[0] == 'P2')
+p3 = sum(1 for c in CANDIDATES if c[0] == 'P3')
+fp_n = sum(1 for c in CANDIDATES if c[0] == 'FP')
+real_n = len(CANDIDATES) - fp_n
+print()
+print(f'[SUMMARY] candidates {len(CANDIDATES)} = real {real_n} (P1 {p1} · P2 {p2} · P3 {p3}) + FP {fp_n}')
+for i, (v, repo, rel, line, tok, note) in enumerate(CANDIDATES, 1):
+    print(f'[CITE] #{i:02d} {v} {repo}/{rel}:{line} — {note}')
+
+missing_ev = []
+for i, (v, repo, rel, line, tok, note) in enumerate(CANDIDATES, 1):
+    pth = ROOT / repo / rel
+    lines = pth.read_text(encoding='utf-8-sig', errors='replace').split('\n') if pth.is_file() else []
+    ok = 1 <= line <= len(lines) and tok in lines[line - 1]
+    if not ok:
+        missing_ev.append(f'#{i:02d} {repo}/{rel}:{line} token={tok!r}')
+    txt = lines[line - 1].strip()[:120] if 1 <= line <= len(lines) else '<out of range>'
+    print(f'[EVIDENCE] #{i:02d} {"ok" if ok else "MISSING"} {repo}/{rel}:{line} | {txt}')
+
+
+# ===========================================================================
+# 13) [CHECK] — 이 글의 수치가 스크립트 실행으로 다시 나오는지 자기 검증
+# ===========================================================================
+def chk(name, cond):
+    print(f'[CHECK] {name} {bool(cond)}')
+    return bool(cond)
+
+
+print()
+result = []
+result.append(chk('pinned_repos_29', len(REPOS) == 29))
+result.append(chk('sha_verified_all', len(bad_pin) == 0))
+result.append(chk('code_files_1395', len(CODE) == 1395))
+result.append(chk('nonvendor_files_2713', sum(buckets.values()) == 2713))
+result.append(chk('test_code_files_407', len(TEST_FILES) == 407))
+result.append(chk('dedicated_334_inline_73', len(dedicated) == 334 and len(inline_rs) == 73))
+result.append(chk('test_lines_76153', test_lines == 76153))
+result.append(chk('prod_lines_210967', prod_lines == 210967))
+result.append(chk('test_prod_ratio_36_1', round(test_lines / prod_lines * 100, 1) == 36.1))
+result.append(chk('runners_vitest197_node79_pw17_cargo97', runner_files['vitest'] == 197 and runner_files['node:test'] == 79 and runner_files['playwright'] == 17 and runner_files['cargo'] == 97))
+result.append(chk('cases_3519', len(CASES) == 3519))
+result.append(chk('cases_by_lang', dict(cases_by_lang) == {'js': 2614, 'rs': 780, 'py': 125}))
+result.append(chk('case_assertions_12477', total_asserts == 12477))
+result.append(chk('density_3_55', round(total_asserts / len(CASES), 2) == 3.55))
+result.append(chk('only_0', len(js_only) == 0))
+result.append(chk('todo_0', len(js_todo) == 0))
+result.append(chk('ignore_0', len(rs_ignore) == 0))
+result.append(chk('conditional_skip_sites_28', cond_skip_sites == 28))
+result.append(chk('fake_timer_files_5', len(fake_files) == 5))
+result.append(chk('math_random_files_4', len({h[0] + '/' + h[1] for h in math_random}) == 4))
+result.append(chk('seeded_rng_files_2', len({h[0] + '/' + h[1] for h in seeded}) == 2))
+result.append(chk('external_literal_calls_0', len(ext_call) == 0))
+result.append(chk('fixed_numeric_listen_0', len(listen_fixed) == 0))
+result.append(chk('ephemeral_listen_31', len(listen_zero) == 31))
+result.append(chk('snapshot_matchers_0', len(snapshot) == 0))
+result.append(chk('golden_fixture_files_2', len({h[0] + '/' + h[1] for h in golden}) == 2))
+result.append(chk('vitest_configs_21', len(VITEST_CFG) == 21))
+result.append(chk('mock_restore_cfg_0', cfg_sum(VITEST_CFG, r'restoreMocks|clearMocks|mockReset|resetMocks') == 0))
+result.append(chk('temp_noclean_24', len(noclean) == 24))
+result.append(chk('env_mutations_30', len(env_mut) == 30))
+result.append(chk('zero_test_repos_7', len(zero_test_repos) == 7))
+result.append(chk('zero_assert_cases_25', len(zero_assert_cases) == 25))
+result.append(chk('zero_assert_real_1', len(zero_real) == 1))
+result.append(chk('zero_assert_unreviewed_0', len(unreviewed) == 0))
+result.append(chk('candidates_49', len(CANDIDATES) == 49))
+result.append(chk('candidates_verdicts_valid', all(c[0] in ('P1', 'P2', 'P3', 'FP') for c in CANDIDATES)))
+result.append(chk('evidence_tokens_all_found', len(missing_ev) == 0))
+result.append(chk('all_checks_true', all(result)))
+```
+
+## 3. 테스트 코퍼스 — 407파일·76,153줄·36.1%, 테스트 있는 리포 22/29
+
+테스트 케이스를 담은 소스 파일은 **407개**입니다 — 전용 테스트 파일 **334개** + `src/` 안 `#[cfg(test)]` 모듈에 테스트가 있는 Rust 파일 **73개**(모듈 77개). 407개 파일은 **76,153줄·3,157,005바이트**이고, 전용 66,446줄 + Rust `#[cfg(test)]` 블록 9,707줄입니다. 전용 파일 확장자는 `.ts` 239 · `.mjs` 24 · `.rs` 24 · `.js` 23 · `.py` 15 · `.tsx` 9 입니다. 테스트 헬퍼·픽스처·e2e 오케스트레이터 같은 **지원 파일 109개**(6,718줄, `.ts` 67 · `.py` 20 · `.html` 9 · `.mjs` 5 · `.js` 4 · `.rs` 3 · `.tsx` 1)는 테스트 코드와 따로 셌습니다.
+
+프로덕션 코드는 **849파일 210,967줄·8,278,679바이트**라서, 테스트는 프로덕션 대비 **줄 36.1% · 파일 47.9% · 바이트 38.1%** 입니다. 테스트가 있는 리포는 **22/29**이고, 0개인 7곳은 `Classy`(아카이브) · `developjik`(프로필) · `developjik-bootcamp-archives` · `developjik-examy-archives` · `developjik.dev`(블로그) · `homebrew-tap` · `plugin`(18개 스킬 문서·키트)입니다. EP 36이 센 "3,592테스트"와 차이가 나는 이유는 기준이 다르기 때문입니다 — EP 36은 러너 리포트·테스트 개수 스크립트 기준이고, 여기서는 `it.each`를 1케이스로 보고 `describe`를 세지 않으며 Rust 인라인 `#[test]`/`#[tokio::test]` 780개를 직접 파싱한 소스 기준입니다.
+
+| 리포 | 테스트 파일 (러너) | 케이스 | 케이스 내 어설션 | 밀도 |
+| --- | --- | ---: | ---: | ---: |
+| `agent-ball` | 9 (vitest) | 151 | 400 | 2.6 |
+| `agent-eye` | 13 (vitest) | 76 | 318 | 4.2 |
+| `agent-lounge` | 21 (node:test) | 174 | 1,266 | **7.3** |
+| `agent-ui-guard` | 5 vitest + 6 playwright | 70 | 189 | 2.7 |
+| `agentleak` | 13 vitest + 4 playwright | 101 | 303 | 3.0 |
+| `assignment-map` | 18 node:test + 2 unittest | 163 | 644 | 4.0 |
+| `ballroom` | 10 (vitest) | 61 | 276 | 4.5 |
+| `confluence-export-desktop` | 11 cargo + 9 unittest | 116 | 317 | 2.7 |
+| `confluence-studio` | 10 (cargo) | 100 | 399 | 4.0 |
+| `damon-agent-core` | 76 cargo + 4 node:test + 1 pytest | **714** | **2,962** | 4.1 |
+| `damon-chat-desk` | 39 vitest + 1 기타 | 396 | 1,256 | 3.2 |
+| `harness-bench` | 14 vitest + 1 node:test + 1 기타 | 107 | 348 | 3.3 |
+| `ksponco-goldentime` | 8 vitest + 2 playwright | 119 | 272 | 2.3 |
+| `livesay` | 10 vitest + 5 playwright | 121 | 315 | 2.6 |
+| `mcp-dual` | 6 (vitest) | 46 | 186 | 4.0 |
+| `notify-action-hub` | 2 (vitest) | 45 | 110 | 2.4 |
+| `plugin-tools` | 22 node:test + 1 기타 | 216 | 582 | 2.7 |
+| `proofshot` | 14 (vitest) | 104 | 334 | 3.2 |
+| `skelekit` | 13 (node:test) | 113 | 160 | **1.4** |
+| `spec-studio` | 28 vitest + 1 unittest + 1 기타 | **274** | **1,082** | 3.9 |
+| `sqlite-graph-mcp` | 11 (vitest) | 113 | 331 | 2.9 |
+| `streamscope` | 15 (vitest) | 139 | 427 | 3.1 |
+
+가장 큰 단일 파일은 `damon-agent-core/tests/rpc.rs` **6,019줄**이고, 그다음이 `damon-agent-core/tests/store.rs` 2,431 · `tests/channels.rs` 1,873 · `tests/mission.rs` 1,163 · `confluence-studio/src-tauri/tests/jobs.rs` 1,089 입니다. 이 다섯 곳이 1,000줄 초과 파일 전부입니다(§15).
+
+한계도 분명히 합니다. 정적 파싱이라서 **테스트가 실제로 몇 번 실행되고 몇 번 통과했는지**, 러너의 재시도·타임아웃으로 숨겨진 flake가 몇 건인지는 알 수 없습니다. EP 36이 테스트 수·커버리지 게이트를, EP 62가 그 테스트의 **내부 품질 신호**를 보는 것이고, 실제 flake 이력은 CI 실행 로그의 몫입니다.
+
+## 4. 테스트 케이스 3,519개 — Vitest 1,843·cargo 780·node:test 695
+
+소스에서 테스트 블록을 파싱해 세면 케이스는 **3,519개**(JS 2,614·Rust 780·Python 125)입니다.
+
+| 러너 | 파일 | 리포 | 케이스 | 비고 |
+| --- | ---: | ---: | ---: | --- |
+| Vitest | **197** | 15 | **1,843** | `from 'vitest'` — API·UI·CLI 단위·통합 |
+| cargo test | **97** | 3 | **780** | 통합 테스트 24파일 + 인라인 `#[cfg(test)]` 73파일 — `#[test]` 502 · `#[tokio::test]` 278 |
+| node:test | **79** | 6 | **695** | `agent-lounge` 21 · `assignment-map` 18 · `plugin-tools` 22 · `skelekit` 13 · `damon-agent-core` 4 · `harness-bench` 1 |
+| Playwright | **17** | 4 | **76** | `agent-ui-guard` 6 · `livesay` 5 · `agentleak` 4 · `ksponco-goldentime` 2 |
+| Python unittest | 12 | 3 | 104 | `confluence-export-desktop` 9 · `assignment-map` 2 · `spec-studio` 1 |
+| Python pytest | 1 | 1 | 20 | `damon-agent-core/python/tests/test_client.py` — `pytest.raises` 기반 비동기 테스트 |
+| 기타 | 4 | 4 | 1 | `damon-chat-desk/bombadil` · `harness-bench` node:test 1파일 · `plugin-tools`/`spec-studio`의 Python 스크립트형 테스트 |
+
+런너 분포 자체가 EP 36과 같은 그림입니다 — Vitest가 15개 리포로 가장 넓고, Rust 세 리포(`damon-agent-core`·`confluence-studio`·`confluence-export-desktop`)가 780케이스로 덩치를 지탱하며, `skelekit`·`agent-lounge`·`assignment-map`·`plugin-tools`는 `node:test`입니다. 다만 EP 62에서 눈여겨볼 점은 **러너 설정이 얇다**는 것입니다(§11): vitest 설정 21개 중 `setupFiles`·`globalSetup`은 0개이고, `testTimeout`은 8파일, `hookTimeout`은 7파일, `fileParallelism: false`는 3파일(`agent-eye`·`proofshot`·`spec-studio` store), `pool: 'forks'`는 4파일(`ballroom`·`harness-bench`·`mcp-dual`·`sqlite-graph-mcp`)입니다.
+
+## 5. 비활성·집중 — `.only` 0·`.todo` 0·`#[ignore]` 0, 조건부 skip 28
+
+정규식으로 먼저 찾은 결과는 깔끔합니다. **`.only` 0 · `.todo` 0 · `xit`/`xdescribe` 0 · `#[ignore]` 0** 입니다. 테스트를 몰래 하나만 돌리거나 영구히 끄는 표시가 하나도 없습니다.
+
+대신 **조건부 skip이 28곳**입니다. 전부 "조건이 있으면 건너뛴다"를 명시한 것이지만, 조건이 환경에 따라 조용히 켜질 수 있어 유지보수 관점에서는 따라가야 할 목록입니다.
+
+| 유형 | 수 | 위치 |
+| --- | ---: | --- |
+| `{ skip: EXTERNAL }` | **18** | `agent-lounge/test/property.test.ts:13`–`:254`(10개) · `turn-status.test.ts:115`–`:207`(4개) · `webhook.test.ts:64`–`:332`(4개) — `ACR_EXTERNAL_BASE`가 있으면 DB 직접 조회 테스트를 건너뜀 |
+| `{ skip: !process.env... }` / `{ skip: !RELAY_BIN ... }` | 2 | `damon-agent-core/npm/client.test.mjs:569`(`!DAMON_E2E`) · `relay.test.mjs:133`(`!RELAY_BIN || !DAMD_BIN`) |
+| `describe.skipIf(...)` | 1 | `mcp-dual/test/cli.test.ts:40` — `!existsSync(cli)`면 CLI 스위트 전체 skip |
+| `it.skipIf(...)` | 4 | `proofshot/test/git.test.ts:46`·`:111`·`:116`·`:125` — `process.platform === 'win32'` |
+| `@unittest.skipIf(...)` | 1 | `confluence-export-desktop/tests/test_migration_preflight.py:37` — win32 symlink 권한 |
+| 런타임 `t.skip(...)` | 1 | `agent-lounge/test/driver-contract.test.ts:139` — `TEST_DATABASE_URL` 미설정 시 pg 계약 대체 |
+| `it.skip` 변수 | 1 | `harness-bench/test/integration.test.ts:20` — `const runIf = ENABLED ? it : it.skip;` |
+
+`proofshot`의 win32 4곳과 `test_migration_preflight.py`의 symlink 1곳은 OS 차이를 정직하게 표시한 **타당한 가드**입니다. 봐야 할 것은 **`agent-lounge`의 18곳**입니다 — 평소 CI(`ACR_EXTERNAL_BASE` 없음)에서는 전부 돌지만, 외부 서버 모드에서 돌리면 174케이스 중 18개(약 10%)가 조용히 빠지고 "18 skipped"만 남습니다. `harness-bench`의 `runIf`도 환경변수 하나로 통합 스위트 전체가 skip으로 바뀌는 구조라, CI에서 `ENABLED`가 빠져도 초록불로 보입니다.
+
+## 6. 타이머·고정 대기 — sleep 63·setTimeout 58·고정 대기 36 vs 가짜 타이머 5파일
+
+테스트 안에서 실제 시간을 쓰는 자리입니다.
+
+| 신호 | 수 | 파일 | 대표 위치 |
+| --- | ---: | ---: | --- |
+| `setTimeout` | **58** | 24 | `agent-lounge/test/room.test.ts:351`(워치독 15초) · `v5-multiroom.test.ts:676`(700ms 인터리브) · `ballroom/tests/http.test.ts:108` |
+| `setInterval` | **2** | 2 | `streamscope/test/proxy.test.ts:91` · `damon-agent-core/npm/client.test.mjs:340` (문자열 안 자식 스크립트 2건은 마스킹으로 제외) |
+| `Promise+setTimeout` 고정 대기 | **36** | — | `ballroom/tests/worker.e2e.test.ts:95`(400ms) · `agent-lounge/test/room.test.ts:473`(500ms) · `damon-chat-desk/src/lib/desk-session-status.test.ts:236`(70ms) |
+| Rust `thread::sleep`/`tokio::time::sleep` | **63** | 13 | `damon-agent-core/tests/channels.rs:63`(15초 마감 폴링) · `confluence-studio/src-tauri/tests/jobs.rs:437`(400ms 러너) · `tests/client.rs:269`(300ms) |
+| Python `time.sleep` | 2 | 1 | `spec-studio/test/e2e/test_runner.py` |
+| deadline/폴링 루프 | **159** | 24 | `damon-agent-core/npm/client.test.mjs:260`(`until`) · `streamscope/test/serve.test.ts:17`(`waitFor`) · `damon-agent-core/tests/channels.rs:63` |
+
+**가짜 타이머는 5파일 24사이트**에서 씁니다 — `ksponco-goldentime/src/lib/parking.test.ts` 10사이트(`:83` `vi.useFakeTimers()`), `ksponco-goldentime/e2e/parking.spec.ts` 4(`:3` `page.clock.install()`), `e2e/recent.spec.ts` 4, `agent-ball/test/linear-adapter.test.ts` 3(`:93` `vi.useFakeTimers()` → `:102` `advanceTimersByTimeAsync(15_000)` → `:103` `finally { mockRestore(); useRealTimers(); }`), `damon-chat-desk/src/lib/rpc.test.ts` 3(`:121` → `:129` `advanceTimersByTimeAsync(1100)` → `:131` `vi.useRealTimers()`).
+
+두 가지가 눈에 띕니다. 첫째, **가짜 타이머를 쓴 곳 중 `rpc.test.ts:121`만 `try/finally` 복원이 아닙니다** — 단언이 먼저 실패하면 가짜 타이머가 다음 테스트까지 남습니다(§16 #12). 둘째, **Rust 63곳 중 다수는 "15초 마감 폴링"** 이라 좋은 패턴이지만(`damon-agent-core/tests/channels.rs:63`의 `wait_for_sent`는 `Instant::now() + 15s` 마감 안에서 50ms 간격으로 검사), `confluence-studio/src-tauri/tests/jobs.rs:437`의 400ms 러너를 `:456`·`:472`의 100ms, `:492`의 700ms 고정 sleep으로 기다리는 세 테스트는 **부하가 걸리면 100ms 안에 안 끝날 수 있는 경쟁**입니다(§16 #02).
+
+## 7. 시간 의존 — `Date.now()` 49·무인자 `new Date()` 3, Rust 시계 71
+
+실제 시계를 읽는 자리입니다.
+
+- JS **`Date.now()` 49곳(19파일)**, `new Date()` 전체 60곳 중 **무인자 3곳**, 리터럴 날짜 인자 8곳, `performance.now()` 0.
+- 무인자 `new Date()` 3곳은 `agent-lounge/test/v2-ui.test.ts:248`·`:249`(`presenceLabel("active", new Date().toISOString())` → "온라인", 결과 결정적)과 `streamscope/test/serve.test.ts:46`(replay trace 메타의 `startedAt` 문자열)뿐입니다. `spec-studio/packages/core/test/purity.test.ts`의 `new Date()`는 소스 스캔 정규식이라 마스킹 후 0입니다.
+- Rust **`SystemTime::now`/`Instant::now`/`Utc::now` 71곳(12파일)** — `damon-agent-core/tests/channels.rs` 25 · `tests/rpc.rs` 20 · `tests/client.rs` 8 · `src/mcp_inventory.rs` 8 등. 대부분은 `wait_for_sent` 같은 마감 폴링 헬퍼와 `let now = Utc::now();`처럼 **한 번 잡은 시각을 인자로 넘기는 결정적 구조**입니다. Python `datetime.now`/`time.time`은 **0**입니다.
+- 리터럴 날짜(`new Date('2026-11-21T10:00:00.000Z')`) 8곳은 `agent-ball` 테스트가 `NOW` 상수로 고정해 오히려 **좋은 예**입니다(`agent-ball/test/board.test.ts:6`).
+
+실제 시간 경과를 단언하는 곳은 5곳입니다 — `agent-lounge/test/v5-multiroom.test.ts:672`(하한 `elapsed >= 1800`), `damon-agent-core/tests/client.rs:314`(`elapsed >= 9s`), `agent-ui-guard/e2e/shrink.spec.ts:67`(`Date.now() - before < 2500`), `agent-eye/test/e2e/crawl.test.ts:72`(`Date.now()` 경과 상한), `harness-bench/test/testrun.test.ts:305`(`durationMs < 4_000`). 여기에 `streamscope/test/proxy.test.ts:148`의 3초 스핀 폴링과 `damon-agent-core/tests/api.rs:153`의 `thread::sleep(5ms)` TTL 대기를 더하면 실시간에 기대는 경계 단언은 7곳입니다(§16 #01·#04~#07·#10·#11).
+
+## 8. 난수와 시드 — `Math.random()` 4곳은 전부 임시 파일명, 시드 RNG 2파일
+
+- **`Math.random()` 4곳(4파일)** — 전부 `agent-lounge`이고, 전부 **임시 SQLite 파일명의 충돌 방지 접미사**입니다: `agent-delete.test.ts:15`(외부 서버 모드 이름 접미사), `turn-status.test.ts:209`·`v5-multiroom.test.ts:19`·`webhook.test.ts:287`(`acr-v6-status-${process.pid}-${Math.random().toString(36).slice(2)}.db`). 단언값을 만들지 않으므로 난수 의존 테스트가 아닙니다(§16 #35 오탐).
+- **`crypto` 난수 10곳**은 `damon-agent-core/npm/relay.test.mjs`의 `getRandomValues`뿐이고, **Rust `rand`/`Uuid::new_v4` 57곳**은 `uuid::Uuid::new_v4()`로 임시 디렉터리·DB 이름을 겹치지 않게 하는 용도입니다. Python `random`/`uuid4` 0.
+- **시드 고정 RNG는 2파일**입니다 — `agent-ui-guard/tests/rng.test.ts:6`의 `createRng(1337)`(같은 시드 → 같은 20개 값, `:14`는 시드 1·2로 다름을 확인)과 `harness-bench/test/selection.test.ts:54`의 CLI `--seed 0`. `agent-ui-guard`는 `src/rng.ts`에 자체 시드 PRNG를 두고 테스트만 그걸 쓰는 구조라, 퍼징·샘플링이 있어도 결정적입니다.
+- 참고로 `spec-studio/packages/core/test/purity.test.ts:29`–`:34`는 `core` 소스가 `Date.now()`·`new Date()`·`Math.random()`·`fetch()`·`process`를 **쓰지 않는지** 소스 파일을 읽어 정규식으로 막는 테스트입니다. 이 글의 스캐너가 그 정규식 리터럴을 마스킹으로 거른 이유이기도 합니다.
+
+## 9. 네트워크 — `fetch()` 99는 전부 loopback, 외부 리터럴 호출 0
+
+- **`fetch()` 99곳(17파일)**, `page.goto` 26곳, Rust `reqwest::Client` 4곳(`ws_ticket_authenticates` 등 로컬 서버), Python `urlopen`/`requests` 0.
+- **loopback 밖 리터럴로 나가는 호출은 0건**입니다. `fetch`·`page.goto`·`urlopen`·`axios`의 인자가 `http://`·`https://`로 시작하면서 `127.0.0.1`/`localhost`가 아닌 곳은 하나도 없습니다. 99곳 대부분은 `http://127.0.0.1:${(server.address()).port}`나 `t.base` 같은 변수·템플릿입니다.
+- 테스트 문자열 안에 나오는 호스트는 `example.com` 135 · `127.0.0.1` 96 · `company.atlassian.net` 28(Confluence 변환기 픽스처) · `github.com` 25 · `localhost` 22 · `x.atlassian.net` 12 · `www.figma.com` 11 · `api.openai.com` 6(가짜 fetch 검증) 등으로, 대부분 **파서·검증 픽스처 데이터**입니다. `assignment-map/collector/tests/parsers.test.mjs`의 `www.wevity.com`·`www.kaggle.com` 같은 URL도 HTML·JSON 픽스처 안에만 있습니다.
+- **인프로세스 서버 더블 83곳(35파일)** — `createServer`·`http.createServer`·`TcpListener::bind`·`MockServer::start`·`ThreadingHTTPServer`. `agent-eye/test/e2e/crawl.test.ts:18`(100페이지 크롤 픽스처, `:18`에 `listen(0, '127.0.0.1')`), `spec-studio/apps/daemon/test/ai.test.ts:110`, `streamscope/test/proxy.test.ts:111`, `confluence-studio/src-tauri/tests/confluence_client.rs`의 wiremock 14곳 등이 그렇습니다. 외부 네트워크는 `confluence-studio/src-tauri/tests/damon_live.rs`의 라이브 테스트(`DAMON_LIVE=1`일 때만, `:84`의 로컬 9470)가 유일한 예외 구멍입니다(§16 #16).
+- **고정 포트 listen 0건** — 방화벽·로컬 점유 충돌을 걱정할 자리는 Playwright `webServer`와 e2e 스크립트뿐입니다(§14).
+
+## 10. 격리·정리 — 훅 70, 수동 mock 복원 8, 정리 없는 임시 디렉터리 24파일
+
+- 훅: `beforeEach`/`afterEach`/`beforeAll`/`afterAll` **70곳(51파일)**, node:test의 `before`/`after`/`t.after` **15곳(8파일)**, Python `setUp`/`tearDown`/`addCleanup` 4곳(2파일).
+- 수동 mock 복원: `restoreAllMocks`·`resetAllMocks`·`clearAllMocks`·`unstubAllGlobals`·`mockRestore`·`mock.restoreAll` **8곳(6파일)** — `notify-action-hub/tests/notify.test.js:101`(beforeEach) · `mcp-dual/test/http.test.ts:9`(afterEach) · `livesay/tests/cli-profiles.test.ts:8`(afterEach에서 `process.argv`·`exitCode`·`resetModules`까지 복원) · `sqlite-graph-mcp/test/diff-isolation.test.ts:22`(afterEach에서 `rmSync`까지) · `ksponco-goldentime/src/lib/parking.test.ts:4`–`:6`(afterEach에서 `unstubAllGlobals` + `useRealTimers`) · `agent-ball/test/linear-adapter.test.ts:103`(finally).
+- **임시 디렉터리**: 수동 생성(`mkdtemp`·`mkdtempSync`·`fs.mkdtemp`·`tempfile.mkdtemp`·`mkstemp`) **91곳(68파일)** vs RAII·컨텍스트(`TempDir::new`·`tempdir()`·`TemporaryDirectory`) 35곳(7파일). 수동 생성 68파일 중 **44파일은 정리 토큰(`rm`·`rmSync`·`remove_dir_all`·`rmtree`·`addCleanup`·`.dispose`·`t.after`)이 있고 24파일은 없습니다**. 정리 없는 24파일은 `agent-ball/test/server.test.ts:30`, `agent-eye/test/unit/audit.test.ts:9`, `agentleak` 3파일(`tests/e2e/scan.spec.ts:177`·`tests/integration/crawl.test.ts`·`tests/unit/crawl.test.ts:35`), `assignment-map/web/tests/feeds.test.mjs:11`, `ballroom` 5파일(`tests/helpers.ts:41` 포함), `damon-agent-core/npm/relay.test.mjs:136`, `livesay` 2파일(`e2e/audit.spec.ts:17`·`e2e/baseline.spec.ts`), `plugin-tools` 8파일(`lockfile.test.js:11` 등), `proofshot` 2파일(`test/scenes.test.ts:26`·`test/observer.test.ts:8`)입니다. 특히 `ballroom/tests/helpers.ts:41`은 `harness()`마다 `ballroom-test-` 디렉터리를 만들고 `stop()`(`:77`)은 `b.close()`만 불러, harness를 부르는 모든 테스트(61케이스)가 디렉터리를 남깁니다.
+- **환경변수**: 변조 **30곳(10파일)**, 복원/제거 **18곳(9파일)**. Python `confluence-export-desktop/tests/test_engine.py:47`은 `finally`(`:63`)에서 `APPDATA`를 되돌리고, `test_scheduler.py:111`–`:168`도 매번 복원합니다. Rust `damon-agent-core/tests/rpc.rs:2221`은 `static SKILLS_HUB_ENV_LOCK: tokio::sync::Mutex<()>`로 env 변조 테스트를 직렬화하고 `:2230`·`:2302`·`:2394`에서 잠그고 `:2293`·`:2367`·`:2467`에서 `remove_var`하며, `tests/mcp_probe.rs:314`·`:379`도 `damon_core::tests_env_lock()`을 잡섭니다 — Rust 2024에서 `unsafe`가 된 `std::env::set_var`를 **락으로 감싼 좋은 사례**입니다. 다만 `damon-agent-core/tests/rpc.rs:2397`의 `DAMON_PROMPTS_HOME`는 `remove_var`가 `:2467`에 있으니 같은 락 안이고, 잔여 위험은 프로세스 단위로 병렬 실행되는 다른 테스트 바이너리와의 경합 정도입니다.
+
+## 11. 모킹·더블 전략 — vi.mock 4·spyOn 23·fn 50, wiremock 14, 스냅샷 0
+
+| 전략 | 수 | 파일 | 대표 위치 |
+| --- | ---: | ---: | --- |
+| `vi.mock`(모듈 모킹) | 4 | 3 | `sqlite-graph-mcp/test/diff-isolation.test.ts:11` · `agentleak/tests/integration/raw-boundary.test.ts:3` · `livesay/tests/cli-profiles.test.ts:5` |
+| `vi.spyOn` | 23 | 5 | `notify-action-hub/tests/notify.test.js` 11 · `sqlite-graph-mcp/test/diff-isolation.test.ts` 5 · `mcp-dual/test/http.test.ts` 4 |
+| `vi.fn` | 50 | 8 | `damon-chat-desk/src/components/CommandPalette.test.tsx` 15 · `src/lib/commands.test.ts` 15 · `ksponco-goldentime/src/lib/parking.test.ts` 6 |
+| `vi.stubGlobal` | 7 | 1 | `ksponco-goldentime/src/lib/parking.test.ts`(fetch 가짜) |
+| node:test `mock.method/module` · `jest.*` | **0** | — | — |
+| Python `unittest.mock` | 3 | 1 | `assignment-map/collector/tests/test_fetch_news.py` — `mock.patch.object` 3 |
+| Rust `wiremock`/`MockServer` | 14 | 1 | `confluence-studio/src-tauri/tests/confluence_client.rs` |
+| Rust 수제 `Mock`/`Fake` 구조체 | 52 | 9 | `damon-agent-core/tests/channels.rs` 20 · `confluence-studio/src-tauri/tests/jobs.rs` 17 |
+| 인메모리 DB(`:memory:`·`Store::in_memory`) | 70 | — | `damon-agent-core/src/rpc.rs` 13 · `agent-lounge/test/schema.test.ts:15` · `ballroom/tests/worker.e2e.test.ts:40` |
+| 스냅샷 매처 | **0** | — | `toMatchSnapshot`·`toMatchInlineSnapshot`·`toMatchFileSnapshot` 전부 0 |
+| golden 픽스처 | 11 | 2 | `confluence-export-desktop/converter-tests/tests/golden.rs:15` · `confluence-studio/converter-tests/tests/golden.rs:15` — `cases.json` 20케이스 이상을 `golden_convert`로 비교 |
+
+- **스냅샷이 0이라는 점**은 이 코퍼스의 뚜렷한 성향입니다 — 대신 `expect(...).toEqual(...)` 같은 명시적 구조 비교와, 변환기 2곳의 golden 픽스처(`golden.rs:8`의 "20케이스 이상" 단언 포함)로 고정합니다. 스냅샷 파일이 없으니 갱신·리뷰 부담도 없습니다.
+- **손으로 만든 더블이 라이브러리보다 많습니다** — `damon-agent-core/tests/channels.rs`의 `MockChannel`, `confluence-studio/src-tauri/tests/jobs.rs`의 가짜 러너(400ms sleep 후 고정 결과), `agent-lounge/test/helpers.ts`의 `FakeClock`(`:17` `now()`), `damon-chat-desk/src/lib/rpc.test.ts`의 가짜 소켓 등. 인메모리 SQLite(`:memory:`) 70곳과 함께 "외부 프로세스·네트워크 없이" 테스트하는 방향이 일관됩니다.
+- **모의 복원은 설정이 아니라 파일별 수동**입니다 — mock을 만드는 파일 11개 중 복원 토큰이 있는 파일은 6개이고, 없는 5개는 `vi.mock`(파일 스코프)이나 로컬 `vi.fn`이라 실제 누수는 아니지만(§16 #39·#40 등 오탐 아님 — mock 파일 목록), **vitest 설정 21개에 `restoreMocks`·`clearMocks`·`mockReset`·`resetMocks`가 하나도 없습니다**(§16 #31). 설정 한 줄로 전역 보장을 걸 수 있는데 파일마다 손으로 복원하는 상태입니다.
+- **Playwright 설정 4개**(`agent-ui-guard`·`agentleak`·`ksponco-goldentime`·`livesay`)는 `workers: 1` 3곳, `fullyParallel: false` 3곳으로 결정적이지만, `webServer`가 있는 2곳이 고정 포트를 씁니다(§14).
+
+## 12. 어설션 밀도 — 12,477개, 케이스당 3.55
+
+테스트 스코프 전체의 어설션 토큰은 **12,630개**(JS `expect(`/`assert(`/`assert.*` 9,054 · Rust `assert*!` 3,145 · Python `assert*`/`pytest.raises` 431)이고, 그중 **테스트 케이스 블록 안**에 들어 있는 것이 **12,477개**입니다(JS 8,921 · Rust 3,128 · Python 428). 케이스 3,519개로 나누면 **케이스당 3.55개** — JS 3.41 · Rust 4.01 · Python 3.42입니다. 나머지 153개 토큰은 테스트 블록 밖의 헬퍼 함수(`expectApiError`·`wait_for_sent`·`until` 등) 안에 있습니다.
+
+리포별 밀도는 **최소 `skelekit` 1.4 · 중앙 `damon-chat-desk` 3.2 · 최대 `agent-lounge` 7.3**으로 5배 차이입니다(§3 표). `agent-lounge`는 174케이스에 1,266개로 한 테스트가 상태를 여러 각도로 단언하는 반면, `skelekit`은 113케이스에 160개로 "한 케이스 한 단언"에 가깝습니다. **케이스 전체에 어설션이 하나도 없는 파일은 1개** — `damon-agent-core/src/rpc/permission.rs`인데, `drift::catalog_matches`·`drift::fields_are_checked` 헬퍼에 단언이 들어 있어 파일 기준 0은 오탐입니다.
+
+밀도를 해석할 때 주의할 점은, **케이스 블록 안의 어설션만 세면 헬퍼 위임 테스트가 0으로 보인다**는 것입니다. 그래서 "어설션 0 후보"를 자동으로 뽑되 판정은 사람이 했습니다(§13). `expectTypeOf`/`assertType` 같은 타입 단언은 0곳이라 타입 테스트가 밀도에 끼지 않습니다.
+
+## 13. 어설션 0 후보 25건 — 실제 1·오탐 24
+
+케이스 블록 파서가 "어설션 0"으로 뽑은 테스트는 **25건(12파일)**입니다. 코드를 읽어 판정한 결과는 **실제 1건, 오탐 24건**입니다.
+
+**실제 1건**
+
+| 위치 | 내용 |
+| --- | --- |
+| `confluence-studio/src-tauri/tests/damon_live.rs:79` | `live_list_sessions_parses_real_created_at` — `:80`–`:82`에서 `DAMON_LIVE=1`이 없으면 `eprintln!` 후 `return`하고, 이름은 "실제 `created_at` 파싱"이라지만 `list_sessions()` 결과를 `eprintln!`으로 찍기만 하고 **단언이 0**입니다. `:84`의 `ws://127.0.0.1:9470`도 하드코딩입니다(§16 #16) |
+
+**오탐 24건 — 유형별**
+
+| 유형 | 수 | 예시 |
+| --- | ---: | --- |
+| 헬퍼 위임(`wait_for_sent`) | 6 | `damon-agent-core/tests/channels.rs:426`·`:443`·`:460`·`:1392`·`:1520`, `:167` — `:63`의 `wait_for_sent`가 `panic!`로 단언 |
+| 헬퍼 위임(`drift::*`) | 12 | `damon-agent-core/src/rpc/permission.rs:147`·`:153`·`:160` 외 plan·session·turn 각 3 — `drift::catalog_matches`·`fields_are_checked`는 `panic!`·assert 헬퍼, `documented_requests_parse`는 `unwrap_or_else(|e| panic!(...))` |
+| 헬퍼 위임(`expectApiError`·`until`·wiremock) | 3 | `ballroom/tests/conformance.supplements.test.ts:380`(`ballroom/tests/helpers.ts:93`) · `damon-agent-core/npm/client.test.mjs:463`(`:260` `until`) · `confluence-studio/src-tauri/tests/confluence_client.rs:305`(`wait_until_satisfied()`) |
+| 예외 미발생 검증(의도) | 2 | `confluence-export-desktop/tests/test_cme_backend.py:101`(`validate_job(job)` 호출) · `plugin-tools/plugins/plugin-builder/build/tests/lockfile.test.js:15`(`acquire→release`) |
+| panic 기반 단언 | 1 | `damon-agent-core/src/backend/streamjson.rs:1280` — `.expect("timed out waiting for TurnFailed")` 4곳 + `matches!` |
+
+이 표가 보여주는 것은 정규식·블록 파서의 한계입니다 — **"어설션 0"은 "검증 없음"이 아니고**, 헬퍼 위임·예외 미발생·panic 기반을 갈라내지 않으면 25건 중 24건을 오탐으로 올리게 됩니다. 반대로 `damon_live.rs:79`처럼 **조용히 return하는 라이브 테스트**는 파서가 정확히 짚었습니다.
+
+## 14. 포트·경로·환경변수·고정성 — listen(0) 31 vs 고정 포트 3곳
+
+- **임시 포트 바인드 31곳(20파일)** — `agent-eye/test/e2e/crawl.test.ts:18`·`:38`·`:58`·`:83`·`:101`, `agent-lounge/test/setup.test.ts:18`, `agentleak/tests/e2e/vectors-cli.spec.ts:11`, `ballroom/tests/http.test.ts:20`, `damon-agent-core/tests/rpc.rs:38`, `confluence-studio/src-tauri/tests/damon_client.rs:49` 등 전부 `listen(0, '127.0.0.1')` 또는 `TcpListener::bind("127.0.0.1:0")`. **고정 숫자 listen은 0건**입니다.
+- **고정 포트는 테스트 러너 밖에 3곳** — `ksponco-goldentime/playwright.config.ts:4`(`--port 4179 --strictPort`), `agentleak/playwright.config.ts:14`(`--port 4319`), `spec-studio/test/e2e/w_e1.py:44`(기본 `127.0.0.1:8799`; `:42` DAEMON_PORT 8787 · `:43` WEB_URL 5173, `w_f2f3.py:39`·`w_p2.py:39`도 8799). 셋 다 환경변수로 덮을 수 있지만 기본값이 고정이고, 특히 `strictPort`는 포트가 점유돼 있으면 **즉시 실패**합니다(`agentleak`은 `:16` `reuseExistingServer: !process.env.CI`라 로컬에서는 낡은 서버를 재사용할 수도 있습니다).
+- **loopback 리터럴 포트 참조 64곳** — 9470 45곳은 `damon-chat-desk` 테스트가 `DaemonTransport({ baseUrl: 'http://127.0.0.1:9470' })`에 넣는 **가짜 baseUrl 문자열**(실제 연결 없음), 1234 6곳도 같은 문자열, 5173 3곳·8787 3곳은 `agent-ui-guard/tests/trace.test.ts:14`·`ballroom/tests/runner.cli.test.ts:66`의 픽스처입니다. 실제 고정 포트로 listen하는 곳은 0입니다.
+- **절대경로 리터럴 33곳(7파일)** — `damon-agent-core/src/sandbox/bwrap.rs:323`의 `/home/u/project`·`/home/u/.ssh`(bwrap 인자 픽스처), `confluence-export-desktop/tests/test_scheduler.py:23`의 `C:\\tmp`(경로 포맷 픽스처), `damon-agent-core/tests/service.rs:23`의 `C:\\damon\\damond.exe`(Windows 명령 인용 테스트)로 **의도된 픽스처**입니다. 진짜 환경 의존은 `spec-studio/test/e2e/w_e1.py:46`의 `CHROMIUM` 기본값 `/workspace/.tools/chromium/pack/chromium`(실행 환경 경로, `:115`에서 `Path.exists()`가 없으면 None 폴백)와 `:47`의 `DAEMON_LOG` 기본값 `/tmp/e1e2e/daemon.log`입니다.
+- **환경변수 변조**는 §10과 같이 30곳(10파일)이고 대부분 `finally`·`remove_var`·락으로 복원합니다. Python의 `os.environ["APPDATA"]` 변조 6곳, Rust `set_var` 12곳, `plugin-tools/plugins/plugin-eval/tests/plugin-eval.test.js:490`–`:523`(이전 값 복원), `spec-studio/test/e2e/test_runner.py:20`(e2e 하네스가 `E2E_ARTIFACTS` 설정)입니다.
+
+## 15. 큰 테스트와 인라인 픽스처 — 6,019줄 rpc.rs, 2,000자 리터럴 125개
+
+- **1,000줄 초과 5파일** — `damon-agent-core/tests/rpc.rs` **6,019줄**(212,854 B), `tests/store.rs` 2,431, `tests/channels.rs` 1,873, `tests/mission.rs` 1,163, `confluence-studio/src-tauri/tests/jobs.rs` 1,089. 2,000줄 초과 2파일.
+- **300자 초과 줄 90개** — `streamscope/test/serve.test.ts`·`proxy.test.ts`, `agent-eye/test/e2e/crawl.test.ts:72`, `agentleak/tests/e2e/vectors-cli.spec.ts:24`처럼 한 줄에 여러 단언을 몰아넣은 **한 줄 테스트**가 다수입니다. 읽기는 빠르지만 실패 위치가 줄 하나에 뭉칩니다.
+- **2,000자 이상 인라인 리터럴 블록 125개(76파일)** — `damon-agent-core/tests/rpc.rs` 24 · `tests/store.rs` 5 · `assignment-map/collector/tests/merge.test.mjs` 4 · `spec-studio/apps/daemon/test/ai.test.ts` 4 · `agent-lounge/test/room.test.ts` 3. JSON·HTML·프롬프트 픽스처를 템플릿·raw 문자열로 인라인한 것입니다. 픽스처 파일(`assignment-map/collector/tests/fixtures/*.html` 등 지원 파일 109개)로 뺀 곳과 인라인한 곳이 섞여 있습니다 — 인라인은 테스트를 한 파일로 self-contained하게 만들지만, 6,000줄 파일과 겹치면 읽기·검색이 느려집니다.
+
+## 16. 결함 후보와 오탐 — 49건 검토, 실제 33(P1 2·P2 11·P3 20)·오탐 16
+
+정규식·파서가 뱉은 신호를 코드로 확인해 판정했습니다. `[CITE]` 출력 `#01`~`#49`가 이 표와 1:1입니다.
+
+**실제 개선 후보 33건**
+
+| # | 우선 | 위치 | 내용 |
+| --- | --- | --- | --- |
+| 1 | P1 | `agent-lounge/test/v5-multiroom.test.ts:672` | 실시간 하한 단언 `elapsed >= 1800` + `:676` `setTimeout(..., 700)`으로 응답 인터리브 + `:738`도 같은 하한 — CI 부하에서 flake |
+| 2 | P1 | `confluence-studio/src-tauri/tests/jobs.rs:437` | 러너 400ms 점유를 전제로 `:456`·`:472` 100ms, `:492` 700ms 고정 sleep 뒤 단언 — 고정 대기 경쟁 |
+| 3 | P2 | `ballroom/tests/worker.e2e.test.ts:95` | 고정 sleep 400ms(`:99` 40ms) 뒤 이벤트 순서 단언 — 폴링 헬퍼 없음 |
+| 4 | P2 | `damon-agent-core/tests/client.rs:314` | 재연결 대기(~10초)를 `elapsed >= Duration::from_secs(9)`로 단언 — 10초 느린 테스트 + 좁은 경계 |
+| 5 | P2 | `agent-ui-guard/e2e/shrink.spec.ts:67` | `expect(Date.now() - before).toBeLessThan(2500)` — 느린 CI 러너에서 flake |
+| 6 | P2 | `agent-eye/test/e2e/crawl.test.ts:72` | `Date.now()` 경과 상한 단언(ReDoS 시간 측정, 10만 자 입력) — 부하에 따라 흔들림 |
+| 7 | P3 | `harness-bench/test/testrun.test.ts:305` | `result.durationMs` 4,000 미만 상한 단언 — 실제 시간 의존 |
+| 8 | P3 | `agent-lounge/test/room.test.ts:473` | 고정 500ms 대기(`:486`도)로 비동기 상태를 기다림 |
+| 9 | P3 | `damon-chat-desk/src/lib/desk-session-status.test.ts:236` | 고정 70ms sleep 뒤 상태 단언 |
+| 10 | P3 | `streamscope/test/proxy.test.ts:148` | 3초 스핀 폴링(20ms sleep, `:249`·`:301`·`:335`에도) — 부하 시 3초 초과 가능 |
+| 11 | P3 | `damon-agent-core/tests/api.rs:153` | TTL 만료를 `std::thread::sleep(5ms)`으로 재는 실시간 대기 |
+| 12 | P2 | `damon-chat-desk/src/lib/rpc.test.ts:121` | `vi.useFakeTimers()`를 `try/finally` 없이 `:131`에서 복원 — 단언 실패 시 가짜 타이머 누수 |
+| 13 | P2 | `ksponco-goldentime/playwright.config.ts:4` | 고정 포트 4179 + `--strictPort` — 동시 실행·점유 시 즉시 실패 |
+| 14 | P2 | `agentleak/playwright.config.ts:14` | 고정 포트 4319 `webServer` + `:16` `reuseExistingServer: !process.env.CI` — 로컬에서 낡은 서버 재사용 |
+| 15 | P3 | `spec-studio/test/e2e/w_e1.py:44` | `MOCK_LLM_URL` 기본 8799 고정(`:42` 8787 · `:43` 5173; `w_f2f3.py:39`·`w_p2.py:39`도) |
+| 16 | P2 | `confluence-studio/src-tauri/tests/damon_live.rs:79` | `DAMON_LIVE` 미설정 시 `:82` 조용히 `return`, 단언 0, `:84`에 `ws://127.0.0.1:9470` 하드코딩 — 이름과 달리 파싱 검증 없음 |
+| 17 | P2 | `plugin-tools/plugins/plugin-builder/build/tests/lockfile.test.js:11` | `tmpTarget()`가 테스트마다 `mkdtempSync`하고 정리 안 함(같은 패턴 8파일) |
+| 18 | P2 | `ballroom/tests/helpers.ts:41` | `harness()`마다 `artifactsDir = mkdtempSync`, `stop()`(`:77`)은 `b.close()`만 — 테스트마다 임시 디렉터리 누적 |
+| 19 | P3 | `agent-ball/test/server.test.ts:30` | `mkdtemp(agent-ball-web-)` 정리 없음 |
+| 20 | P3 | `proofshot/test/scenes.test.ts:26` | `mkdtemp` 5곳 정리 없음(+ `test/observer.test.ts:8` `proofshot-observer-`) |
+| 21 | P3 | `livesay/e2e/audit.spec.ts:17` | `afterAll`(`:20`)은 `demo.close()`만 — `workdir` 정리 없음(`baseline.spec.ts`도 동일) |
+| 22 | P3 | `agentleak/tests/e2e/scan.spec.ts:177` | `beforeAll`에서 `mkdtemp`한 `dir` 정리 없음(`vectors-cli.spec.ts:13`은 `finally`에서 `rm`) |
+| 23 | P3 | `agentleak/tests/unit/crawl.test.ts:35` | `mkdtempSync(crawl-json-)` 정리 없음 |
+| 24 | P3 | `assignment-map/web/tests/feeds.test.mjs:11` | `mkdtempSync(am-feeds-)` 정리 없음 |
+| 25 | P3 | `damon-agent-core/npm/relay.test.mjs:136` | `mkdtempSync(damon-relay-e2e-)` 정리 없음 |
+| 26 | P2 | `agent-lounge/test/property.test.ts:13` | `ACR_EXTERNAL_BASE` 설정 시 18개 테스트가 조용히 skip(`property` 10·`turn-status` 4·`webhook` 4) |
+| 27 | P3 | `agent-lounge/test/driver-contract.test.ts:139` | `TEST_DATABASE_URL` 미설정 시 런타임 `t.skip` — pg 계약 대체 검증 |
+| 28 | P3 | `harness-bench/test/integration.test.ts:20` | 환경변수 `ENABLED`로 통합 스위트 전체를 `it.skip`으로 전환 |
+| 29 | P3 | `damon-agent-core/npm/relay.test.mjs:133` | `RELAY_BIN`/`DAMD_BIN` 없으면 E2E 테스트 skip |
+| 30 | P3 | `mcp-dual/test/cli.test.ts:40` | CLI 빌드 산출물 없으면 CLI 스위트 전체 `describe.skipIf` |
+| 31 | P3 | `agent-ball/vitest.config.ts:4` | vitest 설정 21개 전부 `restoreMocks`/`clearMocks`/`mockReset` 미설정 — 복원은 파일별 수동 6파일뿐 |
+| 32 | P3 | `spec-studio/test/e2e/w_e1.py:46` | `CHROMIUM` 기본값이 작업 환경 절대경로 — 다른 기계에서는 `:115`가 None 폴백 |
+| 33 | P3 | `agent-eye/test/unit/audit.test.ts:9` | `mkdtempSync(eye-audit-)` 정리 없음 — 단일 파일 테스트에서 생성 |
+
+**오탐 16건**
+
+| # | 위치 | 왜 오탐인가 |
+| --- | --- | --- |
+| 34 | `spec-studio/packages/core/test/purity.test.ts:32` | `Math.random()`·`Date.now()`·`new Date()`·`fetch()` 패턴은 소스 스캔용 정규식/라벨 — 마스킹 후 0 |
+| 35 | `agent-lounge/test/agent-delete.test.ts:15` | `Math.random()`은 임시 DB 파일명 충돌 방지 접미사 — 난수 의존 단언 아님 |
+| 36 | `agent-lounge/test/v2-ui.test.ts:248` | `presenceLabel`에 현재 시각 전달 — 결과는 결정적("온라인") |
+| 37 | `streamscope/test/serve.test.ts:46` | replay trace 메타의 `startedAt` 문자열 — 시계 의존 단언 아님 |
+| 38 | `damon-agent-core/tests/channels.rs:426` | 어설션 0 규칙에 걸렸으나 `wait_for_sent` 헬퍼가 단언 |
+| 39 | `damon-agent-core/npm/client.test.mjs:463` | `until()` 헬퍼가 타임아웃 시 throw — 헬퍼 위임 |
+| 40 | `ballroom/tests/conformance.supplements.test.ts:380` | `expectApiError` 헬퍼(`ballroom/tests/helpers.ts:93`)가 단언 |
+| 41 | `confluence-export-desktop/tests/test_cme_backend.py:101` | `validate_job()` 예외 미발생으로 검증하는 의도된 테스트 |
+| 42 | `plugin-tools/plugins/plugin-builder/build/tests/lockfile.test.js:15` | `acquire→release` 예외 미발생 검증(의도) |
+| 43 | `confluence-studio/src-tauri/tests/confluence_client.rs:305` | wiremock `wait_until_satisfied()`가 단언 — 어설션 0 오탐 |
+| 44 | `damon-agent-core/src/backend/streamjson.rs:1280` | `.expect("timed out...")`·`matches!` panic 기반 단언 |
+| 45 | `damon-agent-core/src/logs.rs:53` | `.skip()` 규칙이 이터레이터 메서드(`.skip(skip)`)에 걸림 — 비활성 테스트 아님 |
+| 46 | `agent-ui-guard/e2e/websocket.spec.ts:37` | `ws://127.0.0.1:1/binary`는 합성 WebSocket trace 데이터 — 실제 연결 아님 |
+| 47 | `agent-lounge/test/webhook.test.ts:99` | SSRF 허용 경계 검증용 픽스처 URL — listen 바인드 아님(`:100` `0.0.0.0`은 거부 픽스처) |
+| 48 | `confluence-export-desktop/tests/test_engine.py:47` | `os.environ["APPDATA"]` 변경은 `finally`(`:63`)에서 복원 — 정상 패턴 |
+| 49 | `assignment-map/collector/tests/parsers.test.mjs:178` | 임시 파일명 `am-canary-${Date.now()}.json` — 시계 의존 단언 아님 |
+
+## 17. 눈에 띄는 사례 — 긍정 12가지
+
+1. **가짜 타이머를 `try/finally`로 확실히 복원** — `agent-ball/test/linear-adapter.test.ts:93`에서 `vi.useFakeTimers()` → `:102` `advanceTimersByTimeAsync(15_000)` → `:103` `finally { timeout.mockRestore(); vi.useRealTimers(); }`. `ksponco-goldentime/e2e/parking.spec.ts:3`은 `page.clock.install()`로 브라우저 시계 자체를 고정합니다.
+2. **`afterEach`에서 전역 오염 일괄 복원** — `ksponco-goldentime/src/lib/parking.test.ts:4`–`:6`(`vi.unstubAllGlobals(); vi.useRealTimers();`), `livesay/tests/cli-profiles.test.ts:8`(`process.argv`·`exitCode`·`resetModules`), `sqlite-graph-mcp/test/diff-isolation.test.ts:22`(mocks + `rmSync`), `notify-action-hub/tests/notify.test.js:101`·`mcp-dual/test/http.test.ts:9`.
+3. **모든 테스트 서버가 임시 포트(0)에 loopback 바인드** — `agent-eye/test/e2e/crawl.test.ts:18`, `ballroom/tests/http.test.ts:20`, `damon-agent-core/tests/rpc.rs:38`, `confluence-studio/src-tauri/tests/damon_client.rs:49`. 고정 listen 0건.
+4. **외부 네트워크 없이 인프로세스 더블** — `fetch()` 99곳 전부 loopback·가짜 fetch, `createServer`/`TcpListener`/`MockServer` 더블 83곳(35파일), 인메모리 SQLite 70곳, 외부 리터럴 호출 0.
+5. **시간·난수를 차단하는 소스 순수성 테스트** — `spec-studio/packages/core/test/purity.test.ts:29`–`:34`가 `date`·`Math.random`·`fetch`·`process`를 정규식으로 막아 코어가 시계·난수에 기대지 못하게 합니다.
+6. **시드 고정 PRNG** — `agent-ui-guard/tests/rng.test.ts:6`의 `createRng(1337)`(같은 시드 같은 20값), `harness-bench/test/selection.test.ts:54`의 `--seed 0`. 퍼징·샘플링이 있어도 결정적입니다.
+7. **마감 시각이 있는 폴링 헬퍼** — `damon-agent-core/tests/channels.rs:63` `wait_for_sent`(15초 마감, 50ms 간격, 마감 시 `panic!`), `damon-agent-core/npm/client.test.mjs:260` `until`, `streamscope/test/serve.test.ts:17` `waitFor`("고정 sleep 대신 조건을 기다린다"는 주석까지).
+8. **golden 픽스처 20케이스 이상을 한 파일에서 고정** — `confluence-studio/converter-tests/tests/golden.rs:8`·`:15`와 `confluence-export-desktop/converter-tests/tests/golden.rs:15`, `golden_convert`가 결정론적임을 `:17`에서 같은 입력 두 번으로 확인합니다.
+9. **환경변수 변조를 락 + `remove_var`로** — `damon-agent-core/tests/rpc.rs:2221`(`static SKILLS_HUB_ENV_LOCK`), `:2230` 가드, `:2293` `remove_var`, `tests/mcp_probe.rs:314`의 `tests_env_lock()`. Python도 `confluence-export-desktop/tests/test_engine.py:47`→`:63` `finally` 복원.
+10. **임시 디렉터리는 RAII·컨텍스트·`finally`로** — Rust `TempDir::new` 35곳, Python `TemporaryDirectory`+`addCleanup`(`confluence-export-desktop/tests/test_migration_preflight.py:12`, `tests/helpers.py:10`), JS `finally { rm(...) }`(`agentleak/tests/e2e/vectors-cli.spec.ts:13`, `sqlite-graph-mcp/test/diff-isolation.test.ts:22`).
+11. **결정적 고정 시각** — `agent-ball/test/board.test.ts:6`의 `const NOW = new Date('2026-11-21T10:00:00.000Z')`처럼 리터럴 날짜 8곳을 상수로 두고 `now`를 인자로 주입합니다.
+12. **e2e 하네스의 프로세스 그룹 정리** — `spec-studio/test/e2e/run_all.py:22`–`:41`은 하네스를 `start_new_session=True`로 띄우고 `:23` 240초 타임아웃, `:31` `SIGTERM`, `:38` `SIGKILL`로 프로세스 그룹 전체를 정리합니다.
+
+## 18. 개선 후보와 트레이드오프 8가지
+
+1. **실시간 경계 단언을 가짜 타이머·주입 시계로 (P1)** — `agent-lounge/test/v5-multiroom.test.ts:672`의 `elapsed >= 1800`과 `:676`의 `setTimeout(700)`은 `long-poll wait`을 실제 시계로 검증합니다. `helpers.ts:17`의 `FakeClock` 같은 주입 가능한 시계와 타이머로 "대기 시작 → 1.8초 경과 → 응답"을 결정적으로 만들면 하한 단언이 사라집니다. 트레이드오프: 실제 HTTP 타임아웃 경로(소켓 수준)를 가짜 시계로는 못 덮으므로, 응답 대기 자체는 건드리지 않는 1개 테스트로만 실시간 검증을 남깁니다.
+2. **`jobs.rs`의 고정 sleep 3곳을 조건 폴링·`tokio::time::pause`로 (P1)** — `confluence-studio/src-tauri/tests/jobs.rs:437`의 400ms 러너와 `:456`·`:472` 100ms, `:492` 700ms sleep은 `counter`를 Atomic으로 보는 것과 무관하게 "100ms 안에 끝나길" 기대합니다. `tokio::time::pause()` + `advance()` 또는 카운터 대기 헬퍼(`wait_until(|| counter.load() == 1, 2s)`)로 바꾸면 느린 러너에서도 안정적입니다. 트레이드오프: `pause()`는 시간 의존 코드만 자동 진행되므로 스케줄러 내부의 실제 `spawn` 타이밍은 별도로 확인해야 합니다.
+3. **고정 포트 3곳을 임시 포트로 (P2)** — `ksponco-goldentime/playwright.config.ts:4`의 4179 + `--strictPort`와 `agentleak/playwright.config.ts:14`의 4319는 다른 프로세스와 겹치면 즉시 죽습니다. `port: 0`·`baseURL` 동적 주입 또는 Playwright의 `webServer.url` 대기 + 비-`strictPort`로 바꾸고, e2e 스크립트(`spec-studio/test/e2e/w_e1.py:44` 8799)는 이미 환경변수로 덮을 수 있으니 CI에서 임의 포트를 주입합니다. 트레이드오프: `webServer.url` 계산이 한 단계 늘고, `reuseExistingServer`(로컬 편의)는 포기해야 합니다.
+4. **`rpc.test.ts`의 가짜 타이머를 `try/finally`로 (P2)** — `damon-chat-desk/src/lib/rpc.test.ts:121`의 `vi.useFakeTimers()`는 `:131`의 `vi.useRealTimers()`가 단언 뒤에 있어, 단언이 실패하면 같은 파일의 다음 테스트가 가짜 시계로 돕니다. `try { ... } finally { vi.useRealTimers(); }` 한 줄이면 됩니다. 트레이드오프: 없음(가독성 약간 감소).
+5. **vitest 설정에 `restoreMocks`·`clearMocks`를 켜기 (P2~P3)** — 설정 21개 중 0개입니다. `restoreMocks: true`(spy 복원) + `clearMocks: true`(호출 기록 초기화)를 루트 설정에 넣으면 파일별 `afterEach(restoreAllMocks)`를 빠뜨려도 전역 격리가 보장됩니다. 트레이드오프: `vi.fn()` 로컬 mock의 호출 기록을 테스트 중간에 의도적으로 이어 쓰는 곳이 있으면 `clearMocks`가 그 기록을 지웁니다 — 해당 파일만 `clearMocks` 예외로 둡니다.
+6. **`agent-lounge`의 조건부 skip 18곳을 명시적 프로파일로 (P2)** — `{ skip: EXTERNAL }` 18곳은 `ACR_EXTERNAL_BASE`만 있으면 조용히 빠지는데, CI 로그에는 "18 skipped"로만 보입니다. 외부 모드 전용 스위트를 `test/external/` 같은 이름으로 분리하거나 `describe.skipIf(!EXTERNAL)`로 **반대 방향**으로 적어 "외부 모드에서는 이 18개만 돈다"가 드러나게 합니다. 트레이드오프: 파일 이동·import 경로 수정이 필요합니다.
+7. **정리 없는 임시 디렉터리 24파일에 `t.after`/`afterEach` 정리 (P3)** — `ballroom/tests/helpers.ts:41`은 `harness()`의 `stop()`(`:77`)에서 `rmSync(artifactsDir, { recursive: true, force: true })` 한 줄이면 5개 테스트 파일이 함께 해결됩니다. `plugin-tools` 8파일은 `tmpTarget()` 반환형을 `{ path, cleanup }`으로 바꿉니다. 트레이드오프: 실패한 테스트의 산출물을 디버깅용으로 남기고 싶다면 `KEEP_TMP` 환경변수 가드가 필요합니다.
+8. **라이브 테스트를 단언 있게·명시적으로 (P2)** — `confluence-studio/src-tauri/tests/damon_live.rs:79`는 `DAMON_LIVE` 미설정 시 조용히 `return`하고, 켜져도 `eprintln!`만 합니다. `list_sessions` 결과에 `created_at`이 비지 않았는지 최소 1개 `assert!`를 넣고, 하드코딩 `:84` `ws://127.0.0.1:9470`을 `DAMON_URL` 환경변수로(기본값 유지) 바꿉니다. 트레이드오프: 라이브 환경의 실제 값에 대한 가정이 들어가므로 타임스탬프 형식만 완화해 확인합니다.
+
+## 19. 개선 우선순위 10줄
+
+1. **P1** `agent-lounge/test/v5-multiroom.test.ts:672` — `elapsed >= 1800` 하한 단언과 `:676` `setTimeout(700)`을 주입 시계·타이머로; 실제 대기는 최소 1건만.
+2. **P1** `confluence-studio/src-tauri/tests/jobs.rs:437` — 400ms 러너 + `:456`·`:472`·`:492` 고정 sleep을 `tokio::time::pause` 또는 카운터 조건 대기로.
+3. **P2** `ksponco-goldentime/playwright.config.ts:4` · `agentleak/playwright.config.ts:14` — 고정 포트 4179(`--strictPort`)·4319를 임시 포트·동적 baseURL로; `reuseExistingServer: !CI` 제거 검토.
+4. **P2** `damon-chat-desk/src/lib/rpc.test.ts:121` — `vi.useFakeTimers()`를 `try/finally`로 감싸 `:131` 복원 보장.
+5. **P2** vitest 설정 21개에 `restoreMocks: true`·`clearMocks: true` 추가(`agent-ball/vitest.config.ts:4` 패턴).
+6. **P2** `agent-lounge/test/property.test.ts:13` 외 18곳 — `{ skip: EXTERNAL }` 18개를 외부 모드 전용으로 드러내기.
+7. **P2** `confluence-studio/src-tauri/tests/damon_live.rs:79` — 라이브 테스트에 최소 1개 `assert!`, `:84` 포트를 환경변수로.
+8. **P2** `ballroom/tests/helpers.ts:41` — `stop()`(`:77`)에서 `artifactsDir` `rmSync`; `plugin-tools` 8파일·`proofshot`·`livesay`·`agentleak`·`agent-ball`·`assignment-map`·`damon-agent-core`의 정리 없는 `mkdtemp` 24파일 정리.
+9. **P2~P3** `agent-ui-guard/e2e/shrink.spec.ts:67` · `agent-eye/test/e2e/crawl.test.ts:72` · `harness-bench/test/testrun.test.ts:305` · `damon-agent-core/tests/client.rs:314` — 실시간 상·하한 단언을 완화(2배 여유)하거나 주입 시계로.
+10. **P3** `damon-agent-core/tests/rpc.rs`(6,019줄)의 거대 파일을 도메인별로 분리하고, 300자 초과 한 줄 테스트(90줄)를 줄 단위로 나누기.
+
+## 20. 검증 방법과 한계
+
+- **스크립트 재실행 일치** — 위 `python` 블록을 MDX에서 그대로 추출해 `ep62_audit.py`로 저장하고 다시 실행해 출력 **303줄이 바이트 동일**임을 확인했습니다(`cmp`). `[CHECK]` **38/38 True**, `[CITE]` 후보 49건(실제 33·오탐 16) `bad 0`, `[EVIDENCE]` 49줄 `ok`, `[ZERO]` 25건 `unreviewed 0`.
+- **결정론** — `PYTHONHASHSEED` 0·1·42·12345로 네 번 실행한 출력의 sha256이 모두 `589c38a0f3c972aed75b88349744cd77fe68ea9d6e66fc6025e7acb89495e78e`으로 같습니다. 모든 순회가 `sorted()`이고 `set` 순서를 출력에 쓰지 않습니다.
+- **인용 검증** — 본문(코드 블록 밖)의 모든 `repo/path:line` 토큰을 `cite_check.py` 스크립트로 실제 파일 존재·줄 범위와 대조했고 `bad 0`, 줄 번호 없는 `repo/path.ext` 언급도 `missing 0`입니다.
+- **한계 1 — 정적 스캔이다.** 테스트를 실행하지 않았습니다. 그래서 "실행 시 실제로 flake인지"는 코드의 시간·난수·네트워크·고정 대기 패턴으로 추정한 것이고, CI의 재시도·타임아웃으로 가려진 flake나 커버리지는 이 글의 범위 밖입니다.
+- **한계 2 — 블록 파서는 구문 기반이다.** JS `it(`/`test(`는 괄호 짝으로, Rust `#[test]`는 `fn` 본문의 중괄호로, Python `def test_`는 들여쓰기로 잘랐습니다. 그래서 헬퍼 호출(`wait_for_sent`·`expectApiError`·`drift::*`·`until`·wiremock `wait_until_satisfied`)과 `expect(...).rejects` 같은 매처 체인, `.expect(...)` panic 기반 단언을 "어설션 0"으로 볼 수 있어 — 실제로 25건 중 24건이 그런 오탐이었고 수동 판정으로 걸렀습니다. `it.each`는 1케이스로 셌고, 매크로로 생성한 테스트(예: `rstest` 류)는 잡지 못합니다.
+- **한계 3 — `#[cfg(test)]` 밖의 Rust 테스트 헬퍼와 프로덕션 코드의 경계.** Rust 인라인 테스트는 `#[cfg(test)]` 모듈(77개, 9,707줄)만 범위로 잡아 `src/rpc.rs` 같은 프로덕션 코드가 섞이지 않게 했지만, 테스트에서만 쓰는 `#[cfg(test)]` 헬퍼 함수가 모듈 밖에 있으면 빠집니다. JS의 `e2e/fixtures.ts` 같은 지원 파일 109개는 테스트 코드와 분리해 셌습니다.
+- **한계 4 — "고정 포트·절대경로"는 문자열 위치만 본다.** `127.0.0.1:9470` 45곳이 실제 바인드인지 가짜 `baseUrl` 문자열인지, `/home/u/project`가 의도된 픽스처인지는 코드를 읽어 갈랐습니다(§14). 정규식 수치만 인용하면 고정 포트·절대경로가 과대 계상됩니다.
