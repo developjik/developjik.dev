@@ -1,0 +1,1860 @@
+---
+title: '웹 성능·번들·코드 스플리팅·에셋 로딩 횡단 실측기 — 웹 대상 14/29 리포, 커밋 JS 244KB 단일 청크, 동적 import 8(프로덕션 6)·React.lazy 0, 이미지 149개 11.0MB·WebP 2·AVIF 0, lazy 1·preload 0, 레이아웃 전환 6'
+date: '2026-12-24'
+description: '2026-12-24 12시 15분경 KST에 developjik 공개·비포크 리포 29개(아카이브 Classy 포함)의 기본 브랜치 HEAD SHA를 고정해 브라우저 빌드 산출물·번들러 설정·코드 스플리팅·이미지·폰트·스크립트·리소스 힌트·CSS 모션을 정적으로 실측했습니다. 29개 중 브라우저 산출물이 있는 리포는 14곳(SPA 9곳=앱 11개, Astro 1, 단일 HTML 2, 정적 HTML 2)이고 비웹 15곳입니다. 번들러 설정은 13개(Vite 10·Rollup 1·Astro 1·tsup 1)인데 manualChunks·rollupOptions·chunkSizeWarningLimit·splitVendorChunkPlugin·modulePreload·assetsInlineLimit·cssCodeSplit·optimizeDeps가 모두 0이라 분할은 번들러 기본값과 동적 import에만 맡겨져 있습니다. 커밋된 Vite 산출물은 agent-lounge의 JS 단일 청크 244,096 B(gzip-9 76,176)와 CSS 61,667 B(11,462)뿐이고, damon-agent-core 단일 HTML 셸은 ui.html 249,774 B를 포함한 4파일 392,329 B(112,067), 아카이브 Classy의 vendored 3파일은 853,835 B입니다. 브라우저 소스의 동적 import()는 원문 12곳 중 런타임 8곳(프로덕션 6·데모 2)이고 타입 위치 4곳을 뺐으며 React.lazy·Suspense·defineAsyncComponent는 0입니다 — SPA 앱 엔트리 11개 중 동적 import가 있는 앱은 confluence-export-desktop 하나뿐입니다. three.js는 정적 0·동적 3(블로그 BookStage 1·damon 사이트 2)이고, confluence-studio는 CodeMirror 스택을 App→PageEditor 정적 import로 초기 번들에 싣습니다. img 태그 13개 중 loading=lazy 1개·eager 1개·미지정 11개, width/height 속성 쌍 1개, decoding 1개, srcset·sizes·fetchpriority·picture·source는 0개입니다. 이미지 자산은 149개 11,009,600 B로 PNG 123개(8,571,045)·SVG 20개·WebP 2개(113,228)·ICO 4개이고 AVIF 0개, docs 26개가 5,645,705 B로 절반을 차지하며 2880×1800 PNG 8개가 폭 2000px 이상입니다. 폰트 파일·@font-face·Google Fonts는 0이고 npm 패키지 2개(pretendard·@fontsource-variable/jetbrains-mono)와 외부 CDN 폰트 CSS 1개(ksponco jsDelivr)가 전부입니다. HTML script 태그 71개는 classic 54·module 16(프로덕션 12)·importmap 1이고 defer/async 0, 헤드 앞 차단 스크립트 23개(외부 8, Classy 18)이며 Astro는 client:* 0·is:inline 2·defer 1입니다. 리소스 힌트는 preconnect 1(데모)·preload 0·prefetch 0·dns-prefetch 0·modulepreload 0이고, CSS는 transition 선언 101·animation 63·@keyframes 40에 레이아웃 속성 전환 6(키프레임 레이아웃 0)입니다. 결함 후보 34건을 검토해 실제 17·오탐 17로 분류했습니다.'
+tags: ['성능', '번들', '이미지', '웹 플랫폼', 'TypeScript']
+series: 'build-logs'
+seriesPart: 61
+---
+
+# 웹 성능·번들·코드 스플리팅·에셋 로딩 횡단 실측기 — 웹 대상 14/29 리포, 커밋 JS 244KB 단일 청크, 동적 import 8(프로덕션 6)·React.lazy 0, 이미지 149개 11.0MB·WebP 2·AVIF 0, lazy 1·preload 0, 레이아웃 전환 6
+
+[TypeScript·린트·빌드 툴체인 횡단 실측기](/posts/ts-lint-build-toolchain-cross-repo-audit)(EP 43)가 TS·린트·빌드 도구의 버전을, [의존성·락파일 위생 횡단 실측기](/posts/dependency-lockfile-hygiene-cross-repo-audit)(EP 45)이 lockfile·엔진·coverage 를, [보안 코딩·공격 표면 횡단 실측기](/posts/appsec-coding-patterns-cross-repo-audit)(EP 49)이 `innerHTML`·경로 가드·CSP 를, [CSS·디자인 토큰 횡단 실측기](/posts/css-styling-design-tokens-cross-repo-audit)(EP 52)가 스타일 단위와 토큰을, [캐싱·상태·메모이제이션·무효화 횡단 실측기](/posts/caching-state-memoization-invalidation-cross-repo-audit)(EP 59)가 데이터를 어디에 두고 언제 버리는지를, [모듈 그래프·순환 의존·ESM/CJS 경계 횡단 실측기](/posts/module-graph-circular-deps-esm-cjs-cross-repo-audit)(EP 60)가 파일과 파일 사이의 화살표를 셌다면, 이번 EP 61 은 **브라우저가 실제로 내려받는 것**만 셉니다 — 번들러 설정과 청크 분할(`manualChunks`·dynamic `import()`·`React.lazy`), 커밋된 빌드 산출물의 바이트(gzip-9 포함), `<img>` 태그의 `loading`·`decoding`·치수·`srcset`, 이미지 자산의 포맷·크기·해상도, 웹폰트 로딩(`@font-face`·`font-display`·`preload`·서브셋·외부 CDN), `<script>` 의 `defer`/`async`/`type="module"`, 리소스 힌트(`preconnect`/`preload`/`prefetch`/`modulepreload`), 지연 로딩·관찰자(`IntersectionObserver`·`requestAnimationFrame`·passive 스크롤), 그리고 모션·애니메이션이 레이아웃 속성을 건드리는지(`transition`·`@keyframes`·`backdrop-filter`·`will-change`)입니다.
+
+EP 59 가 "데이터를 어디에 두고 언제 버리는가"를 봤을 때 `Cache-Control` 이나 `ETag` 를 셌다면, 여기서는 **그 데이터를 실어 나르는 바이트의 크기와 순서**를 봅니다. EP 60 이 "동적 import 98곳 중 프로덕션 13곳"을 모듈 그래프의 관점에서 셌다면, 여기서는 같은 동적 import 를 **브라우저 런타임 기준으로 다시 세어 8곳(프로덕션 6곳)** 으로 줄이고, 대신 `three.js`·CodeMirror·Tauri API 처럼 실제로 번들 크기를 가르는 모듈이 정적 체인에 들어 있는지를 봅니다. EP 52 가 CSS 토큰 614개를 셌다면, 여기서는 같은 CSS 안의 `transition` 101개·`@keyframes` 40개가 **어떤 속성을 움직이는지**만 봅니다. EP 43 이 센 TS 7.0.2 15곳·Vite 버전이나 EP 45 의 락파일 33개는 다시 세지 않습니다.
+
+이 글은 2026년 12월 24일 12시 15분경(KST)에 `developjik` 공개·비포크 리포 **29개**(아카이브 `Classy` 포함)의 기본 브랜치 `HEAD` 를 SHA로 고정해 얕게 클론하고, 벤더·생성물을 뺀 비벤더 항목 **2,728개**(파일 2,712·서브모듈 16) 가운데 **코드 파일 1,395개**(프로덕션 849·테스트 442·스크립트 78·데모 26, **298,487줄·12,007,733바이트**)를 정적으로 읽어 쓴 기록입니다. 분류 규칙(`prod`/`test`/`script`/`demo`/`doc`)과 벤더 제외(`dist`·`coverage`·`node_modules`·`target`·`.min.js`·`public/app/assets/` 패턴)는 EP 51~60 과 같습니다. EP 60 스냅샷(12-24 03:30 KST)과 비교하면 바뀐 리포는 셋입니다 — `assignment-map` `fe4c1e9` → `fd6631e`(`queue/2026-12-24.json`·`runs/2026-12-24.json` 추가로 prod +2), `developjik.dev` `b797fca` → `75db288`(EP 60 MDX 1개 머지, doc +1), `ksponco-goldentime` `965ed49` → `d9e44e0`(`public/data/realtime-history.json` 내용 갱신). 나머지 26개 리포는 SHA가 같고, 코드 파일 1,395·298,487줄·12,007,733바이트도 EP 60 과 같습니다(추적 파일 2,942 → 2,945, 비벤더 항목 2,725 → 2,728, 버킷 prod 1,568 → 1,570·doc 495 → 496). EP 57~60 과 똑같이 `Classy` 의 vendored 브라우저 번들 2파일(`RTC_Socket.js`·`RTC_Multiconnection.js`)은 분석용 브라우저 소스에서 빼되, 커밋된 산출물 표(§5)에는 크기와 함께 남깁니다.
+
+이 글에서 "웹 대상"은 **프로덕션 버킷에 브라우저에서 실행되는 UI·사이트가 있는 리포**로 정의합니다. 서버 전용 코드나 라이브러리·CLI·Rust 크레이트는 데모 HTML 이 있더라도 웹 대상에서 빼고, 데모·문서 HTML 은 수치에 섞지 않습니다(필요한 곳은 `demo` 버킷으로 따로 셉니다). 그리고 이 글의 모든 수치는 §2 의 단일 Python 스크립트 하나로 다시 나옵니다(표준 라이브러리만, `PYTHONHASHSEED` 무관 결정론).
+
+결론부터 말하면 이렇습니다. **이 코퍼스에는 자체 번들 설정이 사실상 없고(분할 설정 0), 무거운 의존이 정적 import 로 초기 번들에 들어가는 곳이 두 곳(confluence-studio 의 CodeMirror 스택, damon 사이트의 부팅 시 three.js)입니다.** 번들러 설정 13개 중 `manualChunks`·`rollupOptions`·`chunkSizeWarningLimit`·`splitVendorChunkPlugin`·`modulePreload`·`assetsInlineLimit`·`cssCodeSplit`·`optimizeDeps` 는 전부 **0** 이라, 코드 분할은 전적으로 dynamic `import()` 에 의존합니다. 그런데 브라우저 런타임 동적 import 는 **8곳(프로덕션 6)** 뿐이고 `React.lazy` 0·`Suspense` 0·`defineAsyncComponent` 0 이며, SPA 앱 엔트리 **11개 중 10개**가 동적 import 를 하나도 쓰지 않습니다. 커밋된 Vite 산출물은 `agent-lounge` 의 **JS 단일 청크 244,096 B(gzip-9 76,176)** 와 CSS 61,667 B(11,462) 뿐이고, `damon-agent-core` 는 단일 HTML 셸 4파일 **392,329 B(gzip-9 112,067)** 로 프레임워크 런타임 없이 동작합니다. `Classy` 의 `face-api.min.js` 586,845 B 는 아카이브된 vendored 번들이고, `notify-action-hub` 의 `dist/index.js` 7개(1.68MB×7=11,739,513 B)는 **브라우저가 아니라 Node GitHub Action 번들**이라 웹 페이로드에서 뺐습니다.
+
+두 번째로, **이미지·폰트·힌트는 "거의 비어 있고, 남은 것 몇 개가 크게 걸립니다".** `<img>` 태그는 13개인데 `loading="lazy"` **1개**(`agent-lounge/web/src/components/MessageRow.tsx:209`), `loading="eager"` 1개(`developjik.dev/src/pages/about.astro:64`), 나머지 **11개는 미지정**이고, `width`/`height` 속성 쌍은 1개, `decoding` 1개, `srcset`·`sizes`·`fetchpriority`·`picture`·`source` 는 **0** 입니다. `alt` 누락은 0이고 장식용 `alt=""` 가 3개입니다. 이미지 자산은 **149개 11,009,600 B** 인데 PNG 가 123개 8,571,045 B, WebP 는 2개(113,228 B), **AVIF 는 0개**이고, `docs` 26개가 **5,645,705 B(51.3%)** 로 절반입니다. 100KB 이상이 34개(9,144,691 B), 폭 2000px 이상이 8개(전부 2880×1800 PNG)입니다. 폰트 파일·`@font-face`·Google Fonts 링크는 **0** 이고, 폰트는 npm 패키지 2개(`pretendard`·`@fontsource-variable/jetbrains-mono`, `developjik.dev/package.json:35`·`:32`)를 `developjik.dev/src/layouts/BaseLayout.astro:9`–`:10` 에서 import 하는 방식과, `ksponco-goldentime/index.html:19` 의 jsDelivr 외부 CSS 1개가 전부입니다. 리소스 힌트는 `<link rel="preconnect">` 1개가 데모 사이트(`damon-agent-core/sites/index.html:15`)에만 있고 **프로덕션은 0**, `preload`·`prefetch`·`dns-prefetch`·`modulepreload` 정적 링크도 전부 **0** 입니다.
+
+세 번째로, **스크립트 로딩은 번들러가 붙은 SPA·Astro 가 깨끗하고, 손으로 쓴 정적 HTML 이 옛날 방식 그대로입니다.** HTML `<script>` **71개**는 classic 54·module 16(프로덕션 12)·importmap 1 이고, `defer`·`async` 는 HTML 에서 **0** 입니다. `<head>` 안에 `defer`/`async` 없이 놓인 클래식 `src` 스크립트는 **23개**(외부 8)인데, **18개가 아카이브 `Classy`** 의 3개 페이지 전부(`classroom.html:9`–`:17` 등)이고, 외부 8개는 unpkg `ml5@latest`·`axios`·카카오 SDK·cdnjs axios 0.19.0 입니다. 나머지 5개는 `livesay/demo` 의 데모 페이지입니다. Astro 쪽은 `<script>` 11개 중 번들 8개·`is:inline` 2개·JSON-LD 1개이고, `client:*` 아일랜드는 **0** 입니다 — 프레임워크 런타임을 아예 싣지 않습니다.
+
+네 번째로, **모션은 대체로 합성 속성(transform·opacity)에 모여 있지만, 레이아웃 속성 전환이 6개 남아 있습니다.** CSS 블록 36개(571,132 B)에 `transition` 선언 **101**·`animation` 선언 **63**·`@keyframes` **40** 이 있고, 전환 속성 상위는 `border-color` 35·`background` 33·`transform` 32·`color` 29·`opacity` 19 입니다. 레이아웃을 건드리는 전환은 정확히 **6개** — `width` 3(`ksponco-goldentime/src/index.css:287`·`confluence-studio/src/styles.css:279`·`damon-agent-core/sites/assets/css/main.css:653`), `top` 1(`ksponco-goldentime/src/index.css:81`), `grid-template-rows` 1(`developjik.dev/src/styles/global.css:840`, 모바일 메뉴 높이 전환), `all` 1(`skelekit/apps/oppboard/src/app.css:136`) — 이고, `@keyframes` 안에 레이아웃 속성을 쓰는 경우는 **0**, `will-change`·`contain`·`content-visibility` 도 **0** 입니다. `prefers-reduced-motion` 은 CSS 10·JS/마크업 11(프로덕션 8)에 있고, 35개 애니메이션이 `infinite` 입니다.
+
+다섯 번째로, **"자동 점검 규칙에 걸리는 것"의 절반은 오탐입니다.** 정규식만 돌리면 `Suspense` 1건·`content-visibility` 1건·`font-display:` 2건·`import('tailwindcss')` 1건·`Speculation-Rules` 2건이 잡히는데, 차례로 태그 301 리다이렉트 문자열(`developjik.dev/astro.config.mjs:147`·`:171`), 스캔 대상 페이지의 계산 스타일을 읽는 코드(`agentleak/src/browser/extract.ts:85`), `--font-display` CSS 변수(`developjik.dev/src/styles/global.css:29`), JSDoc 타입 주석(`confluence-export-desktop/tailwind.config.js:1`), `vercel.json:794` 태그 문자열입니다. `hljs.js` 파일이 없다고 깨진 링크로 지적하면 오탐입니다 — Rust 가 `include_str!("hljs.min.js")` 로 서빙합니다(`damon-agent-core/src/ui.rs:54`, `src/api.rs:676`). `notify-action-hub` 의 1.68MB `dist/index.js` 7개는 Node 액션 번들이고, `Classy/public/uploads/*.png`(최대 810,710 B)는 사용자 업로드 데이터이며, `developjik/profile-3d-contrib/*.svg`(222~260KB)는 GitHub 프로필 README 용 자산입니다. 결함 후보 **34건**을 코드를 읽어 판정해 **실제 17·오탐 17** 로 갈랐습니다.
+
+이 글의 순서는 ① 한눈에 — 13개 지표 ② 수집 범위와 재현 명령 — 29개 SHA 핀과 단일 스크립트 ③ 웹 대상 14곳 vs 비웹 15곳 ④ 번들·청크 설정 — 설정 13개, `manualChunks` 0 ⑤ 커밋된 산출물 — JS 1청크 244,096 B ⑥ 코드 스플리팅 — 동적 import 8, `React.lazy` 0 ⑦ `<img>` 태그 13개 ⑧ 이미지 자산 149개 11,009,600 B ⑨ 폰트 로딩 — `@font-face` 0 ⑩ 스크립트 로딩 — `<script>` 71개 ⑪ 리소스 힌트 — `preload` 0 ⑫ 지연 로딩·관찰자 ⑬ CSS 모션 — 레이아웃 전환 6 ⑭ 결함 후보와 오탐 — 34건 검토, 실제 17·오탐 17 ⑮ 눈에 띄는 사례 — 긍정 12가지 ⑯ 개선 후보와 트레이드오프 8가지 ⑰ 개선 우선순위 10줄 ⑱ 검증 방법과 한계입니다.
+
+## 1. 한눈에 — 29개 리포, 13개 지표
+
+| 구분 | 실측값 (2026-12-24 12:15 KST) |
+| --- | --- |
+| 범위 | `developjik` 공개·비포크 리포 **29곳**(아카이브 1 `Classy` 포함) · 기본 브랜치 HEAD SHA 핀(29/29 일치) · 추적 파일 **2,945** · 비벤더 항목 **2,728**(파일 2,712·서브모듈 16) · 코드 파일 **1,395**(프로덕션 849·테스트 442·스크립트 78·데모 26) **298,487줄·12,007,733바이트** · JS 1,094 · Rust 140 · Python 80 · 마크업 81 · CSS 23 · EP 60 대비 `assignment-map` `fd6631e`(JSON +2)·`developjik.dev` `75db288`(EP 60 MDX +1)·`ksponco-goldentime` `d9e44e0`(데이터 갱신) |
+| 웹 분류 | 웹 대상 **14/29** — SPA **9**곳(앱 엔트리 **11**개) · Astro 사이트 **1** · 단일 HTML UI **2** · 정적 HTML **2** vs 비웹 **15**(데모 HTML 만 있는 4곳 + 브라우저 HTML 0 인 11곳) · 브라우저 소스 **294파일 2,554,713 B**(astro 23·html 24·js 33·jsx 22·mjs 1·ts 103·tsx 88) · 번들러 설정 **13** |
+| 번들 설정 | Vite **10** · Rollup **1** · Astro **1** · tsup **1**(Node 전용) · 브라우저 번들러 설정 **12** · `manualChunks` **0** · `rollupOptions` **0** · `chunkSizeWarningLimit` **0** · `splitVendorChunkPlugin` **0** · `modulePreload` **0** · `assetsInlineLimit` 0 · `cssCodeSplit` 0 · `optimizeDeps` 0 · `sourcemap` 명시 true **1**(`spec-studio`)·false **3**·미명시 8 · `target` chrome120 1·es2020 1·es2022 1·미명시 9 · Vite React 플러그인 7 · Tailwind Vite 2 · 커스텀 플러그인 1(`shellPlugin`) |
+| 커밋 산출물 | `agent-lounge` Vite 빌드 **JS 1청크 244,096 B**(gzip-9 76,176) + **CSS 1 61,667 B**(11,462) · 빌드된 셸 HTML 2개 · `damon-agent-core` 단일 HTML 셸 **4파일 392,329 B**(112,067: ui.html 249,774·hljs.min.js 93,348·relay-client.js 30,001·stream-reveal.js 19,206) · `Classy` vendored 3파일 **853,835 B**(191,975: face-api.min.js 586,845·RTC_Multiconnection 166,798·RTC_Socket 100,192) · `notify-action-hub` Node 액션 번들 7파일 **11,739,513 B**(브라우저 아님) · 추적 `.map` **0** |
+| 코드 스플리팅 | 브라우저 소스 `import(` 원문 **12** → 런타임 **8**(프로덕션 6·데모 2, 7파일/3리포) + 타입 위치 4 · `React.lazy` **0** · `Suspense` 코드 0(전체 원문 1 = 리다이렉트 문자열) · `defineAsyncComponent` 0 · 앱 엔트리 11개 중 동적 import 보유 **1/11**(`confluence-export-desktop` 4곳) · 정적 서드파티 **20패키지** · three 정적 0·동적 3 · CodeMirror 스택(`@uiw/react-codemirror`·`@codemirror/lang-markdown`·`@codemirror/language-data`) 정적 1파일, `react-markdown`·`remark-gfm` 2파일, `lucide-react` 19파일 |
+| `<img>` 태그 | **13개** — `loading="lazy"` **1** · `eager` 1 · 미지정 **11** · `decoding` 1 · `width`/`height` 쌍 **1** · `style="width:100%"` 1 · `alt` 누락 0 · `alt=""` 3 · `srcset` 0 · `sizes` 0 · `fetchpriority` 0 · `<picture>` 0 · `<source>` 0 · 동적 이미지 생성(`createElement("img")`·`new Image()`) **9곳** |
+| 이미지 자산 | **149개 11,009,600 B** · PNG **123**(8,571,045) · SVG 20(2,212,884) · WebP **2**(113,228) · ICO 4(112,443) · AVIF **0** · 카테고리 docs **26**(5,645,705)·uploads 13(2,242,017)·profile-svg 10(2,201,344)·app-icons 65(366,552)·examples 5(336,850)·web-assets 26(211,126)·plugin-assets 3(930)·other 1(5,076) · 100KB 이상 **34개**(9,144,691 B) · 폭 2000px 이상 **8개**(전부 2880×1800) · README 로컬 이미지 참조 9개(1,514,925 B) |
+| 폰트 | 폰트 파일 **0** · `@font-face` **0** · `font-display` 기술자 **0**(정규식 2건은 `--font-display` 변수) · Google Fonts 참조 **0** · 폰트 `preload` **0** · 외부 폰트 CSS **1**(ksponco jsDelivr Pretendard) · npm 폰트 패키지 **2** · 소스 폰트 import 2(`developjik.dev` BaseLayout) |
+| 스크립트 | HTML `<script>` **71**(prod 57·demo 14) · classic 54·module **16**(prod **12**)·importmap 1 · src local 52·inline 11·external 8 · 위치 head 28·body 43 · `defer` **0**·`async` **0**(HTML) · `<head>` 차단 클래식 src **23**(외부 8, Classy **18**) · Astro `<script>` 11 = 번들 8 + `is:inline` 2 + JSON-LD 1 · `client:*` **0** · Astro `defer` 1(beacon) · 동적 script 주입 3 · `.async=true` 1(Giscus) |
+| 리소스 힌트 | `<link rel>`: stylesheet 28·icon 17·apple-touch-icon 6·manifest 5·alternate 3·canonical 1·**preconnect 1**·sitemap 1 · preconnect 프로덕션 **0** · **preload 0** · **prefetch 0** · **dns-prefetch 0** · **modulepreload 0** · speculation rules 0(원문 2는 태그 문자열) · astro-prefetch 0 · Vite 모듈프리로드 폴리필 1(agent-lounge 번들 내) |
+| 지연·관찰자 | lazy img **1** · eager 1 · `data-loading` lazy 2(주석 1+속성 1) · `IntersectionObserver` **9**(prod 5·demo 4, 4파일) · `requestIdleCallback` **0** · `requestAnimationFrame` **23**(prod 22·demo 1, 12파일) · JS/마크업 `prefers-reduced-motion` 11(prod 8) · `visibilitychange`/`document.hidden` **31** · scroll 리스너 5(passive 2) · wheel/touch 2(passive 0) |
+| CSS 모션 | CSS 블록 36(571,132 B) · `transition` 선언 **101** · `animation` 선언 **63** · `@keyframes` **40** · 레이아웃 속성 전환 **6** · 키프레임 레이아웃 속성 **0** · `will-change` **0** · `contain` **0** · `content-visibility` **0** · `backdrop-filter` **28**(8파일) · `infinite` 애니메이션 **35** · `prefers-reduced-motion` 10 · Tailwind `transition-all` 1·`transition-transform` 2·`transition-colors` 4 |
+| 검증 | `[CHECK]` **20/20 True** · `[CITE]` 후보 34(실제 17·오탐 17) bad 0 · EVIDENCE 122줄 bad 0 · `PYTHONHASHSEED` 0·1·42·12345 출력 sha256 동일(`7b54324c…`) · 본문 `repo/path:line` 인용 실존·줄 범위 대조 |
+
+표에서 먼저 읽히는 다섯 가지입니다. 첫째, **분할 설정이 하나도 없습니다** — 13개 번들러 설정 어디에도 `manualChunks`·`rollupOptions`·`chunkSizeWarningLimit` 이 없고, 분할은 오직 dynamic `import()` 로만 일어납니다. 둘째, **그 dynamic `import()` 가 브라우저 런타임에 8곳뿐이고 프로덕션은 6곳** 이라, SPA 앱 11개 중 10개는 초기 번들이 곧 전체 번들입니다. 셋째, **커밋된 산출물로 크기를 확인할 수 있는 Vite 앱은 `agent-lounge` 하나** 이고, JS 단일 청크 244,096 B(gzip-9 76,176)는 Vite 의 500KB 경고선 아래이지만 분할 여지가 전혀 없는 단일 청크입니다. 넷째, **이미지 무게의 절반이 docs 스크린샷 26개(5.65MB)** 이고 그중 8개가 2880×1800 PNG 입니다 — 웹 앱의 `public/` 자산(26개 211,126 B)은 가볍습니다. 다섯째, **리소스 힌트·폰트 preload·지연 로딩이 사실상 비어 있습니다** — 외부 요청이 거의 없기 때문이기도 하지만, 유일하게 외부 폰트 CSS 를 쓰는 `ksponco-goldentime` 에는 `preconnect` 가 없습니다.
+
+## 2. 수집 범위와 재현 명령 — 29개 SHA 핀과 단일 스크립트
+
+출발점은 2026-12-24 12시 15분경 KST 시점의 `developjik` 공개·비포크 리포 **29개**(아카이브 1 `Classy` 포함)입니다. EP 60 스냅샷(12-24 03:30 KST)과 비교하면 `assignment-map` `fe4c1e9` → `fd6631e`(`queue/2026-12-24.json`·`runs/2026-12-24.json` 추가), `developjik.dev` `b797fca` → `75db288`(EP 60 글 머지), `ksponco-goldentime` `965ed49` → `d9e44e0`(`public/data/realtime-history.json` 내용 갱신)만 바뀌었고 코드 코퍼스 수치는 그대로입니다. 브라우저 산출물과 무관한 데이터 변경이라 이 글의 웹 지표에도 변화는 없습니다(웹 대상 14곳 동일).
+
+```bash
+# 1) 이 글의 스냅샷: 리포별 기본 브랜치와 HEAD SHA (2026-12-24 12:15 KST)
+cat > pinned-repos.txt <<'EOF'
+Classy master eb87864ca6ac9245e21f66ce30be55574907812a
+agent-ball main 95bc496820801ec09b66890451dd5ca69dd845a2
+agent-eye main dc86884796a2bc700fdcee531bc48e3a5dd9f428
+agent-lounge main 8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f
+agent-ui-guard main 86d511f219573bf60c3946746cb930a47098bf9c
+agentleak main e6c19f5e38950470107a8584e334a4fc46bf0cc8
+assignment-map main fd6631e765e9685eccd744481e21e2344294d23e
+ballroom main a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486
+confluence-export-desktop main 4b1e054d894281c0a0098aa41b4836e5b43a53cc
+confluence-studio master f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20
+damon-agent-core main 236f04186b986d283585db09288968d367953dd5
+damon-chat-desk main bbf0d746a28b3aeb8925fae174d55ff51c48997b
+developjik main c950b0aa7856e55089ff72d67e909416c571b57a
+developjik-bootcamp-archives main adce651737807d20fd973931be7f5a5a320e80c1
+developjik-examy-archives main 99fe03bb430bee29222ee3af284561ef5e8d2a97
+developjik.dev main 75db2885e9ebe367188fabdccebe77b9bcffc060
+harness-bench main 00d4c266b490ed4900c60e0fb61ec9e845d934de
+homebrew-tap main a12e9e9f382df2e3af51620fac792b7544095235
+ksponco-goldentime main d9e44e0534379de4ae3454fd7a758156fe02bee5
+livesay main d2d3ccf2a4b350097196e2e6d6f66266467a39cd
+mcp-dual main 04d2c82d3374d8e19588130e871ff0944d3db3af
+notify-action-hub main 59c230fc39b71edbba17ea3800c38bc52fd1b87b
+plugin main 8ce937efe84e85e741d9947b37480fae8a8eda41
+plugin-tools main 824245d8aa4b634caedb933992c80880eb2647a9
+proofshot main f5bb449570780ffe76531b7006af9396404b9800
+skelekit main 97435800281597b24ca860157dd8777244178c52
+spec-studio main 6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396
+sqlite-graph-mcp main 45db35bb83edd02b7fc74304a685ffc55417d4f6
+streamscope main cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1
+# measured_at 2026-12-24 12:15 KST
+EOF
+
+# 2) 각 리포를 핀한 SHA로 얕게 클론 (repos/<이름>/)
+while read -r name branch sha; do
+  case "$name" in \#*|"") continue;; esac
+  git init -q "repos/$name"
+  git -C "repos/$name" remote add origin "https://github.com/developjik/$name.git"
+  git -C "repos/$name" fetch -q --depth 1 origin "$sha"
+  git -C "repos/$name" checkout -q "$sha"
+done < pinned-repos.txt
+
+# 3) 단일 스크립트 실행 — 아래 python 블록을 ep61_audit.py로 저장
+python3 ep61_audit.py > audit_output.txt
+```
+
+아래가 이 글의 모든 수치를 만든 감사 스크립트(**1,425줄**, 표준 라이브러리만 사용 — `collections`·`gzip`·`json`·`pathlib`·`re`·`struct`·`subprocess`)입니다. 핵심은 다섯 가지입니다.
+
+1. **웹 대상 분류와 브라우저 소스 경계**(`WEB_KIND`·`BROWSER_ROOTS`·`is_browser_file`) — 리포 29개를 `spa`(9)·`astro-site`(1)·`single-html`(2)·`static-html`(2)과 비웹 15로 나누고, 브라우저 코드가 사는 리포별 디렉터리(`agent-ball` 은 `src/ui/`, `confluence-studio` 는 `src/`+`docs/`, `skelekit` 은 `apps/*/src/` 등)만 분석 대상으로 삼습니다. 빌드 도우미(`pwa-build.ts`)와 Tailwind 설정(`tailwind.config.js`)은 제외합니다. 그래서 `agent-ball/src/server.ts` 같은 Node 코드나 `proofshot/demo` 같은 데모 HTML 이 브라우저 수치에 섞이지 않습니다.
+2. **주석만 지우는 JS 스캐너**(`strip_comments_js`) — 문자열·템플릿은 그대로 두고 `//`·`/* */` 주석만 공백으로 만든 뒤 `import(` 를 찾고, 괄호 짝을 맞춰(`matching_paren`) 인자·뒤따르는 `.then`/`.Type` 을 봅니다. `typeof import(...)` 나 `import('x').Type` 은 타입 위치(`type`), `.then`/`.catch`/`.finally` 는 런타임으로 가릅니다. `tailwind.config.js` 의 `/** @type {import('tailwindcss').Config} */` 같은 JSDoc 은 여기서 사라집니다.
+3. **태그 파서**(`<script>`·`<link>`·`<img>`) — 멀티라인 태그를 `re.S` 로 잡아 `type="module"`·`defer`·`async`·`loading`·`decoding`·`width`/`height`·`srcset`·`alt` 를 속성 단위로 셉니다. `<script>` 는 `</head>` 위치와 비교해 head/body 를 가르고, `.astro` 의 `<script is:inline>`·`client:*` 는 따로 셉니다. `<img>` 는 JSX 표현식(`src={...}`)도 태그로 잡습니다.
+4. **커밋된 산출물의 바이트**(`artifact_kind`·`gzip.compress(data, 9, mtime=0)`) — `public/app/assets/`(Vite 빌드)·`public/join-assets/`·`Classy/public/js/`·`damon-agent-core` UI 셸·`notify-action-hub/*/dist/index.js` 를 골라 원본 바이트와 결정론적 gzip-9 바이트를 함께 셉니다(`mtime=0` 이라 해시가 고정됩니다). PNG/WebP/JPEG/ICO 는 헤더에서 폭·높이를 직접 읽습니다(`image_dims`, 구조 분해만).
+5. **CSS 전환 속성 파서**(`split_top_commas`) — `transition:` 값을 괄호 깊이를 지키며 쉼표로 나눠 속성명을 뽑고, 레이아웃 속성(`width`·`height`·`top`·`grid-template-rows`·`all` 등)을 표시합니다. `@keyframes` 블록은 중괄호 짝을 맞춰 본문만 검사합니다. `font-display:` 는 `--font-display` 변수를 빼도록 `(?<![-\w])` 를 씁니다.
+
+그대로 추출해 실행하면 §18 에 인용한 **267줄** 출력이 같은 순서로 나옵니다.
+
+```python
+#!/usr/bin/env python3
+"""EP 61 — 웹 성능·번들·코드 스플리팅·이미지·폰트·스크립트·리소스 힌트 횡단 실측
+(developjik 공개·비포크 29개 리포, HEAD SHA 핀).
+
+repos/<이름>/ 에 29개 리포가 pinned-repos.txt의 커밋으로 체크아웃돼 있다고 가정한다.
+Python 3.12 표준 라이브러리만 쓴다.  실행: python3 ep61_audit.py
+출력은 같은 입력이면 항상 같다(PYTHONHASHSEED 무관: 정렬된 순회·정렬된 출력만 쓴다).
+"""
+import collections
+import gzip
+import json
+import pathlib
+import re
+import struct
+import subprocess
+
+ROOT = pathlib.Path('repos')
+PIN = pathlib.Path('pinned-repos.txt')
+PINNED = {}
+MEASURED_AT = '?'
+for _line in PIN.read_text(encoding='utf-8').splitlines():
+    _line = _line.strip()
+    if not _line:
+        continue
+    if _line.startswith('#'):
+        if _line.startswith('# measured_at'):
+            MEASURED_AT = _line.split('# measured_at', 1)[1].strip()
+        continue
+    _name, _branch, _sha = _line.split()
+    PINNED[_name] = (_branch, _sha)
+REPOS = sorted(PINNED)
+
+# ---------------------------------------------------------------------------
+# 벤더·번들 제외 기준 (EP 51~60 과 같은 규칙)
+# ---------------------------------------------------------------------------
+VENDOR = re.compile(r'(^|/)(dist|coverage|node_modules|target)/|\.min\.js$|(^|/)public/app/assets/')
+TEST_PATH = re.compile(r'(^|/)(test|tests|__tests__|__mocks__|e2e|bombadil|converter-tests|fixtures?)(/|$)', re.I)
+TEST_FILE = re.compile(r'(^|/)(test_[^/]+\.py|[^/]+_test\.py|test-[^/]+\.py)$|\.(test|spec)\.[cm]?[jt]sx?$')
+SCRIPT_PATH = re.compile(r'(^|/)(scripts|tools|examples|\.agents|\.github/scripts)/|^bin/|(^|/)build\.mjs$')
+DEMO_PATH = re.compile(r'(^|/)(demo|demos|sites)/')
+DOC_EXT = {'.md', '.mdx', '.txt', '.rst'}
+CODE_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.rs', '.py',
+            '.html', '.htm', '.astro', '.vue', '.svelte'}
+JS_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'}
+MARKUP_EXT = {'.html', '.htm', '.astro', '.vue', '.svelte'}
+STYLE_EXT = {'.css', '.scss', '.sass', '.less'}
+BINARY_EXT = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.woff', '.woff2', '.ttf', '.otf',
+              '.pdf', '.wasm', '.zip', '.lock', '.map', '.svg', '.mp3', '.mp4', '.wav',
+              '.eot', '.mov', '.webm', '.gz', '.tar', '.db', '.sqlite', '.sqlite3', '.o', '.rlib'}
+IMG_EXT = {'.png', '.jpg', '.jpeg', '.webp', '.avif', '.gif', '.ico', '.svg', '.bmp'}
+FONT_EXT = {'.woff', '.woff2', '.ttf', '.otf', '.eot'}
+# EP 57~60 과 같은 vendored 브라우저 번들 2파일 (분석 코퍼스에서만 제외)
+VENDOR_EXTRA = {('Classy', 'public/js/RTC_Socket.js'), ('Classy', 'public/js/RTC_Multiconnection.js')}
+
+
+def bucket_of(rel):
+    if TEST_PATH.search(rel) or TEST_FILE.search(rel):
+        return 'test'
+    if pathlib.Path(rel).suffix.lower() in DOC_EXT:
+        return 'doc'
+    if SCRIPT_PATH.search(rel):
+        return 'script'
+    if DEMO_PATH.search(rel):
+        return 'demo'
+    return 'prod'
+
+
+def git(repo, *args):
+    return subprocess.run(['git', '-C', str(ROOT / repo), *args],
+                          capture_output=True, text=True).stdout
+
+
+def tracked(repo):
+    return [f for f in git(repo, 'ls-files', '-z').split('\0') if f]
+
+
+def read(repo, rel):
+    return (ROOT / repo / rel).read_text(encoding='utf-8-sig', errors='replace')
+
+
+def read_bytes(repo, rel):
+    return (ROOT / repo / rel).read_bytes()
+
+
+def line_of(text, pos):
+    return text[:pos].count('\n') + 1
+
+
+def sorted_counts(counter):
+    return dict(sorted(counter.items(), key=lambda kv: (-kv[1], kv[0])))
+
+
+# ---------------------------------------------------------------------------
+# 코퍼스 수집 (EP 51~60 과 같은 규칙)
+# ---------------------------------------------------------------------------
+ALL_TRACKED = {}
+FILES = {}
+TEXTS = {}
+NONFILES = []
+for _r in REPOS:
+    _tr = tracked(_r)
+    ALL_TRACKED[_r] = _tr
+    for _rel in _tr:
+        if not _rel or VENDOR.search(_rel):
+            continue
+        _p = ROOT / _r / _rel
+        if not _p.is_file():
+            NONFILES.append(f'{_r}/{_rel}')
+            continue
+        FILES[(_r, _rel)] = bucket_of(_rel)
+        if pathlib.Path(_rel).suffix.lower() not in BINARY_EXT:
+            TEXTS[(_r, _rel)] = read(_r, _rel)
+
+CODE = {k: v for k, v in TEXTS.items() if pathlib.Path(k[1]).suffix.lower() in CODE_EXT}
+JS_ALL = {k: v for k, v in CODE.items() if pathlib.Path(k[1]).suffix.lower() in JS_EXT}
+JS = {k: v for k, v in JS_ALL.items() if k not in VENDOR_EXTRA}
+RS = {k: v for k, v in CODE.items() if k[1].endswith('.rs')}
+PY = {k: v for k, v in CODE.items() if k[1].endswith('.py')}
+MARKUP = {k: v for k, v in CODE.items() if pathlib.Path(k[1]).suffix.lower() in MARKUP_EXT}
+CSS_FILES = {k: v for k, v in TEXTS.items() if pathlib.Path(k[1]).suffix.lower() == '.css'}
+
+
+def bucket_counts(keys):
+    return dict(sorted(collections.Counter(FILES[k] for k in keys).items(), key=lambda kv: -kv[1]))
+
+
+# ===========================================================================
+# 0) 범위와 SHA 검증
+# ===========================================================================
+bad_pin = [r for r in REPOS if git(r, 'rev-parse', 'HEAD').strip() != PINNED[r][1]]
+tracked_total = sum(len(ALL_TRACKED[r]) for r in REPOS)
+buckets = collections.Counter(FILES.values())
+code_b = bucket_counts(CODE)
+code_lines = sum(v.count('\n') + (0 if v.endswith('\n') else 1) for v in CODE.values())
+code_bytes = sum(len(v.encode('utf-8')) for v in CODE.values())
+print(f'[SCOPE] measured_at {MEASURED_AT} | pinned repos {len(REPOS)} | HEAD SHA verified {len(REPOS) - len(bad_pin)}/{len(REPOS)} | mismatch {sorted(bad_pin)}')
+print(f'[SCOPE] tracked files {tracked_total} | non-vendor entries {sum(buckets.values()) + len(NONFILES)} '
+      f'(files {sum(buckets.values())}, submodule dirs {len(NONFILES)}) | buckets {sorted_counts(buckets)}')
+print(f'[SCOPE] code files {len(CODE)} {code_b} | lines {code_lines} | bytes {code_bytes}')
+print(f'[SCOPE] JS {len(JS_ALL)} {bucket_counts(JS_ALL)} | Rust {len(RS)} | Python {len(PY)} | markup {len(MARKUP)} {bucket_counts(MARKUP)} | CSS {len(CSS_FILES)} {bucket_counts(CSS_FILES)}')
+
+# ===========================================================================
+# 1) 웹 대상 분류 — SPA 9·Astro 1·단일 HTML 2·정적 HTML 2 vs 비웹 15
+# ===========================================================================
+# 리포별 웹 산출물 성격. 코드를 읽고 분류한 표다(신호는 바로 아래에서 검증).
+WEB_KIND = {
+    'agent-ball': 'spa',
+    'agent-lounge': 'spa',
+    'assignment-map': 'spa',
+    'confluence-export-desktop': 'spa',
+    'confluence-studio': 'spa',
+    'damon-chat-desk': 'spa',
+    'ksponco-goldentime': 'spa',
+    'skelekit': 'spa',
+    'spec-studio': 'spa',
+    'developjik.dev': 'astro-site',
+    'ballroom': 'single-html',
+    'damon-agent-core': 'single-html',
+    'Classy': 'static-html',
+    'notify-action-hub': 'static-html',
+}
+WEB_REPOS = [r for r in REPOS if r in WEB_KIND]
+NONWEB_REPOS = [r for r in REPOS if r not in WEB_KIND]
+web_kinds = collections.Counter(WEB_KIND.values())
+
+# 브라우저 코드가 사는 디렉터리(리포별) — '브라우저 런타임' 판정에 쓴다.
+BROWSER_ROOTS = {
+    'agent-ball': re.compile(r'^src/ui/'),
+    'agent-lounge': re.compile(r'^web/src/'),
+    'assignment-map': re.compile(r'^web/src/'),
+    'confluence-export-desktop': re.compile(r'^ui/src/'),
+    'confluence-studio': re.compile(r'^(src/|docs/)'),
+    'damon-chat-desk': re.compile(r'^src/'),
+    'ksponco-goldentime': re.compile(r'^src/'),
+    'skelekit': re.compile(r'^(apps/[^/]+|template)/src/'),
+    'spec-studio': re.compile(r'^apps/web/src/'),
+    'developjik.dev': re.compile(r'^src/'),
+    'ballroom': re.compile(r'^public/'),
+    'damon-agent-core': re.compile(r'^(src/(ui\.html|relay-client\.js|stream-reveal\.js)|sites/)'),
+    'Classy': re.compile(r'^public/(html|js)/'),
+    'notify-action-hub': re.compile(r'^site/'),
+}
+# 빌드 타임 Node 도우미 — 브라우저 코드가 아니다
+BUILD_ONLY = re.compile(r'(^|/)pwa-build\.ts$|^tailwind\.config\.js$')
+
+
+def is_browser_file(repo, rel, include_demo=True):
+    if repo not in WEB_KIND:
+        return False
+    if BUILD_ONLY.search(rel):
+        return False
+    if not BROWSER_ROOTS[repo].search(rel):
+        return False
+    b = FILES.get((repo, rel))
+    if b == 'prod':
+        return True
+    if include_demo and b == 'demo':
+        return True
+    return False
+
+
+print()
+print(f'[WEB] web targets {len(WEB_REPOS)}/{len(REPOS)} {sorted_counts(web_kinds)} | non-web {len(NONWEB_REPOS)}')
+for kind in ('spa', 'astro-site', 'single-html', 'static-html'):
+    names = [r for r in WEB_REPOS if WEB_KIND[r] == kind]
+    print(f'[WEB]   {kind} {len(names)}: {names}')
+print(f'[WEB]   non-web {len(NONWEB_REPOS)}: {NONWEB_REPOS}')
+
+# SPA 엔트리(앱) — prod HTML 중 번들 엔트리를 부르는 index.html
+APP_ENTRIES = []
+for r in WEB_REPOS:
+    for rel in ALL_TRACKED[r]:
+        if VENDOR.search(rel) or not rel.lower().endswith(('.html', '.htm')):
+            continue
+        if bucket_of(rel) != 'prod':
+            continue
+        if not rel.endswith('index.html'):
+            continue
+        t = TEXTS.get((r, rel), '')
+        for m in re.finditer(r'<script\b([^>]*)>', t, re.I | re.S):
+            attrs = m.group(1)
+            src = re.search(r'src=["\']([^"\']+)', attrs)
+            if not src:
+                continue
+            s = src.group(1)
+            if (s.startswith('/src/main') or s.endswith('/main.tsx') or s.endswith('/main.ts')
+                    or s == './assets/app.js'):
+                mod = 'module' if 'module' in attrs else 'classic'
+                APP_ENTRIES.append((r, rel, s, mod))
+                break
+APP_ENTRIES.sort()
+print(f'[WEB] SPA app entries {len(APP_ENTRIES)} in {len({a[0] for a in APP_ENTRIES})} repos')
+for r, rel, s, mod in APP_ENTRIES:
+    print(f'[WEB]   entry {r}/{rel} -> {s} ({mod})')
+
+# 빌드된 셸 HTML(커밋된 Vite 산출물) 개수
+BUILT_SHELL = sorted(
+    (r, rel) for r in WEB_REPOS for rel in ALL_TRACKED[r]
+    if rel.endswith('.html') and '/app/assets/' in read(r, rel)
+)
+print(f'[WEB] committed built shells referencing public/app/assets: {len(BUILT_SHELL)} {[f"{r}/{rel}" for r, rel in BUILT_SHELL]}')
+
+# 웹 소스 규모 (prod+demo 브라우저 파일)
+web_files = [k for k in CODE if is_browser_file(*k)]
+web_ext = collections.Counter(pathlib.Path(k[1]).suffix.lower() for k in web_files)
+web_bytes = sum(len(CODE[k].encode('utf-8')) for k in web_files)
+print(f'[WEB] browser source files {len(web_files)} {dict(sorted(web_ext.items()))} | bytes {web_bytes}')
+
+# ===========================================================================
+# 2) 번들·청크 설정 — 브라우저 번들러 설정 12개(그중 Vite 10), manualChunks 0
+# ===========================================================================
+CONFIG_RE = re.compile(r'(^|/)(vite|rollup|astro|tsup|webpack|next|esbuild)\.config\.[cm]?[jt]s$')
+CONFIGS = sorted(k for k in FILES if CONFIG_RE.search(k[1]))
+cfg_kinds = collections.Counter()
+CFG_ROWS = []
+for r, rel in CONFIGS:
+    t = TEXTS[(r, rel)]
+    kind = CONFIG_RE.search(rel).group(2)
+    cfg_kinds[kind] += 1
+    root = re.search(r'(?m)^\s*root\s*:\s*[\'"]([^\'"]+)[\'"]', t)
+    base = re.search(r'(?m)^\s*base\s*:\s*([^,\n]+)', t)
+    outdir = re.search(r'(?m)^\s*outDir\s*:\s*[\'"]([^\'"]+)[\'"]', t)
+    sm = re.search(r'\bsourcemap\s*:\s*(true|false)', t)
+    tgt = re.search(r'(?m)^\s*target\s*:\s*[\'"]([^\'"]+)[\'"]', t)
+    react = '@vitejs/plugin-react' in t
+    tw = '@tailwindcss/vite' in t
+    CFG_ROWS.append(dict(repo=r, rel=rel, kind=kind,
+                         root=root.group(1) if root else '-',
+                         base=(base.group(1).strip().strip('\'"').rstrip(',') if base else '-'),
+                         outdir=outdir.group(1) if outdir else '-',
+                         sourcemap=sm.group(1) if sm else '-',
+                         target=tgt.group(1) if tgt else '-',
+                         react=react, tailwind=tw))
+BROWSER_CONFIGS = [c for c in CFG_ROWS if c['kind'] in ('vite', 'rollup', 'astro')]
+all_cfg_text = '\n'.join(TEXTS[k] for k in CONFIGS)
+split_keys = {
+    'manualChunks': r'\bmanualChunks\b',
+    'rollupOptions': r'\brollupOptions\b',
+    'chunkSizeWarningLimit': r'\bchunkSizeWarningLimit\b',
+    'splitVendorChunkPlugin': r'\bsplitVendorChunkPlugin\b',
+    'modulePreload': r'\bmodulePreload\b',
+    'assetsInlineLimit': r'\bassetsInlineLimit\b',
+    'cssCodeSplit': r'\bcssCodeSplit\b',
+    'optimizeDeps': r'\boptimizeDeps\b',
+}
+print()
+print(f'[CONFIG] bundler configs {len(CONFIGS)} kinds {sorted_counts(cfg_kinds)} | browser configs {len(BROWSER_CONFIGS)} | node-only {len(CONFIGS) - len(BROWSER_CONFIGS)}')
+for c in CFG_ROWS:
+    print(f"[CONFIG]   {c['repo']}/{c['rel']} kind={c['kind']} root={c['root']} base={c['base']} outDir={c['outdir']} "
+          f"sourcemap={c['sourcemap']} target={c['target']} react={c['react']} tailwind={c['tailwind']}")
+for k, p in split_keys.items():
+    print(f'[CONFIG] {k} occurrences {len(re.findall(p, all_cfg_text))}')
+sm_vals = collections.Counter(c['sourcemap'] for c in BROWSER_CONFIGS)
+tgt_vals = collections.Counter(c['target'] for c in BROWSER_CONFIGS)
+print(f'[CONFIG] sourcemap (browser configs) {dict(sm_vals)} | target {dict(tgt_vals)}')
+print(f'[CONFIG] vite react plugin {sum(1 for c in CFG_ROWS if c["kind"] == "vite" and c["react"])} | tailwind vite {sum(1 for c in CFG_ROWS if c["tailwind"])} | '
+      f'custom build plugin (shellPlugin) {"shellPlugin" in TEXTS[("damon-chat-desk", "vite.config.ts")]}')
+
+# ===========================================================================
+# 3) 커밋된 브라우저 산출물 — agent-lounge 단일 JS 244,096 B(gzip 76,176) + CSS 61,667 B
+# ===========================================================================
+ARTIFACT_KIND = {}
+
+
+def artifact_kind(repo, rel):
+    if re.search(r'(^|/)public/app/assets/[^/]+\.(js|css)$', rel):
+        return 'vite-build'
+    if re.match(r'public/join-assets/[^/]+\.(js|css)$', rel):
+        return 'join-static'
+    if repo == 'Classy' and re.match(r'public/js/[^/]+\.js$', rel):
+        return 'classy-vendor' if ('RTC_' in rel or 'face-api' in rel) else 'classy-local'
+    if repo == 'damon-agent-core' and rel in ('src/ui.html', 'src/hljs.min.js', 'src/relay-client.js', 'src/stream-reveal.js'):
+        return 'ui-shell'
+    if repo == 'notify-action-hub' and re.search(r'/dist/index\.js$', rel):
+        return 'node-action-bundle'
+    return None
+
+
+ARTIFACTS = []
+for r in REPOS:
+    for rel in ALL_TRACKED[r]:
+        k = artifact_kind(r, rel)
+        if k and (ROOT / r / rel).is_file():
+            b = read_bytes(r, rel)
+            ARTIFACTS.append((k, r, rel, len(b), len(gzip.compress(b, 9, mtime=0))))
+ARTIFACTS.sort(key=lambda x: (x[0], x[1], x[2]))
+art_by_kind = collections.Counter()
+art_bytes = collections.Counter()
+art_gz = collections.Counter()
+print()
+for k, r, rel, raw, gz in ARTIFACTS:
+    art_by_kind[k] += 1
+    art_bytes[k] += raw
+    art_gz[k] += gz
+    print(f'[ARTIFACT] {k:19} {r}/{rel} raw={raw} gzip9={gz}')
+print(f'[ARTIFACT] kinds {sorted_counts(art_by_kind)}')
+print(f'[ARTIFACT] bytes {dict(sorted(art_bytes.items()))} gzip9 {dict(sorted(art_gz.items()))}')
+_al_js = [a for a in ARTIFACTS if a[0] == 'vite-build' and a[2].endswith('.js')]
+_al_css = [a for a in ARTIFACTS if a[0] == 'vite-build' and a[2].endswith('.css')]
+print(f'[ARTIFACT] agent-lounge vite-build JS chunks {len(_al_js)} ({sum(a[3] for a in _al_js)} B, gzip9 {sum(a[4] for a in _al_js)}) | '
+      f'CSS {len(_al_css)} ({sum(a[3] for a in _al_css)} B, gzip9 {sum(a[4] for a in _al_css)})')
+_sh = [a for a in ARTIFACTS if a[0] == 'ui-shell']
+print(f'[ARTIFACT] damon ui-shell {len(_sh)} files raw {sum(a[3] for a in _sh)} gzip9 {sum(a[4] for a in _sh)}')
+_nb = [a for a in ARTIFACTS if a[0] == 'node-action-bundle']
+print(f'[ARTIFACT] node-action-bundle {len(_nb)} files raw {sum(a[3] for a in _nb)} gzip9 {sum(a[4] for a in _nb)} (browser 아님)')
+_al_js_text = read('agent-lounge', _al_js[0][2]) if _al_js else ''
+print(f'[ARTIFACT] agent-lounge bundle contains "modulepreload" polyfill: {"modulepreload" in _al_js_text}')
+_map_tracked = [f'{r}/{rel}' for r in REPOS for rel in ALL_TRACKED[r] if rel.endswith('.map')]
+print(f'[ARTIFACT] tracked .map files {len(_map_tracked)} {_map_tracked[:5]}')
+
+# ===========================================================================
+# 4) 코드 스플리팅 — 브라우저 런타임 동적 import 8곳(프로덕션 6), React.lazy 0
+# ===========================================================================
+def strip_comments_js(text):
+    """JS/TS 주석만 공백으로 지운다. 문자열·템플릿은 그대로 둔다(안의 // 를 주석으로 보지 않게 스캔만 건너뛴다)."""
+    out = list(text)
+    n = len(text)
+    i = 0
+    while i < n:
+        c = text[i]
+        if c == '/' and i + 1 < n and text[i + 1] == '/':
+            j = text.find('\n', i)
+            j = n if j < 0 else j
+            for k in range(i, j):
+                out[k] = ' '
+            i = j
+            continue
+        if c == '/' and i + 1 < n and text[i + 1] == '*':
+            j = text.find('*/', i + 2)
+            j = n if j < 0 else j + 2
+            for k in range(i, j):
+                if out[k] != '\n':
+                    out[k] = ' '
+            i = j
+            continue
+        if c in ('"', "'", '`'):
+            q = c
+            i += 1
+            while i < n:
+                if text[i] == '\\':
+                    i += 2
+                    continue
+                if text[i] == q:
+                    i += 1
+                    break
+                if text[i] == '\n' and q != '`':
+                    break
+                i += 1
+            continue
+        i += 1
+    return ''.join(out)
+
+
+def matching_paren(text, start):
+    """text[start] == '(' 인 위치에서 짝이 맞는 ')' 다음 인덱스."""
+    depth = 0
+    i = start
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch in ('"', "'", '`'):
+            q = ch
+            i += 1
+            while i < n:
+                if text[i] == '\\':
+                    i += 2
+                    continue
+                if text[i] == q:
+                    i += 1
+                    break
+                i += 1
+            continue
+        if ch == '(':
+            depth += 1
+        elif ch == ')':
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    return n
+
+
+IMP_RE = re.compile(r'(?<![\w$.])import\s*\(')
+IMPORT_SITES = []  # (repo, rel, line, kind, spec, bucket)
+for key in sorted(CODE):
+    r, rel = key
+    if r not in WEB_KIND or not is_browser_file(r, rel, include_demo=True):
+        continue
+    if pathlib.Path(rel).suffix.lower() not in (JS_EXT | MARKUP_EXT):
+        continue
+    raw = CODE[key]
+    masked = strip_comments_js(raw) if pathlib.Path(rel).suffix.lower() in JS_EXT else raw
+    for m in IMP_RE.finditer(masked):
+        par = m.end() - 1
+        end = matching_paren(masked, par)
+        after = masked[end:end + 24].lstrip()
+        spec = None
+        sm = re.match(r'\s*[\'"]([^\'"]+)[\'"]', masked[par + 1:end])
+        if sm:
+            spec = sm.group(1)
+        before = masked[max(0, m.start() - 16):m.start()].rstrip()
+        is_type = before.endswith('typeof')
+        if not is_type and after.startswith('.'):
+            ident = re.match(r'\.\s*([A-Za-z_$][\w$]*)', after)
+            if ident and ident.group(1) not in ('then', 'catch', 'finally'):
+                is_type = True
+        if is_type:
+            kind = 'type'
+        else:
+            kind = 'runtime'
+        ln = line_of(masked, m.start())
+        IMPORT_SITES.append((r, rel, ln, kind, spec, FILES.get(key, '?')))
+
+browser_dyn = [x for x in IMPORT_SITES if x[3] == 'runtime']
+browser_dyn_prod = [x for x in browser_dyn if x[5] == 'prod']
+browser_dyn_demo = [x for x in browser_dyn if x[5] == 'demo']
+type_dyn = [x for x in IMPORT_SITES if x[3] == 'type']
+print()
+print(f'[SPLIT] browser source import( raw {len(IMPORT_SITES)} | runtime {len(browser_dyn)} (prod {len(browser_dyn_prod)}, demo {len(browser_dyn_demo)}) '
+      f'in {len({(x[0], x[1]) for x in browser_dyn})} files / {len({x[0] for x in browser_dyn})} repos | type-position {len(type_dyn)}')
+for r, rel, ln, kind, spec, b in browser_dyn:
+    print(f'[SPLIT]   runtime {r}/{rel}:{ln} [{b}] spec={spec!r}')
+for r, rel, ln, kind, spec, b in type_dyn:
+    print(f'[SPLIT]   type    {r}/{rel}:{ln} [{b}] spec={spec!r}')
+
+# React.lazy / Suspense / defineAsyncComponent (마스크된 코드 기준)
+_lazy_hits = []
+_susp_raw = []
+_susp_code = []
+_async_hits = []
+for key in sorted(CODE):
+    r, rel = key
+    if r not in WEB_KIND or not is_browser_file(r, rel):
+        continue
+    if pathlib.Path(rel).suffix.lower() not in (JS_EXT | MARKUP_EXT):
+        continue
+    t = CODE[key]
+    masked = strip_comments_js(t) if pathlib.Path(rel).suffix.lower() in JS_EXT else t
+    for m in re.finditer(r'React\.lazy\s*\(|(?<![\w$.])lazy\s*\(\s*(?:\(\)\s*=>|function)', masked):
+        _lazy_hits.append(f'{r}/{rel}:{line_of(t, m.start())}')
+    for m in re.finditer(r'\bSuspense\b', t):
+        _susp_raw.append(f'{r}/{rel}:{line_of(t, m.start())}')
+    for m in re.finditer(r'\bSuspense\b', masked):
+        if not re.search(r'[\'"]Suspense[\'"]', masked[max(0, m.start() - 1):m.end() + 1]):
+            _susp_code.append(f'{r}/{rel}:{line_of(t, m.start())}')
+    for m in re.finditer(r'\bdefineAsyncComponent\b', masked):
+        _async_hits.append(f'{r}/{rel}:{line_of(t, m.start())}')
+_susp_anywhere = []
+for key in sorted(CODE):
+    r, rel = key
+    if pathlib.Path(rel).suffix.lower() not in (JS_EXT | MARKUP_EXT):
+        continue
+    t = CODE[key]
+    for m in re.finditer(r'\bSuspense\b', t):
+        _susp_anywhere.append(f'{r}/{rel}:{line_of(t, m.start())} {t[max(0, m.start() - 18):m.end() + 2].strip()!r}')
+print(f'[SPLIT] React.lazy {len(_lazy_hits)} | lazy(()=>...) {0} | Suspense browser raw {len(_susp_raw)} code {len(_susp_code)} | defineAsyncComponent {len(_async_hits)}')
+print(f'[SPLIT] Suspense whole-code raw hits {len(_susp_anywhere)}: {_susp_anywhere}')
+for x in _susp_raw:
+    print(f'[SPLIT]   Suspense raw hit {x}')
+for x in _susp_code:
+    print(f'[SPLIT]   Suspense code hit {x}')
+
+# 앱 엔트리별 동적 import 보유 여부
+APP_REPO_DIRS = {
+    'agent-ball': 'agent-ball/',
+    'agent-lounge': 'agent-lounge/',
+    'assignment-map': 'assignment-map/',
+    'confluence-export-desktop': 'confluence-export-desktop/',
+    'confluence-studio': 'confluence-studio/',
+    'damon-chat-desk': 'damon-chat-desk/',
+    'ksponco-goldentime': 'ksponco-goldentime/',
+    'skelekit': 'skelekit/',
+    'spec-studio': 'spec-studio/',
+}
+apps_with_dyn = sorted({x[0] for x in browser_dyn_prod if x[0] in APP_REPO_DIRS})
+print(f'[SPLIT] app entries with prod dynamic import: {sum(1 for a in APP_ENTRIES if a[0] in apps_with_dyn)}/{len(APP_ENTRIES)} (repos {len(apps_with_dyn)}/{len({a[0] for a in APP_ENTRIES})}) -> {apps_with_dyn}')
+
+# 정적 import 최상위 패키지 (브라우저 소스, 프로덕션)
+STATIC_THIRD = collections.defaultdict(set)
+for key in sorted(CODE):
+    r, rel = key
+    if r not in WEB_KIND or not is_browser_file(r, rel) or FILES.get(key) != 'prod':
+        continue
+    ext = pathlib.Path(rel).suffix.lower()
+    if ext not in JS_EXT:
+        continue
+    t = strip_comments_js(CODE[key])
+    for m in re.finditer(r'(?m)^[ \t]*import\s+(?:type\s+)?(?:[^;]*?\bfrom\s+)?[\'"]([^\'"]+)[\'"]', t):
+        spec = m.group(1)
+        if spec.startswith(('.', '/', '~', 'node:', '@/')):
+            continue
+        if re.search(r'^\s*import\s+type\b', m.group(0)):
+            continue
+        if re.match(r'^import\s*\{[^}]*\btype\b', m.group(0)):
+            continue
+        pkg = spec if not spec.startswith('@') else '/'.join(spec.split('/')[:2])
+        STATIC_THIRD[pkg].add(f'{r}/{rel}')
+print(f'[SPLIT] static third-party imports in prod browser source: {len(STATIC_THIRD)} packages')
+for pkg in ('@uiw/react-codemirror', '@codemirror/lang-markdown', '@codemirror/language-data',
+            'react-markdown', 'remark-gfm', 'lucide-react', '@tauri-apps/api', '@tauri-apps/plugin-dialog',
+            'react-router-dom', 'three'):
+    files = sorted(STATIC_THIRD.get(pkg, ()))
+    print(f'[SPLIT]   static pkg {pkg}: {len(files)} files {files[:6]}')
+
+# three 정적 vs 동적
+_three_static = [f'{r}/{rel}' for pkg, fs in STATIC_THIRD.items() if pkg == 'three' for f in fs for r, rel in [f.split('/', 1)]]
+_three_dyn = [f'{r}/{rel}:{ln}' for r, rel, ln, k, spec, b in browser_dyn if spec and spec.startswith('three')]
+print(f'[SPLIT] three: static {len(_three_static)} | dynamic {len(_three_dyn)} {_three_dyn}')
+
+# ===========================================================================
+# 5) <img> 태그 — 속성 실태 (13개: 프로덕션 9·데모 4)
+# ===========================================================================
+IMG_TAGS = []
+IMG_ATTR = collections.Counter()
+for key in sorted(CODE):
+    r, rel = key
+    if r not in WEB_KIND or not is_browser_file(r, rel, include_demo=True):
+        continue
+    ext = pathlib.Path(rel).suffix.lower()
+    if ext not in ('.html', '.htm', '.astro', '.tsx', '.jsx'):
+        continue
+    t = CODE[key]
+    for m in re.finditer(r'<img\b([^>]*?)/?>', t, re.I | re.S):
+        attrs = ' '.join(m.group(1).split())
+        ln = line_of(t, m.start())
+        loading = re.search(r'\bloading\s*=\s*["\']([a-z]+)["\']', attrs)
+        decoding = re.search(r'\bdecoding\s*=\s*["\']([a-z]+)["\']', attrs)
+        w = re.search(r'\bwidth\s*=', attrs)
+        h = re.search(r'\bheight\s*=', attrs)
+        srcset = re.search(r'\bsrc[Ss]et\s*=', attrs)
+        sizes = re.search(r'\bsizes\s*=', attrs)
+        fp = re.search(r'\bfetch[Pp]riority\s*=', attrs)
+        alt = re.search(r'\balt\s*=\s*(?:"([^"]*)"|\{([^}]*)\})', attrs)
+        style = re.search(r'\bstyle\s*=\s*["\']([^"\']*)["\']', attrs)
+        if loading:
+            IMG_ATTR['loading_' + loading.group(1)] += 1
+        else:
+            IMG_ATTR['loading_missing'] += 1
+        if decoding:
+            IMG_ATTR['decoding_present'] += 1
+        if w and h:
+            IMG_ATTR['width_height_pair'] += 1
+        if w or h:
+            IMG_ATTR['dim_attr_any'] += 1
+        if style and re.search(r'width\s*:\s*100%', style.group(1)):
+            IMG_ATTR['style_width_100'] += 1
+        if srcset:
+            IMG_ATTR['srcset'] += 1
+        if sizes:
+            IMG_ATTR['sizes'] += 1
+        if fp:
+            IMG_ATTR['fetchpriority'] += 1
+        if not alt:
+            IMG_ATTR['alt_missing'] += 1
+        if alt and (alt.group(1) == '' or (alt.group(2) in ('""', "''"))):
+            IMG_ATTR['alt_empty'] += 1
+        IMG_ATTR['total'] += 1
+        IMG_TAGS.append(dict(repo=r, rel=rel, line=ln, bucket=FILES.get(key, '?'),
+                             loading=loading.group(1) if loading else None,
+                             decoding=decoding.group(1) if decoding else None,
+                             dims=bool(w and h), srcset=bool(srcset),
+                             attrs=attrs[:150]))
+print()
+print(f'[IMG-TAG] <img> tags {IMG_ATTR["total"]} | attrs {sorted_counts(IMG_ATTR)}')
+for p in IMG_TAGS:
+    print(f"[IMG-TAG]   {p['repo']}/{p['rel']}:{p['line']} [{p['bucket']}] loading={p['loading']} decoding={p['decoding']} dims={p['dims']} srcset={p['srcset']}")
+_pic = sum(len(re.findall(r'<picture\b', CODE[k], re.I)) for k in CODE if is_browser_file(*k) and pathlib.Path(k[1]).suffix.lower() in ('.html', '.htm', '.astro', '.tsx', '.jsx'))
+_src_el = sum(len(re.findall(r'<source\b', CODE[k], re.I)) for k in CODE if is_browser_file(*k) and pathlib.Path(k[1]).suffix.lower() in ('.html', '.htm', '.astro', '.tsx', '.jsx'))
+print(f'[IMG-TAG] <picture> {_pic} | <source> {_src_el}')
+
+# 동적 img 생성
+DYN_IMG = []
+for key in sorted(CODE):
+    r, rel = key
+    if r not in WEB_KIND or not is_browser_file(r, rel):
+        continue
+    if pathlib.Path(rel).suffix.lower() not in (JS_EXT | MARKUP_EXT):
+        continue
+    t = CODE[key]
+    for m in re.finditer(r'createElement\(\s*[\'"]img[\'"]\s*\)|new\s+Image\s*\(', t):
+        DYN_IMG.append(f'{r}/{rel}:{line_of(t, m.start())}')
+print(f'[IMG-TAG] dynamic img creation (createElement("img") / new Image()) {len(DYN_IMG)} sites: {DYN_IMG}')
+
+
+# ===========================================================================
+# 6) 이미지 자산 — 149개 11,009,600 B, PNG 123개, WebP 2개, AVIF 0개
+# ===========================================================================
+def image_dims(b):
+    if b[:8] == b'\x89PNG\r\n\x1a\n' and len(b) >= 24:
+        w, h = struct.unpack('>II', b[16:24])
+        return 'png', w, h
+    if b[:4] == b'RIFF' and b[8:12] == b'WEBP' and len(b) >= 30:
+        chunk = b[12:16]
+        if chunk == b'VP8 ':
+            w, h = struct.unpack('<HH', b[26:30])
+            return 'webp', w & 0x3FFF, h & 0x3FFF
+        if chunk == b'VP8L':
+            v = int.from_bytes(b[21:25], 'little')
+            return 'webp', (v & 0x3FFF) + 1, ((v >> 14) & 0x3FFF) + 1
+        if chunk == b'VP8X':
+            return 'webp', int.from_bytes(b[24:27], 'little') + 1, int.from_bytes(b[27:30], 'little') + 1
+    if b[:2] == b'\xff\xd8':
+        i = 2
+        while i + 9 < len(b):
+            if b[i] != 0xFF:
+                i += 1
+                continue
+            m = b[i + 1]
+            if m in (0xC0, 0xC1, 0xC2):
+                h, w = struct.unpack('>HH', b[i + 5:i + 9])
+                return 'jpeg', w, h
+            i += 2 + struct.unpack('>H', b[i + 2:i + 4])[0]
+    if b[:4] == b'\x00\x00\x01\x00' and len(b) >= 8:
+        return 'ico', b[6], b[7]
+    return None, None, None
+
+
+def image_category(repo, rel):
+    if repo == 'Classy' and rel.startswith('public/uploads/'):
+        return 'uploads'
+    if 'src-tauri/icons' in rel or '/android/' in rel or '/ios/' in rel:
+        return 'app-icons'
+    if rel.startswith('docs/') or '/docs/' in rel:
+        return 'docs'
+    if rel.startswith('examples/') or '/examples/' in rel:
+        return 'examples'
+    if 'profile-3d-contrib' in rel:
+        return 'profile-svg'
+    if rel.startswith('public/') or '/public/' in rel or rel.startswith('sites/') or 'src/confluence_sync_tool/assets/' in rel or rel.startswith('web/'):
+        return 'web-assets'
+    if 'plugin-eval' in rel:
+        return 'plugin-assets'
+    return 'other'
+
+
+IMG_ASSETS = []
+for r in REPOS:
+    for rel in ALL_TRACKED[r]:
+        if VENDOR.search(rel):
+            continue
+        ext = pathlib.Path(rel).suffix.lower()
+        if ext not in IMG_EXT:
+            continue
+        p = ROOT / r / rel
+        if not p.is_file():
+            continue
+        b = p.read_bytes()
+        fmt, w, h = image_dims(b)
+        IMG_ASSETS.append(dict(repo=r, rel=rel, ext=ext, size=len(b), cat=image_category(r, rel), w=w, h=h))
+fmt_cnt = collections.Counter(x['ext'] for x in IMG_ASSETS)
+fmt_bytes = collections.Counter()
+for x in IMG_ASSETS:
+    fmt_bytes[x['ext']] += x['size']
+cat_cnt = collections.Counter(x['cat'] for x in IMG_ASSETS)
+cat_bytes = collections.Counter()
+for x in IMG_ASSETS:
+    cat_bytes[x['cat']] += x['size']
+print()
+print(f'[IMG-ASSET] files {len(IMG_ASSETS)} | bytes {sum(x["size"] for x in IMG_ASSETS)}')
+print(f'[IMG-ASSET] by format count {sorted_counts(fmt_cnt)} | bytes {sorted_counts(fmt_bytes)}')
+print(f'[IMG-ASSET] by category count {sorted_counts(cat_cnt)} | bytes {sorted_counts(cat_bytes)}')
+_big = sorted([x for x in IMG_ASSETS if x['size'] >= 100000], key=lambda x: (-x['size'], x['repo'], x['rel']))
+_wide = [x for x in IMG_ASSETS if x['w'] and x['w'] >= 2000]
+print(f'[IMG-ASSET] >=100KB {len(_big)} files ({sum(x["size"] for x in _big)} B) | width>=2000px {len(_wide)} files')
+for x in _big[:16]:
+    print(f"[IMG-ASSET]   {x['size']:8} {x['w']}x{x['h']} {x['repo']}/{x['rel']} [{x['cat']}]")
+# docs 이미지가 README에서 불리는지
+README_IMG_REFS = []
+for r in REPOS:
+    for rel in ALL_TRACKED[r]:
+        if rel.lower() == 'readme.md' or rel.lower().endswith('/readme.md'):
+            if VENDOR.search(rel):
+                continue
+            t = TEXTS.get((r, rel), '')
+            base = rel.rsplit('/', 1)[0] + '/' if '/' in rel else ''
+            for m in re.finditer(r'!\[[^\]]*\]\(([^)\s]+)', t):
+                target = m.group(1)
+                if target.startswith(('http://', 'https://', 'data:')):
+                    continue
+                p = (base + target).lstrip('./')
+                if p in ALL_TRACKED[r]:
+                    sz = (ROOT / r / p).stat().st_size if (ROOT / r / p).is_file() else 0
+                    README_IMG_REFS.append((r, p, sz))
+print(f'[IMG-ASSET] README local image refs {len(README_IMG_REFS)} | bytes {sum(x[2] for x in README_IMG_REFS)}')
+_cat_docs_refs = sorted({(r, p) for r, p, sz in README_IMG_REFS if 'docs' in p or 'example' in p})
+print(f'[IMG-ASSET] README docs/examples refs {len(_cat_docs_refs)}')
+
+
+# ===========================================================================
+# 7) 폰트 로딩 — @font-face 0·폰트 파일 0, npm 패키지 2개, 외부 CSS 1개
+# ===========================================================================
+_font_files = [f'{r}/{rel}' for r in REPOS for rel in ALL_TRACKED[r]
+               if pathlib.Path(rel).suffix.lower() in FONT_EXT and not VENDOR.search(rel)]
+
+
+def css_corpus():
+    """CSS 코퍼스: .css 파일 + .astro/.html 의 <style> 블록 (비벤더, 비테스트, prod+demo)."""
+    out = []
+    for key in sorted(TEXTS):
+        r, rel = key
+        b = FILES.get(key)
+        if b not in ('prod', 'demo'):
+            continue
+        ext = pathlib.Path(rel).suffix.lower()
+        if ext == '.css':
+            out.append((r, rel, TEXTS[key]))
+        elif ext in ('.html', '.htm', '.astro'):
+            for m in re.finditer(r'<style[^>]*>(.*?)</style>', TEXTS[key], re.S):
+                out.append((r, rel, m.group(1)))
+    return out
+
+
+CSS_BLOCKS = css_corpus()
+CSS_TEXT_ALL = '\n'.join(x[2] for x in CSS_BLOCKS)
+_html_css_text = '\n'.join(
+    TEXTS[k] for k in sorted(TEXTS)
+    if FILES.get(k) in ('prod', 'demo') and k[1].endswith(('.html', '.htm', '.astro'))
+) + '\n' + CSS_TEXT_ALL
+_font_face = len(re.findall(r'@font-face\s*\{', CSS_TEXT_ALL))
+_font_display_raw = len(re.findall(r'font-display\s*:', CSS_TEXT_ALL))
+_font_display_var = len(re.findall(r'--font-display\s*:', CSS_TEXT_ALL))
+_font_display = len(re.findall(r'(?<![-\w])font-display\s*:', CSS_TEXT_ALL))
+_google = len(re.findall(r'fonts\.googleapis\.com|fonts\.gstatic\.com', _html_css_text))
+_ext_font_css = []
+for key in sorted(TEXTS):
+    r, rel = key
+    b = FILES.get(key)
+    if b not in ('prod', 'demo') or not rel.endswith(('.html', '.astro')):
+        continue
+    t = TEXTS[key]
+    for m in re.finditer(r'<link\b[^>]*>', t, re.I | re.S):
+        tag = ' '.join(m.group(0).split())
+        if 'stylesheet' in tag and re.search(r'href=["\'][^"\']*(?:fonts|pretendard|fontsource|jsdelivr[^"\']*font)', tag, re.I):
+            _ext_font_css.append(f'{r}/{rel}:{line_of(t, m.start())} {tag[:140]}')
+_font_imports = []
+for key in sorted(CODE):
+    r, rel = key
+    if r not in WEB_KIND or not is_browser_file(r, rel):
+        continue
+    if pathlib.Path(rel).suffix.lower() not in (JS_EXT | MARKUP_EXT):
+        continue
+    t = CODE[key]
+    for m in re.finditer(r'^[ \t]*import\s+[\'"]([^\'"]*(?:pretendard|fontsource)[^\'"]*)[\'"]', t, re.M):
+        _font_imports.append(f'{r}/{rel}:{line_of(t, m.start())} {m.group(1)}')
+_font_pkgs = []
+for r in REPOS:
+    for rel in ALL_TRACKED[r]:
+        if rel.endswith('package.json') and ('/fixtures/' not in rel) and ('/test/' not in rel) and ('/examples/' not in rel):
+            try:
+                d = json.loads(read(r, rel))
+            except Exception:
+                continue
+            for sec in ('dependencies', 'devDependencies'):
+                for k in (d.get(sec) or {}):
+                    if 'fontsource' in k or k == 'pretendard':
+                        _font_pkgs.append((r, rel, k, d[sec][k]))
+_font_preload = len(re.findall(r'<link\b[^>]*rel=["\']preload["\'][^>]*as=["\']font["\']|<link\b[^>]*as=["\']font["\'][^>]*rel=["\']preload["\']', '\n'.join(TEXTS[k] for k in TEXTS if k[1].endswith(('.html', '.astro')))))
+print()
+print(f'[FONT] font files tracked {len(_font_files)} | @font-face {_font_face} | font-display descriptor {_font_display} '
+      f'(raw regex {_font_display_raw}, of which --font-display variable {_font_display_var}) | google fonts refs {_google} | font preload {_font_preload}')
+print(f'[FONT] external font stylesheet links {len(_ext_font_css)}: {_ext_font_css}')
+print(f'[FONT] source font imports {len(_font_imports)}: {_font_imports}')
+print(f'[FONT] package.json font packages {len(_font_pkgs)}: {_font_pkgs}')
+
+# ===========================================================================
+# 8) 스크립트 로딩 — HTML <script> 71개, 클래식 54, module 16(prod 12), importmap 1, defer/async 0
+# ===========================================================================
+SCRIPT_TAGS = []
+for key in sorted(TEXTS):
+    r, rel = key
+    if not rel.lower().endswith(('.html', '.htm')):
+        continue
+    b = FILES.get(key)
+    if b not in ('prod', 'demo'):
+        continue
+    t = TEXTS[key]
+    head_close = t.lower().find('</head>')
+    body_start = t.lower().find('<body')
+    for m in re.finditer(r'<script\b([^>]*)>', t, re.I | re.S):
+        attrs = m.group(1)
+        ln = line_of(t, m.start())
+        src = re.search(r'src=["\']([^"\']+)', attrs)
+        typ = 'module' if re.search(r'type=["\']module["\']', attrs) else (
+            'importmap' if 'importmap' in attrs else (
+                'json' if 'application/ld+json' in attrs or 'application/json' in attrs else 'classic'))
+        flags = []
+        if re.search(r'\bdefer\b', attrs):
+            flags.append('defer')
+        if re.search(r'\basync\b', attrs):
+            flags.append('async')
+        ext = bool(src and re.match(r'https?://', src.group(1)))
+        where = 'head' if head_close >= 0 and m.start() < head_close else ('body' if body_start >= 0 and m.start() > body_start else 'other')
+        SCRIPT_TAGS.append(dict(repo=r, rel=rel, line=ln, bucket=b, typ=typ,
+                                src=src.group(1) if src else None, ext=ext,
+                                flags=flags, where=where))
+s_bucket = collections.Counter()
+s_typ = collections.Counter()
+s_src = collections.Counter()
+for s in SCRIPT_TAGS:
+    s_bucket[s['bucket']] += 1
+    s_typ[s['typ']] += 1
+    if s['src'] is None:
+        s_src['inline'] += 1
+    elif s['ext']:
+        s_src['external'] += 1
+    else:
+        s_src['local'] += 1
+_blocking_head = [s for s in SCRIPT_TAGS if s['typ'] == 'classic' and s['src'] and s['where'] == 'head' and 'defer' not in s['flags'] and 'async' not in s['flags']]
+_blocking_head_ext = [s for s in _blocking_head if s['ext']]
+print()
+print(f'[SCRIPT] html script tags {len(SCRIPT_TAGS)} buckets {sorted_counts(s_bucket)} | types {sorted_counts(s_typ)} | src {sorted_counts(s_src)}')
+_where = collections.Counter(s['where'] for s in SCRIPT_TAGS)
+print(f'[SCRIPT] where {dict(sorted(_where.items()))} | defer {sum(1 for s in SCRIPT_TAGS if "defer" in s["flags"])} | async {sum(1 for s in SCRIPT_TAGS if "async" in s["flags"])} | '
+      f'classic src in <head> without defer/async {len(_blocking_head)} (external {len(_blocking_head_ext)})')
+for s in _blocking_head:
+    print(f"[SCRIPT]   head-blocking {s['repo']}/{s['rel']}:{s['line']} [{s['bucket']}] src={s['src']}")
+print(f'[SCRIPT] module scripts {sum(1 for s in SCRIPT_TAGS if s["typ"] == "module")} | importmap {sum(1 for s in SCRIPT_TAGS if s["typ"] == "importmap")}')
+
+# Astro 스크립트
+_astro_script = []
+_astro_inline = []
+_astro_client = []
+for key in sorted(CODE):
+    r, rel = key
+    if r != 'developjik.dev' or not rel.endswith('.astro'):
+        continue
+    t = CODE[key]
+    for m in re.finditer(r'<script\b([^>]*)>', t):
+        attrs = m.group(1)
+        s = f'{r}/{rel}:{line_of(t, m.start())}'
+        _astro_script.append(s)
+        if 'is:inline' in attrs:
+            _astro_inline.append(s)
+        if 'application/ld+json' in attrs:
+            _astro_client.append(('ld+json', s))
+    for m in re.finditer(r'\bclient:[a-z]+', t):
+        _astro_client.append((m.group(0), f'{r}/{rel}:{line_of(t, m.start())}'))
+_astro_defer = []
+for key in sorted(CODE):
+    r, rel = key
+    if r != 'developjik.dev' or not rel.endswith('.astro'):
+        continue
+    for m in re.finditer(r'<script\b([^>]*)>', CODE[key]):
+        if re.search(r'\bdefer\b', m.group(1)):
+            _astro_defer.append(f'{r}/{rel}:{line_of(CODE[key], m.start())}')
+print(f'[SCRIPT] astro <script> tags {len(_astro_script)} | is:inline {len(_astro_inline)} {_astro_inline} | astro defer {len(_astro_defer)} {_astro_defer} | '
+      f'client:* directives {sum(1 for x in _astro_client if x[0] != "ld+json")} | ld+json {sum(1 for x in _astro_client if x[0] == "ld+json")}')
+
+# 동적 script 주입
+_dyn_script = []
+for key in sorted(CODE):
+    r, rel = key
+    if r not in WEB_KIND or not is_browser_file(r, rel):
+        continue
+    if pathlib.Path(rel).suffix.lower() not in (JS_EXT | MARKUP_EXT):
+        continue
+    t = CODE[key]
+    for m in re.finditer(r'createElement\(\s*[\'"]script[\'"]\s*\)', t):
+        _dyn_script.append(f'{r}/{rel}:{line_of(t, m.start())}')
+_dyn_async = []
+for key in sorted(CODE):
+    r, rel = key
+    if r not in WEB_KIND or not is_browser_file(r, rel):
+        continue
+    if pathlib.Path(rel).suffix.lower() not in (JS_EXT | MARKUP_EXT):
+        continue
+    for m in re.finditer(r'\.async\s*=\s*true', CODE[key]):
+        _dyn_async.append(f'{r}/{rel}:{line_of(CODE[key], m.start())}')
+print(f'[SCRIPT] dynamic script injection createElement("script") {len(_dyn_script)} {_dyn_script} | .async=true {len(_dyn_async)} {_dyn_async}')
+
+# ===========================================================================
+# 9) 리소스 힌트 — preconnect 1(데모)·preload 0·prefetch 0·dns-prefetch 0·modulepreload 0
+# ===========================================================================
+LINK_RELS = collections.Counter()
+LINK_ROWS = []
+for key in sorted(TEXTS):
+    r, rel = key
+    b = FILES.get(key)
+    if b not in ('prod', 'demo') or not rel.endswith(('.html', '.htm', '.astro')):
+        continue
+    t = TEXTS[key]
+    for m in re.finditer(r'<link\b[^>]*>', t, re.I | re.S):
+        tag = ' '.join(m.group(0).split())
+        relm = re.search(r'rel=["\']([^"\']+)', tag)
+        rv = relm.group(1) if relm else '?'
+        LINK_RELS[rv] += 1
+        if rv in ('preconnect', 'preload', 'prefetch', 'dns-prefetch', 'modulepreload', 'importmap'):
+            LINK_ROWS.append((rv, r, rel, line_of(t, m.start()), tag[:150], b))
+print()
+print(f'[HINT] link rel counts (html+astro, prod+demo) {sorted_counts(LINK_RELS)}')
+for rv, r, rel, ln, tag, b in LINK_ROWS:
+    print(f'[HINT]   {rv} {r}/{rel}:{ln} [{b}] {tag}')
+print(f'[HINT] preconnect prod {sum(1 for x in LINK_ROWS if x[0] == "preconnect" and x[5] == "prod")} | '
+      f'preload {LINK_RELS.get("preload", 0)} | prefetch {LINK_RELS.get("prefetch", 0)} | '
+      f'dns-prefetch {LINK_RELS.get("dns-prefetch", 0)} | modulepreload {LINK_RELS.get("modulepreload", 0)}')
+# speculation rules / astro prefetch (문서·MDX 제외, HTML·Astro·CSS만)
+print(f'[HINT] speculationrules {len(re.findall(r"speculationrules|Speculation-Rules", _html_css_text))} | '
+      f'astro-prefetch {len(re.findall(r"data-astro-prefetch|astro-prefetch", _html_css_text))} | '
+      f'raw whole-corpus speculation-rules hits {len(re.findall(r"speculationrules|Speculation-Rules", "\n".join(TEXTS.values())))}')
+
+# ===========================================================================
+# 10) 지연 로딩·관찰자 — loading=lazy 1, IntersectionObserver 5(prod), rAF 22(prod)
+# ===========================================================================
+_io = []
+_ril = []
+_raf = []
+_reduced_js = []
+_vis = []
+_scroll = []
+_wheel_touch = []
+for key in sorted(CODE):
+    r, rel = key
+    if r not in WEB_KIND or not is_browser_file(r, rel):
+        continue
+    ext = pathlib.Path(rel).suffix.lower()
+    if ext not in (JS_EXT | MARKUP_EXT):
+        continue
+    t = CODE[key]
+    b = FILES.get(key, '?')
+    for m in re.finditer(r'\bIntersectionObserver\b', t):
+        _io.append((r, rel, line_of(t, m.start()), b))
+    for m in re.finditer(r'\brequestIdleCallback\b', t):
+        _ril.append((r, rel, line_of(t, m.start()), b))
+    for m in re.finditer(r'\brequestAnimationFrame\b', t):
+        _raf.append((r, rel, line_of(t, m.start()), b))
+    for m in re.finditer(r'prefers-reduced-motion', t):
+        if ext != '.css':
+            _reduced_js.append((r, rel, line_of(t, m.start()), b))
+    for m in re.finditer(r'visibilitychange|document\.hidden', t):
+        _vis.append((r, rel, line_of(t, m.start()), b))
+    for m in re.finditer(r'([\w$.]+)\.addEventListener\(\s*["\'](scroll|wheel|touchstart|touchmove)["\']([^)]*)\)', t):
+        recv, ev, rest = m.group(1), m.group(2), m.group(3)
+        passive = bool(re.search(r'passive\s*:\s*true', rest))
+        row = (r, rel, line_of(t, m.start()), b, recv, ev, passive)
+        if ev == 'scroll':
+            _scroll.append(row)
+        else:
+            _wheel_touch.append(row)
+print()
+_lazy_img = sum(1 for p in IMG_TAGS if p['loading'] == 'lazy')
+_lazy_attr = []
+for key in sorted(CODE):
+    r, rel = key
+    if r not in WEB_KIND or not is_browser_file(r, rel):
+        continue
+    if pathlib.Path(rel).suffix.lower() not in (JS_EXT | MARKUP_EXT):
+        continue
+    for m in re.finditer(r'data-loading[^\n]{0,20}lazy', CODE[key]):
+        _lazy_attr.append(f'{r}/{rel}:{line_of(CODE[key], m.start())}')
+print(f'[LAZY] loading=lazy img {_lazy_img} | eager img {sum(1 for p in IMG_TAGS if p["loading"] == "eager")} | '
+      f'data-loading lazy {len(_lazy_attr)} {_lazy_attr}')
+print(f'[LAZY] IntersectionObserver {len(_io)} (prod {sum(1 for x in _io if x[3] == "prod")}, demo {sum(1 for x in _io if x[3] == "demo")}) '
+      f'in {len({(x[0], x[1]) for x in _io})} files: {[f"{x[0]}/{x[1]}:{x[2]}" for x in _io]}')
+print(f'[LAZY] requestIdleCallback {len(_ril)} | requestAnimationFrame {len(_raf)} (prod {sum(1 for x in _raf if x[3] == "prod")}, demo {sum(1 for x in _raf if x[3] == "demo")}) in {len({(x[0], x[1]) for x in _raf})} files')
+print(f'[LAZY] JS/markup prefers-reduced-motion {len(_reduced_js)} (prod {sum(1 for x in _reduced_js if x[3] == "prod")}) | visibilitychange/document.hidden {len(_vis)}')
+print(f'[LAZY] scroll listeners {len(_scroll)} passive {sum(1 for x in _scroll if x[6])} (prod {sum(1 for x in _scroll if x[3] == "prod")}): {[(f"{x[0]}/{x[1]}:{x[2]}", x[4], x[6]) for x in _scroll]}')
+print(f'[LAZY] wheel/touch listeners {len(_wheel_touch)} passive {sum(1 for x in _wheel_touch if x[6])}: {[(f"{x[0]}/{x[1]}:{x[2]}", x[5], x[6]) for x in _wheel_touch]}')
+
+# ===========================================================================
+# 11) CSS 모션 — transition 101·animation 63·@keyframes 40, 레이아웃 속성 전환 6
+# ===========================================================================
+css_bytes = sum(len(x[2].encode('utf-8')) for x in CSS_BLOCKS)
+_tr_decls = len(re.findall(r'\btransition\s*:', CSS_TEXT_ALL))
+_an_decls = len(re.findall(r'\banimation\s*:', CSS_TEXT_ALL))
+_kf = len(re.findall(r'@keyframes\s+[\w-]+\s*\{', CSS_TEXT_ALL))
+LAYOUT_PROPS = {'all', 'width', 'height', 'top', 'left', 'right', 'bottom', 'inset',
+                'margin', 'margin-top', 'margin-left', 'margin-right', 'margin-bottom',
+                'padding', 'padding-top', 'padding-left', 'padding-right', 'padding-bottom',
+                'font-size', 'line-height', 'grid-template-rows', 'grid-template-columns',
+                'max-height', 'min-height'}
+
+
+def split_top_commas(v):
+    parts, cur, depth = [], [], 0
+    for ch in v:
+        if ch == '(':
+            depth += 1
+        elif ch == ')':
+            depth -= 1
+        if ch == ',' and depth == 0:
+            parts.append(''.join(cur).strip())
+            cur = []
+        else:
+            cur.append(ch)
+    if ''.join(cur).strip():
+        parts.append(''.join(cur).strip())
+    return parts
+
+
+TRANS_PROPS = collections.Counter()
+LAYOUT_TRANS = []
+for r, rel, css in CSS_BLOCKS:
+    for m in re.finditer(r'\btransition\s*:\s*([^;{}]+)', css):
+        val = ' '.join(m.group(1).split())
+        for part in split_top_commas(val):
+            prop = part.split()[0] if part.split() else ''
+            if prop == 'none':
+                continue
+            TRANS_PROPS[prop] += 1
+            if prop in LAYOUT_PROPS:
+                ln = line_of(css, m.start())
+                LAYOUT_TRANS.append((r, rel, ln, prop, val[:80]))
+
+# 키프레임 안 레이아웃 속성
+KF_LAYOUT = []
+for m in re.finditer(r'@keyframes\s+([\w-]+)\s*\{', CSS_TEXT_ALL):
+    i = m.end()
+    depth = 1
+    while i < len(CSS_TEXT_ALL) and depth > 0:
+        if CSS_TEXT_ALL[i] == '{':
+            depth += 1
+        elif CSS_TEXT_ALL[i] == '}':
+            depth -= 1
+        i += 1
+    body = CSS_TEXT_ALL[m.start():i]
+    bad = sorted(set(re.findall(r'\b(width|height|top|left|margin|padding|font-size|line-height)\s*:', body)))
+    if bad:
+        KF_LAYOUT.append((m.group(1), bad))
+_will = len(re.findall(r'will-change\s*:', CSS_TEXT_ALL))
+_contain = len(re.findall(r'(?<![a-z-])contain\s*:', CSS_TEXT_ALL))
+_cv = len(re.findall(r'content-visibility\s*:', CSS_TEXT_ALL))
+_bf = len(re.findall(r'backdrop-filter\s*:', CSS_TEXT_ALL))
+_bf_files = sorted({f'{r}/{rel}' for r, rel, css in CSS_BLOCKS if re.search(r'backdrop-filter\s*:', css)})
+_inf = len(re.findall(r'\banimation\s*:[^;{}]*\binfinite\b', CSS_TEXT_ALL))
+_prm_css = len(re.findall(r'prefers-reduced-motion', CSS_TEXT_ALL))
+print()
+print(f'[CSS] css blocks {len(CSS_BLOCKS)} bytes {css_bytes} | transition decls {_tr_decls} | animation decls {_an_decls} | @keyframes {_kf}')
+print(f'[CSS] transition props top {sorted_counts(TRANS_PROPS)}')
+print(f'[CSS] layout-property transitions {len(LAYOUT_TRANS)}')
+for r, rel, ln, prop, val in sorted(LAYOUT_TRANS):
+    print(f'[CSS]   layout-transition {r}/{rel}:{ln} prop={prop} val={val!r}')
+print(f'[CSS] @keyframes with layout props {len(KF_LAYOUT)} {KF_LAYOUT}')
+print(f'[CSS] will-change {_will} | contain {_contain} | content-visibility {_cv} | backdrop-filter {_bf} in {len(_bf_files)} files | animation infinite {_inf} | prefers-reduced-motion {_prm_css}')
+
+# Tailwind 모션 유틸리티 클래스(JSX)
+_tw_trans = collections.Counter()
+for key in sorted(CODE):
+    r, rel = key
+    if r not in WEB_KIND or not is_browser_file(r, rel):
+        continue
+    if pathlib.Path(rel).suffix.lower() not in ('.tsx', '.jsx'):
+        continue
+    t = CODE[key]
+    for cls in ('transition-all', 'transition-transform', 'transition-colors', 'transition-opacity'):
+        n = len(re.findall(r'\b' + re.escape(cls) + r'\b', t))
+        if n:
+            _tw_trans[cls] += n
+print(f'[CSS] tailwind transition utilities in JSX {sorted_counts(_tw_trans)}')
+
+
+# ===========================================================================
+# 12) 결함 후보와 오탐 — 코드를 읽어 판정 (real 17 · fp 17)
+# ===========================================================================
+# (id, 판정 real|fp, 우선순위, repo, rel, line, token, 메모)
+CANDIDATES = [
+    # ---------- 실제 개선 후보 ----------
+    ('damon-sites-three-boot', 'real', 'P1', 'damon-agent-core', 'sites/assets/js/main.mjs', 1342, 'initScene();',
+     'three@0.170 CDN import(1003-1004)이 부팅 시 무조건 실행 — WebGL 검사(1013)·뷰포트·reduced-motion 가드 없음'),
+    ('confluence-studio-editor-static', 'real', 'P1', 'confluence-studio', 'src/App.tsx', 7, 'PageEditor',
+     'App.tsx:7 → PageEditor.tsx:2-6 (CodeMirror + language-data + react-markdown + remark-gfm) 정적 체인'),
+    ('confluence-studio-docs-hero-png', 'real', 'P2', 'confluence-studio', 'docs/index.html', 302, 'screenshots/editor.png',
+     '2880x1800 PNG 245,911 B · width:100% · loading/decoding/width-height 없음 · WebP/AVIF 아닌 PNG'),
+    ('ksponco-pretendard-cdn', 'real', 'P2', 'ksponco-goldentime', 'index.html', 19, '<link',
+     'cdn.jsdelivr.net(22)의 Pretendard CSS 를 렌더 차단 <link rel=stylesheet> 로 불러오며 preconnect 없음'),
+    ('confluence-studio-tauri-static', 'real', 'P2', 'confluence-studio', 'src/api.ts', 1, '@tauri-apps/api/core',
+     '웹 데모 번들에도 @tauri-apps/api·plugin-dialog 정적 import(api.ts:1-2, JobsPanel.tsx:2) — export-desktop 은 동적(4곳)'),
+    ('spec-studio-prod-sourcemap', 'real', 'P2', 'spec-studio', 'apps/web/vite.config.ts', 25, 'sourcemap: true',
+     '프로덕션 빌드가 .map 을 함께 산출 — 배포 크기·소스 노출 트레이드오프'),
+    ('agent-lounge-single-chunk', 'real', 'P3', 'agent-lounge', 'public/app/index.html', 20, 'index-RwziuIa5.js',
+     '커밋된 Vite 산출물 JS 1청크 244,096 B(gzip 76,176)·CSS 61,667 B(11,462) · SPA 11개 엔트리 중 10개가 동적 import 0'),
+    ('ksponco-width-transition', 'real', 'P2', 'ksponco-goldentime', 'src/index.css', 287, 'width 0.5s ease',
+     'hero 게이지 width 전환 — 레이아웃 속성. scaleX(transform)로 대체 가능'),
+    ('ksponco-top-transition', 'real', 'P3', 'ksponco-goldentime', 'src/index.css', 81, 'top 0.1s',
+     'skip-link top 전환(포커스 시만) — minor, transform 으로 대체 가능'),
+    ('blog-grid-rows-transition', 'real', 'P3', 'developjik.dev', 'src/styles/global.css', 840, 'grid-template-rows var(--dur-base)',
+     '모바일 메뉴 grid-template-rows 0fr→1fr 높이 전환(의도적) — 트레이드오프, link 스태거는 opacity/transform'),
+    ('confluence-width-transition', 'real', 'P3', 'confluence-studio', 'src/styles.css', 279, 'transition: width 0.2s',
+     'progress-fill width 전환 — 레이아웃 속성, minor'),
+    ('oppboard-transition-all', 'real', 'P3', 'skelekit', 'apps/oppboard/src/app.css', 136, 'transition: all 0.1s',
+     'transition: all — 모든 속성 전환 대상, color/border-color 명시가 안전'),
+    ('damon-width-transition', 'real', 'P3', 'damon-agent-core', 'sites/assets/css/main.css', 653, 'transition: width 0.45s',
+     'wt-progress width 전환 — 레이아웃 속성, minor'),
+    ('runmodal-transition-all', 'real', 'P3', 'confluence-export-desktop', 'ui/src/run/RunModal.tsx', 230, 'transition-all',
+     'Tailwind transition-all 유틸리티(진행 바) — transition-[width] 나 scaleX 권장'),
+    ('damon-ui-scroll-nonpassive', 'real', 'P3', 'damon-agent-core', 'src/ui.html', 5360, 'addEventListener("scroll"',
+     '내부 스크롤 컨테이너(input·log)에 passive 옵션 없는 scroll 리스너 2개(5360·5371)'),
+    ('damon-chat-desk-docs-png', 'real', 'P3', 'damon-chat-desk', 'README.md', 122, 'docs/inspector.png',
+     'README 가 부르는 docs PNG — inspector.png 629,044 B(2880x1800) 등 100KB+ PNG 다수'),
+    ('classy-head-blocking', 'real', 'P3', 'Classy', 'public/html/classroom.html', 9, 'ml5@latest',
+     '(아카이브) 3페이지 18개 클래식 헤드 스크립트 · 외부 8개(unpkg @latest 포함) · face-api.min.js 586,845 B'),
+    # ---------- 오탐 ----------
+    ('fp-suspense-redirect-string', 'fp', '-', 'developjik.dev', 'astro.config.mjs', 147, '/tags/Suspense',
+     '정규식 Suspense 1건은 태그 301 리다이렉트 문자열 — 브라우저 코드 0'),
+    ('fp-content-visibility-extract', 'fp', '-', 'agentleak', 'src/browser/extract.ts', 85, 'contentVisibility',
+     '스캔 대상 페이지의 계산 스타일을 읽는 코드 — CSS content-visibility 사용 아님'),
+    ('fp-tailwind-jsdoc-import', 'fp', '-', 'confluence-export-desktop', 'tailwind.config.js', 1, "import('tailwindcss').Config",
+     'JSDoc @type 주석 안의 import() — 주석 마스킹으로 제거, 런타임 아님'),
+    ('fp-hljs-rust-include', 'fp', '-', 'damon-agent-core', 'src/ui.rs', 54, 'pub async fn hljs_js',
+     'ui.html:1373 의 hljs.js 파일 없음 → Rust 가 include_str!("hljs.min.js") 로 /hljs.js 서빙(api.rs:676)'),
+    ('fp-notify-node-dist', 'fp', '-', 'notify-action-hub', 'notify-on-push/package.json', 7, 'ncc build index.js -o dist',
+     'dist/index.js 7개(1.68MB×7=11.7MB)는 Node GitHub Action 번들 — 브라우저 페이로드 아님'),
+    ('fp-viewport-scroll', 'fp', '-', 'damon-chat-desk', 'src/lib/viewport.ts', 66, ".addEventListener('scroll'",
+     'VisualViewport 리스너(window 아님)·rAF 로 병합 — 스크롤 잰크 패턴 아님'),
+    ('fp-three-guarded', 'fp', '-', 'developjik.dev', 'src/components/BookStage.astro', 119, 'if (reduced || mobile || !glOk) return;',
+     'three 는 dependencies 에 있지만 reduced/mobile/WebGL 가드 뒤 동적 import(124)로만 로드'),
+    ('fp-classy-uploads', 'fp', '-', 'Classy', 'public/uploads/최인제.png', 1, '',
+     '810,710 B PNG 는 사용자 업로드 데이터 — 빌드 자산 아님'),
+    ('fp-profile-svg', 'fp', '-', 'developjik', 'profile-3d-contrib/profile-night-rainbow.svg', 1, '',
+     '222~260KB SVG 는 GitHub 프로필 README 용 — 웹사이트 페이로드 아님'),
+    ('fp-font-display-variable', 'fp', '-', 'developjik.dev', 'src/styles/global.css', 29, '--font-display:',
+     'font-display: 정규식 2건은 --font-display CSS 변수 선언 — @font-face deskriptor 0'),
+    ('fp-giscus-data-loading', 'fp', '-', 'developjik.dev', 'src/components/Giscus.astro', 48, 'data-loading',
+     'data-loading="lazy" 는 giscus 스크립트 속성(댓글 iframe 지연 로드) — 정상 패턴'),
+    ('fp-dataurl-outputmodal', 'fp', '-', 'spec-studio', 'apps/web/src/components/OutputModal.tsx', 142, '<img',
+     'dataURL 오버레이 미리보기 — 이미 메모리 안, loading=lazy 무의미'),
+    ('fp-dataurl-composer', 'fp', '-', 'agent-lounge', 'web/src/components/Composer.tsx', 359, '<img',
+     'blob/dataURL 첨부 미리보기 — 네트워크 요청 없음'),
+    ('fp-tauri-app-icons', 'fp', '-', 'confluence-studio', 'src-tauri/icons/icon.png', 1, '',
+     'Tauri 번들용 아이콘 65개 PNG — 웹 서빙 자산 아님'),
+    ('fp-speculation-redirect', 'fp', '-', 'developjik.dev', 'vercel.json', 794, '/tags/Speculation-Rules',
+     '전체 코퍼스 Speculation-Rules 2건은 astro.config.mjs:171·vercel.json:794 태그 리다이렉트 문자열'),
+    ('fp-shields-badges', 'fp', '-', 'damon-agent-core', 'sites/index.html', 78, 'img.shields.io',
+     '외부 방패 배지 4개 — 최적화 불가한 서드파티 자산'),
+    ('fp-about-img-eager', 'fp', '-', 'developjik.dev', 'src/pages/about.astro', 64, '<img',
+     '첫 화면 프로필 아바타 — width/height(112) + loading="eager" 명시, 정상 패턴'),
+]
+
+_ev_bad = []
+_verdict = collections.Counter()
+for _cid, _v, _prio, _repo, _rel, _ln, _tok, _note in CANDIDATES:
+    _verdict[_v] += 1
+    _p = ROOT / _repo / _rel
+    if not _p.is_file():
+        _ev_bad.append(f'{_cid}: missing {_repo}/{_rel}')
+        continue
+    if _tok:
+        _ls = _p.read_text(encoding='utf-8', errors='replace').split('\n')
+        if _ln > len(_ls) or _tok not in _ls[_ln - 1]:
+            _ev_bad.append(f'{_cid}: {_repo}/{_rel}:{_ln} != {_tok!r}')
+print()
+print(f'[CITE] candidates {len(CANDIDATES)} | verdicts {dict(sorted(_verdict.items()))} | bad {len(_ev_bad)} {_ev_bad[:5]}')
+for _cid, _v, _prio, _repo, _rel, _ln, _tok, _note in CANDIDATES:
+    print(f'[CITE]   {_v:4} {_prio:2} {_cid} {_repo}/{_rel}:{_ln}')
+
+# ===========================================================================
+# 13) EVIDENCE — 본문 인용 줄 검증
+# ===========================================================================
+EVIDENCE = [
+    ('developjik.dev', 'src/layouts/BaseLayout.astro', 9, 'pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css'),
+    ('developjik.dev', 'src/layouts/BaseLayout.astro', 10, '@fontsource-variable/jetbrains-mono'),
+    ('developjik.dev', 'src/layouts/BaseLayout.astro', 47, '<ClientRouter'),
+    ('developjik.dev', 'src/layouts/BaseLayout.astro', 123, 'IntersectionObserver'),
+    ('developjik.dev', 'src/layouts/BaseLayout.astro', 124, 'IntersectionObserver'),
+    ('developjik.dev', 'src/components/BaseHead.astro', 46, 'is:inline'),
+    ('developjik.dev', 'src/components/BaseHead.astro', 102, 'cloudflareinsights'),
+    ('developjik.dev', 'src/components/BookStage.astro', 107, 'prefers-reduced-motion'),
+    ('developjik.dev', 'src/components/BookStage.astro', 108, 'max-width: 768px'),
+    ('developjik.dev', 'src/components/BookStage.astro', 119, 'if (reduced || mobile || !glOk) return;'),
+    ('developjik.dev', 'src/components/BookStage.astro', 124, "import('three')"),
+    ('developjik.dev', 'src/components/BookStage.astro', 215, 'stage.addEventListener('),
+    ('developjik.dev', 'src/components/BookStage.astro', 226, 'document.hidden'),
+    ('developjik.dev', 'src/components/BookStage.astro', 237, 'visibilitychange'),
+    ('developjik.dev', 'src/components/CommandPalette.astro', 80, '@vite-ignore'),
+    ('developjik.dev', 'src/components/Giscus.astro', 33, "createElement('script')"),
+    ('developjik.dev', 'src/components/Giscus.astro', 35, 's.async = true'),
+    ('developjik.dev', 'src/components/Giscus.astro', 48, 'data-loading'),
+    ('developjik.dev', 'src/pages/about.astro', 64, '<img'),
+    ('developjik.dev', 'src/pages/about.astro', 65, 'github.com/developjik.png'),
+    ('developjik.dev', 'src/pages/index.astro', 206, 'requestAnimationFrame'),
+    ('developjik.dev', 'src/pages/posts/[...slug].astro', 216, 'passive: true'),
+    ('developjik.dev', 'src/pages/posts/[...slug].astro', 263, 'passive: true'),
+    ('developjik.dev', 'astro.config.mjs', 147, '/tags/Suspense'),
+    ('developjik.dev', 'astro.config.mjs', 171, '/tags/Speculation-Rules'),
+    ('developjik.dev', 'src/styles/global.css', 840, 'grid-template-rows var(--dur-base)'),
+    ('developjik.dev', 'src/styles/global.css', 29, '--font-display:'),
+    ('developjik.dev', 'package.json', 32, '@fontsource-variable/jetbrains-mono'),
+    ('developjik.dev', 'package.json', 35, '"pretendard"'),
+    ('developjik.dev', 'vercel.json', 794, '/tags/Speculation-Rules'),
+    ('damon-agent-core', 'sites/index.html', 15, 'preconnect'),
+    ('damon-agent-core', 'sites/index.html', 20, 'three@0.170.0'),
+    ('damon-agent-core', 'sites/index.html', 78, 'img.shields.io'),
+    ('damon-agent-core', 'sites/assets/js/main.mjs', 370, 'passive: true'),
+    ('damon-agent-core', 'sites/assets/js/main.mjs', 389, 'IntersectionObserver'),
+    ('damon-agent-core', 'sites/assets/js/main.mjs', 1003, 'import("three")'),
+    ('damon-agent-core', 'sites/assets/js/main.mjs', 1004, 'OrbitControls.js'),
+    ('damon-agent-core', 'sites/assets/js/main.mjs', 1013, 'renderer.getContext()'),
+    ('damon-agent-core', 'sites/assets/js/main.mjs', 1342, 'initScene();'),
+    ('damon-agent-core', 'sites/assets/css/main.css', 653, 'transition: width 0.45s'),
+    ('damon-agent-core', 'src/ui.html', 1077, '<script'),
+    ('damon-agent-core', 'src/ui.html', 1372, 'relay-client.js'),
+    ('damon-agent-core', 'src/ui.html', 1373, 'hljs.js'),
+    ('damon-agent-core', 'src/ui.html', 1374, 'stream-reveal.js'),
+    ('damon-agent-core', 'src/ui.html', 3197, 'createElement("img")'),
+    ('damon-agent-core', 'src/ui.html', 5360, 'addEventListener("scroll"'),
+    ('damon-agent-core', 'src/ui.html', 5371, 'addEventListener("scroll"'),
+    ('damon-agent-core', 'src/ui.rs', 54, 'pub async fn hljs_js'),
+    ('damon-agent-core', 'src/api.rs', 676, '"/hljs.js"'),
+    ('confluence-studio', 'docs/index.html', 176, 'prefers-reduced-motion'),
+    ('confluence-studio', 'docs/index.html', 302, 'screenshots/editor.png'),
+    ('confluence-studio', 'docs/index.html', 392, 'IntersectionObserver'),
+    ('confluence-studio', 'src/App.tsx', 7, 'PageEditor'),
+    ('confluence-studio', 'src/App.tsx', 209, '<PageEditor'),
+    ('confluence-studio', 'src/components/PageEditor.tsx', 2, '@uiw/react-codemirror'),
+    ('confluence-studio', 'src/components/PageEditor.tsx', 3, '@codemirror/lang-markdown'),
+    ('confluence-studio', 'src/components/PageEditor.tsx', 4, '@codemirror/language-data'),
+    ('confluence-studio', 'src/components/PageEditor.tsx', 5, 'react-markdown'),
+    ('confluence-studio', 'src/components/PageEditor.tsx', 6, 'remark-gfm'),
+    ('confluence-studio', 'src/components/ChatPanel.tsx', 2, 'react-markdown'),
+    ('confluence-studio', 'src/api.ts', 1, '@tauri-apps/api/core'),
+    ('confluence-studio', 'src/components/JobsPanel.tsx', 2, '@tauri-apps/plugin-dialog'),
+    ('confluence-studio', 'src/styles.css', 279, 'transition: width 0.2s'),
+    ('confluence-studio', 'index.html', 22, '/src/main.tsx'),
+    ('confluence-export-desktop', 'vite.config.ts', 15, 'target: "chrome120"'),
+    ('confluence-export-desktop', 'ui/src/ipc.ts', 22, 'import("@tauri-apps/api/core")'),
+    ('confluence-export-desktop', 'ui/src/store.tsx', 110, 'import("@tauri-apps/api/event")'),
+    ('confluence-export-desktop', 'ui/src/screens/JobEditor.tsx', 38, 'import("@tauri-apps/plugin-dialog")'),
+    ('confluence-export-desktop', 'ui/src/run/RunModal.tsx', 87, 'import("@tauri-apps/api/core")'),
+    ('confluence-export-desktop', 'ui/src/run/RunModal.tsx', 230, 'transition-all'),
+    ('ksponco-goldentime', 'index.html', 19, '<link'),
+    ('ksponco-goldentime', 'index.html', 22, 'cdn.jsdelivr.net'),
+    ('ksponco-goldentime', 'index.html', 30, '/src/main.tsx'),
+    ('ksponco-goldentime', 'src/index.css', 81, 'top 0.1s'),
+    ('ksponco-goldentime', 'src/index.css', 287, 'width 0.5s ease'),
+    ('ksponco-goldentime', 'src/index.css', 388, '@keyframes pulse'),
+    ('ksponco-goldentime', 'src/index.css', 398, '@keyframes spin'),
+    ('ksponco-goldentime', 'src/hooks/useParking.ts', 63, 'document.hidden'),
+    ('ksponco-goldentime', 'src/hooks/useParking.ts', 68, 'visibilitychange'),
+    ('agent-lounge', 'web/vite.config.ts', 17, 'sourcemap: false'),
+    ('agent-lounge', 'web/index.html', 23, '/src/main.tsx'),
+    ('agent-lounge', 'web/src/components/MessageRow.tsx', 209, 'loading="lazy"'),
+    ('agent-lounge', 'web/src/components/Composer.tsx', 359, '<img'),
+    ('agent-lounge', 'web/src/lib/image.ts', 109, 'new Image()'),
+    ('agent-lounge', 'public/app/index.html', 20, 'index-RwziuIa5.js'),
+    ('agent-lounge', 'web/src/index.css', 1, '@import "tailwindcss"'),
+    ('damon-chat-desk', 'vite.config.ts', 38, "target: 'es2020'"),
+    ('damon-chat-desk', 'vite.config.ts', 40, 'sourcemap: false'),
+    ('damon-chat-desk', 'index.html', 24, '/src/main.tsx'),
+    ('damon-chat-desk', 'src/lib/viewport.ts', 63, 'requestAnimationFrame'),
+    ('damon-chat-desk', 'src/lib/viewport.ts', 66, ".addEventListener('scroll'"),
+    ('damon-chat-desk', 'src/lib/pwa.ts', 124, 'serviceWorker'),
+    ('damon-chat-desk', 'src/lib/pwa.ts', 133, 'visibilitychange'),
+    ('damon-chat-desk', 'README.md', 122, 'docs/inspector.png'),
+    ('agent-ball', 'vite.config.ts', 15, "outDir: '../../dist/web'"),
+    ('agent-ball', 'src/ui/index.html', 15, '/main.tsx'),
+    ('agent-ball', 'src/server.ts', 70, "import('node:http')"),
+    ('assignment-map', 'web/rollup.config.mjs', 8, "format: 'iife'"),
+    ('assignment-map', 'web/index.html', 29, './assets/app.js'),
+    ('assignment-map', 'web/scripts/build.mjs', 27, '@rollup/plugin-terser'),
+    ('spec-studio', 'apps/web/index.html', 14, '/src/main.tsx'),
+    ('spec-studio', 'apps/web/vite.config.ts', 25, 'sourcemap: true'),
+    ('spec-studio', 'apps/web/src/components/CanvasStage.tsx', 124, '<img'),
+    ('spec-studio', 'apps/web/src/components/OutputModal.tsx', 142, '<img'),
+    ('spec-studio', 'apps/web/src/components/OutputModal.tsx', 152, '<iframe'),
+    ('spec-studio', 'apps/web/src/components/DocPanel.tsx', 743, '<img'),
+    ('spec-studio', 'apps/web/src/App.tsx', 650, "import('@spec-studio/protocol')"),
+    ('skelekit', 'apps/oppboard/src/app.css', 136, 'transition: all 0.1s'),
+    ('skelekit', 'apps/grave-dash/vite.config.ts', 4, "base: './'"),
+    ('skelekit', 'apps/grave-dash/index.html', 11, '/src/main.ts'),
+    ('Classy', 'public/html/capture.html', 9, 'ml5@latest'),
+    ('Classy', 'public/html/capture.html', 12, 'face-api.min.js'),
+    ('Classy', 'public/html/classroom.html', 13, 'RTC_Multiconnection.js'),
+    ('Classy', 'public/html/classroom.html', 14, 'RTC_Socket.js'),
+    ('Classy', 'public/html/index.html', 9, 'axios/0.19.0'),
+    ('Classy', 'public/html/classroom.html', 52, 'service.dongledongle.com'),
+    ('notify-action-hub', 'site/index.html', 148, 'assets/site.js'),
+    ('notify-action-hub', 'site/actions/notify-on-push.html', 130, 'site.js'),
+    ('notify-action-hub', 'notify-on-push/package.json', 7, 'ncc build index.js -o dist'),
+    ('ballroom', 'public/index.html', 134, '<script'),
+    ('agentleak', 'src/browser/extract.ts', 85, 'contentVisibility'),
+    ('confluence-export-desktop', 'tailwind.config.js', 1, "import('tailwindcss').Config"),
+]
+_ev_bad2 = []
+for _repo, _rel, _ln, _tok in EVIDENCE:
+    _p = ROOT / _repo / _rel
+    if not _p.is_file():
+        _ev_bad2.append(f'{_repo}/{_rel}:{_ln} missing file')
+        continue
+    _ls = _p.read_text(encoding='utf-8', errors='replace').split('\n')
+    if _ln > len(_ls) or _tok not in _ls[_ln - 1]:
+        _ev_bad2.append(f'{_repo}/{_rel}:{_ln} != {_tok!r}')
+print(f'[CITE] evidence lines {len(EVIDENCE)} | bad {len(_ev_bad2)} {_ev_bad2[:5]}')
+
+# ===========================================================================
+# 14) [CHECK] — 본문 수치 단언
+# ===========================================================================
+print()
+_checks = [
+    ('pinned 29 verified 29 | tracked 2945 | non-vendor 2728 (files 2712, submodules 16) | buckets prod 1570 test 503 doc 496 script 107 demo 36 | '
+     'code 1395 = 849+442+78+26 | lines 298487 | bytes 12007733',
+     len(REPOS) - len(bad_pin) == 29 and tracked_total == 2945 and sum(buckets.values()) + len(NONFILES) == 2728
+     and sum(buckets.values()) == 2712 and buckets['prod'] == 1570 and buckets['test'] == 503 and buckets['doc'] == 496
+     and buckets['script'] == 107 and buckets['demo'] == 36 and len(CODE) == 1395 and code_b == {'prod': 849, 'test': 442, 'script': 78, 'demo': 26}
+     and code_lines == 298487 and code_bytes == 12007733),
+    ('web targets 14/29 = spa 9 + astro 1 + single-html 2 + static-html 2 | non-web 15',
+     len(WEB_REPOS) == 14 and len(NONWEB_REPOS) == 15 and web_kinds == {'spa': 9, 'astro-site': 1, 'single-html': 2, 'static-html': 2}),
+    ('SPA app entries 11 in 9 repos | built shells 2 | browser source files 294, bytes 2554713',
+     len(APP_ENTRIES) == 11 and len({a[0] for a in APP_ENTRIES}) == 9 and len(BUILT_SHELL) == 2
+     and len(web_files) == 294 and web_bytes == 2554713),
+    ('bundler configs 13 = vite 10 + rollup 1 + astro 1 + tsup 1 | browser configs 12 | node-only 1',
+     len(CONFIGS) == 13 and cfg_kinds == {'vite': 10, 'astro': 1, 'rollup': 1, 'tsup': 1} and len(BROWSER_CONFIGS) == 12),
+    ('manualChunks 0 | rollupOptions 0 | chunkSizeWarningLimit 0 | splitVendorChunkPlugin 0 | modulePreload 0 | assetsInlineLimit 0 | cssCodeSplit 0 | optimizeDeps 0',
+     all(len(re.findall(p, all_cfg_text)) == 0 for p in split_keys.values())),
+    ('sourcemap browser configs true 1 false 3 unset 8 | target chrome120 1 es2020 1 es2022 1 unset 9 | react plugin 7 | tailwind vite 2',
+     dict(sm_vals) == {'-': 8, 'false': 3, 'true': 1} and dict(tgt_vals) == {'-': 9, 'chrome120': 1, 'es2020': 1, 'es2022': 1}
+     and sum(1 for c in CFG_ROWS if c['kind'] == 'vite' and c['react']) == 7
+     and sum(1 for c in CFG_ROWS if c['tailwind']) == 2),
+    ('agent-lounge vite build: JS chunks 1 (244096 raw, 76176 gzip9), CSS 1 (61667, 11462) | modulepreload polyfill True | tracked .map 0',
+     len(_al_js) == 1 and sum(a[3] for a in _al_js) == 244096 and sum(a[4] for a in _al_js) == 76176
+     and len(_al_css) == 1 and sum(a[3] for a in _al_css) == 61667 and sum(a[4] for a in _al_css) == 11462
+     and 'modulepreload' in _al_js_text and len(_map_tracked) == 0),
+    ('damon ui-shell 4 files raw 392329 gzip9 112067 | classy-vendor 3 files 853835 | node-action-bundle 7 files 11739513 (browser 아님)',
+     len(_sh) == 4 and sum(a[3] for a in _sh) == 392329 and sum(a[4] for a in _sh) == 112067
+     and art_bytes['classy-vendor'] == 853835 and len(_nb) == 7 and sum(a[3] for a in _nb) == 11739513),
+    ('browser import( raw 12 | runtime 8 (prod 6, demo 2) in 7 files / 3 repos | type-position 4',
+     len(IMPORT_SITES) == 12 and len(browser_dyn) == 8 and len(browser_dyn_prod) == 6 and len(browser_dyn_demo) == 2
+     and len({(x[0], x[1]) for x in browser_dyn}) == 7 and len({x[0] for x in browser_dyn}) == 3 and len(type_dyn) == 4),
+    ('React.lazy 0 | Suspense browser code 0 (whole-code raw 1 = /tags/Suspense) | defineAsyncComponent 0 | app entries with prod dynamic import 1/11',
+     len(_lazy_hits) == 0 and len(_susp_code) == 0 and len(_susp_anywhere) == 1 and 'astro.config.mjs:147' in _susp_anywhere[0]
+     and len(_async_hits) == 0 and sum(1 for a in APP_ENTRIES if a[0] in apps_with_dyn) == 1 and len(APP_ENTRIES) == 11),
+    ('static third-party 20 packages | codemirror stack 1 file each | react-markdown 2 | three static 0 dynamic 3',
+     len(STATIC_THIRD) == 20 and len(STATIC_THIRD['@uiw/react-codemirror']) == 1 and len(STATIC_THIRD['@codemirror/language-data']) == 1
+     and len(STATIC_THIRD['react-markdown']) == 2 and len(STATIC_THIRD['remark-gfm']) == 2
+     and len(_three_static) == 0 and len(_three_dyn) == 3),
+    ('img tags 13 | loading lazy 1, eager 1, missing 11 | decoding 1 | width/height pair 1 | style width:100% 1 | alt empty 3 | '
+     'srcset 0 | fetchpriority 0 | picture 0 | source 0 | dynamic img 9',
+     IMG_ATTR['total'] == 13 and IMG_ATTR['loading_lazy'] == 1 and IMG_ATTR['loading_eager'] == 1 and IMG_ATTR['loading_missing'] == 11
+     and IMG_ATTR['decoding_present'] == 1 and IMG_ATTR['width_height_pair'] == 1 and IMG_ATTR['style_width_100'] == 1
+     and IMG_ATTR['alt_empty'] == 3 and IMG_ATTR.get('srcset', 0) == 0 and IMG_ATTR.get('fetchpriority', 0) == 0
+     and _pic == 0 and _src_el == 0 and len(DYN_IMG) == 9 and IMG_ATTR.get('alt_missing', 0) == 0),
+    ('img assets 149 files 11009600 B | png 123/8571045 svg 20/2212884 webp 2/113228 ico 4/112443 | docs 26/5645705 uploads 13/2242017 '
+     'profile-svg 10/2201344 app-icons 65/366552 examples 5/336850 web-assets 26/211126 | >=100KB 34 (9144691 B) | width>=2000 8 | README refs 9 (1514925 B)',
+     len(IMG_ASSETS) == 149 and sum(x['size'] for x in IMG_ASSETS) == 11009600
+     and fmt_cnt == {'.png': 123, '.svg': 20, '.ico': 4, '.webp': 2}
+     and {k: fmt_bytes[k] for k in ('.png', '.svg', '.webp', '.ico')} == {'.png': 8571045, '.svg': 2212884, '.webp': 113228, '.ico': 112443}
+     and cat_bytes['docs'] == 5645705 and cat_bytes['uploads'] == 2242017 and cat_bytes['profile-svg'] == 2201344
+     and cat_cnt['app-icons'] == 65 and len(_big) == 34 and sum(x['size'] for x in _big) == 9144691 and len(_wide) == 8
+     and len(README_IMG_REFS) == 9 and sum(x[2] for x in README_IMG_REFS) == 1514925),
+    ('font files 0 | @font-face 0 | font-display descriptor 0 (raw 2 = --font-display) | google fonts 0 | font preload 0 | '
+     'external font css 1 | source font imports 2 | font packages 2',
+     len(_font_files) == 0 and _font_face == 0 and _font_display == 0 and _font_display_raw == 2 and _font_display_var == 2
+     and _google == 0 and _font_preload == 0 and len(_ext_font_css) == 1 and len(_font_imports) == 2 and len(_font_pkgs) == 2),
+    ('html script tags 71 (prod 57 demo 14) classic 54 module 16 importmap 1 | src local 52 inline 11 external 8 | '
+     'where head 28 body 43 | defer 0 async 0 | head-blocking 23 (external 8, Classy 18) | prod module 12',
+     len(SCRIPT_TAGS) == 71 and dict(s_bucket) == {'prod': 57, 'demo': 14} and dict(s_typ) == {'classic': 54, 'module': 16, 'importmap': 1}
+     and dict(s_src) == {'local': 52, 'inline': 11, 'external': 8} and dict(_where) == {'head': 28, 'body': 43}
+     and sum(1 for s in SCRIPT_TAGS if 'defer' in s['flags']) == 0 and sum(1 for s in SCRIPT_TAGS if 'async' in s['flags']) == 0
+     and len(_blocking_head) == 23 and len(_blocking_head_ext) == 8
+     and sum(1 for s in _blocking_head if s['repo'] == 'Classy') == 18
+     and sum(1 for s in SCRIPT_TAGS if s['typ'] == 'module' and s['bucket'] == 'prod') == 12),
+    ('astro scripts 11 | is:inline 2 | astro defer 1 | client:* 0 | ld+json 1 | dynamic script 3 | .async=true 1',
+     len(_astro_script) == 11 and len(_astro_inline) == 2 and len(_astro_defer) == 1
+     and sum(1 for x in _astro_client if x[0] != 'ld+json') == 0 and sum(1 for x in _astro_client if x[0] == 'ld+json') == 1
+     and len(_dyn_script) == 3 and len(_dyn_async) == 1),
+    ('link rel: stylesheet 28 icon 17 apple-touch-icon 6 manifest 5 alternate 3 canonical 1 preconnect 1 sitemap 1 | '
+     'preconnect prod 0 | preload 0 prefetch 0 dns-prefetch 0 modulepreload 0 | speculation 0 (raw 2 strings) | astro-prefetch 0',
+     LINK_RELS.get('stylesheet') == 28 and LINK_RELS.get('icon') == 17 and LINK_RELS.get('apple-touch-icon') == 6
+     and LINK_RELS.get('manifest') == 5 and LINK_RELS.get('alternate') == 3 and LINK_RELS.get('canonical') == 1
+     and LINK_RELS.get('preconnect') == 1 and LINK_RELS.get('sitemap') == 1
+     and sum(1 for x in LINK_ROWS if x[0] == 'preconnect' and x[5] == 'prod') == 0
+     and LINK_RELS.get('preload', 0) == 0 and LINK_RELS.get('prefetch', 0) == 0 and LINK_RELS.get('dns-prefetch', 0) == 0
+     and LINK_RELS.get('modulepreload', 0) == 0
+     and len(re.findall(r'speculationrules|Speculation-Rules', _html_css_text)) == 0
+     and len(re.findall(r'data-astro-prefetch|astro-prefetch', _html_css_text)) == 0),
+    ('loading=lazy img 1 | eager img 1 | IntersectionObserver 9 (prod 5 demo 4) 4 files | rIC 0 | rAF 23 (prod 22 demo 1) 12 files | '
+     'JS prefers-reduced-motion 11 (prod 8) | visibilitychange/document.hidden 31 | scroll 5 passive 2 | wheel/touch 2',
+     _lazy_img == 1 and len(_io) == 9 and sum(1 for x in _io if x[3] == 'prod') == 5 and len({(x[0], x[1]) for x in _io}) == 4
+     and len(_ril) == 0 and len(_raf) == 23 and sum(1 for x in _raf if x[3] == 'prod') == 22 and len({(x[0], x[1]) for x in _raf}) == 12
+     and len(_reduced_js) == 11 and len(_vis) == 31 and len(_scroll) == 5 and sum(1 for x in _scroll if x[6]) == 2
+     and len(_wheel_touch) == 2),
+    ('CSS blocks 36 bytes 571132 | transition decls 101 | animation decls 63 | @keyframes 40 | layout transitions 6 | '
+     'keyframes layout 0 | will-change 0 contain 0 content-visibility 0 | backdrop-filter 28 in 8 files | infinite 35 | '
+     'reduced-motion 10 | tailwind transition-all 1 transform 2 colors 4',
+     len(CSS_BLOCKS) == 36 and css_bytes == 571132 and _tr_decls == 101 and _an_decls == 63 and _kf == 40
+     and len(LAYOUT_TRANS) == 6 and len(KF_LAYOUT) == 0 and _will == 0 and _contain == 0 and _cv == 0
+     and _bf == 28 and len(_bf_files) == 8 and _inf == 35 and _prm_css == 10
+     and _tw_trans.get('transition-all') == 1 and _tw_trans.get('transition-transform') == 2 and _tw_trans.get('transition-colors') == 4),
+    ('candidates 34 = real 17 + fp 17 | bad 0 | evidence 122 | bad 0 | checks 20/20',
+     len(CANDIDATES) == 34 and _verdict == {'real': 17, 'fp': 17} and len(_ev_bad) == 0
+     and len(EVIDENCE) == 122 and len(_ev_bad2) == 0),
+]
+_passed = 0
+for _label, _ok in _checks:
+    _passed += 1 if _ok else 0
+    print(f'[CHECK] {"PASS" if _ok else "FAIL"} — {_label}')
+print(f'[CHECK] TOTAL {_passed}/{len(_checks)} {_passed == len(_checks)}')
+```
+
+## 3. 웹 대상 14곳 vs 비웹 15곳 — SPA 9(앱 11)·Astro 1·단일 HTML 2·정적 HTML 2
+
+29개를 코드로 갈랐습니다. 기준은 **프로덕션 버킷에 브라우저에서 실행되는 UI·사이트가 있는가** 입니다. 결과는 웹 대상 **14/29**, 비웹 **15** 입니다.
+
+| 분류 | 리포 | 신호 |
+| --- | --- | --- |
+| `spa` **9** (앱 엔트리 **11**) | `agent-ball` · `agent-lounge` · `assignment-map` · `confluence-export-desktop` · `confluence-studio` · `damon-chat-desk` · `ksponco-goldentime` · `skelekit` · `spec-studio` | Vite 10 설정 + Rollup 1 설정, `index.html` 엔트리 11개. `skelekit` 은 `apps/grave-dash`·`apps/oppboard`·`template` 3앱 |
+| `astro-site` **1** | `developjik.dev` | `astro.config.mjs` + `.astro` 23파일, MDX 글 60편 |
+| `single-html` **2** | `ballroom` · `damon-agent-core` | 손으로 쓴 단일 HTML UI — `ballroom/public/index.html` 13,546 B(인라인 `<script>` 134행), `damon-agent-core/src/ui.html` 249,774 B(Rust 가 `include_str!` 로 서빙) |
+| `static-html` **2** | `Classy`(아카이브) · `notify-action-hub` | `Classy/public/html` 3페이지, `notify-action-hub/site` 16페이지(actions 7×ko/en + index 2) |
+| 비웹 **15** | `agent-eye` · `agent-ui-guard` · `agentleak` · `developjik` · `developjik-bootcamp-archives` · `developjik-examy-archives` · `harness-bench` · `homebrew-tap` · `livesay` · `mcp-dual` · `plugin` · `plugin-tools` · `proofshot` · `sqlite-graph-mcp` · `streamscope` | 데모 HTML 만 있는 4곳(`agent-ui-guard`·`livesay`·`proofshot`·`streamscope`) + 브라우저 HTML 0인 11곳(CLI·라이브러리·Rust·프로필 자산) |
+
+**앱 엔트리 11개** — `agent-ball/src/ui/index.html:15`(`/main.tsx`), `agent-lounge/web/index.html:23`(`/src/main.tsx`), `assignment-map/web/index.html:29`(`./assets/app.js`, 클래식 1개), `confluence-export-desktop/ui/index.html:23`(`/src/main.tsx`), `confluence-studio/index.html:22`, `damon-chat-desk/index.html:24`, `ksponco-goldentime/index.html:30`, `skelekit/apps/grave-dash/index.html:11`, `skelekit/apps/oppboard/index.html:11`, `skelekit/template/index.html:11`, `spec-studio/apps/web/index.html:14`. 이 중 모듈 스크립트는 10개(전부 `type="module"`)이고 `assignment-map` 만 클래식 IIFE 입니다. `agent-lounge` 는 빌드된 셸 HTML 2개(`public/app/index.html`·`public/index.html`)도 커밋돼 있습니다 — 둘 다 `/app/assets/index-RwziuIa5.js`(:20)를 부릅니다.
+
+**브라우저 소스 규모.** 웹 대상 14곳의 브라우저 파일은 **294개 2,554,713 B** 입니다 — `.astro` 23 · `.html` 24 · `.js` 33 · `.jsx` 22 · `.mjs` 1 · `.ts` 103 · `.tsx` 88. `demo` 버킷의 HTML(데모 사이트·픽스처)은 브라우저 코퍼스에 넣되 `bucket` 으로 표시해 프로덕션 수치와 따로 셉니다. 이 분리가 없으면 `damon-agent-core/sites`(데모 랜딩)의 three 로딩이나 `livesay/demo` 의 스크립트 5개가 프로덕션 지표에 섞입니다.
+
+한계도 분명히 합니다. 정적 분류라서 **런타임에 브라우저가 실제로 내려받는 총 바이트(LCP 리소스, 초기 JS+gzip, 폰트 서브셋)** 는 재지 않습니다. Lighthouse·Core Web Vitals 같은 런타임 측정은 별도 글이 다루는 영역이고, 여기서는 "소스와 커밋된 산출물에서 결정적으로 셀 수 있는 것"만 셉니다.
+
+## 4. 번들·청크 설정 — 설정 13개(브라우저 12), `manualChunks` 0
+
+번들러 설정 파일은 **13개** 입니다 — Vite **10**, Rollup **1**, Astro **1**, tsup **1**. 이 중 `streamscope/tsup.config.ts` 는 `target: 'node20'`(:12)·`platform: 'node'` 라 Node 라이브러리 번들이고, 브라우저 번들러 설정은 **12개** 입니다.
+
+| 설정 파일 | root / base | outDir | sourcemap | target | 특징 |
+| --- | --- | --- | --- | --- | --- |
+| `agent-ball/vite.config.ts` | root `src/ui`(:5), base `./`(:6) | `../../dist/web`(:15) | 미명시 | 미명시 | React 플러그인 |
+| `agent-lounge/web/vite.config.ts` | base `/app/`(:9) | `../public/app`(:15) | `false`(:17) | 미명시 | React + Tailwind Vite |
+| `assignment-map/web/rollup.config.mjs` | — | `dist/assets/app.js`(:8) | `false`(:8) | — | IIFE·단일 파일·babel·terser(`build.mjs:27`) |
+| `confluence-export-desktop/vite.config.ts` | root `ui`(:5) | `dist`(:13) | 미명시 | `chrome120`(:15) | React, Tauri 웹뷰 |
+| `confluence-studio/vite.config.ts` | base `VITE_BASE_PATH ?? "/"`(:10) | 기본(dist) | 미명시 | 미명시 | React, Tauri·GH Pages 공용 |
+| `damon-chat-desk/vite.config.ts` | base `resolveBasePath(...)`(:19) | `dist`(:39) | `false`(:40) | `es2020`(:38) | React + `shellPlugin`(sw.js) |
+| `developjik.dev/astro.config.mjs` | site URL | dist | 미명시 | 미명시 | `mdx(), sitemap(), pagefind()`(:205) · Tailwind Vite |
+| `ksponco-goldentime/vite.config.ts` | base `/ksponco-goldentime/`(:6) | 기본(dist) | 미명시 | 미명시 | React |
+| `skelekit/apps/grave-dash/vite.config.ts` | base `./`(:4) | 기본 | 미명시 | 미명시 | 바닐라 TS |
+| `skelekit/apps/oppboard/vite.config.ts` | base `./` | 기본 | 미명시 | 미명시 | 바닐라 TS |
+| `skelekit/template/vite.config.ts` | base `./` | 기본 | 미명시 | 미명시 | 바닐라 TS |
+| `spec-studio/apps/web/vite.config.ts` | base `VITE_BASE ?? '/'`(:11) | 기본(dist) | **`true`**(:25) | `es2022`(:24) | React |
+| `streamscope/tsup.config.ts` | Node 라이브러리 | — | `true`(:19) | `node20`(:12) | 브라우저 아님 |
+
+**분할 설정은 전부 0입니다.** 13개 설정 전체에서 `manualChunks` **0** · `rollupOptions` **0** · `chunkSizeWarningLimit` **0** · `splitVendorChunkPlugin` **0** · `modulePreload` **0** · `assetsInlineLimit` **0** · `cssCodeSplit` **0** · `optimizeDeps` **0**. Vite 기본 청크 경고선(500kB)을 낮추는 설정도 없습니다. 즉 코드 분할은 **오직 소스의 dynamic `import()` 가 만드는 것 외에는 일어나지 않습니다**(§6). 빌드 옵션으로 명시된 것은 `sourcemap` 4개(true 1·false 3)와 `build.target` 3개, `root`/`base`/`outDir` 정도입니다.
+
+- **sourcemap**: 브라우저 설정 12개 중 명시 `true` **1** — `spec-studio/apps/web/vite.config.ts:25`. `false` **3** — `agent-lounge/web/vite.config.ts:17`, `damon-chat-desk/vite.config.ts:40`, `assignment-map/web/rollup.config.mjs:8`. 나머지 8개는 Vite/Astro 기본값(프로덕션 false). 유일한 `true` 는 GitHub Pages 데모 빌드가 `.map` 까지 함께 배포된다는 뜻입니다(§16 트레이드오프).
+- **target**: `chrome120`(`confluence-export-desktop/vite.config.ts:15`, Tauri WebView), `es2020`(`damon-chat-desk/vite.config.ts:38`), `es2022`(`spec-studio/apps/web/vite.config.ts:24`) 세 곳만 명시, 9곳 미명시(Vite 기본값 `baseline-widely-available` 계열).
+- **base**: 상대 경로 `'./'` 가 4곳(`agent-ball`·`skelekit` 3앱), 서브패스 고정 2곳(`/app/`·`/ksponco-goldentime/`), 환경변수 주입 3곳(`confluence-studio`·`damon-chat-desk`·`spec-studio`).
+- **플러그인**: Vite React 플러그인 **7**곳, `@tailwindcss/vite` **2**곳(`agent-lounge`, `developjik.dev`), 자체 플러그인은 `damon-chat-desk` 의 `shellPlugin`(sw.js 생성) 하나뿐입니다.
+- **Rollup 단독**: `assignment-map` 은 `build.mjs` 에서 rollup 을 직접 호출해 `format: 'iife'`·`file: 'dist/assets/app.js'` 단일 파일로 씁니다(`web/scripts/build.mjs:42`, `web/rollup.config.mjs:8`). terser 로 `drop_console`·`mangle.toplevel` 을 켜고(`web/scripts/build.mjs:27`–`:29`), HTML·CSS 에 `?v=커밋-시각` 쿼리를 붙여 캐시를 깹니다(`:49`). IIFE 단일 번들은 그 자체로 분할 불가한 구조입니다.
+
+## 5. 커밋된 산출물 — agent-lounge JS 1청크 244,096 B(gzip 76,176), damon 셸 392,329 B
+
+빌드 결과를 커밋해 둔 리포가 있어서 **실제 산출물의 바이트**를 잴 수 있습니다. gzip-9 는 `gzip.compress(data, 9, mtime=0)` 로 계산한 결정론적 값(서버 압축 설정과 다를 수 있는 근사)입니다.
+
+| 종류 | 파일 | 원본 B | gzip-9 B |
+| --- | --- | ---: | ---: |
+| `vite-build` | `agent-lounge/public/app/assets/index-RwziuIa5.js` | **244,096** | **76,176** |
+| `vite-build` | `agent-lounge/public/app/assets/index-DVZ6De3-.css` | 61,667 | 11,462 |
+| `join-static` | `agent-lounge/public/join-assets/join.js` | 1,460 | 759 |
+| `join-static` | `agent-lounge/public/join-assets/style.css` | 23,712 | 5,626 |
+| `ui-shell` | `damon-agent-core/src/ui.html` | **249,774** | 66,175 |
+| `ui-shell` | `damon-agent-core/src/hljs.min.js` | 93,348 | 29,233 |
+| `ui-shell` | `damon-agent-core/src/relay-client.js` | 30,001 | 10,022 |
+| `ui-shell` | `damon-agent-core/src/stream-reveal.js` | 19,206 | 6,637 |
+| `classy-vendor` | `Classy/public/js/face-api.min.js` | **586,845** | 140,346 |
+| `classy-vendor` | `Classy/public/js/RTC_Multiconnection.js` | 166,798 | 29,875 |
+| `classy-vendor` | `Classy/public/js/RTC_Socket.js` | 100,192 | 21,754 |
+| `classy-local` | `Classy/public/js/classroom.js` | 8,121 | 2,351 |
+| `classy-local` | `Classy/public/js/capture.js` | 655 | 405 |
+| `classy-local` | `Classy/public/js/index.js` | 974 | 500 |
+| `classy-local` | `Classy/public/js/toKorChars.js` | 1,647 | 782 |
+| `node-action-bundle` | `notify-action-hub/notify-on-push/dist/index.js`(대표) | 1,686,094 | 392,701 |
+
+합계는 이렇습니다 — **`vite-build` 2파일 305,763 B(87,638 gzip-9)**, **`ui-shell` 4파일 392,329 B(112,067)**, `classy-vendor` 3파일 853,835 B(191,975), `classy-local` 4파일 11,397 B(4,038), `join-static` 2파일 25,172 B(6,385), **`node-action-bundle` 7파일 11,739,513 B(2,723,105)**. 마지막 항목이 웹 페이로드처럼 보이면 안 됩니다 — `notify-on-push/package.json:7` 의 `ncc build index.js -o dist` 가 만든 GitHub Action(Node) 번들이고 브라우저가 받지 않습니다. 추적되는 `.map` 파일은 **0** 입니다.
+
+- **agent-lounge** — Vite 빌드가 **JS 청크 1개 + CSS 1개** 입니다. 244,096 B 는 Vite 의 500kB 경고선 아래이지만, 분할이 전혀 없는 단일 청크라 라우트·탭 전환에도 추가 다운로드가 없고 대신 첫 로드가 전부입니다. 번들 앞머리에는 Vite 의 **modulepreload 폴리필이 포함돼 있습니다**(`modulepreload` 문자열 존재). 청크가 하나라 실제 `modulepreload` 링크는 HTML 에 없습니다.
+- **damon-agent-core** — `src/ui.html` 249,774 B 짜리 단일 HTML 안에 CSS·JS 가 인라인으로 들어 있고, 바깥 스크립트 3개(`relay-client.js` 30,001·`hljs.js` 93,348·`stream-reveal.js` 19,206, `src/ui.html:1372`–`:1374`)를 더합니다. `hljs.js` 는 파일이 아니라 Rust 가 `include_str!("hljs.min.js")` 로 `/hljs.js` 경로에 서빙하는 것(`src/ui.rs:54`, `src/api.rs:676`)입니다. 합계 392,329 B(112,067 gzip-9)로, 프레임워크 런타임 없이 채팅 UI 전체를 이 크기에 담았습니다.
+- **Classy** — 아카이브. `face-api.min.js` 586,845 B(140,346 gzip-9)와 webrtc 관련 vendored 2파일이 853,835 B 를 차지합니다. 앱 코드 자체(`classy-local` 4파일)는 11,397 B 로 작습니다.
+
+## 6. 코드 스플리팅 — 브라우저 동적 import 8(프로덕션 6), `React.lazy` 0, 앱 11개 중 10개가 0
+
+**브라우저 소스의 `import(` 원문 12곳** 중 주석을 지우고 타입 위치를 빼면 **런타임 8곳(프로덕션 6·데모 2)** 이고, 7파일·3리포에 퍼져 있습니다.
+
+| 위치 | bucket | 지정자 | 쓰임 |
+| --- | --- | --- | --- |
+| `confluence-export-desktop/ui/src/ipc.ts:22` | prod | `@tauri-apps/api/core` | `invoke` 를 호출 시점에 로드 |
+| `confluence-export-desktop/ui/src/store.tsx:110` | prod | `@tauri-apps/api/event` | `listen` 이벤트 등록 시 로드 |
+| `confluence-export-desktop/ui/src/screens/JobEditor.tsx:38` | prod | `@tauri-apps/plugin-dialog` | 파일 선택창 열 때 로드 |
+| `confluence-export-desktop/ui/src/run/RunModal.tsx:87` | prod | `@tauri-apps/api/core` | `Channel` 생성 시 로드 |
+| `developjik.dev/src/components/BookStage.astro:124` | prod | `three` | WebGL 가드 통과 뒤 로드 |
+| `developjik.dev/src/components/CommandPalette.astro:80` | prod | 변수(`pfUrl` = `/pagefind/pagefind.js`) | 검색 팔레트 첫 열림에 로드 |
+| `damon-agent-core/sites/assets/js/main.mjs:1003` | demo | `three` | 부팅 시 무조건(§16 후보) |
+| `damon-agent-core/sites/assets/js/main.mjs:1004` | demo | `three/addons/controls/OrbitControls.js` | 같은 시점 |
+
+타입 위치 4곳은 `agent-lounge/web/src/hooks/useWorkspace.ts:55`–`:56`(반환 타입 `Promise<import("../lib/types.js").CreatedInvite>`), `damon-chat-desk/src/lib/desk.ts:110`(`import('./rpc').SocketFactory`), `spec-studio/apps/web/src/App.tsx:650`(`import('@spec-studio/protocol').RichBlockData`)입니다. 이들은 컴파일 시점에 지워지므로 번들에 영향을 주지 않습니다.
+
+- **`React.lazy` 0 · `lazy(() => ...)` 0 · `Suspense` 0 · `defineAsyncComponent` 0.** `Suspense` 는 원문 전체에서 1건 잡히는데 `developjik.dev/astro.config.mjs:147` 의 `'/tags/Suspense'` 리다이렉트 **문자열**입니다(브라우저 코드 0).
+- **앱 엔트리 11개 중 프로덕션 동적 import 가 있는 앱은 `confluence-export-desktop` 하나(1/11)** 입니다. 나머지 10개 앱 엔트리의 초기 번들은 정적 import 그래프 전체입니다.
+- **정적 서드파티 import 는 20패키지** — `lucide-react` 가 19파일에 가장 넓게 퍼져 있고, 그다음이 `react-router-dom` 3파일(`ksponco-goldentime/src/main.tsx`·`pages/Guide.tsx`·`pages/Home.tsx`), `react-markdown`·`remark-gfm` 각 2파일(`confluence-studio/src/components/PageEditor.tsx:5`–`:6`, `ChatPanel.tsx:2`)입니다.
+- **가장 무거운 정적 체인은 `confluence-studio` 의 에디터 스택.** `App.tsx:7` 이 `PageEditor` 를 정적 import 하고, `PageEditor.tsx:2`–`:6` 이 `@uiw/react-codemirror`·`@codemirror/lang-markdown`·`@codemirror/language-data`·`react-markdown`·`remark-gfm` 을 정적 import 합니다. `@codemirror/language-data` 는 다수 언어 모드를 끌어오는 패키지고, 이 체인이 초기 번들에 그대로 들어갑니다. 같은 리포가 `@tauri-apps/api`(`src/api.ts:1`–`:2`)와 `@tauri-apps/plugin-dialog`(`src/components/JobsPanel.tsx:2`)도 정적으로 들입니다 — 형제 앱 `confluence-export-desktop` 이 같은 API 를 4곳에서 동적 import 하는 것과 대조됩니다.
+- **`three` 는 정적 0·동적 3.** `developjik.dev` 는 `dependencies` 에 `three ^0.187.0` 을 두고도 `BookStage.astro:124` 에서만 동적 import 하며 그 앞에서 `prefers-reduced-motion`(:107)·모바일(:108)·WebGL 가드(:112)를 통과해야 로드합니다. 반면 `damon-agent-core/sites/assets/js/main.mjs` 는 `initScene()` 을 부팅 때 무조건 호출(:1342)해 1003–1004행의 three·OrbitControls 를 먼저 받은 뒤 WebGL 을 확인(:1013)합니다.
+
+## 7. `<img>` 태그 13개 — lazy 1·eager 1·미지정 11, width/height 1, srcset 0
+
+브라우저 소스(프로덕션 9·데모 4)의 `<img>` 태그는 **13개** 입니다.
+
+| 위치 | bucket | loading | decoding | width/height | 비고 |
+| --- | --- | --- | --- | --- | --- |
+| `agent-lounge/web/src/components/MessageRow.tsx:209` | prod | **lazy** | **async** | — | 채팅 첨부 이미지 — 유일한 lazy+decoding |
+| `agent-lounge/web/src/components/Composer.tsx:359` | prod | — | — | — | `src={img.preview}` — dataURL/blob 미리보기 |
+| `developjik.dev/src/pages/about.astro:64` | prod | **eager** | — | **112×112** | 첫 화면 프로필 아바타 — 유일한 치수 속성 |
+| `confluence-studio/docs/index.html:188` | prod | — | — | — | `icon.png`, `alt=""` |
+| `confluence-studio/docs/index.html:302` | prod | — | — | style `width:100%` | `screenshots/editor.png` 2880×1800 PNG 245,911 B |
+| `confluence-studio/docs/index.html:381` | prod | — | — | — | `icon.png` 20×20 (`style`), `alt=""` |
+| `spec-studio/apps/web/src/components/CanvasStage.tsx:124` | prod | — | — | — | `src={screen.ref.value}`, `alt=""` |
+| `spec-studio/apps/web/src/components/DocPanel.tsx:743` | prod | — | — | — | `src={screen.ref.value}` |
+| `spec-studio/apps/web/src/components/OutputModal.tsx:142` | prod | — | — | — | `src={active.dataUrl}` dataURL 미리보기 |
+| `damon-agent-core/sites/index.html:77`–`:80` | demo | — | — | — | GitHub Actions·shields.io 배지 SVG 4개 |
+
+집계하면 — `loading="lazy"` **1**(1/13) · `eager` **1** · 미지정 **11** · `decoding` **1** · `width`+`height` 쌍 **1** · `style="width:100%"` **1** · `alt` 누락 **0** · 장식용 `alt=""` **3** · `srcset` **0** · `sizes` **0** · `fetchpriority` **0** · `<picture>` **0** · `<source>` **0**. 태그 밖의 동적 생성은 **9곳** — `new Image()` 6곳(`agent-lounge/web/src/lib/image.ts:109`, `skelekit` 3앱 `src/core/assets.ts:64`, `spec-studio` `src/model/image.ts:22`·`src/model/overlay.ts:14`)과 `document.createElement("img")` 3곳(`damon-agent-core/src/ui.html:3197`·`:3373`·`:5796`)입니다.
+
+해석은 조심해야 합니다. **미지정 11개 중 넷(`Composer.tsx:359`·`CanvasStage.tsx:124`·`OutputModal.tsx:142`·`DocPanel.tsx:743`)은 이미 메모리에 있는 dataURL/blob 이거나 로컬에서 로드된 캔버스 이미지**라서 `loading="lazy"` 가 아무것도 절약하지 못합니다. 정적 파일을 부르는 `<img>` 는 `confluence-studio/docs/index.html:302`(2880×1800 PNG)와 배지 SVG 4개뿐이고, 그래서 **실제 개선 대상은 사실상 그 한 장**입니다(§16). `width`/`height` 속성은 글자 크기·CLS 관점에서 문서 히어로 이미지(`docs/index.html:302`)처럼 CSS 로만 크기를 정하는 이미지에 여전히 의미가 있습니다. `about.astro:64` 처럼 첫 화면 이미지에 `eager` + 치수 + `alt` 를 명시한 것은 정석입니다.
+
+## 8. 이미지 자산 149개 11,009,600 B — PNG 123·WebP 2·AVIF 0, docs 26개 5.65MB
+
+비벤더 이미지 파일은 **149개 11,009,600 B** 입니다.
+
+| 포맷 | 개수 | 바이트 |
+| --- | ---: | ---: |
+| `.png` | **123** | **8,571,045** |
+| `.svg` | 20 | 2,212,884 |
+| `.webp` | **2** | 113,228 |
+| `.ico` | 4 | 112,443 |
+| `.avif` | **0** | 0 |
+| `.jpg`/`.jpeg`/`.gif` | 0 | 0 |
+
+| 카테고리 | 개수 | 바이트 | 비고 |
+| --- | ---: | ---: | --- |
+| `docs` | **26** | **5,645,705** | README·GitHub Pages 스크린샷 — damon-chat-desk 11개 3,535,451 · confluence-studio 5개 909,674 · agent-ball 2개 554,926 · skelekit 5개 395,509 · ksponco 1개 136,917 · damon-agent-core 2개 113,228(WebP) |
+| `uploads` | 13 | 2,242,017 | `Classy/public/uploads` 사용자 업로드 데이터 |
+| `profile-svg` | 10 | 2,201,344 | `developjik/profile-3d-contrib` 프로필 README SVG |
+| `app-icons` | **65** | 366,552 | Tauri 번들 아이콘(`src-tauri/icons`·android·ios) |
+| `examples` | 5 | 336,850 | `proofshot/examples` 스크린샷 픽스처 |
+| `web-assets` | 26 | 211,126 | 실제 웹 앱이 서빙하는 아이콘·og 이미지·파비콘 |
+| `plugin-assets` | 3 | 930 | plugin-eval SVG |
+| `other` | 1 | 5,076 | `developjik/assets/banner.svg` |
+
+**100KB 이상이 34개(9,144,691 B)**, 폭 2000px 이상이 **8개** — 전부 2880×1800 PNG 입니다: `damon-chat-desk/docs/inspector.png` 629,044 · `inspector-grouped.png` 606,452 · `scenarios.png` 354,620 · `command-palette.png` 289,836, 그리고 `confluence-studio/docs/screenshots/editor.png` 245,911 · `preview.png` 232,241 · `chat.png` 226,472 · `jobs.png` 199,386. 상위 목록에는 `agent-ball/docs/detail.png` 309,310(1280×800)·`board.png` 245,616(1280×811), `damon-chat-desk/docs/compare.png` 469,311(1600×1000)·`daemon.png` 386,460(1600×1000) 도 있습니다. README 가 로컬 파일로 부르는 이미지는 9개 1,514,925 B(그중 docs/examples 8개)입니다 — README 이미지는 GitHub 이 프록시하므로 `loading` 이나 포맷을 우리가 통제할 수 없지만, 원본 파일 크기는 저장소와 뷰어 모두에 그대로 부담이 됩니다.
+
+한편 **웹 앱이 실제로 서빙하는 자산(`web-assets`)은 26개 211,126 B** 뿐입니다 — `assignment-map/web/og-image.png` 56,610, `ksponco-goldentime/public/og-image.png` 20,979, `agent-lounge` 아이콘 3개 28,135, `damon-chat-desk` 아이콘 5개 13,523 등. `damon-agent-core` docs 의 WebP 2개(`docs/assets/damon-chat-desk.webp` 63,346·`damon-home.webp` 49,882, 1400×724)는 이 코퍼스에 **딱 2개뿐인 WebP** 입니다. AVIF 는 0개입니다.
+
+## 9. 폰트 로딩 — 파일 0·`@font-face` 0, npm 패키지 2·외부 CDN CSS 1
+
+- 추적되는 폰트 파일(`.woff`·`.woff2`·`.ttf`·`.otf`·`.eot`): **0**.
+- CSS 코퍼스(36블록)의 `@font-face` **0**, `font-display` 기술자 **0**, Google Fonts 참조 **0**, 폰트 `preload` **0**.
+- `font-display:` 정규식은 원문에서 2건 잡히는데 둘 다 `--font-display:` CSS 변수(`developjik.dev/src/styles/global.css:29` 등)입니다 — `(?<![-\w])` 로 걸러 실제 기술자는 **0**.
+- 폰트는 두 방식으로만 들어옵니다.
+
+| 방식 | 위치 | 내용 |
+| --- | --- | --- |
+| npm 패키지 CSS import 2개 | `developjik.dev/src/layouts/BaseLayout.astro:9` · `:10` | `pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css` · `@fontsource-variable/jetbrains-mono` — `developjik.dev/package.json:35`(`pretendard ^1.3.9`)·`:32`(`@fontsource-variable/jetbrains-mono ^5.2.0`) devDependencies |
+| 외부 CDN CSS 1개 | `ksponco-goldentime/index.html:19`–`:23` | `<link rel="stylesheet" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">` |
+
+`@font-face` 가 0인 것은 "폰트를 안 쓴다"가 아니라 **폰트 정의가 `node_modules` 패키지 안에 있어 저장소에 없다**는 뜻입니다. `developjik.dev` 는 Pretendard 의 variable **dynamic-subset** CSS(유니코드 범위별로 쪼개 브라우저가 필요한 서브셋만 받는 방식)를 npm 에서 가져와 자기 도메인으로 번들하고 `@fontsource-variable/jetbrains-mono` 도 같은 방식이라, 외부 폰트 도메인이 **0개** 입니다. 반대로 `ksponco-goldentime` 은 같은 Pretendard 를 jsDelivr 에서 렌더 차단 CSS 로 불러오면서 그 호스트(`cdn.jsdelivr.net`)로의 `preconnect` 가 없습니다 — 이 코퍼스에서 **프로덕션 `preconnect` 가 0** 인 상태와 겹치는 지점입니다.
+
+## 10. 스크립트 로딩 — `<script>` 71개, 클래식 54·module 16(프로덕션 12), 헤드 차단 23(Classy 18)
+
+HTML(`.html`)의 `<script>` 태그는 **71개** — 버킷 prod 57·demo 14입니다.
+
+| 유형 | 수 | 메모 |
+| --- | ---: | --- |
+| classic | **54** | src local 52·inline 11·external 8 합계 71 중 나머지 |
+| module | **16** | prod **12** · demo 4(데모 3 + damon sites 1) |
+| importmap | **1** | `damon-agent-core/sites/index.html:17`–`:24` — three@0.170.0 |
+| 위치 | head 28 · body 43 | `</head>` 기준 |
+| `defer` / `async` 속성 | **0 / 0** | HTML 에는 없음 |
+
+**헤드 차단 스크립트 23개.** `src` 를 가진 클래식 스크립트가 `</head>` 앞에 있고 `defer`/`async` 도 없는 경우입니다. 23개 중 **18개가 아카이브 `Classy`** — `classroom.html:9`–`:17`(9개), `capture.html:9`–`:14`(6개), `index.html:9`–`:11`(3개)이고, 외부 스크립트 **8개**가 전부 여기 있습니다(`unpkg.com/ml5@latest/dist/ml5.min.js` ×2, 카카오 SDK ×3, `unpkg.com/axios` ×2, `cdnjs` axios 0.19.0 ×1). 나머지 5개는 `livesay/demo` 의 데모 페이지입니다. 특히 `ml5@latest` 는 **버전 고정도 안 된 CDN URL** 이라 로딩 성능과 공급망 위험이 같이 걸립니다.
+
+**Astro 는 깨끗합니다.** `developjik.dev` 의 `.astro` `<script>` **11개**는 번들 대상 8개 + `is:inline` 2개(`BaseHead.astro:46` 테마 깜빡임 방지 스크립트, `:102` 조건부 Cloudflare beacon — `defer`) + JSON-LD 1개(`type="application/ld+json"`)이고, **`client:*` 아일랜드 지시자는 0** 입니다. `ClientRouter`(`BaseLayout.astro:47`)를 쓰지만 `data-astro-prefetch` 는 0개입니다.
+
+**동적 주입 3곳.** `createElement("script")` 가 `developjik.dev/src/components/Giscus.astro:33`(댓글 스크립트, `:35` `s.async = true`, `:48` `data-loading="lazy"`)과 `Classy/public/js/RTC_Socket.js:1732`·`RTC_Multiconnection.js:1628`(vendored)에 있습니다. `.async = true` 는 Giscus 한 곳뿐입니다.
+
+## 11. 리소스 힌트 — preconnect 1(데모)·preload 0·prefetch 0·modulepreload 정적 0
+
+HTML+Astro 템플릿(prod+demo)의 `<link rel>` 분포입니다 — `stylesheet` 28 · `icon` 17 · `apple-touch-icon` 6 · `manifest` 5 · `alternate` 3 · `canonical` 1 · `sitemap` 1 · **`preconnect` 1**.
+
+- `preconnect` **1** 은 데모 사이트 `damon-agent-core/sites/index.html:15` 의 `https://cdn.jsdelivr.net`(three 용)뿐이고, **프로덕션은 0** 입니다. 유일한 외부 폰트 CSS(`ksponco-goldentime/index.html:19`)의 호스트도 `cdn.jsdelivr.net` 인데 그 페이지엔 `preconnect` 가 없습니다.
+- `preload` **0**, `prefetch` **0**, `dns-prefetch` **0**, `modulepreload` 정적 링크 **0**, `speculationrules` **0**(전체 원문 2건은 `developjik.dev/astro.config.mjs:171`·`vercel.json:794` 의 태그 리다이렉트 문자열), `data-astro-prefetch` **0**.
+- **Vite 모듈프리로드 폴리필**은 `agent-lounge` 의 커밋된 번들 안에 있습니다(청크가 1개라 `<link rel="modulepreload">` 태그는 생기지 않음).
+- `manifest` **5** — `agent-lounge` 3개 HTML(`web/index.html:10` 포함), `damon-chat-desk/index.html:14`, `ksponco-goldentime/index.html:25`. PWA 아이콘만 있고 매니페스트의 `preload`·`screenshots` 최적화는 다루지 않습니다.
+
+이 코퍼스의 외부 서브리소스가 워낙 적어(외부 스크립트 8개는 전부 Classy, 외부 폰트 CSS 1개는 ksponco, Giscus·Cloudflare beacon 은 비동기/지연 주입) `preconnect`·`preload` 가 비어 있는 것은 대부분 정상입니다. 진짜 신호는 **"외부 호스트가 있는데 `preconnect` 가 없다"** 인 `ksponco-goldentime` 한 곳입니다.
+
+## 12. 지연 로딩·관찰자 — lazy 1, IntersectionObserver 9(프로덕션 5), rAF 23, scroll passive 2/5
+
+- `loading="lazy"` 이미지 **1**(`agent-lounge/web/src/components/MessageRow.tsx:209`), `eager` 1(`about.astro:64`), `data-loading` lazy 2건은 둘 다 Giscus(주석 1 + 속성 `Giscus.astro:48`)입니다.
+- `IntersectionObserver` **9사이트(프로덕션 5·데모 4), 4파일** — `confluence-studio/docs/index.html:392`·`:393`(스크롤 등장), `damon-agent-core/sites/assets/js/main.mjs:389`·`:398`·`:419`·`:420`, `developjik.dev/src/components/BookStage.astro:227`, `BaseLayout.astro:123`·`:124`(`[data-reveal]` 등장).
+- `requestIdleCallback` **0**.
+- `requestAnimationFrame` **23사이트(프로덕션 22·데모 1), 12파일** — 블로그 읽기 진행률·목차 스파이(`[...slug].astro` 2곳), `BookStage` 렌더 루프, 블로그 카운터 틱(`index.astro:206`), `damon-chat-desk/src/lib/viewport.ts:63`(VisualViewport 값을 CSS 변수로), `agent-lounge` Composer autoSize, `skelekit` 고정 타임스텝 게임 루프 3앱 등.
+- `prefers-reduced-motion` 은 JS/마크업 **11**(프로덕션 8) + CSS **10** — 모션 최소화 설정을 코드에서 확인하는 자리가 적지 않습니다.
+- `visibilitychange`·`document.hidden` **31사이트** — `ksponco-goldentime` 폴링(`src/hooks/useParking.ts:63`·`:68`, `useRecent.ts`), `BookStage.astro:226`·`:237`(탭이 숨으면 렌더 루프 중단), `damon-chat-desk/src/lib/pwa.ts:133`, `assignment-map/web/src/lib/freshness.js:13`–`:14` 등 **탭 숨김 시 일을 멈추는 코드가 많습니다**.
+- scroll 리스너 **5**(passive **2**) — passive 인 2개는 블로그 읽기 진행률·목차 스파이(`developjik.dev/src/pages/posts/[...slug].astro:216`·`:263`, `{ passive: true, signal }`). 나머지 3개는 `damon-agent-core/src/ui.html:5360`(input 포커스 고스트 스크롤 동기)·`:5371`(log 스틱)와 `damon-chat-desk/src/lib/viewport.ts:66` 입니다. 마지막은 **`window` 가 아니라 `VisualViewport` 의 리스너**이고 rAF 로 병합하므로 "non-passive 스크롤 = 잰크" 오탐입니다(§14).
+- wheel/touch 리스너 **2**, 둘 다 non-passive — `BookStage.astro:215`(드래그 회전의 휠 줌에 `preventDefault`), `skelekit` `grave-dash/src/game.ts:200`(터치 게임의 스크롤 차단). 둘 다 기본 동작을 막아야 하는 정당한 경우입니다.
+
+## 13. CSS 모션 — `transition` 101·`@keyframes` 40, 레이아웃 속성 전환 6·키프레임 레이아웃 0
+
+CSS 코퍼스는 `.css` 파일 + `.astro`/`.html` 의 `<style>` 블록 **36개 571,132 B** 입니다. `transition` 선언 **101**, `animation` 선언 **63**, `@keyframes` **40**.
+
+전환 속성 상위는 `border-color` 35 · `background` 33 · `transform` 32 · `color` 29 · `opacity` 19 · `box-shadow` 11 · `background-color` 6 · `filter` 5 이고, **레이아웃을 건드리는 전환은 6개** 입니다.
+
+| 위치 | 속성 | 값 | 판단 |
+| --- | --- | --- | --- |
+| `ksponco-goldentime/src/index.css:287` | `width` | `width 0.5s ease` | 히어로 게이지 채움 — 레이아웃. `scaleX`(transform)로 대체 가능 |
+| `ksponco-goldentime/src/index.css:81` | `top` | `top 0.1s` | skip-link 포커스 시만 — minor |
+| `confluence-studio/src/styles.css:279` | `width` | `width 0.2s` | progress-fill — minor |
+| `damon-agent-core/sites/assets/css/main.css:653` | `width` | `width 0.45s cubic-bezier(...)` | wt-progress — minor |
+| `developjik.dev/src/styles/global.css:840` | `grid-template-rows` | `grid-template-rows var(--dur-base) var(--ease-out)` | 모바일 메뉴 `0fr→1fr` 높이 전환 — 의도적(링크는 `opacity`/`transform` 스태거) |
+| `skelekit/apps/oppboard/src/app.css:136` | `all` | `all 0.1s` | filter-chip — 모든 속성 대상, `color`/`border-color` 명시가 안전 |
+
+- `@keyframes` 안에 레이아웃 속성(`width`·`height`·`top`·`left`·`margin`·`padding`·`font-size`·`line-height`)을 쓰는 경우 **0** — 키프레임은 transform·opacity 중심입니다(예: `ksponco-goldentime/src/index.css:388` `pulse` opacity, `:398` `spin` transform).
+- `will-change` **0** · `contain` **0** · `content-visibility` **0**.
+- `backdrop-filter` **28**(8파일) — GPU 비용이 큰 속성입니다. `damon-agent-core/src/ui.html` 12, `sites/assets/css/main.css` 6, `developjik.dev/src/styles/global.css` 5 등. 개별적으로는 정상적인 유리 효과이지만 개수가 많은 편입니다.
+- `infinite` 애니메이션 **35**, `prefers-reduced-motion` 블록 **10**.
+- Tailwind 모션 유틸리티도 셉니다 — `transition-all` **1**(`confluence-export-desktop/ui/src/run/RunModal.tsx:230`, 진행 바), `transition-transform` 2, `transition-colors` 4. `transition-all`은 위 6개 레이아웃 전환과 같은 부류(모든 속성 대상)입니다.
+- Tailwind `@import "tailwindcss"` 는 `developjik.dev/src/styles/global.css:1`, `agent-lounge/web/src/index.css:1`, `confluence-export-desktop/ui/src/styles/global.css:1` 세 곳.
+
+## 14. 결함 후보와 오탐 — 34건 검토, 실제 17·오탐 17
+
+정규식이 뱉은 신호를 코드로 확인해 판정했습니다. `[CITE]` 출력이 그대로 이 표입니다.
+
+**실제 개선 후보 17건**
+
+| # | 우선 | 위치 | 내용 |
+| --- | --- | --- | --- |
+| 1 | P1 | `damon-agent-core/sites/assets/js/main.mjs:1342` | `initScene()` 이 부팅 때 무조건 실행 → `:1003`–`:1004` three@0.170 CDN import 가 WebGL 검사(`:1013`)보다 먼저 옵니다. 저사양·모션 최소화·모바일에서도 받습니다 |
+| 2 | P1 | `confluence-studio/src/App.tsx:7` | `PageEditor` 정적 import → `PageEditor.tsx:2`–`:6` CodeMirror 스택·react-markdown·remark-gfm 이 초기 번들에 |
+| 3 | P2 | `confluence-studio/docs/index.html:302` | 2880×1800 PNG 245,911 B · `width:100%` · `loading`/`decoding`/치수 없음 · PNG(WebP/AVIF 아님) |
+| 4 | P2 | `ksponco-goldentime/index.html:19` | `cdn.jsdelivr.net`(:22) Pretendard CSS 를 렌더 차단 `<link rel="stylesheet">` 로 로드, `preconnect` 없음 |
+| 5 | P2 | `confluence-studio/src/api.ts:1` | 웹 데모 번들에 `@tauri-apps/api`·`plugin-dialog` 정적 import(`api.ts:1`–`:2`, `JobsPanel.tsx:2`) — `confluence-export-desktop` 은 4곳 동적 |
+| 6 | P2 | `spec-studio/apps/web/vite.config.ts:25` | 프로덕션 빌드 `sourcemap: true` — `.map` 배포 크기·소스 노출 트레이드오프 |
+| 7 | P2 | `ksponco-goldentime/src/index.css:287` | hero 게이지 `transition: width 0.5s ease` — 레이아웃 속성 |
+| 8 | P3 | `agent-lounge/public/app/index.html:20` | Vite 산출물 JS 단일 청크 244,096 B(76,176 gzip-9)·CSS 61,667 B(11,462) — 앱 11개 중 10개가 동적 import 0 |
+| 9 | P3 | `ksponco-goldentime/src/index.css:81` | skip-link `transition: top 0.1s` — minor |
+| 10 | P3 | `developjik.dev/src/styles/global.css:840` | 모바일 메뉴 `grid-template-rows` 전환 — 의도적, height 대안은 JS 측정 비용 |
+| 11 | P3 | `confluence-studio/src/styles.css:279` | progress-fill `transition: width 0.2s` — minor |
+| 12 | P3 | `skelekit/apps/oppboard/src/app.css:136` | `transition: all 0.1s` |
+| 13 | P3 | `damon-agent-core/sites/assets/css/main.css:653` | `.wt-progress i` `transition: width 0.45s` — minor |
+| 14 | P3 | `confluence-export-desktop/ui/src/run/RunModal.tsx:230` | Tailwind `transition-all`(진행 바) |
+| 15 | P3 | `damon-agent-core/src/ui.html:5360` | 내부 스크롤 컨테이너(input·log)에 passive 없는 scroll 리스너 2개(`:5371`도) |
+| 16 | P3 | `damon-chat-desk/README.md:122` | README 가 부르는 `docs/inspector.png` 629,044 B(2880×1800) 등 100KB+ docs PNG 다수 |
+| 17 | P3 | `Classy/public/html/classroom.html:9` | (아카이브) 3페이지 18개 클래식 헤드 스크립트 · 외부 8개(unpkg `ml5@latest` 포함) · `face-api.min.js` 586,845 B |
+
+**오탐 17건**
+
+| # | 위치 | 왜 오탐인가 |
+| --- | --- | --- |
+| 1 | `developjik.dev/astro.config.mjs:147` | `Suspense` 정규식 1건은 `'/tags/Suspense'` 301 리다이렉트 문자열 — 브라우저 코드 0 |
+| 2 | `agentleak/src/browser/extract.ts:85` | `cs.contentVisibility` 를 읽는 스캔 코드 — CSS `content-visibility` 사용 아님(0) |
+| 3 | `confluence-export-desktop/tailwind.config.js:1` | JSDoc `@type {import('tailwindcss').Config}` — 주석 마스킹으로 제거, 런타임 import 아님 |
+| 4 | `damon-agent-core/src/ui.rs:54` | `ui.html:1373` 의 `hljs.js` 는 파일이 아니라 Rust 가 `include_str!("hljs.min.js")` 로 서빙(`src/api.rs:676`) |
+| 5 | `notify-action-hub/notify-on-push/package.json:7` | `dist/index.js` 7개(11.7MB)는 `ncc build` Node GitHub Action 번들 — 브라우저 페이로드 아님 |
+| 6 | `damon-chat-desk/src/lib/viewport.ts:66` | scroll 리스너 대상이 `VisualViewport`(window 아님)이고 rAF 로 병합 |
+| 7 | `developjik.dev/src/components/BookStage.astro:119` | `three` 는 dependencies 에 있지만 reduced/mobile/WebGL 가드 뒤 동적 import(`:124`)로만 로드 |
+| 8 | `Classy/public/uploads/최인제.png` | 810,710 B PNG 는 사용자 업로드 **데이터** — 빌드 자산 아님 |
+| 9 | `developjik/profile-3d-contrib/profile-night-rainbow.svg` | 222~260KB SVG 는 GitHub 프로필 README 용 — 웹사이트 페이로드 아님 |
+| 10 | `developjik.dev/src/styles/global.css:29` | `font-display:` 정규식 2건은 `--font-display` CSS 변수 선언 — `@font-face` 기술자 0 |
+| 11 | `developjik.dev/src/components/Giscus.astro:48` | `data-loading="lazy"` 는 giscus 스크립트 속성(댓글 iframe 지연 로드) — 정상 패턴 |
+| 12 | `spec-studio/apps/web/src/components/OutputModal.tsx:142` | dataURL 오버레이 미리보기 — 이미 메모리 안, `loading="lazy"` 무의미 |
+| 13 | `agent-lounge/web/src/components/Composer.tsx:359` | blob/dataURL 첨부 미리보기 — 네트워크 요청 없음 |
+| 14 | `confluence-studio/src-tauri/icons/icon.png` | Tauri 번들용 아이콘 65개 PNG — 웹 서빙 자산 아님 |
+| 15 | `developjik.dev/vercel.json:794` | `Speculation-Rules` 원문 2건은 `astro.config.mjs:171`·`vercel.json:794` 태그 리다이렉트 문자열 |
+| 16 | `damon-agent-core/sites/index.html:78` | shields.io·GitHub Actions 배지 4개(`:77`–`:80`) — 최적화 불가한 서드파티 자산 |
+| 17 | `developjik.dev/src/pages/about.astro:64` | 첫 화면 프로필 아바타 — width/height(112) + `loading="eager"` + alt 명시, 정상 패턴 |
+
+## 15. 눈에 띄는 사례 — 긍정 12가지
+
+1. **three.js 를 가드 뒤에만 로드하는 블로그** — `developjik.dev/src/components/BookStage.astro:107`–`:119` 에서 `prefers-reduced-motion`·모바일(≤768px)·WebGL 가용성을 먼저 검사하고, 하나라도 걸리면 `import('three')`(`:124`)를 아예 하지 않습니다. 정지 프레임 CSS 로 대체하고, 로드 뒤에도 `canvas` 는 `opacity` 전환(320ms)으로 드러납니다. 탭이 숨으면 `document.hidden`(`:226`)·`visibilitychange`(`:237`)로 렌더 루프를 멈춥니다.
+2. **검색 인덱스(pagefind)를 팔레트 첫 열림까지 지연** — `developjik.dev/src/components/CommandPalette.astro:65` 에서 열림 시점에만 `loadPagefind()`(`:77`) → `import(/* @vite-ignore */ pfUrl)`(`:80`). 검색을 안 쓰는 방문자는 수 MB 인덱스를 받지 않습니다.
+3. **giscus 를 조건부·비동기·lazy 로** — `developjik.dev/src/components/Giscus.astro:33`–`:48`: 환경변수가 다 설정됐을 때만 마운트, `s.async = true`(`:35`), `data-loading="lazy"`(`:48`). 주석(`:3`–`:8`)에 따르면 React 런타임(184KB)을 걷어낸 뒤의 구조입니다.
+4. **Astro 아일랜드 0·클라이언트 프레임워크 런타임 0** — `developjik.dev` 의 `.astro` `<script>` 11개 중 `is:inline` 2개(`BaseHead.astro:46` 테마 스크립트, `:102` `defer` beacon), 나머지는 Astro 가 번들합니다. `client:*` 지시자 0.
+5. **폰트를 npm 패키지로 셀프호스팅** — `developjik.dev/src/layouts/BaseLayout.astro:9`–`:10` 의 Pretendard dynamic-subset + `@fontsource-variable/jetbrains-mono`. 외부 폰트 도메인 0, `font-display` 는 패키지 CSS 가 제공. `ksponco-goldentime` 의 CDN CSS 와 정확히 대조되는 선택입니다.
+6. **읽기 진행률은 `transform: scaleX` + rAF 1회 + passive** — `developjik.dev/src/pages/posts/[...slug].astro:211`·`:216`(그리고 목차 스파이 `:263`). `AbortController` signal 로 페이지 전환 때 리스너를 정리합니다.
+7. **탭 숨김 시 폴링·렌더 중단** — `ksponco-goldentime/src/hooks/useParking.ts:63`·`:68`(그리고 `useRecent.ts`), `BookStage.astro:226`·`:237`, `damon-chat-desk/src/lib/pwa.ts:133`, `assignment-map/web/src/lib/freshness.js:13`–`:14` 등 `visibilitychange`/`document.hidden` 31사이트.
+8. **Tauri API 는 동적 import** — `confluence-export-desktop/ui/src/ipc.ts:22`, `store.tsx:110`, `screens/JobEditor.tsx:38`, `run/RunModal.tsx:87` — 4곳 모두 호출 시점에 로드합니다. 덕분에 이 앱은 앱 엔트리 11개 중 유일하게 프로덕션 동적 import 를 씁니다.
+9. **채팅 첨부 이미지에 `loading="lazy"` + `decoding="async"`** — `agent-lounge/web/src/components/MessageRow.tsx:209` — 이 코퍼스 전체에서 유일한 lazy+decoding `<img>` 입니다.
+10. **서비스 워커를 의도적으로 두지 않은 앱** — `agent-lounge/web/index.html:9` 주석("서비스 워커는 쓰지 않는다 — /api 캐시로 로그인·폴링이 꼬이지 않게")과 `agent-lounge/test/pwa.test.ts:101`·`:106` 이 셸 HTML·번들에 `serviceWorker` 등록이 들어가지 않는지 테스트로 막습니다. PWA 를 쓰는 `damon-chat-desk` 는 `src/lib/pwa.ts:124` 에서 등록합니다.
+11. **Rollup + terser 로 `drop_console`·`mangle.toplevel`** — `assignment-map/web/scripts/build.mjs:27`–`:29`, 그리고 `?v=` 캐시 버스팅(`:49`). 번들이 300줄대 작은 대시보드라 IIFE 단일 파일이 합리적입니다.
+12. **이미지 없는 UI 는 SVG 인라인·데이터 URI 로** — `agent-ball`·`ballroom`·`damon-agent-core`·`ksponco` 등이 아이콘을 인라인 SVG 로 두어 이미지 요청이 0입니다(웹 자산 26개 211KB 중 대부분이 og 이미지·PWA 아이콘).
+
+## 16. 개선 후보와 트레이드오프 8가지
+
+1. **damon 사이트의 three.js 를 뷰포트·WebGL 가드 뒤로 (P1)** — `sites/assets/js/main.mjs:1342` 의 `initScene()` 을 즉시 호출하지 말고, 히어로가 뷰포트에 들어오거나 유휴 시간(`requestIdleCallback` 대체는 `setTimeout`/IntersectionObserver)에 호출하면서 그 안에서 `prefers-reduced-motion`·화면 폭·WebGL 가용성을 **import 전에** 검사합니다(블로그 `BookStage.astro:107`–`:119` 패턴). 트레이드오프: 3D 장면이 화면에 보인 뒤 로드돼 첫 프레임이 늦어집니다. 대신 `preconnect`(`sites/index.html:15`)와 importmap(`:17`–`:24`)은 이미 있어 지연을 상쇄할 수 있습니다. `three` 자체를 셀프호스트할지는 CDN 캐시 이점과의 맞교환입니다.
+2. **confluence-studio 의 에디터 스택을 동적 import 로 (P1)** — `App.tsx:7` 의 `PageEditor` 를 `React.lazy` 또는 `view === 'pages'` 일 때의 동적 import 로 바꿉니다. `@codemirror/language-data`(언어 모드 번들)와 `react-markdown` 이 초기 번들에서 빠지고, 페이지 편집을 처음 열 때 로드됩니다. 트레이드오프: 첫 편집 진입에 로딩 지연이 생기므로 미리 hover·idle 프리페치가 필요합니다. ChatPanel 의 `react-markdown`(`ChatPanel.tsx:2`)도 같은 방식으로 옮길 수 있습니다.
+3. **confluence-studio docs 히어로 PNG 경량화 (P2)** — `docs/index.html:302` 의 2880×1800 PNG 245,911 B 를 표시 폭에 맞춰 리사이즈하고 WebP/AVIF 로 바꾸며 `width`/`height`·`loading="lazy"`·`decoding="async"` 를 붙입니다. 같은 코퍼스의 `damon-agent-core/docs/assets/*.webp`(1400×724, 63KB·49KB)가 기준점입니다. 트레이드오프: 빌드 파이프라인에서 변환 스크립트가 필요하고, `preview.png`·`chat.png`·`jobs.png`(각 199~232KB)는 README 가 부르므로 같이 돌려야 효과가 큽니다.
+4. **ksponco 의 Pretendard CDN CSS 정리 (P2)** — `index.html:19`–`:23` 의 jsDelivr CSS 를 (a) `<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>` 추가 + `media` 분리, 또는 (b) `developjik.dev` 처럼 `pretendard` 패키지 import 로 셀프호스팅. 트레이드오프: (a)는 한 줄이지만 여전히 서드파티 RTT·가용성에 의존하고, (b)는 빌드에 CSS·폰트 서브셋이 포함돼 저장소·빌드 시간이 늘지만 외부 의존이 사라집니다.
+5. **confluence-studio 의 Tauri API 정적 import 를 동적 import 로 (P2)** — `src/api.ts:1`–`:2`, `src/components/JobsPanel.tsx:2` 를 형제 앱 `confluence-export-desktop` 처럼 `await import(...)` 로 바꿉니다. 트레이드오프: 거의 무시할 크기(수 KB)라 우선순위가 낮고, 호출부 async 시그니처가 번집니다.
+6. **spec-studio 프로덕션 sourcemap (P2)** — `apps/web/vite.config.ts:25` `sourcemap: true`. GitHub Pages 데모에 `.map` 이 실려 배포 크기와 소스 노출이 늘어납니다. 프로덕션 빌드에서는 `false` 또는 hidden-source-map 으로 보내고, 디버깅이 필요하면 로컬 빌드에서만 켜는 것이 안전합니다. 트레이드오프: 공개 데모에서 오류 추적이 어려워집니다(오류 수집기가 없다면 실질 손실은 작음).
+7. **레이아웃 전환 6곳을 합성 속성으로 (P2~P3)** — 진행 바 `width` 3곳(`ksponco-goldentime/src/index.css:287`, `confluence-studio/src/styles.css:279`, `damon-agent-core/sites/assets/css/main.css:653`)과 Tailwind `transition-all`(`RunModal.tsx:230`)은 `transform: scaleX()` 또는 `width` 대신 `transform` + 숫자 보간으로 옮길 수 있습니다. `oppboard` 의 `transition: all`(`app.css:136`)은 `color`/`border-color` 명시로. 블로그 모바일 메뉴 `grid-template-rows`(`global.css:840`)는 높이를 JS 로 재지 않아도 되는 장점이 있어 그대로 두는 것을 권합니다. 트레이드오프: `scaleX` 는 테두리·둥근 모서리를 함께 늘이는 시각 차이가 생겨 디자인 조정이 필요합니다.
+8. **docs PNG 자산의 WebP 전환과 README 이미지 (P3)** — `damon-chat-desk/docs` 11개 3,535,451 B(100KB+ 다수), `confluence-studio/docs/screenshots` 5개 909,674 B, `skelekit/docs/screenshots` 5개 395,509 B. README 가 부르는 이미지 9개 1,514,925 B 의 대부분이 여기 속합니다. 2880×1800 PNG 을 2배율 표시(1440px 폭)에 맞춰 리사이즈 + WebP 로 바꾸면 저장소와 GitHub 렌더가 함께 가벼워집니다. 트레이드오프: 스크린샷 재생성 시 변환 단계를 거쳐야 하고, 일부 뷰어 호환을 위해 PNG 를 남길 수도 있습니다.
+
+## 17. 개선 우선순위 10줄
+
+1. **P1** `damon-agent-core/sites/assets/js/main.mjs:1342` — `initScene()` 부팅 호출을 IntersectionObserver + reduced/mobile/WebGL 가드 뒤로; `import('three')`(`:1003`)보다 가드가 먼저.
+2. **P1** `confluence-studio/src/App.tsx:7` — `PageEditor`(CodeMirror·language-data·react-markdown) 동적 import 로 초기 번들에서 분리.
+3. **P2** `confluence-studio/docs/index.html:302` — 2880×1800 PNG 245,911 B → 리사이즈+WebP + `width`/`height` + `loading="lazy"` + `decoding="async"`.
+4. **P2** `ksponco-goldentime/index.html:19`–`:23` — jsDelivr Pretendard CSS 에 `preconnect` 추가 또는 npm 셀프호스팅(`developjik.dev/src/layouts/BaseLayout.astro:9` 패턴).
+5. **P2** `spec-studio/apps/web/vite.config.ts:25` — 프로덕션 `sourcemap: true` 를 끄거나 hidden-source-map 으로.
+6. **P2** `ksponco-goldentime/src/index.css:287` — `transition: width` → `transform: scaleX` (진행 바 3곳 공통 패턴).
+7. **P2** `confluence-studio/src/api.ts:1` — `@tauri-apps/api`·`plugin-dialog` 정적 import 를 동적 import 로(무게는 작음).
+8. **P3** `agent-lounge/public/app/assets/index-RwziuIa5.js` — 단일 244,096 B 청크; 라우트·뷰 단위 `React.lazy` 분할 검토(10/11 앱이 동적 import 0).
+9. **P3** `damon-agent-core/src/ui.html:5360`·`:5371` — 내부 스크롤 리스너에 `{ passive: true }` 또는 rAF 병합; `skelekit/apps/oppboard/src/app.css:136` 의 `transition: all` 정리.
+10. **P3** `Classy/public/html/classroom.html:9` — 아카이브라 수정 대상은 아니지만, 같은 패턴(`<head>` 클래식 스크립트 + unpkg `@latest` + 586KB vendored)이 새 정적 HTML 에 복제되지 않도록 기록.
+
+## 18. 검증 방법과 한계
+
+- **스크립트 재실행 일치** — 위 `python` 블록을 MDX 에서 그대로 추출해 `ep61_audit.py` 로 저장하고 다시 실행해 출력 **267줄이 바이트 동일** 임을 확인했습니다(`cmp`). `[CHECK]` **20/20 True**, `[CITE]` 후보 34건(실제 17·오탐 17) `bad 0`, EVIDENCE 122줄 `bad 0`.
+- **결정론** — `PYTHONHASHSEED` 0·1·42·12345 로 네 번 실행한 출력의 sha256 이 모두 `7b54324c4b3f8aeddf004bd60cc7a2ffe2bded662038ea5844855760f9ac3e16` 으로 같습니다. 모든 순회가 `sorted()` 이고 `set` 순서를 출력에 쓰지 않으며, gzip 은 `mtime=0` 입니다.
+- **인용 검증** — 본문(코드 블록 밖)의 모든 `repo/path:line` 토큰을 `cite_check.py` 류 스크립트로 실제 파일 존재·줄 범위와 대조했고 `bad 0`, 줄 번호 없는 `repo/path.ext` 언급도 `missing 0` 입니다.
+- **한계 1 — 정적 스캔이다.** 초기 JS 전송량(LCP), 실제 폰트 서브셋 다운로드 수, 네트워크 RTT, INP·CLS 같은 런타임 지표는 재지 않습니다. `gzip-9` 크기는 `gzip.compress(9, mtime=0)` 근사이고 실제 서버(Brotli 등)와 다를 수 있습니다.
+- **한계 2 — 빌드를 실행하지 않았다.** 번들 크기는 **커밋된 산출물**로만 확인했습니다(agent-lounge Vite 빌드, damon UI 셸, Classy vendored, notify Action 번들). 나머지 SPA·Astro 의 실제 빌드 출력 크기는 각 리포 CI 몫이라 여기서는 설정과 소스 수준에서만 셌습니다.
+- **한계 3 — 정규식 휴리스틱의 경계.** JS 는 주석만 지우는 스캐너(`strip_comments_js`)로 `import(` 를 판정하고 타입 위치·`.then` 같은 뒤토큰으로 갈랐지만, HTML·Astro·CSS 는 태그/선언 정규식입니다. 그래서 §14 의 오탐 17건처럼 원문 정규식이 놓치기 쉬운 문자열·변수(`--font-display:`·태그 리다이렉트 문자열·JSDoc)를 걸러내는 작업을 따로 넣었습니다. 반대로 템플릿 리터럴 안 HTML 문자열이나 생성 코드는 세지 않습니다.
+- **한계 4 — 범위 규칙.** `node_modules`·빌드 산출물(`dist/`·`coverage/`·`public/app/assets/`)·`.min.js` 는 코드 코퍼스에서 빠져 있고, npm 패키지가 제공하는 폰트 정의(`@font-face`)처럼 저장소 밖에 있는 파일은 셀 수 없습니다. `docs`·`uploads`·`profile-svg`·`app-icons` 등 이미지 카테고리도 경로 기반 분류이므로 새 디렉터리 규칙이 생기면 분류가 달라질 수 있습니다.
