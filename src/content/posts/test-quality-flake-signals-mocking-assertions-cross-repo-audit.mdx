@@ -45,7 +45,7 @@ seriesPart: 62
 | 설정 | vitest 설정 **21개(13개 리포)**: `restoreMocks` 0·`clearMocks` 0·`mockReset` 0·`setupFiles` 0·`globalSetup` 0 · `testTimeout` 8파일·`hookTimeout` 7 · `fileParallelism:false` 3 · `pool:'forks'` 4 · Playwright 설정 4: `workers:1` 3·`fullyParallel:false` 3 · `webServer` 2 · `reuseExistingServer` `!CI` 1·`false` 1 · `strictPort` 1 |
 | 포트·경로 | `listen(0)`/`bind :0` **66**(35파일: JS `listen(0)` 31 · Rust `TcpListener::bind("127.0.0.1:0")` 35) · **고정 숫자 bind 0**(동적 변수 bind 5) · loopback 리터럴 포트 참조 64(9470 45는 가짜 baseUrl 문자열 · 1234 6 · 5173 3 · 8787 3) · Playwright·e2e 고정 포트 4179·4319·8799(·8787·5173) · 절대경로 리터럴 **33**(7파일, 대부분 경로 포맷 픽스처) |
 | 큰 테스트 | 1,000줄 초과 **5파일** · 2,000줄 초과 **2**(`damon-agent-core/tests/rpc.rs` 6,019 · `tests/store.rs` 2,431) · 300자 초과 줄 **90** · 2,000자 이상 인라인 리터럴 **125**(76파일, `rpc.rs` 24) |
-| 검증 | `[CHECK]` **39/39 True** · `[CITE]` 후보 **49**(실제 33=P1 2·P2 11·P3 20, 오탐 16) bad 0 · `[EVIDENCE]` 49줄 `ok` · `PYTHONHASHSEED` 0·1·42·12345 출력 sha256 동일(`ba0050fb…`) · 본문 `repo/path:line` 인용 실존 대조 |
+| 검증 | `[CHECK]` **67/67 True** · `[CITE]` 후보 **49**(실제 33=P1 2·P2 11·P3 20, 오탐 16) bad 0 · `[EVIDENCE]` 49줄 `ok` · `PYTHONHASHSEED` 0·1·42·12345 출력 sha256 동일(`ccdfb08d…`) · 본문 `repo/path:line` 인용 실존 대조 |
 
 표에서 먼저 읽히는 다섯 가지입니다. 첫째, **테스트를 끄거나 몰래만 돌리는 표시가 0건**입니다 — `.only` 0, `.todo` 0, `#[ignore]` 0. 둘째, **조건부 skip 28곳 중 18곳이 `agent-lounge`의 외부 서버 모드 가드**라, 기본 CI에서는 아무것도 건너뛰지 않지만 `ACR_EXTERNAL_BASE`를 켜면 18개가 조용히 빠집니다. 셋째, **시간은 주로 Rust에 있습니다** — `thread::sleep`·`tokio::time::sleep` 63곳이 13파일에 몰려 있고, 이 중 다수가 15초 마감 폴링(`wait_for_sent`)이지만 고정 100ms·400ms·700ms 뒤 단언하는 곳이 `confluence-studio/src-tauri/tests/jobs.rs`에 있습니다. 넷째, **임시 디렉터리를 만드는 68파일 중 24파일이 정리 표시가 없습니다** — Rust 35곳의 `TempDir::new`/`TemporaryDirectory`처럼 RAII·컨텍스트로 자동 정리되는 곳과 대비됩니다. 다섯째, **어설션 밀도 3.54/케이스는 고르지만 리포 편차가 5배**(1.4~7.3)이고, 케이스 블록에 어설션이 없는 25건은 재검토 결과 24건이 헬퍼 위임·예외 미발생·panic 기반이라 실제 문제는 라이브 테스트 1건뿐입니다.
 
@@ -101,16 +101,16 @@ done < pinned-repos.txt
 python3 ep62_audit.py > audit_out.txt
 ```
 
-아래가 이 글의 모든 수치를 만든 감사 스크립트(**1,119줄**, 표준 라이브러리만 사용 — `collections`·`pathlib`·`re`·`subprocess`)입니다. 핵심은 여섯 가지입니다.
+아래가 이 글의 모든 수치를 만든 감사 스크립트(**1,150줄**, 표준 라이브러리만 사용 — `collections`·`pathlib`·`re`·`subprocess`)입니다. 핵심은 여섯 가지입니다.
 
 1. **테스트 파일 판정과 Rust 인라인 테스트 경계**(`classify_test_file`·`rust_cfg_test_spans`) — JS/TS는 `*.test.*`/`*.spec.*` 파일명이나 `test/`·`tests/`·`e2e/` 아래에서 `it(`/`test(`/`describe(`를 실제로 부르는 파일만, Python은 `def test_`가 있는 테스트 파일만, Rust는 `tests/` 아래 통합 테스트와 `src/`의 `#[cfg(test)]` 모듈(중괄호 짝으로 범위를 잘라 9,707줄)만 셉니다. 그래서 `damon-agent-core/src/rpc.rs`(3,961줄) 같은 프로덕션 코드가 테스트 줄 수에 섞이지 않습니다.
 2. **마스킹 후 신호 스캔**(`mask_js`·`mask_rust`·`mask_py`) — 주석·문자열·정규식 리터럴 내용을 공백으로 바꾼 사본에서 신호를 셉니다(길이·줄바꿈 유지, 템플릿 리터럴의 `${...}` 식은 코드로 남김). 덕분에 `spec-studio/packages/core/test/purity.test.ts:32`의 `Math.random()` 정규식 패턴이나 테스트 이름 문자열 안의 `fetch(`가 0건으로 빠지고, `Math.random()`이 템플릿 식 안에 있는 4곳은 잡힙니다.
 3. **테스트 케이스 블록 파서**(`JS_TEST`·`RS_TEST`·`py_cases`) — JS는 `it(`/`test(` 호출의 괄호 짝을 맞춰 본문을 잘라 안의 `expect(`/`assert(` 수를 세고(`it.each([...])(...)`는 체인 호출까지 확장), Rust는 `#[test]`/`#[tokio::test]` 뒤 `fn` 본문의 `assert!`/`assert_eq!`/`assert_ne!`/`assert_matches!`를, Python은 들여쓰기로 `def test_` 본문을 잘라 `assert*`/`pytest.raises`를 셉니다. 이 블록 안에서 어설션이 0인 케이스가 §13의 후보다운데, 결과는 **수동 판정**으로 실제 1·오탐 24로 나눴습니다.
 4. **플레이크 신호 스캐너**(`hits`) — 타이머(`setTimeout`·`setInterval`·`thread::sleep`·`tokio::time::sleep`·`time.sleep`), 가짜 타이머(`vi.useFakeTimers`·`advanceTimersByTime`·`page.clock`), 시계(`Date.now`·`new Date()` 무인자·`SystemTime::now`·`Instant::now`·`Utc::now`), 난수(`Math.random`·`getRandomValues`·`Uuid::new_v4`·시드 `createRng(\d+)`), 네트워크(`fetch(`·loopback 밖 리터럴 호출), 훅·모의 복원, 임시 디렉터리(`mkdtemp*` vs `TempDir::new`·`TemporaryDirectory`·정리 토큰), 고정 포트 리터럴을 정규식으로 셉니다.
 5. **러너 설정 파서**(`VITEST_CFG`·`PW_CFG`) — 리포 트리의 `vitest*.config.*` 21개와 `playwright.config.*` 4개에서 `restoreMocks`·`clearMocks`·`mockReset`·`setupFiles`·`testTimeout`·`fileParallelism`·`pool`·`workers`·`webServer`·`reuseExistingServer`·`strictPort`를 셉니다. **21개 설정 전부 `restoreMocks` 0**이 이 스캔의 핵심 결과입니다.
-6. **후보·증거·자기 검증**(`CANDIDATES`·`ZERO_VERDICT`·`[CHECK]`) — 결함 후보 49건을 `(판정, repo, path:line, 줄에 있어야 할 토큰, 설명)`으로 고정해 `[CITE]`로 출력하고, `[EVIDENCE]`가 그 줄에 토큰이 실제로 있는지 다시 읽어 확인합니다(`ok` 49/49). `[CHECK]` 38개는 이 글의 모든 수치를 스크립트 결과와 비교해 `True`를 요구합니다.
+6. **후보·증거·자기 검증**(`CANDIDATES`·`ZERO_VERDICT`·`[CHECK]`) — 결함 후보 49건을 `(판정, repo, path:line, 줄에 있어야 할 토큰, 설명)`으로 고정해 `[CITE]`로 출력하고, `[EVIDENCE]`가 그 줄에 토큰이 실제로 있는지 다시 읽어 확인합니다(`ok` 49/49). `[CHECK]` **67개**는 표·본문의 수치를 스크립트 결과와 비교해 `True`를 요구하고, 하나라도 `False`면 `sys.exit(1)`로 종료 코드 1이 됩니다.
 
-그대로 추출해 실행하면 §20에 인용한 **304줄** 출력이 같은 순서로 나옵니다.
+그대로 추출해 실행하면 §20에 인용한 **332줄** 출력이 같은 순서로 나옵니다.
 
 ```python
 #!/usr/bin/env python3
@@ -125,6 +125,7 @@ import collections
 import pathlib
 import re
 import subprocess
+import sys
 
 ROOT = pathlib.Path('repos')
 PIN = pathlib.Path('pinned-repos.txt')
@@ -1231,7 +1232,37 @@ result.append(chk('zero_assert_unreviewed_0', len(unreviewed) == 0))
 result.append(chk('candidates_49', len(CANDIDATES) == 49))
 result.append(chk('candidates_verdicts_valid', all(c[0] in ('P1', 'P2', 'P3', 'FP') for c in CANDIDATES)))
 result.append(chk('evidence_tokens_all_found', len(missing_ev) == 0))
+result.append(chk('settimeout_58', len(settimeout) == 58))
+result.append(chk('setinterval_2', len(setinterval) == 2))
+result.append(chk('fixed_wait_36', len(fixed_wait) == 36))
+result.append(chk('rust_sleep_63', len(rs_sleep) == 63))
+result.append(chk('python_sleep_2', len(py_sleep) == 2))
+result.append(chk('poll_deadline_159', len(poll_deadline) == 159))
+result.append(chk('date_now_49', len(date_now) == 49))
+result.append(chk('new_date_noarg_3', len(new_date_noarg) == 3))
+result.append(chk('new_date_literal_8', len(new_date_lit) == 8))
+result.append(chk('rust_now_71', len(rs_now) == 71))
+result.append(chk('math_random_4', len(math_random) == 4))
+result.append(chk('crypto_random_10', len(crypto_random) == 10))
+result.append(chk('rust_random_57', len(rs_random) == 57))
+result.append(chk('fetch_calls_99', len(fetch_calls) == 99))
+result.append(chk('loopback_refs_235', len(loopback) == 235))
+result.append(chk('server_doubles_83', len(server_doubles) == 83))
+result.append(chk('hooks_70', len(hooks) == 70))
+result.append(chk('node_hooks_15', len(node_hooks) == 15))
+result.append(chk('vi_mock_4_spy_23_fn_50_stub_7', len(vi_mock) == 4 and len(vi_spy) == 23 and len(vi_fn) == 50 and len(vi_stub) == 7))
+result.append(chk('py_mock_3_wiremock_14_fake_52', len(py_mock) == 3 and len(rs_wiremock) == 14 and len(rs_fake) == 52))
+result.append(chk('in_memory_70', len(in_memory) == 70))
+result.append(chk('restore_8_mock_files_11', len(restore) == 8 and len(mock_files) == 11))
+result.append(chk('mkdtemp_91_auto_35', len(mk) == 91 and len(td) == 35))
+result.append(chk('support_files_109', len(TEST_SUPPORT) == 109))
+result.append(chk('assert_tokens_js9054_rs3145_py431', len(js_assert_all) == 9054 and len(rs_assert_all) == 3145 and len(py_assert_all) == 431))
+result.append(chk('vitest_timeouts_8_7_fp3_forks4', len(cfg_files(VITEST_CFG, r'testTimeout')) == 8 and len(cfg_files(VITEST_CFG, r'hookTimeout')) == 7 and len(cfg_files(VITEST_CFG, r'fileParallelism\s*:\s*false')) == 3 and len(cfg_files(VITEST_CFG, r"""pool\s*:\s*['"]forks['"]""")) == 4))
+result.append(chk('playwright_configs_4_workers1_3', len(PW_CFG) == 4 and cfg_sum(PW_CFG, r'workers\s*:\s*1') == 3))
+result.append(chk('fixture_large_5_2_125', sum(1 for n, _ in size_list if n > 1000) == 5 and sum(1 for n, _ in size_list if n > 2000) == 2 and sum(c for c, _ in big_lits) == 125))
 result.append(chk('all_checks_true', all(result)))
+if not all(result):
+    sys.exit(1)
 ```
 
 ## 3. 테스트 코퍼스 — 407파일·76,153줄·36.1%, 테스트 있는 리포 22/29
@@ -1522,8 +1553,8 @@ result.append(chk('all_checks_true', all(result)))
 
 ## 20. 검증 방법과 한계
 
-- **스크립트 재실행 일치** — 위 `python` 블록을 MDX에서 그대로 추출해 `ep62_audit.py`로 저장하고 다시 실행해 출력 **304줄이 바이트 동일**임을 확인했습니다(`cmp`). `[CHECK]` **39/39 True**, `[CITE]` 후보 49건(실제 33·오탐 16) `bad 0`, `[EVIDENCE]` 49줄 `ok`, `[ZERO]` 25건 `unreviewed 0`.
-- **결정론** — `PYTHONHASHSEED` 0·1·42·12345로 네 번 실행한 출력의 sha256이 모두 `ba0050fbc0f1806bb6680d178b4d6e370fb06de8b3f45b419f45db341b4a3321`으로 같습니다. 모든 순회가 `sorted()`이고 `set` 순서를 출력에 쓰지 않습니다.
+- **스크립트 재실행 일치** — 위 `python` 블록을 MDX에서 그대로 추출해 `ep62_audit.py`로 저장하고 다시 실행해 출력 **332줄이 바이트 동일**임을 확인했습니다(`cmp`). `[CHECK]` **67/67 True**, `[CITE]` 후보 49건(실제 33·오탐 16) `bad 0`, `[EVIDENCE]` 49줄 `ok`, `[ZERO]` 25건 `unreviewed 0`.
+- **결정론** — `PYTHONHASHSEED` 0·1·42·12345로 네 번 실행한 출력의 sha256이 모두 `ccdfb08dcc018cf60f88ce13dc30038d5a5569e3e179765a2e707aaff0be4a2b`으로 같습니다. 모든 순회가 `sorted()`이고 `set` 순서를 출력에 쓰지 않습니다.
 - **인용 검증** — 본문(코드 블록 밖)의 모든 `repo/path:line` 토큰을 `cite_check.py` 스크립트로 실제 파일 존재·줄 범위와 대조했고 `bad 0`, 줄 번호 없는 `repo/path.ext` 언급도 `missing 0`입니다.
 - **한계 1 — 정적 스캔이다.** 테스트를 실행하지 않았습니다. 그래서 "실행 시 실제로 flake인지"는 코드의 시간·난수·네트워크·고정 대기 패턴으로 추정한 것이고, CI의 재시도·타임아웃으로 가려진 flake나 커버리지는 이 글의 범위 밖입니다.
 - **한계 2 — 블록 파서는 구문 기반이다.** JS `it(`/`test(`는 괄호 짝으로, Rust `#[test]`는 `fn` 본문의 중괄호로, Python `def test_`는 들여쓰기로 잘랐습니다. 그래서 헬퍼 호출(`wait_for_sent`·`expectApiError`·`drift::*`·`until`·wiremock `wait_until_satisfied`)과 `expect(...).rejects` 같은 매처 체인, `.expect(...)` panic 기반 단언을 "어설션 0"으로 볼 수 있어 — 실제로 25건 중 24건이 그런 오탐이었고 수동 판정으로 걸렀습니다. `it.each`는 1케이스로 셌고, 매크로로 생성한 테스트(예: `rstest` 류)는 잡지 못합니다.
