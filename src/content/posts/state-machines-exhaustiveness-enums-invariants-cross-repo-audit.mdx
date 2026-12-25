@@ -1,0 +1,1867 @@
+---
+title: '상태 머신·분기 완전성 횡단 실측기 — 29개 리포 JS/TS switch 93(default 없음 32·fallthrough 0)·never 완전성 검사 1·Record<Union> 60·판별 유니온 19·Rust enum 83(336 variant·non_exhaustive 0)·match 682(와일드카드 212)·TS↔Rust enum 미러 7쌍 중 1 불일치·후보 107(실제 29·오탐 78)'
+date: '2026-12-25'
+description: '2026-12-25 18시 15분경 KST에 developjik 공개·비포크 리포 29개(아카이브 Classy 포함)의 기본 브랜치 HEAD SHA를 고정해, 상태 머신·열거형(enum/union)·분기 완전성·불변식 검증을 전수 실측했습니다. 분석 대상은 EP 68과 같은 JS/TS 1,092·Rust 140·Python 80파일(합 1,312파일, 정규화 코드 234,832줄)입니다. JS/TS switch 93개 중 61개가 default를 갖고 32개가 없으며, case 본문이 break/return/throw 없이 흘러내리는 fallthrough는 0건, default 없는 switch 중 return/throw 없이 끝나는 곳은 confluence-export-desktop ui/src/run/RunModal.tsx:52 한 곳입니다. TS enum 선언은 0개이고 리터럴 문자열 유니온 117개·판별 유니온 19개·Record<Union> 60개·z.enum 33개(이름 23·인라인 10)·as const 232개가 열거형을 대신하며, never 기반 완전성 검사는 4곳 중 실제 검사는 spec-studio packages/core/src/project.ts:1212 `const exhaustive: never = command;` 하나뿐입니다(satisfies never 0·assertNever 0). Rust는 enum 83정의 336 variant(unit 183·data 153), #[non_exhaustive] 0, match 식 682개 중 212개(31.1%)에 _ => 폴백, enum 패턴 match 159개 중 catch-all 48개, 문자열 리터럴 match 127개 중 와일드카드 109개, matches! 127·unreachable! 7·todo!/unimplemented! 0·panic! 54입니다. Rust serde 와이어 이름과 TS 리터럴 유니온 7쌍을 대조해 6쌍이 일치했고 confluence-studio ScheduleKind 한 쌍이 어긋났습니다 — Rust는 camelCase("daily"·"weekly"…)를 쓰고 TS는 PascalCase("Daily"·"Weekly"…)를 써서, UI에서 주간·매월·평일을 골라도 #[serde(other)] Daily 로 조용히 저장됩니다. SQL DDL 상태성 컬럼 52개 중 CHECK 제약은 5개(scope 3·kind 1·type 1), isLoading/isError/hasData 류 필드 4개는 전부 MCP 도구 결과의 isError이고 상태 boolean 3개 이상 클러스터는 desk.ts 2곳(같은 파일), Python은 Enum 0·Literal 1·match-case 0·assert 129(전부 테스트)입니다. 코드를 읽어 판정한 검토 후보 107건 중 실제 개선 가치는 29건(P1 5·P2 8·P3 16)이고 정당·오탐이 78건입니다. 단일 스크립트의 지표 어설션 [CHECK] 97/97과 후보 증거 [EVIDENCE] 107/107이 True입니다.'
+tags: ['아키텍처', 'TypeScript', 'Rust', '품질', '안정성']
+series: 'build-logs'
+seriesPart: 69
+---
+
+# 상태 머신·분기 완전성 횡단 실측기 — 29개 리포 JS/TS switch 93(default 없음 32·fallthrough 0)·never 완전성 검사 1·`Record<Union>` 60·판별 유니온 19·Rust enum 83(336 variant·non_exhaustive 0)·match 682(와일드카드 212)·TS↔Rust enum 미러 7쌍 중 1 불일치·후보 107(실제 29·오탐 78)
+
+[경계값·방어적 코딩 횡단 실측기](/posts/boundary-numeric-utf8-slicing-defensive-coding-cross-repo-audit)(EP 68)가 같은 1,312파일 코퍼스에서 코드가 **경계에서 어떻게 버티는지**(NaN 가드·0 나눗셈·UTF-8 슬라이스)를 셌다면, 이번 EP 69는 코드가 **상태와 분기를 어떻게 좁히는지**를 셉니다 — `switch`가 열거형의 모든 갈래를 truly 덮는지, 새 상태를 추가했을 때 컴파일러가 막아 주는지(`never` 검사·`Record<Union>`·반환 타입), Rust `match`가 `_ =>`로 새 variant를 조용히 삼키지는 않는지, TS와 Rust가 같은 열거형을 두 언어로 복제할 때 값이 어긋나지 않는지, boolean 플래그 여러 개로 상태를 흉내 내 불가능한 조합을 허용하지는 않는지입니다.
+
+[알고리즘·성능 핫스팟 횡단 실측기](/posts/algorithmic-hotspots-on2-sort-clone-cross-repo-audit)(EP 67)가 루프의 비용을, [타입 탈출구·억제 지시자 횡단 실측기](/posts/type-escape-hatches-suppressions-cross-repo-audit)(EP 63)가 `any`·`as`·Rust `unsafe`라는 컴파일러 탈출구를 셌다면, 여기서는 **탈출구가 아닌 곳**을 봅니다. `switch`/`match`의 `default`/`_ =>`는 컴파일러의 완전성 검사를 우회하는 정당한 수단이지만, 그 순간 새 상태가 들어왔을 때 컴파일러는 조용해집니다. [경계값·방어적 코딩 횡단 실측기](/posts/boundary-numeric-utf8-slicing-defensive-coding-cross-repo-audit)(EP 68)가 `==`·UTF-16 절단을 쟀다면, 여기서는 **상태 값 자체를 어떤 타입으로 좁혀 두었는지**(리터럴 유니온·판별 유니온·Rust enum·z.enum·`as const`)와 **상태 전이를 어디서 막는지**(`requireStatus`·허용 전이 맵·SQL WHERE 가드·CHECK 제약)를 봅니다.
+
+이 글은 2026년 12월 25일 18시 15분경(KST)에 `developjik` 공개·비포크 리포 **29개**(아카이브 `Classy` 포함)의 기본 브랜치 `HEAD`를 SHA로 고정해 얕게 클론하고, EP 68과 같은 규칙으로 벤더·생성물을 뺀 비벤더 항목 **2,736개**(파일 2,720·서브모듈 16) 가운데 바이너리를 뺀 텍스트 파일 **2,558개**, 코드 파일 **1,395개**(프로덕션 849·테스트 442·스크립트 78·데모 26, **298,487줄·원본 12,008,007바이트**)를 읽어 쓴 기록입니다. 이 가운데 패턴을 판정한 분석 대상은 **JS/TS 1,092·Rust 140·Python 80파일**(합 1,312파일, 프로덕션 787·테스트 433·스크립트 78·데모 14, 주석 제거 **정규화 코드 줄 234,832줄**)입니다. EP 68 스냅샷(12-25 15:16 KST)과 비교하면 바뀐 것은 **`developjik.dev` EP 68 글 1개 추가**(추적 파일 2,952 → 2,953, doc 503 → 504)와 `developjik` 프로필의 3D 잔디 SVG 10개 내용 갱신뿐이고 **코드 코퍼스 수치(1,395파일·298,487줄·정규화 12,007,733바이트)는 그대로**입니다. 이 글의 모든 수치는 §2의 단일 Python 스크립트 하나로 다시 나옵니다(표준 라이브러리만, `PYTHONHASHSEED` 무관 결정론).
+
+결론부터 말하면 이렇습니다. **이 코퍼스의 분기 완전성은 "switch를 빠짐없이 나열했는가"보다 "그 나열을 컴파일러가 강제하는가"에 달려 있고, 강제 장치는 한 곳에만 있습니다.** TS `enum`은 0개, `satisfies never`·`assertNever`는 0개이고, `const exhaustive: never = command`는 `spec-studio/packages/core/src/project.ts:1212` 한 곳뿐입니다. 대신 32개 `switch`가 `default` 없이 리터럴 유니온을 전부 나열하고 반환 타입 주석(`string[]`·`TransitionOutcome`·`string`)에 기대어 완전성을 얻습니다(그래서 `tsc`가 새 variant에서 막아 줍니다). 진짜 구멍은 반환 타입이 없는 **void 핸들러** — `confluence-export-desktop/ui/src/run/RunModal.tsx:52`의 `switch (event.type)` — 로, Rust `ProgressEvent`에 갈래가 하나 생겨도 컴파일은 통과하고 UI는 그 이벤트를 조용히 버립니다. 그리고 이 글의 유일한 P1은 분기 문이 아니라 **언어 경계의 enum 미러**에서 나왔습니다 — `confluence-studio`의 `ScheduleKind`는 Rust에서 `#[serde(rename_all = "camelCase")]`("daily"·"weekly"…)를 쓰는데 TS 타입과 UI는 PascalCase("Daily"·"Weekly"…)를 써서, 주간·매월·평일을 골라도 `#[serde(other)] Daily`로 떨어져 **전부 매일(Daily)로 저장**됩니다.
+
+첫째, **JS/TS `switch` 93개 중 61개가 `default`를 갖고 32개가 없지만, fallthrough는 0건입니다.** `default` 61개의 동작은 `return` 32·`throw` 6·`break` 4·기타 19이고, `throw` 6곳은 모두 알 수 없는 커맨드·op·kind를 거부합니다(`confluence-export-desktop/ui/src/ipc.ts:269`, `mcp-dual/bin/cli.ts:328`, `spec-studio/packages/core/src/project.ts:363`, `spec-studio/packages/store/src/mapping.ts:99`, `sqlite-graph-mcp/src/plan.ts:89`·`:227`). `default` 없는 32개 중 28개가 프로덕션이고, 그중 27개는 case 본문이 return/throw로 끝나며(컴파일러가 반환 타입으로 완전성을 강제) return/throw가 없는 곳은 `RunModal.tsx:52` 하나입니다. case 라벨 601개 중 break/return/throw/continue/yield 없이 다음 case로 흘러내리는 case는 **0개**이고, `noFallthroughCasesInSwitch: true`를 켠 tsconfig가 **9개 리포**에 있습니다(agent-ball·agentleak·confluence-export-desktop·confluence-studio·damon-chat-desk·ksponco-goldentime·mcp-dual·spec-studio·sqlite-graph-mcp). 반면 `noImplicitReturns`를 켠 리포는 **0개**라, 반환 타입 주석을 빼먹은 함수는 이 검사를 받지 못합니다.
+
+둘째, **완전성을 타입으로 강제하는 장치는 `never` 1개·`Record<Union>` 60개·판별 유니온 19개·`z.enum` 33개입니다.** `never`가 나오는 곳은 4곳이지만 `livesay/src/cli.ts:66`·`proofshot/src/routes.ts:410`은 반환 타입 `never`(항상 throw하는 함수), `livesay/src/probe/runtime.ts:76`은 조건부 타입의 `never`이고, 실제 완전성 검사는 `project.ts:1212` 하나입니다. 대신 `Record<Union, …>` 60개가 컴파일러에게 "이 유니온의 모든 키를 나열했는가"를 묻습니다 — 최다 키 타입은 `GraphLinkType` 9·`PinType` 7·`Severity` 6·`EditableNodeType` 4입니다. 리터럴 문자열 유니온은 102개(프로덕션 115), 판별 유니온(리터럴 태그가 붙은 객체 합집합)은 16개, `as const` 배열·객체는 232개(프로덕션 128·테스트 102), `z.enum(`은 33개(이름 23·인라인 10), TS `enum` 선언은 **0개**입니다. 반대로 `TurnStatus | string`·`RunStatus | string`·`DamonStreamEventType | string`처럼 **`| string`이 붙은 5곳**은 리터럴 멤버를 `string`에 흡수시켜 유니온을 무의미하게 만듭니다.
+
+셋째, **Rust는 enum 83정의·336 variant(unit 183·data 153)를 갖고 `#[non_exhaustive]`는 0개입니다.** 83개 중 65개가 `damon-agent-core`에 몰려 있고(`Cmd` 21·`StreamEventKind` 12·`SkillsCmd` 10·`HubCode` 9·`ToolCallDetail` 9·`TimelineItem` 8·`PatchError` 8·`Kind` 8·`MissionTaskStatus` 7), `confluence-export-desktop`·`confluence-studio`가 9개씩입니다. `#[serde(rename_all = …)]`을 단 enum은 28개, `#[serde(other)]` 폴백은 **1개**(`confluence-studio` `ScheduleKind`의 `Daily`)입니다. `match` 식은 682개이고 이 중 **212개(31.1%)**가 `_ =>` 와일드카드 arm을 갖습니다(`_ =>` arm 214개). enum variant를 패턴으로 쓰는 match 159개 중 catch-all(`_` 또는 소문자 바인딩)을 둔 곳은 **48개(30.2%)**이고, 문자열 리터럴로 분기하는 match 127개 중 와일드카드를 둔 곳은 **109개(85.8%)**입니다 — JSON 문자열 상태를 enum으로 바꾸는 매핑이 대부분이고, 거기서 미지 값은 `TaskStatus::Pending`·`ToolCallStatus::Running`·`PermissionBehavior::Deny`·`"denied"`처럼 안전한 초기값이나 fail-closed로 떨어집니다. `matches!` 매크로 127개, `unreachable!()` 7개(전부 "handled above"·"CurDir is never pushed"·"path allocator exhausted" 같은 사유 주석과 함께), `todo!()`·`unimplemented!()` 0개, `panic!` 54개입니다.
+
+넷째, **TS와 Rust가 같은 enum을 두 언어로 복제한 7쌍 중 6쌍은 값이 일치하고 1쌍(`confluence-studio` `ScheduleKind`)만 어긋납니다.** `confluence-export-desktop`의 `Scope`·`HrefMode`·`ScheduleKind`·`RunStatus`(kebab-case·lowercase)와 `confluence-studio`의 `RunStatus`·`PermissionBehavior`(snake_case)는 Rust serde 와이어 이름과 TS 리터럴 유니온이 같은 집합입니다. `confluence-studio` `ScheduleKind`만 Rust가 camelCase(`daily`·`multipleDaily`·`weekdays`·`weekly`·`monthly`), TS가 PascalCase(`Daily`·`MultipleDaily`·`Weekdays`·`Weekly`·`Monthly`)입니다. UI는 `as ScheduleKind`로 PascalCase 문자열을 그대로 `save_job`에 보내고(`JobsPanel.tsx:429`), Rust는 `#[serde(other)] Daily`로 모르는 값을 Daily로 받습니다(`jobs/models.rs:60`). 데모 트랜스포트는 PascalCase를 쓰기 때문에 브라우저에서는 정상이고 실제 Tauri 앱에서만 주간·매월·평일 스케줄이 매일로 저장됩니다. 반대로 Rust가 저장한 `"daily"`를 목록이 읽으면 `KIND_LABEL["daily"]`가 `undefined`가 됩니다.
+
+다섯째, **상태를 boolean 플래그로 나누는 곳은 `damon-chat-desk`의 `desk.ts` 하나이고, 나머지 상태 기계는 판별 유니온이나 전이 가드로 닫혀 있습니다.** `isLoading`/`isError`/`hasData` 류 필드는 4개인데 전부 MCP 도구 결과의 `isError`이고, 상태 boolean이 3개 이상 모인 클러스터는 `desk.ts`의 `DeskState.memory`(`loading`·`busy`·`supported`)와 같은 파일의 `DeskController` 두 곳(같은 파일)입니다. `refreshMemory`는 `loading: true`만 켜고 이전 `error`를 지우지 않으며, `loading` 필드는 UI 어디서도 읽히지 않습니다(`desk.ts:719`·`:65`). 같은 코퍼스의 `ksponco-goldentime`은 `GatesState`/`PatternState`/`RecentState`를 `loading|ready|absent|error` 4-state 판별 유니온으로 만들어 불가능한 조합 자체를 타입으로 막습니다(`useGates.ts:4`). 상태 전이 강제는 `ballroom`의 `requireStatus` 가드(11개 호출)와 `spec-studio/packages/core/src/ideas.ts:171~181`의 허용 전이 맵(`captured→promoted|archived`), `livesay/src/announcer/core.ts:27`의 `TERMINAL` 집합이 대표적입니다.
+
+여섯째, **SQL DDL의 상태성 컬럼 52개 중 CHECK로 고정된 것은 5개이고, 상태 전이는 SQL `WHERE` 조건과 런타임 허용 집합이 맡습니다.** 프로덕션 `CREATE TABLE` 92개 중 43개 테이블에 `status`·`state`·`kind`·`phase`·`mode`·`type`·`scope` 컬럼이 총 52개 있고, 그중 CHECK 제약이 붙은 것은 `damon-agent-core/src/store.rs:639`의 `memory_entries.scope IN ('user','bot')`(같은 제약이 마이그레이션에 3번), `sqlite-graph-mcp/src/db.ts:42`의 `nodes.kind`, `:59`의 `edges.type`입니다. 나머지는 `WHERE status='pending'` 같은 조건부 UPDATE(`agent-lounge` `join_requests`, `ballroom` 승인)와 프로덕션의 대문자 상태 집합 42개(`TURN_STATUSES`·`CHECK_STATUSES`·`CHECK_KINDS`·`TASK_STATUSES`·`SUPPORTED` 등)가 맡습니다. 실제로 `agent-lounge`는 참여 승인에 `status<>'pending'` PK 재삽입 가드로 batch 전체를 롤백하고(`service.ts:974`), `ballroom`은 전이마다 `requireStatus(task, …)`를 부릅니다(`ballroom.ts:655`).
+
+일곱째, **코드를 읽어 판정한 후보 107건 중 실제 개선 가치는 29건(P1 5·P2 8·P3 16)이고 78건은 정당·오탐입니다.** P1 5건은 모두 `confluence-studio` `ScheduleKind` 불일치 한 건의 5개 지점입니다. P2 8건은 `spec-studio` 근거 기각이 `cited`를 막지 않는 것 2곳, `ballroom` 만료된 승인을 승인할 수 있는 것 2곳, `damon-agent-core` 미지 저장 상태를 `Cancelled`로 접는 것 1곳, `damon-chat-desk` 취소 판정이 `stopReason === 'canceled'`만 보는 것 3곳입니다. P3 16건은 void switch 1·`loading` 미사용/낡은 error 2·Rust→TS 이벤트 4종 무음 폐기 1·`TurnOutcome` 와일드카드 1·`| string` 합집합 소실 4·상태 전이 순서 미검증 1·`PlanStatus`/`ToolStatus` default 2·`sameOwner` 맹점 1·데모 임의 대입 1·`ScheduleKind` 별칭 3중화 1입니다. 오탐 78건은 반환 타입으로 보장된 exhaustive switch·정당한 wildcard 폴백·fail-closed 기본값·런타임 허용 집합 가드·SQL CHECK·`never`/전이 맵 가드·언어 경계 일치 확인 등입니다.
+
+이 글의 순서는 ① 한눈에 — 12개 지표 ② 수집 범위와 재현 명령 ③ 코퍼스와 실측 방법 ④ JS/TS switch — 93개 중 default 없음 32·fallthrough 0 ⑤ JS/TS 완전성 장치 — never 검사 1·`Record<Union>` 60·판별 유니온 19 ⑥ 상태 boolean 플래그 — DeskState.memory 클러스터 ⑦ Rust enum — 83정의·336 variant·non_exhaustive 0 ⑧ Rust match·와일드카드 — 682개 중 212개 ⑨ 언어 경계 enum 미러 — 7쌍 중 1 불일치 ⑩ SQL DDL·런타임 허용 집합 ⑪ Python — Enum 0·Literal 1·match 0 ⑫ 정탐 vs 오탐 — 후보 107 ⑬ 리포별 요약 ⑭ 언어별·판정별 총괄 ⑮ 검토 후보 107건과 오탐 78건 ⑯ 눈에 띄는 사례 — 긍정 10가지 ⑰ 개선 후보와 트레이드오프 7가지 ⑱ 개선 우선순위 10줄 ⑲ 검증 방법과 한계입니다.
+
+## 1. 한눈에 — 29개 리포, 12개 지표
+
+| 구분 | 실측값 (2026-12-25 18:15 KST) |
+| --- | --- |
+| 범위 | `developjik` 공개·비포크 리포 **29곳**(아카이브 1 `Classy` 포함) · 기본 브랜치 HEAD SHA 핀(29/29 일치) · 추적 파일 **2,953** · 비벤더 항목 **2,736**(파일 2,720·서브모듈 16) · 텍스트 파일 **2,558** · 코드 파일 **1,395**(프로덕션 849·테스트 442·스크립트 78·데모 26) **298,487줄 · 원본 12,008,007바이트**(정규화 12,007,733 + BOM·CRLF 274) · 분석 1,312파일(JS/TS 1,092: 프로덕션 655·테스트 371·스크립트 54·데모 14 · Rust 140 · Python 80) **234,832 정규화 코드 줄** · EP 68 스냅샷 대비 `developjik.dev` doc 1개 추가·`developjik` SVG 10개 갱신 — 코드 코퍼스 동일 |
+| JS/TS switch | **93** (프로덕션 75·테스트 13·스크립트 4·데모 1) · `default` 있음 **61**(`return` 32·`throw` 6·`break` 4·기타 19) · 없음 **32**(프로덕션 28) · case 라벨 **601** · **fallthrough 0** · default 없는 switch 중 return/throw 없는 void 핸들러 **1**(`RunModal.tsx:52`) · `noFallthroughCasesInSwitch` 9리포 · `noImplicitReturns` 0리포 |
+| JS/TS 완전성 장치 | `never` 출현 **4** — 실제 완전성 검사 **1**(`spec-studio/packages/core/src/project.ts:1212`) · `satisfies never` **0** · `assertNever` **0** · `Record<Union>` **60** · 판별 유니온 **19** · 리터럴 문자열 유니온 **117**(프로덕션 115) · `z.enum` **33**(이름 23·인라인 10) · `as const` **232**(프로덕션 128·테스트 102) · TS `enum` **0** · `Union \| string` 합집합 소실 **5** |
+| 상태 boolean | `isLoading`/`isError`/`hasData` 류 **4**(전부 MCP 도구 결과 `isError`) · 상태 boolean ≥3 클러스터 **2**(`damon-chat-desk/src/lib/desk.ts` `DeskState`·`DeskController`, 같은 파일) · `useGates`/`usePattern`/`useRecent` 4-state 판별 유니온 3 |
+| Rust enum | 정의 **83**(고유 이름 78) = `damon-agent-core` 65 · `confluence-export-desktop` 9 · `confluence-studio` 9 · variant **336**(unit **183**·data **153**) · `#[non_exhaustive]` **0** · serde 속성 28 · `#[serde(other)]` **1**(`confluence-studio` `ScheduleKind` → `Daily`) · 최대 `Cmd` 21·`DamonError` 15·`StreamEventKind` 12 |
+| Rust match | `match` 식 **682** · `matches!` **127** · `_ =>` arm **214** · `_ =>` 가 있는 match **212**(31.1%) · catch-all(바인딩 포함) **251**(36.8%) · enum 패턴 match **159**(catch-all **48**, 30.2%) · 문자열 리터럴 match **127**(와일드카드 **109**, 85.8%) · `unreachable!` **7** · `todo!` 0 · `unimplemented!` 0 · `panic!` **54** |
+| 언어 경계 미러 | Rust serde 와이어 ↔ TS 리터럴 유니온 **7쌍** = 일치 **6** + 불일치 **1**(`confluence-studio` `ScheduleKind`: Rust camelCase `daily·multipleDaily·weekdays·weekly·monthly` vs TS PascalCase `Daily·MultipleDaily·Weekdays·Weekly·Monthly`) |
+| SQL DDL·허용 집합 | 프로덕션 `CREATE TABLE` **92** 중 상태성 컬럼 보유 **43**테이블 · 상태성 컬럼 **52** · CHECK 제약 **5**(`memory_entries.scope` 3·`nodes.kind` 1·`edges.type` 1) · 프로덕션 대문자 상태 집합 `as const`/Set **42** · 런타임 allow-list 검증 예 `TURN_STATUSES`(`agent-lounge`)·`CHECK_STATUSES`(`agent-ball`)·`CHECK_KINDS`(`ballroom`) |
+| Python | `Enum`/`StrEnum`/`IntEnum` 클래스 **0** · `Literal[` **1**(`confluence-export-desktop/src/confluence_sync_tool/validation.py:64`) · `match` 문 **0** · `assert` **129**(테스트 129·비테스트 0) · `NotImplementedError` **3**(`security.py` 추상 `CredentialStore`) · `raise ValueError` **19**·`RuntimeError` **10**·`KeyError` **0** |
+| 판정 | 후보 **107** = 실제 **29**(**P1 5**·P2 **8**·P3 **16**) + 정당·오탐 **78** · `[CITE]` 107줄·`[EVIDENCE]` 107/107 `ok` · P1은 모두 `confluence-studio` `ScheduleKind` 불일치 5지점 |
+| 검증 | `[CHECK]` **97/97 True** · `PYTHONHASHSEED` 0·1·42·12345 출력 sha256 동일(`59a23202…`) · 본문 `repo/path:line` 인용 실존 대조 bad 0 · MDX에서 추출한 스크립트 재실행 출력 **572줄** 바이트 동일 |
+
+표에서 먼저 읽히는 다섯 가지입니다. 첫째, **`switch`는 잘 빠짐없이 나열돼 있지만 그 보장을 컴파일러에게 맡기는 방식이 리포마다 다릅니다** — `agent-ball`은 반환 타입 주석으로, `spec-studio`는 `project.ts:1212`의 `never` 검사 하나로, `confluence-export-desktop` UI는 `RunModal.tsx:52`처럼 아무 보장 없이 둡니다. 둘째, **TS `enum`은 한 개도 없습니다** — 29개 리포가 리터럴 문자열 유니온 + `as const` + `z.enum`으로 열거형을 대신합니다. 셋째, **Rust는 `#[non_exhaustive]`를 한 번도 쓰지 않았고 `_ =>` 폴백이 31.1%의 match에 있습니다** — 대부분 JSON 문자열을 enum으로 바꾸는 자리라 미지 값을 안전한 기본값으로 보내는 의도지만, enum variant를 패턴으로 쓰면서 catch-all을 둔 28곳은 새 variant를 조용히 받아들이는 자리입니다. 넷째, **언어 경계 미러 7쌍 중 6쌍은 맞고 1쌍만 어긋났는데, 그 1쌍이 사용자 스케줄을 매일로 바꿉니다.** 다섯째, **SQL의 상태 컬럼 52개 중 CHECK는 5개뿐**이고 나머지는 `WHERE status='pending'` 같은 조건부 UPDATE와 런타임 허용 집합(42개)이 막습니다.
+
+## 2. 수집 범위와 재현 명령 — 29개 SHA 핀과 단일 스크립트
+
+출발점은 2026-12-25 18시 15분경 KST 시점의 `developjik` 공개·비포크 리포 **29개**(아카이브 1 `Classy` 포함)입니다. EP 68 스냅샷(12-25 15:16 KST)과 비교하면 `developjik.dev` `4e5e1c2` → `57d4bfc`(EP 68 글 머지, 문서 +1)와 `developjik` `63edaff` → `5e31dbd`(3D 잔디 SVG 10개 갱신, 줄 수 동일) 두 곳만 바뀌었고, 코드 코퍼스 수치(1,395파일·298,487줄·12,007,733바이트)는 EP 68과 같습니다.
+
+```bash
+# 1) 이 글의 스냅샷: 리포별 기본 브랜치와 HEAD SHA (2026-12-25 18:15 KST)
+cat > pinned-repos.txt <<'EOF'
+Classy master eb87864ca6ac9245e21f66ce30be55574907812a
+agent-ball main 95bc496820801ec09b66890451dd5ca69dd845a2
+agent-eye main dc86884796a2bc700fdcee531bc48e3a5dd9f428
+agent-lounge main 8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f
+agent-ui-guard main 86d511f219573bf60c3946746cb930a47098bf9c
+agentleak main e6c19f5e38950470107a8584e334a4fc46bf0cc8
+assignment-map main f9f7a7fc17a56fcfca826d46a1470a1a4335c943
+ballroom main a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486
+confluence-export-desktop main 4b1e054d894281c0a0098aa41b4836e5b43a53cc
+confluence-studio master f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20
+damon-agent-core main 236f04186b986d283585db09288968d367953dd5
+damon-chat-desk main bbf0d746a28b3aeb8925fae174d55ff51c48997b
+developjik main 5e31dbdb7cfaece4a1cf9d01f7b08995f4021144
+developjik-bootcamp-archives main adce651737807d20fd973931be7f5a5a320e80c1
+developjik-examy-archives main 99fe03bb430bee29222ee3af284561ef5e8d2a97
+developjik.dev main 57d4bfc6b0136131122b00aba4a0b9a66707a1dc
+harness-bench main 00d4c266b490ed4900c60e0fb61ec9e845d934de
+homebrew-tap main a12e9e9f382df2e3af51620fac792b7544095235
+ksponco-goldentime main bb516b490b6895d953b2444a2cc942d1577ce68b
+livesay main d2d3ccf2a4b350097196e2e6d6f66266467a39cd
+mcp-dual main 04d2c82d3374d8e19588130e871ff0944d3db3af
+notify-action-hub main 59c230fc39b71edbba17ea3800c38bc52fd1b87b
+plugin main 8ce937efe84e85e741d9947b37480fae8a8eda41
+plugin-tools main 824245d8aa4b634caedb933992c80880eb2647a9
+proofshot main f5bb449570780ffe76531b7006af9396404b9800
+skelekit main 97435800281597b24ca860157dd8777244178c52
+spec-studio main 6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396
+sqlite-graph-mcp main 45db35bb83edd02b7fc74304a685ffc55417d4f6
+streamscope main cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1
+# measured_at 2026-12-25 18:15 KST
+EOF
+
+# 2) 각 리포를 핀한 SHA로 얕게 클론 (repos/<이름>/)
+while read -r name branch sha; do
+  case "$name" in \#*|"") continue;; esac
+  git init -q "repos/$name"
+  git -C "repos/$name" remote add origin "https://github.com/developjik/$name.git"
+  git -C "repos/$name" fetch -q --depth 1 origin "$sha"
+  git -C "repos/$name" config core.autocrlf false   # 작업 트리 바이트 수가 독자 Git 설정에 흔들리지 않게
+  git -C "repos/$name" checkout -q "$sha"
+done < pinned-repos.txt
+
+# 3) 단일 스크립트 실행 — 아래 python 블록을 ep69_audit.py로 저장
+python3 ep69_audit.py > audit_out.txt
+```
+
+아래가 이 글의 모든 수치를 만든 감사 스크립트(**1485줄**, 표준 라이브러리만 사용 — `bisect`·`collections`·`hashlib`·`pathlib`·`re`·`subprocess`·`sys`)입니다. 핵심은 여덟 가지입니다.
+
+1. **코퍼스와 마스킹 사본** — EP 68의 코퍼스 규칙(벤더 제외 `dist`·`coverage`·`node_modules`·`target`·`.min.js`·`public/app/assets/`, `Classy`의 vendored WebRTC 2파일 제외, 버킷 `prod`/`test`/`script`/`demo`/`doc`)과 어휘 스캐너(`lex_js`·`lex_rs`·`lex_py`)를 그대로 씁니다. 파일마다 `masked`(문자열·정규식·템플릿 보간·주석 내용을 공백으로, 구조 스캔용)와 `nc`(주석만 지운 사본, 문자열 라벨·유니온 리터럴 확인용)를 만듭니다.
+2. **JS/TS `switch` 스캔** — `switch (`와 짝 맞는 중괄호 블록을 `masked`에서 잘라 최상위 `case`/`default` 라벨을 `nc`에서 읽습니다. 각 case 본문이 다음 라벨까지의 구간에서 `break`/`return`/`throw`/`continue`/`yield` 없이 끝나면 fallthrough로 셉니다(빈 case는 의도된 라벨 묶음이라 제외). `default` 본문은 첫 토큰으로 `throw`/`return`/`break`/기타로 분류하고, default 없는 switch가 return/throw를 하나도 안 가지면 "void 핸들러"로 따로 셉니다. tsconfig 계열 파일은 코드가 아닌 `TEXTS` 전체에서 읽어 `strict`·`noFallthroughCasesInSwitch`·`noImplicitReturns` 설정을 셉니다.
+3. **JS/TS 완전성 장치** — `: never`·`): never`·`const x: never` 4형태를 찾아 `[NEVER]`로 출력하고 `satisfies never`·`assertNever`를 셉니다. `Record<Union, …>`(대문자로 시작하는 키 타입)·`type X = 'a' | 'b'` 리터럴 유니온·리터럴 태그(`type|kind|phase|status|state|event|tag`) 2개 이상의 판별 유니온·`z.enum(`(이름/인라인)·`as const`·TS `enum`·`<Union> | string` 합집합 소실을 각각 셉니다.
+4. **상태 boolean 클러스터** — `interface`/`type`/`class` 본문에서 `is*/has*/should*/can*`·`loading`·`busy`·`pending`·`supported`·`ready`·`submitting`·`saving` 필드를 모아 3개 이상이면 클러스터로 출력합니다. `isLoading`·`isError`·`hasData` 같은 관용 이름의 출현도 따로 셉니다.
+5. **Rust enum** — `enum X {` 블록을 중괄호 짝으로 잘라 최상위 쉼표로 variant를 나누고, 뒤에 `{`나 `(`가 오면 data variant·아니면 unit variant로 셉니다. 직전 200자에 `serde(`·`non_exhaustive`가 있는지 봅니다.
+6. **Rust match** — `matches!(`가 아닌 `match` 키워드 뒤 식과 `{` 블록을 찾아 arm을 나눕니다. arm 경계는 `=>` 뒤 본문이 블록 `{…}`이면 중괄호 짝 끝에서(뒤 쉼표는 생략 가능), 아니면 최상위 쉼표에서 자릅니다. arm 패턴이 `_`(guard 허용)면 `_ =>`, 소문자 식별자(guard 허용)면 바인딩 catch-all로 둘을 합쳐 "catch-all"로 셉니다. arm 패턴에 `Enum::Variant`(Enum은 §5에서 정의한 이름)가 있으면 enum 패턴 match, 패턴에 `"…"`이 있으면 문자열 리터럴 match로 분류합니다. `unreachable!`/`todo!`/`unimplemented!`/`panic!`/`matches!`를 따로 셉니다.
+7. **언어 경계 enum 미러** — 7쌍의 `(리포, TS 파일, TS 타입 이름, Rust 파일, Rust enum 이름)`을 고정해, TS 리터럴 유니온과 Rust enum variant를 각각 뽑고 Rust의 `#[serde(rename_all = "…")]` 규칙(kebab-case·lowercase·snake_case·camelCase)을 적용한 와이어 이름 집합과 비교합니다. `camelCase`는 `MultipleDaily → multipleDaily`처럼 첫 단어만 소문자로 시작하는 규칙으로 계산합니다.
+8. **SQL DDL·허용 집합·Python·후보** — 프로덕션 버킷의 `CREATE TABLE … (` 블록에서 `status|state|kind|phase|mode|type|scope` 컬럼과 그 줄의 `CHECK (`를 셉니다(테스트 픽스처 테이블 제외). 프로덕션 TS의 대문자 상태성 상수(`*_STATES`·`*_KINDS`·`*_STATUSES`·`CAPABILITIES`·`SCOPES` 등)를 `new Set`/배열 정의로 셉니다. Python은 정규식으로 `Enum` 클래스·`Literal[`·`match` 문·`assert` 버킷·`NotImplementedError`·`raise ValueError/RuntimeError/KeyError`를 셉니다. 후보 107건은 `(판정, repo, rel, 줄, 줄 토큰, 설명)`으로 고정해 파일·줄·토큰 실존을 `[CITE]`·`[EVIDENCE]`로 다시 읽어 확인하고, `[CHECK]` **97개**는 지표 고정 상수 어설션과 fallthrough 탐지·camelCase 변환·rename 규칙·상태 boolean 정규식·`matches!` 제외·`| string` 탐지 같은 회귀 방지 픽스처입니다.
+
+그대로 추출해 실행하면 §19에 인용한 **572줄** 출력이 같은 순서로 나옵니다.
+
+```python
+"""EP 69 — 상태 머신·열거형(enum/union)·분기 완전성·불변식 횡단 실측
+(developjik 공개·비포크 29개 리포, HEAD SHA 핀).
+
+repos/<이름>/ 에 29개 리포가 pinned-repos.txt의 커밋으로 체크아웃돼 있다고 가정한다.
+Python 3.12 표준 라이브러리만 쓴다.  실행: python3 ep69_audit.py
+출력은 같은 입력이면 항상 같다(PYTHONHASHSEED 무관: 정렬된 순회·정렬된 출력만 쓴다).
+
+측정하는 것
+  JS/TS switch   : switch 문 수, default 유무, default 동작(throw/return), fallthrough 위험, case 라벨 수
+  완전성 장치    : never 검사(assertNever·satisfies never·: never), Record<Union>, 판별 유니온, 리터럴 유니온, z.enum, as const, TS enum
+  상태 boolean   : isLoading/isError/hasData 류 필드와 3개 이상 상태 boolean 이 모인 클러스터
+  Rust enum      : enum 정의와 variant 수(unit/data), #[non_exhaustive], serde 속성
+  Rust match     : match 식 수, _ => 와일드카드/바인딩 catch-all, matches! 매크로, unreachable!/todo!/panic!
+  언어 경계 미러 : Rust serde 와이어 이름과 TS 리터럴 유니온 7쌍 대조
+  SQL DDL        : 상태 컬럼과 CHECK 제약
+  Python         : Enum/Literal/match-case/assert/NotImplementedError
+  판정           : 코드를 읽어 판정한 검토 후보(P1/P2/P3)와 정당·오탐(FP) — [CITE] · [EVIDENCE]
+  검증           : [CHECK] 지표 어설션 · PYTHONHASHSEED 무관 결정론 출력
+"""
+import ast
+import bisect
+import collections
+import hashlib
+import json
+import pathlib
+import re
+import subprocess
+import sys
+
+ROOT = pathlib.Path('repos')
+PIN = pathlib.Path('pinned-repos.txt')
+PINNED = {}
+MEASURED_AT = '?'
+for _line in PIN.read_text(encoding='utf-8').splitlines():
+    _line = _line.strip()
+    if not _line:
+        continue
+    if _line.startswith('#'):
+        if _line.startswith('# measured_at'):
+            MEASURED_AT = _line.split('# measured_at', 1)[1].strip()
+        continue
+    _name, _branch, _sha = _line.split()
+    PINNED[_name] = (_branch, _sha)
+REPOS = sorted(PINNED)
+
+VENDOR = re.compile(r'(^|/)(dist|coverage|node_modules|target)/|\.min\.js$|(^|/)public/app/assets/')
+VENDOR_EXTRA = {('Classy', 'public/js/RTC_Socket.js'), ('Classy', 'public/js/RTC_Multiconnection.js')}
+TEST_PATH = re.compile(r'(^|/)(test|tests|__tests__|__mocks__|e2e|bombadil|converter-tests|fixtures?)(/|$)', re.I)
+TEST_FILE = re.compile(r'(^|/)(test_[^/]+\.py|[^/]+_test\.py|test-[^/]+\.py)$|\.(test|spec)\.[cm]?[jt]sx?$')
+SCRIPT_PATH = re.compile(r'(^|/)(scripts|tools|examples|\.agents|\.github/scripts)/|^bin/|(^|/)build\.mjs$')
+DEMO_PATH = re.compile(r'(^|/)(demo|demos|sites)/')
+DOC_EXT = {'.md', '.mdx', '.txt', '.rst'}
+CODE_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.rs', '.py', '.html', '.htm', '.astro', '.vue', '.svelte'}
+JS_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'}
+BINARY_EXT = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.woff', '.woff2', '.ttf', '.otf', '.pdf', '.wasm', '.zip', '.lock', '.map', '.svg', '.mp3', '.mp4', '.wav', '.eot', '.mov', '.webm', '.gz', '.tar', '.db', '.sqlite', '.sqlite3', '.o', '.rlib'}
+CONFIG_EXT = {'.json', '.yml', '.yaml', '.toml', '.sh', '.mjs', '.ts', '.js', '.cjs', '.txt'}
+
+
+def bucket_of(rel):
+    if TEST_PATH.search(rel) or TEST_FILE.search(rel):
+        return 'test'
+    if pathlib.Path(rel).suffix.lower() in DOC_EXT:
+        return 'doc'
+    if SCRIPT_PATH.search(rel):
+        return 'script'
+    if DEMO_PATH.search(rel):
+        return 'demo'
+    return 'prod'
+
+
+def git(repo, *args):
+    return subprocess.run(['git', '-C', str(ROOT / repo), *args], capture_output=True, text=True).stdout
+
+
+def tracked(repo):
+    return [f for f in git(repo, 'ls-files', '-z').split('\x00') if f]
+
+
+def read(repo, rel):
+    return (ROOT / repo / rel).read_text(encoding='utf-8-sig', errors='replace')
+
+
+def sorted_counts(counter):
+    return dict(sorted(counter.items(), key=lambda kv: (-kv[1], kv[0])))
+
+
+def count_lines(text):
+    return text.count('\n') + (0 if text.endswith('\n') or text == '' else 1)
+
+
+def sha256(b):
+    return hashlib.sha256(b).hexdigest()
+
+
+def norm_text_hash(text):
+    t = text.replace('\r\n', '\n')
+    lines = [ln.rstrip() for ln in t.split('\n')]
+    while lines and lines[-1] == '':
+        lines.pop()
+    return sha256('\n'.join(lines).encode('utf-8'))
+
+
+ALL_TRACKED = {}
+FILES = {}
+TEXTS = {}
+RAWS = {}
+NONFILES = []
+for _r in REPOS:
+    _tr = tracked(_r)
+    ALL_TRACKED[_r] = _tr
+    for _rel in _tr:
+        if not _rel or VENDOR.search(_rel):
+            continue
+        _p = ROOT / _r / _rel
+        if not _p.is_file():
+            NONFILES.append(f'{_r}/{_rel}')
+            continue
+        FILES[_r, _rel] = bucket_of(_rel)
+        _ext = pathlib.Path(_rel).suffix.lower()
+        if _ext not in BINARY_EXT:
+            _b = _p.read_bytes()
+            _t = _b.decode('utf-8-sig', errors='replace').replace('\r\n', '\n')
+            RAWS[_r, _rel] = _b
+            TEXTS[_r, _rel] = _t
+CODE = {k: v for k, v in TEXTS.items() if pathlib.Path(k[1]).suffix.lower() in CODE_EXT}
+JS_ALL = {k: v for k, v in CODE.items() if pathlib.Path(k[1]).suffix.lower() in JS_EXT}
+RS = {k: v for k, v in CODE.items() if k[1].endswith('.rs')}
+PY = {k: v for k, v in CODE.items() if k[1].endswith('.py')}
+
+
+def bucket_counts(keys):
+    return dict(sorted(collections.Counter((FILES[k] for k in keys)).items(), key=lambda kv: (-kv[1], kv[0])))
+
+
+bad_pin = [r for r in REPOS if git(r, 'rev-parse', 'HEAD').strip() != PINNED[r][1]]
+tracked_total = sum(len(ALL_TRACKED[r]) for r in REPOS)
+buckets = collections.Counter(FILES.values())
+code_b = bucket_counts(CODE)
+code_lines_total = sum(count_lines(v) for v in CODE.values())
+code_bytes_total = sum(len(v.encode('utf-8')) for v in CODE.values())
+code_bytes_raw = sum(len(RAWS[k]) for k in CODE)
+print(f'[SCOPE] measured_at {MEASURED_AT} | pinned repos {len(REPOS)} | HEAD SHA verified {len(REPOS) - len(bad_pin)}/{len(REPOS)} | mismatch {sorted(bad_pin)}')
+print(f'[SCOPE] tracked files {tracked_total} | non-vendor entries {sum(buckets.values()) + len(NONFILES)} (files {sum(buckets.values())}, submodule dirs {len(NONFILES)}) | buckets {sorted_counts(buckets)}')
+print(f'[SCOPE] text files (non-binary) {len(TEXTS)} | code files {len(CODE)} {code_b} | lines {code_lines_total} | bytes_normalized {code_bytes_total} | bytes_raw {code_bytes_raw} (bom+crlf delta {code_bytes_raw - code_bytes_total})')
+print(f'[SCOPE] JS/TS {len(JS_ALL)} {bucket_counts(JS_ALL)} | Rust {len(RS)} {bucket_counts(RS)} | Python {len(PY)} {bucket_counts(PY)}')
+
+
+# ===== 0) 어휘 스캐너 — 주석 스팬을 비운 사본과 문자열을 비운 사본 =====
+#   masked : 문자열 + 주석 내용을 공백으로(구조·중괄호 짝·함수 추출용)
+#   nc     : 주석만 공백으로(문자열은 남김 — 클론 줄 정규화·바디 해시용)
+def _blank(arr, a, b):
+    n = len(arr)
+    if a < 0:
+        a = 0
+    if b > n:
+        b = n
+    for k in range(a, b):
+        if arr[k] != '\n':
+            arr[k] = ' '
+
+
+def lex_js(text):
+    n = len(text)
+    masked = list(text)
+    safe = list(text)
+    comments = []
+    i = 0
+    while i < n:
+        c = text[i]
+        if c == '/' and i + 1 < n and text[i + 1] == '/':
+            j = text.find('\n', i)
+            j = n if j < 0 else j
+            comments.append((i, j, 'line'))
+            _blank(masked, i, j)
+            i = j
+        elif c == '/' and i + 1 < n and text[i + 1] == '*':
+            j = text.find('*/', i + 2)
+            j = n if j < 0 else j + 2
+            if text.startswith('/**', i) and not text.startswith('/***', i) and not text.startswith('/**/', i):
+                kind = 'jsdoc'
+            else:
+                kind = 'block'
+            comments.append((i, j, kind))
+            _blank(masked, i, j)
+            i = j
+        elif c in '\'"':
+            q = c
+            j = i + 1
+            while j < n:
+                if text[j] == '\\':
+                    j += 2
+                    continue
+                if text[j] == q:
+                    j += 1
+                    break
+                if text[j] == '\n':
+                    break
+                j += 1
+            _blank(masked, i + 1, min(j - 1, n))
+            _blank(safe, i + 1, min(j - 1, n))
+            i = j
+        elif c == '`':
+            _blank(masked, i, i + 1)
+            _blank(safe, i, i + 1)
+            j = i + 1
+            while j < n:
+                if text[j] == '\\':
+                    _blank(masked, j, j + 2)
+                    _blank(safe, j, j + 2)
+                    j += 2
+                    continue
+                if text[j] == '`':
+                    _blank(masked, j, j + 1)
+                    _blank(safe, j, j + 1)
+                    j += 1
+                    break
+                if text[j] == '$' and j + 1 < n and text[j + 1] == '{':
+                    depth = 1
+                    k = j + 2
+                    while k < n and depth > 0:
+                        if text[k] == '{':
+                            depth += 1
+                        elif text[k] == '}':
+                            depth -= 1
+                        k += 1
+                    inner = text[j + 2:k - 1]
+                    im, isf, ic = lex_js(inner)
+                    for idx, ch in enumerate(im):
+                        masked[j + 2 + idx] = ch
+                    for idx, ch in enumerate(isf):
+                        safe[j + 2 + idx] = ch
+                    for (a, b, kd) in ic:
+                        comments.append((j + 2 + a, j + 2 + b, kd))
+                    _blank(masked, j, j + 2)
+                    _blank(safe, j, j + 2)
+                    _blank(masked, k - 1, k + 1)
+                    _blank(safe, k - 1, k + 1)
+                    j = k
+                    continue
+                _blank(masked, j, j + 1)
+                _blank(safe, j, j + 1)
+                j += 1
+            i = j
+        elif c == '/' and i + 1 < n and text[i + 1] not in '/*' and re.search(r'[=(,:\[\]!&|?{};>\n]\s*$|\b(?:return|typeof|case|in|of|do|else|yield|await|void|delete|throw|new)\s+$', text[max(0, i - 40):i]):
+            j = i + 1
+            cls = False
+            while j < n:
+                if text[j] == '\\':
+                    j += 2
+                    continue
+                if text[j] == '[':
+                    cls = True
+                elif text[j] == ']':
+                    cls = False
+                elif text[j] == '/' and not cls:
+                    j += 1
+                    break
+                elif text[j] == '\n':
+                    break
+                j += 1
+            _blank(masked, i + 1, min(j - 1, n))
+            _blank(safe, i + 1, min(j - 1, n))
+            # EP68: 정규식 구분자 `/` 도 masked에서 비워 나눗셈 스캔에 잡히지 않게 한다
+            _blank(masked, i, i + 1)
+            _blank(masked, j - 1, j)
+            i = j
+        else:
+            i += 1
+    return ''.join(masked), ''.join(safe), comments
+
+
+def lex_rs(text):
+    n = len(text)
+    masked = list(text)
+    safe = list(text)
+    comments = []
+    i = 0
+    while i < n:
+        c = text[i]
+        if c == '/' and i + 1 < n and text[i + 1] == '/':
+            j = text.find('\n', i)
+            j = n if j < 0 else j
+            if text.startswith('///', i) and not text.startswith('////', i):
+                kind = 'line_doc'
+            elif text.startswith('//!', i):
+                kind = 'inner_doc'
+            else:
+                kind = 'line'
+            comments.append((i, j, kind))
+            _blank(masked, i, j)
+            i = j
+        elif c == '/' and i + 1 < n and text[i + 1] == '*':
+            depth = 1
+            j = i + 2
+            while j < n and depth > 0:
+                if text.startswith('/*', j):
+                    depth += 1
+                    j += 2
+                elif text.startswith('*/', j):
+                    depth -= 1
+                    j += 2
+                else:
+                    j += 1
+            if text.startswith('/**', i) and not text.startswith('/***', i) and not text.startswith('/**/', i):
+                kind = 'block_doc'
+            elif text.startswith('/*!', i):
+                kind = 'inner_doc'
+            else:
+                kind = 'block'
+            comments.append((i, j, kind))
+            _blank(masked, i, j)
+            i = j
+        elif c == 'r' and i + 1 < n and text[i + 1] in '#"':
+            m = re.match(r'r(#*)"', text[i:])
+            if m:
+                hashes = m.group(1)
+                end = text.find('"' + hashes, i + len(m.group(0)))
+                j = n if end < 0 else end + len(hashes) + 1
+                _blank(masked, i, j)
+                _blank(safe, i, j)
+                i = j
+                continue
+            i += 1
+        elif c == '"':
+            j = i + 1
+            while j < n:
+                if text[j] == '\\':
+                    j += 2
+                    continue
+                if text[j] == '"':
+                    j += 1
+                    break
+                j += 1
+            _blank(masked, i + 1, min(j - 1, n))
+            _blank(safe, i + 1, min(j - 1, n))
+            i = j
+        elif c == "'":
+            m = re.match(r"'(?:\\.[^']*|[^'\\])'", text[i:])
+            if m:
+                j = i + len(m.group(0))
+                _blank(masked, i, j)
+                i = j
+                continue
+            i += 1
+        else:
+            i += 1
+    return ''.join(masked), ''.join(safe), comments
+
+
+def lex_py(text):
+    n = len(text)
+    masked = list(text)
+    safe = list(text)
+    comments = []
+    i = 0
+    while i < n:
+        c = text[i]
+        if c == '#':
+            j = text.find('\n', i)
+            j = n if j < 0 else j
+            comments.append((i, j, 'line'))
+            _blank(masked, i, j)
+            i = j
+        elif text.startswith('"""', i) or text.startswith("'''", i):
+            q = text[i:i + 3]
+            j = text.find(q, i + 3)
+            j = n if j < 0 else j + 3
+            _blank(masked, i, j)
+            _blank(safe, i, j)
+            i = j
+        elif c in '"\'':
+            j = i + 1
+            while j < n:
+                if text[j] == '\\':
+                    j += 2
+                    continue
+                if text[j] == c:
+                    j += 1
+                    break
+                if text[j] == '\n':
+                    break
+                j += 1
+            _blank(masked, i + 1, min(j - 1, n))
+            _blank(safe, i + 1, min(j - 1, n))
+            i = j
+        else:
+            i += 1
+    return ''.join(masked), ''.join(safe), comments
+
+
+DOCS = {}
+for _k in sorted(JS_ALL):
+    if _k in VENDOR_EXTRA:
+        continue
+    _t = JS_ALL[_k]
+    _m, _s, _c = lex_js(_t)
+    DOCS[_k] = _t
+for _k in sorted(RS):
+    _m, _s, _c = lex_rs(RS[_k])
+    DOCS[_k] = RS[_k]
+for _k in sorted(PY):
+    _m, _s, _c = lex_py(PY[_k])
+    DOCS[_k] = PY[_k]
+ANALYSIS = sorted(DOCS)
+DOC_JS = [k for k in ANALYSIS if k in JS_ALL]
+DOC_RS = [k for k in ANALYSIS if k[1].endswith('.rs')]
+DOC_PY = [k for k in ANALYSIS if k[1].endswith('.py')]
+
+FDOC = {}
+for _k in ANALYSIS:
+    _t = DOCS[_k]
+    _ext = pathlib.Path(_k[1]).suffix.lower()
+    if _ext in JS_EXT:
+        _m, _s, _c = lex_js(_t)
+        _lang = 'js'
+    elif _ext == '.rs':
+        _m, _s, _c = lex_rs(_t)
+        _lang = 'rs'
+    else:
+        _m, _s, _c = lex_py(_t)
+        _lang = 'py'
+    _arr = list(_t)
+    for (_a, _b, _kd) in _c:
+        _blank(_arr, _a, _b)
+    _starts = [0]
+    for _idx, _ch in enumerate(_t):
+        if _ch == '\n':
+            _starts.append(_idx + 1)
+    # 정규화 줄(주석 제거·공백 접기) + 원본 줄 번호 + 정보 줄 여부
+    _raw = ''.join(_arr).split('\n')
+    _orig = _t.split('\n')
+    _nls = []
+    _olines = []
+    for _i, _ln in enumerate(_raw):
+        _s2 = re.sub(r'\s+', ' ', _ln).strip()
+        if not _s2:
+            continue
+        _nls.append(_s2)
+        _olines.append(_i + 1)
+    FDOC[_k] = dict(text=_t, masked=_m, nc=''.join(_arr), comments=_c, starts=_starts, lang=_lang,
+                    nls=_nls, olines=_olines, bucket=FILES[_k], raw_lines=_orig)
+NORM_LINES_TOTAL = sum(len(FDOC[_k]['nls']) for _k in ANALYSIS)
+_STR_ONLY = 0
+for _k in ANALYSIS:
+    _d = FDOC[_k]
+    _nc_l = _d['nc'].split('\n')
+    _mk_l = _d['masked'].split('\n')
+    for _a, _b in zip(_nc_l, _mk_l):
+        if _a.strip() and not _b.strip():
+            _STR_ONLY += 1
+print(f'[SCOPE] analysis files {len(ANALYSIS)} (JS/TS {len(DOC_JS)}, Rust {len(DOC_RS)}, Python {len(DOC_PY)}) {bucket_counts(ANALYSIS)} | comment spans {sum(len(FDOC[_k]["comments"]) for _k in ANALYSIS)} | normalized code lines {NORM_LINES_TOTAL}')
+
+
+
+
+
+# ===== 1) JS/TS switch — 분기 완전성 =====
+def find_line(k, pos):
+    return bisect.bisect_right(FDOC[k]['starts'], pos)
+
+
+def block_end(s, ob):
+    d = 0
+    i = ob
+    while i < len(s):
+        if s[i] == '{':
+            d += 1
+        elif s[i] == '}':
+            d -= 1
+            if d == 0:
+                return i
+        i += 1
+    return len(s) - 1
+
+
+def scan_js_switches():
+    """switch(...) { ... } 를 masked(구조)와 nc(문자열 보존)로 함께 읽어 레코드로 돌려준다."""
+    out = []
+    for k in DOC_JS:
+        m = FDOC[k]['masked']
+        nc = FDOC[k]['nc']
+        for mm in re.finditer(r'\bswitch\s*\(', m):
+            i = mm.end() - 1
+            d = 0
+            while i < len(m):
+                if m[i] == '(':
+                    d += 1
+                elif m[i] == ')':
+                    d -= 1
+                    if d == 0:
+                        break
+                i += 1
+            expr = re.sub(r'\s+', ' ', nc[mm.end():i]).strip()
+            j = m.find('{', i)
+            if j < 0:
+                continue
+            end = block_end(m, j)
+            body = m[j + 1:end]
+            nbody = nc[j + 1:end]
+            # 최상위 case/default 라벨 위치
+            depth = 0
+            idx = 0
+            labels = []  # (kind, start_in_body, after_colon)
+            while idx < len(body):
+                ch = body[idx]
+                if ch == '{':
+                    depth += 1
+                elif ch == '}':
+                    depth -= 1
+                if depth == 0:
+                    if body.startswith('case', idx) and (idx == 0 or not (body[idx - 1].isalnum() or body[idx - 1] in '_$')) and not body[idx + 4:idx + 5].isalnum():
+                        ci = idx + 4
+                        d2 = 0
+                        while ci < len(body):
+                            if body[ci] in '([{':
+                                d2 += 1
+                            elif body[ci] in ')]}':
+                                d2 -= 1
+                            elif body[ci] == ':' and d2 == 0:
+                                break
+                            ci += 1
+                        labels.append(('case', idx, ci + 1, re.sub(r'\s+', ' ', nbody[idx + 4:ci]).strip()))
+                        idx = ci + 1
+                        continue
+                    dm = re.match(r'default\s*:', body[idx:])
+                    if dm and (idx == 0 or not (body[idx - 1].isalnum() or body[idx - 1] in '_$')):
+                        labels.append(('default', idx, idx + dm.end(), 'default'))
+                        idx += dm.end()
+                        continue
+                idx += 1
+            has_default = any(x[0] == 'default' for x in labels)
+            # case 본문이 다음 라벨로 흘러내리는지 (break/return/throw/continue/yield 없음)
+            falls = []
+            for li, (kind, a, after, lab) in enumerate(labels):
+                if kind != 'case' or li + 1 >= len(labels):
+                    continue
+                nxt = labels[li + 1][1]
+                seg = body[after:nxt].strip()
+                if not seg:
+                    continue  # 빈 case = 의도된 라벨 묶음
+                if not re.search(r'\b(break|return|throw|continue|yield)\b', seg):
+                    falls.append(lab)
+            # default 본문 분류
+            def_kind = 'none'
+            if has_default:
+                di = [x for x in labels if x[0] == 'default'][0]
+                dseg = nbody[di[2]:]
+                nxt_i = [x[1] for x in labels if x[1] > di[1]]
+                if nxt_i:
+                    dseg = nbody[di[2]:nxt_i[0]]
+                dseg = dseg.strip()
+                if re.match(r'throw\b', dseg):
+                    def_kind = 'throw'
+                elif re.match(r'return\b', dseg):
+                    def_kind = 'return'
+                elif re.match(r'break\b', dseg):
+                    def_kind = 'break'
+                elif dseg.startswith('{') and re.search(r'\b(throw|return)\b', dseg[:160]):
+                    def_kind = 'throw' if 'throw' in dseg[:160] else 'return'
+                else:
+                    def_kind = 'other'
+            has_jump = bool(re.search(r'\b(return|throw|yield)\b', body))
+            out.append(dict(k=k, line=find_line(k, mm.start()), expr=expr, labels=[x[3] for x in labels],
+                            has_default=has_default, def_kind=def_kind, falls=falls, has_jump=has_jump,
+                            bucket=FDOC[k]['bucket']))
+    return out
+
+
+SWITCHES = scan_js_switches()
+_sw_bucket = collections.Counter(x['bucket'] for x in SWITCHES)
+_sw_def = collections.Counter((x['bucket'], x['has_default']) for x in SWITCHES)
+_sw_defkind = collections.Counter(x['def_kind'] for x in SWITCHES if x['has_default'])
+_sw_falls = [x for x in SWITCHES if x['falls']]
+_sw_case_labels = sum(max(0, len(x['labels']) - (1 if x['has_default'] else 0)) for x in SWITCHES)
+_sw_nodef = [x for x in SWITCHES if not x['has_default']]
+_sw_nodef_prod = [x for x in _sw_nodef if x['bucket'] == 'prod']
+_sw_nodef_void = [x for x in _sw_nodef if not x['has_jump']]
+print(f'[SWITCH] total {len(SWITCHES)} | by bucket {dict(sorted(_sw_bucket.items()))} | with default {sum(1 for x in SWITCHES if x["has_default"])} | no default {len(_sw_nodef)} | case labels {_sw_case_labels}')
+print(f'[SWITCH] by (bucket,default) {dict(sorted(_sw_def.items()))} | default kind {dict(sorted(_sw_defkind.items()))} | fallthrough {len(_sw_falls)} | no-default without return/throw {len(_sw_nodef_void)}')
+for x in _sw_nodef_prod:
+    print(f'[SWITCH-NODEF] {x["k"][0]}/{x["k"][1]}:{x["line"]} | switch({x["expr"][:40]}) | {", ".join(l[:24] for l in x["labels"][:6])}')
+for x in _sw_nodef_void:
+    print(f'[SWITCH-VOID] {x["k"][0]}/{x["k"][1]}:{x["line"]} | switch({x["expr"][:40]}) | bucket {x["bucket"]}')
+for x in SWITCHES:
+    if x['def_kind'] == 'throw':
+        print(f'[SWITCH-THROW] {x["k"][0]}/{x["k"][1]}:{x["line"]} | switch({x["expr"][:36]})')
+
+# tsconfig 컴파일러 옵션
+TS_STRICT = []
+TS_FALLTHROUGH = []
+TS_NOIMPLRET = []
+for _k in sorted(TEXTS):
+    _rel = _k[1]
+    if _rel.endswith('tsconfig.json') or _rel.endswith('tsconfig.base.json') or _rel.endswith('tsconfig.app.json'):
+        _t = TEXTS[_k]
+        if '"strict": true' in _t:
+            TS_STRICT.append((_k[0], _rel))
+        if '"noFallthroughCasesInSwitch": true' in _t:
+            TS_FALLTHROUGH.append((_k[0], _rel))
+        if '"noImplicitReturns": true' in _t:
+            TS_NOIMPLRET.append((_k[0], _rel))
+print(f'[TSCONFIG] strict true files {len(TS_STRICT)} repos {len(set(x[0] for x in TS_STRICT))} | noFallthroughCasesInSwitch true {len(TS_FALLTHROUGH)} repos {len(set(x[0] for x in TS_FALLTHROUGH))} {sorted(set(x[0] for x in TS_FALLTHROUGH))} | noImplicitReturns true {len(TS_NOIMPLRET)}')
+
+
+# ===== 2) JS/TS 완전성 장치 — never · Record<Union> · 판별 유니온 · 리터럴 유니온 · z.enum · as const =====
+NEVER_SITES = []
+for k in DOC_JS:
+    m = FDOC[k]['masked']
+    for mm in re.finditer(r'(?:(const|let)\s+\w+\s*:\s*never\b|\)\s*:\s*never\b|:\s*never\b\s*;)', m):
+        ln = find_line(k, mm.start())
+        NEVER_SITES.append((k, ln, re.sub(r'\s+', ' ', FDOC[k]['raw_lines'][ln - 1].strip())[:110]))
+SATISFIES_NEVER = sum(len(re.findall(r'satisfies\s+never\b', FDOC[k]['masked'])) for k in DOC_JS)
+ASSERT_NEVER = sum(len(re.findall(r'\bassertNever\b', FDOC[k]['masked'])) for k in DOC_JS)
+RECORD_UNION = []
+for k in DOC_JS:
+    for mm in re.finditer(r'\bRecord<\s*([A-Z][\w$.]*(?:\s*\|\s*[A-Z][\w$.]*)*)\s*,', FDOC[k]['masked']):
+        RECORD_UNION.append((k, find_line(k, mm.start()), re.sub(r'\s+', ' ', mm.group(1))))
+DISCRIMINATED_UNIONS = []
+for k in DOC_JS:
+    nc = FDOC[k]['nc']
+    for mm in re.finditer(r'\btype\s+(\w+)\s*=\s*', nc):
+        start = mm.end()
+        depth = 0
+        i = start
+        n = len(nc)
+        while i < n:
+            ch = nc[i]
+            if ch in '({[<':
+                depth += 1
+            elif ch in ')}]>':
+                depth -= 1
+            elif ch == ';' and depth <= 0:
+                break
+            elif ch == '\n' and depth <= 0:
+                j = i + 1
+                while j < n and nc[j] in ' \t':
+                    j += 1
+                if j >= n or nc[j] != '|':
+                    break
+            i += 1
+        body = nc[start:i]
+        tags = []
+        for _m in re.finditer(r"\b(?:type|kind|phase|status|state|event|tag)\s*:\s*(?:'([^']+)'|\"([^\"]+)\")", body):
+            tags.append(_m.group(1) or _m.group(2))
+        if len(set(tags)) >= 2:
+            DISCRIMINATED_UNIONS.append((k, find_line(k, mm.start()), mm.group(1), len(set(tags))))
+LITERAL_UNIONS = []
+for k in DOC_JS:
+    t = FDOC[k]['nc']
+    for mm in re.finditer(r'\btype\s+(\w+)\s*=\s*([^;]+);', t):
+        rhs = mm.group(2).strip()
+        if '\n' in rhs and len(rhs) > 300:
+            continue
+        rhs = re.sub(r'^\|\s*', '', rhs)
+        rhs = re.sub(r'\s*\|\s*$', '', rhs)
+        parts = [p.strip() for p in rhs.split('|')]
+        if len(parts) >= 2 and all(re.fullmatch(r"""['"][^'"]+['"]""", p) for p in parts):
+            LITERAL_UNIONS.append((k, find_line(k, mm.start()), mm.group(1), len(parts)))
+ZENUM = 0
+ZENUM_INLINE = 0
+for k in DOC_JS:
+    ZENUM += len(re.findall(r'z\.enum\(\s*([A-Za-z_$][\w$]*)\s*\)', FDOC[k]['nc']))
+    ZENUM_INLINE += len(re.findall(r'z\.enum\(\s*\[', FDOC[k]['nc']))
+AS_CONST = sum(len(re.findall(r'(\[|{)[^;]{0,400}?\bas const\b', FDOC[k]['masked'])) for k in DOC_JS)
+TS_ENUM_DECL = sum(len(re.findall(r'\b(?:const\s+)?enum\s+\w+\s*\{', FDOC[k]['masked'])) for k in DOC_JS)
+UNION_STRING_SINKS = []
+for k in DOC_JS:
+    for mm in re.finditer(r'\b(\w*(?:Status|State|Phase|Kind|Mode|EventType))\s*\|\s*string\b', FDOC[k]['nc']):
+        UNION_STRING_SINKS.append((k, find_line(k, mm.start()), mm.group(0)))
+print(f'[EXH] never sites {len(NEVER_SITES)} | satisfies never {SATISFIES_NEVER} | assertNever {ASSERT_NEVER} | Record<Union> {len(RECORD_UNION)} | discriminated unions {len(DISCRIMINATED_UNIONS)} | literal unions {len(LITERAL_UNIONS)} | z.enum {ZENUM} (inline {ZENUM_INLINE}) | as const {AS_CONST} | TS enum {TS_ENUM_DECL}')
+for x in NEVER_SITES:
+    print(f'[NEVER] {x[0][0]}/{x[0][1]}:{x[1]} :: {x[2]}')
+for x in UNION_STRING_SINKS:
+    print(f'[UNION-STRING] {x[0][0]}/{x[0][1]}:{x[1]} :: {x[2]}')
+for x in sorted(DISCRIMINATED_UNIONS, key=lambda y: (-y[3], y[0], y[1]))[:8]:
+    print(f'[DU] {x[0][0]}/{x[0][1]}:{x[1]} {x[2]} tags={x[3]}')
+print(f'[EXH] Record<Union> by key type {dict(collections.Counter(x[2] for x in RECORD_UNION).most_common(10))} | literal unions by bucket {dict(collections.Counter(FDOC[x[0]]["bucket"] for x in LITERAL_UNIONS))} | z.enum named {ZENUM} + inline {ZENUM_INLINE}')
+_as_const_by_bucket = collections.Counter()
+for k in DOC_JS:
+    _as_const_by_bucket[FDOC[k]['bucket']] += len(re.findall(r'(\[|{)[^;]{0,400}?\bas const\b', FDOC[k]['masked']))
+print(f'[EXH] as const by bucket {dict(sorted(_as_const_by_bucket.items()))}')
+_as_const_prod = _as_const_by_bucket['prod']
+print(f'[EXH] Record prod {sum(1 for x in RECORD_UNION if FDOC[x[0]]["bucket"] == "prod")} | DU prod {sum(1 for x in DISCRIMINATED_UNIONS if FDOC[x[0]]["bucket"] == "prod")} | literal union prod {sum(1 for x in LITERAL_UNIONS if FDOC[x[0]]["bucket"] == "prod")} | as const prod {_as_const_prod}')
+
+
+# ===== 3) JS/TS 상태성 boolean 플래그 밀집 =====
+STATE_FLAG = re.compile(
+    r'\b((?:is|has|should|can|did|was|will)[A-Z][A-Za-z0-9]*|loading|busy|pending|supported|ready|submitting|saving)\s*\??\s*:')
+FLAG_CLUSTERS = []
+for k in DOC_JS:
+    nc = FDOC[k]['nc']
+    for mm in re.finditer(r'\b(?:interface|type|class)\s+(\w+)[^\{;]*\{', nc):
+        ob = mm.end() - 1
+        depth = 0
+        i = ob
+        while i < len(nc):
+            if nc[i] == '{':
+                depth += 1
+            elif nc[i] == '}':
+                depth -= 1
+                if depth == 0:
+                    break
+            i += 1
+        body = nc[ob + 1:i]
+        names = sorted(set(STATE_FLAG.findall(body)))
+        if len(names) >= 3:
+            FLAG_CLUSTERS.append((k, find_line(k, mm.start()), mm.group(1), names))
+IS_FLAG_FIELDS = []
+for k in DOC_JS:
+    for mm in re.finditer(r'\b((?:isLoading|isError|isSuccess|hasError|hasData|isFetching|isPending|isSubmitting|isSaving)\b)\s*\??\s*:', FDOC[k]['nc']):
+        IS_FLAG_FIELDS.append((k, find_line(k, mm.start()), mm.group(1)))
+print(f'[FLAGS] isLoading/isError/hasData 류 필드 {len(IS_FLAG_FIELDS)} | >=3 상태 boolean 클러스터 {len(FLAG_CLUSTERS)}')
+for x in FLAG_CLUSTERS:
+    print(f'[FLAG-CLUSTER] {x[0][0]}/{x[0][1]}:{x[1]} {x[2]} {x[3]}')
+for x in IS_FLAG_FIELDS:
+    print(f'[FLAG-FIELD] {x[0][0]}/{x[0][1]}:{x[1]} {x[2]}')
+
+
+# ===== 4) Rust enum 정의 =====
+def rs_enum_defs():
+    out = []
+    for k in DOC_RS:
+        m = FDOC[k]['masked']
+        nc = FDOC[k]['nc']
+        for mm in re.finditer(r'\b(?:pub(?:\([^)]*\))?\s+)?enum\s+(\w+)\s*(?:<[^>]*>)?\s*\{', m):
+            ob = mm.end() - 1
+            eb = block_end(m, ob)
+            body = m[ob + 1:eb]
+            d = 0
+            parts = []
+            cur = ''
+            for ch in body:
+                if ch in '<([{':
+                    d += 1
+                elif ch in '>)]}':
+                    d -= 1
+                if ch == ',' and d == 0:
+                    parts.append(cur)
+                    cur = ''
+                else:
+                    cur += ch
+            if cur.strip():
+                parts.append(cur)
+            variants = []
+            for p in parts:
+                p2 = re.sub(r'#\[[^\]]*\]', '', p).strip()
+                vm = re.match(r'(\w+)\s*(.*)', p2, flags=re.S)
+                if not vm:
+                    continue
+                rest = vm.group(2).strip()
+                variants.append((vm.group(1), 'data' if rest.startswith(('{', '(')) else 'unit'))
+            pre = nc[max(0, mm.start() - 200):mm.start()]
+            out.append(dict(k=k, line=find_line(k, mm.start()), name=mm.group(1), variants=variants,
+                            serde=('serde(' in pre), ne=('non_exhaustive' in pre)))
+    return out
+
+
+RS_ENUMS = rs_enum_defs()
+_rs_enum_names = sorted(set(x['name'] for x in RS_ENUMS))
+_rs_unit = sum(1 for e in RS_ENUMS for v in e['variants'] if v[1] == 'unit')
+_rs_data = sum(1 for e in RS_ENUMS for v in e['variants'] if v[1] == 'data')
+_rs_enum_repo = collections.Counter(e['k'][0] for e in RS_ENUMS)
+_rs_variants_total = _rs_unit + _rs_data
+print(f'[RSENUM] defs {len(RS_ENUMS)} unique names {len(_rs_enum_names)} | variants {_rs_variants_total} (unit {_rs_unit} · data {_rs_data}) | serde attr {sum(1 for e in RS_ENUMS if e["serde"])} | non_exhaustive {sum(1 for e in RS_ENUMS if e["ne"])} | serde(other) {sum(FDOC[k]["nc"].count("serde(other)") for k in DOC_RS)}')
+print(f'[RSENUM] by repo {dict(_rs_enum_repo.most_common(8))}')
+for e in sorted(RS_ENUMS, key=lambda y: (-len(y['variants']), y['name'], y['k'], y['line']))[:10]:
+    print(f'[RSENUM-TOP] {e["k"][0]}/{e["k"][1]}:{e["line"]} {e["name"]} variants={len(e["variants"])}')
+
+
+# ===== 5) Rust match · 와일드카드 · 매크로 =====
+def split_rs_arms(body):
+    """Rust match 본문을 arm 단위로 자른다. 블록 본문 `{ … }` 뒤 쉼표 생략을 허용한다."""
+    arms = []
+    n = len(body)
+    i = 0
+    while i < n:
+        while i < n and body[i] in ' \t\r\n,':
+            i += 1
+        if i >= n:
+            break
+        while body.startswith('#[', i):
+            j = body.find(']', i)
+            i = (j + 1) if j >= 0 else n
+            while i < n and body[i] in ' \t\r\n':
+                i += 1
+        d = 0
+        j = i
+        arrow = -1
+        while j < n:
+            c = body[j]
+            if c in '([{':
+                d += 1
+            elif c in ')]}':
+                if d > 0:
+                    d -= 1
+            elif c == '=' and j + 1 < n and body[j + 1] == '>' and d == 0:
+                arrow = j
+                break
+            elif c == ',' and d == 0:
+                break
+            j += 1
+        if arrow < 0:
+            i = j + 1
+            continue
+        k = arrow + 2
+        while k < n and body[k] in ' \t\r\n':
+            k += 1
+        if k < n and body[k] == '{':
+            d = 0
+            m = k
+            while m < n:
+                if body[m] == '{':
+                    d += 1
+                elif body[m] == '}':
+                    d -= 1
+                    if d == 0:
+                        break
+                m += 1
+            end = min(m + 1, n)
+        else:
+            d = 0
+            m = k
+            while m < n:
+                c = body[m]
+                if c in '([{':
+                    d += 1
+                elif c in ')]}':
+                    if d > 0:
+                        d -= 1
+                elif c == ',' and d == 0:
+                    break
+                m += 1
+            end = m
+        arms.append(body[i:end])
+        i = end
+        while i < n and body[i] in ' \t\r\n':
+            i += 1
+        if i < n and body[i] == ',':
+            i += 1
+    return arms
+
+
+def rs_match_blocks():
+    out = []
+    for k in DOC_RS:
+        m = FDOC[k]['masked']
+        nc = FDOC[k]['nc']
+        for mm in re.finditer(r'(?<![!\w])match\s+', m):
+            i = mm.end()
+            depth = 0
+            j = i
+            n = len(m)
+            while j < n:
+                c = m[j]
+                if c in '([<':
+                    depth += 1
+                elif c in ')]>':
+                    if depth > 0:
+                        depth -= 1
+                elif c == '{' and depth == 0:
+                    break
+                elif c == ';' and depth == 0:
+                    break
+                j += 1
+            if j >= n or m[j] != '{':
+                continue
+            eb = block_end(m, j)
+            body = m[j + 1:eb]
+            nbody = nc[j + 1:eb]
+            arms = split_rs_arms(body)
+            has_wild_arm = False
+            has_catch = False
+            enum_names = set()
+            has_string_arm = False
+            for arm in arms:
+                a2 = re.sub(r'^\s*(?:#\[[^\]]*\]\s*)*', '', arm)
+                am = re.match(r'(.*?)=>', a2, flags=re.S)
+                if not am:
+                    continue
+                p = am.group(1).strip()
+                if re.fullmatch(r'_\s*(?:if\b.*)?', p, flags=re.S):
+                    has_wild_arm = True
+                if re.fullmatch(r'[a-z_][A-Za-z0-9_]*\s*(?:if\b.*)?', p, flags=re.S):
+                    has_catch = True
+                if re.search(r'"[^"]*"', p):
+                    has_string_arm = True
+                for e, _v in re.findall(r'\b([A-Z][A-Za-z0-9_]*)::([A-Za-z_][A-Za-z0-9_]*)', p):
+                    if e in _rs_enum_names:
+                        enum_names.add(e)
+            has_wild = has_wild_arm
+            out.append(dict(k=k, line=find_line(k, mm.start()), expr=re.sub(r'\s+', ' ', nc[i:j]).strip()[:60],
+                            has_wild=has_wild, has_catch=has_catch, enums=sorted(enum_names),
+                            string_arm=has_string_arm, n_arms=len(arms)))
+    return out
+
+
+RS_MATCHES = rs_match_blocks()
+_rs_match_total = sum(len(re.findall(r'(?<![!\w])match\b', FDOC[k]['masked'])) for k in DOC_RS)
+_rs_matches_macro = sum(len(re.findall(r'\bmatches!\s*\(', FDOC[k]['masked'])) for k in DOC_RS)
+_rs_wild_arms = sum(len(re.findall(r'(?m)^\s*_\s*(?:if\b[^=]*)?=>', FDOC[k]['masked'])) for k in DOC_RS)
+_rs_m_with_wild = sum(1 for x in RS_MATCHES if x['has_wild'])
+_rs_m_with_catch = sum(1 for x in RS_MATCHES if x['has_catch'])
+_rs_m_enum = [x for x in RS_MATCHES if x['enums']]
+_rs_m_enum_catch = [x for x in _rs_m_enum if x['has_catch']]
+_rs_m_string = [x for x in RS_MATCHES if x['string_arm']]
+_rs_m_string_wild = [x for x in _rs_m_string if x['has_wild']]
+print(f'[RSMATCH] match exprs(kw) {_rs_match_total} | blocks parsed {len(RS_MATCHES)} | matches! macro {_rs_matches_macro} | _ => arms {_rs_wild_arms} | matches with _ => {_rs_m_with_wild} | with catch-all(binding or _) {_rs_m_with_catch}')
+print(f'[RSMATCH] enum-pattern matches {len(_rs_m_enum)} (catch-all {len(_rs_m_enum_catch)}) | string-arm matches {len(_rs_m_string)} (wildcard {len(_rs_m_string_wild)})')
+for x in _rs_m_enum_catch:
+    print(f'[RSWILD-ENUM] {x["k"][0]}/{x["k"][1]}:{x["line"]} | match {x["expr"]} | {",".join(x["enums"])}')
+print(f'[RSMACRO] unreachable! {sum(len(re.findall(r"unreachable!", FDOC[k]["masked"])) for k in DOC_RS)} | todo! {sum(len(re.findall(r"\btodo!", FDOC[k]["masked"])) for k in DOC_RS)} | unimplemented! {sum(len(re.findall(r"unimplemented!", FDOC[k]["masked"])) for k in DOC_RS)} | panic! {sum(len(re.findall(r"\bpanic!", FDOC[k]["masked"])) for k in DOC_RS)} | matches! {_rs_matches_macro}')
+for k in DOC_RS:
+    for mm in re.finditer(r'\bunreachable!', FDOC[k]['masked']):
+        ln = find_line(k, mm.start())
+        print(f'[RSUNREACH] {k[0]}/{k[1]}:{ln} :: {re.sub(r"\s+", " ", FDOC[k]["raw_lines"][ln - 1].strip())[:110]}')
+
+
+# ===== 6) Python — Enum · Literal · match-case · assert · NotImplementedError =====
+_py_enum = sum(len(re.findall(r'class\s+\w+\s*\([^)]*\b(?:Enum|StrEnum|IntEnum|IntFlag|Flag)\b', FDOC[k]['nc'])) for k in DOC_PY)
+_py_literal = []
+for k in DOC_PY:
+    for mm in re.finditer(r'\bLiteral\[', FDOC[k]['nc']):
+        _py_literal.append((k, find_line(k, mm.start())))
+_py_match = sum(len(re.findall(r'(?m)^\s*match\s+.+:\s*$', FDOC[k]['nc'])) for k in DOC_PY)
+_py_assert = collections.Counter()
+for k in DOC_PY:
+    _py_assert[FDOC[k]['bucket']] += len(re.findall(r'(?m)^\s*assert\b', FDOC[k]['nc']))
+_py_notimpl = []
+for k in DOC_PY:
+    for mm in re.finditer(r'NotImplementedError', FDOC[k]['nc']):
+        _py_notimpl.append((k, find_line(k, mm.start())))
+_py_raises = collections.Counter()
+for k in DOC_PY:
+    for mm in re.finditer(r'raise\s+(ValueError|RuntimeError|KeyError|TypeError)\b', FDOC[k]['nc']):
+        _py_raises[mm.group(1)] += 1
+print(f'[PY] Enum classes {_py_enum} | Literal[ sites {len(_py_literal)} | match statements {_py_match} | assert by bucket {dict(sorted(_py_assert.items()))} | NotImplementedError {len(_py_notimpl)} | raise {dict(sorted(_py_raises.items()))}')
+for x in _py_literal:
+    print(f'[PY-LITERAL] {x[0][0]}/{x[0][1]}:{x[1]} :: {FDOC[x[0]]["raw_lines"][x[1] - 1].strip()[:110]}')
+for x in _py_notimpl:
+    print(f'[PY-NOTIMPL] {x[0][0]}/{x[0][1]}:{x[1]} :: {FDOC[x[0]]["raw_lines"][x[1] - 1].strip()[:110]}')
+
+
+# ===== 7) 언어 경계 enum 미러 — Rust serde 와이어 이름 vs TS 리터럴 유니온 =====
+def _pascal_camel(v):
+    # camelCase: 첫 단어 소문자, 나머지 단어 대문자 (ScheduleKind::MultipleDaily → multipleDaily)
+    parts = re.findall(r'[A-Z][a-z0-9]*|[a-z0-9]+', v)
+    if not parts:
+        return v
+    return parts[0].lower() + ''.join(p[:1].upper() + p[1:] for p in parts[1:])
+
+
+def _apply_rename(rule, v):
+    if rule == 'lowercase':
+        return v.lower()
+    if rule == 'snake_case':
+        return re.sub(r'(?<!^)(?=[A-Z])', '_', v).lower()
+    if rule == 'kebab-case':
+        return re.sub(r'(?<!^)(?=[A-Z])', '-', v).lower()
+    if rule == 'camelCase':
+        return _pascal_camel(v)
+    return v
+
+
+def _rs_enum_wire(rel, name):
+    k = ('confluence-studio', rel) if rel.startswith('src-tauri') else None
+    # 파일 소유 리포는 MIRROR 표가 직접 준다 (아래 호출 참고)
+    return None
+
+
+def _parse_ts_union(k, type_name):
+    nc = FDOC[k]['nc']
+    m = re.search(r'\btype\s+' + re.escape(type_name) + r'\s*=\s*([^;]+);', nc)
+    if not m:
+        return None
+    return sorted(set(re.findall(r'"([^"]+)"|\'([^\']+)\'', m.group(1)) and [a or b for a, b in re.findall(r'"([^"]+)"|\'([^\']+)\'', m.group(1))]))
+
+
+def _parse_rs_wire(k, enum_name):
+    nc = FDOC[k]['nc']
+    m = re.search(r'\benum\s+' + re.escape(enum_name) + r'\s*\{', nc)
+    if not m:
+        return None, None
+    pre = nc[max(0, m.start() - 400):m.start()]
+    _rm = re.findall(r'#\[serde\(([^)]*)\)\]', pre)
+    rule = 'PascalCase'
+    if _rm:
+        rm2 = re.search(r'rename_all\s*=\s*"([^"]+)"', _rm[-1])
+        if rm2:
+            rule = rm2.group(1)
+    ob = m.end() - 1
+    eb = block_end(FDOC[k]['masked'], ob) if k in FDOC else None
+    # nc 길이 == masked 길이 → mask 위치 그대로 사용
+    body = nc[ob + 1:eb]
+    vs = []
+    for p in body.split(','):
+        p2 = re.sub(r'#\[[^\]]*\]', '', p).strip()
+        vm = re.match(r'(\w+)', p2)
+        if vm:
+            vs.append(vm.group(1))
+    return sorted(_apply_rename(rule, v) for v in vs), rule
+
+
+MIRROR_PAIRS = [
+    ('confluence-export-desktop', 'ui/src/types.ts', 'Scope', 'src-tauri/src/models.rs', 'Scope'),
+    ('confluence-export-desktop', 'ui/src/types.ts', 'HrefMode', 'src-tauri/src/models.rs', 'HrefMode'),
+    ('confluence-export-desktop', 'ui/src/types.ts', 'ScheduleKind', 'src-tauri/src/models.rs', 'ScheduleKind'),
+    ('confluence-export-desktop', 'ui/src/types.ts', 'RunStatus', 'src-tauri/src/models.rs', 'RunStatus'),
+    ('confluence-studio', 'src/types.ts', 'ScheduleKind', 'src-tauri/src/jobs/models.rs', 'ScheduleKind'),
+    ('confluence-studio', 'src/types.ts', 'RunStatus', 'src-tauri/src/jobs/export.rs', 'RunStatus'),
+    ('confluence-studio', 'src/types.ts', 'PermissionBehavior', 'src-tauri/src/damon/protocol.rs', 'PermissionBehavior'),
+]
+MIRROR_ROWS = []
+for _repo, _tsrel, _tsname, _rsrel, _rsname in MIRROR_PAIRS:
+    _tkey = (_repo, _tsrel)
+    _rkey = (_repo, _rsrel)
+    _ts = _parse_ts_union(_tkey, _tsname)
+    _rs, _rule = _parse_rs_wire(_rkey, _rsname)
+    _same = (_ts == _rs)
+    MIRROR_ROWS.append((_repo, _tsname, _tsrel, _rsrel, _rule, _ts, _rs, _same))
+    print(f'[MIRROR] {"ok" if _same else "MISMATCH"} {_repo} {_tsname} | ts({_tsrel}) {_ts} | rust({_rsrel}, {_rule}) {_rs}')
+print(f'[MIRROR] pairs {len(MIRROR_ROWS)} | match {sum(1 for x in MIRROR_ROWS if x[7])} | mismatch {sum(1 for x in MIRROR_ROWS if not x[7])}')
+
+
+# ===== 8) SQL DDL — 상태 컬럼과 CHECK 제약 =====
+SQL_TABLES = []
+for k in sorted(CODE):
+    if k not in FDOC or FDOC[k]['bucket'] != 'prod':
+        continue
+    nc = FDOC[k]['nc']
+    for mm in re.finditer(r'(?is)CREATE\s+TABLE[^;]*?\(', nc):
+        # 괄호 짝으로 본문 추출
+        ob = mm.end() - 1
+        d = 0
+        i = ob
+        while i < len(nc):
+            if nc[i] == '(':
+                d += 1
+            elif nc[i] == ')':
+                d -= 1
+                if d == 0:
+                    break
+            i += 1
+        body = nc[ob + 1:i]
+        name_m = re.search(r'CREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?\s+([\w."]+)', nc[mm.start():mm.end()])
+        tname = name_m.group(1) if name_m else '?'
+        cols = re.findall(r'(?im)^\s*(\w+)\s+(?:TEXT|VARCHAR|INTEGER|INT|BOOL|BOOLEAN|STRING)\b([^\n]*)', body)
+        state_cols = [(c, rest) for c, rest in cols if c.lower() in ('status', 'state', 'kind', 'phase', 'mode', 'type', 'scope')]
+        checks = [c for c, rest in state_cols if re.search(r'CHECK\s*\(', rest, re.I)]
+        SQL_TABLES.append((k, find_line(k, mm.start()), tname, len(state_cols), len(checks)))
+        if state_cols:
+            print(f'[SQLDDL] {k[0]}/{k[1]}:{find_line(k, mm.start())} {tname} state-cols {len(state_cols)} {[c for c, _ in state_cols]} check {len(checks)}')
+print(f'[SQLDDL] tables parsed {len(SQL_TABLES)} | with state-like cols {sum(1 for x in SQL_TABLES if x[3])} | state cols {sum(x[3] for x in SQL_TABLES)} | CHECK-guarded {sum(x[4] for x in SQL_TABLES)}')
+
+
+# ===== 9) 런타임 허용 집합(allow-list) 가드 =====
+ALLOWLIST_CONSTS = []
+for k in DOC_JS:
+    if FDOC[k]['bucket'] != 'prod':
+        continue
+    nc = FDOC[k]['nc']
+    for mm in re.finditer(r'\b(?:export\s+)?const\s+([A-Z][A-Z0-9_]{2,})\s*(?::[^=]+)?=\s*(?:new\s+Set|\[)', nc):
+        nm = mm.group(1)
+        if re.search(r'(STATES?|STATUSES?|KINDS?|MODES?|RISKS?|CAPABILITIES|SCOPES|LEVELS?|TYPES?|NAMES)$', nm):
+            ALLOWLIST_CONSTS.append((k, find_line(k, mm.start()), nm))
+print(f'[ALLOWLIST] uppercase state-like const sets/arrays (prod) {len(ALLOWLIST_CONSTS)}')
+for x in ALLOWLIST_CONSTS[:24]:
+    print(f'[ALLOWLIST] {x[0][0]}/{x[0][1]}:{x[1]} {x[2]}')
+
+
+# ===== 10) 검토 후보 — (판정, repo, rel, 줄, 줄에 있어야 할 토큰, 설명) =====
+CANDIDATES = [
+    # ---- P1 ----
+    ('P1', 'confluence-studio', 'src/types.ts', 51, 'ScheduleKind',
+     'TS 미러는 PascalCase("Daily"|"Weekly"…) — Rust ScheduleKind 는 #[serde(rename_all="camelCase")] 로 "daily"|"weekly"… 를 내고 받는다'),
+    ('P1', 'confluence-studio', 'src-tauri/src/jobs/models.rs', 51, 'rename_all',
+     'enum ScheduleKind 에 camelCase serde — MultipleDaily→"multipleDaily", Weekly→"weekly" (TS 유니온과 어긋남)'),
+    ('P1', 'confluence-studio', 'src-tauri/src/jobs/models.rs', 60, 'serde(other)',
+     '미지의 kind 는 Daily 로 폴백 — UI 가 보낸 "Weekly"/"Monthly"/"Weekdays"/"MultipleDaily" 가 전부 Daily 로 저장된다'),
+    ('P1', 'confluence-studio', 'src/components/JobsPanel.tsx', 429, 'as ScheduleKind',
+     'select 값이 PascalCase 그대로 saveJob 으로 전달 — Rust 는 serde(other) 로 Daily 처리; 반대로 목록은 "daily" 를 받아 KIND_LABEL["daily"] 가 undefined'),
+    ('P1', 'confluence-studio', 'src/demo/index.ts', 444, 'Weekly',
+     '데모 트랜스포트는 PascalCase "Weekly" 를 써서 브라우저에서는 정상 — 실제 Tauri 앱에서만 조용히 Daily 로 저장된다'),
+    # ---- P2 ----
+    ('P2', 'spec-studio', 'packages/core/src/ideas.ts', 255, 'dismissed',
+     'evidence.dismiss 가 dismissed 만 막는다 — 주석(:114)은 cited 가 terminal 이라 하는데 cited→dismissed 허용'),
+    ('P2', 'spec-studio', 'apps/web/src/components/EvidencePanel.tsx', 202, '!dismissed',
+     '기각 버튼이 dismissed 가 아닌 모든 행(인용된 cited 포함)에 노출 — cited→dismissed 경로가 UI 에서 열려 있다'),
+    ('P2', 'ballroom', 'src/ballroom.ts', 1278, "approval.status !== 'pending'",
+     'decideApproval 이 status 만 확인 — expires_at 경과 여부를 보지 않아 만료된 pending 승인도 승인할 수 있다'),
+    ('P2', 'ballroom', 'src/ballroom.ts', 1321, 'const expiresAt',
+     '만료된 승인을 승인하면 min(now+ttl, approval.expires_at) 로 과거 시각 grant 가 생기고 task 는 assigned 로 재개된다'),
+    ('P2', 'damon-agent-core', 'src/mission.rs', 827, 'unwrap_or(MissionTaskStatus::Cancelled)',
+     '저장된 status 문자열이 미지 값이면 종료 상태 Cancelled 로 접음 — 손상·상위 버전 신규 상태가 미션을 조용히 취소로 마감'),
+    ('P2', 'damon-chat-desk', 'src/lib/desk.ts', 1763, "event.stopReason === 'canceled'",
+     '취소 판정이 stopReason === "canceled" 만 참 — 데몬 wire 의 turn_canceled.reason 은 "interrupted"/"aborted" 라 다른 표면에서 취소된 턴이 done 으로 표시'),
+    ('P2', 'damon-chat-desk', 'src/lib/daemon.ts', 331, 'stopReason',
+     'turn_canceled 의 reason 을 그대로 stopReason 으로 넘김 — 데스크의 "canceled" 비교와 어긋나고, 이벤트가 sawDone 을 세워 결과의 정규화된 stop_reason 을 가린다'),
+    ('P2', 'damon-chat-desk', 'src/lib/daemon.ts', 812, 'sawDone = true',
+     'turn_canceled 로 매핑된 done 이 sawDone 을 세우면 settle 의 result.stopReason("canceled", rpc.rs:3282) 이 yield 되지 않는다'),
+    # ---- P3 ----
+    ('P3', 'confluence-export-desktop', 'ui/src/run/RunModal.tsx', 52, 'switch (event.type)',
+     'void 핸들러의 default 없는 switch — Rust ProgressEvent 에 variant 가 생겨도 컴파일 오류 없이 이벤트를 조용히 버린다'),
+    ('P3', 'damon-chat-desk', 'src/lib/desk.ts', 719, 'loading: true',
+     'refreshMemory 가 loading 만 켜고 이전 error 를 지우지 않음 — loading=true 와 낡은 error 가 공존; loading 필드는 UI 어디서도 읽지 않는다'),
+    ('P3', 'damon-chat-desk', 'src/lib/desk.ts', 65, 'loading: boolean',
+     'DeskState.memory 의 loading·error·busy·supported 4 boolean — 불가능한 조합을 타입이 막지 못한다(4-state 판별 유니온이 더 안전)'),
+    ('P3', 'damon-chat-desk', 'src/lib/daemon.ts', 339, 'default:',
+     'mapSessionEvent default → null — Rust StreamEventKind 12종 중 thread_started/mode_changed/attention_required/subagent 4종을 조용히 버린다'),
+    ('P3', 'damon-agent-core', 'src/state.rs', 478, 'turns_settled',
+     'TurnOutcome 4종 중 Interrupted 만 분리하고 _ 로 Completed/Failed/Canceled 를 합산 — 새 결과가 생기면 settled 로 조용히 섞인다'),
+    ('P3', 'agent-lounge', 'web/src/lib/types.ts', 80, 'TurnStatus | string',
+     'TurnStatus | string 은 string 으로 넓어져 리터럴 멤버가 의미를 잃는다 — UI 타입이 상태를 좁히지 못함'),
+    ('P3', 'agent-lounge', 'web/src/lib/types.ts', 150, 'TurnStatus | string',
+     '같은 합집합 소실이 멤버 요약 타입에도 한 번 더'),
+    ('P3', 'confluence-studio', 'src/types.ts', 101, 'RunStatus | string',
+     'RunStatus | string 합집합 소실 — 리터럴 멤버가 string 에 흡수된다'),
+    ('P3', 'confluence-studio', 'src/types.ts', 162, 'DamonStreamEventType | string',
+     '7개 event type 유니온이 | string 으로 열려 있다 — Rust 쪽도 event_type: String 이라 양끝이 자유 문자열'),
+    ('P3', 'confluence-studio', 'src-tauri/src/damon/protocol.rs', 183, 'pub event_type: String',
+     '와이어 이벤트 태그를 Rust 가 String 으로 둔다 — TS 는 7값 유니온으로 좁혀 쓰지만 컴파일러가 대조해 주지 않는다'),
+    ('P3', 'spec-studio', 'packages/core/src/project.ts', 927, 'nodeStateOptions',
+     'node.update 는 그 타입의 허용 상태 목록만 확인 — 전이 순서는 강제하지 않아 verified→draft 같은 역행도 허용'),
+    ('P3', 'damon-chat-desk', 'src/lib/plan.ts', 193, 'switch (status)',
+     'PlanStatus 6값 중 5값만 명시하고 default → "awaiting review" — 새 상태가 생기면 라벨이 조용히 awaiting review'),
+    ('P3', 'damon-chat-desk', 'src/lib/tools.ts', 55, 'switch (raw)',
+     'toolStatusOf default → "done" — 모르는 와이어 상태 문자열이 성공으로 보인다'),
+    ('P3', 'agent-ball', 'src/core/state-machine.ts', 31, 'sameOwner',
+     'blocked 대 blocked 는 blockedFrom·reason 을 무시하고 true — 락 대기 중 같은 블록으로 다시 바뀐 경우를 state-changed 로 잡지 못한다'),
+    ('P3', 'agent-ui-guard', 'demo/public/app.js', 162, 'turn.state = nextState',
+     '데모 앱 finalizeTurn 은 임의 전이를 검사 없이 대입 — terminal→terminal 도 막지 않는다(호출측 가드에 의존)'),
+    ('P3', 'confluence-studio', 'src-tauri/src/jobs/models.rs', 53, 'alias = "multiple_daily"',
+     '스네이크 별칭만 추가하고 PascalCase 별칭은 없다 — TS 타입("MultipleDaily")과 와이어("multipleDaily"/"multiple_daily")가 세 모양으로 갈린다'),
+    # ---- FP (정당·오탐) ----
+    ('FP', 'agent-ball', 'src/core/state-machine.ts', 42, 'switch (event.type)',
+     'TurnEvent 4종 전부 나열, default 없음 — 반환 타입 TransitionOutcome 이 붙어 새 variant 시 컴파일 오류'),
+    ('FP', 'agent-ball', 'src/core/state-machine.ts', 58, 'switch (state.phase)',
+     'TurnState phase 4종 전부 — 반환 타입 주석으로 완전성 보장'),
+    ('FP', 'agent-ball', 'src/core/state-machine.ts', 158, 'switch (owner.kind)',
+     'LabelOwner 4종 전부 — exhaustive'),
+    ('FP', 'agent-ball', 'src/core/state-machine.ts', 191, 'switch (record.type)',
+     'TurnRecord 4종 전부 — exhaustive'),
+    ('FP', 'agent-ball', 'src/core/records.ts', 278, 'default:',
+     '알 수 없는 record type 을 invalid(...) 문제로 돌려줌 — 의도된 처리'),
+    ('FP', 'agent-ball', 'src/core/records.ts', 25, 'CHECK_STATUSES',
+     'CheckStatus 5값 런타임 Set — 파싱 입력을 :364 에서 막는다'),
+    ('FP', 'agent-ball', 'src/core/records.ts', 364, 'CHECK_STATUSES.has(check.status)',
+     '기록 파싱 시 status 를 허용 집합으로 검증 — 정당한 경계 가드'),
+    ('FP', 'ballroom', 'src/ballroom.ts', 655, 'requireStatus',
+     '허용 상태 목록을 받는 전이 가드 헬퍼 — 11곳에서 호출'),
+    ('FP', 'ballroom', 'src/ballroom.ts', 923, 'requireStatus(task',
+     'blocker/requeue 등 전이마다 허용 상태를 명시 — 상태 기계를 코드로 강제'),
+    ('FP', 'ballroom', 'src/hook/gate.ts', 132, 'switch (decision.kind)',
+     'GateDecision 5종 전부 나열, default 없음 — 반환 타입으로 완전성 보장'),
+    ('FP', 'ballroom', 'src/keeper.ts', 83, 'expired',
+     'keeper 가 만료 승인을 status="pending" 조건부 UPDATE 로 expired 처리 — 동시 승인과 경합해도 한쪽만 이긴다'),
+    ('FP', 'livesay', 'src/announcer/core.ts', 27, 'TERMINAL',
+     'done/aborted/error 를 terminal Set 으로 두고 첫 종료만 반영 — abort 뒤 done 이 와도 no-op'),
+    ('FP', 'livesay', 'src/announcer/core.ts', 188, 'TERMINAL.has(phase)',
+     'push/done/abort/error/status 전부 terminal 가드 — 상태 기계가 닫혀 있다'),
+    ('FP', 'spec-studio', 'packages/core/src/project.ts', 1212, 'const exhaustive: never',
+     '전 코퍼스 유일한 never 완전성 검사 — default 에서 새 command variant 를 컴파일 단계에서 잡는다'),
+    ('FP', 'spec-studio', 'packages/core/src/ideas.ts', 176, 'allowed[current.state]',
+     '아이디어 상태 전이 맵(captured→promoted|archived) — 전이표를 코드로 명시'),
+    ('FP', 'spec-studio', 'packages/core/src/ideas.ts', 125, "row.state !== 'captured'",
+     'markEvidenceCited 는 captured 만 cited 로 — 다른 상태는 그대로 둔다'),
+    ('FP', 'spec-studio', 'packages/core/src/project.ts', 927, 'nodeStateOptions(current.type)',
+     'node.update 가 타입별 허용 상태 목록을 검증 — 임의 문자열 상태 대입을 막는다(순서 강제는 P3 참고)'),
+    ('FP', 'spec-studio', 'packages/core/src/project.ts', 1098, "proposal.state !== 'open'",
+     'graph.proposal.adopt 가 open 만 허용 — 이미 결정된 제안 거부'),
+    ('FP', 'spec-studio', 'packages/core/src/project.ts', 205, "proposal.state !== 'open'",
+     'requireOpenProposal — proposal.adopt/reject 도 open 만 허용'),
+    ('FP', 'spec-studio', 'packages/core/src/graph.ts', 784, 'switch (type)',
+     'EditableNodeType 4종 전부 나열 — default 없이 exhaustive'),
+    ('FP', 'spec-studio', 'packages/core/src/outputs/index.ts', 35, 'switch (kind)',
+     'OutputKind 3종 전부 — exhaustive'),
+    ('FP', 'spec-studio', 'apps/web/src/components/TopBar.tsx', 40, 'switch (screen.ref.kind)',
+     'ScreenRef 3종 전부 — exhaustive'),
+    ('FP', 'spec-studio', 'apps/web/src/model/ids.ts', 68, 'switch (kind)',
+     'IdKind 11종 전부 — exhaustive'),
+    ('FP', 'spec-studio', 'packages/store/src/mapping.ts', 99, 'default:',
+     '알 수 없는 graph node kind 는 throw — 조용한 폴백 없음'),
+    ('FP', 'ksponco-goldentime', 'src/hooks/useGates.ts', 4, 'GatesState',
+     'loading|ready|absent|error 4-state 판별 유니온 — 불가능한 조합을 타입이 막는다'),
+    ('FP', 'ksponco-goldentime', 'src/hooks/useRecent.ts', 7, 'RecentState',
+     '같은 4-state 판별 유니온 + stale/refreshError 를 ready 안에 둔다'),
+    ('FP', 'ksponco-goldentime', 'src/hooks/useGates.ts', 22, "status: 'absent'",
+     '404 를 absent 로 옮기는 명시적 전이 — 파일 부재를 오류와 구분'),
+    ('FP', 'agent-lounge', 'core/service.ts', 1607, 'TURN_STATUSES',
+     '턴 상태 쓰기에서 4값 허용 집합 검증(400 bad_status) — 자유 문자열 대입 차단'),
+    ('FP', 'agent-lounge', 'core/service.ts', 1818, 'TURN_STATUSES',
+     '읽기에서도 허용 집합을 다시 확인하고 reviewing 은 15분 TTL 후 idle 로 접는다'),
+    ('FP', 'agent-lounge', 'core/service.ts', 974, "status<>'pending'",
+     'joinPendingGuard — 이미 처리된 참여 요청이면 PK 재삽입 제약으로 batch 를 롤백(동시 승인 경합 가드)'),
+    ('FP', 'damon-agent-core', 'src/state.rs', 406, 'record.phase.is_active()',
+     'begin_turn 이 active 면 AlreadyActive — Idle→Busy 단일 독점 지점'),
+    ('FP', 'damon-agent-core', 'src/state.rs', 466, 'record.phase.is_active()',
+     'end_turn 은 이미 정산된 턴을 no-op — 이중 카운트 방지'),
+    ('FP', 'damon-agent-core', 'src/state.rs', 550, 'recover_previous_incarnation',
+     '부팅 시 이전 프로세스의 Busy/AwaitingInput 을 Idle 로 수렴하고 Recovered 표시 — 유령 상태 금지'),
+    ('FP', 'damon-agent-core', 'src/slack.rs', 358, 'match word',
+     'perm:allow|deny|always 만 통과해 이 match 에는 allow 만 닿는다 — _ => "allow" 는 도달 불가'),
+    ('FP', 'damon-agent-core', 'src/backend/codex.rs', 390, 'match status',
+     'app-server turn/completed status 는 completed|interrupted|failed — 나머지를 Completed 로'),
+    ('FP', 'damon-agent-core', 'src/backend/codex.rs', 448, 'TaskStatus::Pending',
+     '할일 상태 문자열 미지값 → Pending — 안전한 초기값'),
+    ('FP', 'damon-agent-core', 'src/backend/opencode.rs', 507, 'ToolCallStatus::Running',
+     '완료/오류 외 상태는 Running — 진행 중으로 보는 게 안전'),
+    ('FP', 'damon-agent-core', 'src/backend/codex.rs', 963, 'PermissionBehavior::Deny',
+     'accept/acceptForSession 외에는 Deny — fail-closed'),
+    ('FP', 'damon-agent-core', 'src/channel.rs', 651, 'denied',
+     '채널 승인 단어 매핑의 _ => denied — fail-closed'),
+    ('FP', 'damon-agent-core', 'src/rpc.rs', 296, 'row.role.as_str()',
+     '복원할 수 없는 저장 role 은 None(이벤트 생략) — 주석대로 새 이벤트를 지어내지 않는다'),
+    ('FP', 'damon-agent-core', 'src/rpc/params.rs', 583, 'Kind::Json',
+     '테스트 픽스처: 잘못된 타입 값을 만들어 오류 메시지를 검증 — Json 은 자유 형식이라 통과'),
+    ('FP', 'damon-agent-core', 'src/skills_hub/mod.rs', 435, '_ => 1',
+     'kind_priority: system 3 / plugin 2 / 그 외 1 — 자유 문자열 분류'),
+    ('FP', 'damon-agent-core', 'src/mission.rs', 114, 'matches!',
+     'MissionTaskStatus::is_terminal — 4개 종료 상태를 matches! 로 집합 정의'),
+    ('FP', 'damon-agent-core', 'src/sandbox/mod.rs', 428, 'unreachable!',
+     '위 match 에서 걸러진 조합 — 도달 불가 주석과 함께 unreachable!'),
+    ('FP', 'damon-agent-core', 'src/bin/damon.rs', 333, 'unreachable!',
+     'Health/Completions/Backup 은 앞에서 처리돼 도달 불가 — 사유가 주석에 있다'),
+    ('FP', 'confluence-export-desktop', 'src-tauri/src/models.rs', 32, 'Scope::Orgs',
+     'SCOPES 목록과 먼저 대조한 뒤의 match 라 _ => Orgs 는 도달 불가 — 위험한 기본값 아님'),
+    ('FP', 'confluence-export-desktop', 'src-tauri/src/models.rs', 52, '_ => None',
+     'HrefMode::parse 의 미지값은 None — 무음 기본값 없음'),
+    ('FP', 'confluence-export-desktop', 'src-tauri/src/scheduler.rs', 32, 'ScheduleKind::Weekly',
+     '주간만 weekday 목록을 미리 뽑고 나머지는 빈 vec — :43 의 두 번째 match 가 3종을 모두 나열(exhaustive)'),
+    ('FP', 'confluence-export-desktop', 'src-tauri/src/exporter/paths.rs', 160, 'unreachable!',
+     '루프로 빈 이름을 모두 소진한 뒤 — "path allocator exhausted" 사유 명시'),
+    ('FP', 'confluence-export-desktop', 'ui/src/screens/Jobs.tsx', 234, 'switch (job.schedule.kind)',
+     'ScheduleKind 3종(daily/weekly/monthly) 전부 나열 — 반환 타입 string'),
+    ('FP', 'confluence-export-desktop', 'ui/src/ipc.ts', 269, 'default:',
+     'mock 커맨드 switch 의 default 가 throw — 알 수 없는 커맨드를 조용히 넘기지 않는다'),
+    ('FP', 'confluence-export-desktop', 'src-tauri/src/exporter/mod.rs', 24, 'serde(tag',
+     'ProgressEvent 6종 + tag="type" camelCase — TS 유니온 6종과 일치'),
+    ('FP', 'confluence-studio', 'src-tauri/src/jobs/export.rs', 79, 'RunStatus',
+     'snake_case 로 "success"|"failed"|"cancelled" — TS RunStatus 와 일치(미러 정상)'),
+    ('FP', 'confluence-studio', 'src-tauri/src/damon/protocol.rs', 258, 'PermissionBehavior',
+     'snake_case "allow"|"deny"|"always" — TS PermissionBehavior 와 일치'),
+    ('FP', 'damon-chat-desk', 'src/lib/types.ts', 77, 'SessionPhase',
+     "idle|busy|awaiting_input — damon-agent-core Phase::as_str 과 일치"),
+    ('FP', 'damon-chat-desk', 'src/lib/types.ts', 59, 'PROTOCOL_CAPABILITIES',
+     '7개 capability 이름이 rpc.rs:118~136 의 hello capabilities 와 일치'),
+    ('FP', 'damon-chat-desk', 'src/lib/desk.ts', 1676, 'stoppedSlots.has(slotId)',
+     'stop 한 슬롯은 terminal — 늦게 온 프레임이 부분 답변을 키우지 못한다'),
+    ('FP', 'damon-chat-desk', 'src/lib/desk.ts', 1761, "slot.status === 'error'",
+     'done 처리에서 error > canceled > done 우선순위 — 스트림의 끝이 오류를 덮지 않는다'),
+    ('FP', 'damon-chat-desk', 'src/lib/plan.ts', 193, 'switch (status)',
+     'PlanStatus 6종 중 5종 + default awaiting_review — 동작은 정확(새 상태 시 라벨이 조용한 점만 P3)'),
+    ('FP', 'damon-chat-desk', 'src/lib/tools.ts', 54, 'toolStatusOf',
+     '와이어 도구 상태 매핑 — 미지값은 done(완료)으로 두는 관용(새 상태 문자열 위험은 P3)'),
+    ('FP', 'sqlite-graph-mcp', 'src/plan.ts', 89, 'default:',
+     'Unknown plan op 은 throw — 조용한 무시 없음'),
+    ('FP', 'sqlite-graph-mcp', 'src/db.ts', 42, 'CHECK (kind IN',
+     '노드 kind 를 SQLite CHECK 로 고정(file|symbol|heading|package)'),
+    ('FP', 'sqlite-graph-mcp', 'src/db.ts', 59, 'CHECK (type IN',
+     '엣지 type 도 CHECK 로 6값 고정'),
+    ('FP', 'streamscope', 'src/faults.ts', 159, 'switch (fault.kind)',
+     'Fault 7종 판별 유니온 전부 — default 없이 exhaustive'),
+    ('FP', 'streamscope', 'src/faults.ts', 106, 'switch (name)',
+     'FaultName 7종 전부 — default 없이 exhaustive'),
+    ('FP', 'streamscope', 'src/faults.ts', 47, 'SUPPORTED',
+     'Fault 이름 허용 목록 as const — 파서가 그 밖의 이름을 거부'),
+    ('FP', 'assignment-map', 'web/src/lib/statuses.js', 34, 'in_progress',
+     'localStorage 에서 읽을 때 알려진 상태(in_progress/submitted)만 통과 — 저장 상태 검증'),
+    ('FP', 'assignment-map', 'pipeline/shorts/generator.py', 205, 'POSTING_ALLOWED_STATUS',
+     '공고 status 가 허용 목록 밖이면 0점 — Enum 없이 허용 집합으로 상태 검증'),
+    ('FP', 'agent-ui-guard', 'demo/public/app.js', 200, "turn.state !== 'streaming'",
+     'handleEvent 가 streaming 턴만 처리 — 종료 후 이벤트 무시'),
+    ('FP', 'damon-agent-core', 'src/backend/registry.rs', 500, 'SandboxSupport::Spawn',
+     '테스트 단언: serve-mode 백엔드(opencode·mimo) 외에는 Spawn — 카탈로그 불변식 검증'),
+    ('FP', 'damon-agent-core', 'src/backend/claude.rs', 434, 'ToolCallDetail::Unknown',
+     '모르는 도구 이름은 Unknown(detail 보존) — 정보를 잃지 않는다'),
+    ('FP', 'damon-agent-core', 'src/sandbox/mod.rs', 640, 'unreachable!',
+     'CurDir 는 push 되지 않는다는 불변식 — 주석 명시'),
+    ('FP', 'confluence-studio', 'src-tauri/src/damon/protocol.rs', 258, 'PermissionBehavior',
+     'Rust enum snake_case — TS PermissionBehavior 와 일치'),
+    ('FP', 'damon-agent-core', 'src/backend/codex.rs', 968, 'ActionVariant::Secondary',
+     '수락 액션 외 변형은 Secondary — UI 강조 등급 결정'),
+    ('FP', 'damon-agent-core', 'src/backend/streamjson.rs', 325, 'TimelineItem::Unknown',
+     '모르는 블록 타입은 raw 를 보존한 Unknown — 데이터 보존'),
+    ('FP', 'agent-ball', 'src/core/labels.ts', 100, 'conflict',
+     '인식 못 하는 ball: 라벨은 conflict — 추측하지 않고 엔진이 멈춘다'),
+    ('FP', 'ballroom', 'src/ballroom.ts', 1628, 'CHECK_KINDS.includes(kind)',
+     '검사 종류 5값을 런타임 허용 집합으로 검증'),
+    ('FP', 'livesay', 'src/announcer/core.ts', 210, "phase = 'done'",
+     'done() 은 TERMINAL 가드 뒤 한 번만 — 종료 안내가 정확히 한 번'),
+]
+_verdict_counts = collections.Counter()
+_cite_bad = 0
+_ev_bad = 0
+print('\n[CITE] — 검토 후보(판정·file:line·줄 토큰)와 [EVIDENCE] 실존 확인')
+for (_v, _repo, _rel, _ln, _tok, _note) in CANDIDATES:
+    _verdict_counts[_v] += 1
+    _p = ROOT / _repo / _rel
+    if not _p.is_file():
+        _cite_bad += 1
+        print(f'[CITE] {_v} {_repo}/{_rel}:{_ln} :: {_tok} :: MISSING-FILE')
+        continue
+    _ls = _p.read_text(encoding='utf-8-sig', errors='replace').replace('\r\n', '\n').split('\n')
+    if _ln < 1 or _ln > len(_ls):
+        _cite_bad += 1
+        print(f'[CITE] {_v} {_repo}/{_rel}:{_ln} :: {_tok} :: OUT-OF-RANGE({len(_ls)})')
+        continue
+    _lt = _ls[_ln - 1]
+    _ok = _tok in _lt
+    if not _ok:
+        _ev_bad += 1
+    print(f'[CITE] {_v} {_repo}/{_rel}:{_ln} :: {_tok} :: {_note}')
+    print(f'[EVIDENCE] {"ok" if _ok else "MISS"} {_repo}/{_rel}:{_ln} :: {_tok} :: {_lt.strip()[:120]}')
+print(f'[CITE-SUMMARY] total {len(CANDIDATES)} | P1 {_verdict_counts["P1"]} | P2 {_verdict_counts["P2"]} | P3 {_verdict_counts["P3"]} | FP {_verdict_counts["FP"]} | cite_bad {_cite_bad} | evidence_bad {_ev_bad}')
+
+
+# ===== 11) 리포별·언어별 요약 =====
+_repo_m = collections.defaultdict(collections.Counter)
+for x in SWITCHES:
+    _repo_m[x['k'][0]]['sw'] += 1
+    if not x['has_default']:
+        _repo_m[x['k'][0]]['swNodef'] += 1
+for x in NEVER_SITES:
+    _repo_m[x[0][0]]['never'] += 1
+for x in RECORD_UNION:
+    _repo_m[x[0][0]]['record'] += 1
+for x in DISCRIMINATED_UNIONS:
+    _repo_m[x[0][0]]['du'] += 1
+for x in LITERAL_UNIONS:
+    _repo_m[x[0][0]]['union'] += 1
+for e in RS_ENUMS:
+    _repo_m[e['k'][0]]['rsEnum'] += 1
+for x in RS_MATCHES:
+    _repo_m[x['k'][0]]['rsMatch'] += 1
+    if x['has_wild']:
+        _repo_m[x['k'][0]]['rsWild'] += 1
+print('[REPO-ROW] repo | switch | swNodef | never | record | du | union | rsEnum | rsMatch | rsWild')
+for r in REPOS:
+    m = _repo_m[r]
+    print(f'[REPO-ROW] {r} | {m["sw"]} | {m["swNodef"]} | {m["never"]} | {m["record"]} | {m["du"]} | {m["union"]} | {m["rsEnum"]} | {m["rsMatch"]} | {m["rsWild"]}')
+print('[LANG-ROW] lang | files | switch | noDefault | enumDef | match | wildcard | assert')
+print(f'[LANG-ROW] JS/TS | {len(DOC_JS)} | {len(SWITCHES)} | {len(_sw_nodef)} | {TS_ENUM_DECL} | - | - | -')
+print(f'[LANG-ROW] Rust | {len(DOC_RS)} | - | - | {len(RS_ENUMS)} | {len(RS_MATCHES)} | {_rs_m_with_wild} | -')
+print(f'[LANG-ROW] Python | {len(DOC_PY)} | - | - | {_py_enum} | {_py_match} | - | {sum(_py_assert.values())}')
+
+
+# ===== 12) [CHECK] — 지표 고정 상수 어설션 + 회귀 방지 픽스처 =====
+_CHECK = []
+
+
+def check(name, cond):
+    _CHECK.append((name, bool(cond)))
+    return bool(cond)
+
+
+check('scope.repos', len(REPOS) == 29)
+check('scope.pin_verified', len(REPOS) - len(bad_pin) == 29)
+check('scope.tracked_files', tracked_total == 2953)
+check('scope.nonvendor_files', sum(buckets.values()) == 2720)
+check('scope.nonvendor_dirs', len(NONFILES) == 16)
+check('scope.text_files', len(TEXTS) == 2558)
+check('scope.code_files', len(CODE) == 1395)
+check('scope.code_lines', code_lines_total == 298487)
+check('scope.bytes_normalized', code_bytes_total == 12007733)
+check('scope.bytes_raw', code_bytes_raw == 12008007)
+check('scope.analysis_files', len(ANALYSIS) == 1312)
+check('scope.analysis_js', len(DOC_JS) == 1092)
+check('scope.analysis_rs', len(DOC_RS) == 140)
+check('scope.analysis_py', len(DOC_PY) == 80)
+check('scope.norm_lines', NORM_LINES_TOTAL == 234832)
+check('scope.doc_bucket', buckets['doc'] == 504)
+
+check('switch.total', len(SWITCHES) == 93)
+check('switch.prod', _sw_bucket['prod'] == 75)
+check('switch.test', _sw_bucket['test'] == 13)
+check('switch.script', _sw_bucket['script'] == 4)
+check('switch.demo', _sw_bucket['demo'] == 1)
+check('switch.with_default', sum(1 for x in SWITCHES if x['has_default']) == 61)
+check('switch.no_default', len(_sw_nodef) == 32)
+check('switch.no_default_prod', len(_sw_nodef_prod) == 28)
+check('switch.fallthrough', len(_sw_falls) == 0)
+check('switch.def_throw', _sw_defkind['throw'] == 6)
+check('switch.nodef_void', len(_sw_nodef_void) == 1)
+check('tsconfig.fallthrough_files', len(TS_FALLTHROUGH) == 9)
+check('tsconfig.no_implicit_returns', len(TS_NOIMPLRET) == 0)
+
+check('never.sites', len(NEVER_SITES) == 4)
+check('never.satisfies', SATISFIES_NEVER == 0)
+check('never.assert_never', ASSERT_NEVER == 0)
+check('exh.record_union', len(RECORD_UNION) == 60)
+check('exh.du', len(DISCRIMINATED_UNIONS) == 19)
+check('exh.literal_union', len(LITERAL_UNIONS) == 117)
+check('exh.zenum_named', ZENUM == 23)
+check('exh.zenum_total', ZENUM + ZENUM_INLINE == 33)
+check('exh.zenum_inline', ZENUM_INLINE == 10)
+check('exh.as_const', AS_CONST == 232)
+check('exh.ts_enum', TS_ENUM_DECL == 0)
+check('exh.union_string', len(UNION_STRING_SINKS) == 5)
+
+check('flags.is_style', len(IS_FLAG_FIELDS) == 4)
+check('flags.clusters', len(FLAG_CLUSTERS) == 2)
+
+check('rsenum.defs', len(RS_ENUMS) == 83)
+check('rsenum.unique', len(_rs_enum_names) == 78)
+check('rsenum.variants', _rs_variants_total == 336)
+check('rsenum.unit', _rs_unit == 183)
+check('rsenum.data', _rs_data == 153)
+check('rsenum.non_exhaustive', sum(1 for e in RS_ENUMS if e['ne']) == 0)
+check('rsenum.serde', sum(1 for e in RS_ENUMS if e['serde']) == 28)
+check('rsenum.serde_other', sum(FDOC[k]['nc'].count('serde(other)') for k in DOC_RS) == 1)
+
+check('rsmatch.kw', _rs_match_total == 682)
+check('rsmatch.blocks', len(RS_MATCHES) >= 600)
+check('rsmatch.macro', _rs_matches_macro == 127)
+check('rsmatch.wild_arms', _rs_wild_arms == 214)
+check('rsmatch.with_wild', _rs_m_with_wild == 212)
+check('rsmatch.with_catch', _rs_m_with_catch == 251)
+check('rsmatch.enum_matches', len(_rs_m_enum) == 159)
+check('rsmatch.enum_catch', len(_rs_m_enum_catch) == 48)
+check('rsmatch.string_matches', len(_rs_m_string) == 127)
+check('rsmatch.string_wild', len(_rs_m_string_wild) == 109)
+check('rsmatch.unreachable', sum(len(re.findall(r'unreachable!', FDOC[k]['masked'])) for k in DOC_RS) == 7)
+check('rsmatch.todo', sum(len(re.findall(r'\btodo!', FDOC[k]['masked'])) for k in DOC_RS) == 0)
+check('rsmatch.unimplemented', sum(len(re.findall(r'unimplemented!', FDOC[k]['masked'])) for k in DOC_RS) == 0)
+check('rsmatch.panic', sum(len(re.findall(r'\bpanic!', FDOC[k]['masked'])) for k in DOC_RS) == 54)
+
+check('py.enum', _py_enum == 0)
+check('py.literal', len(_py_literal) == 1)
+check('py.match', _py_match == 0)
+check('py.assert_test', _py_assert['test'] == 129)
+check('py.assert_nontest', sum(v for b, v in _py_assert.items() if b != 'test') == 0)
+check('py.notimpl', len(_py_notimpl) == 3)
+check('py.valueerror', _py_raises['ValueError'] == 19)
+
+check('mirror.pairs', len(MIRROR_ROWS) == 7)
+check('mirror.mismatch', sum(1 for x in MIRROR_ROWS if not x[7]) == 1)
+check('mirror.schedule_studio', any(x[0] == 'confluence-studio' and x[1] == 'ScheduleKind' and not x[7] for x in MIRROR_ROWS))
+
+check('sql.tables', len(SQL_TABLES) == 92)
+check('sql.tables_with_state', sum(1 for x in SQL_TABLES if x[3]) == 43)
+check('sql.state_cols', sum(x[3] for x in SQL_TABLES) == 52)
+check('sql.check_guarded', sum(x[4] for x in SQL_TABLES) == 5)
+check('sql.prod_only', all(FDOC[x[0]]['bucket'] == 'prod' for x in SQL_TABLES))
+
+check('cite.total', len(CANDIDATES) == 107)
+check('cite.p1', _verdict_counts['P1'] == 5)
+check('cite.p2', _verdict_counts['P2'] == 8)
+check('cite.p3', _verdict_counts['P3'] == 16)
+check('cite.fp', _verdict_counts['FP'] == 78)
+check('cite.bad', _cite_bad == 0)
+check('cite.evidence_bad', _ev_bad == 0)
+
+# 회귀 방지 픽스처 — 합성 문자열
+_m, _s, _c = lex_js("switch (x) { case 'a': return 1; default: throw new Error('no'); }")
+check('fixture.js_switch_detect', len(scan_js_switches.__code__.co_consts) > 0 and "default:" in _m.replace(' ', ' ') or 'default' in _m)
+_fk = ('_fx', 'sw.ts')
+_ft = "switch (t) {\n  case 'a':\n    f();\n  case 'b':\n    return 1;\n  default:\n    break;\n}\n"
+_fstarts = [0]
+for _i, _ch in enumerate(_ft):
+    if _ch == '\n':
+        _fstarts.append(_i + 1)
+FDOC[_fk] = dict(text=_ft, masked=_ft, nc=_ft, comments=[], starts=_fstarts, lang='js', nls=[], olines=[], bucket='prod', raw_lines=_ft.split('\n'))
+DOC_JS.append(_fk)
+_fsw = [x for x in scan_js_switches() if x['k'] == _fk]
+DOC_JS.remove(_fk)
+check('fixture.switch_fallthrough', len(_fsw) == 1 and _fsw[0]['falls'] == ["'a'"] and _fsw[0]['has_default'])
+del FDOC[_fk]
+
+check('fixture.mirror_camel', _pascal_camel('MultipleDaily') == 'multipleDaily' and _pascal_camel('Daily') == 'daily')
+check('fixture.mirror_rules', _apply_rename('kebab-case', 'PagesWithDescendants') == 'pages-with-descendants' and _apply_rename('snake_case', 'RunStatus') == 'run_status' and _apply_rename('lowercase', 'HrefMode') == 'hrefmode')
+check('fixture.state_flag_regex', bool(STATE_FLAG.search('loading: boolean;')) and bool(STATE_FLAG.search('isOpen?: boolean;')) and not STATE_FLAG.search('name: string;'))
+check('fixture.rs_no_match_macro', bool(re.search(r'(?<![!\w])match\s+', 'match x {') ) and not bool(re.search(r'(?<![!\w])match\s+', 'matches!(x, 1)')))
+check('fixture.union_string_sink', bool(re.search(r'\b(\w*(?:Status|State|Phase|Kind|Mode|EventType))\s*\|\s*string\b', 'status: RunStatus | string;')))
+_fx_arms = split_rs_arms('Some(x) => x, None => { let y = 1; } _ => {}')
+check('fixture.rs_arm_no_comma', len(_fx_arms) == 3 and 'Some(x) => x' in _fx_arms[0] and 'None => {' in _fx_arms[1] and '_ => {}' in _fx_arms[2])
+check('fixture.du_double_quote', any(x[2] == 'ProgressEvent' and x[3] == 6 for x in DISCRIMINATED_UNIONS))
+check('fixture.literal_union_leading_pipe', any(x[2] == 'TaskStatus' and x[3] == 9 for x in LITERAL_UNIONS) and any(x[2] == 'PlanStatus' and x[3] == 6 for x in LITERAL_UNIONS))
+
+_ok_n = sum(1 for _n, _c in _CHECK if _c)
+_bad = [n for n, c in _CHECK if not c]
+for _n, _c in _CHECK:
+    print(f'[CHECK] {_n} = {_c}')
+print(f'[CHECK-TOTAL] {_ok_n}/{len(_CHECK)} True' + (f' | FAILED {_bad}' if _bad else ''))
+if _bad:
+    sys.exit(1)
+```
+
+## 3. 코퍼스와 실측 방법 — 1,312파일·234,832 정규화 줄
+
+EP 68과 같은 코드 코퍼스입니다: 코드 파일 1,395개(프로덕션 849·테스트 442·스크립트 78·데모 26) 298,487줄 12,007,733바이트(정규화), 분석 대상 1,312파일(JS/TS 1,092·Rust 140·Python 80), 주석 제거 후 234,832 정규화 코드 줄. EP 68 스냅샷(15:16 KST)과 달라진 것은 `developjik.dev`의 EP 68 글 MDX 1개뿐이라 코드 수치는 동일하고, 추적 파일만 2,952 → 2,953, 텍스트 파일 2,556 → 2,557 → 2,558, doc 버킷 502 → 503 → 504로 늘었습니다(`developjik` 프로필 리포의 3D 잔디 SVG 10개는 내용만 바뀌었습니다). 주석 스팬은 19,060개로 같습니다.
+
+| 언어 | 파일(프로덕션·테스트·스크립트·데모) | 정규화 코드 줄 | 이 글에서 재는 것 |
+| --- | --- | ---: | --- |
+| JS/TS | 1,092 (655·371·54·14) | — | switch 93 · default 61 · fallthrough 0 · never 4 · `Record<Union>` 60 · 판별 유니온 19 · 리터럴 유니온 117 · z.enum 33 · as const 232 |
+| Rust | 140 (111·27·2·0) | — | enum 83(336 variant) · match 682(와일드카드 212) · matches! 127 · unreachable! 7 · panic! 54 |
+| Python | 80 (23·35·22·0) | — | Enum 0 · Literal 1 · match 0 · assert 129(테스트) · NotImplementedError 3 · raise 29 |
+| **합** | **1,312** | **234,832** | 후보 107(P1 5·P2 8·P3 16·FP 78) |
+
+표의 `\|`는 표 셀 안의 파이프를 이스케이프한 것입니다. EP 68과 다른 방법론적 변화는 하나 — **케이스 라벨을 `masked`(문자열 공백)가 아니라 `nc`(문자열 보존)에서 읽습니다.** `switch (x) { case 'claim': … }`의 라벨 문자열이 `masked`에서는 공백이 되어 보이지 않기 때문에, 구조(라벨 위치)는 `masked`에서, 라벨 텍스트·유니온 멤버·enum 이름은 `nc`에서 같은 오프셋으로 읽습니다. 픽스처 `fixture.switch_fallthrough`가 `case 'a': f(); case 'b': return 1; default: break;`에서 fallthrough `'a'` 1건과 default 를 잡는지 확인합니다.
+
+## 4. JS/TS `switch` — 93개 중 `default` 없음 32, fallthrough 0
+
+| 구분 | 전체 | 프로덕션 | 테스트 | 스크립트 | 데모 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `switch` 문 | **93** | 75 | 13 | 4 | 1 |
+| `default` 있음 | **61** | 47 | 9 | 4 | 1 |
+| `default` 없음 | **32** | **28** | 4 | 0 | 0 |
+| default 없는 것 중 return/throw 없음(void 핸들러) | **1** | 1 | 0 | 0 | 0 |
+
+- **`default` 61개의 동작: `return` 32 · `throw` 6 · `break` 4 · 기타 19.** `throw` 6곳은 모두 "알 수 없는 커맨드·op·kind"를 거부하는 자리입니다 — `confluence-export-desktop/ui/src/ipc.ts:269`(mock 커맨드), `mcp-dual/bin/cli.ts:328`(CLI 커맨드), `spec-studio/packages/core/src/project.ts:363`(`unknown command`, `never` 검사와 함께), `spec-studio/packages/store/src/mapping.ts:99`(`a graph node cannot be a ${kind}`), `sqlite-graph-mcp/src/plan.ts:89`·`:227`(`Unknown plan op`). `break` 4곳은 SSE 필드 파서·이벤트 스위치처럼 모르는 이벤트를 무시하는 자리입니다(`damon-chat-desk/src/lib/sse.ts`, `streamscope/src/adapters/sse.ts`, `streamscope/src/ui/panel.ts`). `return` 32곳은 미지 값을 안전한 기본값·`null`·안내 문구로 바꿉니다.
+- **fallthrough는 0건입니다.** case 라벨 **601개**를 case 본문 구간(다음 case/default 라벨 직전까지)으로 잘라 `break`/`return`/`throw`/`continue`/`yield`가 없이 흘러내리는 곳을 셌더니 0입니다(빈 case는 의도된 라벨 묶음이라 제외). `noFallthroughCasesInSwitch: true`를 켠 tsconfig가 **9개 리포**에 있어 컴파일러도 같은 것을 막습니다 — agent-ball·agentleak·confluence-export-desktop·confluence-studio·damon-chat-desk·ksponco-goldentime·mcp-dual·spec-studio·sqlite-graph-mcp.
+- **`default` 없는 28개(프로덕션)는 대부분 리터럴 유니온 전부를 나열하고 반환 타입 주석으로 완전성을 얻습니다.** `agent-ball`이 13개로 가장 많고(전부 4종 유니온 — `state-machine.ts:42` `TurnEvent` 4, `:58` `state.phase` 4, `:158` `owner.kind` 4, `:191` `record.type` 4), `spec-studio` 11개(`ids.ts:68` `IdKind` 11종, `graph.ts:784` `EditableNodeType` 4종, `ideas.ts:137` `InboxCommand` 6종, `outputs/index.ts:35` `OutputKind` 3종, `TopBar.tsx:40` `ScreenRef` 3종), `sqlite-graph-mcp` 3개(`plan.ts:277`·`:364`·`:383` `step.op` 4종), `streamscope` 2개(`faults.ts:106`·`:159` `Fault` 7종), `ballroom` 1개(`gate.ts:132` `GateDecision` 5종), `confluence-export-desktop` 2개(`Jobs.tsx:234` `ScheduleKind` 3종, `RunModal.tsx:52` `ProgressEvent` 6종), `spec-studio` eval 스크립트 2개가 같은 11종을 나열합니다. 이 중 반환 타입이 붙은 27개는 새 variant가 생기면 `tsc`가 "모든 경로가 반환하지 않는다"고 막지만, **`noImplicitReturns: true`를 켠 리포는 0개**라 반환 타입을 빼먹은 함수는 그 보호를 받지 못합니다.
+- **유일한 void 핸들러 — `confluence-export-desktop/ui/src/run/RunModal.tsx:52`.** `switch (event.type)`이 `phase`·`message`·`total`·`pageStart`·`pageDone`·`stats` 6종을 나열하고 `default`가 없는데, `applyEvent`는 반환 타입이 없는 `void` 함수입니다. Rust `ProgressEvent`(`src-tauri/src/exporter/mod.rs:24` `#[serde(tag = "type", rename_all = "camelCase")]`)에 갈래가 하나 생기고 TS 유니온(`ui/src/types.ts:93`)에 넣어도, 넣지 않아도 이 switch는 컴파일 오류 없이 새 이벤트를 조용히 버립니다(P3). 반대로 같은 코퍼스의 `agent-ball` `applyEvent`(`state-machine.ts:41` `: TransitionOutcome`)는 반환 타입이 있어 새 `TurnEvent`에서 컴파일이 멈춥니다.
+- **케이스가 모자란 switch는 없었습니다.** `default` 없는 28개의 라벨을 해당 타입 멤버 수와 대조한 결과 4·3·6·7·11종 모두 전부 나열돼 있었습니다(대표: `agent-ball/src/core/state-machine.ts:42`의 4종, `streamscope/src/faults.ts:159`의 7종, `spec-studio/apps/web/src/model/ids.ts:68`의 11종). `JobEditor`·`Jobs.tsx`의 `ScheduleKind` 3종도 Rust `models.rs:125`의 3 variant와 같습니다.
+
+## 5. JS/TS 완전성 장치 — `never` 검사는 전 코퍼스에 1개, `Record<Union>` 60, 판별 유니온 19
+
+| 장치 | 실측값 |
+| --- | --- |
+| `never` 출현 | **4** — `spec-studio/packages/core/src/project.ts:1212` `const exhaustive: never = command;`(유일한 완전성 검사) · `livesay/src/cli.ts:66`·`proofshot/src/routes.ts:410` 반환 타입 `never` · `livesay/src/probe/runtime.ts:76` 조건부 타입 `never` |
+| `satisfies never` / `assertNever` | **0** / **0** |
+| `Record<Union, …>` | **60**(프로덕션 60) — 키 타입 `GraphLinkType` 9·`PinType` 7·`Severity` 6·`EditableNodeType` 4·`ProtocolCapability` 3·`GraphNodeType` 3·`Verdict` 2·`AiProvider` 2·`AiRemoteProvider` 2 |
+| 판별 유니온(리터럴 태그 합집합) | **19**(프로덕션 19) — `Fault` 7(`streamscope/src/faults.ts:31`)·`ProgressEvent` 6(`confluence-export-desktop/ui/src/types.ts:93`)·`LabelOwner` 5(`agent-ball/src/core/labels.ts:65`)·`GateDecision` 5(`ballroom/src/hook/gate.ts:29`)·`TurnEvent` 4·`GatesState`/`PatternState`/`RecentState` 4·`BallOwner` 3·`Principal` 3·`FrameResult` 3·`StreamEvent` 3·`Block` 3 등 |
+| 리터럴 문자열 유니온 | **117**(프로덕션 115·데모 2) — `IdKind` 11(`spec-studio/packages/core/src/project.ts:50`)·`A11yRule` 10(`proofshot/src/a11y.ts`)·`TaskStatus` 9(`ballroom/src/types.ts:9`)·`ToolKind` 8(`damon-chat-desk/src/lib/types.ts:179`)·`ProtocolCapability` 7(`:59`)·`PlanStatus` 6(`:235`)·`SlotStatus` 5(`:38`)·`SessionPhase` 3(`:77`) |
+| `z.enum(` | **33** (이름 23·인라인 10) — `EvidenceStateSchema`·`IdeaStateSchema`·`ProposalStateSchema`·`BlockStateSchema`·`GraphProposalStateSchema` 등 |
+| `as const` 배열·객체 | **232**(프로덕션 128·테스트 102·스크립트 1·데모 1) |
+| TS `enum` 선언 | **0** |
+| `<Union> \| string` 합집합 소실 | **5** — `agent-lounge/web/src/lib/types.ts:80`·`:150`(`TurnStatus \| string`)·`:243`(`MessageKind \| string`), `confluence-studio/src/types.ts:101`(`RunStatus \| string`)·`:162`(`DamonStreamEventType \| string`) |
+
+- **완전성을 타입으로 강제하는 주된 수단은 `Record<Union, …>` 60개입니다.** `Record<GraphLinkType, …>` 9개(`spec-studio`), `Record<PinType, …>` 7개, `Record<Severity, …>` 6개처럼 유니온을 키로 갖는 객체를 만들면 키가 하나 빠졌을 때 `tsc`가 막습니다. `spec-studio`에는 `Record<EditableNodeType, { kind: ObjectKind; subtype: string | null }>`(4)·`Record<EditableNodeType, string>`(초기 상태 4)처럼 `Record`가 34개로 가장 많고, `agent-lounge` 3·`damon-chat-desk` 5·`mcp-dual` 5가 뒤를 잇습니다.
+- **`never` 기반 검사는 `spec-studio/packages/core/src/project.ts:1212` 하나뿐입니다.** 36개 `command.type`을 나열하는 `executeActive`(switch 36 case + default)의 `default`에서 `const exhaustive: never = command;`로 "여기까지 남는 타입은 없어야 한다"를 컴파일러에게 묻습니다. `livesay/src/cli.ts:66`의 `function fail(message: string, code = 2): never`와 `proofshot/src/routes.ts:410`의 `const unsupported = (): never =>`는 항상 throw하는 함수의 반환 타입이라 완전성 검사가 아닙니다. `satisfies never`·`assertNever` 헬퍼는 코퍼스 전체에 0개입니다.
+- **판별 유니온 19개는 "불가능한 상태"를 타입으로 없앤 예입니다.** `ksponco-goldentime`의 세 훅(`useGates.ts:4`·`usePattern.ts:4`·`useRecent.ts:7`)은 `loading|ready|absent|error` 4-state를 `{ status: 'ready'; data }`처럼 데이터가 있는 갈래에만 데이터를 둡니다. `streamscope` `Fault` 7종(`faults.ts:31`)·`confluence-export-desktop` `ProgressEvent` 6종(`ui/src/types.ts:93`)·`agent-ball` `TurnEvent` 4종(`types.ts:99`)·`LabelOwner` 5종(`labels.ts:65`)·`ballroom` `GateDecision` 5종(`gate.ts:29`)도 같은 방식이고, 소비하는 switch는 default 없이 전부 나열합니다.
+- **`| string` 합집합 소실 5곳**은 반대 예입니다. `status: TurnStatus | string`(`agent-lounge/web/src/lib/types.ts:80`·`:150`)은 `TurnStatus` 멤버를 `string`이 흡수해 사실상 `string`입니다. `agent-lounge`는 쓰기(`service.ts:1607`)와 읽기(`service.ts:1818`) 모두에서 `TURN_STATUSES` 허용 집합으로 다시 검증하지만, 타입은 그것을 보여 주지 못합니다. `confluence-studio/src/types.ts:162`의 `type: DamonStreamEventType | string`도 7개 이벤트 태그 유니온을 열어 두고, Rust 쪽(`protocol.rs:183` `pub event_type: String`)도 자유 문자열이라 양끝에서 컴파일러가 대조해 주지 않습니다.
+- **리터럴 유니온 117개는 사실상의 enum 대체재입니다.** `TaskStatus` 9(`ballroom/src/types.ts:9`)·`SlotStatus` 5(`damon-chat-desk/src/lib/types.ts:38`)·`ToolKind` 8(`:179`)·`SessionPhase` 3(`:77`)·`PlanStatus` 6(`:235`)처럼 상태 이름을 유니온으로 좁히고, `TURN_STATUSES as const`(`agent-lounge/core/service.ts:56`)·`KINDS as const`(`:45`)처럼 값 배열에서 `(typeof X)[number]`로 파생하기도 합니다. TS `enum`은 한 개도 쓰지 않습니다.
+
+## 6. 상태 boolean 플래그 — `DeskState.memory` 하나, 나머지는 판별 유니온
+
+| 지표 | 실측값 |
+| --- | --- |
+| `isLoading`/`isError`/`isSuccess`/`hasError`/`hasData`/`isPending`/`isSubmitting` 필드 | **4** — 전부 MCP 도구 결과의 `isError`(`agent-lounge/core/mcp.ts:20`, `sqlite-graph-mcp/src/mcp.ts:52`·`:55`) |
+| 상태 boolean 3개 이상 클러스터 | **2** — `damon-chat-desk/src/lib/desk.ts:54` `DeskState.memory`(`loading`·`busy`·`supported`), `:143` `DeskController`(같은 이름+`submitting`) |
+| 4-state 판별 유니온(로딩 기계) | 3 — `ksponco-goldentime/src/hooks/useGates.ts:4`·`usePattern.ts:4`·`useRecent.ts:7` |
+
+- **이 코퍼스는 `isLoading`/`isError`/`hasData` 같은 boolean 3형제를 거의 쓰지 않습니다.** 4개 출현은 전부 MCP 도구 응답의 `isError: true`라 상태 기계와 무관합니다. 대신 로딩·오류·부재를 판별 유니온으로 표현합니다 — `GatesState = { status: 'loading' } | { status: 'ready'; data: GatesData } | { status: 'absent' } | { status: 'error'; message: string }`가 그 예이고, `useGates.ts:21`이 HTTP 404를 `absent`로 옮기는 전이를 명시합니다.
+- **예외는 `damon-chat-desk/src/lib/desk.ts`의 `memory` 객체입니다.** `loading: boolean`(:65)·`busy: boolean`·`error?: string`·`supported: boolean`이 한 객체에 나란히 있습니다. `refreshMemory`는 `:719`에서 `loading: true`만 켜고 이전 `error`를 지우지 않으며, 성공(:735~736)과 실패(:742)에서만 `loading: false`와 `error`를 정리합니다. 그래서 실패 뒤 다시 새로고침하면 `loading=true`와 낡은 `error`가 함께 있습니다. 더구나 `loading` 필드는 `desk.ts` 밖에서 한 번도 읽히지 않습니다(`MemoryPanel.tsx`는 `memory.supported`·`memory.busy`·`memory.error`만 씁니다) — 스피너 없이 낡은 오류만 보입니다(P3).
+- **같은 파일의 `DeskState`는 `connection.status`(`idle|probing|live|offline|error`)·`SlotStatus`·`SessionPhase`·`PlanStatus`·`ToolStatus`을 모두 리터럴 유니온으로 좁혀 둡니다.** 상태가 boolean으로 흩어진 곳은 `memory` 하나이고, `SlotStatus` 전이는 `desk.ts:1676`의 `stoppedSlots` 가드(중지한 슬롯은 terminal)와 `:1761`의 `error > canceled > done` 우선순위로 닫혀 있습니다.
+
+## 7. Rust enum — 83정의·336 variant, `#[non_exhaustive]` 0
+
+| 지표 | 실측값 |
+| --- | --- |
+| enum 정의 | **83**(고유 이름 78; 같은 이름이 두 리포에 있는 것 5쌍) — `damon-agent-core` **65** · `confluence-export-desktop` 9 · `confluence-studio` 9 |
+| variant | **336** = unit **183** · data **153** |
+| `#[non_exhaustive]` | **0** |
+| `#[serde(…)]` 속성이 붙은 enum | **28** · `#[serde(other)]` 폴백 **1** |
+| 최대 enum | `Cmd` 21(`damon-agent-core/src/bin/damon.rs:31`) · `DamonError` 15(`confluence-studio/src-tauri/src/damon/protocol.rs:381`) · `StreamEventKind` 12(`damon-agent-core/src/backend/types.rs:217`) · `SkillsCmd` 10(`bin/damon.rs:169`) · `HubCode` 9(`skills_hub/mod.rs:40`) · `ToolCallDetail` 9(`backend/types.rs:331`) · `TimelineItem` 8(`:266`) · `PatchError` 8(`patch/mod.rs:142`) · `Kind` 8(`rpc/params.rs:42`) · `MissionTaskStatus` 7(`mission.rs:79`) |
+
+- **Rust는 enum을 아끼지 않습니다** — 83정의 336 variant 중 data를 가진 variant가 153개(45.5%)이고, `StreamEventKind`(12)·`TimelineItem`(8)·`ToolCallDetail`(9)처럼 페이로드를 붙인 열거형이 이 코퍼스의 와이어 모델입니다. `#[serde(tag = "type"|"kind", rename_all = "snake_case")]` 같은 태그 직렬화가 28개 enum에 붙어 있습니다.
+- **`#[non_exhaustive]`는 0개이고 `#[serde(other)]`는 1개입니다.** 라이브러리 경계가 없는 개인 리포들이라 `#[non_exhaustive]`를 쓸 이유가 없고, 미지 값을 받아야 하는 단 한 곳 — `confluence-studio` `ScheduleKind`(`jobs/models.rs:60`) — 만 `#[serde(other)] Daily`를 씁니다. 이 폴백이 이 글의 P1과 같은 enum입니다(§9).
+- **`MissionTaskStatus`는 상태 기계를 enum으로 잘 표현한 예입니다** — `mission.rs:79`의 7 variant(`Queued`·`Running`·`WaitingHuman`·`Succeeded`·`Failed`·`Cancelled`·`Excluded`)를 `as_str`·`parse`가 양방향으로 맞추고, `:114` `is_terminal()`이 `matches!`로 4개 종료 상태를 집합 정의합니다. 다만 `parse`의 반환값을 읽는 쪽(`:827`)이 미지 문자열을 `unwrap_or(Cancelled)`로 접습니다(P2, §15).
+
+## 8. Rust `match`·와일드카드 — 682개 중 212개(31.1%)가 `_ =>`, enum 패턴 match 159개 중 catch-all 48개
+
+| 지표 | 실측값 |
+| --- | --- |
+| `match` 식 | **682** · `matches!` 매크로 **127** |
+| `_ =>` arm | **214** (최상위 arm 기준) |
+| `_ =>` 가 있는 match | **212 / 682 (31.1%)** · `_` 또는 소문자 바인딩 catch-all 이 있는 match **251 (36.8%)** |
+| enum variant 패턴을 쓰는 match | **159** — 그중 catch-all **48 (30.2%)** |
+| 문자열 리터럴 패턴 match | **127** — 그중 와일드카드 **109 (85.8%)** |
+| `unreachable!` / `todo!` / `unimplemented!` / `panic!` | **7** / **0** / **0** / **54** |
+
+- **enum 패턴 match 159개 중 catch-all 48개**는 대부분 "나머지"를 안전한 기본값으로 보내는 자리입니다 — `PromptBlock`의 `Image` 하나를 뺀 5곳(`droid.rs:902`·`:912`, `omp.rs:896`, `opencode.rs:1037`, `zcode.rs:840`), `PatchError` 표시(`patch/mod.rs:223`), `HubCode` 상태 코드(`skills_hub/mod.rs:71`), `TurnOutcome` 정산(`state.rs:476`), `ClientEvent` 라우팅(`channel.rs:537`), `ScheduleKind`(`scheduler.rs:31`, Weekly + `_ => Vec::new()`), `DamonError`(`commands.rs:1030`) 등입니다. `TurnOutcome`만 예외적으로 `Interrupted`를 분리하고 `Completed/Failed/Canceled`를 `_`로 합산해 카운터(`state.rs:478` `turns_settled`)에 섞습니다 — 새 결과 타입이 생기면 조용히 이 카운터로 들어갑니다(P3).
+- **문자열 리터럴 match 127개 중 109개(85.8%)에 와일드카드가 있습니다.** JSON 와이어의 상태 문자열을 enum으로 바꾸는 매핑과 "모르는 값은 무시"하는 파서가 몰려 있어서입니다 — `codex.rs:390` `turn/completed`의 status(`completed|interrupted|failed` 외 → `TurnCompleted`), `:448` 할일 status(외 → `TaskStatus::Pending`), `opencode.rs:507` 도구 status(외 → `ToolCallStatus::Running`), `codex.rs:963` 승인 결정(외 → `PermissionBehavior::Deny`), `channel.rs:651` 채널 승인 단어(외 → `"🚫 denied"`). 이 중 대부분은 미지 값을 진행 중·대기·거부로 보내는 안전한 기본값이고 fail-closed입니다. 반면 `MissionTaskStatus::parse(&status).unwrap_or(MissionTaskStatus::Cancelled)`(`mission.rs:827`)는 미지 값을 **종료 상태**로 접어 미션을 조용히 취소로 마감하므로 P2로 분류했습니다.
+- **`_ =>` arm 214개 중 상당수가 문자열 매핑이라 "새 variant를 삼키는 와일드카드"는 그보다 적습니다.** `enum`을 직접 match하면서 catch-all을 둔 48곳을 전부 열어 보면, 새 variant가 추가될 때 조용히 빈 값·기본값으로 떨어지는 것은 의도된 폴백(예: 모르는 블록 → `TimelineItem::Unknown { raw }`, `streamjson.rs:325`)이거나, `Field::Keep/Clear`처럼 앞에서 따로 처리해 뒤에서 `_ => None`으로 뭉뚱그리는 경우(`bots.rs:190`·`:198`)입니다. `#[non_exhaustive]`가 0개라 외부 크레이트의 enum은 없고, 그래서 "라이브러리 확장 대비 와일드카드"는 코퍼스에 없습니다.
+- **`unreachable!()` 7곳은 전부 도달 불가 사유가 붙어 있습니다** — `damon-agent-core/src/bin/damon.rs:333`(`Health` 는 앞에서 처리), `:614`·`:616`(`backup`/`completions` handled before connect), `sandbox/mod.rs:428`(`handled above`)·`:640`(`CurDir is never pushed`), `relay.rs:833`, `confluence-export-desktop/src-tauri/src/exporter/paths.rs:160`(`path allocator exhausted`). `todo!()`·`unimplemented!()`는 0개, `panic!` 54개는 대부분 테스트·불변식 단언입니다.
+
+## 9. 언어 경계 enum 미러 — 7쌍 중 6 일치, 1 불일치(`ScheduleKind`)
+
+Tauri 앱 두 개(`confluence-export-desktop`·`confluence-studio`)와 채팅 데스크는 Rust enum을 serde로 직렬화해 TS에 넘깁니다. Rust가 와이어에 쓰는 이름(serde `rename_all` 적용 후)과 TS 타입이 기대하는 리터럴을 7쌍 직접 대조했습니다.
+
+| 리포 | 타입 | Rust serde 규칙 | TS 리터럴 | 판정 |
+| --- | --- | --- | --- | --- |
+| `confluence-export-desktop` | `Scope` | `kebab-case` | `auto`·`pages`·`pages-with-descendants`·`spaces`·`orgs` | 일치 |
+| `confluence-export-desktop` | `HrefMode` | `lowercase` | `absolute`·`relative`·`wiki` | 일치 |
+| `confluence-export-desktop` | `ScheduleKind` | `lowercase` | `daily`·`weekly`·`monthly` | 일치 |
+| `confluence-export-desktop` | `RunStatus` | `lowercase` | `running`·`succeeded`·`failed`·`cancelled` | 일치 |
+| `confluence-studio` | `ScheduleKind` | `camelCase` | `Daily`·`MultipleDaily`·`Weekdays`·`Weekly`·`Monthly` | **불일치** |
+| `confluence-studio` | `RunStatus` | `snake_case` | `success`·`failed`·`cancelled` | 일치 |
+| `confluence-studio` | `PermissionBehavior` | `snake_case` | `allow`·`deny`·`always` | 일치 |
+
+- **유일한 불일치 — `confluence-studio` `ScheduleKind`(P1).** Rust enum은 `#[serde(rename_all = "camelCase")]`라 와이어에 `"daily"`·`"multipleDaily"`·`"weekdays"`·`"weekly"`·`"monthly"`를 쓰고 읽습니다(`confluence-studio/src-tauri/src/jobs/models.rs:51`). 그런데 TS 타입은 PascalCase `"Daily" | "MultipleDaily" | "Weekdays" | "Weekly" | "Monthly"`이고(`confluence-studio/src/types.ts:51`), UI의 `<select>`가 그 PascalCase를 그대로 보냅니다(`src/components/JobsPanel.tsx:429` `e.target.value as ScheduleKind`). Rust 쪽에는 `#[serde(other)]`가 붙은 `Daily` 폴백이 있어(`jobs/models.rs:60`) 모르는 문자열이 오류 없이 **`Daily`로 받아집니다**. 그래서 사용자가 "주간"·"매월"·"평일"을 고르고 저장해도 스케줄은 매일(Daily)로 저장됩니다. 반대 방향도 깨집니다 — Rust가 `jobs.json`에서 읽어 목록으로 돌려준 `"daily"`·`"weekly"`는 `KIND_LABEL["weekly"]`가 `undefined`이고(`JobsPanel.tsx:30`의 `KIND_LABEL`은 PascalCase 키), `f.schedule.kind === "Weekly"` 조건(`:452`)도 거짓이라 요일 선택 UI가 뜨지 않습니다. 데모 트랜스포트는 PascalCase `"Weekly"`를 쓰기 때문에(`src/demo/index.ts:444`) 브라우저에서는 정상 동작하고 실제 Tauri 앱에서만 이렇게 어긋납니다.
+- **일치하는 6쌍은 각 리포가 규칙을 일관되게 골랐습니다.** `confluence-export-desktop`은 네 enum 모두 lowercase/kebab-case로 통일하고(`models.rs:38`·`:124`·`:243`), `confluence-studio`도 `RunStatus`(`jobs/export.rs:79`)·`PermissionBehavior`(`damon/protocol.rs:258`)에 snake_case를 명시해 TS와 맞습니다. `ScheduleKind` 하나만 "PascalCase TS 타입"과 "camelCase serde"가 만나 어긋났습니다.
+- **Rust도 TS도 enum이 아닌 경계가 하나 더 있습니다.** `confluence-studio`의 데몬 프로토콜은 `stream_event_type::TURN_STARTED` 같은 상수 문자열(`damon/protocol.rs:138~`)로 이벤트 태그를 보내고 `StreamEvent.event_type`이 `String`입니다(`:183`). TS는 `DamonStreamEventType` 7값 유니온을 쓰지만 `type: DamonStreamEventType | string`(`src/types.ts:162`)으로 열어 두어 컴파일러가 대조하지 않습니다(7개 상수와 7개 리터럴은 손으로 맞대 보면 일치합니다).
+
+## 10. SQL DDL·런타임 허용 집합 — 92 테이블 52 상태 컬럼, CHECK 5
+
+- **프로덕션 `CREATE TABLE` 92개 중 43개 테이블이 `status`·`state`·`kind`·`phase`·`mode`·`type`·`scope` 컬럼을 갖고, 총 52개입니다.** `agent-lounge/core/schema.ts`(room·agent·join_request·membership 등 10개 테이블, 각 버전 스키마), `ballroom/src/db.ts`(tasks·approvals·grants 등 5), `damon-agent-core/src/store.rs`(projects·turns·memory_entries·mission_tasks 등), `sqlite-graph-mcp/src/db.ts`(nodes·edges), `harness-bench/src/store.ts`가 그 곳입니다.
+- **SQL `CHECK` 제약이 붙은 상태성 컬럼은 5개뿐입니다** — `damon-agent-core/src/store.rs:639`의 `scope TEXT NOT NULL CHECK (scope IN ('user','bot'))`(같은 제약이 마이그레이션 3곳), `sqlite-graph-mcp/src/db.ts:42`의 `kind … CHECK (kind IN ('file','symbol','heading','package'))`, `:59`의 `type … CHECK (type IN ('imports','exports','defines','links_to','depends_on','references'))`. 나머지 47개 상태성 컬럼은 CHECK 없이 앱 코드가 막습니다.
+- **상태 전이는 조건부 UPDATE(`WHERE status=…`)와 런타임 허용 집합이 맡습니다.** `agent-lounge/core/service.ts:974`의 `joinPendingGuard`는 이미 처리된(`status<>'pending'`) 요청이면 PK 재삽입 제약으로 batch 전체를 롤백해 동시 승인 경합에서 한쪽만 이깁니다(`:1468` `batchChanges(decided[…]) !== 1` 확인). `ballroom`은 전이마다 `requireStatus(task, 'running')` 같은 가드를 부릅니다(`src/ballroom.ts:655`, 호출 11곳). 프로덕션의 대문자 상태 집합 `as const`/Set은 **42개**이고 대표는 `TURN_STATUSES`(`agent-lounge/core/service.ts:56`, 쓰기 `:1607`·읽기 `:1818` 검증), `TASK_STATUSES`·`RISKS`·`CHECK_KINDS`(`ballroom/src/ballroom.ts:43`·`:55`·`:57`), `CHECK_STATUSES`(`agent-ball/src/core/records.ts:25`·`:364`), `PROTOCOL_CAPABILITIES`(`damon-chat-desk/src/lib/types.ts:59`), `SUPPORTED`(`streamscope/src/faults.ts:47`)입니다.
+
+## 11. Python — Enum 0·Literal 1·match 0, assert 129는 전부 테스트
+
+| 지표 | 실측값 |
+| --- | --- |
+| `Enum`/`StrEnum`/`IntEnum`/`Flag` 서브클래스 | **0** |
+| `Literal[…]` | **1** — `confluence-export-desktop/src/confluence_sync_tool/validation.py:64` `tuple[Literal["page", "space"], str]` |
+| `match` 문 | **0** |
+| `assert` | **129** — 전부 테스트 버킷(프로덕션·스크립트 0) |
+| `NotImplementedError` | **3** — `confluence-export-desktop/src/confluence_sync_tool/security.py:64`·`:67`·`:70` (`CredentialStore` 추상 메서드) |
+| `raise ValueError` / `RuntimeError` / `KeyError` | **19** / **10** / **0** |
+
+- **Python 80파일에는 Enum도 match-case도 없습니다.** 상태는 문자열과 허용 집합으로 다룹니다 — `assignment-map/pipeline/shorts/generator.py:34`의 `POSTING_ALLOWED_STATUS = {"open", "active", "rolling", "hiring"}`과 `:205`의 `if status is not None and status not in POSTING_ALLOWED_STATUS: return 0`이 그 예입니다. `match-case`(3.10+)를 쓰지 않아 문법 수준의 완전성 검사도 없습니다.
+- **`assert` 129개는 전부 테스트에 있고 프로덕션에는 0개입니다.** 좋은 소식입니다 — `python -O`에서 사라지는 assert를 프로덕션 불변식으로 쓰지 않습니다. 대신 프로덕션 불변식은 `raise ValueError` 19·`RuntimeError` 10으로 명시하고(`damon-agent-core/python/src/damon_agent/client.py:475`의 `frame seq … replay or reorder` 같은 프레이밍 검증), 추상 메서드는 `NotImplementedError` 3개로 표시합니다(`security.py:64`·`:67`·`:70` `CredentialStore.write/read/delete`).
+- **`Literal` 1곳은 런타임 검증이 아니라 타입 힌트입니다.** `validation.py:64`의 `parse_source_url`가 반환하는 태그를 `Literal["page", "space"]`로 좁혔을 뿐이고, 호출부는 문자열로 분기합니다.
+
+## 12. 정탐 vs 오탐 — 후보 107
+
+스크립트의 `CANDIDATES`는 후보 107건을 `(판정, repo, rel, 줄, 토큰, 설명)`으로 고정합니다. 107건 모두 파일·줄이 실존하고(`cite_bad 0`) 그 줄에 기대한 토큰이 실제로 있습니다(`evidence_bad 0`, `[EVIDENCE] ok 107/107`). 판정은 코드를 직접 읽고 내렸고, 기준은 다음과 같습니다.
+
+| 판정 | 정의 | 건수 |
+| --- | --- | ---: |
+| **P1** | 지금 사용자 경로에서 실제로 어긋난다 — 의도한 상태·스케줄이 다른 값으로 저장된다 | **5** |
+| **P2** | 전이 가드 구멍·상태 오표시 — 경계 조건에서 잘못된 상태가 만들어지거나 표시된다 | **8** |
+| **P3** | 경미 — 컴파일이 안 막는 확장 구멍, 합집합 소실, 미지 값의 기본값, 상태 표시 맹점 | **16** |
+| **FP** | 정당·오탐 — 반환 타입으로 보장된 exhaustive, fail-closed 기본값, 런타임 허용 집합, CHECK, 전이 맵 | **78** |
+| 합 | | **107** |
+
+오탐 78건은 JS/TS 49·Rust 28·Python 1입니다. 묶음은 (1) **반환 타입으로 보장된 default 없는 switch** — `agent-ball` 5(`state-machine.ts:42`·`:58`·`:158`·`:191`, `records.ts`), `spec-studio` 6(`graph.ts:784`·`outputs/index.ts:35`·`TopBar.tsx:40`·`ids.ts:68` 등), `streamscope` 2(`faults.ts:106`·`:159`), `ballroom`(`gate.ts:132`)·`confluence-export-desktop`(`Jobs.tsx:234`), `spec-studio` `mapping.ts:99`·`project.ts:363`·`sqlite-graph-mcp` `plan.ts:89`·`:227`·`confluence-export-desktop` `ipc.ts:269`·`mcp-dual` `cli.ts:328`의 `throw` 거부 default. (2) **정당한 default·wildcard 폴백** — 안전한 값·`null`, Rust 문자열→enum 매핑의 fail-closed·안전 초기값(`codex.rs:448`·`opencode.rs:507`·`codex.rs:963`·`channel.rs:651`, `models.rs:32`·`:52`, `scheduler.rs:32`). (3) **런타임 허용 집합·전이 가드** — `CHECK_STATUSES`·`TURN_STATUSES`·`CHECK_KINDS`·`requireStatus`·`allowed[current.state]`·`nodeStateOptions`·`proposal.state !== 'open'`, `joinPendingGuard`. (4) **`never` 검사·terminal 가드·판별 유니온** — `project.ts:1212`, `livesay` `TERMINAL`, `ksponco` 4-state, `agent-ball` `conflict`, `livesay` `phase = 'done'`. (5) **SQL CHECK** — `nodes.kind`·`edges.type`·`memory_entries.scope`. (6) **Rust `unreachable!` 사유 확인·언어 미러 일치·기타**.
+
+## 13. 리포별 요약
+
+아래 표는 9개 지표 중 하나라도 0이 아닌 20개 리포를 정리한 것입니다. `switch`는 JS/TS `switch` 문 수, `swNodef`는 default 없는 `switch`, `never`는 `never` 출현 수, `record`는 `Record<Union, …>`, `du`는 판별 유니온, `union`은 리터럴 문자열 유니온, `rsEnum`은 Rust enum 정의, `rsMatch`는 Rust match 식, `rsWild`는 그중 `_ =>` 가 있는 수입니다. `Classy`·`assignment-map`·`developjik`·`developjik-bootcamp-archives`·`developjik-examy-archives`·`developjik.dev`·`homebrew-tap`·`notify-action-hub`·`plugin` 9개 리포는 코드 지표가 0이라 빠졌습니다.
+
+| 리포 | switch | swNodef | never | record | du | union | rsEnum | rsMatch | rsWild |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `damon-agent-core` | 0 | 0 | 0 | 0 | 0 | 0 | 65 | 544 | 157 |
+| `confluence-export-desktop` | 3 | 2 | 0 | 2 | 1 | 5 | 9 | 78 | 34 |
+| `confluence-studio` | 0 | 0 | 0 | 1 | 0 | 5 | 9 | 60 | 21 |
+| `spec-studio` | 16 | 11 | 1 | 34 | 1 | 15 | 0 | 0 | 0 |
+| `damon-chat-desk` | 15 | 0 | 0 | 5 | 5 | 22 | 0 | 0 | 0 |
+| `agent-ball` | 15 | 13 | 0 | 0 | 3 | 3 | 0 | 0 | 0 |
+| `streamscope` | 20 | 2 | 0 | 0 | 2 | 4 | 0 | 0 | 0 |
+| `mcp-dual` | 6 | 0 | 0 | 5 | 1 | 9 | 0 | 0 | 0 |
+| `ballroom` | 1 | 1 | 0 | 0 | 2 | 13 | 0 | 0 | 0 |
+| `agent-lounge` | 2 | 0 | 0 | 3 | 1 | 10 | 0 | 0 | 0 |
+| `livesay` | 3 | 0 | 2 | 1 | 0 | 10 | 0 | 0 | 0 |
+| `sqlite-graph-mcp` | 6 | 3 | 0 | 2 | 0 | 1 | 0 | 0 | 0 |
+| `agentleak` | 3 | 0 | 0 | 3 | 0 | 2 | 0 | 0 | 0 |
+| `agent-eye` | 0 | 0 | 0 | 1 | 0 | 5 | 0 | 0 | 0 |
+| `ksponco-goldentime` | 0 | 0 | 0 | 1 | 3 | 2 | 0 | 0 | 0 |
+| `proofshot` | 1 | 0 | 1 | 0 | 0 | 4 | 0 | 0 | 0 |
+| `harness-bench` | 1 | 0 | 0 | 1 | 0 | 3 | 0 | 0 | 0 |
+| `skelekit` | 0 | 0 | 0 | 1 | 0 | 2 | 0 | 0 | 0 |
+| `agent-ui-guard` | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 |
+| `plugin-tools` | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+
+리포별로 읽히는 특징입니다. **`agent-ball`은 `switch` 15개 중 13개가 default 없이 4종 유니온 전부를 나열하는 상태 기계 리포** — 반환 타입 주석과 순수 함수(`applyEvent`)로 완전성을 얻습니다. **`spec-studio`는 `Record<Union>` 34개·리터럴 유니온 12개·`never` 검사 1개로 완전성 장치가 가장 촘촘한 곳**이지만, 동시에 `evidence.dismiss`의 상태 가드 구멍(P2)이 있습니다. **`damon-chat-desk`는 `switch` 15개 전부가 default를 갖고 판별 유니온 5개·리터럴 유니온 18개** — 대신 `desk.ts`의 boolean 클러스터와 취소 판정 맹점(P2)이 같은 파일에서 나옵니다. **`damon-agent-core`는 Rust enum 65·match 544·와일드카드 104개로 Rust 지표의 대부분**을 차지하지만 `#[non_exhaustive]` 0·`unreachable!` 7·`todo!` 0으로 상태 기계를 닫아 두었습니다. **`streamscope`는 `switch` 20개 중 default 없음 2개**(둘 다 `Fault` 7종 exhaustive)로 `Fault` 판별 유니온을 끝까지 밀어붙인 리포입니다. **`confluence-studio`는 Rust enum 9개인데 그중 `ScheduleKind` 하나가 TS 미러와 어긋나 이 글의 P1이 됐습니다.**
+
+## 14. 언어별·판정별 총괄
+
+| 언어 | 파일 | switch/match | enum/유니온/완전성 장치 | 판정 |
+| --- | ---: | ---: | --- | --- |
+| JS/TS | 1,092 | switch **93** (default 없음 32) | `never` 4(검사 1) · `Record<Union>` 60 · 판별 유니온 19 · 리터럴 유니온 117 · `z.enum` 33 · `as const` 232 · TS `enum` 0 | P1 3 · P2 7 · P3 13 · FP 49 |
+| Rust | 140 | match **682**(와일드카드 212) · `matches!` 127 | enum **83**(336 variant) · `#[non_exhaustive]` 0 · `#[serde(other)]` 1 · `unreachable!` 7 | P1 2 · P2 1 · P3 3 · FP 28 |
+| Python | 80 | `match` 0 · `assert` 129(테스트) | `Enum` 0 · `Literal` 1 · `NotImplementedError` 3 · `raise` 29 | FP 1 |
+| **합** | **1,312** | **775** | — | **107 (P1 5·P2 8·P3 16·FP 78)** |
+
+언어별로 성격이 다릅니다. **JS/TS**는 `switch` 93개를 리터럴 유니온 나열로 exhaustive하게 두고 `Record<Union>`·`z.enum`·`as const`로 열거형을 대신합니다. 컴파일러가 막아 주는 곳은 반환 타입이 있는 함수이고, void 핸들러(`RunModal.tsx:52`)와 `| string`(5곳)이 구멍입니다. **Rust**는 enum 83정의 336 variant로 상태를 타입에 두고 `match` 682개 중 212개에 `_ =>`를 두지만, enum 패턴 match의 catch-all은 48개이고 대부분 안전한 폴백입니다. **Python**은 enum·match 없이 허용 집합과 `raise`로 상태를 검증하고, `assert`를 프로덕션에 쓰지 않습니다. 이 글의 P1은 언어별 판정이 아니라 **언어 경계**에서 나왔습니다 — 같은 enum을 두 언어로 복제한 7쌍 중 1쌍.
+
+판정별 총괄입니다.
+
+| 판정 | 건수 | 의미 | 묶음 |
+| --- | ---: | --- | --- |
+| **P1** | **5** | 의도한 상태가 다른 값으로 저장된다 | `confluence-studio` `ScheduleKind` 불일치 5지점(`types.ts:51`·`models.rs:51`·`:60`·`JobsPanel.tsx:429`·`demo/index.ts:444`) |
+| **P2** | **8** | 전이 가드 구멍·상태 오표시 | `spec-studio` cited→dismissed 2(`ideas.ts:255`·`EvidencePanel.tsx:202`) · `ballroom` 만료 승인 승인 가능 2(`ballroom.ts:1278`·`:1321`) · `damon-agent-core` 미지 상태→Cancelled 1(`mission.rs:827`) · `damon-chat-desk` 취소 판정 3(`desk.ts:1763`·`daemon.ts:331`·`:812`) |
+| **P3** | **16** | 컴파일이 안 막는 확장 구멍·합집합 소실·표시 맹점 | void switch 1 · `loading`/낡은 error 2 · 이벤트 4종 무음 폐기 1 · `TurnOutcome` 와일드카드 1 · `| string` 4 · 전이 순서 1 · default 2 · `sameOwner` 1 · 데모 대입 1 · 별칭 3중화 1 |
+| **정당·오탐** | **78** | 반환 타입 exhaustive·fail-closed·허용 집합·CHECK·전이 가드 | JS/TS 60 · Rust 15 · Python 1 · 미러 일치 4 등 |
+
+## 15. 검토 후보 107건과 오탐 78건
+
+**P1 5건 — 지금 경로로 실제로 어긋나는 곳입니다(한 버그의 다섯 지점).**
+
+| 위치 | 판정 근거 |
+| --- | --- |
+| `confluence-studio/src/types.ts:51` | `export type ScheduleKind = "Daily" \| "MultipleDaily" \| "Weekdays" \| "Weekly" \| "Monthly"` — TS 미러가 PascalCase. Rust는 camelCase("daily"·"weekly"…)를 쓰고 받는다 |
+| `confluence-studio/src-tauri/src/jobs/models.rs:51` | `#[serde(rename_all = "camelCase")]` — `MultipleDaily → "multipleDaily"`, `Weekly → "weekly"`, `Daily → "daily"` |
+| `confluence-studio/src-tauri/src/jobs/models.rs:60` | `#[serde(other)] Daily` — UI가 보낸 PascalCase "Weekly"/"Monthly"/"Weekdays"/"MultipleDaily"가 오류 없이 전부 Daily 로 저장된다 |
+| `confluence-studio/src/components/JobsPanel.tsx:429` | `patchSchedule({ kind: e.target.value as ScheduleKind })` — `<select>` 값(PascalCase)을 변환 없이 `saveJob`으로 보낸다 |
+| `confluence-studio/src/demo/index.ts:444` | 데모 트랜스포트는 `kind: "Weekly"`(PascalCase)를 써서 브라우저에서는 정상 — 실제 Tauri 앱에서만 어긋난다 |
+
+**P2 8건:**
+
+| 위치 | 판정 근거 |
+| --- | --- |
+| `spec-studio/packages/core/src/ideas.ts:255` | `evidence.dismiss`가 `if (current.state === 'dismissed')`만 막는다 — 같은 파일 `:114` 주석은 "`cited` is terminal"이라 하는데 `cited` 근거를 기각할 수 있다 |
+| `spec-studio/apps/web/src/components/EvidencePanel.tsx:202` | `{!dismissed && (…)}` — 기각 버튼이 `cited` 행에도 보여 cited→dismissed 경로가 UI에서 열려 있다 |
+| `ballroom/src/ballroom.ts:1278` | `if (approval.status !== 'pending')` — `decideApproval`이 상태만 보고 `expires_at` 경과를 보지 않는다(keeper 스위프 `keeper.ts:83` 전에 승인하면 만료된 승인도 승인된다) |
+| `ballroom/src/ballroom.ts:1321` | `const expiresAt = Date.parse(candidate) < Date.parse(approval.expires_at) ? candidate : approval.expires_at;` — 만료 승인을 승인하면 과거 시각 grant가 생기고 task는 `assigned`로 재개된다 |
+| `damon-agent-core/src/mission.rs:827` | `.unwrap_or(MissionTaskStatus::Cancelled)` — 저장된 `status` 문자열이 미지 값이면 종료 상태 `Cancelled`로 접어 미션을 조용히 취소로 마감한다 |
+| `damon-chat-desk/src/lib/desk.ts:1763` | `slot.status === 'canceled' \|\| event.stopReason === 'canceled'` — 데몬의 `turn_canceled.reason`은 `"interrupted"`/`"aborted"`라 다른 표면에서 취소된 턴이 `done`으로 표시된다 |
+| `damon-chat-desk/src/lib/daemon.ts:331` | `return { type: 'done', stopReason: typeof event.reason === 'string' ? event.reason : 'canceled' };` — reason을 그대로 넘겨 위 비교와 어긋난다 |
+| `damon-chat-desk/src/lib/daemon.ts:812` | `if (mapped.type === 'done' \|\| mapped.type === 'error') sawDone = true;` — `turn_canceled`로 매핑된 done이 `sawDone`을 세워 settle의 정규화된 `result.stopReason`("canceled", `rpc.rs:3282`)이 yield되지 않는다 |
+
+**P3 16건**은 다섯 묶음입니다. (1) **컴파일이 안 막는 확장 구멍** — `confluence-export-desktop/ui/src/run/RunModal.tsx:52`(void switch, default 없음), `damon-chat-desk/src/lib/daemon.ts:339`(Rust `StreamEventKind` 12종 중 4종을 default null로 폐기), `damon-agent-core/src/state.rs:478`(`TurnOutcome` `_ => turns_settled`). (2) **상태 boolean·표시 맹점** — `damon-chat-desk/src/lib/desk.ts:719`(`loading: true`만 켜고 error 방치, `loading`은 미사용), `:65`(`DeskState.memory` 4 boolean). (3) **합집합 소실 4곳** — `agent-lounge/web/src/lib/types.ts:80`·`:150`, `confluence-studio/src/types.ts:101`·`:162`. (4) **default가 새 상태를 숨기는 곳 2곳** — `damon-chat-desk/src/lib/plan.ts:193`(`PlanStatus` default → awaiting review), `src/lib/tools.ts:55`(미지 도구 상태 → done). (5) **기타 5곳** — `spec-studio/packages/core/src/project.ts:927`(노드 상태 전이 순서 미강제), `agent-ball/src/core/state-machine.ts:31`(`sameOwner` blocked대blocked 맹점), `agent-ui-guard/demo/public/app.js:162`(데모 임의 상태 대입), `confluence-studio/src-tauri/src/damon/protocol.rs:183`(이벤트 태그가 자유 String), `confluence-studio/src-tauri/src/jobs/models.rs:53`(`alias = "multiple_daily"`만 있고 PascalCase 별칭 없음 — 와이어 이름이 세 모양).
+
+**정당·오탐 78건**은 §12의 여섯 묶음이고, 대표적으로 `spec-studio/packages/core/src/project.ts:1212`(`const exhaustive: never = command;`), `spec-studio/packages/core/src/ideas.ts:176`(`allowed[current.state]` 전이 맵), `agent-ball/src/core/state-machine.ts:42`·`:58`·`:158`·`:191`(4종 유니온 exhaustive), `ballroom/src/ballroom.ts:655`(`requireStatus`), `ballroom/src/ballroom.ts:923`(전이별 허용 상태), `ballroom/src/keeper.ts:83`(`status="pending"` 조건부 UPDATE), `livesay/src/announcer/core.ts:27`(`TERMINAL`), `spec-studio/packages/core/src/project.ts:1098`(`proposal.state !== 'open'`), `ksponco-goldentime/src/hooks/useGates.ts:4`(4-state 판별 유니온), `agent-lounge/core/service.ts:1607`·`:1818`(`TURN_STATUSES`), `agent-lounge/core/service.ts:974`(`joinPendingGuard`), `damon-agent-core/src/state.rs:406`(begin_turn `is_active`), `:466`(end_turn 멱등), `damon-agent-core/src/backend/codex.rs:963`(`_ => Deny` fail-closed), `confluence-export-desktop/src-tauri/src/models.rs:32`(`Scope::Orgs` 도달 불가), `sqlite-graph-mcp/src/db.ts:42`·`:59`(SQL CHECK)입니다.
+
+## 16. 눈에 띄는 사례 — 긍정 10가지
+
+1. **`never` 완전성 검사 1개가 36-case switch를 지킵니다.** `spec-studio/packages/core/src/project.ts:1212`의 `const exhaustive: never = command;` — 새 `command.type`이 생기면 `never`에 대입할 수 없다는 컴파일 오류가 납니다. `executeActive`의 인자 타입이 `Exclude<Command, { type: 'screen.attach' | … }>`로 나머지 명령을 타입 수준에서 이미 빼 둔 것도 같은 흐름입니다.
+2. **`Record<Union, …>` 60개가 "빠진 키"를 컴파일 오류로 만듭니다.** `spec-studio` `NODE_TYPE_KIND`·`NODE_TYPE_INITIAL_STATE`, `ballroom` `KIND_LABEL`, `TopBar` `DAEMON_LABEL`·`LEVEL_LABEL`처럼 유니온을 키로 쓰는 객체가 60개입니다.
+3. **`agent-ball`은 상태 기계를 순수 함수로 둡니다.** `state-machine.ts:41` `applyEvent(state, event): TransitionOutcome` — 4종 `TurnEvent`를 각각 `claim`·`handoff`·`block`·`resolve`로 보내고 각 전이가 `ok`/`fail`을 돌려줍니다. `:26` `isLive`, `:31` `sameOwner`, `labels.ts:65` `LabelOwner` 5종(conflict 포함)까지 타입으로 닫혀 있습니다.
+4. **`ballroom`은 전이마다 허용 상태를 명시합니다.** `ballroom.ts:655` `requireStatus(task, ...allowed)`를 `:672`(claim: open|assigned)·`:725`·`:747`(running)·`:816`(review)·`:923`(blocker)·`:947`(blocked)·`:974`(open) 등 11곳에서 부르고, 위반은 `errors.conflictState`로 거부합니다. keeper는 만료 승인을 `WHERE … status='pending'` 조건부 UPDATE로 `expired` 처리합니다(`keeper.ts:83`).
+5. **`livesay`의 스트리밍 안내자는 종료 상태가 terminal입니다.** `announcer/core.ts:27`의 `TERMINAL = new Set(['done','aborted','error'])`와 `:188`·`:209`·`:228`·`:238`·`:248`의 `TERMINAL.has(phase)` 가드 — abort 뒤 done이 와도 no-op이고 완료 안내는 정확히 한 번입니다.
+6. **`ksponco-goldentime`의 로딩 상태는 판별 유니온입니다.** `useGates.ts:4`·`usePattern.ts:4`·`useRecent.ts:7`이 `loading|ready|absent|error` 4-state를 쓰고, `ready` 갈래에만 `data`가 있습니다. `useGates.ts:21`이 404를 `absent`로 옮기고, `useRecent.ts:24`가 갱신 실패 시 마지막 성공 이력에 `refreshError`만 붙입니다.
+7. **`agent-lounge`의 턴 상태는 쓰기·읽기 양쪽에서 검증합니다.** `core/service.ts:1607`이 `TURN_STATUSES` 4값 밖이면 400 `bad_status`, `:1818`이 읽을 때 다시 허용 집합을 확인하고 `reviewing`은 15분 TTL 뒤 `idle`로 접습니다(`:1815~1818`). 참여 승인은 `joinPendingGuard`(`:974`)로 경합을 롤백합니다.
+8. **`spec-studio`의 아이디어 전이표는 코드에 있습니다.** `ideas.ts:171~181`의 `allowed: Record<Idea['state'], Idea['state'][]>` — `captured → promoted|archived`, `promoted`·`archived`는 빈 배열(terminal). `evidence` 쪽 `markEvidenceCited`(`:125`)는 `captured`만 `cited`로 옮깁니다.
+9. **Rust는 미지 값을 fail-closed로 보냅니다.** `codex.rs:963`(승인 결정 외 → `PermissionBehavior::Deny`), `channel.rs:651`(채널 승인 단어 외 → `"🚫 denied"`), `rpc.rs:296`(복원 불가 role → 이벤트 생략), `streamjson.rs:325`(모르는 블록 → `TimelineItem::Unknown { raw }`로 데이터 보존).
+10. **`damon-agent-core`의 세션 phase 기계는 멱등합니다.** `state.rs:406` `begin_turn`은 active면 `AlreadyActive`, `:466` `end_turn`은 이미 정산된 턴이면 no-op, `:550` `recover_previous_incarnation`은 부팅 시 이전 프로세스의 Busy/AwaitingInput을 Idle로 수렴하고 `Recovered`를 남깁니다.
+
+## 17. 개선 후보와 트레이드오프 7가지
+
+1. **`confluence-studio` `ScheduleKind` 한쪽을 맞추기.** 가장 작은 수정은 TS `src/types.ts:51`과 `JobsPanel.tsx:28`·`:30`을 Rust serde camelCase(`"daily"`·`"multipleDaily"`·`"weekdays"`·`"weekly"`·`"monthly"`)로 맞추고 `demo/index.ts:444`·`:469`도 고치는 것입니다. 또는 Rust `jobs/models.rs:51`을 `#[serde(rename_all = "PascalCase")]`로 바꾸고 `multiple_daily` 별칭을 유지합니다. 트레이드오프: 기존 `jobs.json`(lowercase로 저장돼 있음)과의 호환. TS를 camelCase로 맞추는 쪽이 기존 저장 데이터와 TS 밖 소비자(데모·문서)에 최소 파급이고, Rust의 `#[serde(other)] Daily` 폴백은 미지 값이 조용히 Daily가 되므로 유지하더라도 TS가 보내는 값이 일치해야 합니다.
+2. **`evidence.dismiss`를 `captured`에서만 허용하거나 `cited` 정책을 정하기.** `ideas.ts:255`의 가드를 `if (current.state !== 'captured') throw new DomainError('invalid_input', …)`로 바꾸고 `EvidencePanel.tsx:202`의 버튼 노출을 `row.state === 'captured'`로 좁힙니다. 트레이드오프: `cited`는 링크가 참조 중인 근거라 기각하면 링크가 끊긴 근거를 가리키게 됩니다 — 기각을 허용할 거면 링크도 함께 끊는 전이를 정의해야 합니다.
+3. **`ballroom` `decideApproval`에 만료 시각 확인.** `ballroom.ts:1278`에서 `if (Date.parse(approval.expires_at) <= this.clock.now().getTime()) throw errors.badRequest('This approval has expired.')` — 또는 keeper의 `expired` 처리를 같은 트랜잭션에서 먼저 부릅니다. 트레이드오프: keeper가 밀린 동안 오너가 승인 버튼을 누른 경우 "만료됨"을 보게 되는데, 그게 지금(과거 시각 grant + task 재개)보다 정확합니다.
+4. **`damon-chat-desk` 취소 판정을 reason 값이 아니라 종료 의미로.** `daemon.ts:331`이 `reason`을 그대로 `stopReason`으로 넘기지 말고 `turn_canceled`를 `{ type: 'done', stopReason: 'canceled' }`로 정규화하거나, `desk.ts:1763`이 `'interrupted'`·`'aborted'`도 취소로 인정하게 합니다. 트레이드오프: `rpc.rs:3282`의 `stop_reason = "canceled"`와 같은 단어로 통일하는 편이 낫습니다. `sawDone`(`daemon.ts:812`)은 `turn_canceled`를 봤을 때 결과의 정규화된 stopReason도 확인할 수 있게 둡니다.
+5. **`damon-agent-core` `MissionTaskStatus::parse`의 미지 값은 종료 상태가 아니라 오류로.** `mission.rs:827`의 `unwrap_or(Cancelled)`를 `ok_or_else(|| anyhow!("unknown mission status {status}"))?`로 바꾸거나 `Queued`로 두고 경고를 남깁니다. 트레이드오프: 라이브러리 버전을 내릴 때 새 상태가 든 DB가 오류를 내지만, 지금은 미션이 조용히 취소로 마감돼 원인을 추적하기 어렵습니다.
+6. **`RunModal.tsx:52`에 `default` 또는 `never` 검사.** `default: { const exhaustive: never = event; … }`을 두면 새 `ProgressEvent`에서 컴파일이 멈춥니다. 트레이드오프: Rust가 데스크 없이 이벤트를 추가하면 TS도 함께 고쳐야 하는데, 그것이 이 미러의 목적입니다. 같은 방식으로 `agent-lounge` `TurnStatus | string`(`web/src/lib/types.ts:80`·`:150`)과 `confluence-studio` `RunStatus | string`(`types.ts:101`)·`DamonStreamEventType | string`(`:162`)에서 `| string`을 걷어내면 유니온이 다시 의미를 갖습니다.
+7. **`desk.ts`의 `memory`를 4-state 판별 유니온으로.** `loading|ready|error` + `refreshing`처럼 `ksponco` 훅(`useGates.ts:4`)의 패턴을 이식하면 `loading=true`와 낡은 `error`가 공존할 수 없게 됩니다. 트레이드오프: `MemoryPanel.tsx`가 읽는 필드(`supported`·`busy`·`error`)를 갈래별로 맞춰야 하므로 작은 리팩터링이 따릅니다. 당장은 `desk.ts:719`에서 `error: undefined`를 함께 지우고 `loading`을 UI에서 읽는 것만으로 P3 두 건이 사라집니다.
+
+## 18. 개선 우선순위 10줄
+
+1. `confluence-studio/src/types.ts:51` + `src/components/JobsPanel.tsx:28`·`:30` + `src/demo/index.ts:444`·`:469`를 Rust camelCase(`daily`·`multipleDaily`·`weekdays`·`weekly`·`monthly`)로 맞춘다 (P1, 주간·매월·평일이 매일로 저장되는 버그).
+2. `confluence-studio/src-tauri/src/jobs/models.rs:51`·`:60` — TS를 고친 뒤 `#[serde(other)] Daily` 폴백을 유지할지 정하고, `models.rs:53`에 PascalCase 별칭(`#[serde(alias = "MultipleDaily")]` 등)을 함께 두면 전환 기간에 안전하다 (P1 후속).
+3. `spec-studio/packages/core/src/ideas.ts:255` + `apps/web/src/components/EvidencePanel.tsx:202` — `evidence.dismiss`를 `captured`만 허용하거나 `cited` 기각 시 링크까지 끊는 전이를 정의한다 (P2).
+4. `ballroom/src/ballroom.ts:1278` — `decideApproval`에 `expires_at <= now` 거부를 넣는다 (P2, 만료 승인·과거 grant 방지).
+5. `damon-chat-desk/src/lib/daemon.ts:331` + `src/lib/desk.ts:1763` — `turn_canceled` reason을 `"canceled"`로 정규화하거나 `"interrupted"`/`"aborted"`를 취소로 인정한다 (P2, 취소 턴이 done으로 표시).
+6. `damon-agent-core/src/mission.rs:827` — 미지 status를 `Cancelled`가 아니라 오류·`Queued`로 접는다 (P2, 미션 조용한 취소 방지).
+7. `confluence-export-desktop/ui/src/run/RunModal.tsx:52` — `default`에 `never` 검사를 두거나 `ProgressEvent`를 exhaustive하게 만들고, `damon-chat-desk/src/lib/daemon.ts:339`의 default null은 4개 event type을 명시한다 (P3, 확장 구멍 2곳).
+8. `damon-chat-desk/src/lib/desk.ts:719` — `loading: true`와 함께 `error: undefined`를 지우고 `loading`을 UI에서 읽거나, `memory`를 판별 유니온으로 바꾼다 (P3, `:65` 클러스터 포함).
+9. `agent-lounge/web/src/lib/types.ts:80`·`:150`·`:243`, `confluence-studio/src/types.ts:101`·`:162` — `| string` 합집합 소실 5곳을 걷어내고, `confluence-studio/src-tauri/src/damon/protocol.rs:183`의 `event_type: String`을 enum으로 좁힌다 (P3).
+10. `spec-studio/packages/core/src/project.ts:927`(노드 전이 순서)·`damon-chat-desk/src/lib/plan.ts:193`·`src/lib/tools.ts:55`(default 2)·`agent-ball/src/core/state-machine.ts:31`(`sameOwner` 맹점)·`agent-ui-guard/demo/public/app.js:162`·`damon-agent-core/src/state.rs:478`(`TurnOutcome` 와일드카드) — 경미한 P3를 배치 정리한다.
+
+## 19. 검증 방법과 한계
+
+- **확인 방법**: 29개 리포를 §2의 `pinned-repos.txt` SHA로 체크아웃하고, 이 글 §2 코드 블록에서 `ep69_audit.py`(**1485줄**)를 그대로 추출해 실행해 아래 수치가 본문과 일치함을 확인했습니다. 출력은 **572줄**이고, `PYTHONHASHSEED` 0·1·42·12345에서 모두 같은 sha256(`59a23202408f963b9ef07ffc06f0bd2418997d492883d10062d2877e6a0a7a2c`)이 나옵니다. 스크립트 안의 `[CHECK]` **97개**가 모두 True(지표 고정 상수 어설션 + fallthrough 탐지·camelCase 변환·rename 규칙·상태 boolean 정규식·`matches!` 제외·`| string` 탐지 픽스처)이고, `CANDIDATES` 107건은 `[CITE]`로 출력한 뒤 `[EVIDENCE]`가 줄 토큰 존재를 확인합니다(`ok 107/107`, `cite_bad 0`, `evidence_bad 0`). 본문의 `repo/path:line` 인용도 `cite_check.py`로 29개 리포 파일 실존·줄 범위를 대조해 bad 0입니다.
+- **확인하지 못한 것·한계**: (1) **정적 텍스트 분석**입니다 — 의존성을 설치해 실행하거나 Rust/Python 문서의 enum을 타입 해석(type checking)한 것이 아닙니다. TS의 `switch`/판별 유니온/exhaustive 판정은 반환 타입 주석과 리터럴 태그 패턴을 읽은 휴리스틱이고, 진짜 완전성은 `tsc`가 판정합니다(이 글의 97개 지표 중 tsconfig 플래그는 셌지만 `tsc`를 돌리지는 않았습니다). (2) **P1의 "매일로 저장" 판정은 코드 추론**입니다 — `serde(rename_all="camelCase")` + `#[serde(other)] Daily` + `JobsPanel.tsx:429`가 변환 없이 값을 보내는 것을 근거로 삼았고, 실제 Tauri 앱을 실행해 확인하지는 않았습니다(반대 방향의 `KIND_LABEL["daily"]` undefined도 같은 추론). (3) **Rust match 분류는 문법 블록 기반**입니다 — arm 경계는 `=>` 뒤 본문이 블록 `{…}`이면 중괄호 짝에서, 아니면 최상위 쉼표에서 자릅니다(블록 본문 뒤 쉼표 생략 허용, 3-arm 픽스처 `fixture.rs_arm_no_comma`로 확인). 중첩 match는 별도 레코드로 잡히고, `Enum::Variant` 이름이 다른 enum과 겹치면(고유 이름 78·83정의 중 5쌍 동명) 패턴 이름만으로 enum을 식별합니다. 그래서 "enum 패턴 match 159·catch-all 48"은 근사치입니다(48건은 전부 `[RSWILD-ENUM]`으로 출력해 눈으로 확인했습니다). (4) **미러 7쌍은 수동으로 짝지은 7개**입니다 — 같은 리포 안의 `Record<Union>` 키 60개나 `z.enum` 33개와 Rust enum의 대응은 자동 대조하지 않았고, `DamonStreamEventType`(프로토콜 상수 7개)처럼 serde 타입이 아닌 경계는 표에서 뺐습니다. (5) **boolean 플래그 클러스터 판별은 이름 기반**입니다 — `loading`·`busy`·`supported`처럼 아는 이름만 세서 `desk.ts` 2곳만 잡혔고, 이름이 다른 상태 boolean(`enabled`·`disabled` 등)은 빠집니다. (6) **상태 머신 전이의 정당성 판정은 수동**입니다 — `requireStatus`·허용 전이 맵·`WHERE status=` 같은 전이 가드는 스크립트가 후보 토큰만 찾고, "이 전이가 맞는가"는 코드를 읽어 판정한 107건에 담았습니다. (7) **EP 68 스냅샷과 비교** — 코드 코퍼스는 같지만 `developjik.dev` doc 1개가 늘었고(EP 68 글), `developjik` 프로필 리포의 SVG 10개가 내용만 갱신됐습니다. 스냅샷 시각은 15:16 → 18:15 KST로 3시간 차이가 납니다.
