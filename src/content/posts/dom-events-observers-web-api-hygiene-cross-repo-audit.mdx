@@ -1,0 +1,1524 @@
+---
+title: 'DOM 이벤트·옵저버·Web API 생명주기 위생 횡단 실측기 — addEventListener 258 vs removeEventListener 64·useEffect 등록 44/44 cleanup·옵저버 12 vs disconnect 5·rAF 20 vs cancel 10·WebSocket 7·객체 URL 5/5(즉시 해제 1)·clipboard 11파일·window.open 3/3 noopener·후보 63(P2 4·P3 10·오탐 49)'
+date: '2026-12-26'
+description: '2026-12-26 03시 15분경 KST에 developjik 공개·비포크 리포 29개(아카이브 Classy 포함)의 기본 브랜치 HEAD SHA를 고정해, 브라우저·DOM 레벨의 리스너·옵저버·애니메이션 프레임·소켓·객체 URL·클립보드·창·히스토리·스크롤·미디어 쿼리의 생명주기 위생을 횡단 실측했습니다. 코드 코퍼스는 EP 71과 같은 1,395파일 298,487줄(분석 1,312파일 234,832 정규화 줄)이고, EP 71 스냅샷(12-26 00:15 KST)과 비교하면 developjik.dev EP 71 글 1개(+1,662줄)와 ksponco-goldentime 실시간 주차 스냅샷 1줄이 바뀌어 추적 파일 2,955 → 2,956, 텍스트 2,560 → 2,561뿐입니다. DOM·Web API 분석 모집단은 JS/TS 1,092 + html·astro 81 = 1,173파일입니다. addEventListener 호출은 258개(78파일·18리포, 프로덕션 204·데모 53·테스트 1)이고 removeEventListener는 64개(40파일·10리포, 전부 프로덕션)입니다 — 짝은 named 제거 58·once 24·signal 10으로 92개(35.7%), 익명 미짝 134·명명 미짝 32입니다. 옵션은 once 24(skelekit 12)·signal 10(전부 developjik.dev)·passive 8(true 6·false 2)·capture 1이고, 대상은 element 124·document 58·window 46·기타 30입니다. 가장 좋은 소식은 React 쪽입니다 — useEffect 안 등록 44개(30파일) 전부가 같은 effect의 cleanup 반환(44/44)과 짝이 맞고, useEffect 안 removeEventListener도 44개입니다. 옵저버는 12개 생성(IntersectionObserver 6·MutationObserver 5·ResizeObserver 1; 프로덕션 8·데모 3·테스트 1)에 observe 11·unobserve 3·disconnect 5, requestAnimationFrame 20(12파일) vs cancelAnimationFrame 10(8파일), requestIdleCallback 0입니다. 네트워크·채널은 new WebSocket 7(프로덕션 3·데모 1·테스트 3)+간접 생성 2(damon-agent-core npm 클라이언트의 new WS)에 ws .close() 8, EventSource·BroadcastChannel·MessageChannel·브라우저 Worker 0(ballroom의 Worker 4는 자체 loop 클래스), ServiceWorker register 1(damon-chat-desk)입니다. URL.createObjectURL 5 / revokeObjectURL 5인데 해제 지연이 1,000·1,000·2,000·10,000ms와 즉시(sync) 1개로 갈립니다. navigator.clipboard는 11파일 20줄(execCommand 폴백 8파일·isSecureContext 2파일·폴백 없음 3파일), window.open 3개 전부 noopener(2개 noreferrer), window.postMessage 1개(명시 origin, 와일드카드 0), history.pushState 1·replaceState 4·popstate 리스너 1, scrollIntoView 10(smooth 3·reduced-motion 가드 1), matchMedia 11줄(change add 4/remove 4·구형 addListener 1), new AbortController 19(16파일·9리포)입니다. 코드를 읽어 판정한 후보 63건 중 실제 개선 가치는 P2 4줄(2건)과 P3 10줄(9건)이고 정당·오탐이 49건입니다 — P1은 0입니다. P2는 damon-agent-core UI의 페어링 키 복사 실패가 전역 unhandledrejection → ⚠ 오류 배지로 떨어지는 것과 agent-ball CommandBox가 클립보드 실패에도 "copied"를 띄우는 것입니다. 단일 스크립트의 지표 어설션 [CHECK] 91/91과 후보 증거 [EVIDENCE] 63/63이 True입니다.'
+tags: ['프론트엔드', '웹 플랫폼', '메모리', '품질', 'TypeScript']
+series: 'build-logs'
+seriesPart: 72
+---
+
+# DOM 이벤트·옵저버·Web API 생명주기 위생 횡단 실측기 — addEventListener 258 vs removeEventListener 64·useEffect 등록 44/44 cleanup·옵저버 12 vs disconnect 5·rAF 20 vs cancel 10·WebSocket 7·객체 URL 5/5(즉시 해제 1)·clipboard 11파일·window.open 3/3 noopener·후보 63(P2 4·P3 10·오탐 49)
+
+[React 훅·상태·렌더링 위생 횡단 실측기](/posts/react-hooks-state-rendering-hygiene-cross-repo-audit)(EP 70)가 같은 1,395파일 코퍼스에서 React 컴포넌트의 훅·상태·렌더링 규율을 셌고 [비동기·동시성·리소스 정리 횡단 실측기](/posts/async-concurrency-cleanup-cross-repo-audit)(EP 50)가 `setInterval`·`AbortController`·서브프로세스 정리를 셌다면, 이번 EP 72는 그보다 한 층 아래 — **브라우저·DOM이 직접 들고 있는 리소스**만 꺼내 셉니다. `addEventListener`를 건 뒤 `removeEventListener`로 끊었는가, 옵저버를 만들었으면 `disconnect`했는가, `requestAnimationFrame`을 돌렸으면 `cancelAnimationFrame`했는가, 소켓·`URL.createObjectURL`·`navigator.clipboard`·`window.open`·`window.postMessage`·`history`·`scrollIntoView`·`matchMedia`를 브라우저 계약대로 다뤘는가입니다.
+
+[웹 성능·번들·코드 스플리팅·에셋 로딩 횡단 실측기](/posts/web-perf-bundle-splitting-assets-loading-cross-repo-audit)(EP 61)가 번들 크기와 로딩을 봤다면, 여기서는 **다 불러온 뒤에도 남아 있는 것** — 리스너·관찰자·프레임 콜백·객체 URL — 이 언제 끊기는지를 봅니다. 개별 구축기는 이미 다뤘습니다 — [developjik.dev](/posts/about)(이 블로그의 Astro ClientRouter 정리 훅), [damon-agent-core](/posts/damon-agent-core-build-log)(단일 HTML UI의 소켓 재연결), [damon-chat-desk](/posts/damon-chat-desk-build-log)(ServiceWorker·가상 키보드 뷰포트), [spec-studio](/posts/spec-studio-build-log)(캔버스 드래그·다운로드), [skelekit](/posts/skelekit-build-log)(게임 루프), [agent-lounge](/posts/agent-lounge-build-log)·[assignment-map](/posts/assignment-map-build-log)·[ksponco-goldentime](/posts/ksponco-goldentime-build-log)가 각 리포의 동기를 다뤘다면, 이 글은 29개 리포를 한 규칙으로 나란히 놓고 실측합니다.
+
+이 글은 2026년 12월 26일 3시 15분경(KST)에 `developjik` 공개·비포크 리포 **29개**(아카이브 `Classy` 포함)의 기본 브랜치 `HEAD`를 SHA로 고정해 얕게 클론하고, EP 68~71과 같은 코퍼스 규칙으로 비벤더 항목 **2,739개**(파일 2,723·서브모듈 16) 가운데 바이너리를 뺀 텍스트 파일 **2,561개**, 코드 파일 **1,395개**(프로덕션 849·테스트 442·스크립트 78·데모 26, **298,487줄·원본 12,008,007바이트**)를 읽어 쓴 기록입니다. 이 가운데 DOM·Web API 어휘를 스캔하는 모집단은 JS/TS **1,092파일**과 `<script>`를 품은 html·astro **81파일**(html 58·astro 23)을 합친 **1,173파일**입니다(Vue·Svelte 0). EP 71 스냅샷(12-26 00:15 KST)과 비교하면 `developjik.dev` EP 71 글 1개(추적 파일 2,955 → 2,956, doc 505 → 507, 텍스트 2,560 → 2,561)와 `ksponco-goldentime` 주차 스냅샷 JSON 1줄이 바뀌었고 **코드 코퍼스 수치(1,395파일·298,487줄·정규화 234,832줄)는 그대로**입니다. 이 글의 모든 수치는 §2의 단일 Python 스크립트 하나로 다시 나옵니다(표준 라이브러리만, `PYTHONHASHSEED` 무관 결정론).
+
+결론부터 말하면 이렇습니다. **React 컴포넌트의 리스너 정리는 빠짐없이 짝이 맞고, 바닐라·단일 HTML·페이지 전환 훅 쪽에서 구멍이 납니다.** `useEffect` 안에서 건 리스너 44개(30파일)는 전부 같은 effect의 cleanup 반환(44/44)이 있고, `removeEventListener` 64개 중 44개가 effect cleanup 안, 20개가 함수형 정리(`stop()`·`cleanup()`·`trackViewport` 반환 등)입니다. 반면 전체 `addEventListener` 258개 대비 `removeEventListener`는 64개(4.0:1)이고, 익명 핸들러 154개 중 134개는 `once`도 `signal`도 없이 미짝입니다 — 대부분은 페이지 수명 내내 사는 일회성 부트스트랩(`damon-agent-core/src/ui.html` 38개, `agent-eye/src/demo/pages.ts` 16개)이라 정당하지만, 그중 **정말 고쳐야 할 것은 두 가지의 클립보드 실패 경로(P2)** 와 페이지 전환·드래그·스크롤에서 새는 열 줄(P3)입니다. **P1은 0건**입니다 — `window.open` 3곳은 전부 `noopener`, `window.postMessage` 1곳은 명시 `targetOrigin`, `EventSource`·`BroadcastChannel`·`MessageChannel`은 코드에 0개였습니다.
+
+첫째, **표면은 크고(258), 짝은 그 3분의 1(92, 35.7%)입니다.** `addEventListener` 258개는 78파일·18리포(프로덕션 204·데모 53·테스트 1)에 있고 `removeEventListener` 64개는 40파일·10리포(전부 프로덕션)입니다. 짝의 내역은 named 핸들러를 `removeEventListener`로 지우는 58 + `{ once: true }` 24 + `{ signal }` 10 = 92개이고, 나머지 166개는 미짝(익명 134·명명 32)입니다. 익명 미짝 134개 중 프로덕션은 88개인데, 절반 가까이가 같은 HTML 문서 안에서 한 번만 도는 부트스트랩이라 누수가 아닙니다. 리포별로 보면 `developjik.dev`는 `removeEventListener` 0개인데도 `signal` 10개(`AbortController` 2개)로 정리를 다 하고 있고, `assignment-map`(18/18)·`spec-studio`(10/10)·`ksponco-goldentime`(3/3)·`confluence-export-desktop`(1/1)은 등록과 해제 수가 정확히 같습니다. `damon-agent-core`가 66/1로 압도적인데 66개 중 38개가 단일 HTML UI(`src/ui.html`), 20개가 문서 사이트(`sites/assets/js/main.mjs`), 8개가 npm 클라이언트(`npm/client.mjs`)로 전부 문서 수명 내내 사는 페이지 부트스트랩입니다.
+
+둘째, **대상은 element 124 · document 58 · window 46이고, 옵션은 once 24 · signal 10 · passive 8 · capture 1입니다.** 전역(window+document) 리스너가 104개(40.3%)로 적지 않은데, 전역 이벤트 분포는 `keydown` 27 · `visibilitychange` 9 · `astro:page-load` 8 · `DOMContentLoaded` 7 · `hashchange` 6 · `click` 5 · `mousedown` 5 · `resize` 5 · `storage` 4 · `scroll` 3 · `astro:before-swap` 3 · `beforeunload` 1 · `popstate` 1 … 입니다. `{ once: true }` 24개의 절반(12개)은 `skelekit` 에셋 로더 3벌의 `canplaythrough`·`error`·`load`·`error`(으)로, 한 번만 발화하는 로드 이벤트에 정확히 맞게 씁니다. `{ signal }` 10개는 전부 `developjik.dev`의 Astro 컴포넌트(`BookStage.astro` 6·`posts/[...slug].astro` 4)로, `AbortController` 하나를 `astro:before-swap`에서 `abort()`하는 패턴입니다. `passive`는 8개(true 6·false 2)로, `preventDefault`가 필요한 `wheel`(`BookStage.astro:215`)과 `touchstart`(`game.ts:200`)만 `passive: false`이고, 스크롤 추적은 전부 `passive: true`입니다. `capture: true`는 `livesay/src/probe/runtime.ts:400`의 `focusin` 한 곳뿐입니다.
+
+셋째, **React `useEffect` 정리는 44/44로 완벽합니다.** `useEffect` 안에서 `addEventListener`를 부르는 44개 호출(30파일)은 전부 그 effect가 cleanup 함수를 반환하고, cleanup 안의 `removeEventListener`도 정확히 44개입니다 — `spec-studio` App의 `paste`·`dragover`·`dragleave`·`drop` 4개(`App.tsx:316` → `:320`), `assignment-map` 9쌍, `agent-lounge` 6쌍, `damon-chat-desk` 컴포넌트 8쌍, `ksponco-goldentime` 훅 2쌍, `agent-ball` `keydown`, `Confluence-export-desktop` `matchMedia` change, `agent-lounge` `Composer` resize가 전부 같은 핸들러 참조로 해제됩니다. `useTheme`은 `matchMedia.addEventListener?.` 옵셔널 체이닝까지 같은 핸들러로 짝을 맞추고(`useTheme.ts:37`·`:38`), `Opportunities.jsx:144`는 구형 Safari용 `addListener` 폴백(`:145`)까지 갖췄습니다. 컴포넌트 밖 정리도 모범적입니다 — `skelekit` 게임 루프 `stop()`(`loop.ts:85`), `viewport.ts:57` `trackViewport`가 정리 함수를 반환, `rpc.ts:360` `close()`가 `onclose`·`onmessage`·`onerror`를 null로 만든 뒤 소켓을 닫습니다.
+
+넷째, **옵저버는 12개 생성에 disconnect 5·unobserve 3, rAF는 20개에 cancel 10입니다.** 옵저버 12개 = `IntersectionObserver` 6·`MutationObserver` 5·`ResizeObserver` 1(프로덕션 8·데모 3·테스트 픽스처 1)이고 `observe` 11·`unobserve` 3·`disconnect` 5입니다. `disconnect` 5곳은 `BookStage.astro:259`, `sites/assets/js/main.mjs:423`(첫 교차에서 스스로 끊음), `skelekit` `main.ts:73`·`:148`과 `oppboard` `board.ts:435`(DOM 이탈 감지 MutationObserver가 스스로 끊음)입니다. 남은 관찰자 6개 중 4개는 페이지 수명 내내 사는 문서 관찰자(`confluence-studio/docs/index.html:393`·`main.mjs:398`·`:1233`·`livesay/src/probe/runtime.ts:373`)이고, **1개만 진짜 누수 후보** — `developjik.dev` `BaseLayout.astro:124`의 scroll-reveal 관찰자가 ClientRouter 내비게이션마다 새로 만들어지고 `disconnect`되지 않습니다(P3). rAF는 20개 호출(12파일)에 `cancelAnimationFrame` 10개(8파일)입니다. 게임 루프 3벌(`skelekit` `core/loop.ts` __copy__ ×3: start 82·tick 71·paused 47·cancel 87, `_running` 가드, 250ms spiral-of-death 상한)과 `viewport.ts`·`Composer.tsx`·`BookStage.astro`·`main.mjs:1248`는 취소 경로가 있고, `developjik.dev/src/pages/index.astro:208`의 700ms 카운터 체인만 취소가 없습니다(P3). `requestIdleCallback`·`cancelIdleCallback`은 0개입니다.
+
+다섯째, **소켓·객체 URL·Web API는 브라우저 계약을 잘 지켰고, 경계 3곳에서만 어긋납니다.** `new WebSocket` 7개(프로덕션 3: `relay-client.js:696`·`ui.html:1895`·`rpc.ts:401`, 데모 1, 테스트 3) + 간접 생성 2(`npm/client.mjs:479`·`:536`의 `new WS(...)`)에 `.close()` 8곳이 있고, `EventSource`·`BroadcastChannel`·`MessageChannel`·브라우저 `Worker`는 0개입니다(`ballroom`의 `Worker` 4는 `loop.ts`의 자체 클래스). `URL.createObjectURL` 5개와 `revokeObjectURL` 5개는 빠짐없이 짝이지만 해제 지연이 갈립니다 — 1,000·1,000·2,000·10,000ms 그리고 **즉시(sync) 1곳**(`spec-studio` `storage.ts:75`, P3). `navigator.clipboard`는 11파일 20줄로 8파일이 `execCommand` 폴백을 갖췄고 2파일이 `isSecureContext`를 확인하며, 폴백 없는 3파일 중 2개가 클립보드 실패를 사용자에게 잘못 보고하거나 조용히 삼킵니다(P2 2건·P3 1건). `window.open` 3/3 `noopener`(2개 `noreferrer`), `window.postMessage` 1곳은 `'https://giscus.app'` 명시, `history.pushState` 1·`replaceState` 4·`popstate` 리스너 1, `scrollIntoView` 10(smooth 3·reduced-motion 가드 1), `matchMedia` 11줄입니다.
+
+이 글의 순서는 ① 한눈에 — 12개 지표 ② 수집 범위와 재현 명령 ③ 코퍼스와 실측 방법 — 다섯 스캐너 ④ 리스너 등록·해제 — 258 vs 64, 짝 92(35.7%) ⑤ 대상·이벤트·옵션 — element 124·document 58·window 46, once 24·signal 10·passive 8 ⑥ useEffect 정리 — 44/44 ⑦ 옵저버 — 12 vs disconnect 5 ⑧ rAF·idle — 20 vs cancel 10 ⑨ WebSocket·채널·ServiceWorker — 7 vs close 8 ⑩ 객체 URL — 5/5, 해제 지연이 갈린다 ⑪ 클립보드·window.open·postMessage ⑫ history·scrollIntoView·matchMedia ⑬ 리포별 요약 ⑭ 지표별 총괄 ⑮ 검토 후보 — P2 4줄·P3 10줄·오탐 49 ⑯ 눈에 띄는 사례 — 긍정 10가지 ⑰ 개선 후보와 트레이드오프 6가지 ⑱ 개선 우선순위 8줄 ⑲ 검증 방법과 한계입니다.
+
+## 1. 한눈에 — 29개 리포, 12개 지표
+
+| 구분 | 실측값 (2026-12-26 03:15 KST) |
+| --- | --- |
+| 범위 | `developjik` 공개·비포크 리포 **29곳**(아카이브 1 `Classy` 포함) · 기본 브랜치 HEAD SHA 핀(29/29 일치) · 추적 파일 **2,956** · 비벤더 항목 **2,739**(파일 2,723·서브모듈 16) · 텍스트 파일 **2,561** · 코드 파일 **1,395**(프로덕션 849·테스트 442·스크립트 78·데모 26) **298,487줄 · 원본 12,008,007바이트**(정규화 12,007,733 + BOM·CRLF 274) · 분석 1,312파일(JS/TS 1,092·Rust 140·Python 80) **234,832 정규화 코드 줄** · **DOM 모집단 1,173파일**(JS/TS 1,092 + html 58·astro 23 = 81) · EP 71 대비 `developjik.dev` 글 1 + `ksponco-goldentime` JSON 1줄 |
+| 리스너 등록·해제 | **addEventListener 258**(78파일·18리포; 프로덕션 204·데모 53·테스트 1) · **removeEventListener 64**(40파일·10리포; 전부 프로덕션 — useEffect cleanup 44·함수형 정리 20) · 등록:해제 **4.0:1** · 짝 = named 제거 58 + `{ once: true }` 24 + `{ signal }` 10 = **92(35.7%)** · 익명 미짝 134(프로덕션 88·데모 45·테스트 1)·명명 미짝 32 · 핸들러 익명 154·명명 104 · TS 타입 선언 7줄 스킵 |
+| 대상·옵션 | element **124** · document **58** · window **46**(암시적 전역 9 포함) · other 13(ws·container·worker 등) · AbortSignal 6 · serviceWorker 5 · matchMedia 4 · visualViewport 2 · 옵션 once **24**(skelekit 12)·signal **10**(developjik.dev 10)·passive **8**(true 6·false 2)·capture **1** · `new AbortController` 19(16파일·9리포, 프로덕션 13) · 등록 위치 JS/TS 174·html/astro 84 |
+| 이벤트 분포 | click 62 · keydown 38 · error 10 · input 10 · visibilitychange 9 · astro:page-load 8 · change 8 · DOMContentLoaded 7 · abort 6 · hashchange 6 · mousedown 6 · resize 6 · scroll 6 · pointerdown 5 · storage 4 · 나머지 25종 · **전역(window+document) 104** — keydown 27·visibilitychange 9·astro:page-load 8·DOMContentLoaded 7·hashchange 6·click 5·mousedown 5·resize 5·storage 4·astro:before-swap 3·scroll 3·beforeunload 1·popstate 1·pagehide 1·blur 1 … |
+| React effect | useEffect 안 리스너 등록 **44**(30파일) — **cleanup 반환 44/44** · useEffect 안 `removeEventListener` **44** · `matchMedia` change·`visibilitychange`·`storage`·`paste`/`drag*`·`keydown`/`mousedown`까지 같은 핸들러로 해제 |
+| 옵저버 | 생성 **12** — IntersectionObserver 6·MutationObserver 5·ResizeObserver 1(프로덕션 8·데모 3·테스트 1) · observe **11** · unobserve **3** · **disconnect 5**(main.mjs:423·BookStage:259·skelekit main:73·:148·board:435) · disconnect 없는 관찰자 6 중 5는 페이지 수명·탐침(정당), 1은 BaseLayout scroll-reveal(P3) |
+| rAF·idle | requestAnimationFrame **20**(12파일: skelekit 10·developjik.dev 5·damon-agent-core 3·agent-lounge 1·damon-chat-desk 1) · cancelAnimationFrame **10**(8파일) · requestIdleCallback **0** · cancelIdleCallback **0** |
+| WebSocket·채널 | new WebSocket **7**(프로덕션 3: relay-client.js:696·ui.html:1895·rpc.ts:401 / 데모 1 / 테스트 3) + 간접 `new WS(...)` 2(npm/client.mjs:479·:536) · ws `.close()` **8**(rpc.ts:368·relay-client.js:658·:675·client.mjs:452·:465·:560 등) · EventSource **0** · BroadcastChannel **0** · MessageChannel **0** · Worker 4(`ballroom` 자체 클래스 — 브라우저 Web Worker 0) · ServiceWorker register **1**(damon-chat-desk pwa.ts:128) |
+| 객체 URL·파일 | createObjectURL **5** / revokeObjectURL **5**(5/5 짝) · 해제 지연 1,000·1,000·2,000·10,000ms + **즉시(sync) 1**(spec-studio storage.ts:75) |
+| 클립보드·창·히스토리 | navigator.clipboard **11파일 20줄** — execCommand 폴백 8파일·isSecureContext 2파일·폴백 없음 3파일(agent-ball·Markdown·DocPanel) · window.open **3/3 noopener**(2 noreferrer) · window.postMessage **1**(명시 origin `'https://giscus.app'`, 와일드카드 0) · history.pushState 1·replaceState 4·popstate 리스너 1 · scrollIntoView 10(smooth 3·reduced-motion 가드 1) · matchMedia 11줄(change add 4·remove 4·legacy addListener 1) |
+| 판정 | 후보 **63** = **P2 4줄(2건)** + **P3 10줄(9건)** + 정당·오탐 **49** · **P1 0줄** · `[CITE]` 63·`[EVIDENCE]` 63/63 ok · P2: `ui.html:3779` 클립보드 거절→전역 오류 배지(2줄), `components.tsx:179`·`:183` CommandBox 거짓 "copied"(2줄) · P3: storage.ts:75 즉시 revoke 1·BaseLayout IO 누적 2·index.astro rAF 1·CanvasStage 드래그 리스너 1·grave-dash touchstart 1·smooth 스크롤 2·Markdown 복사 무동작 1·ui.html 스크롤 레이아웃 1 |
+| 검증 | `[CHECK]` **91/91 True** · `PYTHONHASHSEED` 0·1·42·12345 출력 sha256 동일(`d9ed1fc9…`) · 본문 `repo/path:line` 인용 실존 대조 bad 0 · MDX에서 추출한 스크립트 재실행 출력 **228줄** 바이트 동일 |
+
+표에서 먼저 읽히는 다섯 가지입니다. 첫째, **React effect 안의 리스너는 44/44로 전부 정리됩니다** — 컴포넌트 언마운트·StrictMode 이중 마운트에서 새는 곳이 없습니다. 둘째, **바닐라·단일 HTML·페이지 전환 훅이 정리의 사각지대**입니다 — `developjik.dev`의 Astro ClientRouter 정리는 `AbortController`로 훌륭하지만 scroll-reveal 관찰자 1개만 빠졌고, `ui.html`·`main.mjs`의 66개는 문서 수명 부트스트랩이라 정당합니다. 셋째, **`window.open`·`postMessage`는 전부 안전**합니다(3/3 `noopener`, 명시 origin 1, 와일드카드 0) — 이 코퍼스엔 P1급 창·메시지 경계 결함이 없습니다. 넷째, **객체 URL은 5/5 짝이지만 한 곳만 동기 해제**입니다(`storage.ts:75`) — 같은 리포 `downloads.ts:20`은 10초를 기다립니다. 다섯째, **클립보드가 이 코퍼스의 진짜 약점**입니다 — 11파일 중 폴백 없는 3파일에서 실패가 오류 배지(P2), 거짓 성공(P2), 조용한 무동작(P3)으로 나타납니다.
+
+## 2. 수집 범위와 재현 명령 — 29개 SHA 핀과 단일 스크립트
+
+출발점은 2026-12-26 3시 15분경 KST 시점의 `developjik` 공개·비포크 리포 **29개**(아카이브 1 `Classy` 포함)입니다. EP 71 스냅샷(12-26 00:15 KST)과 비교하면 `developjik.dev` `22fdc84` → `46b8e8d`(EP 71 글 머지, +1,662줄), `ksponco-goldentime` `2425300` → `7b58fe2`(`public/data/realtime-history.json` 1줄) 두 곳만 바뀌었고 나머지 27개 리포 SHA는 그대로입니다. 코드 파일 수·줄 수(1,395파일·298,487줄·234,832 정규화 줄)도 그대로입니다.
+
+```bash
+# 1) 이 글의 스냅샷: 리포별 기본 브랜치와 HEAD SHA (2026-12-26 03:15 KST)
+cat > pinned-repos.txt <<'EOF'
+Classy master eb87864ca6ac9245e21f66ce30be55574907812a
+agent-ball main 95bc496820801ec09b66890451dd5ca69dd845a2
+agent-eye main dc86884796a2bc700fdcee531bc48e3a5dd9f428
+agent-lounge main 8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f
+agent-ui-guard main 86d511f219573bf60c3946746cb930a47098bf9c
+agentleak main e6c19f5e38950470107a8584e334a4fc46bf0cc8
+assignment-map main f9f7a7fc17a56fcfca826d46a1470a1a4335c943
+ballroom main a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486
+confluence-export-desktop main 4b1e054d894281c0a0098aa41b4836e5b43a53cc
+confluence-studio master f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20
+damon-agent-core main 236f04186b986d283585db09288968d367953dd5
+damon-chat-desk main bbf0d746a28b3aeb8925fae174d55ff51c48997b
+developjik main 5e31dbdb7cfaece4a1cf9d01f7b08995f4021144
+developjik-bootcamp-archives main adce651737807d20fd973931be7f5a5a320e80c1
+developjik-examy-archives main 99fe03bb430bee29222ee3af284561ef5e8d2a97
+developjik.dev main 46b8e8ddfa356e6580e1dbcdf24c1c1499279936
+harness-bench main 00d4c266b490ed4900c60e0fb61ec9e845d934de
+homebrew-tap main a12e9e9f382df2e3af51620fac792b7544095235
+ksponco-goldentime main 7b58fe240db9f6c420816b4c10eecd87cdeda2f3
+livesay main d2d3ccf2a4b350097196e2e6d6f66266467a39cd
+mcp-dual main 04d2c82d3374d8e19588130e871ff0944d3db3af
+notify-action-hub main 59c230fc39b71edbba17ea3800c38bc52fd1b87b
+plugin main 8ce937efe84e85e741d9947b37480fae8a8eda41
+plugin-tools main 824245d8aa4b634caedb933992c80880eb2647a9
+proofshot main f5bb449570780ffe76531b7006af9396404b9800
+skelekit main 97435800281597b24ca860157dd8777244178c52
+spec-studio main 6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396
+sqlite-graph-mcp main 45db35bb83edd02b7fc74304a685ffc55417d4f6
+streamscope main cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1
+# measured_at 2026-12-26 03:15 KST
+EOF
+
+# 2) 각 리포를 핀한 SHA로 얕게 클론 (repos/<이름>/)
+while read -r name branch sha; do
+  case "$name" in \#*|"") continue;; esac
+  git init -q "repos/$name"
+  git -C "repos/$name" remote add origin "https://github.com/developjik/$name.git"
+  git -C "repos/$name" fetch -q --depth 1 origin "$sha"
+  git -C "repos/$name" config core.autocrlf false   # 작업 트리 바이트 수가 독자 Git 설정에 흔들리지 않게
+  git -C "repos/$name" checkout -q "$sha"
+done < pinned-repos.txt
+
+# 3) 단일 스크립트 실행 — 아래 python 블록을 ep72_audit.py로 저장
+python3 ep72_audit.py > audit_out.txt
+```
+
+아래가 이 글의 모든 수치를 만든 감사 스크립트(**1098줄**, 표준 라이브러리만 사용 — `collections`·`hashlib`·`pathlib`·`re`·`subprocess`·`sys`)입니다. 핵심은 여덟 가지입니다.
+
+1. **코퍼스와 어휘 스캐너** — EP 68~71의 코퍼스 규칙(벤더 제외 `dist`·`coverage`·`node_modules`·`target`·`.min.js`·`public/app/assets/`, `Classy`의 vendored WebRTC 2파일 제외, 버킷 `prod`/`test`/`script`/`demo`/`doc`)과 `lex_js`·`lex_rs`·`lex_py` 주석 스팬을 그대로 쓰고, 코퍼스 수치(2,956 추적·1,395 코드·1,312 분석·298,487줄·234,832 정규화 줄)를 먼저 고정합니다. DOM 분석 모집단은 JS/TS 1,092 + html·astro 81 = **1,173파일**입니다.
+2. **리스너 추출기** — `addEventListener`/`removeEventListener` 호출을 괄호 짝·따옴표·중첩 괄호를 존중하는 파서로 잘라 인자(이벤트·핸들러·옵션)를 나눕니다. `addEventListener?.("change", …)` 같은 옵셔널 체이닝 호출도 잡고, TS 인터페이스의 메서드 시그니처(`addEventListener(type: 'fetch', listener: …): void;`, 6줄)와 테스트 mock 클래스의 메서드 정의(1줄)는 선언으로 분류해 7줄을 스킵합니다. 수신자 없는 `addEventListener("scroll", …)`(전역 window)은 첫 인자가 문자열 리터럴일 때만 호출로 셉니다.
+3. **대상·옵션·짝 판정** — 호출 앞 수신자 식으로 대상(element·document·window·AbortSignal·matchMedia·visualViewport·serviceWorker·other)을 가르고, 옵션 인자에서 `once`·`signal`·`passive: true|false`·`capture`/`true`를 셉니다. 짝은 ① `signal` ② `once` ③ 같은 파일의 `removeEventListener`가 같은 핸들러 이름을 참조(named 제거) ④ 그 외 익명·명명 미짝 순으로 분류합니다.
+4. **useEffect 범위 판정** — `useEffect(` 호출의 괄호 범위를 짝 맞춰 구한 뒤, 그 범위 안의 등록만 골라(`in_effect`) 그 effect 본문에 `return () =>` cleanup이 있는지(`effect_cleanup`) 봅니다. `removeEventListener`가 effect 안에 있는지도 같은 방법으로 셉니다.
+5. **옵저버·rAF 스캐너** — `new MutationObserver|IntersectionObserver|ResizeObserver`(와 `new win.MutationObserver`) 생성, `.observe`·`.unobserve`·`.disconnect` 호출을 셉니다(테스트 버킷과 `tracker.observe` 같은 비관찰자 호출 제외). `requestAnimationFrame`/`cancelAnimationFrame`·`requestIdleCallback`/`cancelIdleCallback`도 같은 방식으로 셉니다.
+6. **네트워크·채널·객체 URL 스캐너** — `new WebSocket(` 리터럴과 간접 생성(`new WS(`), ws 변수의 `.close()`, `new EventSource`·`new BroadcastChannel`·`new MessageChannel`·`new Worker`·`serviceWorker.register`를 셉니다. `URL.createObjectURL` 위치마다 뒤 12줄 안의 `revokeObjectURL` 줄에서 `setTimeout(..., N)` 지연을 읽어 `1000ms`·`sync`·`missing`으로 분류합니다.
+7. **Web API 스캐너** — `navigator.clipboard` 줄·파일 수와 `execCommand` 폴백 유무·`isSecureContext` 확인, `window.open`의 `noopener`/`noreferrer`, window·parent·contentWindow `postMessage`와 와일드카드 `"*"`, `history.pushState`·`replaceState`·`popstate`, `scrollIntoView`와 `behavior: 'smooth'`·reduced-motion 가드, `matchMedia`와 change add/remove·legacy `addListener`, `new AbortController`를 셉니다. 주석 줄(`//`·`*`·`<!--`)은 건너뜁니다.
+8. **후보 판정과 검증** — 63건을 `(판정, repo, rel, 줄, 줄 토큰, 메모)`으로 고정해 파일·줄·토큰 실존을 `[CITE]`·`[EVIDENCE]`로 다시 읽어 확인하고, `[CHECK]` **91개**는 지표 고정 상수 어설션과 파서 픽스처(핸들러 분류·대상 판별·TS 선언 스킵·괄호 짝·옵셔널 체이닝·인자 분리)입니다.
+
+그대로 추출해 실행하면 §19에 인용한 **228줄** 출력이 같은 순서로 나옵니다.
+
+```python
+"""EP 72 — DOM 이벤트·옵저버·Web API 생명주기 위생 횡단 실측
+(developjik 공개·비포크 29개 리포, HEAD SHA 핀).
+
+repos/<이름>/ 에 29개 리포가 pinned-repos.txt의 커밋으로 체크아웃돼 있다고 가정한다.
+Python 3.12 표준 라이브러리만 쓴다.  실행: python3 ep72_audit.py
+출력은 같은 입력이면 항상 같다(PYTHONHASHSEED 무관: 정렬된 순회·정렬된 출력만 쓴다).
+
+측정하는 것
+  코퍼스       : EP 68~71과 같은 스코프 규칙(비벤더·버킷) + DOM/Web API 분석 모집단(JS/TS + html·astro·vue·svelte)
+  리스너       : addEventListener/removeEventListener — 호출 수·대상(window·document·element·AbortSignal·matchMedia·visualViewport)
+                 · 이벤트별 분포 · 옵션(once·signal·passive·capture) · 짝(제거/once/signal/미짝) · useEffect 안 등록과 cleanup
+  옵저버       : ResizeObserver·IntersectionObserver·MutationObserver 생성 vs .observe/.unobserve/.disconnect
+  애니메이션   : requestAnimationFrame/cancelAnimationFrame · requestIdleCallback/cancelIdleCallback
+  네트워크·채널: WebSocket/EventSource/BroadcastChannel/MessageChannel/Worker/ServiceWorker 생성 vs .close()/terminate()
+  객체 URL     : URL.createObjectURL vs URL.revokeObjectURL (해제 지연 ms 포함)
+  Web API      : navigator.clipboard(폴백·isSecureContext) · window.open(noopener/noreferrer) · window.postMessage(targetOrigin)
+                 · history.pushState/replaceState(+popstate) · scrollIntoView(smooth·reduced-motion) · matchMedia(change) 
+  판정         : 코드를 읽어 판정한 검토 후보(P1/P2/P3)와 정당·오탐(FP) — [CITE] · [EVIDENCE]
+  검증         : [CHECK] 지표 어설션 · PYTHONHASHSEED 무관 결정론 출력
+"""
+import ast
+import bisect
+import collections
+import hashlib
+import json
+import pathlib
+import re
+import subprocess
+import sys
+
+ROOT = pathlib.Path('repos')
+PIN = pathlib.Path('pinned-repos.txt')
+PINNED = {}
+MEASURED_AT = '?'
+for _line in PIN.read_text(encoding='utf-8').splitlines():
+    _line = _line.strip()
+    if not _line:
+        continue
+    if _line.startswith('#'):
+        if _line.startswith('# measured_at'):
+            MEASURED_AT = _line.split('# measured_at', 1)[1].strip()
+        continue
+    _name, _branch, _sha = _line.split()
+    PINNED[_name] = (_branch, _sha)
+REPOS = sorted(PINNED)
+
+VENDOR = re.compile(r'(^|/)(dist|coverage|node_modules|target)/|\.min\.js$|(^|/)public/app/assets/')
+VENDOR_EXTRA = {('Classy', 'public/js/RTC_Socket.js'), ('Classy', 'public/js/RTC_Multiconnection.js')}
+TEST_PATH = re.compile(r'(^|/)(test|tests|__tests__|__mocks__|e2e|bombadil|converter-tests|fixtures?)(/|$)', re.I)
+TEST_FILE = re.compile(r'(^|/)(test_[^/]+\.py|[^/]+_test\.py|test-[^/]+\.py)$|\.(test|spec)\.[cm]?[jt]sx?$')
+SCRIPT_PATH = re.compile(r'(^|/)(scripts|tools|examples|\.agents|\.github/scripts)/|^bin/|(^|/)build\.mjs$')
+DEMO_PATH = re.compile(r'(^|/)(demo|demos|sites)/')
+DOC_EXT = {'.md', '.mdx', '.txt', '.rst'}
+CODE_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.rs', '.py', '.html', '.htm', '.astro', '.vue', '.svelte'}
+JS_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'}
+BINARY_EXT = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.woff', '.woff2', '.ttf', '.otf', '.pdf', '.wasm', '.zip', '.lock', '.map', '.svg', '.mp3', '.mp4', '.wav', '.eot', '.mov', '.webm', '.gz', '.tar', '.db', '.sqlite', '.sqlite3', '.o', '.rlib'}
+CONFIG_EXT = {'.json', '.yml', '.yaml', '.toml', '.sh', '.mjs', '.ts', '.js', '.cjs', '.txt'}
+
+
+def bucket_of(rel):
+    if TEST_PATH.search(rel) or TEST_FILE.search(rel):
+        return 'test'
+    if pathlib.Path(rel).suffix.lower() in DOC_EXT:
+        return 'doc'
+    if SCRIPT_PATH.search(rel):
+        return 'script'
+    if DEMO_PATH.search(rel):
+        return 'demo'
+    return 'prod'
+
+
+def git(repo, *args):
+    return subprocess.run(['git', '-C', str(ROOT / repo), *args], capture_output=True, text=True).stdout
+
+
+def tracked(repo):
+    return [f for f in git(repo, 'ls-files', '-z').split('\x00') if f]
+
+
+def read(repo, rel):
+    return (ROOT / repo / rel).read_text(encoding='utf-8-sig', errors='replace')
+
+
+def sorted_counts(counter):
+    return dict(sorted(counter.items(), key=lambda kv: (-kv[1], kv[0])))
+
+
+def count_lines(text):
+    return text.count('\n') + (0 if text.endswith('\n') or text == '' else 1)
+
+
+def sha256(b):
+    return hashlib.sha256(b).hexdigest()
+
+
+def norm_text_hash(text):
+    t = text.replace('\r\n', '\n')
+    lines = [ln.rstrip() for ln in t.split('\n')]
+    while lines and lines[-1] == '':
+        lines.pop()
+    return sha256('\n'.join(lines).encode('utf-8'))
+
+
+ALL_TRACKED = {}
+FILES = {}
+TEXTS = {}
+RAWS = {}
+NONFILES = []
+for _r in REPOS:
+    _tr = tracked(_r)
+    ALL_TRACKED[_r] = _tr
+    for _rel in _tr:
+        if not _rel or VENDOR.search(_rel):
+            continue
+        _p = ROOT / _r / _rel
+        if not _p.is_file():
+            NONFILES.append(f'{_r}/{_rel}')
+            continue
+        FILES[_r, _rel] = bucket_of(_rel)
+        _ext = pathlib.Path(_rel).suffix.lower()
+        if _ext not in BINARY_EXT:
+            _b = _p.read_bytes()
+            _t = _b.decode('utf-8-sig', errors='replace').replace('\r\n', '\n')
+            RAWS[_r, _rel] = _b
+            TEXTS[_r, _rel] = _t
+CODE = {k: v for k, v in TEXTS.items() if pathlib.Path(k[1]).suffix.lower() in CODE_EXT}
+JS_ALL = {k: v for k, v in CODE.items() if pathlib.Path(k[1]).suffix.lower() in JS_EXT}
+RS = {k: v for k, v in CODE.items() if k[1].endswith('.rs')}
+PY = {k: v for k, v in CODE.items() if k[1].endswith('.py')}
+
+
+def bucket_counts(keys):
+    return dict(sorted(collections.Counter((FILES[k] for k in keys)).items(), key=lambda kv: (-kv[1], kv[0])))
+
+
+bad_pin = [r for r in REPOS if git(r, 'rev-parse', 'HEAD').strip() != PINNED[r][1]]
+tracked_total = sum(len(ALL_TRACKED[r]) for r in REPOS)
+buckets = collections.Counter(FILES.values())
+code_b = bucket_counts(CODE)
+code_lines_total = sum(count_lines(v) for v in CODE.values())
+code_bytes_total = sum(len(v.encode('utf-8')) for v in CODE.values())
+code_bytes_raw = sum(len(RAWS[k]) for k in CODE)
+print(f'[SCOPE] measured_at {MEASURED_AT} | pinned repos {len(REPOS)} | HEAD SHA verified {len(REPOS) - len(bad_pin)}/{len(REPOS)} | mismatch {sorted(bad_pin)}')
+print(f'[SCOPE] tracked files {tracked_total} | non-vendor entries {sum(buckets.values()) + len(NONFILES)} (files {sum(buckets.values())}, submodule dirs {len(NONFILES)}) | buckets {sorted_counts(buckets)}')
+print(f'[SCOPE] text files (non-binary) {len(TEXTS)} | code files {len(CODE)} {code_b} | lines {code_lines_total} | bytes_normalized {code_bytes_total} | bytes_raw {code_bytes_raw} (bom+crlf delta {code_bytes_raw - code_bytes_total})')
+print(f'[SCOPE] JS/TS {len(JS_ALL)} {bucket_counts(JS_ALL)} | Rust {len(RS)} {bucket_counts(RS)} | Python {len(PY)} {bucket_counts(PY)}')
+
+
+# ===== 0) 어휘 스캐너 — 주석 스팬을 비운 사본과 문자열을 비운 사본 =====
+#   masked : 문자열 + 주석 내용을 공백으로(구조·중괄호 짝·함수 추출용)
+#   nc     : 주석만 공백으로(문자열은 남김 — 클론 줄 정규화·바디 해시용)
+def _blank(arr, a, b):
+    n = len(arr)
+    if a < 0:
+        a = 0
+    if b > n:
+        b = n
+    for k in range(a, b):
+        if arr[k] != '\n':
+            arr[k] = ' '
+
+
+def lex_js(text):
+    n = len(text)
+    masked = list(text)
+    safe = list(text)
+    comments = []
+    i = 0
+    while i < n:
+        c = text[i]
+        if c == '/' and i + 1 < n and text[i + 1] == '/':
+            j = text.find('\n', i)
+            j = n if j < 0 else j
+            comments.append((i, j, 'line'))
+            _blank(masked, i, j)
+            i = j
+        elif c == '/' and i + 1 < n and text[i + 1] == '*':
+            j = text.find('*/', i + 2)
+            j = n if j < 0 else j + 2
+            if text.startswith('/**', i) and not text.startswith('/***', i) and not text.startswith('/**/', i):
+                kind = 'jsdoc'
+            else:
+                kind = 'block'
+            comments.append((i, j, kind))
+            _blank(masked, i, j)
+            i = j
+        elif c in '\'"':
+            q = c
+            j = i + 1
+            while j < n:
+                if text[j] == '\\':
+                    j += 2
+                    continue
+                if text[j] == q:
+                    j += 1
+                    break
+                if text[j] == '\n':
+                    break
+                j += 1
+            _blank(masked, i + 1, min(j - 1, n))
+            _blank(safe, i + 1, min(j - 1, n))
+            i = j
+        elif c == '`':
+            _blank(masked, i, i + 1)
+            _blank(safe, i, i + 1)
+            j = i + 1
+            while j < n:
+                if text[j] == '\\':
+                    _blank(masked, j, j + 2)
+                    _blank(safe, j, j + 2)
+                    j += 2
+                    continue
+                if text[j] == '`':
+                    _blank(masked, j, j + 1)
+                    _blank(safe, j, j + 1)
+                    j += 1
+                    break
+                if text[j] == '$' and j + 1 < n and text[j + 1] == '{':
+                    depth = 1
+                    k = j + 2
+                    while k < n and depth > 0:
+                        if text[k] == '{':
+                            depth += 1
+                        elif text[k] == '}':
+                            depth -= 1
+                        k += 1
+                    inner = text[j + 2:k - 1]
+                    im, isf, ic = lex_js(inner)
+                    for idx, ch in enumerate(im):
+                        masked[j + 2 + idx] = ch
+                    for idx, ch in enumerate(isf):
+                        safe[j + 2 + idx] = ch
+                    for (a, b, kd) in ic:
+                        comments.append((j + 2 + a, j + 2 + b, kd))
+                    _blank(masked, j, j + 2)
+                    _blank(safe, j, j + 2)
+                    _blank(masked, k - 1, k + 1)
+                    _blank(safe, k - 1, k + 1)
+                    j = k
+                    continue
+                _blank(masked, j, j + 1)
+                _blank(safe, j, j + 1)
+                j += 1
+            i = j
+        elif c == '/' and i + 1 < n and text[i + 1] not in '/*' and re.search(r'[=(,:\[\]!&|?{};>\n]\s*$|\b(?:return|typeof|case|in|of|do|else|yield|await|void|delete|throw|new)\s+$', text[max(0, i - 40):i]):
+            j = i + 1
+            cls = False
+            while j < n:
+                if text[j] == '\\':
+                    j += 2
+                    continue
+                if text[j] == '[':
+                    cls = True
+                elif text[j] == ']':
+                    cls = False
+                elif text[j] == '/' and not cls:
+                    j += 1
+                    break
+                elif text[j] == '\n':
+                    break
+                j += 1
+            _blank(masked, i + 1, min(j - 1, n))
+            _blank(safe, i + 1, min(j - 1, n))
+            # EP68: 정규식 구분자 `/` 도 masked에서 비워 나눗셈 스캔에 잡히지 않게 한다
+            _blank(masked, i, i + 1)
+            _blank(masked, j - 1, j)
+            i = j
+        else:
+            i += 1
+    return ''.join(masked), ''.join(safe), comments
+
+
+def lex_rs(text):
+    n = len(text)
+    masked = list(text)
+    safe = list(text)
+    comments = []
+    i = 0
+    while i < n:
+        c = text[i]
+        if c == '/' and i + 1 < n and text[i + 1] == '/':
+            j = text.find('\n', i)
+            j = n if j < 0 else j
+            if text.startswith('///', i) and not text.startswith('////', i):
+                kind = 'line_doc'
+            elif text.startswith('//!', i):
+                kind = 'inner_doc'
+            else:
+                kind = 'line'
+            comments.append((i, j, kind))
+            _blank(masked, i, j)
+            i = j
+        elif c == '/' and i + 1 < n and text[i + 1] == '*':
+            depth = 1
+            j = i + 2
+            while j < n and depth > 0:
+                if text.startswith('/*', j):
+                    depth += 1
+                    j += 2
+                elif text.startswith('*/', j):
+                    depth -= 1
+                    j += 2
+                else:
+                    j += 1
+            if text.startswith('/**', i) and not text.startswith('/***', i) and not text.startswith('/**/', i):
+                kind = 'block_doc'
+            elif text.startswith('/*!', i):
+                kind = 'inner_doc'
+            else:
+                kind = 'block'
+            comments.append((i, j, kind))
+            _blank(masked, i, j)
+            i = j
+        elif c == 'r' and i + 1 < n and text[i + 1] in '#"':
+            m = re.match(r'r(#*)"', text[i:])
+            if m:
+                hashes = m.group(1)
+                end = text.find('"' + hashes, i + len(m.group(0)))
+                j = n if end < 0 else end + len(hashes) + 1
+                _blank(masked, i, j)
+                _blank(safe, i, j)
+                i = j
+                continue
+            i += 1
+        elif c == '"':
+            j = i + 1
+            while j < n:
+                if text[j] == '\\':
+                    j += 2
+                    continue
+                if text[j] == '"':
+                    j += 1
+                    break
+                j += 1
+            _blank(masked, i + 1, min(j - 1, n))
+            _blank(safe, i + 1, min(j - 1, n))
+            i = j
+        elif c == "'":
+            m = re.match(r"'(?:\\.[^']*|[^'\\])'", text[i:])
+            if m:
+                j = i + len(m.group(0))
+                _blank(masked, i, j)
+                i = j
+                continue
+            i += 1
+        else:
+            i += 1
+    return ''.join(masked), ''.join(safe), comments
+
+
+def lex_py(text):
+    n = len(text)
+    masked = list(text)
+    safe = list(text)
+    comments = []
+    i = 0
+    while i < n:
+        c = text[i]
+        if c == '#':
+            j = text.find('\n', i)
+            j = n if j < 0 else j
+            comments.append((i, j, 'line'))
+            _blank(masked, i, j)
+            i = j
+        elif text.startswith('"""', i) or text.startswith("'''", i):
+            q = text[i:i + 3]
+            j = text.find(q, i + 3)
+            j = n if j < 0 else j + 3
+            _blank(masked, i, j)
+            _blank(safe, i, j)
+            i = j
+        elif c in '"\'':
+            j = i + 1
+            while j < n:
+                if text[j] == '\\':
+                    j += 2
+                    continue
+                if text[j] == c:
+                    j += 1
+                    break
+                if text[j] == '\n':
+                    break
+                j += 1
+            _blank(masked, i + 1, min(j - 1, n))
+            _blank(safe, i + 1, min(j - 1, n))
+            i = j
+        else:
+            i += 1
+    return ''.join(masked), ''.join(safe), comments
+
+
+DOCS = {}
+for _k in sorted(JS_ALL):
+    if _k in VENDOR_EXTRA:
+        continue
+    _t = JS_ALL[_k]
+    _m, _s, _c = lex_js(_t)
+    DOCS[_k] = _t
+for _k in sorted(RS):
+    _m, _s, _c = lex_rs(RS[_k])
+    DOCS[_k] = RS[_k]
+for _k in sorted(PY):
+    _m, _s, _c = lex_py(PY[_k])
+    DOCS[_k] = PY[_k]
+ANALYSIS = sorted(DOCS)
+DOC_JS = [k for k in ANALYSIS if k in JS_ALL]
+DOC_RS = [k for k in ANALYSIS if k[1].endswith('.rs')]
+DOC_PY = [k for k in ANALYSIS if k[1].endswith('.py')]
+
+FDOC = {}
+for _k in ANALYSIS:
+    _t = DOCS[_k]
+    _ext = pathlib.Path(_k[1]).suffix.lower()
+    if _ext in JS_EXT:
+        _m, _s, _c = lex_js(_t)
+        _lang = 'js'
+    elif _ext == '.rs':
+        _m, _s, _c = lex_rs(_t)
+        _lang = 'rs'
+    else:
+        _m, _s, _c = lex_py(_t)
+        _lang = 'py'
+    _arr = list(_t)
+    for (_a, _b, _kd) in _c:
+        _blank(_arr, _a, _b)
+    _starts = [0]
+    for _idx, _ch in enumerate(_t):
+        if _ch == '\n':
+            _starts.append(_idx + 1)
+    # 정규화 줄(주석 제거·공백 접기) + 원본 줄 번호 + 정보 줄 여부
+    _raw = ''.join(_arr).split('\n')
+    _orig = _t.split('\n')
+    _nls = []
+    _olines = []
+    for _i, _ln in enumerate(_raw):
+        _s2 = re.sub(r'\s+', ' ', _ln).strip()
+        if not _s2:
+            continue
+        _nls.append(_s2)
+        _olines.append(_i + 1)
+    FDOC[_k] = dict(text=_t, masked=_m, nc=''.join(_arr), comments=_c, starts=_starts, lang=_lang,
+                    nls=_nls, olines=_olines, bucket=FILES[_k], raw_lines=_orig)
+NORM_LINES_TOTAL = sum(len(FDOC[_k]['nls']) for _k in ANALYSIS)
+_STR_ONLY = 0
+for _k in ANALYSIS:
+    _d = FDOC[_k]
+    _nc_l = _d['nc'].split('\n')
+    _mk_l = _d['masked'].split('\n')
+    for _a, _b in zip(_nc_l, _mk_l):
+        if _a.strip() and not _b.strip():
+            _STR_ONLY += 1
+print(f'[SCOPE] analysis files {len(ANALYSIS)} (JS/TS {len(DOC_JS)}, Rust {len(DOC_RS)}, Python {len(DOC_PY)}) {bucket_counts(ANALYSIS)} | comment spans {sum(len(FDOC[_k]["comments"]) for _k in ANALYSIS)} | normalized code lines {NORM_LINES_TOTAL}')
+
+
+
+
+# ===== 1) 리스너 추출 — addEventListener / removeEventListener =====
+MARKUP_EXT = {'.html', '.htm', '.astro', '.vue', '.svelte'}
+DOM_FILES = sorted(k for k in CODE
+                   if (pathlib.Path(k[1]).suffix.lower() in JS_EXT or pathlib.Path(k[1]).suffix.lower() in MARKUP_EXT)
+                   and k not in VENDOR_EXTRA)
+DOM_SUFFIX = collections.Counter(pathlib.Path(k[1]).suffix.lower() for k in DOM_FILES)
+
+
+def _match_close(t, op):
+    """op는 '(' 위치. 짝이 맞는 ')' 인덱스를 돌려준다(문자열·중괄호 무시)."""
+    depth = 0
+    j = op
+    n = len(t)
+    instr = None
+    while j < n:
+        c = t[j]
+        if instr:
+            if c == '\\':
+                j += 2
+                continue
+            if c == instr:
+                instr = None
+        elif c in '\'"`':
+            instr = c
+        elif c == '(':
+            depth += 1
+        elif c == ')':
+            depth -= 1
+            if depth == 0:
+                return j
+        j += 1
+    return n - 1
+
+
+def _split_args(inner):
+    args = []
+    d = 0
+    instr = None
+    cur = 0
+    k = 0
+    while k < len(inner):
+        c = inner[k]
+        if instr:
+            if c == '\\':
+                k += 2
+                continue
+            if c == instr:
+                instr = None
+        elif c in '\'"`':
+            instr = c
+        elif c in '([{':
+            d += 1
+        elif c in ')]}':
+            d -= 1
+        elif c == ',' and d == 0:
+            args.append(inner[cur:k])
+            cur = k + 1
+        k += 1
+    args.append(inner[cur:])
+    return [a.strip() for a in args]
+
+
+def listener_calls(t, name):
+    """(줄, 시작pos, 끝pos, 인자리스트, 선언여부) — 선언(TS 인터페이스·mock 클래스 메서드)은 따로 표시."""
+    out = []
+    pat = re.compile(r'(?:\.|\b)' + name + r'\s*(?:\?\.)?\s*\(')
+    for m in pat.finditer(t):
+        pos = m.start()
+        if t[pos] != '.' and pos > 0 and (t[pos - 1].isalnum() or t[pos - 1] in '_$'):
+            continue
+        op = t.find('(', m.end() - 1)
+        # `?.` 뒤의 '(' — m.end()-1 이 '(' 가 아닐 수 있어 보정
+        if op < 0:
+            continue
+        cp = _match_close(t, op)
+        args = _split_args(t[op + 1:cp])
+        a0 = args[0] if args else ''
+        is_call = True
+        if t[pos] != '.':
+            # 수신자 없는 호출: 첫 인자가 문자열 리터럴일 때만 실제 호출(브라우저 전역 addEventListener("scroll", …))
+            if not (a0.startswith(('"', "'", '`'))):
+                is_call = False
+        ln = t.count('\n', 0, pos) + 1
+        out.append((ln, pos, cp, args, is_call))
+    return out
+
+
+def _target_of(t, pos):
+    ls = max(t.rfind(';', 0, pos), t.rfind('\n', 0, pos), t.rfind('{', 0, pos), t.rfind('}', 0, pos)) + 1
+    before = t[ls:pos].strip()
+    if before.endswith('.'):
+        before = before[:-1].strip()
+    tl = before.lower()
+    if before == '':
+        return 'window'
+    if before == 'window' or tl.endswith('window') or before == 'win':
+        return 'window'
+    if before in ('document', 'doc') or tl.endswith('document'):
+        return 'document'
+    if 'viewport' in tl:
+        return 'visualViewport'
+    if 'signal' in tl:
+        return 'AbortSignal'
+    if before in ('mq', 'media') or before.endswith('mq') or before.endswith('media') or 'matchmedia' in tl:
+        return 'matchMedia'
+    if before in ('sw', 'registration'):
+        return 'serviceWorker'
+    if before in ('ws', 'socket', 'worker', 'container', 'target', 'channel', 'node'):
+        return 'other'
+    return 'element'
+
+
+def _handler_kind(h):
+    h = h.strip()
+    if not h:
+        return 'none', ''
+    if re.match(r'^(async\s+)?(function\b|\(|[\w$]+\s*=>)', h):
+        return 'anon', ''
+    name = re.split(r'[.\s]', h)[0]
+    return 'named', name
+
+
+ADDS = []
+REMS = []
+DECL_SKIPS = 0
+for _k in DOM_FILES:
+    _t = TEXTS[_k]
+    _r, _rel = _k
+    _bk = FILES[_k]
+    _adds = listener_calls(_t, 'addEventListener')
+    _rems = listener_calls(_t, 'removeEventListener')
+    _rem_calls = [(ln, pos, args) for (ln, pos, cp, args, isc) in _rems if isc]
+    for ln, pos, cp, args, isc in _adds:
+        if not isc:
+            DECL_SKIPS += 1
+            continue
+        ev = (args[0] if args else '').strip().strip('\'"`')
+        h = args[1] if len(args) > 1 else ''
+        opt = re.sub(r'\s+', ' ', args[2] if len(args) > 2 else '').strip()
+        kind, hname = _handler_kind(h)
+        ADDS.append(dict(repo=_r, rel=_rel, bucket=_bk, ln=ln, pos=pos, end=cp, target=_target_of(_t, pos),
+                         ev=ev, kind=kind, hname=hname, h=h[:60].replace('\n', ' '), opt=opt))
+    for ln, pos, args in _rem_calls:
+        REMS.append(dict(repo=_r, rel=_rel, bucket=_bk, ln=ln, pos=pos,
+                         ev=(args[0] if args else '').strip('\'"`'),
+                         hname=_handler_kind(args[1] if len(args) > 1 else '')[1]))
+# (repo, rel) → 제거 호출의 핸들러 이름 집합
+REM_NAMES = collections.defaultdict(set)
+for _x in REMS:
+    if _x['hname']:
+        REM_NAMES[_x['repo'], _x['rel']].add(_x['hname'])
+
+# useEffect 안 등록인지 — 콜백 범위를 짝 맞춰 확인
+EFF_RANGES = {}
+for _k in DOM_FILES:
+    if pathlib.Path(_k[1]).suffix.lower() not in JS_EXT:
+        continue
+    _t = TEXTS[_k]
+    _ranges = []
+    for _m in re.finditer(r'\buseEffect\s*\(', _t):
+        _op = _t.find('(', _m.start())
+        _cp = _match_close(_t, _op)
+        _ranges.append((_op, _cp, _t[_op:_cp]))
+    if _ranges:
+        EFF_RANGES[_k] = _ranges
+for _a in ADDS:
+    _k = (_a['repo'], _a['rel'])
+    _in = None
+    for _op, _cp, _body in EFF_RANGES.get(_k, []):
+        if _op < _a['pos'] < _cp:
+            _in = _body
+            break
+    _a['in_effect'] = _in is not None
+    _a['effect_cleanup'] = bool(_in and re.search(r'return\s*(?:\(\s*\)|\(\))\s*=>', _in))
+for _x in REMS:
+    _k = (_x['repo'], _x['rel'])
+    _x['in_effect'] = any(_op < _x['pos'] < _cp for _op, _cp, _ in EFF_RANGES.get(_k, []))
+
+# 짝 분류: signal · once · named_removed · anon/named unpaired
+for _a in ADDS:
+    if 'signal' in _a['opt']:
+        _a['pair'] = 'signal'
+    elif re.search(r'\bonce\b', _a['opt']):
+        _a['pair'] = 'once'
+    elif _a['kind'] == 'named' and _a['hname'] in REM_NAMES.get((_a['repo'], _a['rel']), set()):
+        _a['pair'] = 'named_removed'
+    elif _a['kind'] == 'anon':
+        _a['pair'] = 'anon_unpaired'
+    else:
+        _a['pair'] = 'named_unpaired'
+
+ADD_REPO = collections.Counter(a['repo'] for a in ADDS)
+REM_REPO = collections.Counter(a['repo'] for a in REMS)
+ADD_BUCKET = collections.Counter(a['bucket'] for a in ADDS)
+REM_BUCKET = collections.Counter(a['bucket'] for a in REMS)
+ADD_TARGET = collections.Counter(a['target'] for a in ADDS)
+ADD_EVENT = collections.Counter(a['ev'] for a in ADDS)
+GLOBAL_EVENT = collections.Counter(a['ev'] for a in ADDS if a['target'] in ('window', 'document'))
+PAIR_CNT = collections.Counter(a['pair'] for a in ADDS)
+OPT_ONCE = sum(1 for a in ADDS if 'once' in a['opt'])
+OPT_SIGNAL = sum(1 for a in ADDS if 'signal' in a['opt'])
+OPT_PASSIVE_T = sum(1 for a in ADDS if 'passive: true' in a['opt'])
+OPT_PASSIVE_F = sum(1 for a in ADDS if 'passive: false' in a['opt'])
+OPT_CAPTURE = sum(1 for a in ADDS if a['opt'] == 'true' or 'capture: true' in a['opt'])
+EFF_ADDS = sum(1 for a in ADDS if a['in_effect'])
+EFF_ADDS_CLEAN = sum(1 for a in ADDS if a['in_effect'] and a['effect_cleanup'])
+REM_EFF = sum(1 for x in REMS if x['in_effect'])
+
+print(f'[LISTEN] dom files {len(DOM_FILES)} {dict(sorted(DOM_SUFFIX.items(), key=lambda kv: (-kv[1], kv[0])))} | TS 선언 스킵 {DECL_SKIPS}')
+print(f'[LISTEN] addEventListener {len(ADDS)} | files {len(set((a["repo"], a["rel"]) for a in ADDS))} | repos {len(ADD_REPO)} | buckets {dict(sorted(ADD_BUCKET.items()))}')
+print(f'[LISTEN] removeEventListener {len(REMS)} | files {len(set((x["repo"], x["rel"]) for x in REMS))} | repos {len(REM_REPO)} | buckets {dict(sorted(REM_BUCKET.items()))} | useEffect 안 제거 {REM_EFF}')
+print(f'[LISTEN] options once {OPT_ONCE} | signal {OPT_SIGNAL} | passive true {OPT_PASSIVE_T} · false {OPT_PASSIVE_F} | capture {OPT_CAPTURE}')
+print('[LISTEN] targets ' + ' '.join(f'{k} {v}' for k, v in sorted(ADD_TARGET.items(), key=lambda kv: (-kv[1], kv[0]))))
+print('[LISTEN] pair ' + ' '.join(f'{k} {v}' for k, v in sorted(PAIR_CNT.items(), key=lambda kv: (-kv[1], kv[0]))))
+print(f'[LISTEN] useEffect 안 등록 {EFF_ADDS} (cleanup 반환 effect {EFF_ADDS_CLEAN}) | anon_unpaired by bucket '
+      + ' '.join(f'{k} {v}' for k, v in sorted(collections.Counter(a["bucket"] for a in ADDS if a["pair"] == "anon_unpaired").items())))
+print('[LISTEN] events ' + ' · '.join(f'{k or "?"} {v}' for k, v in sorted(ADD_EVENT.items(), key=lambda kv: (-kv[1], kv[0]))[:16]))
+print('[LISTEN] global events ' + ' · '.join(f'{k or "?"} {v}' for k, v in sorted(GLOBAL_EVENT.items(), key=lambda kv: (-kv[1], kv[0]))))
+print('[LISTEN] per-repo add/remove')
+for _r in sorted(ADD_REPO, key=lambda r: (-ADD_REPO[r], r)):
+    print(f'[LISTEN-ROW] {_r} | add {ADD_REPO[_r]} | remove {REM_REPO.get(_r, 0)}')
+
+# ===== 2) 옵저버 · rAF · 채널 · 객체 URL · Web API =====
+def _code_lines(k):
+    for i, ln in enumerate(TEXTS[k].split('\n'), 1):
+        if re.match(r'^\s*(?://|/\*|\*|<!--)', ln):
+            continue
+        yield i, ln
+
+
+def _scan(pat, flags=0):
+    rx = re.compile(pat, flags)
+    found = []
+    for _k in DOM_FILES:
+        for i, ln in _code_lines(_k):
+            if rx.search(ln):
+                found.append((_k[0], _k[1], FILES[_k], i, ln.strip()[:140], ln))
+    return found
+
+
+OBS_NEW = _scan(r'new\s+(?:win\.)?(MutationObserver|IntersectionObserver|ResizeObserver)\s*\(')
+OBS_NEW_TYPE = collections.Counter()
+for _r, _rel, _bk, _ln, _line, _full in OBS_NEW:
+    _m = re.search(r'new\s+(?:win\.)?(MutationObserver|IntersectionObserver|ResizeObserver)', _full)
+    OBS_NEW_TYPE[_m.group(1)] += 1
+OBS_NEW_BUCKET = collections.Counter(x[2] for x in OBS_NEW)
+OBS_DISCONNECT = _scan(r'\.disconnect\s*\(')
+OBS_UNOBSERVE = _scan(r'\.unobserve\s*\(')
+OBS_OBSERVE = [x for x in _scan(r'\.observe\s*\(')
+               if x[2] != 'test' and not re.search(r'(?:tracker|delivery|this)\.observe\s*\(', x[4])]
+
+RAF = _scan(r'(?<!cancel)requestAnimationFrame\s*\(')
+CAF = _scan(r'cancelAnimationFrame\s*\(')
+RIC = _scan(r'(?<!cancel)requestIdleCallback\s*\(')
+CIC = _scan(r'cancelIdleCallback\s*\(')
+
+WS_NEW = _scan(r'new\s+WebSocket\s*\(')
+WS_NEW_INDIRECT = _scan(r'new\s+WS\s*\(')
+WS_CLOSE = _scan(r'\b(?:ws|socket|state\.ws|this\.socket)\??\.close\s*\(')
+ES_NEW = _scan(r'new\s+EventSource\s*\(')
+BC_NEW = _scan(r'new\s+BroadcastChannel\s*\(')
+MC_NEW = _scan(r'new\s+MessageChannel\s*\(')
+WORKER_NEW = _scan(r'new\s+(?:Shared)?Worker\s*\(')
+SW_REG = _scan(r'serviceWorker\s*\.\s*register|serviceWorker`?,?\s*\{|\.register\(`\$\{base\}sw\.js`')
+SW_REG_CALL = _scan(r'container\s*\n?\s*\.register\s*\(|\.register\(`\$\{base\}sw\.js`|serviceWorker\.register\s*\(')
+
+URL_CREATE = _scan(r'URL\.createObjectURL\s*\(')
+URL_REVOKE = _scan(r'URL\.revokeObjectURL\s*\(')
+URL_DELAYS = []
+for _r, _rel, _bk, _ln, _line, _full in URL_CREATE:
+    _lines = TEXTS[(_r, _rel)].split('\n')
+    _delay = 'missing'
+    for _j in range(_ln - 1, min(len(_lines), _ln + 12)):
+        _l2 = _lines[_j]
+        if 'revokeObjectURL' in _l2:
+            _m = re.search(r'setTimeout[^;]*?,\s*([0-9_]+)\s*\)', _l2)
+            if _m:
+                _delay = _m.group(1).replace('_', '') + 'ms'
+            elif 'setTimeout' in _l2 or 'setTimeout' in _lines[_j - 1] if _j > 0 else False:
+                _delay = 'timeout'
+            else:
+                _delay = 'sync'
+            break
+    URL_DELAYS.append((_r, _rel, _ln, _delay))
+
+CLIP = _scan(r'navigator\.clipboard')
+CLIP_FILES = sorted(set((x[0], x[1]) for x in CLIP))
+CLIP_FALLBACK = sorted(set(x[0] + '/' + x[1] for x in CLIP_FILES if 'execCommand' in TEXTS[x]))
+CLIP_SECURE = sorted(set(x[0] + '/' + x[1] for x in CLIP_FILES if 'isSecureContext' in TEXTS[x]))
+CLIP_NOFALLBACK = sorted(x[0] + '/' + x[1] for x in CLIP_FILES if 'execCommand' not in TEXTS[x])
+
+WIN_OPEN = _scan(r'window\.open\s*\(')
+WIN_OPEN_NOOPENER = [x for x in WIN_OPEN if 'noopener' in x[4]]
+WIN_OPEN_NOREF = [x for x in WIN_OPEN if 'noreferrer' in x[4]]
+
+POSTMSG = _scan(r'(?:window|parent|contentWindow\??)\s*(?:\?\.)?\s*postMessage\s*\(|(?<![.\w])postMessage\s*\(')
+POSTMSG_BALLROOM = [x for x in POSTMSG if x[0] == 'ballroom']
+POSTMSG_WIN = [x for x in POSTMSG if x[0] != 'ballroom' and ('contentWindow' in x[4] or 'parent.postMessage' in x[4])]
+POSTMSG_STAR = [x for x in POSTMSG if re.search(r'postMessage\([^)]*[\'"]\*[\'"]', x[4])]
+
+PUSH = _scan(r'history\.pushState\s*\(')
+REPLACE = _scan(r'history\.replaceState\s*\(')
+POPSTATE = [a for a in ADDS if a['ev'] == 'popstate']
+
+SCROLLINTO = _scan(r'scrollIntoView\s*\(')
+SCROLLINTO_SMOOTH = [x for x in SCROLLINTO if 'smooth' in x[4]]
+SCROLLINTO_SMOOTH_GUARDED = [x for x in SCROLLINTO_SMOOTH if 'reduced' in x[4] or 'reduced' in '\n'.join(TEXTS[(x[0], x[1])].split('\n')[max(0, x[3] - 4):x[3] + 1])]
+
+MM = _scan(r'matchMedia\s*\(')
+ABORT_NEW = _scan(r'new AbortController\s*\(')
+MM_ADD = [a for a in ADDS if a['target'] == 'matchMedia']
+MM_REM = [x for x in REMS if x['ev'] == 'change' and any(a['target'] == 'matchMedia' and a['ev'] == 'change' for a in MM_ADD if a['repo'] == x['repo'] and a['rel'] == x['rel'])]
+MM_LEGACY = _scan(r'\.addListener\s*\(')
+
+print(f'[OBSERVER] new {len(OBS_NEW)} {dict(sorted(OBS_NEW_TYPE.items()))} | buckets {dict(sorted(OBS_NEW_BUCKET.items()))}')
+print(f'[OBSERVER] observe {len(OBS_OBSERVE)} | unobserve {len(OBS_UNOBSERVE)} | disconnect {len(OBS_DISCONNECT)}')
+print('[OBSERVER] disconnect sites ' + ', '.join(f'{x[0]}/{x[1]}:{x[3]}' for x in OBS_DISCONNECT))
+print(f'[RAF] requestAnimationFrame {len(RAF)} files {len(set((x[0], x[1]) for x in RAF))} | cancelAnimationFrame {len(CAF)} files {len(set((x[0], x[1]) for x in CAF))} | requestIdleCallback {len(RIC)} | cancelIdleCallback {len(CIC)}')
+print('[RAF] cancel sites ' + ', '.join(f'{x[0]}/{x[1]}:{x[3]}' for x in CAF))
+print(f'[NET] indirect new WS() {len(WS_NEW_INDIRECT)} sites ' + ', '.join(f'{x[0]}/{x[1]}:{x[3]}' for x in WS_NEW_INDIRECT))
+print(f'[NET] new WebSocket {len(WS_NEW)} (prod {sum(1 for x in WS_NEW if x[2] == "prod")}, demo {sum(1 for x in WS_NEW if x[2] == "demo")}, test {sum(1 for x in WS_NEW if x[2] == "test")}) | ws .close() {len(WS_CLOSE)} | EventSource {len(ES_NEW)} | BroadcastChannel {len(BC_NEW)} | MessageChannel {len(MC_NEW)} | Worker {len(WORKER_NEW)} | serviceWorker.register {len(SW_REG_CALL)}')
+print('[NET] ws new sites ' + ', '.join(f'{x[0]}/{x[1]}:{x[3]}[{x[2]}]' for x in WS_NEW))
+print('[NET] ws close sites ' + ', '.join(f'{x[0]}/{x[1]}:{x[3]}' for x in WS_CLOSE))
+print(f'[URL] createObjectURL {len(URL_CREATE)} | revokeObjectURL {len(URL_REVOKE)} | delays ' + ', '.join(f'{r}/{rel}:{ln}={d}' for r, rel, ln, d in URL_DELAYS))
+print(f'[WEBAPI] navigator.clipboard lines {len(CLIP)} files {len(CLIP_FILES)} | execCommand 폴백 파일 {len(CLIP_FALLBACK)} | isSecureContext {len(CLIP_SECURE)} | 폴백 없음 {len(CLIP_NOFALLBACK)}')
+print('[WEBAPI] clipboard files ' + ', '.join(f'{a}/{b}' for a, b in CLIP_FILES))
+print('[WEBAPI] clipboard no-fallback ' + ', '.join(CLIP_NOFALLBACK))
+print(f'[WEBAPI] window.open {len(WIN_OPEN)} (noopener {len(WIN_OPEN_NOOPENER)}, noreferrer {len(WIN_OPEN_NOREF)}) | window.postMessage {len(POSTMSG_WIN)} (explicit origin, "*" {len(POSTMSG_STAR)}) | ballroom internal/worker/Electron postMessage {len(POSTMSG) - len(POSTMSG_WIN)}')
+print(f'[WEBAPI] new AbortController {len(ABORT_NEW)} files {len(set((x[0], x[1]) for x in ABORT_NEW))} repos {len(set(x[0] for x in ABORT_NEW))} buckets {dict(sorted(collections.Counter(x[2] for x in ABORT_NEW).items()))}')
+print(f'[WEBAPI] history.pushState {len(PUSH)} | replaceState {len(REPLACE)} | popstate listeners {len(POPSTATE)} | scrollIntoView {len(SCROLLINTO)} (smooth {len(SCROLLINTO_SMOOTH)}, reduced-motion 가드 {len(SCROLLINTO_SMOOTH_GUARDED)}) | matchMedia {len(MM)} lines, change add {len(MM_ADD)} remove {len(MM_REM)}, legacy addListener {len(MM_LEGACY)}')
+
+# ===== 3) 검토 후보 — (판정, repo, rel, 줄, 줄에 있어야 할 토큰, 메모) =====
+CANDIDATES = [
+    # --- P2: damon-agent-core UI — 클립보드 거절이 전역 오류 배지로 떨어진다 (1) ---
+    ('P2', 'damon-agent-core', 'src/ui.html', 3779, 'navigator.clipboard.writeText(key);',
+     '페어링 키 복사가 동기 try/catch로만 감싸여 있다 — writeText가 돌려준 Promise 거절(권한 거부·문서 비포커스)은 catch에 안 잡히고 :1155의 전역 unhandledrejection → onError(:1153) → toastBadge로 ⚠ 오류 배지가 뜬다. 같은 파일 :1097은 .catch(function(){})로, :5405는 isSecureContext 확인+폴백으로 처리한다 — 이 한 줄만 빠졌다'),
+    ('P2', 'damon-agent-core', 'src/ui.html', 1155, 'unhandledrejection',
+     '전역 unhandledrejection 핸들러가 모든 거절을 onError로 넘긴다 — 클립보드 실패처럼 UI와 무관한 거절도 "오류 N건" 배지·카운터에 쌓인다'),
+    # --- P2: agent-ball CommandBox — 클립보드 실패가 "copied"로 보인다 (2) ---
+    ('P2', 'agent-ball', 'src/ui/components.tsx', 179, 'await navigator.clipboard.writeText(command);',
+     '클립보드 쓰기 실패가 catch에서 조용히 삼켜진다(주석: "the command stays visible for manual copy") — 실패를 부른 쪽에 알리지 않는다'),
+    ('P2', 'agent-ball', 'src/ui/components.tsx', 183, 'setCopied(true);',
+     'catch 뒤에도 setCopied(true)를 무조건 불러 실패해도 버튼이 "copied"로 바뀐다 — 비보안 컨텍스트(navigator.clipboard가 undefined면 TypeError도 catch로 삼켜짐)나 권한 거부에서 거짓 성공 피드백'),
+    # --- P3: spec-studio — 객체 URL 즉시 해제 (1) ---
+    ('P3', 'spec-studio', 'apps/web/src/model/storage.ts', 75, 'URL.revokeObjectURL(url);',
+     'anchor.click() 직후 같은 tick에 즉시 해제한다 — 같은 리포 downloads.ts:20은 window.setTimeout(..., 10_000)로 미루고, damon-chat-desk download.ts:20은 2,000ms, assignment-map ics.js:155는 1,000ms, BackupPanel.jsx:49는 1,000ms다. Firefox/Safari 일부는 클릭 직후 해제하면 다운로드가 끊길 수 있다 — 같은 코퍼스 안에서도 해제 지연 규칙이 갈린다'),
+    # --- P3: developjik.dev — 페이지 전환마다 IntersectionObserver 누적 (2) ---
+    ('P3', 'developjik.dev', 'src/layouts/BaseLayout.astro', 124, 'new IntersectionObserver(',
+     'initBehaviors()가 astro:page-load 때마다 불리는데(:145) 이 관찰자는 페이지 전환(astro:before-swap)에서 disconnect하지 않는다 — intersecting된 요소만 unobserve(:129)라, 화면 밖에서 전환된 페이지의 요소를 쥔 관찰자가 내비게이션마다 하나씩 남는다(BookStage.astro:259는 disconnect하는 좋은 예)'),
+    ('P3', 'developjik.dev', 'src/layouts/BaseLayout.astro', 145, "document.addEventListener('astro:page-load', initBehaviors);",
+     'initBehaviors가 문서당 한 번 등록돼 내비게이션마다 새 [data-reveal] 요소에 새 관찰자를 만든다 — 위 목록이 쌓이는 지점. data-reveal-observed 가드는 같은 요소 중복만 막고 이전 페이지 관찰자는 끊지 못한다'),
+    # --- P3: developjik.dev — 홈 카운터 rAF 체인 무취소 (1) ---
+    ('P3', 'developjik.dev', 'src/pages/index.astro', 208, 'requestAnimationFrame(step);',
+     '홈 카운터의 700ms rAF 체인을 취소하지 않는다 — 도중에 ClientRouter로 다른 페이지로 떠나면 detached된 el에 최대 0.7초 동안 프레임이 계속 돈다(BookStage.astro:257은 AbortController와 cancelAnimationFrame으로 정리한다)'),
+    # --- P3: spec-studio CanvasStage — 드래그 중 언마운트 시 window 리스너 (1) ---
+    ('P3', 'spec-studio', 'apps/web/src/components/CanvasStage.tsx', 105, "window.addEventListener('pointermove', onMove);",
+     '드래그 시작(pointerdown) 때 window에 pointermove·pointerup·pointercancel 3개를 걸고 finish(:93)에서만 지운다 — 드래그 도중 컴포넌트가 언마운트되면(레이어 전환·상위 화면 닫힘) 정리할 useEffect cleanup이 없어 다음 포인터 이벤트까지 window 리스너와 setDragVisual 참조가 남는다'),
+    # --- P3: skelekit grave-dash — touchstart만 정리 빠짐 (1) ---
+    ('P3', 'skelekit', 'apps/grave-dash/src/game.ts', 200, "canvas.addEventListener('touchstart'",
+     'touchstart 익명 리스너 { passive: false }가 cleanup()(:343)에서 빠져 있다 — keydown·pointerdown·resize·blur는 지우는데 이것만 못 지운다. 타깃이 canvas 자신이라 canvas가 DOM에서 떨어지면 함께 GC된다(진짜 누수는 아님) — 정리 함수의 비대칭'),
+    # --- P3: smooth scrollIntoView — reduced-motion 가드 없음 (2) ---
+    ('P3', 'agent-lounge', 'web/src/components/ChatFeed.tsx', 66, 'behavior: "smooth"',
+     'scrollIntoView에 behavior:"smooth"가 고정이고 prefers-reduced-motion 확인이 없다 — damon-agent-core/sites/assets/js/main.mjs:1227은 reduced면 behavior:"auto"로 바꾼다'),
+    ('P3', 'spec-studio', 'apps/web/src/components/DocPanel.tsx', 245, "behavior: 'smooth'",
+     '같은 이유 — 문서 패널 노드 점프에 smooth 고정, reduced-motion 가드 없음(문서 전체에 scroll-behavior:auto 강제 규칙이 있다면 완화되지만 코드에서 확인되지 않는다)'),
+    # --- P3: damon-chat-desk Markdown — 비보안 컨텍스트에서 복사가 조용히 무동작 (1) ---
+    ('P3', 'damon-chat-desk', 'src/components/Markdown.tsx', 190, 'navigator.clipboard?.writeText(code)',
+     '옵셔널 체인이 통째로 단락돼 비보안 컨텍스트(navigator.clipboard 없음)에선 클릭이 조용히 아무것도 안 한다 — 같은 리포 download.ts:25 copyText는 textarea+execCommand 폴백을 갖고 있는데 CodeBlock은 그 헬퍼를 쓰지 않는다'),
+    # --- P3: damon-agent-core UI — 스크롤 핸들러 레이아웃 읽기 (1) ---
+    ('P3', 'damon-agent-core', 'src/ui.html', 5371, 'log.addEventListener("scroll"',
+     'scroll마다 atBottom()(레이아웃 읽기)과 classList 쓰기를 바로 한다 — rAF로 합치는 developjik.dev 게시글(:214)·damon-chat-desk viewport.ts:63과 대조. 대화가 길면 스크롤 프레임마다 동기 레이아웃이 돈다'),
+    # --- FP: 정당·의도된 설계 (앞의 좋은 예) ---
+    ('FP', 'developjik.dev', 'src/components/BookStage.astro', 179, 'const ac = new AbortController();',
+     '한 페이지의 pointer 4 + visibilitychange 1 = 5개 리스너를 signal 하나(AbortController)로 묶어 astro:before-swap 정리 훅에서 한 번에 해제 — 좋은 예'),
+    ('FP', 'developjik.dev', 'src/components/BookStage.astro', 221, '{ passive: false, signal },',
+     'wheel preventDefault가 필요해 passive:false를 명시하고 동시에 signal로 수명을 묶는다'),
+    ('FP', 'developjik.dev', 'src/components/BookStage.astro', 257, 'cancelAnimationFrame(raf);',
+     '정리 훅이 rAF 취소'),
+    ('FP', 'developjik.dev', 'src/components/BookStage.astro', 259, 'ro.disconnect();',
+     '정리 훅이 IntersectionObserver disconnect'),
+    ('FP', 'developjik.dev', 'src/components/BookStage.astro', 272, "addEventListener('astro:before-swap'",
+     '문서당 한 번 가드(__bookStageSwapBound :270)를 세운 뒤 정리 훅을 등록'),
+    ('FP', 'developjik.dev', 'src/pages/posts/[...slug].astro', 191, 'win.__postPageAbort?.abort();',
+     '새 페이지 초기화가 이전 페이지 signal을 먼저 abort'),
+    ('FP', 'developjik.dev', 'src/pages/posts/[...slug].astro', 216, "{ passive: true, signal }",
+     'scroll/resize를 rAF로 합치고({ passive: true, signal }) — 진짜 필요한 좋은 예'),
+    ('FP', 'developjik.dev', 'src/pages/posts/[...slug].astro', 198, "addEventListener('astro:before-swap'",
+     '전환 시 abort하는 리스너를 문서당 1회(__postAbortBound)만 등록'),
+    ('FP', 'damon-chat-desk', 'src/lib/viewport.ts', 57, 'export function trackViewport',
+     '정리 함수를 돌려주고 cancelAnimationFrame + 리스너 2개 제거(:68~:72). main.tsx:14에서 부팅 1회 부른다'),
+    ('FP', 'damon-chat-desk', 'src/lib/rpc.ts', 360, 'close(): void {',
+     'onclose·onmessage·onerror를 null로 만든 뒤 socket.close() — 닫힌 소켓의 콜백을 끊는 올바른 순서'),
+    ('FP', 'damon-chat-desk', 'src/lib/rpc.ts', 401, 'return new WebSocket(url)',
+     '소켓 팩토리 하나로 모아 테스트에서 주입 가능(SocketLike)'),
+    ('FP', 'damon-chat-desk', 'src/lib/download.ts', 20, 'setTimeout(() => URL.revokeObjectURL(url), 2000);',
+     '객체 URL을 2초 뒤 해제 — 다운로드 시작을 보장'),
+    ('FP', 'assignment-map', 'web/src/lib/clipboard.js', 8, 'export function copyText(text) {',
+     'Clipboard API가 없거나 거부되면 textarea+execCommand 폴백으로 내려간다(:12)'),
+    ('FP', 'assignment-map', 'web/src/lib/clipboard.js', 19, 'export function fallbackCopy(text) {',
+     '폴백 복사 헬퍼 — 실패하면 false를 돌려줘 호출자가 폴백 시트를 연다'),
+    ('FP', 'spec-studio', 'apps/web/src/App.tsx', 316, "window.addEventListener('paste', onPaste);",
+     'paste·dragover·dragleave·drop 4개를 건 effect가 :320 return cleanup에서 4개를 그대로 제거'),
+    ('FP', 'agent-lounge', 'web/src/hooks/useTheme.ts', 37, 'mq.addEventListener?.("change", onChange);',
+     'matchMedia change를 옵셔널 체이닝으로 걸고 :38에서 같은 핸들러로 해제'),
+    ('FP', 'ksponco-goldentime', 'src/hooks/useParking.ts', 68, "document.addEventListener('visibilitychange', onVisible);",
+     'visibilitychange를 걸고 :75 cleanup에서 제거 + interval 해제·요청 abort'),
+    ('FP', 'skelekit', 'apps/grave-dash/src/core/loop.ts', 85, 'stop(): void {',
+     'game loop stop이 cancelAnimationFrame(rafId)와 상태 초기화(:87)'),
+    ('FP', 'skelekit', 'apps/grave-dash/src/main.ts', 70, 'const obs = new MutationObserver(',
+     '화면이 DOM에서 떨어지면 스스로 keydown 제거 + obs.disconnect(:73) — 요소 소유 리스너를 정리하는 패턴'),
+    ('FP', 'damon-agent-core', 'sites/assets/js/main.mjs', 370, 'addEventListener("scroll", updateProgress, { passive: true });',
+     '전역 addEventListener(암시적 window)에 passive:true — 스크롤 성능을 지키는 올바른 옵션'),
+    ('FP', 'damon-agent-core', 'sites/assets/js/main.mjs', 423, 'io.disconnect();',
+     'whenVisible 관찰자가 첫 교차에서 즉시 disconnect'),
+    ('FP', 'damon-agent-core', 'sites/assets/js/main.mjs', 1300, 'document.addEventListener("visibilitychange"',
+     '탭이 숨으면 running=false + cancelAnimationFrame, 돌아오면 clock을 비우고 재개 — GPU·배터리 절약'),
+    ('FP', 'damon-agent-core', 'src/ui.html', 5405, 'if (navigator.clipboard && window.isSecureContext)',
+     '보안 컨텍스트이고 API가 있을 때만 clipboard를 쓰고, 아니면 textarea 폴백(:5406~)'),
+    ('FP', 'assignment-map', 'web/src/views/Opportunities.jsx', 144, "mq.addEventListener('change', on)",
+     'matchMedia change를 걸고 :147에서 해제, 구형은 addListener 폴백(:145)'),
+    ('FP', 'agent-lounge', 'web/src/components/Composer.tsx', 102, 'if (frame) cancelAnimationFrame(frame);',
+     'resize를 rAF로 합치고 언마운트 cleanup에서 리스너 제거 + rAF 취소'),
+    ('FP', 'agent-ball', 'src/ui/App.tsx', 41, "return () => window.removeEventListener('keydown', onKey);",
+     'window keydown을 effect cleanup에서 같은 함수 참조로 제거'),
+    ('FP', 'damon-chat-desk', 'src/lib/daemon.ts', 835, "opts.signal?.addEventListener('abort', onAbort, { once: true });",
+     'AbortSignal에 once:true로 걸고 :921 finally에서 removeEventListener'),
+    ('FP', 'developjik.dev', 'src/components/Giscus.astro', 55, 'contentWindow?.postMessage(',
+     "iframe에 테마를 보낼 때 targetOrigin을 'https://giscus.app'로 명시(:57) — 와일드카드 아님"),
+    ('FP', 'developjik.dev', 'src/pages/posts/[...slug].astro', 281, 'await navigator.clipboard.writeText(code);',
+     'catch에서 textarea+execCommand 폴백(:283) — 비보안 컨텍스트도 복사된다'),
+    ('FP', 'skelekit', 'apps/grave-dash/src/core/assets.ts', 53, "audio.addEventListener('canplaythrough'",
+     '한 번만 발화하는 로드 이벤트에 { once: true } — 다만 성공해도 error 리스너가 once로만 남는 건 경미'),
+    ('FP', 'agent-ui-guard', 'src/runtime.ts', 51, 'if (window.__AGENT_UI_GUARD__) return;',
+     'Playwright addInitScript가 같은 페이지에 두 번 주입돼도 설치 1회(idempotent)'),
+    ('FP', 'agent-ui-guard', 'src/runtime.ts', 353, 'window.setInterval(sample, 150);',
+     '계측기는 페이지 수명 내내 도는 것이 목적(idempotent 가드 :51, MutationObserver :331과 함께) — 정지 핸들이 없는 건 의도'),
+    ('FP', 'livesay', 'src/probe/runtime.ts', 145, 'if (globalRef.__livesayProbe) return globalRef.__livesayProbe;',
+     '탐침 설치를 전역 1회로 고정 — 두 번째 주입은 기존 핸들을 돌려준다'),
+    ('FP', 'livesay', 'src/probe/runtime.ts', 400, 'doc.addEventListener(',
+     '탐침의 focusin 캡처(true) 리스너 — 문서 수명 내내 유지되는 계측기(해제 API 없음, 의도)'),
+    ('FP', 'livesay', 'src/probe/runtime.ts', 489, "doc.addEventListener('DOMContentLoaded', markReady, { once: true });",
+     'DOMContentLoaded에 { once: true } — 발화하면 스스로 제거'),
+    ('FP', 'damon-chat-desk', 'src/lib/pwa.ts', 73, 'this.waiting.postMessage({ type: SKIP_WAITING_MESSAGE });',
+     'ServiceWorker.postMessage(대상이 워커) — window.postMessage의 targetOrigin 규칙 대상이 아니다'),
+    ('FP', 'damon-chat-desk', 'src/main.tsx', 16, 'if (import.meta.env.PROD) registerShell(shell, import.meta.env.BASE_URL);',
+     'registerShell이 부팅 때 한 번만 불려 pwa.ts:133의 익명 visibilitychange·interval은 페이지 수명 리스너로 남는다 — 정리 대상 아님'),
+    ('FP', 'spec-studio', 'apps/daemon/src/keychain.ts', 81, 'parent.postMessage({',
+     'Electron utilityProcess parentPort IPC — 웹 window.postMessage가 아니라 targetOrigin 규칙 밖(자식 프로세스와 1:1)'),
+    ('FP', 'assignment-map', 'web/src/views/Opportunities.jsx', 472, "window.open(r.url, '_blank', 'noopener')",
+     'window.open에 noopener — opener 차단'),
+    ('FP', 'skelekit', 'apps/oppboard/src/views/board.ts', 282, "window.open(url, '_blank', 'noopener,noreferrer');",
+     'window.open에 noopener,noreferrer'),
+    ('FP', 'skelekit', 'apps/oppboard/src/views/board.ts', 427, "document.addEventListener('keydown', handleKeydown);",
+     'MutationObserver가 화면 이탈을 감지해 :433~:435에서 keydown·hashchange 제거 + observer.disconnect'),
+    ('FP', 'streamscope', 'src/ui/panel.ts', 384, "document.addEventListener('keydown', function (e) {",
+     '패널 HTML 템플릿의 1회성 문서 스크립트 — 페이지 수명 내내 유지'),
+    ('FP', 'damon-agent-core', 'src/ui.html', 1154, 'window.addEventListener("error", function(ev)',
+     '단일 HTML UI 부트스트랩의 전역 오류 수집기 — 문서 수명 내내 유지(위 P2가 이 수집기를 오염시킨다)'),
+    ('FP', 'agent-ui-guard', 'demo/websocket.ts', 7, 'new WebSocket(location.origin.replace',
+     '로컬 데모 HTML에 들어가는 소켓 — 페이지 수명 내내 유지(서버 :23 close가 클라이언트 소켓 terminate)'),
+    ('FP', 'skelekit', 'apps/grave-dash/src/main.ts', 46, "screen.addEventListener('keydown',",
+     '화면 요소 자신에 건 익명 리스너 — 화면이 DOM에서 떨어지면 요소와 함께 GC(전역 keydown은 별도로 해제)'),
+    ('FP', 'developjik.dev', 'src/components/Giscus.astro', 53, "btn.addEventListener('click',",
+     'host.dataset.mounted 가드(:28)로 마운트가 1회만 돈다 — 테마 버튼 리스너도 페이지당 1회'),
+    ('FP', 'agent-lounge', 'public/join-assets/join.js', 14, 'if (navigator.clipboard && navigator.clipboard.writeText)',
+     'https가 아니면 textarea 폴백(:16)으로 내려간다'),
+    ('FP', 'notify-action-hub', 'site/assets/site.js', 31, 'if (navigator.clipboard && window.isSecureContext)',
+     '보안 컨텍스트 확인 + textarea 폴백'),
+    ('FP', 'spec-studio', 'apps/web/src/components/DocPanel.tsx', 740, 'clipboard.writeText(block.text)',
+     '실패를 .catch에서 window.alert로 사용자에게 표면화한다(폴백은 아니지만 조용히 삼키지 않음)'),
+]
+
+CITE_OK = 0
+CITE_BAD = 0
+EVID_OK = 0
+EVID_BAD = 0
+print('\n[CITE] — 검토 후보(판정·file:line·줄 토큰)와 [EVIDENCE] 실존 확인')
+for _v, _r, _rel, _ln, _tok, _note in CANDIDATES:
+    _p = ROOT / _r / _rel
+    if not _p.is_file():
+        CITE_BAD += 1
+        print(f'[CITE-BAD] {_v} {_r}/{_rel}:{_ln} 파일 없음')
+        continue
+    _lines = _p.read_text(encoding='utf-8', errors='replace').split('\n')
+    if not (1 <= _ln <= len(_lines)):
+        CITE_BAD += 1
+        print(f'[CITE-BAD] {_v} {_r}/{_rel}:{_ln} 줄 범위 밖({len(_lines)})')
+        continue
+    CITE_OK += 1
+    _line = _lines[_ln - 1].strip()
+    _ok = _tok in _line
+    if _ok:
+        EVID_OK += 1
+    else:
+        EVID_BAD += 1
+    print(f'[CITE] {_v} {_r}/{_rel}:{_ln} :: {_line[:110]}  → [EVIDENCE] {"ok" if _ok else "bad"}')
+    if not _ok:
+        print(f'[EVIDENCE-BAD] 기대 토큰 {_tok!r} 가 줄에 없음: {_line[:120]}')
+_verdict_counts = collections.Counter(c[0] for c in CANDIDATES)
+print(f'[CITE-SUMMARY] total {len(CANDIDATES)} | P1 {_verdict_counts.get("P1", 0)} | P2 {_verdict_counts.get("P2", 0)} | P3 {_verdict_counts.get("P3", 0)} | FP {_verdict_counts.get("FP", 0)} | cite_bad {CITE_BAD} | evidence_bad {EVID_BAD}')
+
+# ===== 4) 리포별 요약 =====
+_REPO_METRICS = {}
+def _bump(_r, _col, _n=1):
+    _REPO_METRICS.setdefault(_r, collections.Counter())[_col] += _n
+
+for _a in ADDS:
+    _bump(_a['repo'], 'add')
+for _x in REMS:
+    _bump(_x['repo'], 'remove')
+for _x in OBS_NEW:
+    _bump(_x[0], 'obs')
+for _x in RAF:
+    _bump(_x[0], 'raf')
+for _x in CAF:
+    _bump(_x[0], 'caf')
+for _x in WS_NEW:
+    _bump(_x[0], 'ws')
+for _x in URL_CREATE:
+    _bump(_x[0], 'objURL')
+for _r, _rel in CLIP_FILES:
+    _bump(_r, 'clip')
+
+_COLS = ['add', 'remove', 'obs', 'raf', 'caf', 'ws', 'objURL', 'clip']
+print('[REPO-ROW] repo | add | remove | obsNew | raf | caf | wsNew | objURL | clipboard')
+for _r in sorted(_REPO_METRICS, key=lambda r: (-sum(_REPO_METRICS[r][c] for c in _COLS), r)):
+    _m = _REPO_METRICS[_r]
+    print(f'[REPO-ROW] {_r} | ' + ' | '.join(str(_m.get(c, 0)) for c in _COLS))
+
+# ===== 5) [CHECK] — 지표 고정 상수 어설션 + 회귀 방지 픽스처 =====
+_CHECK = []
+
+
+def check(name, cond):
+    _CHECK.append((name, bool(cond)))
+    print(f'[CHECK] {name} {"ok" if cond else "FAIL"}')
+
+
+# 코퍼스·범위 (EP68~71과 같은 스코프 규칙)
+check('scope.repos', len(REPOS) == 29)
+check('scope.pin_verified', len(bad_pin) == 0)
+check('scope.tracked_files', tracked_total == 2956)
+check('scope.text_files', len(TEXTS) == 2561)
+check('scope.code_files', len(CODE) == 1395)
+check('scope.analysis_files', len(ANALYSIS) == 1312)
+check('scope.code_lines', code_lines_total == 298487)
+check('scope.normalized_lines', NORM_LINES_TOTAL == 234832)
+check('scope.js_ts', len(DOC_JS) == 1092)
+check('scope.dom_files', len(DOM_FILES) == 1173 and len(DOM_FILES) == len(DOC_JS) + 81)
+# 리스너
+check('listen.adds', len(ADDS) == 258)
+check('listen.removes', len(REMS) == 64)
+check('listen.add_files', len(set((a['repo'], a['rel']) for a in ADDS)) == 78)
+check('listen.remove_files', len(set((x['repo'], x['rel']) for x in REMS)) == 40)
+check('listen.add_repos', len(ADD_REPO) == 18)
+check('listen.remove_repos', len(REM_REPO) == 10)
+check('listen.decl_skips', DECL_SKIPS == 7)
+check('listen.once', OPT_ONCE == 24)
+check('listen.signal', OPT_SIGNAL == 10)
+check('listen.passive', (OPT_PASSIVE_T, OPT_PASSIVE_F) == (6, 2))
+check('listen.capture', OPT_CAPTURE == 1)
+check('listen.target_window', ADD_TARGET.get('window') == 46)
+check('listen.target_document', ADD_TARGET.get('document') == 58)
+check('listen.target_element', ADD_TARGET.get('element') == 124)
+check('listen.target_signal', ADD_TARGET.get('AbortSignal') == 6)
+check('listen.target_matchmedia', ADD_TARGET.get('matchMedia') == 4)
+check('listen.target_viewport', ADD_TARGET.get('visualViewport') == 2)
+check('listen.target_sw', ADD_TARGET.get('serviceWorker') == 5)
+check('listen.pair_named_removed', PAIR_CNT.get('named_removed') == 58)
+check('listen.pair_named_unpaired', PAIR_CNT.get('named_unpaired') == 32)
+check('listen.pair_anon_unpaired', PAIR_CNT.get('anon_unpaired') == 134)
+check('listen.use_effect_adds', EFF_ADDS == 44 and EFF_ADDS_CLEAN == 44)
+check('listen.use_effect_removes', REM_EFF == 44)
+check('listen.anon_unpaired_prod', sum(1 for a in ADDS if a['pair'] == 'anon_unpaired' and a['bucket'] == 'prod') == 88)
+check('listen.global_keydown', GLOBAL_EVENT.get('keydown') == 27)
+check('listen.global_vis', GLOBAL_EVENT.get('visibilitychange') == 9)
+check('listen.global_storage', GLOBAL_EVENT.get('storage') == 4)
+check('listen.global_beforeunload', GLOBAL_EVENT.get('beforeunload') == 1)
+check('listen.global_hashchange', GLOBAL_EVENT.get('hashchange') == 6)
+check('listen.global_resize', GLOBAL_EVENT.get('resize') == 5)
+check('listen.global_scroll', GLOBAL_EVENT.get('scroll') == 3)
+check('listen.events_click', ADD_EVENT.get('click') == 62 and ADD_EVENT.get('keydown') == 38)
+# 옵저버
+check('obs.new', len(OBS_NEW) == 12)
+check('obs.types', dict(OBS_NEW_TYPE) == {'IntersectionObserver': 6, 'MutationObserver': 5, 'ResizeObserver': 1})
+check('obs.buckets', (OBS_NEW_BUCKET.get('prod'), OBS_NEW_BUCKET.get('demo'), OBS_NEW_BUCKET.get('test')) == (8, 3, 1))
+check('obs.observe', len(OBS_OBSERVE) == 11)
+check('obs.unobserve', len(OBS_UNOBSERVE) == 3)
+check('obs.disconnect', len(OBS_DISCONNECT) == 5)
+# rAF
+check('raf.calls', len(RAF) == 20 and len(set((x[0], x[1]) for x in RAF)) == 12)
+check('raf.cancel', len(CAF) == 10 and len(set((x[0], x[1]) for x in CAF)) == 8)
+check('raf.idle_zero', len(RIC) == 0 and len(CIC) == 0)
+# 네트워크·채널
+check('net.ws_new', len(WS_NEW) == 7)
+check('net.ws_buckets', (sum(1 for x in WS_NEW if x[2] == 'prod'), sum(1 for x in WS_NEW if x[2] == 'demo'), sum(1 for x in WS_NEW if x[2] == 'test')) == (3, 1, 3))
+check('net.ws_close', len(WS_CLOSE) == 8)
+check('net.ws_indirect', len(WS_NEW_INDIRECT) == 2 and all(x[0] == 'damon-agent-core' for x in WS_NEW_INDIRECT))
+check('net.eventsource_zero', len(ES_NEW) == 0)
+check('net.broadcast_zero', len(BC_NEW) == 0)
+check('net.messagechannel_zero', len(MC_NEW) == 0)
+check('net.worker_all_ballroom', len(WORKER_NEW) == 4 and all(x[0] == 'ballroom' for x in WORKER_NEW))
+check('net.sw_register', len(SW_REG_CALL) == 1)
+# 객체 URL
+check('url.create_revoke', len(URL_CREATE) == 5 and len(URL_REVOKE) == 5)
+_url_delay = {(r, rel.split('/')[-1]): d for r, rel, ln, d in URL_DELAYS}
+check('url.delays', _url_delay == {('assignment-map', 'BackupPanel.jsx'): '1000ms', ('assignment-map', 'ics.js'): '1000ms',
+                                    ('damon-chat-desk', 'download.ts'): '2000ms', ('spec-studio', 'downloads.ts'): '10000ms',
+                                    ('spec-studio', 'storage.ts'): 'sync'})
+# Web API
+check('clip.lines', len(CLIP) == 20)
+check('clip.files', len(CLIP_FILES) == 11)
+check('clip.fallback_files', len(CLIP_FALLBACK) == 8)
+check('clip.secure_files', len(CLIP_SECURE) == 2)
+check('clip.no_fallback_files', CLIP_NOFALLBACK == ['agent-ball/src/ui/components.tsx', 'damon-chat-desk/src/components/Markdown.tsx', 'spec-studio/apps/web/src/components/DocPanel.tsx'])
+check('open.noopener', len(WIN_OPEN) == 3 and len(WIN_OPEN_NOOPENER) == 3 and len(WIN_OPEN_NOREF) == 2)
+check('postmessage.window', len(POSTMSG_WIN) == 1 and len(POSTMSG_STAR) == 0)
+check('abortcontroller.new', len(ABORT_NEW) == 19 and len(set((x[0], x[1]) for x in ABORT_NEW)) == 16)
+check('history.state', (len(PUSH), len(REPLACE), len(POPSTATE)) == (1, 4, 1))
+check('scrollintoview', (len(SCROLLINTO), len(SCROLLINTO_SMOOTH), len(SCROLLINTO_SMOOTH_GUARDED)) == (10, 3, 1))
+check('matchmedia', (len(MM), len(MM_ADD), len(MM_REM), len(MM_LEGACY)) == (11, 4, 4, 1))
+# 후보·인용
+check('cand.total', len(CANDIDATES) == 63)
+check('cand.p1_zero', _verdict_counts.get('P1', 0) == 0)
+check('cand.p2', _verdict_counts.get('P2', 0) == 4)
+check('cand.p3', _verdict_counts.get('P3', 0) == 10)
+check('cand.fp', _verdict_counts.get('FP', 0) == 49)
+check('cand.cite_bad_zero', CITE_BAD == 0)
+check('cand.evidence_bad_zero', EVID_BAD == 0)
+# 회귀 방지 픽스처
+check('fixture.handler_kind', _handler_kind('() => {}') == ('anon', '') and _handler_kind('onKey') == ('named', 'onKey') and _handler_kind('async function (e) {}') == ('anon', ''))
+check('fixture.target_window', _target_of('window.addEventListener(', 6) == 'window')
+check('fixture.target_document', _target_of('document.addEventListener(', 8) == 'document')
+check('fixture.target_implicit', _target_of('addEventListener(', 0) == 'window')
+check('fixture.target_signal', _target_of('opts.signal?.addEventListener(', 11) == 'AbortSignal')
+check('fixture.target_matchmedia', _target_of('if (mq.addEventListener) mq.addEventListener(', 27) == 'matchMedia')
+check('fixture.decl_skipped', listener_calls("interface X { addEventListener(type: 'a', cb: () => void): void; }", 'addEventListener')[0][4] is False)
+check('fixture.bare_call_kept', listener_calls('addEventListener("scroll", f, { passive: true });', 'addEventListener')[0][4] is True)
+check('fixture.optional_chain', listener_calls('mq.addEventListener?.("change", on);', 'addEventListener')[0][4] is True)
+check('fixture.args_nested', _split_args('"click", () => { f(1, 2); }, { once: true }') == ['"click"', '() => { f(1, 2); }', '{ once: true }'])
+check('fixture.match_close', _match_close('a(b(c)d)e', 1) == 7)
+print(f'[CHECK-TOTAL] {sum(1 for _, ok in _CHECK if ok)}/{len(_CHECK)} True' + (f' | FAILED {[n for n, ok in _CHECK if not ok]}' if any(not ok for _, ok in _CHECK) else ''))
+```
+## 3. 코퍼스와 실측 방법 — 여덟 겹 스캐너
+
+출발점은 EP 71과 같은 코퍼스입니다. 29개 리포의 기본 브랜치 HEAD SHA를 고정하고(29/29 일치), 벤더 출력(`dist`·`coverage`·`node_modules`·`target`·`.min.js`·`public/app/assets/`, `Classy`의 vendored WebRTC 2파일)을 뺀 비벤더 항목 2,739개(파일 2,723·서브모듈 16) 가운데 바이너리를 뺀 텍스트 2,561파일, 코드 1,395파일(298,487줄·원본 12,008,007바이트)을 읽습니다. 그중 DOM·Web API 모집단은 **JS/TS 1,092 + html·astro 81 = 1,173파일**입니다(`.ts` 747·`.js` 123·`.mjs` 101·`.tsx` 98·`.html` 58·`.astro` 23·`.jsx` 22·`.cjs` 1). Vue·Svelte 파일은 0개입니다. 이 코퍼스 수치는 EP 71과 같고, EP 71 글이 더해진 `developjik.dev` 문서 1개와 `ksponco-goldentime` JSON 1줄만 달라졌습니다.
+
+이 글의 실측은 여덟 스캐너로 나뉩니다.
+
+1. **리스너 추출기** — `addEventListener`/`removeEventListener` 호출을 괄호 짝·문자열·중첩 괄호를 존중하는 파서로 잘라 인자(이벤트·핸들러·옵션)를 나눕니다. 옵셔널 체이닝(`mq.addEventListener?.("change", on)`)과 수신자 없는 전역 호출(`addEventListener("scroll", updateProgress, { passive: true })`)을 잡고, TS 인터페이스 메서드 시그니처 6줄(`pwa.ts` 3·`sw.ts` 3)과 테스트 mock 클래스의 메서드 정의 1줄은 선언으로 분류해 **7줄을 스킵**합니다. 그 결과 호출은 258개입니다.
+2. **대상·옵션·짝 분류기** — 호출 앞 수신자 식으로 대상(element·document·window·AbortSignal·matchMedia·visualViewport·serviceWorker·other)을 가르고, 옵션 인자에서 `once`·`signal`·`passive: true|false`·`capture`/`true`를 셉니다. 짝은 ① `signal` ② `once` ③ 같은 파일의 `removeEventListener`가 같은 핸들러 이름을 참조(named 제거) ④ 익명·명명 미짝으로 분류합니다.
+3. **useEffect 범위 판정** — `useEffect(` 호출의 괄호 범위를 짝 맞춰 구해, 그 안의 리스너 등록(`in_effect`)과 effect 본문의 `return () =>` cleanup 유무(`effect_cleanup`), effect 안의 `removeEventListener`를 셉니다.
+4. **옵저버·rAF** — `new MutationObserver|IntersectionObserver|ResizeObserver`(와 `new win.MutationObserver`) 생성, `.observe`·`.unobserve`·`.disconnect`(테스트 버킷·`tracker.observe` 같은 비관찰자 호출 제외), `requestAnimationFrame`/`cancelAnimationFrame`·`requestIdleCallback`/`cancelIdleCallback`을 셉니다.
+5. **네트워크·채널** — `new WebSocket(` 리터럴과 간접 생성(`new WS(`), ws 변수의 `.close()`, `new EventSource`·`new BroadcastChannel`·`new MessageChannel`·`new Worker`·`serviceWorker.register`를 셉니다.
+6. **객체 URL** — `URL.createObjectURL` 위치마다 뒤 12줄 안의 `revokeObjectURL` 줄에서 `setTimeout(..., N)` 지연을 읽어 `1000ms`·`sync`·`missing`으로 분류합니다.
+7. **Web API** — `navigator.clipboard` 줄·파일과 `execCommand` 폴백·`isSecureContext`, `window.open`의 `noopener`/`noreferrer`, window·parent·contentWindow `postMessage`와 와일드카드 `"*"`, `history.pushState`·`replaceState`·`popstate`, `scrollIntoView`와 `behavior: 'smooth'`·reduced-motion 가드, `matchMedia` change add/remove·legacy `addListener`, `new AbortController`를 셉니다. 주석 줄(`//`·`*`·`<!--`)은 건너뜁니다.
+8. **후보 판정** — 63건을 `(판정, repo, rel, 줄, 줄 토큰, 메모)`으로 고정하고 `[CITE]`·`[EVIDENCE]`로 실존을 다시 확인합니다.
+
+## 4. 리스너 등록·해제 — 258 vs 64, 짝 92(35.7%)
+
+`addEventListener`는 **258개**(78파일·18리포), `removeEventListener`는 **64개**(40파일·10리포)입니다. 등록:해제 비율이 4.0:1이지만, 비율만 보면 오해합니다 — 등록의 3분의 1 이상(92개·35.7%)은 `removeEventListener`가 아니라 `{ once: true }`(24)나 `{ signal }`(10)로, 또는 named 핸들러 제거(58)로 짝이 맞고, 미짝 166개 중 134개는 익명 핸들러입니다.
+
+| 짝 분류 | 수 | 비고 |
+| --- | ---: | --- |
+| named 핸들러 제거 | **58** | 같은 파일 `removeEventListener`가 같은 핸들러 이름을 참조 — assignment-map 18·spec-studio 10·damon-chat-desk 9·agent-lounge 8·skelekit 8·ksponco 2·agent-ball 1·confluence-export-desktop 1·damon-agent-core 1 |
+| `{ once: true }` | **24** | skelekit 12(에셋 로더 3벌) · damon-agent-core 3(client.mjs open 2·main.mjs transitionend 1) · agent-ui-guard 2·livesay 2·streamscope 2·damon-chat-desk 1·ksponco 1·mcp-dual 1 |
+| `{ signal }` | **10** | 전부 `developjik.dev` — `BookStage.astro` 6(pointer 4·wheel·visibilitychange) + `posts/[...slug].astro` 4(scroll·resize ×2) |
+| 익명 미짝 | **134** | 프로덕션 88·데모 45·테스트 1 — damon-agent-core 55·developjik.dev 19·agent-eye 16·damon-chat-desk 10·agent-ui-guard 9·livesay 6·streamscope 6·skelekit 4·Classy 3·ballroom 3·나머지 3 |
+| 명명 미짝 | **32** | developjik.dev 11(`astro:page-load` init 함수) · skelekit 8 · damon-agent-core 7 · agent-ui-guard 2 · streamscope 2 · ballroom 1 · notify-action-hub 1 |
+
+리포별 등록·해제는 이렇습니다(18개 리포에만 등록이 있고, 나머지 11개 리포는 DOM 리스너 0개입니다 — `agentleak`·`confluence-studio`·`developjik`·아카이브 2·`harness-bench`·`homebrew-tap`·`plugin`·`plugin-tools`·`proofshot`·`sqlite-graph-mcp`).
+
+| 리포 | add | remove | 등록의 성격 |
+| --- | ---: | ---: | --- |
+| `damon-agent-core` | **66** | 1 | 단일 HTML UI `src/ui.html` 38 · 문서 사이트 `sites/assets/js/main.mjs` 20 · npm 클라이언트 `npm/client.mjs` 8 — 전부 문서 수명 부트스트랩(+ `removeEventListener("focus", stopFlashTitle)` 1) |
+| `developjik.dev` | **40** | 0 | Astro 컴포넌트 8파일 — `signal` 10개(`AbortController` 2)와 `astro:before-swap` 정리 훅, 나머지는 `astro:page-load`·`DOMContentLoaded`·문서 단위 가드(`__paletteBound` 등) |
+| `skelekit` | **32** | 10 | 게임 루프·입력·에셋 로더 3벌(template·grave-dash·oppboard) — `cleanup()`·MutationObserver·`{ once: true }` 12 |
+| `damon-chat-desk` | **20** | 10 | React 컴포넌트 8쌍 + `viewport.ts` 2쌍 + PWA/ServiceWorker 10(페이지 수명) |
+| `assignment-map` | **18** | **18** | React effect 9쌍(`useEffect` cleanup) — 등록=해제 |
+| `agent-eye` | 16 | 0 | 전부 데모 페이지 생성기 `src/demo/pages.ts` — 생성한 버튼 요소에 건 리스너(요소와 함께 GC) |
+| `agent-ui-guard` | 13 | 0 | 데모 HTML 10 + Playwright 런타임 `src/runtime.ts` 3(idempotent 설치, 페이지 수명) |
+| `spec-studio` | **10** | **10** | React effect — `App.tsx` 4(paste·drag 3) + `CanvasStage` 3(드래그) + 모달·TopBar 3 |
+| `streamscope` | 10 | 2 | 패널 HTML 템플릿 6 + 데모 HTML 2 + `AbortSignal` `{ once: true }` 2 |
+| `agent-lounge` | 9 | 8 | React effect 6쌍 + `useTheme.ts` `matchMedia` 2쌍 + `join.js` 위임 1 |
+| `livesay` | 8 | 0 | 탐침 `src/probe/runtime.ts` 3(페이지 수명) + 데모 5 |
+| `ballroom` | 4 | 0 | `public/index.html` 4 — 렌더마다 새로 만드는 버튼 2·정적 버튼 2 |
+| `Classy` | 3 | 0 | 3파일 `DOMContentLoaded` — 페이지 수명 |
+| `ksponco-goldentime` | **3** | **3** | React 훅 2쌍(`visibilitychange`) + `AbortSignal` `once` 1 |
+| `agent-ball` | 2 | 1 | React effect 1쌍(`keydown`) + 테스트 1 |
+| `notify-action-hub` | 2 | 0 | `site.js` — 문서 위임 click·`DOMContentLoaded` |
+| `confluence-export-desktop` | **1** | **1** | `store.tsx` `matchMedia` change 쌍 |
+| `mcp-dual` | 1 | 0 | `options.signal.addEventListener("abort", …, { once: true })` |
+
+`removeEventListener` 64개의 모양을 나누면 — **44개가 `useEffect` cleanup 안**이고 20개가 함수형 정리(`cleanup()`·`stop()`·`close()`·`trackViewport` 반환 등)입니다. 반대로 미짝인 쪽의 다수는 **일부러 페이지 수명**입니다: `ui.html`·`main.mjs`의 리스너는 단일 문서가 살아 있는 동안만 필요하고, `agent-eye` 데모는 버튼 요소를 만들며 그 요소에 리스너를 달아 요소가 DOM에서 떨어지면 함께 GC됩니다. 다만 익명 미짝 134개 중 프로덕션 88개를 다 "페이지 수명"으로 넘기면 안 되는 것도 분명합니다 — `developjik.dev` 19개 중 `Giscus.astro`·`BaseLayout.astro`의 테마 버튼·메뉴 링크·페이지 단위 키 핸들러는 새 DOM 요소에 다시 붙는 패턴이고, `BaseLayout.astro`의 관찰자만 disconnect가 빠져 있습니다(§7).
+
+## 5. 대상·이벤트·옵션 — element 124·document 58·window 46, once 24·signal 10·passive 8
+
+| 대상 | 수 | 대표 |
+| --- | ---: | --- |
+| element(버튼·input·canvas·ws·worker 등) | **124** | `ui.html` 38·`agent-eye/src/demo/pages.ts` 16·`skelekit` 게임·에셋 |
+| document | **58** | `keydown`·`visibilitychange`·`click` 위임·`astro:page-load` |
+| window | **46** | `keydown` 27·`resize` 5·`scroll` 3·암시적 전역 9(`main.mjs:370`·`:371`) |
+| other(ws·container·worker·target 등) | 13 | `pwa.ts`(registration·worker·container), `npm/client.mjs`(ws), `sw.ts`(sw) |
+| AbortSignal | 6 | `opts.signal?.addEventListener('abort', …, { once: true })` — `daemon.ts:835`·`parking.ts:54`·`fixtures.ts:49`·`replay.ts:83`·`http.ts:322`·`agent-ball` 테스트 |
+| serviceWorker | 5 | `damon-chat-desk` `pwa.ts`·`sw.ts` |
+| matchMedia | 4 | `useTheme.ts` 2(옵셔널)·`Opportunities.jsx:144`·`store.tsx:133` |
+| visualViewport | 2 | `damon-chat-desk/src/lib/viewport.ts:65`·`:66` |
+
+| 옵션 | 수 | 위치 |
+| --- | ---: | --- |
+| `{ once: true }` | **24** | skelekit `assets.ts` 4종 ×3벌 = 12 · `npm/client.mjs:454`·`:455`(open·error) · `main.mjs:403`(transitionend) · `agent-ui-guard/src/runtime.ts:370`·`:374`(DOMContentLoaded) · `livesay` 2 · `streamscope` 2 · `daemon.ts:835` · `parking.ts:54` · `mcp-dual/src/http.ts:322` |
+| `{ signal }` | **10** | `BookStage.astro:197`·`:202`·`:203`·`:213`·`:221`·`:237` + `posts/[...slug].astro:216`·`:217`·`:263`·`:264` |
+| `passive: true` | **6** | `main.mjs:370`·`:371`(scroll·resize) + `posts/[...slug].astro` 4(scroll·resize) |
+| `passive: false` | **2** | `BookStage.astro:215`(wheel — `preventDefault` 필요) · `game.ts:200`(touchstart — `preventDefault` 필요) |
+| `capture: true` | **1** | `livesay/src/probe/runtime.ts:400`(focusin 탐침) |
+
+이벤트 분포는 `click` 62 · `keydown` 38 · `error` 10 · `input` 10 · `visibilitychange` 9 · `astro:page-load` 8 · `change` 8 · `DOMContentLoaded` 7 · `abort` 6 · `hashchange` 6 · `mousedown` 6 · `resize` 6 · `scroll` 6 · `pointerdown` 5 · `storage` 4 · 나머지 25종입니다. 전역(window+document) 리스너는 104개(40.3%)이고, 그 분포는 `keydown` 27 · `visibilitychange` 9 · `astro:page-load` 8 · `DOMContentLoaded` 7 · `hashchange` 6 · `click` 5 · `mousedown` 5 · `resize` 5 · `storage` 4 · `astro:before-swap` 3 · `scroll` 3 · `beforeunload` 1 · `popstate` 1 · `pagehide` 1 · `blur` 1 · `focus` 1 · `focusin` 1 · `paste` 1 · `dragover` 1 · `dragleave` 1 · `drop` 1 · `selectionchange` 1 · `readystatechange` 1 · `error` 1 · `unhandledrejection` 1 · `pointermove` 1 · `pointerup` 1 · `pointercancel` 1 · `NOTES_EVENT` 1 · `STAR_EVENT` 1 · `EVENT` 3입니다.
+
+전역 핸들러의 품질을 네 갈래로 나눠 보면 이렇습니다.
+
+- **키보드 단축키는 입력 중을 가려서 듣는다.** `assignment-map/web/src/views/Opportunities.jsx:410`은 `TEXTAREA`·`SELECT`·체크박스가 아닌 `INPUT`이면 `typing`으로 보고 `:427`에서 단축키를 멈춥니다(체크박스는 입력이 아니라고 주석까지 달았습니다). `CommandPalette.astro:208`도 `isTyping`으로 `input`·`textarea`·`select`·`contentEditable`을 거릅니다. `agent-ball/src/ui/App.tsx:34`은 `INPUT`/`contentEditable`만 검사하고 `agent-lounge`의 `RoomView.tsx:60`·`ConfirmDialog.tsx:80`·`damon-chat-desk` 모달들은 Esc만 다룹니다.
+- **`storage` 이벤트는 다중 탭 동기화의 정석대로 쓴다.** `assignment-map` 4파일(`starred.js:47`·`guideProgress.js:42`·`statuses.js:102`·`useNotes.js:10`)이 `storage`를 듣고 같은 탭은 커스텀 이벤트(`EVENT`·`STAR_EVENT`·`NOTES_EVENT`)로 동기화하며 cleanup에서 둘 다 해제합니다.
+- **`visibilitychange` 9개는 7개가 React 훅의 폴링 절약**입니다 — `useParking.ts:68`·`useRecent.ts:62`·`useWorkspace.ts:272`·`freshness.js:13`·`BookStage.astro:237`. 나머지 2개(`ui.html:1728`·`:4002`)는 단일 문서에서 제목 깜빡임·스트리밍 공개를 멈추는 용도입니다.
+- **`beforeunload`는 `ui.html:5656` 한 곳** — 에이전트가 일하는 중 탭을 닫으면 턴이 끊긴다는 이유를 주석에 적었고 `busy`일 때만 `preventDefault`를 부릅니다.
+
+## 6. useEffect 정리 — 44/44, React 쪽은 빠짐없다
+
+이 코퍼스에서 가장 반가운 숫자입니다. `useEffect` 안에서 `addEventListener`를 부르는 호출은 **44개(30파일)** 이고, 그 44개 전부가 같은 effect 안에 cleanup 반환(`return () => …`)을 갖고 있습니다. effect 안의 `removeEventListener`도 정확히 **44개**입니다. 44개 모두 프로덕션·named 핸들러이고, 대상별로는 window 25·document 15·matchMedia 4, 이벤트로는 keydown 14·mousedown 4·change 4·visibilitychange 4·storage 4·커스텀 `EVENT` 3·hashchange 2·popstate 1·resize 1·`STAR_EVENT` 1·`NOTES_EVENT` 1·paste 1·dragover 1·dragleave 1·drop 1입니다.
+
+| 파일 | 이벤트 | cleanup |
+| --- | --- | --- |
+| `spec-studio/apps/web/src/App.tsx:316`~`:319` | window `paste`·`dragover`·`dragleave`·`drop` | `:320`~`:325` 4개를 같은 핸들러로 제거 |
+| `spec-studio` `OutputModal.tsx:88`·`PublishModal.tsx:111`·`TopBar.tsx:140` | window `keydown`·`keydown`·`click` | 각 `:89`·`:112`·`:141` |
+| `assignment-map` `App.jsx:32`·`:56`, `BackupPanel.jsx:28`, `FilterPopover.jsx:27`, `StrategyCopy.jsx:25`, `Opportunities.jsx:213`·`:476` | `hashchange`·`keydown`·`mousedown` | 다음 줄 `return () => window.removeEventListener(…)` |
+| `assignment-map` `starred.js:46`~`:47`·`guideProgress.js:41`~`:42`·`statuses.js:100`~`:102`·`useNotes.js:9`~`:10` | `EVENT`/`storage` | `return`에서 같은 2~3개 해제 |
+| `assignment-map` `freshness.js:13` | document `visibilitychange`(+`setInterval`) | `:14` `clearInterval` + 제거 |
+| `assignment-map` `Opportunities.jsx:144` | matchMedia `change`(+구형 `addListener` 폴백) | `:147` |
+| `agent-lounge` `App.tsx:55`·`Composer.tsx:99`·`ConfirmDialog.tsx:80`·`MessageRow.tsx:45`·`RoomView.tsx:60`·`useWorkspace.ts:272` | `popstate`·`resize`·`keydown`·`mousedown`·`keydown`·`visibilitychange` | 각각 같은 effect에서 제거(+ rAF 취소) |
+| `agent-lounge` `useTheme.ts:37`·`:62` | `mq.addEventListener?.("change", …)` | `:38`·`:63` `mq.removeEventListener?.` |
+| `damon-chat-desk` `App.tsx:159`, `CommandPalette.tsx:51`, `ConnectPanel.tsx:44`, `RoutePicker.tsx:28`~`:29`, `SessionList.tsx:74`~`:75` | document `keydown`·`mousedown` | 같은 effect cleanup |
+| `ksponco-goldentime` `useParking.ts:68`·`useRecent.ts:62` | `visibilitychange` | `:75`·`:63` (요청 abort·interval 해제 포함) |
+| `agent-ball` `App.tsx:40` | window `keydown` | `:41` |
+| `confluence-export-desktop` `store.tsx:133` | matchMedia `change` | `:134` |
+
+`spec-studio` App의 4개를 한 effect에서 잡고 한 cleanup에서 4개를 그대로 놓는 패턴, `assignment-map`의 `useEffect(() => { … return () => { … } }, [])` 9쌍, `useWorkspace.ts:272`의 `cancelled` 플래그까지 — StrictMode 이중 마운트나 빠른 언마운트에서도 새는 곳이 없습니다. 예외는 `CanvasStage.tsx:105`~`:107` 하나입니다 — `pointerdown` 핸들러 안에서 드래그가 시작될 때 window에 3개를 걸고 `finish()`에서만 지우므로, 드래그 도중 언마운트되면 cleanup이 없습니다(P3).
+
+## 7. 옵저버 — 생성 12 vs disconnect 5
+
+옵저버 생성은 **12개** — `IntersectionObserver` 6·`MutationObserver` 5·`ResizeObserver` 1(프로덕션 8·데모 3·테스트 픽스처 1)입니다. `.observe` 11·`.unobserve` 3·`.disconnect` 5입니다.
+
+| 위치 | 종류 | observe | 정리 | 판정 |
+| --- | --- | --- | --- | --- |
+| `developjik.dev/src/components/BookStage.astro:227` | IntersectionObserver | `:233` | `ro.disconnect()` `:259` | 정리 훅에 포함 |
+| `developjik.dev/src/layouts/BaseLayout.astro:124` | IntersectionObserver | `:138` (`unobserve` `:129`) | **없음** | **P3** — `astro:page-load`마다 새 관찰자 |
+| `damon-agent-core/sites/assets/js/main.mjs:398` | IntersectionObserver | `:408` | `unobserve` `:405`만 | 페이지 수명 문서 관찰자(정당) |
+| `damon-agent-core/sites/assets/js/main.mjs:420` | IntersectionObserver | `:427` | `io.disconnect()` `:423` | 첫 교차에서 스스로 끊음 |
+| `damon-agent-core/sites/assets/js/main.mjs:1233` | ResizeObserver | `:1239` | 없음 | 페이지 수명 문서 관찰자(정당) |
+| `confluence-studio/docs/index.html:393` | IntersectionObserver | `:396` | `unobserve` `:394`만 | 정적 문서 페이지(정당) |
+| `agent-ui-guard/src/runtime.ts:331` | MutationObserver | `:335` | 없음 | Playwright 계측기 — idempotent 설치, 페이지 수명(정당) |
+| `livesay/src/probe/runtime.ts:373` | MutationObserver(`win.MutationObserver`) | `:376` | 없음 | 탐침 — 전역 1회 설치(`:145`), 페이지 수명(정당) |
+| `skelekit/apps/grave-dash/src/main.ts:70`·`:145` | MutationObserver | `:76`·`:151` | `obs.disconnect()` `:73`·`:148` | 화면이 DOM에서 떨어지면 스스로 끊음 |
+| `skelekit/apps/oppboard/src/views/board.ts:439` | MutationObserver | `:443` | `observer.disconnect()` `:435` | 화면 이탈 감지 cleanup |
+| `proofshot/test/scenes.test.ts:29` | IntersectionObserver | (픽스처 HTML) | — | 테스트 픽스처 |
+
+관찰자 11개(테스트 제외) 중 disconnect가 있는 건 5개, `unobserve`만 있는 건 3개(정적 문서 2 + BaseLayout 1)입니다. disconnect 없는 6개 중 5개는 문서·계측기 수명 내내 사는 것이 맞습니다 — `agent-ui-guard/src/runtime.ts:51`의 `if (window.__AGENT_UI_GUARD__) return;`(idempotent 설치)와 `livesay/src/probe/runtime.ts:145`의 `if (globalRef.__livesayProbe) return …`으로 두 번째 주입을 막습니다. **남는 1개가 `BaseLayout.astro:124`의 scroll-reveal 관찰자**입니다. `initBehaviors()`(`:62`)는 `document.addEventListener('astro:page-load', initBehaviors)`(`:145`)로 내비게이션마다 불리는데, 관찰자는 intersecting된 요소만 `unobserve`(`:129`)하고 페이지 전환(`astro:before-swap`)에서 `io.disconnect()`를 부르지 않습니다. `el.dataset.revealObserved = '1'`(`:136`) 가드는 같은 요소 중복만 막고, 전환으로 떨어져 나간 이전 페이지 요소를 쥔 관찰자는 그대로 남습니다 — 내비게이션마다 하나씩. `BookStage.astro:259`가 `ro.disconnect()`를 부르고 `:272`에서 `astro:before-swap` 정리 훅을 거는 것과 정확히 대조됩니다.
+
+## 8. rAF·idle — 20 vs cancel 10
+
+`requestAnimationFrame` 20개(12파일)에 `cancelAnimationFrame` 10개(8파일), `requestIdleCallback`·`cancelIdleCallback`은 0개입니다. rAF 호출은 `skelekit` 10(루프 3벌 × 3 + `board.ts` 1), `developjik.dev` 5, `damon-agent-core` 3, `agent-lounge` 1, `damon-chat-desk` 1이고, 취소는 `skelekit` 3(루프 3벌), `agent-lounge` 2, `damon-agent-core` 2, `damon-chat-desk` 2, `developjik.dev` 1입니다.
+
+- **게임 루프 3벌(`skelekit/apps/*/core/loop.ts`)은 교과서적입니다.** `start()`는 `if (_running) return;`(`:76`)로 이중 시작을 막고 `requestAnimationFrame(tick)`(`:82`), `tick` 끝에서 다시 `requestAnimationFrame(tick)`(`:71`), 일시정지 중에도 프레임을 잇고(`:47`), `stop()`은 `cancelAnimationFrame(rafId)`(`:87`)로 끊습니다. `MAX_DEBT_MS = 250`(`:33`)로 spiral-of-death를 막고요.
+- **한 프레임 합치기(coalescing) 패턴이 세 곳** — `damon-chat-desk/src/lib/viewport.ts:62`~`:63`(visualViewport resize/scroll → `cancelAnimationFrame` 후 `requestAnimationFrame`), `agent-lounge/web/src/components/Composer.tsx:96`~`:97`(resize → textarea 높이 재기, cleanup에서 `cancelAnimationFrame` `:102`), `developjik.dev/src/pages/posts/[...slug].astro:214`·`:261`(`if (!raf) raf = requestAnimationFrame(update)` — 읽기 진행 바·ToC 스파이). `ui.html:1653`의 `renderQueued`도 같은 방식입니다.
+- **탭이 숨으면 프레임을 멈춥니다** — `damon-agent-core/sites/assets/js/main.mjs:1300`~`:1308`은 `document.hidden`이면 `running = false` + `cancelAnimationFrame(raf)`, 돌아오면 `clock.getDelta()`로 공백을 버리고 재개합니다. `BookStage.astro:242`는 `!visible || !pageActive || disposed`일 때 렌더를 건너뜁니다(IntersectionObserver + visibilitychange 이중 게이트).
+- **취소가 없는 1곳은 `developjik.dev/src/pages/index.astro:208`** — 홈 카운터의 700ms rAF 체인(`step` `:203`)은 끝나면 스스로 멈추지만, 도중에 ClientRouter로 다른 페이지로 떠나면 detached된 `el`에 최대 0.7초 동안 프레임이 계속 돕니다(P3). 700ms라 피해는 작습니다.
+- **`requestIdleCallback`은 0개** — 백그라운드 작업을 굳이 idle에 미루는 곳이 없습니다(작은 코퍼스라면 합리적).
+
+## 9. WebSocket·채널·ServiceWorker — 7 vs close 8
+
+소켓은 세 리포에만 있습니다. `new WebSocket` 리터럴 **7개**(프로덕션 3·데모 1·테스트 3) + 간접 생성 **2개**(`damon-agent-core/npm/client.mjs:479`·`:536`의 `new WS(wsUrl)` — `WS`는 주입 또는 `globalThis.WebSocket`, `:77`·`:526`)입니다.
+
+| 위치 | 종류 | 생성 | 닫기 |
+| --- | --- | --- | --- |
+| `damon-agent-core/src/relay-client.js:696` | 릴레이 WebSocket | `new WebSocket(base + "/connect?name=…")` | `fail()` `:675` `state.ws.close()`, `api.close()` `:658` — `:723` `ws.onclose → fail` |
+| `damon-agent-core/src/ui.html:1895` | 데몬 직결 WebSocket | `new WebSocket(wsUrl(ticket))` | 소켓이 `onclose`(`:1944`)로 닫히면 `ws = null`, 대기 중 요청 전부 reject(`:1952`), `scheduleReconnect()`(`:1975`, backoff ×2 최대 10초) |
+| `damon-chat-desk/src/lib/rpc.ts:401` | 소켓 팩토리 | `new WebSocket(url)` | `close()` `:360`이 `onclose`·`onmessage`·`onerror`를 null로 만든 뒤 `socket.close()` `:368` |
+| `damon-agent-core/npm/client.mjs:454`~`:455`·`:465`·`:560` | npm 클라이언트 | `new WS(...)` `:479`·`:536` | `openSocket` 10초 타임아웃 시 `ws.close()` `:452`, `io.close` `:465`, `relayIo.markDown` `:560` — `:586`~`:587` close·error → `markDown` |
+| `agent-ui-guard/demo/websocket.ts:7` | 로컬 데모 HTML | `new WebSocket(location.origin… + '/stream')` | 페이지 수명 — 서버가 `socket.terminate()`로 정리(`:23`) |
+| `agent-ui-guard/e2e/websocket.spec.ts:41`·`:44`·`:53` | e2e 테스트 | 3개 | 테스트 내 close — `:41` 만 검출됨 |
+
+`.close()` 검출은 **8줄**입니다 — `rpc.ts:368`, `relay-client.js:658`·`:675`, `npm/client.mjs:452`·`:465`·`:560`, e2e `:41`, `proofshot/examples/livesay-pack/run.mjs:81`. 재연결을 위해 스스로 먼저 닫았는지가 아니라 **닫힌 소켓의 콜백을 끊었는지**가 핵심인데, `rpc.ts:365`~`:368`이 그 순서(`onclose = null` → `socket.close()`)를 정확히 지킵니다. `ui.html`은 `onclose`에서 `ws = null`·pending 전부 reject·`invalidatePickerCaches()`까지 하고 재연결 타이머는 하나만 유지합니다(`reconnectTimer` 가드 `:1976`).
+
+**없는 것도 숫자입니다** — `new EventSource` 0, `new BroadcastChannel` 0, `new MessageChannel` 0, `new Worker`/`new SharedWorker` 0. 검출된 `new Worker(` 4줄은 전부 `ballroom`의 `Worker` 클래스(`src/worker/loop.ts:76`의 `export class Worker`, `src/worker/cli.ts:91`)로 웹 워커가 아닙니다. `BroadcastChannel`은 블로그 글(`developjik.dev`의 `broadcast-channel-api.mdx`)에만 있고 코드에는 없습니다. ServiceWorker는 `damon-chat-desk` 한 곳 — `src/main.tsx:16`이 프로덕션에서만 `registerShell(shell, …)`을 부르고, `pwa.ts:128`의 `container.register(sw.js)`, `sw.ts:113`·`:123`·`:132`·`:137`의 install·activate·message·fetch 리스너 4개, `pwa.ts:111`·`:114`·`:126`·`:133`·`:146`·`:150`의 updatefound·statechange·controllerchange·visibilitychange·online·offline 리스너 6개가 있습니다. `pwa.ts` 리스너들은 **부팅 때 한 번(`main.tsx:13`~`:16`)만** 불려 정리 대상이 아닙니다(정당) — 다만 `setInterval(check, 1800e3)`(`:132`)에 id가 저장되지 않아 중지 수단은 없습니다(30분 주기라 무해).
+
+## 10. 객체 URL — 5/5, 해제 지연이 갈린다
+
+`URL.createObjectURL` 5개와 `URL.revokeObjectURL` 5개는 빠짐없이 짝이 맞습니다 — 누수가 0입니다. 그런데 **해제를 언제 하느냐**가 5곳 중 4곳과 1곳으로 갈립니다.
+
+| 위치 | 파일 | 해제 지연 | 비고 |
+| --- | --- | ---: | --- |
+| `assignment-map/web/src/components/BackupPanel.jsx:42` | JSON 백업 | `:49` `setTimeout(…, 1000)` | 1초 |
+| `assignment-map/web/src/lib/ics.js:148` | `.ics` 캘린더 | `:155` `setTimeout(…, 1000)` | 1초 |
+| `damon-chat-desk/src/lib/download.ts:11` | 대화 내보내기 | `:20` `setTimeout(…, 2000)` | 2초, `anchor.rel = 'noopener'`( `:15`) |
+| `spec-studio/apps/web/src/model/downloads.ts:12` | 파일 내보내기 | `:20` `window.setTimeout(…, 10_000)` | 10초 |
+| `spec-studio/apps/web/src/model/storage.ts:67` | 프로젝트 번들 | `:75` **즉시 `URL.revokeObjectURL(url)`** | **P3** — 같은 리포 `downloads.ts:20`은 10초 |
+
+브라우저는 `anchor.click()` 뒤 blob URL을 비동기로 읽기 시작하므로, 클릭과 같은 tick에 `revokeObjectURL`을 부르면 Firefox·Safari 일부에서 다운로드가 끊길 수 있습니다. 같은 코퍼스의 나머지 4곳이 1~10초를 기다리는 이유입니다 — `spec-studio` 안에서도 `downloads.ts:20`과 `storage.ts:75`가 서로 다른 규칙을 씁니다(P3, §15 (1)).
+
+## 11. 클립보드·window.open·postMessage
+
+**`navigator.clipboard`는 11파일 20줄**입니다 — `agent-ball/src/ui/components.tsx`, `agent-lounge/public/join-assets/join.js`, `agent-lounge/web/src/lib/browserClipboard.ts`, `assignment-map/web/src/lib/clipboard.js`, `damon-agent-core/sites/assets/js/main.mjs`, `damon-agent-core/src/ui.html`(5줄), `damon-chat-desk/src/components/Markdown.tsx`, `damon-chat-desk/src/lib/download.ts`, `developjik.dev/src/pages/posts/[...slug].astro`, `notify-action-hub/site/assets/site.js`, `spec-studio/apps/web/src/components/DocPanel.tsx`입니다.
+
+| 갈래 | 파일 | 내용 |
+| --- | ---: | --- |
+| `execCommand` 폴백 있음 | **8** | `browserClipboard.ts:12`·`clipboard.js:19`·`join.js:16`·`download.ts:35`·`site.js`·`main.mjs:327`·`ui.html:5409`(`fallbackCopy`)·`posts/[...slug].astro:283` — 비보안 컨텍스트·거부 시 textarea로 내려감 |
+| `isSecureContext` 확인 | **2** | `ui.html:1096`·`:5405`, `site.js:31` — 보안 컨텍스트일 때만 Clipboard API |
+| 폴백 없음 | **3** | **`agent-ball/src/ui/components.tsx:179`**(실패해도 `setCopied(true)` — P2) · **`damon-chat-desk/src/components/Markdown.tsx:190`**(옵셔널 체인이 통째로 단락돼 조용히 무동작 — P3) · `spec-studio` `DocPanel.tsx:740`(catch에서 `window.alert`로 실패를 알림 — 표면화는 됨) |
+
+`developjik.dev` 글의 코드 복사(`posts/[...slug].astro:281`)는 `catch`에서 textarea+`execCommand`로 폴백하고(`:283`~`:289`), 링크 복사(`:313`)는 실패 시 `window.prompt`로 URL을 띄웁니다. `damon-agent-core/src/ui.html`은 클립보드 경로가 5줄인데 네 갈래로 다릅니다 — `:1097`은 `.catch(function() {})`, `:5405`~`:5406`은 보안 컨텍스트+폴백, `:3779`은 **동기 try/catch만** 두고 반환 Promise를 버립니다(P2).
+
+**`window.open` 3곳은 3/3 `noopener`** 입니다 — `assignment-map/web/src/views/Opportunities.jsx:472`의 `'noopener'`, `skelekit/apps/oppboard/src/views/board.ts:282`·`:410`의 `'noopener,noreferrer'`(2개 `noreferrer`). `_blank`로 여는 곳은 이 3곳뿐이고 `rel` 없는 창은 0개입니다. `Giscus.astro:55`의 `contentWindow?.postMessage(…, 'https://giscus.app')`는 `targetOrigin`을 명시했고, 와일드카드 `"*"`는 0개입니다. `postMessage` 검출 4줄 중 나머지 3줄은 웹 `window.postMessage`가 아닙니다 — `damon-chat-desk/src/lib/pwa.ts:73`의 `this.waiting.postMessage(…)`(ServiceWorker로 보내는 워커 메시지), `spec-studio/apps/daemon/src/keychain.ts:81`·`apps/desktop/src/main/daemon.ts:109`(Electron utilityProcess parentPort IPC)입니다. `ballroom`의 `postMessage(...)` 20여 줄은 방 내부 API 메서드라 제외했습니다.
+
+## 12. history·scrollIntoView·matchMedia
+
+- **history** — `pushState` 1·`replaceState` 4·`popstate` 리스너 1입니다. `agent-lounge/web/src/App.tsx:62`가 `pushState`를 부르고 `:55`의 `window.addEventListener("popstate", onPop)`가 뒤로 가기를 받습니다(같은 파일 `:76`의 `replaceState`는 루트 초기화). 나머지 `replaceState`는 `assignment-map/web/src/lib/hash.js:31`, `ksponco-goldentime/src/main.tsx:66`, `spec-studio/apps/web/src/App.tsx:615` — 모두 쿼리스트링·해시를 URL에 미러링하는 용도로, `popstate`/`hashchange` 리스너(`assignment-map` 6곳·`skelekit` 3곳)와 짝이 맞습니다.
+- **scrollIntoView 10개** — 이 중 `behavior: 'smooth'`는 3곳입니다: `damon-agent-core/sites/assets/js/main.mjs:1227`(`reduced ? "auto" : "smooth"` — reduced-motion 가드 있음), `agent-lounge/web/src/components/ChatFeed.tsx:66`, `spec-studio/apps/web/src/components/DocPanel.tsx:245`(둘 다 `'smooth'` 고정 — P3). `reduced-motion` 가드를 가진 건 3곳 중 1곳뿐입니다. 나머지 7곳은 기본(즉시) 이동이며, `Opportunities.jsx:483`은 커서 이동마다 `block: 'nearest'`로 최소 스크롤을 합니다.
+- **matchMedia 11줄** — `change` 리스너 add 4·remove 4(짝 4/4), 구형 `addListener` 폴백 1(`Opportunities.jsx:145`, removeListener 폴백 `:148`)입니다. 나머지 7줄은 `.matches` 일회성 조회(`prefers-reduced-motion`·`max-width: 768px` 등)입니다. `prefers-reduced-motion`을 읽는 곳은 `main.mjs:377`·`:390`·`:413`, `ui.html:1656`, `BookStage.astro:107`, `index.astro:198` 6곳입니다.
+- **`new AbortController` 19개**(16파일·9리포, 프로덕션 13·데모 1·테스트 5) — EP 50이 코퍼스 전체에서 `AbortController` 13을 셌던 스냅샷 이후 `ksponco-goldentime`(5)·`damon-chat-desk`(4)·`mcp-dual`(3)이 늘었습니다. 그중 **리스너 해제에 `signal`을 쓰는 곳은 `developjik.dev` 2개(`BookStage.astro:179`·`posts/[...slug].astro:192`)뿐**이고, 나머지는 `fetch` 취소(`daemon.ts:1559`·`useParking.ts:31`·`parking.ts:45`·`mcp-dual` 등)에 씁니다.
+
+## 13. 리포별 요약
+
+| 리포 | add | remove | 옵저버 | rAF | cAF | WS | 객체 URL | clipboard |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `damon-agent-core` | 66 | 1 | 3 | 3 | 2 | 2 | 0 | 2 |
+| `developjik.dev` | 40 | 0 | 2 | 5 | 1 | 0 | 0 | 1 |
+| `skelekit` | 32 | 10 | 3 | 10 | 3 | 0 | 0 | 0 |
+| `damon-chat-desk` | 20 | 10 | 0 | 1 | 2 | 1 | 1 | 2 |
+| `assignment-map` | 18 | 18 | 0 | 0 | 0 | 0 | 2 | 1 |
+| `agent-eye` | 16 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `agent-ui-guard` | 13 | 0 | 1 | 0 | 0 | 4 | 0 | 0 |
+| `spec-studio` | 10 | 10 | 0 | 0 | 0 | 0 | 2 | 1 |
+| `streamscope` | 10 | 2 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `agent-lounge` | 9 | 8 | 0 | 1 | 2 | 0 | 0 | 2 |
+| `livesay` | 8 | 0 | 1 | 0 | 0 | 0 | 0 | 0 |
+| `ballroom` | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `Classy` | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `ksponco-goldentime` | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `agent-ball` | 2 | 1 | 0 | 0 | 0 | 0 | 0 | 1 |
+| `notify-action-hub` | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 1 |
+| `confluence-export-desktop` | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `mcp-dual` | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `confluence-studio` | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 |
+| `proofshot` | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 |
+
+(옵저버·rAF·WS·객체 URL·clipboard 열은 파일 수가 아니라 검출된 생성·호출 수입니다. WS의 `agent-ui-guard` 4는 데모 1 + e2e 테스트 3, `proofshot` 옵저버는 테스트 픽스처 1입니다.)
+
+## 14. 지표별 총괄
+
+| 영역 | 전체 | 실측 | 판정 요약 |
+| --- | ---: | --- | --- |
+| 리스너 등록·해제 | 258 / 64 | 78파일·18리포 / 40파일·10리포 · 짝 92(35.7%) · 익명 미짝 134·명명 미짝 32 · TS 선언 7 스킵 | P3 3줄(CanvasStage·game.ts) — 나머지 미짝은 페이지 수명·요소 소유(FP) |
+| 대상·옵션 | 258 | element 124·document 58·window 46·other 13·AbortSignal 6·serviceWorker 5·matchMedia 4·viewport 2 · once 24·signal 10·passive 8·capture 1 | FP — 옵션 사용이 정확 |
+| useEffect 정리 | 44 | 등록 44(30파일) · cleanup 반환 44/44 · effect 안 remove 44 | FP — 빠짐없음 |
+| 옵저버 | 12 | 생성 12(Intersection 6·Mutation 5·Resize 1) · observe 11·unobserve 3·disconnect 5 | P3 2줄(BaseLayout IO 누적) · FP 10 |
+| rAF·idle | 20 / 10 | rAF 20(12파일)·cancel 10(8파일) · rIC 0·cIC 0 | P3 1줄(index.astro 카운터) · FP 19 |
+| WebSocket·채널 | 7+2 / 8 | WS 7(prod 3·demo 1·test 3)+간접 2 · close 8 · EventSource 0·BroadcastChannel 0·MessageChannel 0·Worker 0 · SW register 1 | FP — 닫기·재연결 순서 정확 |
+| 객체 URL | 5 / 5 | create 5·revoke 5 · 지연 1,000·1,000·2,000·10,000ms + sync 1 | P3 1줄(storage.ts 즉시 해제) · FP 4 |
+| 클립보드 | 11파일 20줄 | 폴백 8파일·isSecureContext 2파일·폴백 없음 3파일 | **P2 4줄**(ui.html·components.tsx) · P3 1줄(Markdown) · FP 9 |
+| 창·메시지·히스토리 | 3·1·6 | window.open 3/3 noopener(2 noreferrer) · window.postMessage 1(explicit origin, `"*"` 0) · pushState 1·replaceState 4·popstate 1 | FP — P1 0 |
+| 스크롤·미디어쿼리 | 10·11 | scrollIntoView 10(smooth 3·가드 1) · matchMedia 11줄(add 4/remove 4·legacy 1) · AbortController 19 | P3 2줄(smooth 2) · FP 9 |
+| **합** | | **후보 63** | **P1 0 · P2 4줄(2건) · P3 10줄(9건) · FP 49** |
+
+## 15. 검토 후보 — P2 4줄(2건)·P3 10줄(9건)·오탐 49
+
+### P2 — 클립보드 실패가 사용자에게 잘못 보인다 (4줄, 2건)
+
+**(1) damon-agent-core UI — 페어링 키 복사 실패가 전역 오류 배지로 떨어진다 — 2줄.**
+
+| 위치 | 판정 근거 |
+| --- | --- |
+| `damon-agent-core/src/ui.html:3779` | `try { navigator.clipboard.writeText(key); } catch { /* clipboard is a nicety */ }` — `writeText`가 돌려준 Promise의 거절(권한 거부·문서 비포커스)은 동기 `try/catch`에 잡히지 않고 그대로 unhandled rejection이 된다. 같은 파일 `:1097`은 `.catch(function() {})`로, `:5405`는 `isSecureContext` 확인+폴백으로 처리한다 — 이 한 줄만 빠져 있다 |
+| `damon-agent-core/src/ui.html:1155` | `window.addEventListener("unhandledrejection", function(ev) { onError(ev.reason); })` → `onError`(`:1153`)가 `booted`면 `toastBadge`로 가서 오류 카운터를 올리고 "⚠ N" 배지를 띄운다 — 클립보드 거절이 앱 오류로 표시된다 |
+
+**(2) agent-ball CommandBox — 클립보드 실패에도 "copied"를 띄운다 — 2줄.**
+
+| 위치 | 판정 근거 |
+| --- | --- |
+| `agent-ball/src/ui/components.tsx:179` | `await navigator.clipboard.writeText(command);` — 실패가 catch에서 조용히 삼켜진다(주석: "Clipboard access can be denied; the command stays visible for manual copy") |
+| `agent-ball/src/ui/components.tsx:183` | catch 뒤에도 `setCopied(true);`를 무조건 불러 버튼이 "copied"로 바뀐다 — 비보안 컨텍스트(`navigator.clipboard`가 undefined면 TypeError도 catch로 삼켜짐)나 권한 거부에서 거짓 성공 피드백 |
+
+### P3 — 10줄, 9건 (여섯 묶음)
+
+**(1) spec-studio — 객체 URL 즉시 해제 — 1줄.** `spec-studio/apps/web/src/model/storage.ts:75` `URL.revokeObjectURL(url);` — `anchor.click()` 직후 같은 tick에 해제한다. 같은 리포 `downloads.ts:20`은 `window.setTimeout(…, 10_000)`, `damon-chat-desk/src/lib/download.ts:20`은 2,000ms, `assignment-map` 2곳은 1,000ms다. Firefox·Safari 일부에서 즉시 해제는 다운로드를 끊을 수 있다.
+
+**(2) developjik.dev — ClientRouter 전환마다 scroll-reveal 관찰자가 쌓인다 — 2줄.** `developjik.dev/src/layouts/BaseLayout.astro:124` `const io = new IntersectionObserver(`와 `:145` `document.addEventListener('astro:page-load', initBehaviors);` — `initBehaviors()`가 페이지 로드마다 불리고 관찰자는 intersecting된 요소만 `unobserve`(`:129`)할 뿐 `astro:before-swap`에서 `disconnect`하지 않는다. 화면 밖으로 전환된 요소를 쥔 관찰자가 내비게이션마다 하나씩 남는다. `BookStage.astro:259`는 `ro.disconnect()`를 부른다.
+
+**(3) developjik.dev — 홈 카운터 rAF 체인 무취소 — 1줄.** `developjik.dev/src/pages/index.astro:208` `requestAnimationFrame(step);` — 700ms 체인(`:203`~`:208`)을 취소하지 않아, 전환으로 떠나면 detached된 요소에 최대 0.7초 계속 쓴다.
+
+**(4) spec-studio — 드래그 중 언마운트 시 window 리스너가 남는다 — 1줄.** `spec-studio/apps/web/src/components/CanvasStage.tsx:105` `window.addEventListener('pointermove', onMove);` — `pointerdown` 핸들러에서 window에 3개(`:105`~`:107`)를 걸고 `finish()`(`:93`)에서만 지운다. 드래그 도중 컴포넌트가 언마운트되면 정리할 effect cleanup이 없다.
+
+**(5) skelekit — touchstart만 cleanup에서 빠졌다 — 1줄.** `skelekit/apps/grave-dash/src/game.ts:200` `canvas.addEventListener('touchstart', …)` 익명 리스너 `{ passive: false }`가 `cleanup()`(`:343`)에 없다 — keydown·pointerdown·resize·blur는 지운다. 타깃이 canvas 자신이라 DOM에서 떨어지면 함께 GC되므로 진짜 누수는 아니고, 정리 함수의 비대칭이다.
+
+**(6) smooth 스크롤 2곳 + Markdown 복사 + ui.html 스크롤 — 4줄.**
+
+| 위치 | 판정 근거 |
+| --- | --- |
+| `agent-lounge/web/src/components/ChatFeed.tsx:66` | `scrollIntoView({ block: "center", behavior: "smooth" })` — `prefers-reduced-motion` 확인 없음. `main.mjs:1227`은 reduced면 `behavior: "auto"` |
+| `spec-studio/apps/web/src/components/DocPanel.tsx:245` | 같은 이유 — 문서 패널 노드 점프에 `'smooth'` 고정 |
+| `damon-chat-desk/src/components/Markdown.tsx:190` | `navigator.clipboard?.writeText(code)` — 옵셔널 체인이 통째로 단락돼 비보안 컨텍스트에선 클릭이 조용히 아무것도 안 한다. 같은 리포 `download.ts:25` `copyText`는 textarea 폴백을 갖고 있는데 CodeBlock은 그 헬퍼를 쓰지 않는다 |
+| `damon-agent-core/src/ui.html:5371` | `log.addEventListener("scroll", …)` — 스크롤마다 `atBottom()`(레이아웃 읽기)과 `classList` 쓰기를 바로 한다. rAF로 합치는 `posts/[...slug].astro:214`·`viewport.ts:63`과 대조. 대화가 길면 스크롤 프레임마다 동기 레이아웃 |
+
+### 정당·오탐 49건 (대표)
+
+`developjik.dev`의 `AbortController` 정리(`BookStage.astro:179` signal 5개·`:257` cancelAnimationFrame·`:259` ro.disconnect·`:272` before-swap 정리 훅·`:270` 문서당 1회 가드, `posts/[...slug].astro:191` 이전 signal abort·`:198` before-swap abort·`:216` `{ passive: true, signal }`·`:281` clipboard+textarea 폴백)과 `Giscus.astro:28`·`:55`(mounted 가드, 명시 targetOrigin). React cleanup 44/44 — `spec-studio/apps/web/src/App.tsx:316`·`:320`, `agent-lounge/web/src/hooks/useTheme.ts:37`·`:38`, `ksponco-goldentime/src/hooks/useParking.ts:68`·`:75`, `agent-ball/src/ui/App.tsx:41`, `agent-lounge/web/src/components/Composer.tsx:102`, `damon-chat-desk/src/lib/daemon.ts:835`·`:921`, `Opportunities.jsx:144`·`:145`·`:147`. 소켓·관찰자 정리 — `damon-chat-desk/src/lib/rpc.ts:360`·`:401`, `viewport.ts:57`·`:69`, `skelekit/apps/grave-dash/src/main.ts:70`·`:73`, `board.ts:427`·`:433`·`:435`, `loop.ts:85`·`:87`, `sites/assets/js/main.mjs:370`·`:423`·`:1300`. 페이지 수명 부트스트랩 — `ui.html:1154`·`:5405`, `agent-ui-guard/src/runtime.ts:51`·`:353`, `livesay/src/probe/runtime.ts:145`·`:400`·`:489`, `damon-chat-desk/src/lib/pwa.ts:73`·`main.tsx:16`, `streamscope/src/ui/panel.ts:384`, `agent-ui-guard/demo/websocket.ts:7`, `grave-dash/main.ts:46`, `Giscus.astro:53`. 폴백·옵션 — `assignment-map/web/src/lib/clipboard.js:8`·`:19`, `agent-lounge/public/join-assets/join.js:14`·`:16`, `notify-action-hub/site/assets/site.js:31`, `skelekit/apps/grave-dash/src/core/assets.ts:53`, `spec-studio/apps/web/src/components/DocPanel.tsx:740`, `spec-studio/apps/daemon/src/keychain.ts:81`, `Opportunities.jsx:472`, `skelekit/apps/oppboard/src/views/board.ts:282`.
+
+## 16. 눈에 띄는 사례 — 긍정 10가지
+
+1. **developjik.dev의 `AbortController` 정리 훅.** `BookStage.astro:179`가 `const ac = new AbortController();`를 만들고 pointer 4종·wheel·visibilitychange 6개를 `{ signal }`로 묶습니다(`:197`~`:237`). `:255` `win.__bookStageCleanup`이 `cancelAnimationFrame(raf)`(`:257`)·`ac.abort()`(`:258`)·`ro.disconnect()`(`:259`)·`renderer.dispose()`(`:260`)를 한 번에 하고, `:272`의 `astro:before-swap`이 그것을 부릅니다. 문서당 1회 가드(`:270`)·재진입 시 이전 정리 호출(`:254`)까지 갖췄습니다.
+2. **developjik.dev 게시글 페이지의 scroll/resize 합치기.** `posts/[...slug].astro:192`~`:199`가 페이지마다 새 `AbortController`를 만들고 이전 것을 먼저 `abort()`(`:191`)하며, `scroll`·`resize` 4개를 `{ passive: true, signal }`(`:216`·`:217`·`:263`·`:264`)로 겁니다. `if (!raf) raf = requestAnimationFrame(update)`(`:214`)로 프레임당 한 번만 계산합니다.
+3. **skelekit 게임 루프의 3중 안전장치.** `core/loop.ts`는 `if (_running) return;`(`:76`)으로 이중 시작을 막고, `MAX_DEBT_MS = 250`(`:33`)로 spiral-of-death를 자르고, `stop()`에서 `cancelAnimationFrame(rafId)`(`:87`)로 끊습니다. `game.ts:343` `cleanup()`은 keydown·pointerdown·resize·blur를 지웁니다(touchstart 하나만 빠짐 — P3).
+4. **skelekit의 DOM 이탈 감지 정리.** `main.ts:70`·`:145`의 `MutationObserver`와 `oppboard/board.ts:439`는 화면이 DOM에서 떨어지면 스스로 리스너를 제거하고 `observer.disconnect()`(`main.ts:73`·`:148`, `board.ts:435`)합니다. 단일 페이지 앱에서 컴포넌트 프레임워크 없이 수명을 관리하는 법을 보여줍니다.
+5. **damon-chat-desk `rpc.ts`의 닫기 순서.** `close()`(`:360`)가 `onclose`·`onmessage`·`onerror`를 null로 만든 뒤 `socket.close()`(`:368`)하고 대기 중 요청을 전부 reject합니다. 소켓 생성을 `defaultSocketFactory`(`:401`) 하나로 모아 테스트에서 갈아끼울 수 있게 했고, `daemon.ts:835`의 `opts.signal?.addEventListener('abort', onAbort, { once: true })`는 `:921`에서 제거합니다.
+6. **damon-chat-desk `viewport.ts`의 rAF 합치기.** `trackViewport`(`:57`)가 visualViewport의 `resize`·`scroll`을 `{ cancelAnimationFrame; requestAnimationFrame }`(`:62`~`:63`)으로 합치고, 정리 함수(`:68`~`:72`)에서 rAF 취소와 리스너 2개 제거를 돌려줍니다. `main.tsx:14`에서 부팅 1회만 부릅니다.
+7. **damon-chat-desk ServiceWorker의 역할 분리.** 등록은 `main.tsx:16`이 프로덕션에서만 부르고, `pwa.ts:124`~`:137`은 `serviceWorker` 지원 확인·`updatefound`/`statechange` 추적·30분 `registration.update()`·`visibilitychange` 재확인을 맡습니다. `sw.ts:137`의 `fetch` 리스너는 `decideFetch(event.request, scope, files)`로 경로를 결정합니다.
+8. **damon-agent-core 문서 사이트의 스크롤·탭 절약.** `sites/assets/js/main.mjs:370`~`:371`의 `addEventListener("scroll"/"resize", updateProgress, { passive: true })`, `:417` `whenVisible()`은 첫 교차에서 `io.disconnect()`(`:423`), `:1300`~`:1308`은 탭이 숨으면 `cancelAnimationFrame`, 돌아오면 `clock.getDelta()`로 공백을 버리고 재개합니다. `:398`의 reveal 관찰자와 `:1233` ResizeObserver는 페이지 수명 내내 사는 문서 관찰자입니다.
+9. **클립보드 폴백을 한 곳에 모은 리포들.** `assignment-map/web/src/lib/clipboard.js:8` `copyText`가 `navigator.clipboard.writeText(t).then(() => true, () => fallbackCopy(t))`로 내려가고, `agent-lounge/web/src/lib/browserClipboard.ts:4`·`join.js:14`·`damon-chat-desk/src/lib/download.ts:25`·`developjik.dev` 게시글 `:281`·`notify-action-hub/site/assets/site.js:31`·`ui.html:5405`가 각각 textarea 폴백을 갖습니다. 11파일 중 8파일이 폴백을 가진 이유입니다.
+10. **idempotent 설치와 `{ once: true }`의 절제.** `agent-ui-guard/src/runtime.ts:51`과 `livesay/src/probe/runtime.ts:145`가 전역 플래그로 1회 설치를 보장하고, `livesay:389`·`:489`·`agent-ui-guard:370`·`:374`·`skelekit/apps/grave-dash/src/core/assets.ts:53`~`:72`·`npm/client.mjs:454`~`:455`·`mcp-dual/src/http.ts:322`·`streamscope/src/fixtures.ts:49`·`replay.ts:83`이 한 번만 발화하는 이벤트에 `{ once: true }`를 정확히 씁니다.
+
+## 17. 개선 후보와 트레이드오프 6가지
+
+1. **`ui.html:3779`의 클립보드 호출에 `.catch`를 단다(P2).** `try { navigator.clipboard.writeText(key); } catch {}`를 `navigator.clipboard?.writeText(key).catch(() => {})`나 같은 파일 `:5405`~`:5407`의 `isSecureContext`+폴백 경로로 바꿉니다. 트레이드오프: 없음 — 이미 `:1097`이 같은 방식이라 일관성만 맞추면 됩니다. 같이 보면 `ui.html:1155`의 전역 `unhandledrejection` 수집기는 유지하되, 클립보드 같은 "nicety" 경로의 거절이 오류 카운터를 오염시키지 않게 호출부에서 잡는 편이 낫습니다.
+2. **agent-ball CommandBox가 실패를 성공으로 보고하지 않게 한다(P2).** `components.tsx:177`~`:186`에서 `writeText`를 `await`한 결과로 분기해 실패 시 `setCopied(false)`·"copy failed" 표시(또는 `document.execCommand('copy')` 폴백)로 가고, `setCopied(true)`(`:183`)는 성공했을 때만 부릅니다. 트레이드오프: 상태가 `copied`/`failed`/`idle` 세 갈래가 돼 CSS가 한 줄 늘지만, 클립보드가 막힌 환경에서 거짓 성공보다 낫습니다.
+3. **spec-studio `storage.ts:75`의 해제를 지연한다(P3).** `URL.revokeObjectURL(url)`을 `window.setTimeout(..., 10_000)`로 감싸 같은 리포 `downloads.ts:20`과 같은 규칙으로 맞춥니다. 트레이드오프: 10초 동안 blob이 메모리에 남지만(프로젝트 JSON 한 개, 수 MB) 문제되지 않습니다. `downloads.ts`의 `downloadBlob`을 재사용하면 코드도 줄어듭니다.
+4. **`BaseLayout.astro:124`의 관찰자를 정리한다(P3).** `initBehaviors()` 안에서 만든 `io`를 모듈 변수에 두고 `astro:before-swap`에서 `io.disconnect()`, 또는 `BookStage.astro:255`~`:272`처럼 `window.__revealCleanup` 정리 훅을 둡니다. 트레이드오프: 전환 직전에 아직 intersecting되지 않은 요소의 reveal 애니메이션이 끊기지만, 그 요소들은 어차피 사라지는 페이지의 요소입니다. `astro:page-load` 리스너 등록은 모듈 스코프 1회 그대로 둡니다.
+5. **드래그·터치·스크롤 정리 3곳을 맞춘다(P3).** `CanvasStage.tsx:105`~`:107`의 window 드래그 리스너를 effect cleanup이나 `pointerup` 외 언마운트에서도 `finish()`되도록 `useEffect(() => () => finishRef.current?.(), [])`로 보완합니다. `game.ts:200`의 `touchstart`는 named 핸들러로 빼서 `cleanup()`(`:343`)에서 제거합니다. `ui.html:5371`의 scroll 핸들러는 `schedule` + `requestAnimationFrame`(`posts/[...slug].astro:214` 방식)으로 합칩니다. 트레이드오프: UI 코드가 몇 줄 늘고, scroll 꼬리 프레임이 하나 늦게 그려집니다.
+6. **smooth 스크롤과 Markdown 복사를 다듬는다(P3).** `ChatFeed.tsx:66`·`DocPanel.tsx:245`는 `matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'`로 분기합니다(이미 `main.mjs:1227`·`BookStage.astro:107`에 같은 패턴이 있습니다). `Markdown.tsx:190`은 같은 리포 `download.ts:25`의 `copyText`를 import해 `execCommand` 폴백을 쓰고, 실패 시 버튼 상태를 바꿉니다. 트레이드오프: Alert로 실패를 알리는 `DocPanel.tsx:740`과는 피드백 방식이 달라지므로, 이 코퍼스 공통으로 "실패는 버튼 라벨로" 규칙을 정하면 좋습니다.
+
+## 18. 개선 우선순위 8줄
+
+1. `damon-agent-core/src/ui.html:3779`(+`:1155`·`:1153`) — 클립보드 `writeText`의 Promise 거절을 잡아 전역 오류 배지가 오염되지 않게 한다 (**P2**, 2줄).
+2. `agent-ball/src/ui/components.tsx:179`·`:183` — 클립보드 실패 시 "copied"를 띄우지 않는다 (**P2**, 2줄).
+3. `spec-studio/apps/web/src/model/storage.ts:75` — `revokeObjectURL`을 10초 지연으로 바꿔 `downloads.ts:20`과 맞춘다 (**P3**, 1줄).
+4. `developjik.dev/src/layouts/BaseLayout.astro:124`·`:145` — scroll-reveal 관찰자를 `astro:before-swap`에서 `disconnect`한다 (**P3**, 2줄).
+5. `spec-studio/apps/web/src/components/CanvasStage.tsx:105` — 드래그 window 리스너에 언마운트 정리를 붙인다 (**P3**, 1줄).
+6. `developjik.dev/src/pages/index.astro:208` — 카운터 rAF 체인을 전환 시 취소한다 (**P3**, 1줄).
+7. `skelekit/apps/grave-dash/src/game.ts:200` — `touchstart`를 named 핸들러로 빼서 `cleanup()`에서 지운다 (**P3**, 1줄).
+8. 남은 P3 4줄 — `ChatFeed.tsx:66`·`DocPanel.tsx:245`의 smooth 스크롤 reduced-motion 분기, `Markdown.tsx:190`의 `copyText` 폴백, `ui.html:5371`의 scroll rAF 합치기 (**P3**, 4줄).
+
+## 19. 검증 방법과 한계
+
+- **확인 방법**: 29개 리포를 §2의 `pinned-repos.txt` SHA로 체크아웃하고, 이 글 §2 코드 블록에서 `ep72_audit.py`(**1098줄**)를 그대로 추출해 실행해 아래 수치가 본문과 일치함을 확인했습니다. 출력은 **228줄**이고, `PYTHONHASHSEED` 0·1·42·12345에서 모두 같은 sha256(`d9ed1fc9fa905cdc13e65f671058d8c1ad3fdec941c7855f2152ac612a821774`)이 나옵니다. 스크립트 안의 `[CHECK]` **91개**가 모두 True(지표 고정 상수 어설션 + 핸들러 분류·대상 판별·TS 선언 스킵·괄호 짝·옵셔널 체이닝·인자 분리 픽스처)이고, `CANDIDATES` 63건은 `[CITE]`로 출력한 뒤 `[EVIDENCE]`가 줄 토큰 존재를 확인합니다(`ok 63/63`, `cite_bad 0`, `evidence_bad 0`). 본문의 `repo/path:line` 인용도 `cite_check.py`로 29개 리포 파일 실존·줄 범위를 대조해 bad 0입니다.
+- **확인하지 못한 것·한계**: (1) **정적 분석**입니다 — 실제 브라우저에서 리스너 누수·관찰자 누적을 DevTools 메모리 프로파일로 측정한 것이 아닙니다. P2 클립보드 경로는 소스 추적과 브라우저 계약으로 판정했습니다 — `ui.html:3779`의 unhandledrejection → `toastBadge` 경로는 `:1155`의 핸들러와 `:1153`의 분기로 확인했지만 실제 클립보드 권한 거부 상태에서 화면을 재현하지는 않았습니다. (2) **파서 휴리스틱**입니다 — 괄호 짝·수신자 문자열 기반이라 `addEventListener`를 변수에 담아 부르는 코드(`const on = el.addEventListener`)나 래퍼(`on(target, ev, fn)`)는 놓칩니다. 수신자 없는 호출은 첫 인자가 문자열 리터럴일 때만 호출로 세고, TS 인터페이스 선언 6줄·테스트 mock 1줄은 스킵했습니다. (3) **대상 분류는 수신자 식의 모양**으로 합니다 — `watchNetwork(target, …)`의 `target`(실제로는 window)이나 `container`(ServiceWorkerContainer)는 `other`로 분류돼 대상 통계의 `other 13`에 섞입니다. 이벤트·옵션·짝 통계에는 영향이 없습니다. (4) **짝 판정은 같은 파일 안**에서만 봅니다 — 다른 파일에서 등록하고 다른 파일에서 해제하는 경우는 미짝으로 셉니다(본 코퍼스에서는 없음). named 제거는 핸들러 이름 일치만 보고 같은 참조인지는 보지 않습니다. (5) **`useEffect` 안 등록 44/44 판정**은 `useEffect(`의 괄호 범위와 그 안의 `return () =>` 존재로 판정합니다 — cleanup이 조건부로 빠지는 경로(예: early return 전 cleanup 누락)는 `useEffect` 밖 코드 흐름까지 보지 않은 한계가 있습니다. (6) **옵저버 disconnect 부재 5곳은 "누수 아님"** 으로 판정했지만, 페이지가 문서 수명 내내 하나라면 런타임 누수가 아니라 관찰 대상 메모리가 URL이 바뀔 때 정리되지 않는 형태입니다. 실측은 하지 않았습니다. (7) **해제 지연(P3 storage.ts)** 은 브라우저별 동작 차이에 대한 알려진 가이드라인(MDN·Firefox/Safari 다운로드 처리)에 근거하며, 실제 Safari에서 다운로드가 끊기는 것을 이 환경(헤드리스 Chromium)에서 재현하지는 못했습니다. (8) **EP 71 스냅샷과 비교** — 코드 코퍼스는 같고 `developjik.dev` 글 1개와 `ksponco-goldentime` JSON 1줄이 늘었으며, 스냅샷 시각은 12-26 00:15 → 03:15 KST입니다.
