@@ -1,0 +1,2330 @@
+---
+title: 'React 훅·상태·렌더링 위생 횡단 실측기 — 29개 리포 React 앱 8곳·JSX/TSX 119파일·컴포넌트 179·훅 호출 660(useState 333·useEffect 137·cleanup 69)·인덱스 key 23·동기 setState effect 32·렌더 중 ref 쓰기 3·react-hooks lint 설정 0·후보 86(실제 31·오탐 55)'
+date: '2026-12-25'
+description: '2026-12-25 21시 25분경 KST에 developjik 공개·비포크 리포 29개(아카이브 Classy 포함)의 기본 브랜치 HEAD SHA를 고정해, React 훅·상태·렌더링 위생(useEffect 정리·의존성, 리스트 key, useState·상태 관리, 메모이제이션·ref, 컴포넌트 구조·DOM 경계)을 전수 실측했습니다. 코드 코퍼스는 EP 69와 같은 1,395파일 298,487줄이며, 이 가운데 React 앱 8곳(React 19.3.1 4·19.1.0 2·18.3.1 2)의 UI 루트와 livesay의 React 바인딩 1파일까지 252파일(JSX/TSX 119 + TS/JS 133)을 JSX 인식 스캐너로 다시 마스킹해 셉니다. 컴포넌트 179·커스텀 훅 18·훅 호출 660(useState 333·useEffect 137·useRef 85·useCallback 55·useMemo 39·useSyncExternalStore 4·useContext 3·useLayoutEffect 2·useImperativeHandle 1·useReducer 1)이고, React.memo 0·forwardRef 2(모두 React 18 앱 agent-lounge)·createContext 6입니다. useEffect 139개(useEffect 137·useLayoutEffect 2) 중 정리 함수를 돌려주는 것은 69개(49.6%) — 빈 deps 26개 중 25개·나열 deps 111개 중 44개·deps 생략 2개 중 0개입니다. effect 안에서 DOM API(리스너·타이머·관찰자)를 쓰는 46개 중 정리 함수가 없는 곳은 agent-lounge/web/src/components/RoomView.tsx:189의 0ms 포커스 setTimeout 하나이고 addEventListener/removeEventListener 개수가 어긋난 effect는 0개입니다. 비동기 effect 16개 중 11개가 alive/cancelled/abort 가드를 두고 5개(confluence-studio 3·confluence-export-desktop 2)는 두지 않으며 useEffect(async () => …)는 0개입니다. effect 안 동기 setState는 32개 effect·57회 호출로 파생 상태 후보이고, 직접 상태 변이 0·위험한 deps(함수·객체 리터럴) 0입니다. JSX를 반환하는 .map 콜백 162개에서 key는 도메인 멤버 식 105·단일 식별자 35·인덱스 23·누락 0·Math.random 0입니다. useState 333개 중 지연 초기화 17·빈 컨테이너 초기값 26·비어 있지 않은 객체 리터럴 4·호출 초기값 1이며 Context Provider 3곳 모두 value가 useMemo·useCallback으로 고정돼 인라인 객체 0개입니다. useMemo 39개 중 빈 deps 2·항등 메모 1, useCallback 55개 중 빈 deps 29·setter 한 줄 1, 렌더 중 ref.current 접근 4곳(쓰기 3·읽기 1)·useRef(new …) 렌더마다 할당 4곳·React.memo 0·useImperativeHandle 1(deps 없음)입니다. 컴포넌트 내부 중첩 컴포넌트 0·dangerouslySetInnerHTML 0·React 소스 innerHTML 0·target="_blank" 33개 전부 rel 보유(누락 0), StrictMode 6개 앱·ErrorBoundary 1(confluence-studio)·레거시 ReactDOM.render 1(assignment-map)입니다. eslint-plugin-react-hooks를 설정한 React 앱은 0곳이고, eslint-disable-next-line react-hooks/exhaustive-deps 주석 4개는 ESLint가 없는 리포에 남은 죽은 억제입니다. 코드를 읽어 판정한 검토 후보 86건 중 실제 개선 가치는 31건(전부 P3 — P1·P2 0)이고 정당·오탐이 55건입니다. 단일 스크립트의 지표 어설션 [CHECK] 117/117과 후보 증거 [EVIDENCE] 86/86이 True입니다.'
+tags: ['React', '프론트엔드', '품질', 'TypeScript', '성능']
+series: 'build-logs'
+seriesPart: 70
+---
+
+# React 훅·상태·렌더링 위생 횡단 실측기 — 29개 리포 React 앱 8곳·JSX/TSX 119파일·컴포넌트 179·훅 호출 660(useState 333·useEffect 137·cleanup 69)·인덱스 key 23·동기 setState effect 32·렌더 중 ref 쓰기 3·react-hooks lint 설정 0·후보 86(실제 31·오탐 55)
+
+[상태 머신·분기 완전성 횡단 실측기](/posts/state-machines-exhaustiveness-enums-invariants-cross-repo-audit)(EP 69)가 같은 1,312파일 코퍼스에서 코드가 **상태와 분기를 어떻게 좁히는지**(switch의 완전성·Rust `match`·enum 미러)를 셌다면, 이번 EP 70은 그 안의 **React 앱 8곳**만 따로 꺼내 **훅·상태·렌더링이 React의 규칙을 지키는지**를 셉니다 — `useEffect`가 정리 함수를 돌려주는가, 의존성 배열이 비거나 비어 있지는 않은가, effect 안에서 동기로 `setState`를 불러 파생 상태를 만들고 있지는 않은가, 리스트 `key`가 인덱스인가, 렌더 도중 `ref.current`를 쓰거나 `useRef(new …)`로 렌더마다 객체를 버리지는 않는가, 컴포넌트 안에 컴포넌트를 정의하거나 `dangerouslySetInnerHTML`로 DOM을 넘지는 않는가입니다.
+
+[웹 성능·번들·코드 스플리팅·에셋 로딩 횡단 실측기](/posts/web-perf-bundle-splitting-assets-loading-cross-repo-audit)(EP 61)가 웹 대상 14개 리포의 번들·에셋을 쟀다면, 여기서는 **렌더가 얼마나 자주·어떻게 다시 도는지**를 정적으로 봅니다. [타입 탈출구·억제 지시자 횡단 실측기](/posts/type-escape-hatches-suppressions-cross-repo-audit)(EP 63)가 `@ts-ignore`·`any` 같은 억제 지시자를 셌다면, 여기서는 그중 **`react-hooks/exhaustive-deps` 억제 주석 4개가 ESLint 없는 리포에 남아 있다**는 점을 React 문맥에서 짚습니다.
+
+이 글은 2026년 12월 25일 21시 25분경(KST)에 `developjik` 공개·비포크 리포 **29개**(아카이브 `Classy` 포함)의 기본 브랜치 `HEAD`를 SHA로 고정해 얕게 클론하고, EP 68·69와 같은 코퍼스 규칙으로 비벤더 항목 **2,737개**(파일 2,721·서브모듈 16) 가운데 바이너리를 뺀 텍스트 파일 **2,559개**, 코드 파일 **1,395개**(프로덕션 849·테스트 442·스크립트 78·데모 26, **298,487줄·원본 12,008,007바이트**)를 읽어 쓴 기록입니다. 이 가운데 React 소스는 **React 앱 8곳의 UI 루트 + livesay의 React 바인딩 1파일 = 252파일**(JSX/TSX 119 + TS/JS 133, 프로덕션·데모 206·테스트 46)이고, 이 파일들만 **JSX 인식 스캐너**로 다시 마스킹해 셉니다. EP 69 스냅샷(12-25 18:15 KST)과 비교하면 달라진 것은 **`developjik.dev` EP 69 글 1개 추가**(추적 파일 2,953 → 2,954, doc 504 → 505, 텍스트 2,558 → 2,559)와 `ksponco-goldentime`의 실시간 주차현황 데이터 `public/data/realtime-history.json` 갱신뿐이고 **코드 코퍼스 수치(1,395파일·298,487줄·정규화 12,007,733바이트·정규화 코드 234,832줄)는 그대로**입니다. 이 글의 모든 수치는 §2의 단일 Python 스크립트 하나로 다시 나옵니다(표준 라이브러리만, `PYTHONHASHSEED` 무관 결정론).
+
+결론부터 말하면 이렇습니다. **이 코퍼스의 React 위생은 깨끗한 편입니다 — P1·P2가 0이라고 말할 수 있을 만큼 훅 순서·정리·key·상태 변이의 기본기가 지켜져 있고, 남는 것은 전부 P3(31건)입니다.** 그리고 그 31건의 절반 이상이 두 가지 시스템적 결함에서 나옵니다. 첫째, **React 앱 8곳 어디에도 react-hooks 린트 설정이 없습니다.** `eslint-plugin-react-hooks`를 의존성에 둔 React 앱은 0곳이고, 유일한 Biome 설정(`developjik.dev/biome.json`)은 Astro 블로그 것인데 `useExhaustiveDependencies`·`noArrayIndexKey`·`noDangerouslySetInnerHtml`를 모두 `off`로 두었습니다. 그래서 리포에는 ESLint가 없는데도 `// eslint-disable-next-line react-hooks/exhaustive-deps` 주석이 4개 남아 있습니다(P3). 둘째, **비동기로 구독을 거는 effect 3곳이 정리 경합 가드 없이 `await` 뒤에 해제 함수를 쌓습니다** — 같은 코퍼스의 `confluence-studio/src/components/ChatPanel.tsx:197`은 `cancelled` 플래그로 이 경합을 막는데 `App.tsx:102`·`JobsPanel.tsx:146`·`confluence-export-desktop/ui/src/store.tsx:116`은 막지 않습니다(P3).
+
+첫째, **React 앱은 8곳이고 React 메이저가 갈립니다 — 19.3.1 4곳·19.1.0 2곳·18.3.1 2곳입니다.** React 19.3.1은 `agent-ball`·`damon-chat-desk`·`ksponco-goldentime`·`spec-studio`(apps/web), 19.1.0은 Tauri 데스크톱 UI `confluence-export-desktop`·`confluence-studio`, 18.3.1은 `agent-lounge`(web)·`assignment-map`(web)입니다. React 소스 252파일 가운데 JSX/TSX는 **119파일**(프로덕션 110·테스트 9), 나머지 133파일이 훅을 정의하는 TS/JS(커스텀 훅 18개 — `assignment-map` 7·`agent-lounge` 5·`ksponco-goldentime` 4·`confluence-export-desktop` 1·`livesay` 1)입니다. 컴포넌트는 **179개**(함수 선언 178·화살표 1)이고 훅 호출은 **660회** — `useState` 333·`useEffect` 137·`useRef` 85·`useCallback` 55·`useMemo` 39·`useSyncExternalStore` 4(`damon-chat-desk`의 외부 스토어 구독)·`useContext` 3·`useLayoutEffect` 2·`useImperativeHandle` 1·`useReducer` 1입니다. `React.memo`는 **0개**, `forwardRef`는 **2개**인데 둘 다 React 18 앱 `agent-lounge`(`ChatFeed`)뿐이고 React 19 앱 6곳에는 0개입니다. 비교군인 비-React 웹 UI는 `developjik.dev`의 Astro 23파일(2,323줄, `client:` 지시자 **0개** — JS 아일랜드 없이 `<script>` 11개), 바닐라 JS/HTML UI 9파일(7,413줄, `innerHTML` 26회 — `damon-agent-core/src/ui.html` 한 파일이 6,033줄·14회), Vue/Svelte 0개입니다.
+
+둘째, **useEffect 139개 중 정리 함수를 돌려주는 것은 69개(49.6%)이고, API를 쓰는 46개 중 정리가 빠진 곳은 0ms 포커스 타이머 하나뿐입니다.** deps 생략 2개 중 정리 0·빈 배열 26개 중 25·나열 111개 중 44가 정리 함수를 돌려줍니다. effect 안에서 `addEventListener`·`setInterval`·`setTimeout`·`requestAnimationFrame`·관찰자·`matchMedia`를 쓰는 effect는 46개이고, 그중 정리 함수가 없는 곳은 `agent-lounge/web/src/components/RoomView.tsx:189`의 `window.setTimeout(…, 0)` 하나입니다(한 번 실행되고 끝나는 포커스 이동). `addEventListener`와 `removeEventListener` 개수가 어긋난 effect는 0개이고 `...spread` deps 0·deps 안 함수/객체 리터럴 0·`useEffect(async () => …)` 0입니다. 다만 **effect에서 `setState`를 부르는 곳은 69개 effect, 그중 콜백 최상위에서 동기로 부르는 곳은 32개 effect·57회**(파생 상태 후보 — §7)입니다.
+
+셋째, **JSX를 반환하는 `.map` 콜백 162개에서 key 누락과 `Math.random()` key는 0이고, 인덱스 key는 23개입니다.** key 163개(한 콜백에 key 둘인 곳 1)의 형태는 도메인 멤버 식(`item.id`·`m.seq`·`issue.number` 류) **105**, 단일 식별자(`value`·`type`·`label`·`line` 류) **35**, 인덱스 파생 **23**입니다. 인덱스 key 23곳은 전부 (a) 고정 격자·상수 배열(Heatmap 7×24 격자 `:21`·`:24`, `COLUMNS` `GraphView.tsx:167`, `THRESHOLDS` `Gauge.tsx:62`)이거나 (b) 읽기 전용 정적 텍스트 목록(`DetailPane.jsx:159`·`:199`·`:223`, `GuidePane.jsx:82`·`:93`, `RunModal.tsx:254` 실행 로그, `Markdown.tsx:227`·`:237`·`:246` 마크다운 줄, `PlanCard.tsx:39` 단계, `ToolViewer.tsx:34` diff 줄, `Opportunities.jsx:847` 이력)이거나 (c) 제어 입력 표(`DocPanel.tsx:736`, 행 추가·마지막 행 삭제만)입니다. 진짜로 인덱스가 함께 든 합성 key는 `Composer.tsx:357`(`${img.name}-${i}` 첨부)과 `JobsPanel.tsx:262`(스케줄 시각 `times` 편집 목록) 정도입니다.
+
+넷째, **useState 333개의 초기값은 싸고, 상태 변이는 0건입니다.** 지연 초기화 `useState(() => …)` 17개, 빈 컨테이너(`[]`·`{}`·`new Set()`·`new Map()`) 26개, 비어 있지 않은 객체/배열/`new` 리터럴 4개(`ksponco-goldentime`의 `{ status: 'loading' }` 판별 유니온 3 + `spec-studio` AI 설정 객체 1), 호출 초기값 1개(`JobEditor.tsx:13` `job.schedule.times.join(", ")`), 나머지 285개가 원시값입니다. 같은 파일 `useState` 값 변수에 대한 `push`·`splice`·`sort`·속성 대입은 **0건**이고 `setX(prev => { prev.push(…) })` 형태도 0건입니다. Context는 `createContext` 6·Provider 3곳(`ConfirmDialog` `value={ask}`·`Toast` `value={value}`·`store.tsx:162` `value={value}`)이고 **인라인 객체 리터럴 `value={{…}}`는 0개**(3곳 모두 `useMemo`/`useCallback`으로 고정)입니다. `useReducer`는 1개(`ksponco-goldentime` `Gauge.tsx:35`, 1초 틱), `useSyncExternalStore`는 4개(`damon-chat-desk` — `pwa.ts`의 외부 스토어와 `App.tsx:91`).
+
+다섯째, **메모이제이션은 과하지 않고, ref 위생에서 P3 다섯 건이 나옵니다.** `useMemo` 39개 중 빈 deps 2(둘 다 정적 초기 계산 — `assignment-map` `App.jsx:65`·`Opportunities.jsx:156`), `useCallback` 55개 중 빈 deps 29입니다. 항등 `useMemo`가 1개(`agent-lounge/web/src/components/Toast.tsx:30` `useMemo(() => notify, [notify])`), setter 한 줄 `useCallback`이 1개(`damon-chat-desk/src/App.tsx:98`), `useImperativeHandle` 1개(`ChatFeed.tsx:70`)에 deps 배열이 없습니다. **렌더 단계에서 `ref.current`를 읽거나 쓰는 곳은 4곳 — 쓰기 3·읽기 1**입니다(`agent-lounge/web/src/hooks/useWorkspace.ts:111`·`:112`의 `roomRef.current = roomId; viewRef.current = view;`, `spec-studio/apps/web/src/App.tsx:469`의 `fileHandler.current = …`). 같은 코퍼스 `confluence-studio/src/App.tsx:42`는 같은 일을 `useEffect`로 합니다. `useRef(new …)`로 렌더마다 객체를 새로 만들며 버리는 곳은 4곳(`useWorkspace.ts:104`·`:107`의 `new Set()`, `spec-studio` `App.tsx:128`의 `new DaemonClient()`·`:181`의 `new Map()`), `useLayoutEffect`는 2개(`Transcript.tsx:175` deps 없음·`Inspector.tsx:168` deps 나열)입니다.
+
+여섯째, **구조·DOM 경계는 전부 깨끗합니다 — 중첩 컴포넌트 0, dangerouslySetInnerHTML 0, target="_blank" rel 누락 0.** 179개 컴포넌트 안에 컴포넌트를 정의한 곳이 없고, React 소스 252파일 전체에서 `dangerouslySetInnerHTML` 0·`.innerHTML` 0입니다(마크다운 두 곳 `agent-lounge/web/src/lib/markdown.tsx`·`damon-chat-desk/src/components/Markdown.tsx`은 모두 React 노드로 파싱하고 링크 href를 `^https?:`로 제한합니다). `target="_blank"` 링크 33개는 전부 `rel`을 갖습니다(`noreferrer` 28·`noreferrer noopener` 3·`noopener noreferrer` 1·`noopener noreferrer nofollow` 1). StrictMode는 8개 앱 중 6곳이 켜고, `confluence-export-desktop/ui/src/main.tsx:6`은 "개발 이중 마운트가 `run_job` 같은 일회성 effect를 두 번 부른다"는 사유로 의도적으로 뺐고 `assignment-map/web/src/main.jsx:8`은 레거시 동기 렌더(`ReactDOM.render`)를 씁니다. `ErrorBoundary`는 `confluence-studio/src/components/common.tsx:77` 한 곳뿐입니다.
+
+일곱째, **린트 설정이 없는 것이 이 코퍼스 React 위생의 가장 큰 구조적 빈칸입니다.** React 앱 8곳 중 `eslint-plugin-react-hooks`를 의존성에 둔 곳 0, ESLint 설정 파일 0, Biome 설정 0입니다(코퍼스 전체의 유일한 ESLint 설정은 비-React `notify-action-hub/eslint.config.mjs`, 유일한 Biome 설정은 Astro 블로그 `developjik.dev/biome.json`이고 거기서 React 규칙 3개가 `off`). 그 결과 `react-hooks/exhaustive-deps` 억제 주석 4개(`RunModal.tsx:109`·`ChatPanel.tsx:200`·`PageEditor.tsx:58`·`ConnectPanel.tsx:36`)가 아무 규칙도 끄지 못하는 죽은 주석으로 남아 있고, deps 누락 2곳(`ConnectPanel.tsx:37` `[open]`에 `current` 없음, `OutputModal.tsx:82` `[screen, pins, pinSeq]`에 `doc` 없음)과 파생 상태 동기화 32개 effect를 아무 도구도 경고하지 않습니다.
+
+여덟째, **코드를 읽어 판정한 후보 86건 중 실제 개선 가치는 31건(전부 P3)이고 55건은 정당·오탐입니다.** P1·P2는 0입니다. P3 31건은 여덟 묶음입니다 — 비동기 구독 정리 경합 3, 렌더 중 ref 쓰기 3, `useRef(new …)` 렌더마다 할당 4, 과잉 메모·deps 누락 4, 죽은 eslint-disable 4, props→state 파생 상태 동기화 8, 엔트리 위생 2(`ReactDOM.render`·StrictMode 생략), 사소한 콜백·리셋 3. 오탐 55건은 정리 함수가 제대로 붙은 effect·alive/cancelled 가드·지연 초기화·안정적 도메인 key·정적 목록의 인덱스 key·useMemo로 고정한 Provider value·effect로 동기화한 ref·정당한 latest-ref 패턴·`useSyncExternalStore` 외부 스토어·`rel` 붙은 새 탭 링크 등입니다.
+
+이 글의 순서는 ① 한눈에 — 12개 지표 ② 수집 범위와 재현 명령 ③ 코퍼스와 실측 방법 — JSX 인식 스캐너 ④ React·프론트엔드 분포 ⑤ `useEffect` 위생 — 139개 중 정리 69 ⑥ 리스트 `key` — 162개 중 인덱스 23·누락 0 ⑦ `useState`·상태 관리 ⑧ `useMemo`·`useCallback`·`memo`·`ref` ⑨ 컴포넌트 구조·DOM 경계 ⑩ 린트 설정 — react-hooks 규칙 0 ⑪ 정탐 vs 오탐 — 후보 86 ⑫ 리포별 요약 ⑬ 지표별 총괄 ⑭ 검토 후보 31건과 오탐 55건 ⑮ 눈에 띄는 사례 — 긍정 10가지 ⑯ 개선 후보와 트레이드오프 7가지 ⑰ 개선 우선순위 10줄 ⑱ 검증 방법과 한계입니다.
+
+## 1. 한눈에 — 29개 리포, 12개 지표
+
+| 구분 | 실측값 (2026-12-25 21:25 KST) |
+| --- | --- |
+| 범위 | `developjik` 공개·비포크 리포 **29곳**(아카이브 1 `Classy` 포함) · 기본 브랜치 HEAD SHA 핀(29/29 일치) · 추적 파일 **2,954** · 비벤더 항목 **2,737**(파일 2,721·서브모듈 16) · 텍스트 파일 **2,559** · 코드 파일 **1,395**(프로덕션 849·테스트 442·스크립트 78·데모 26) **298,487줄 · 원본 12,008,007바이트**(정규화 12,007,733 + BOM·CRLF 274) · 분석 1,312파일(JS/TS 1,092·Rust 140·Python 80) **234,832 정규화 코드 줄** · EP 69 스냅샷 대비 `developjik.dev` doc 1개 추가·`ksponco-goldentime` 실시간 데이터 JSON 갱신 — 코드 코퍼스 동일 |
+| React 분포 | **React 앱 8곳** — react 19.3.1 4(`agent-ball`·`damon-chat-desk`·`ksponco-goldentime`·`spec-studio`) · 19.1.0 2(`confluence-export-desktop`·`confluence-studio`, Tauri UI) · 18.3.1 2(`agent-lounge`·`assignment-map`) · Vite 7곳(assignment-map은 Rollup+Babel) · Tauri `@tauri-apps/api` 2곳 · react-router-dom 1곳(`ksponco-goldentime` 7.18.7) · React 소스 **252파일**(JSX/TSX **119** prod 110·test 9 + TS/JS 133 prod 95·test 37·demo 1; 리포별 `damon-chat-desk` 87·`assignment-map` 46·`agent-lounge` 29·`ksponco-goldentime` 29·`spec-studio` 26·`confluence-export-desktop` 15·`confluence-studio` 14·`agent-ball` 5·`livesay` React 바인딩 1) · **컴포넌트 179**(function 178·arrow 1) · **커스텀 훅 18** |
+| 훅 호출 | **660** — `useState` **333** · `useEffect` **137** · `useRef` **85** · `useCallback` **55** · `useMemo` **39** · `useSyncExternalStore` **4** · `useContext` **3** · `useLayoutEffect` **2** · `useImperativeHandle` **1** · `useReducer` **1** · `React.memo` **0** · `forwardRef` **2**(둘 다 React 18 `agent-lounge`) · `createContext` **6** · Provider 3(인라인 객체 0) |
+| 비교군 | 비-React 웹 UI — `developjik.dev` Astro **23파일**(2,323줄, `client:` 지시자 **0**·`<script>` 11) · 바닐라 JS/HTML UI **9파일**(7,413줄, `innerHTML` **26** — `damon-agent-core/src/ui.html` 6,033줄 단일 파일이 대부분) · Vue/Svelte **0** · 테스트 픽스처 `proofshot/test/fixtures/nested-router/app.tsx` 1(React 19.2.0, 스코프 밖) |
+| `useEffect` 정리 | **139**(useEffect 137·useLayoutEffect 2) · deps 생략 **2**·빈 배열 **26**·나열 **111** · 정리 함수 반환 **69(49.6%)** — 빈 25/26·나열 44/111·생략 0/2 · 본문 DOM API(리스너·타이머·관찰자·matchMedia) **46**개 중 정리 없음 **1**(`RoomView.tsx:189` 0ms `setTimeout`) · `add/removeEventListener` 불일치 **0** · `...spread` deps **0**·위험 deps 0 · `useEffect(async …)` **0** |
+| `useEffect` 비동기 | 비동기 effect(`await`·`.then`) **16** — alive/cancelled/abort 가드 **11** · 가드 없음 **5**(`confluence-studio` `App.tsx:70`·`:98`·`JobsPanel.tsx:142`, `confluence-export-desktop` `store.tsx:78`·`:106`) · `setState` 부르는 effect **69** · **동기 `setState` 32 effect·57회**(파생 상태 후보) |
+| 리스트 `key` | JSX/TSX에 `.map(` **255** · JSX 반환 콜백 **162** · key **163** = 도메인 멤버 식 **105** · 단일 식별자 **35** · **인덱스 파생 23** · 누락 **0** · `Math.random()` **0** · 정적 목록 인덱스(Fixed 격자·읽기 전용 텍스트) 다수, 합성 index key는 `Composer.tsx:357`·`JobsPanel.tsx:262` |
+| 상태 관리 | `useState` **333** — 지연 초기화 **17** · 빈 컨테이너 26 · 비어 있지 않은 객체/배열/`new` 4 · 호출 초기값 1(`JobEditor.tsx:13`) · 원시값 285 · **상태 직접 변이 0**·`prev` 변이 0 · Context Provider value 인라인 객체 **0/3** · `useReducer` **1**(`Gauge.tsx:35`) · `useSyncExternalStore` 4(`damon-chat-desk`) |
+| 메모·ref | `useMemo` 39(빈 deps 2·항등 메모 **1** `Toast.tsx:30`) · `useCallback` 55(빈 deps 29·setter 한 줄 1 `damon-chat-desk/src/App.tsx:98`) · `useImperativeHandle` 1(`ChatFeed.tsx:70` deps 없음) · **렌더 중 `ref.current` 4(쓰기 3·읽기 1)** `useWorkspace.ts:111`·`:112`, `spec-studio` `App.tsx:469` · `useRef(new …)` 렌더마다 할당 **4** · `useLayoutEffect` 2(`Transcript.tsx:175` deps 없음) |
+| 구조·경계 | 컴포넌트 내부 중첩 컴포넌트 **0** · `dangerouslySetInnerHTML` **0** · React 소스 `.innerHTML` **0** · `target="_blank"` **33** 전부 `rel` 보유(누락 **0**) · StrictMode **6/8**(`confluence-export-desktop` 사유 주석 생략·`assignment-map` 레거시 렌더) · ErrorBoundary **1**(`confluence-studio`) · `ReactDOM.render` **1**(`assignment-map/web/src/main.jsx:8`) · `eslint-plugin-react-hooks` 설정 **0곳** · 죽은 `eslint-disable` **4** |
+| 판정 | 후보 **86** = 실제 **31**(**P3 31**·P1 0·P2 0) + 정당·오탐 **55** · `[CITE]` 86줄·`[EVIDENCE]` 86/86 `ok` · 31건 = 비동기 구독 경합 3·렌더 중 ref 쓰기 3·`useRef(new …)` 4·과잉 메모·deps 4·죽은 eslint-disable 4·파생 상태 동기화 8·엔트리 2·사소한 콜백 3 |
+| 검증 | `[CHECK]` **117/117 True** · `PYTHONHASHSEED` 0·1·42·12345 출력 sha256 동일(`682b01f9…`) · 본문 `repo/path:line` 인용 실존 대조 bad 0 · MDX에서 추출한 스크립트 재실행 출력 **398줄** 바이트 동일 |
+
+표에서 먼저 읽히는 다섯 가지입니다. 첫째, **React 앱 8곳의 기본기는 지켜져 있습니다** — 정리 빠진 리스너 0, key 누락 0, 상태 변이 0, 중첩 컴포넌트 0, innerHTML 0. 둘째, **그 기본기를 자동으로 지켜 주는 도구는 없습니다** — react-hooks 린트를 설정한 React 앱은 0곳이고, 유일한 Biome 설정(Astro 블로그)에서도 React 규칙 3개가 `off`입니다. 셋째, **가장 반복되는 실수는 effect 안의 동기 `setState`(32 effect)**, 그다음이 props→state 복사(8)·`useRef(new …)`(4)·렌더 중 ref 쓰기(3)입니다. 넷째, **비동기 구독 3곳이 정리 경합 가드 없이 `await` 뒤에 해제 함수를 쌓습니다** — 같은 리포 `ChatPanel.tsx:197`이 정답을 보여 주는데도 다른 세 곳은 안 씁니다. 다섯째, **비교군과 갈리는 점은 DOM 경계**입니다 — React 252파일의 `innerHTML`은 0인데 바닐라 UI 9파일은 26회(`ui.html` 한 파일 14회)입니다.
+
+## 2. 수집 범위와 재현 명령 — 29개 SHA 핀과 단일 스크립트
+
+출발점은 2026-12-25 21시 25분경 KST 시점의 `developjik` 공개·비포크 리포 **29개**(아카이브 1 `Classy` 포함)입니다. EP 69 스냅샷(12-25 18:15 KST)과 비교하면 `developjik.dev` `57d4bfc` → `f5c7b3e`(EP 69 글 머지, 문서 +1)와 `ksponco-goldentime` `bb516b4` → `2425300`(`public/data/realtime-history.json` 갱신) 두 곳만 바뀌었고, 코드 코퍼스 수치(1,395파일·298,487줄·12,007,733바이트)는 EP 69와 같습니다.
+
+```bash
+# 1) 이 글의 스냅샷: 리포별 기본 브랜치와 HEAD SHA (2026-12-25 21:25 KST)
+cat > pinned-repos.txt <<'EOF'
+Classy master eb87864ca6ac9245e21f66ce30be55574907812a
+agent-ball main 95bc496820801ec09b66890451dd5ca69dd845a2
+agent-eye main dc86884796a2bc700fdcee531bc48e3a5dd9f428
+agent-lounge main 8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f
+agent-ui-guard main 86d511f219573bf60c3946746cb930a47098bf9c
+agentleak main e6c19f5e38950470107a8584e334a4fc46bf0cc8
+assignment-map main f9f7a7fc17a56fcfca826d46a1470a1a4335c943
+ballroom main a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486
+confluence-export-desktop main 4b1e054d894281c0a0098aa41b4836e5b43a53cc
+confluence-studio master f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20
+damon-agent-core main 236f04186b986d283585db09288968d367953dd5
+damon-chat-desk main bbf0d746a28b3aeb8925fae174d55ff51c48997b
+developjik main 5e31dbdb7cfaece4a1cf9d01f7b08995f4021144
+developjik-bootcamp-archives main adce651737807d20fd973931be7f5a5a320e80c1
+developjik-examy-archives main 99fe03bb430bee29222ee3af284561ef5e8d2a97
+developjik.dev main f5c7b3e29dd771b5ced9c681ccfe44234b8d711b
+harness-bench main 00d4c266b490ed4900c60e0fb61ec9e845d934de
+homebrew-tap main a12e9e9f382df2e3af51620fac792b7544095235
+ksponco-goldentime main 2425300a4a47a1a8ec4f3293a398c3f1b35a6d72
+livesay main d2d3ccf2a4b350097196e2e6d6f66266467a39cd
+mcp-dual main 04d2c82d3374d8e19588130e871ff0944d3db3af
+notify-action-hub main 59c230fc39b71edbba17ea3800c38bc52fd1b87b
+plugin main 8ce937efe84e85e741d9947b37480fae8a8eda41
+plugin-tools main 824245d8aa4b634caedb933992c80880eb2647a9
+proofshot main f5bb449570780ffe76531b7006af9396404b9800
+skelekit main 97435800281597b24ca860157dd8777244178c52
+spec-studio main 6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396
+sqlite-graph-mcp main 45db35bb83edd02b7fc74304a685ffc55417d4f6
+streamscope main cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1
+# measured_at 2026-12-25 21:25 KST
+EOF
+
+# 2) 각 리포를 핀한 SHA로 얕게 클론 (repos/<이름>/)
+while read -r name branch sha; do
+  case "$name" in \#*|"") continue;; esac
+  git init -q "repos/$name"
+  git -C "repos/$name" remote add origin "https://github.com/developjik/$name.git"
+  git -C "repos/$name" fetch -q --depth 1 origin "$sha"
+  git -C "repos/$name" config core.autocrlf false   # 작업 트리 바이트 수가 독자 Git 설정에 흔들리지 않게
+  git -C "repos/$name" checkout -q "$sha"
+done < pinned-repos.txt
+
+# 3) 단일 스크립트 실행 — 아래 python 블록을 ep70_audit.py로 저장
+python3 ep70_audit.py > audit_out.txt
+```
+
+아래가 이 글의 모든 수치를 만든 감사 스크립트(**1935줄**, 표준 라이브러리만 사용 — `bisect`·`collections`·`hashlib`·`json`·`pathlib`·`re`·`subprocess`·`sys`)입니다. 핵심은 아홉 가지입니다.
+
+1. **코퍼스와 JSX 인식 마스킹** — EP 68·69의 코퍼스 규칙(벤더 제외 `dist`·`coverage`·`node_modules`·`target`·`.min.js`·`public/app/assets/`, `Classy`의 vendored WebRTC 2파일 제외, 버킷 `prod`/`test`/`script`/`demo`/`doc`)과 어휘 스캐너로 코퍼스 수치를 냅니다. React 소스(앱 8곳의 UI 루트 + `livesay/src/announcer/react.ts`)의 TSX/JSX 119파일은 **JSX 인식 스캐너 `lex_jsx`**로 다시 마스킹합니다 — EP 69의 `lex_js`는 `/>` 자기닫힘 태그를 정규식 시작으로 오인해 줄 끝의 `}`를 먹었고(120 JSX 파일 중 33개에서 중괄호 불균형), JSX 텍스트의 `https://`를 한 줄 주석으로 지웠습니다. `lex_jsx`는 `<tag …>` / 자식 텍스트 / `{식}` 상태를 추적해 119파일 전부 중괄호·괄호·대괄호 균형을 맞춥니다(픽스처 `fixture.jsx_self_closing_keeps_tail`·`fixture.jsx_template_braces_balanced`·`fixture.jsx_text_url_not_comment`).
+2. **훅 호출 스캐너** — `useState<Foo | null>(null)`처럼 제네릭 인자가 붙은 호출을 잡도록 `<…>`를 건너뛴 뒤 `(`를 확인합니다. `import { useState } from 'react'` 같은 타입·임포트 참조는 `(`가 없어 제외됩니다(픽스처 `fixture.hook_generic`·`fixture.hook_import_not_counted`).
+3. **effect 위생** — 각 `useEffect`/`useLayoutEffect` 콜백에서 deps를 생략/빈 배열/나열로 나누고, 블록 본문은 중첩 함수 밖 최상위 `return`이 함수(화살표·`function`)를 돌려주는지로, 식 본문은 `() => () => …` 형태인지로 정리 함수 반환을 판정합니다. 본문의 `addEventListener`·`setInterval`·`setTimeout`·`requestAnimationFrame`·관찰자·`matchMedia` 출현, `await`/`.then` 여부와 `alive`/`live`/`cancelled`/`aborted`/`AbortController` 가드, `add/removeEventListener` 개수, 파일의 `useState`/`useReducer` 세터 이름과 대조한 `setState` 호출을 셉니다. 동기 `setState`는 콜백 본문 최상위(중첩 화살표·`function` 밖)에서 부른 것만 셉니다 — 블록 본문은 그대로, 식 본문 화살표(`() => setData(…)`)는 식 전체를 콜백 범위로 보고 그 안에 다시 들어선 화살표(정리 함수 등) 안의 setter는 동기로 세지 않습니다(픽스처 `fixture.cleanup_detected`·`fixture.nested_fn_map`·`fixture.expr_arrow_nested`·`fixture.expr_body_sync_setter`·`fixture.expr_body_cleanup_not_sync`).
+4. **리스트 key** — JSX를 반환하는 `.map(` 콜백(화살표 뒤가 `<` 또는 `return <`)만 골라, 중첩 `.map(` 구간을 뺀 `key={…}`을 중괄호 짝으로 잘라 콜백의 두 번째 인자(인덱스)와 비교합니다(픽스처 `fixture.key_attr_extract`·`fixture.key_missing`).
+5. **useState 초기값** — 지연 초기화(`() => …`·`function`)와 빈 컨테이너(`[]`·`{}`·`new Set()`·`new Map()`), 비어 있지 않은 객체/배열/`new`, 호출 초기값, 원시값으로 나누고, 같은 파일 `useState` 값 변수의 `push`·`splice`·`sort`·속성·인덱스 대입과 `(prev) => { prev.push(…) }` 형태를 찾습니다.
+6. **Context Provider value** — `createContext`가 있는 파일에서 `<X.Provider value={…}>`·`<X value={…}>`의 value 식을 꺼내 인라인 객체 리터럴 여부를 봅니다.
+7. **메모·ref** — `useMemo`/`useCallback`의 deps가 비었는지, 본문이 deps에 든 식별자를 그대로 돌려주는 항등 메모인지, setter 한 줄 콜백인지 봅니다. `useRef` 인자가 `new …`·호출식인지(렌더마다 새로 만들어 버리는 초기값), 컴포넌트·커스텀 훅 본문 최상위(중첩 함수 밖)의 `ref.current` 접근과 쓰기 여부를 셉니다.
+8. **구조·DOM 경계** — 컴포넌트 본문 바로 아래(중첩 함수 깊이 0)에 정의된 다른 컴포넌트(`function Bar(`·`const Bar = (…) =>`), `dangerouslySetInnerHTML`·`.innerHTML`, `target="_blank"` 링크와 같은 태그의 `rel`, `masked` 기준 StrictMode(`<StrictMode`·`<React.StrictMode` — 주석 제외), `ErrorBoundary`(`getDerivedStateFromError`/`componentDidCatch`), `ReactDOM.render`, 린트 설정·`eslint-disable-next-line react-hooks/exhaustive-deps`를 셉니다.
+9. **후보 판정** — 86건을 `(판정, repo, rel, 줄, 줄 토큰, 메모)`으로 고정해 파일·줄·토큰 실존을 `[CITE]`·`[EVIDENCE]`로 다시 읽어 확인하고, `[CHECK]` **117개**는 지표 고정 상수 어설션과 JSX 스캐너·제네릭 훅·정리 함수·중첩 함수·key 추출·중첩 컴포넌트·alive 가드·StrictMode 주석 같은 회귀 방지 픽스처입니다.
+
+그대로 추출해 실행하면 §18에 인용한 **398줄** 출력이 같은 순서로 나옵니다.
+
+```python
+"""EP 70 — React 훅·상태·렌더링 위생 횡단 실측
+(developjik 공개·비포크 29개 리포, HEAD SHA 핀).
+
+repos/<이름>/ 에 29개 리포가 pinned-repos.txt의 커밋으로 체크아웃돼 있다고 가정한다.
+Python 3.12 표준 라이브러리만 쓴다.  실행: python3 ep70_audit.py
+출력은 같은 입력이면 항상 같다(PYTHONHASHSEED 무관: 정렬된 순회·정렬된 출력만 쓴다).
+
+측정하는 것
+  React 분포    : React 앱 8곳(react 버전·Vite/Tauri UI)과 JSX/TSX 파일·컴포넌트·커스텀 훅·훅 호출 수, 비-React UI 비교군(Astro·바닐라 JS)
+  useEffect     : 정리 함수 반환 비율, deps 생략/빈 배열/나열, 위험한 deps, 동기 setState(파생 상태), async 콜백, 리스너·타이머·관찰자 정리
+  리스트 key    : JSX를 반환하는 .map 콜백의 key 형태 — 인덱스 파생·누락·Math.random·단일 식별자
+  상태 관리     : useState 지연 초기화·초기값 비용, 상태 변이 신호, Context Provider value, useReducer, 파생 상태 동기화
+  메모·ref      : useMemo/useCallback 과잉, React.memo·forwardRef·useImperativeHandle, 렌더 중 ref.current 접근, useRef(new …)
+  구조·경계     : 컴포넌트 내부 중첩 컴포넌트, dangerouslySetInnerHTML/innerHTML, target=_blank rel, StrictMode·ErrorBoundary
+  판정          : 코드를 읽어 판정한 검토 후보(P1/P2/P3)와 정당·오탐(FP) — [CITE] · [EVIDENCE]
+  검증          : [CHECK] 지표 어설션 · PYTHONHASHSEED 무관 결정론 출력
+"""
+import ast
+import bisect
+import collections
+import hashlib
+import json
+import pathlib
+import re
+import subprocess
+import sys
+
+ROOT = pathlib.Path('repos')
+PIN = pathlib.Path('pinned-repos.txt')
+PINNED = {}
+MEASURED_AT = '?'
+for _line in PIN.read_text(encoding='utf-8').splitlines():
+    _line = _line.strip()
+    if not _line:
+        continue
+    if _line.startswith('#'):
+        if _line.startswith('# measured_at'):
+            MEASURED_AT = _line.split('# measured_at', 1)[1].strip()
+        continue
+    _name, _branch, _sha = _line.split()
+    PINNED[_name] = (_branch, _sha)
+REPOS = sorted(PINNED)
+
+VENDOR = re.compile(r'(^|/)(dist|coverage|node_modules|target)/|\.min\.js$|(^|/)public/app/assets/')
+VENDOR_EXTRA = {('Classy', 'public/js/RTC_Socket.js'), ('Classy', 'public/js/RTC_Multiconnection.js')}
+TEST_PATH = re.compile(r'(^|/)(test|tests|__tests__|__mocks__|e2e|bombadil|converter-tests|fixtures?)(/|$)', re.I)
+TEST_FILE = re.compile(r'(^|/)(test_[^/]+\.py|[^/]+_test\.py|test-[^/]+\.py)$|\.(test|spec)\.[cm]?[jt]sx?$')
+SCRIPT_PATH = re.compile(r'(^|/)(scripts|tools|examples|\.agents|\.github/scripts)/|^bin/|(^|/)build\.mjs$')
+DEMO_PATH = re.compile(r'(^|/)(demo|demos|sites)/')
+DOC_EXT = {'.md', '.mdx', '.txt', '.rst'}
+CODE_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.rs', '.py', '.html', '.htm', '.astro', '.vue', '.svelte'}
+JS_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'}
+BINARY_EXT = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.woff', '.woff2', '.ttf', '.otf', '.pdf', '.wasm', '.zip', '.lock', '.map', '.svg', '.mp3', '.mp4', '.wav', '.eot', '.mov', '.webm', '.gz', '.tar', '.db', '.sqlite', '.sqlite3', '.o', '.rlib'}
+CONFIG_EXT = {'.json', '.yml', '.yaml', '.toml', '.sh', '.mjs', '.ts', '.js', '.cjs', '.txt'}
+
+
+def bucket_of(rel):
+    if TEST_PATH.search(rel) or TEST_FILE.search(rel):
+        return 'test'
+    if pathlib.Path(rel).suffix.lower() in DOC_EXT:
+        return 'doc'
+    if SCRIPT_PATH.search(rel):
+        return 'script'
+    if DEMO_PATH.search(rel):
+        return 'demo'
+    return 'prod'
+
+
+def git(repo, *args):
+    return subprocess.run(['git', '-C', str(ROOT / repo), *args], capture_output=True, text=True).stdout
+
+
+def tracked(repo):
+    return [f for f in git(repo, 'ls-files', '-z').split('\x00') if f]
+
+
+def read(repo, rel):
+    return (ROOT / repo / rel).read_text(encoding='utf-8-sig', errors='replace')
+
+
+def sorted_counts(counter):
+    return dict(sorted(counter.items(), key=lambda kv: (-kv[1], kv[0])))
+
+
+def count_lines(text):
+    return text.count('\n') + (0 if text.endswith('\n') or text == '' else 1)
+
+
+def sha256(b):
+    return hashlib.sha256(b).hexdigest()
+
+
+def norm_text_hash(text):
+    t = text.replace('\r\n', '\n')
+    lines = [ln.rstrip() for ln in t.split('\n')]
+    while lines and lines[-1] == '':
+        lines.pop()
+    return sha256('\n'.join(lines).encode('utf-8'))
+
+
+ALL_TRACKED = {}
+FILES = {}
+TEXTS = {}
+RAWS = {}
+NONFILES = []
+for _r in REPOS:
+    _tr = tracked(_r)
+    ALL_TRACKED[_r] = _tr
+    for _rel in _tr:
+        if not _rel or VENDOR.search(_rel):
+            continue
+        _p = ROOT / _r / _rel
+        if not _p.is_file():
+            NONFILES.append(f'{_r}/{_rel}')
+            continue
+        FILES[_r, _rel] = bucket_of(_rel)
+        _ext = pathlib.Path(_rel).suffix.lower()
+        if _ext not in BINARY_EXT:
+            _b = _p.read_bytes()
+            _t = _b.decode('utf-8-sig', errors='replace').replace('\r\n', '\n')
+            RAWS[_r, _rel] = _b
+            TEXTS[_r, _rel] = _t
+CODE = {k: v for k, v in TEXTS.items() if pathlib.Path(k[1]).suffix.lower() in CODE_EXT}
+JS_ALL = {k: v for k, v in CODE.items() if pathlib.Path(k[1]).suffix.lower() in JS_EXT}
+RS = {k: v for k, v in CODE.items() if k[1].endswith('.rs')}
+PY = {k: v for k, v in CODE.items() if k[1].endswith('.py')}
+
+
+def bucket_counts(keys):
+    return dict(sorted(collections.Counter((FILES[k] for k in keys)).items(), key=lambda kv: (-kv[1], kv[0])))
+
+
+bad_pin = [r for r in REPOS if git(r, 'rev-parse', 'HEAD').strip() != PINNED[r][1]]
+tracked_total = sum(len(ALL_TRACKED[r]) for r in REPOS)
+buckets = collections.Counter(FILES.values())
+code_b = bucket_counts(CODE)
+code_lines_total = sum(count_lines(v) for v in CODE.values())
+code_bytes_total = sum(len(v.encode('utf-8')) for v in CODE.values())
+code_bytes_raw = sum(len(RAWS[k]) for k in CODE)
+print(f'[SCOPE] measured_at {MEASURED_AT} | pinned repos {len(REPOS)} | HEAD SHA verified {len(REPOS) - len(bad_pin)}/{len(REPOS)} | mismatch {sorted(bad_pin)}')
+print(f'[SCOPE] tracked files {tracked_total} | non-vendor entries {sum(buckets.values()) + len(NONFILES)} (files {sum(buckets.values())}, submodule dirs {len(NONFILES)}) | buckets {sorted_counts(buckets)}')
+print(f'[SCOPE] text files (non-binary) {len(TEXTS)} | code files {len(CODE)} {code_b} | lines {code_lines_total} | bytes_normalized {code_bytes_total} | bytes_raw {code_bytes_raw} (bom+crlf delta {code_bytes_raw - code_bytes_total})')
+print(f'[SCOPE] JS/TS {len(JS_ALL)} {bucket_counts(JS_ALL)} | Rust {len(RS)} {bucket_counts(RS)} | Python {len(PY)} {bucket_counts(PY)}')
+
+
+# ===== 0) 어휘 스캐너 — 주석 스팬을 비운 사본과 문자열을 비운 사본 =====
+#   masked : 문자열 + 주석 내용을 공백으로(구조·중괄호 짝·함수 추출용)
+#   nc     : 주석만 공백으로(문자열은 남김 — 클론 줄 정규화·바디 해시용)
+def _blank(arr, a, b):
+    n = len(arr)
+    if a < 0:
+        a = 0
+    if b > n:
+        b = n
+    for k in range(a, b):
+        if arr[k] != '\n':
+            arr[k] = ' '
+
+
+def lex_js(text):
+    n = len(text)
+    masked = list(text)
+    safe = list(text)
+    comments = []
+    i = 0
+    while i < n:
+        c = text[i]
+        if c == '/' and i + 1 < n and text[i + 1] == '/':
+            j = text.find('\n', i)
+            j = n if j < 0 else j
+            comments.append((i, j, 'line'))
+            _blank(masked, i, j)
+            i = j
+        elif c == '/' and i + 1 < n and text[i + 1] == '*':
+            j = text.find('*/', i + 2)
+            j = n if j < 0 else j + 2
+            if text.startswith('/**', i) and not text.startswith('/***', i) and not text.startswith('/**/', i):
+                kind = 'jsdoc'
+            else:
+                kind = 'block'
+            comments.append((i, j, kind))
+            _blank(masked, i, j)
+            i = j
+        elif c in '\'"':
+            q = c
+            j = i + 1
+            while j < n:
+                if text[j] == '\\':
+                    j += 2
+                    continue
+                if text[j] == q:
+                    j += 1
+                    break
+                if text[j] == '\n':
+                    break
+                j += 1
+            _blank(masked, i + 1, min(j - 1, n))
+            _blank(safe, i + 1, min(j - 1, n))
+            i = j
+        elif c == '`':
+            _blank(masked, i, i + 1)
+            _blank(safe, i, i + 1)
+            j = i + 1
+            while j < n:
+                if text[j] == '\\':
+                    _blank(masked, j, j + 2)
+                    _blank(safe, j, j + 2)
+                    j += 2
+                    continue
+                if text[j] == '`':
+                    _blank(masked, j, j + 1)
+                    _blank(safe, j, j + 1)
+                    j += 1
+                    break
+                if text[j] == '$' and j + 1 < n and text[j + 1] == '{':
+                    depth = 1
+                    k = j + 2
+                    while k < n and depth > 0:
+                        if text[k] == '{':
+                            depth += 1
+                        elif text[k] == '}':
+                            depth -= 1
+                        k += 1
+                    inner = text[j + 2:k - 1]
+                    im, isf, ic = lex_js(inner)
+                    for idx, ch in enumerate(im):
+                        masked[j + 2 + idx] = ch
+                    for idx, ch in enumerate(isf):
+                        safe[j + 2 + idx] = ch
+                    for (a, b, kd) in ic:
+                        comments.append((j + 2 + a, j + 2 + b, kd))
+                    _blank(masked, j, j + 2)
+                    _blank(safe, j, j + 2)
+                    _blank(masked, k - 1, k + 1)
+                    _blank(safe, k - 1, k + 1)
+                    j = k
+                    continue
+                _blank(masked, j, j + 1)
+                _blank(safe, j, j + 1)
+                j += 1
+            i = j
+        elif c == '/' and i + 1 < n and text[i + 1] not in '/*' and re.search(r'[=(,:\[\]!&|?{};>\n]\s*$|\b(?:return|typeof|case|in|of|do|else|yield|await|void|delete|throw|new)\s+$', text[max(0, i - 40):i]):
+            j = i + 1
+            cls = False
+            while j < n:
+                if text[j] == '\\':
+                    j += 2
+                    continue
+                if text[j] == '[':
+                    cls = True
+                elif text[j] == ']':
+                    cls = False
+                elif text[j] == '/' and not cls:
+                    j += 1
+                    break
+                elif text[j] == '\n':
+                    break
+                j += 1
+            _blank(masked, i + 1, min(j - 1, n))
+            _blank(safe, i + 1, min(j - 1, n))
+            # EP68: 정규식 구분자 `/` 도 masked에서 비워 나눗셈 스캔에 잡히지 않게 한다
+            _blank(masked, i, i + 1)
+            _blank(masked, j - 1, j)
+            i = j
+        else:
+            i += 1
+    return ''.join(masked), ''.join(safe), comments
+
+
+def lex_rs(text):
+    n = len(text)
+    masked = list(text)
+    safe = list(text)
+    comments = []
+    i = 0
+    while i < n:
+        c = text[i]
+        if c == '/' and i + 1 < n and text[i + 1] == '/':
+            j = text.find('\n', i)
+            j = n if j < 0 else j
+            if text.startswith('///', i) and not text.startswith('////', i):
+                kind = 'line_doc'
+            elif text.startswith('//!', i):
+                kind = 'inner_doc'
+            else:
+                kind = 'line'
+            comments.append((i, j, kind))
+            _blank(masked, i, j)
+            i = j
+        elif c == '/' and i + 1 < n and text[i + 1] == '*':
+            depth = 1
+            j = i + 2
+            while j < n and depth > 0:
+                if text.startswith('/*', j):
+                    depth += 1
+                    j += 2
+                elif text.startswith('*/', j):
+                    depth -= 1
+                    j += 2
+                else:
+                    j += 1
+            if text.startswith('/**', i) and not text.startswith('/***', i) and not text.startswith('/**/', i):
+                kind = 'block_doc'
+            elif text.startswith('/*!', i):
+                kind = 'inner_doc'
+            else:
+                kind = 'block'
+            comments.append((i, j, kind))
+            _blank(masked, i, j)
+            i = j
+        elif c == 'r' and i + 1 < n and text[i + 1] in '#"':
+            m = re.match(r'r(#*)"', text[i:])
+            if m:
+                hashes = m.group(1)
+                end = text.find('"' + hashes, i + len(m.group(0)))
+                j = n if end < 0 else end + len(hashes) + 1
+                _blank(masked, i, j)
+                _blank(safe, i, j)
+                i = j
+                continue
+            i += 1
+        elif c == '"':
+            j = i + 1
+            while j < n:
+                if text[j] == '\\':
+                    j += 2
+                    continue
+                if text[j] == '"':
+                    j += 1
+                    break
+                j += 1
+            _blank(masked, i + 1, min(j - 1, n))
+            _blank(safe, i + 1, min(j - 1, n))
+            i = j
+        elif c == "'":
+            m = re.match(r"'(?:\\.[^']*|[^'\\])'", text[i:])
+            if m:
+                j = i + len(m.group(0))
+                _blank(masked, i, j)
+                i = j
+                continue
+            i += 1
+        else:
+            i += 1
+    return ''.join(masked), ''.join(safe), comments
+
+
+def lex_py(text):
+    n = len(text)
+    masked = list(text)
+    safe = list(text)
+    comments = []
+    i = 0
+    while i < n:
+        c = text[i]
+        if c == '#':
+            j = text.find('\n', i)
+            j = n if j < 0 else j
+            comments.append((i, j, 'line'))
+            _blank(masked, i, j)
+            i = j
+        elif text.startswith('"""', i) or text.startswith("'''", i):
+            q = text[i:i + 3]
+            j = text.find(q, i + 3)
+            j = n if j < 0 else j + 3
+            _blank(masked, i, j)
+            _blank(safe, i, j)
+            i = j
+        elif c in '"\'':
+            j = i + 1
+            while j < n:
+                if text[j] == '\\':
+                    j += 2
+                    continue
+                if text[j] == c:
+                    j += 1
+                    break
+                if text[j] == '\n':
+                    break
+                j += 1
+            _blank(masked, i + 1, min(j - 1, n))
+            _blank(safe, i + 1, min(j - 1, n))
+            i = j
+        else:
+            i += 1
+    return ''.join(masked), ''.join(safe), comments
+
+
+DOCS = {}
+for _k in sorted(JS_ALL):
+    if _k in VENDOR_EXTRA:
+        continue
+    _t = JS_ALL[_k]
+    _m, _s, _c = lex_js(_t)
+    DOCS[_k] = _t
+for _k in sorted(RS):
+    _m, _s, _c = lex_rs(RS[_k])
+    DOCS[_k] = RS[_k]
+for _k in sorted(PY):
+    _m, _s, _c = lex_py(PY[_k])
+    DOCS[_k] = PY[_k]
+ANALYSIS = sorted(DOCS)
+DOC_JS = [k for k in ANALYSIS if k in JS_ALL]
+DOC_RS = [k for k in ANALYSIS if k[1].endswith('.rs')]
+DOC_PY = [k for k in ANALYSIS if k[1].endswith('.py')]
+
+FDOC = {}
+for _k in ANALYSIS:
+    _t = DOCS[_k]
+    _ext = pathlib.Path(_k[1]).suffix.lower()
+    if _ext in JS_EXT:
+        _m, _s, _c = lex_js(_t)
+        _lang = 'js'
+    elif _ext == '.rs':
+        _m, _s, _c = lex_rs(_t)
+        _lang = 'rs'
+    else:
+        _m, _s, _c = lex_py(_t)
+        _lang = 'py'
+    _arr = list(_t)
+    for (_a, _b, _kd) in _c:
+        _blank(_arr, _a, _b)
+    _starts = [0]
+    for _idx, _ch in enumerate(_t):
+        if _ch == '\n':
+            _starts.append(_idx + 1)
+    # 정규화 줄(주석 제거·공백 접기) + 원본 줄 번호 + 정보 줄 여부
+    _raw = ''.join(_arr).split('\n')
+    _orig = _t.split('\n')
+    _nls = []
+    _olines = []
+    for _i, _ln in enumerate(_raw):
+        _s2 = re.sub(r'\s+', ' ', _ln).strip()
+        if not _s2:
+            continue
+        _nls.append(_s2)
+        _olines.append(_i + 1)
+    FDOC[_k] = dict(text=_t, masked=_m, nc=''.join(_arr), comments=_c, starts=_starts, lang=_lang,
+                    nls=_nls, olines=_olines, bucket=FILES[_k], raw_lines=_orig)
+NORM_LINES_TOTAL = sum(len(FDOC[_k]['nls']) for _k in ANALYSIS)
+_STR_ONLY = 0
+for _k in ANALYSIS:
+    _d = FDOC[_k]
+    _nc_l = _d['nc'].split('\n')
+    _mk_l = _d['masked'].split('\n')
+    for _a, _b in zip(_nc_l, _mk_l):
+        if _a.strip() and not _b.strip():
+            _STR_ONLY += 1
+print(f'[SCOPE] analysis files {len(ANALYSIS)} (JS/TS {len(DOC_JS)}, Rust {len(DOC_RS)}, Python {len(DOC_PY)}) {bucket_counts(ANALYSIS)} | comment spans {sum(len(FDOC[_k]["comments"]) for _k in ANALYSIS)} | normalized code lines {NORM_LINES_TOTAL}')
+
+
+
+"""JSX 인식 어휘 스캐너 — TSX/JSX 파일용 `masked`(문자열·주석·JSX 텍스트를 공백으로)와
+`nc`(주석만 공백으로)를 만든다. EP67~69의 lex_js는 `/>` 자기닫힘 태그를 정규식 시작으로
+오인해 줄 끝의 `}`를 먹었고(120개 JSX 파일 중 33개에서 중괄호 불균형), JSX 텍스트의
+`https://`를 한 줄 주석으로 지웠다. 여기서는 <tag …> / 자식 텍스트 / {식} 상태를 추적한다."""
+import re
+
+_START_PREV_CHARS = set('([{,;:?=&|!>')
+_START_PREV_WORDS = ('return', 'default', 'yield', 'await', 'else', 'do', 'case')
+
+
+def lex_jsx(text):
+    n = len(text)
+    masked = list(text)
+    nc = list(text)
+    comments = []
+
+    def blank(arr, a, b):
+        if a < 0:
+            a = 0
+        if b > n:
+            b = n
+        for k in range(a, b):
+            if arr[k] != '\n':
+                arr[k] = ' '
+
+    def prev_significant(i):
+        j = i - 1
+        while j >= 0 and text[j] in ' \t\r\n':
+            j -= 1
+        return j
+
+    def looks_like_jsx_start(i):
+        # text[i] == '<'
+        if i + 1 >= n:
+            return False
+        c = text[i + 1]
+        if c == '>':
+            return True  # fragment <>
+        if not (c.isalpha() or c in '_$'):
+            return False
+        j = prev_significant(i)
+        if j < 0:
+            return True
+        pc = text[j]
+        if pc in _START_PREV_CHARS:
+            return True
+        # word check
+        if pc.isalnum() or pc in '_$':
+            k = j
+            while k >= 0 and (text[k].isalnum() or text[k] in '_$'):
+                k -= 1
+            word = text[k + 1:j + 1]
+            if word in _START_PREV_WORDS:
+                return True
+        return False
+
+    def scan_regex(i):
+        """text[i] == '/'; return end index if regex literal, else -1."""
+        if i + 1 < n and text[i + 1] in '/*>':
+            return -1
+        j = i + 1
+        cls = False
+        while j < n:
+            if text[j] == '\\':
+                j += 2
+                continue
+            if text[j] == '[':
+                cls = True
+            elif text[j] == ']':
+                cls = False
+            elif text[j] == '/' and not cls:
+                return j + 1
+            elif text[j] == '\n':
+                return -1
+            j += 1
+        return -1
+
+    # stack of frames:
+    #  ('code', brace_depth)  — code; when brace_depth drops to 0 and stack nonempty → pop to parent
+    #  ('tag',)               — inside <tag ...>
+    #  ('children',)          — JSX children text
+    stack = []
+    i = 0
+    # We'll implement iterative with explicit handling; code frame at bottom is file code (depth=None → no stop)
+
+    def push_code(stop_at_brace):
+        stack.append(['code', 1 if stop_at_brace else 0, stop_at_brace, False])
+
+    def scan_code(i):
+        """scan code starting at i until an unmatched '}' when frame stop_at_brace."""
+        nonlocal stack
+        while i < n:
+            fr = stack[-1]
+            c = text[i]
+            if fr[0] == 'code':
+                if c == '/' and i + 1 < n and text[i + 1] == '/':
+                    j = text.find('\n', i)
+                    j = n if j < 0 else j
+                    comments.append((i, j, 'line'))
+                    blank(masked, i, j)
+                    blank(nc, i, j)
+                    i = j
+                    continue
+                if c == '/' and i + 1 < n and text[i + 1] == '*':
+                    j = text.find('*/', i + 2)
+                    j = n if j < 0 else j + 2
+                    kind = 'jsdoc' if (text.startswith('/**', i) and not text.startswith('/***', i) and not text.startswith('/**/', i)) else 'block'
+                    comments.append((i, j, kind))
+                    blank(masked, i, j)
+                    blank(nc, i, j)
+                    i = j
+                    continue
+                if c in '\'"':
+                    q = c
+                    j = i + 1
+                    while j < n:
+                        if text[j] == '\\':
+                            j += 2
+                            continue
+                        if text[j] == q:
+                            j += 1
+                            break
+                        if text[j] == '\n':
+                            break
+                        j += 1
+                    blank(masked, i + 1, min(j - 1, n))
+                    i = j
+                    continue
+                if c == '`':
+                    # template literal
+                    j = i + 1
+                    blank(masked, i, i + 1)
+                    while j < n:
+                        if text[j] == '\\':
+                            blank(masked, j, j + 2)
+                            j += 2
+                            continue
+                        if text[j] == '`':
+                            blank(masked, j, j + 1)
+                            j += 1
+                            break
+                        if text[j] == '$' and j + 1 < n and text[j + 1] == '{':
+                            blank(masked, j, j + 2)
+                            # scan expression until matching '}'
+                            k = j + 2
+                            depth = 1
+                            # temporarily push a code frame with stop_at_brace starting depth 1
+                            stack.append(['code', 1, True, True])
+                            k = scan_code(k)
+                            # blank the closing '}' of the interpolation (opening '${' was blanked)
+                            blank(masked, k - 1, k)
+                            j = k
+                            continue
+                        blank(masked, j, j + 1)
+                        j += 1
+                    i = j
+                    continue
+                if c == '/' and i + 1 < n and text[i + 1] not in '/*':
+                    # regex heuristics: only when prev significant token suggests expression start
+                    pj = prev_significant(i)
+                    is_regex = False
+                    if pj < 0 or text[pj] in _START_PREV_CHARS or (text[pj] in ')]}' ):
+                        # check word before
+                        pass
+                    seg = text[max(0, i - 40):i]
+                    if re.search(r'[=(,:\[\]!&|?{};>]\s*$', seg) or re.search(r'\b(?:return|typeof|case|in|of|do|else|yield|await|void|delete|throw|new)\s+$', seg):
+                        end = scan_regex(i)
+                        if end > 0:
+                            blank(masked, i + 1, end - 1)
+                            blank(masked, i, i + 1)
+                            blank(masked, end - 1, end)
+                            i = end
+                            continue
+                    i += 1
+                    continue
+                if c == '{':
+                    fr[1] += 1
+                    if fr[2] and fr[1] == 1:
+                        # first brace of a stop_at_brace frame is the opening brace from caller; already counted
+                        pass
+                    i += 1
+                    continue
+                if c == '}':
+                    fr[1] -= 1
+                    if fr[2] and fr[1] == 0:
+                        stack.pop()
+                        i += 1
+                        if fr[3]:
+                            return i
+                        continue
+                    i += 1
+                    continue
+                if c == '<' and looks_like_jsx_start(i):
+                    # push tag frame; name is already in text; blank JSX text later
+                    stack.append(['tag', ''])
+                    i += 1
+                    continue
+                i += 1
+                continue
+
+            if fr[0] == 'tag':
+                # inside <tag ... >
+                if c in '\'"':
+                    q = c
+                    j = i + 1
+                    while j < n:
+                        if text[j] == '\\':
+                            j += 2
+                            continue
+                        if text[j] == q:
+                            j += 1
+                            break
+                        j += 1
+                    blank(masked, i + 1, min(j - 1, n))
+                    i = j
+                    continue
+                if c == '{':
+                    stack.append(['code', 1, True, False])
+                    i += 1
+                    continue
+                if c == '/' and i + 1 < n and text[i + 1] == '>':
+                    # self closing tag
+                    stack.pop()
+                    i += 2
+                    continue
+                if c == '>':
+                    # opening tag end → children
+                    fr[0] = 'children'
+                    i += 1
+                    continue
+                i += 1
+                continue
+
+            if fr[0] == 'children':
+                if c == '{':
+                    stack.append(['code', 1, True, False])
+                    i += 1
+                    continue
+                if c == '<':
+                    if i + 1 < n and text[i + 1] == '/':
+                        # closing tag: blank text up to '>'
+                        j = text.find('>', i)
+                        j = n if j < 0 else j + 1
+                        blank(masked, i, j)
+                        stack.pop()  # pop children
+                        i = j
+                        continue
+                    if i + 1 < n and (text[i + 1].isalpha() or text[i + 1] in '_$>'):
+                        stack.append(['tag', ''])
+                        i += 1
+                        continue
+                # JSX text → blank in masked
+                if c != '\n':
+                    masked[i] = ' '
+                i += 1
+                continue
+        return i
+
+    push_code(False)
+    scan_code(0)
+    return ''.join(masked), ''.join(nc), comments
+
+
+def lex_jsx_raw_nc(text):
+    return lex_jsx(text)[1]
+
+# ===== 0b) 훅 호출·인자·중첩 함수 스캐너 =====
+HOOK_NAMES = ['useState', 'useEffect', 'useLayoutEffect', 'useMemo', 'useCallback', 'useRef', 'useReducer', 'useContext',
+              'useImperativeHandle', 'useSyncExternalStore', 'useId', 'useTransition', 'useDeferredValue',
+              'useInsertionEffect', 'useOptimistic', 'useActionState', 'useFormStatus', 'use']
+_hook_rx = re.compile(r'\b(' + '|'.join(HOOK_NAMES) + r')\b')
+
+
+def _skip_generic(m, i):
+    """s[i]=='<' → 제네릭 인자의 짝 '>' 다음 인덱스(모르면 -1). `=>`의 '>'는 닫지 않는다."""
+    n = len(m)
+    depth = 0
+    while i < n:
+        c = m[i]
+        if c == '<':
+            depth += 1
+        elif c == '>':
+            if i > 0 and m[i - 1] == '=':
+                i += 1
+                continue
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        elif c in ';{}':
+            return -1
+        i += 1
+    return -1
+
+
+def hook_calls(masked, names=None):
+    """masked(문자열 공백) 위에서 훅 호출 (이름, 이름 시작, '(' 위치)을 순서대로 낸다.
+    `useState<Foo>(` 같은 제네릭 인자를 건너뛴다. import·타입 참조는 '('가 없어 제외된다."""
+    for mm in _hook_rx.finditer(masked):
+        name = mm.group(1)
+        if names and name not in names:
+            continue
+        i = mm.end()
+        n = len(masked)
+        while i < n and masked[i] in ' \t\r\n':
+            i += 1
+        if i < n and masked[i] == '<':
+            j = _skip_generic(masked, i)
+            if j < 0:
+                continue
+            i = j
+            while i < n and masked[i] in ' \t\r\n':
+                i += 1
+        if i < n and masked[i] == '(':
+            yield name, mm.start(1), i
+
+
+def match_paren(masked, p):
+    d = 0
+    i = p
+    n = len(masked)
+    while i < n:
+        c = masked[i]
+        if c == '(':
+            d += 1
+        elif c == ')':
+            d -= 1
+            if d == 0:
+                return i
+        i += 1
+    return n - 1
+
+
+def split_args(masked, a, b):
+    """masked[a:b]를 최상위 쉼표에서 나눠 (start,end) 구간 목록으로."""
+    out = []
+    d = 0
+    st = a
+    i = a
+    while i < b:
+        c = masked[i]
+        if c in '([{':
+            d += 1
+        elif c in ')]}':
+            d -= 1
+        elif c == ',' and d == 0:
+            out.append((st, i))
+            st = i + 1
+        i += 1
+    out.append((st, b))
+    return [(s, e) for s, e in out if masked[s:e].strip()]
+
+
+def brace_block(s, ob):
+    """s[ob]=='{' → 짝 '}' 위치."""
+    d = 0
+    i = ob
+    n = len(s)
+    while i < n:
+        if s[i] == '{':
+            d += 1
+        elif s[i] == '}':
+            d -= 1
+            if d == 0:
+                return i
+        i += 1
+    return n - 1
+
+
+def callback_block(cbm):
+    """콜백 인자 텍스트(마스킹)에서 블록 본문 (a, b)를 잘라 돌려준다(블록 본문 아니면 None)."""
+    s = cbm
+    off = len(s) - len(s.lstrip())
+    s2 = s.strip()
+    m = re.match(r'(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>\s*', s2) or re.match(r'(?:async\s+)?function\b[^{]*', s2)
+    if not m:
+        return None
+    start = off + m.end()
+    rest = s[start:]
+    if not rest.lstrip().startswith('{'):
+        return None
+    ob = s.index('{', start)
+    return ob + 1, brace_block(s, ob)
+
+
+_CONT_END = set('([{,=+-*/&|?:')
+
+
+def nested_fn_spans(s):
+    """콜백 본문 s 안에 새로 정의된 함수(중첩 화살표·function)의 구간 목록.
+    블록 본문(=> { … } · function … { … })은 중괄호 짝으로, 식 본문 화살표(=> expr)는
+    문장 끝(세미콜론·들여쓰기가 유지된 줄바꿈)까지로 근사한다."""
+    spans = []
+    n = len(s)
+    for mm in re.finditer(r'=>\s*\{', s):
+        ob = s.index('{', mm.start())
+        spans.append((mm.start(), brace_block(s, ob) + 1))
+    for mm in re.finditer(r'\bfunction\b[^{};]*\{', s):
+        ob = s.index('{', mm.start())
+        spans.append((mm.start(), brace_block(s, ob) + 1))
+    # 괄호 깊이 prefix sum
+    depth_at = [0] * (n + 1)
+    d = 0
+    for i, ch in enumerate(s):
+        if ch in '([{':
+            d += 1
+        elif ch in ')]}':
+            d = max(0, d - 1)
+        depth_at[i + 1] = d
+    for mm in re.finditer(r'=>', s):
+        j = mm.end()
+        while j < n and s[j] in ' \t\r\n':
+            j += 1
+        if j < n and s[j] == '{':
+            continue
+        start_depth = depth_at[mm.start()]
+        k = mm.end()
+        end = n
+        while k < n:
+            ch = s[k]
+            if ch in ')]}' and depth_at[k + 1] < start_depth:
+                end = k
+                break
+            if ch == ';' and depth_at[k + 1] == start_depth:
+                end = k + 1
+                break
+            if ch == '\n' and depth_at[k + 1] == start_depth:
+                p = k - 1
+                while p > mm.start() and s[p] in ' \t':
+                    p -= 1
+                prev = s[p] if p > mm.start() else ''
+                q = k + 1
+                while q < n and s[q] in ' \t\r\n':
+                    q += 1
+                nxt = s[q] if q < n else ''
+                if prev in _CONT_END or prev == '>' or nxt in '.?:+-*/&|=':
+                    k += 1
+                    continue
+                end = k
+                break
+            k += 1
+        spans.append((mm.start(), min(end, n)))
+    return spans
+
+
+def nested_fn_map(s):
+    fn = [False] * len(s)
+    for a, b in nested_fn_spans(s):
+        for i in range(max(0, a), min(len(s), b)):
+            fn[i] = True
+    return fn
+
+
+def find_components(rd):
+    """TSX/JSX 파일에서 최상위 함수 컴포넌트(대문자 이름의 function/화살표) 목록."""
+    m = rd['masked']
+    out = []
+    for mm in re.finditer(r'\b(?:export\s+)?(?:default\s+)?function\s+([A-Z][A-Za-z0-9_]*)\s*(?:<[^>]*>)?\s*\(', m):
+        p = mm.end() - 1
+        e = match_paren(m, p)
+        j = e + 1
+        while j < len(m) and m[j] in ' \t\r\n':
+            j += 1
+        if j < len(m) and m[j] == ':':
+            while j < len(m) and m[j] not in '{;':
+                j += 1
+        if j < len(m) and m[j] == '{':
+            out.append(dict(name=mm.group(1), kind='function', start=mm.start(1), ob=j, cb=brace_block(m, j)))
+    for mm in re.finditer(r'\b(?:export\s+)?const\s+([A-Z][A-Za-z0-9_]*)\s*(?::[^=]+)?=\s*(?:memo\s*\(|forwardRef\s*(?:<[^>]*>)?\s*\()?\s*(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*(?::[^=]*)?=>\s*\{', m):
+        ob = m.index('{', mm.end() - 1)
+        out.append(dict(name=mm.group(1), kind='arrow', start=mm.start(1), ob=ob, cb=brace_block(m, ob)))
+    return out
+
+
+def find_hooks_defs(rd):
+    """파일 안의 커스텀 훅 정의(function useXxx) 목록."""
+    m = rd['masked']
+    out = []
+    for mm in re.finditer(r'\b(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+(use[A-Z][A-Za-z0-9_]*)\s*(?:<[^>]*>)?\s*\(', m):
+        p = mm.end() - 1
+        e = match_paren(m, p)
+        j = e + 1
+        while j < len(m) and m[j] in ' \t\r\n':
+            j += 1
+        if j < len(m) and m[j] == ':':
+            while j < len(m) and m[j] not in '{;':
+                j += 1
+        if j < len(m) and m[j] == '{':
+            out.append(dict(name=mm.group(1), kind='function', start=mm.start(1), ob=j, cb=brace_block(m, j)))
+    return out
+
+# ===== EP70: React 소스 범위 — JSX 인식 마스킹 사본 =====
+REACT_ROOT = {
+    'agent-ball': 'src/ui',
+    'agent-lounge': 'web/src',
+    'assignment-map': 'web/src',
+    'confluence-export-desktop': 'ui/src',
+    'confluence-studio': 'src',
+    'damon-chat-desk': 'src',
+    'ksponco-goldentime': 'src',
+    'spec-studio': 'apps/web/src',
+}
+# React 바인딩 라이브러리(livesay, JSX 없음)와 테스트 픽스처(proofshot)는 앱 스코프 밖에서 따로 센다
+REACT_LIB = [('livesay', 'src/announcer/react.ts')]
+REACT_FIXTURE = [('proofshot', 'test/fixtures/nested-router/app.tsx')]
+
+
+def _in_react_root(k):
+    r, rel = k
+    if r not in REACT_ROOT:
+        return False
+    root = REACT_ROOT[r]
+    return rel == root or rel.startswith(root + '/')
+
+
+RDOC = {}
+for _k in sorted(JS_ALL):
+    if _k in VENDOR_EXTRA or _k not in FDOC:
+        continue
+    if not (_in_react_root(_k) or _k in REACT_LIB):
+        continue
+    _ext = pathlib.Path(_k[1]).suffix.lower()
+    if _ext in ('.tsx', '.jsx'):
+        _t = FDOC[_k]['text']
+        _m, _nc, _c = lex_jsx(_t)
+    else:
+        _m, _nc, _c = FDOC[_k]['masked'], FDOC[_k]['nc'], FDOC[_k]['comments']
+    RDOC[_k] = dict(text=FDOC[_k]['text'], masked=_m, nc=_nc, comments=_c, starts=FDOC[_k]['starts'],
+                    bucket=FDOC[_k]['bucket'], raw_lines=FDOC[_k]['raw_lines'], ext=_ext)
+RFILES = sorted(RDOC)
+RJSX = [k for k in RFILES if k[1].endswith(('.tsx', '.jsx'))]
+RTS = [k for k in RFILES if k[1].endswith(('.ts', '.js'))]
+
+
+def rline(k, pos):
+    return bisect.bisect_right(RDOC[k]['starts'], pos)
+
+
+def _check_jsx_balance(keys):
+    bad = []
+    for k in keys:
+        m = RDOC[k]['masked']
+        if m.count('{') != m.count('}') or m.count('(') != m.count(')') or m.count('[') != m.count(']'):
+            bad.append(f'{k[0]}/{k[1]}')
+    return bad
+
+
+# =====================================================================
+# EP 70 본문 스크립트 — React·프론트엔드 훅·상태·렌더링 위생 횡단 실측
+# =====================================================================
+
+def _pkg_json(repo, rel):
+    p = ROOT / repo / rel
+    if not p.is_file():
+        return {}
+    try:
+        return json.loads(p.read_text(encoding='utf-8'))
+    except Exception:
+        return {}
+
+
+APP_PKG = {
+    'agent-ball': 'package.json',
+    'agent-lounge': 'web/package.json',
+    'assignment-map': 'web/package.json',
+    'confluence-export-desktop': 'package.json',
+    'confluence-studio': 'package.json',
+    'damon-chat-desk': 'package.json',
+    'ksponco-goldentime': 'package.json',
+    'spec-studio': 'apps/web/package.json',
+}
+
+
+def _deps_of(j):
+    d = {}
+    for sec in ('dependencies', 'devDependencies', 'peerDependencies'):
+        d.update(j.get(sec, {}))
+    return d
+
+
+REACT_APPS = sorted(APP_PKG)
+APP_DEPS = {r: _deps_of(_pkg_json(r, APP_PKG[r])) for r in REACT_APPS}
+assert all('react' in APP_DEPS[r] for r in REACT_APPS)
+REACT_VER = {r: APP_DEPS[r]['react'] for r in REACT_APPS}
+REACT_VERS = sorted(set(REACT_VER.values()))
+
+# ===== 1) React·프론트엔드 분포 =====
+_react_files_bucket = dict(sorted(collections.Counter(RDOC[k]['bucket'] for k in RFILES).items()))
+_rjsx_bucket = dict(sorted(collections.Counter(RDOC[k]['bucket'] for k in RJSX).items()))
+_rts_bucket = dict(sorted(collections.Counter(RDOC[k]['bucket'] for k in RTS).items()))
+print(f'[REACT] apps {len(REACT_APPS)} | react versions {dict(sorted(collections.Counter(REACT_VER.values()).items()))} | react-source files {len(RFILES)} (jsx/tsx {len(RJSX)} + ts/js {len(RTS)}) {_react_files_bucket}')
+print(f'[REACT] jsx/tsx {len(RJSX)} {_rjsx_bucket} | ts/js {len(RTS)} {_rts_bucket}')
+print('[REACT-APP] ' + ' ; '.join(
+    f"{r}: react {REACT_VER[r]} dom {APP_DEPS[r].get('react-dom', '-')} vite {APP_DEPS[r].get('vite', '-')} "
+    f"tauri {APP_DEPS[r].get('@tauri-apps/api', '-')} router {APP_DEPS[r].get('react-router-dom', '-')}"
+    for r in REACT_APPS))
+print(f'[REACT] react-source by repo ' + str(dict(sorted(collections.Counter(k[0] for k in RFILES).items()))))
+print(f'[REACT] jsx by repo ' + str(dict(sorted(collections.Counter(k[0] for k in RJSX).items()))))
+_lib_has_hooks = [k for k in REACT_LIB if any(True for _ in hook_calls(RDOC[k]['masked']))]
+print(f'[REACT] react-binding lib livesay: {REACT_LIB[0][1]} hooks {sum(1 for _ in hook_calls(RDOC[REACT_LIB[0]]["masked"]))} | fixture proofshot: {REACT_FIXTURE[0][1]} exists {(ROOT / "proofshot" / REACT_FIXTURE[0][1]).is_file()}')
+
+# 컴포넌트·커스텀 훅·훅 호출
+COMPONENTS = []
+CUSTOM_HOOKS = []
+for _k in RFILES:
+    if _k[1].endswith(('.tsx', '.jsx')):
+        for _c in find_components(RDOC[_k]):
+            _c['k'] = _k
+            COMPONENTS.append(_c)
+    for _h in find_hooks_defs(RDOC[_k]):
+        _h['k'] = _k
+        CUSTOM_HOOKS.append(_h)
+
+HOOK_CALLS = []
+for _k in RFILES:
+    for _name, _s, _p in hook_calls(RDOC[_k]['masked']):
+        HOOK_CALLS.append((_k, _name, _s, _p))
+_hook_counts = collections.Counter(x[1] for x in HOOK_CALLS)
+_hooks_by_repo = collections.defaultdict(collections.Counter)
+
+
+def _v_hooks(name):
+    return sum(v for k, v in _hook_counts.items() if (k == name) if True)
+
+
+print(f'[REACT] components {len(COMPONENTS)} (function {sum(1 for c in COMPONENTS if c["kind"]=="function")} · arrow {sum(1 for c in COMPONENTS if c["kind"]=="arrow")}) | custom hooks {len(CUSTOM_HOOKS)} {dict(sorted(collections.Counter(h["k"][0] for h in CUSTOM_HOOKS).items()))}')
+print('[REACT] hook calls ' + str(dict(sorted(_hook_counts.items(), key=lambda kv: (-kv[1], kv[0])))) + f' | total {sum(_hook_counts.values())}')
+print(f'[REACT] hook calls by bucket ' + str(dict(sorted(collections.Counter(RDOC[k]['bucket'] for k, *_ in HOOK_CALLS).items()))))
+print(f'[REACT] hook calls per repo ' + str(dict(sorted(collections.Counter(k[0] for k, *_ in HOOK_CALLS).items()))))
+_create_ctx = sum(len(re.findall(r'\bcreateContext\b', RDOC[k]['masked'])) for k in RFILES)
+_forward_ref = sum(len(re.findall(r'\bforwardRef\b', RDOC[k]['masked'])) for k in RFILES)
+_react_memo = sum(len(re.findall(r'(?<![\w$.])memo\s*\(', RDOC[k]['masked'])) for k in RFILES)
+print(f'[REACT] createContext {_create_ctx} | useReducer {_hook_counts.get("useReducer", 0)} | useSyncExternalStore {_hook_counts.get("useSyncExternalStore", 0)} | useImperativeHandle {_hook_counts.get("useImperativeHandle", 0)} | useLayoutEffect {_hook_counts.get("useLayoutEffect", 0)} | forwardRef {_forward_ref} | memo( {_react_memo}')
+
+# 비교군: 비-React 프론트엔드
+_astro = [k for k in CODE if k[1].endswith('.astro')]
+_astro_lines = sum(TEXTS[k].count('\n') for k in _astro)
+_astro_client = sum(len(re.findall(r'\bclient:[a-z]+', TEXTS[k])) for k in _astro)
+_astro_script = sum(len(re.findall(r'<script\b', TEXTS[k])) for k in _astro)
+_vanilla = [k for k in CODE if (k[0], k[1]) in {
+    ('agent-ui-guard', 'demo/public/app.js'), ('streamscope', 'src/ui/panel.ts'),
+    ('notify-action-hub', 'site/assets/site.js'), ('damon-agent-core', 'src/ui.html'),
+    ('agent-lounge', 'public/join-assets/join.js'), ('livesay', 'demo/index.js'),
+    ('Classy', 'public/js/classroom.js'), ('Classy', 'public/js/capture.js'), ('Classy', 'public/js/index.js'),
+}]
+_vanilla_lines = sum(count_lines(TEXTS[k]) for k in _vanilla)
+_vanilla_innerhtml = sum(TEXTS[k].count('innerHTML') for k in _vanilla)
+_vue_svelte = [k for k in CODE if k[1].endswith(('.vue', '.svelte'))]
+print(f'[FRONTEND] non-react: astro files {len(_astro)} (lines {_astro_lines}) client: directives {_astro_client} script tags {_astro_script} | vanilla js/html ui files {len(_vanilla)} lines {_vanilla_lines} innerHTML {_vanilla_innerhtml} | vue/svelte {len(_vue_svelte)}')
+print('[FRONTEND] vanilla files ' + ', '.join(f'{k[0]}/{k[1]}' for k in _vanilla))
+
+# 린트 설정
+_eslint_repos = []
+for _r in REPOS:
+    for _f in ALL_TRACKED[_r]:
+        if re.search(r'(^|/)(eslint\.config\.[cm]?[jt]s|\.eslintrc(\.[a-z]+)?)$', _f) or _f.endswith('eslint.config.js'):
+            _eslint_repos.append(f'{_r}/{_f}')
+_plugin_deps = []
+for _r in REPOS:
+    for _f in ALL_TRACKED[_r]:
+        if _f.endswith('package.json') and not VENDOR.search(_f) and (_r, _f) in TEXTS:
+            try:
+                _j = json.loads(TEXTS[_r, _f])
+            except Exception:
+                continue
+            _d = _deps_of(_j)
+            for _n in _d:
+                if _n.startswith('eslint'):
+                    _plugin_deps.append(f'{_r}/{_f}:{_n}')
+_biome_files = [f'{r}/{f}' for r in REPOS for f in ALL_TRACKED[r] if re.search(r'(^|/)biome\.json$', f)]
+_react_biome_rules = {}
+if ('developjik.dev', 'biome.json') in TEXTS:
+    _bj = json.loads(TEXTS['developjik.dev', 'biome.json'])
+    _rules = _bj.get('linter', {}).get('rules', {})
+    for _sec, _name in (('correctness', 'useExhaustiveDependencies'), ('suspicious', 'noArrayIndexKey'), ('security', 'noDangerouslySetInnerHtml')):
+        _react_biome_rules[_name] = _rules.get(_sec, {}).get(_name, '<default>')
+_eslint_disable_hooks = []
+for _k in RFILES:
+    for _m in re.finditer(r'eslint-disable[^\n]*react-hooks[^\n]*', RDOC[_k]['text']):
+        _eslint_disable_hooks.append((_k, rline(_k, _m.start()), _m.group(0).strip()))
+print(f'[LINT] eslint configs {len(_eslint_repos)} {_eslint_repos} | eslint* package deps {len(_plugin_deps)} | biome.json {len(_biome_files)} {_biome_files} react-rules {_react_biome_rules}')
+print(f'[LINT] react-hooks eslint-disable comments {len(_eslint_disable_hooks)} ' + ' ; '.join(f'{k[0]}/{k[1]}:{ln}' for k, ln, _ in _eslint_disable_hooks))
+print(f'[LINT] eslint-plugin-react-hooks deps in react apps {sum(1 for r in REACT_APPS if any(n == "eslint-plugin-react-hooks" for n in APP_DEPS[r]))}')
+
+
+# ===== 2) useEffect·useLayoutEffect 위생 =====
+EFFECT_API = re.compile(r'\b(addEventListener|setInterval|setTimeout|requestAnimationFrame|IntersectionObserver|ResizeObserver|MutationObserver|EventSource|WebSocket|matchMedia)\b')
+_CLEANUP_TAIL = re.compile(r'^(?:\([^)]*\)|async\s*\([^)]*\)|function\b|[A-Za-z_$][\w$]*\s*=>|[A-Za-z_$][\w$]*\s*=>|\(\s*\)\s*=>)')
+
+
+def _file_setters(nc):
+    setters = set()
+    for mm in re.finditer(r'const\s*\[\s*[A-Za-z_$][\w$]*\s*,\s*([A-Za-z_$][\w$]*)\s*\]\s*=\s*useState', nc):
+        setters.add(mm.group(1))
+    for mm in re.finditer(r'const\s*\[\s*[A-Za-z_$][\w$]*\s*,\s*([A-Za-z_$][\w$]*)\s*\]\s*=\s*useReducer', nc):
+        setters.add(mm.group(1))
+    return setters
+
+
+def _scan_expr_effect_cb(cbm_masked, setters):
+    """식 본문 effect 콜백(`() => expr`)의 (정리 함수 여부, setter 호출 전체, 동기 setter)를 낸다.
+    식 본문이 곧바로 다른 화살표(`() => () => {…}`)면 그 안의 setter는 중첩 함수 안이라 동기로 세지 않는다."""
+    s = cbm_masked.strip()
+    mm2 = re.match(r'(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>\s*', s)
+    body = s[mm2.end():].strip() if mm2 else s
+    cleanup = bool(re.match(r'^(?:\(\s*\)\s*=>|async\s*\(\s*\)\s*=>|\([^)]*\)\s*=>|function\b)', body))
+    fm = nested_fn_map(body)
+    all_s = []
+    sync_s = []
+    for sm in re.finditer(r'(?<![\w$.])([A-Za-z_$][\w$]*)\s*\(', body):
+        if sm.group(1) in setters:
+            all_s.append(sm.group(1))
+            if not fm[sm.start()]:
+                sync_s.append(sm.group(1))
+    return cleanup, all_s, sync_s
+
+
+EFFECTS = []
+for _k in RFILES:
+    _rd = RDOC[_k]
+    _m = _rd['masked']
+    _nc = _rd['nc']
+    _setters = _file_setters(_nc)
+    for _name, _s, _p in hook_calls(_m, names=('useEffect', 'useLayoutEffect')):
+        if _p < 0:
+            continue
+        _args = split_args(_m, _p + 1, match_paren(_m, _p))
+        _deps = None
+        _depskind = 'missing'
+        _deps_arity = None
+        if len(_args) >= 2:
+            _deps = _nc[_args[1][0]:_args[1][1]].strip()
+            _depskind = 'empty' if _deps == '[]' else ('spread' if '...' in _deps else 'listed')
+            _darg = _m[_args[1][0]:_args[1][1]].strip()
+            if _darg.startswith('[') and _darg.endswith(']'):
+                _lb = _m.index('[', _args[1][0])
+                _rb = _m.rindex(']', _args[1][0], _args[1][1])
+                _deps_arity = len(split_args(_m, _lb + 1, _rb))
+        _cbm = _m[_args[0][0]:_args[0][1]]
+        _cbnc = _nc[_args[0][0]:_args[0][1]]
+        _block = callback_block(_cbm)
+        _cleanup = False
+        _async_cb = bool(re.match(r'\s*async\b', _cbnc))
+        _inner_m = ''
+        _inner_nc = _cbnc
+        _sync_setters = []
+        _all_setters = []
+        if _block is not None:
+            _inner_m = _cbm[_block[0]:_block[1]]
+            _inner_nc = _cbnc[_block[0]:_block[1]]
+            _fm = nested_fn_map(_inner_m)
+            for _rm in re.finditer(r'\breturn\b', _inner_m):
+                if not _fm[_rm.start()]:
+                    _tail = _inner_m[_rm.end():_rm.end() + 80].lstrip()
+                    if _CLEANUP_TAIL.match(_tail):
+                        _cleanup = True
+            for _sm in re.finditer(r'(?<![\w$.])([A-Za-z_$][\w$]*)\s*\(', _inner_m):
+                _fn = _sm.group(1)
+                if _fn in _setters:
+                    _all_setters.append(_fn)
+                    if not _fm[_sm.start()]:
+                        _sync_setters.append(_fn)
+        else:
+            # 식 본문 화살표: `() => () => …` 는 정리 함수 반환, `() => setData(x)` 는 동기 setter 호출
+            _cleanup, _all_setters, _sync_setters = _scan_expr_effect_cb(_cbm, _setters)
+        _apis = sorted(set(EFFECT_API.findall(_inner_m)))
+        _is_async = bool(re.search(r'\bawait\b|\.then\s*\(', _inner_m))
+        _guard = bool(re.search(r'\b(alive|live|cancelled|canceled|aborted)\b|AbortController|\.signal\b', _inner_m))
+        _adds = len(re.findall(r'\baddEventListener\b', _inner_m))
+        _rems = len(re.findall(r'\bremoveEventListener\b', _inner_m))
+        EFFECTS.append(dict(k=_k, name=_name, line=rline(_k, _s), deps=_deps, depskind=_depskind,
+                            deps_arity=_deps_arity,
+                            cleanup=_cleanup, async_cb=_async_cb, inner_m=_inner_m, inner_nc=_inner_nc,
+                            sync_setters=_sync_setters, all_setters=_all_setters, apis=_apis,
+                            is_async=_is_async, guard=_guard, adds=_adds, rems=_rems, block=_block is not None))
+
+EFFECT_TOTAL = len(EFFECTS)
+_eff_deps = collections.Counter((e['name'], e['depskind']) for e in EFFECTS)
+_eff_cleanup = sum(1 for e in EFFECTS if e['cleanup'])
+_eff_no_cleanup = [e for e in EFFECTS if not e['cleanup']]
+_eff_api = [e for e in EFFECTS if e['apis']]
+_eff_api_noclean = [e for e in EFFECTS if e['apis'] and not e['cleanup']]
+_eff_async = [e for e in EFFECTS if e['is_async']]
+_eff_async_guard = [e for e in EFFECTS if e['is_async'] and e['guard']]
+_eff_async_noguard = [e for e in EFFECTS if e['is_async'] and not e['guard']]
+_eff_async_cb = [e for e in EFFECTS if e['async_cb']]
+_eff_spread = [e for e in EFFECTS if e['depskind'] == 'spread']
+_eff_deps_risky = []
+for e in EFFECTS:
+    if e['deps'] and e['depskind'] == 'listed':
+        d = e['deps']
+        if re.search(r'\([^()]*\)\s*$|\w+\s*\(', re.sub(r'\[\s*\]|\{\s*\}', '', d)) and '=>' not in d:
+            _eff_deps_risky.append(('call', e))
+        if '=>' in d:
+            _eff_deps_risky.append(('arrow', e))
+        if re.search(r'\[\s*[\[\{]', d) or re.search(r',\s*[\[\{]\s*[^\]\}]*[\]\}]\s*(?:,|\])', d):
+            _eff_deps_risky.append(('literal', e))
+_eff_sync_set = [e for e in EFFECTS if e['sync_setters']]
+_eff_any_set = [e for e in EFFECTS if e['all_setters']]
+_eff_imbalance = [e for e in EFFECTS if e['apis'] and e['adds'] != e['rems'] and 'addEventListener' in e['apis']]
+_eff_deps_len = collections.Counter(e['deps_arity'] for e in EFFECTS if e['deps_arity'] is not None)
+_eff_deps_nonliteral = sum(1 for e in EFFECTS if e['depskind'] == 'listed' and e['deps_arity'] is None)
+
+print(f'[EFFECT] total {EFFECT_TOTAL} by kind {dict(sorted(collections.Counter(e["name"] for e in EFFECTS).items()))} | deps {dict(sorted(_eff_deps.items()))}')
+print(f'[EFFECT] cleanup return {_eff_cleanup}/{EFFECT_TOTAL} ({_eff_cleanup / EFFECT_TOTAL * 100:.1f}%) | by deps ' + str(dict(sorted(collections.Counter((e['depskind'], e['cleanup']) for e in EFFECTS).items()))))
+print(f'[EFFECT] effect-body API use {len(_eff_api)} | of those without cleanup return {len(_eff_api_noclean)} | add/removeEventListener count mismatch {len(_eff_imbalance)}')
+print(f'[EFFECT] async effect (await/.then) {len(_eff_async)} | with alive/cancelled/abort guard {len(_eff_async_guard)} | without guard {len(_eff_async_noguard)} | async callback directly {len(_eff_async_cb)}')
+print(f'[EFFECT] setState calls in effects: any setter {len(_eff_any_set)} effects | synchronous (top-level of callback) {len(_eff_sync_set)} effects / {sum(len(e["sync_setters"]) for e in _eff_sync_set)} calls')
+print(f'[EFFECT] spread deps {len(_eff_spread)} | risky deps {len(_eff_deps_risky)} | deps arity (top-level elements) {dict(sorted(_eff_deps_len.items()))} | nonliteral deps arg {_eff_deps_nonliteral}')
+for e in _eff_api_noclean:
+    print(f'[EFFECT-API-NOCLEAN] {e["k"][0]}/{e["k"][1]}:{e["line"]} {e["name"]} deps={e["deps"]} apis={e["apis"]} :: ' + re.sub(r'\s+', ' ', e['inner_nc'])[:150])
+for e in _eff_async_noguard:
+    print(f'[EFFECT-ASYNC-NOGUARD] {e["k"][0]}/{e["k"][1]}:{e["line"]} deps={e["deps"]} :: ' + re.sub(r'\s+', ' ', e['inner_nc'])[:150])
+for typ, e in _eff_deps_risky:
+    print(f'[EFFECT-DEPS-RISKY] {typ} {e["k"][0]}/{e["k"][1]}:{e["line"]} deps={e["deps"][:80]}')
+for e in _eff_sync_set:
+    print(f'[EFFECT-SYNC-SET] {e["k"][0]}/{e["k"][1]}:{e["line"]} deps={e["deps"]} setters={sorted(set(e["sync_setters"]))} :: ' + re.sub(r'\s+', ' ', e['inner_nc'])[:130])
+
+
+# ===== 3) 리스트 key 위생 — JSX를 반환하는 .map 콜백 =====
+def _key_attrs(m, nc, a, b):
+    """[a,b) 안의 key={…} 속성 (위치, 식 텍스트) 목록. 중괄호 짝을 masked에서 맞춘다."""
+    out = []
+    for km in re.finditer(r'\bkey\s*=\s*', m[a:b]):
+        st = a + km.end()
+        if st < b and m[st] == '{':
+            d = 0
+            i = st
+            while i < b:
+                if m[i] == '{':
+                    d += 1
+                elif m[i] == '}':
+                    d -= 1
+                    if d == 0:
+                        break
+                i += 1
+            out.append((a + km.start(), nc[st + 1:i].strip()))
+    return out
+
+
+def _cb_params(cb_prefix):
+    inner = cb_prefix.strip().strip('() ').strip()
+    if inner.startswith('(') and inner.endswith(')'):
+        inner = inner[1:-1]
+    d = 0
+    cur = ''
+    parts = []
+    for ch in inner:
+        if ch in '([{<':
+            d += 1
+        if ch in ')]}>':
+            d -= 1
+        if ch == ',' and d == 0:
+            parts.append(cur)
+            cur = ''
+        else:
+            cur += ch
+    parts.append(cur)
+    names = []
+    for pt in parts:
+        nm = pt.split(':')[0].split('=')[0].strip()
+        if re.fullmatch(r'[A-Za-z_$][\w$]*', nm):
+            names.append(nm)
+    return names
+
+
+MAP_JSX = []
+for _k in RFILES:
+    if not _k[1].endswith(('.tsx', '.jsx')):
+        continue
+    _m = RDOC[_k]['masked']
+    _nc = RDOC[_k]['nc']
+    for _mm in re.finditer(r'\.map\s*\(', _m):
+        _p = _mm.end() - 1
+        _args = split_args(_m, _mm.end(), match_paren(_m, _p))
+        if not _args:
+            continue
+        _a0, _a1 = _args[0]
+        _cb = _m[_a0:_a1]
+        _k0 = _cb.find('=>')
+        if _k0 < 0:
+            continue
+        _prefix = _cb[:_k0]
+        _rest = _cb[_k0 + 2:].strip()
+        if not (_rest.startswith('<') or re.match(r'^\(?\s*<[A-Za-z>]', _rest) or re.match(r'^\{\s*return\s*\(?\s*<', _rest)):
+            continue
+        _names = _cb_params(_prefix)
+        _idx_name = _names[1] if len(_names) > 1 else None
+        _nested = []
+        for _x in re.finditer(r'\.map\s*\(', _m[_a0:_a1]):
+            _pp = _a0 + _x.end() - 1
+            _nested.append((_pp, match_paren(_m, _pp)))
+        _keys = [(pos, txt) for pos, txt in _key_attrs(_m, _nc, _a0, _a1) if not any(na <= pos <= nb for na, nb in _nested)]
+        _recv = _m[max(0, _mm.start() - 40):_mm.start()].rstrip()
+        _static_counter = bool(re.search(r'\[\s*\d+(?:\s*,\s*\d+)+\s*\]$', _recv))
+        MAP_JSX.append(dict(k=_k, line=rline(_k, _mm.start()), params=_names, idx=_idx_name, keys=_keys,
+                            static_counter=_static_counter, recv=_recv[-30:]))
+MAP_JSX_TOTAL = len(MAP_JSX)
+_keycat = collections.Counter()
+KEY_IDX = []
+KEY_BARE = []
+KEY_MEMBER = []
+for _r in MAP_JSX:
+    if not _r['keys']:
+        _keycat['missing'] += 1
+        continue
+    for _pos, _txt in _r['keys']:
+        if _r['idx'] and re.search(r'\b' + re.escape(_r['idx']) + r'\b', _txt):
+            _keycat['index'] += 1
+            KEY_IDX.append((_r, _txt))
+        elif 'Math.random' in _txt or 'Date.now' in _txt:
+            _keycat['random'] += 1
+        elif re.search(r'\.|\[', _txt):
+            _keycat['member'] += 1
+            KEY_MEMBER.append((_r, _txt))
+        elif re.fullmatch(r'[A-Za-z_$][\w$]*', _txt):
+            _keycat['bare'] += 1
+            KEY_BARE.append((_r, _txt))
+        else:
+            _keycat['other'] += 1
+            KEY_BARE.append((_r, _txt))
+_all_map = sum(len(re.findall(r'\.map\s*\(', RDOC[k]['masked'])) for k in RJSX)
+print(f'[KEY] .map( in jsx/tsx files {_all_map} | jsx-returning callbacks {MAP_JSX_TOTAL} | key forms {dict(sorted(_keycat.items()))}')
+for _r, _txt in KEY_IDX:
+    print(f'[KEY-INDEX] {_r["k"][0]}/{_r["k"][1]}:{_r["line"]} params={_r["params"]} key={{{_txt}}} counter={_r["static_counter"]} recv={_r["recv"]!r}')
+for _r, _txt in KEY_BARE:
+    print(f'[KEY-BARE] {_r["k"][0]}/{_r["k"][1]}:{_r["line"]} params={_r["params"]} key={{{_txt[:40]}}}')
+_key_idx_counter = sum(1 for _r, _ in KEY_IDX if _r['static_counter'])
+_key_idx_var = sum(1 for _r, _ in KEY_IDX if not _r['static_counter'] and _r['idx'] and re.search(r'\b' + re.escape(_r['idx']) + r'\b', _))
+print(f'[KEY] index keys {len(KEY_IDX)} (literal counter array {_key_idx_counter} · variable index {_key_idx_var}) | member {len(KEY_MEMBER)} | bare/other {len(KEY_BARE)}')
+
+# ===== 4) useState·상태 관리 위생 =====
+USESTATES = []
+for _k in RFILES:
+    _m = RDOC[_k]['masked']
+    _nc = RDOC[_k]['nc']
+    for _name, _s, _p in hook_calls(_m, names=('useState',)):
+        _args = split_args(_m, _p + 1, match_paren(_m, _p))
+        if not _args:
+            continue
+        _a0, _a1 = _args[0]
+        _init = _nc[_a0:_a1].strip()
+        _lazy = bool(re.match(r'^(?:\(\)\s*=>|async\s*\(\)\s*=>|function\b|\(\s*[A-Za-z_$][\w$]*\s*\)\s*=>|[A-Za-z_$][\w$]*\s*=>)', _init))
+        if _lazy:
+            _kind = 'lazy'
+        elif re.fullmatch(r'\[\s*\]|\{\s*\}|new\s+(?:Set|Map)\(\)', _init):
+            _kind = 'empty_container'
+        elif _init.startswith(('{', '[', 'new ')):
+            _kind = 'container'
+        elif re.match(r'^[A-Za-z_$][\w$.]*\s*\(', _init):
+            _kind = 'call'
+        else:
+            _kind = 'primitive'
+        USESTATES.append(dict(k=_k, line=rline(_k, _s), init=_init[:70], lazy=_lazy, kind=_kind))
+_us_kind = collections.Counter(u['kind'] for u in USESTATES)
+print(f'[STATE] useState calls {len(USESTATES)} | lazy initializer {_us_kind["lazy"]} | empty []/{{}}/new Set|Map {_us_kind["empty_container"]} | non-empty object/array/new init {_us_kind["container"]} | call init {_us_kind["call"]} | primitive {_us_kind["primitive"]}')
+for u in USESTATES:
+    if u['kind'] == 'container':
+        print(f'[STATE-LITERAL] {u["k"][0]}/{u["k"][1]}:{u["line"]} {u["init"]}')
+for u in USESTATES:
+    if u['kind'] == 'call':
+        print(f'[STATE-CALLINIT] {u["k"][0]}/{u["k"][1]}:{u["line"]} {u["init"]}')
+
+# 상태 변이(mutation) 신호: 같은 파일 useState 값 변수에 대한 push/splice/정렬/속성 대입
+MUTATIONS = []
+for _k in RFILES:
+    _nc = RDOC[_k]['nc']
+    _states = re.findall(r'const\s*\[\s*([A-Za-z_$][\w$]*)\s*,\s*[A-Za-z_$][\w$]*\s*\]\s*=\s*useState', _nc)
+    for _st in sorted(set(_states)):
+        for _mm in re.finditer(r'(?<![\w$.])' + re.escape(_st) + r'\s*(?:\.(push|splice|sort|reverse|pop|shift|unshift)\s*\(|\.\s*[A-Za-z_$][\w$]*\s*(?:\+\+|--)?=(?!=)|\[[^\]]*\]\s*(?:\+\+|--)?=(?!=))', _nc):
+            MUTATIONS.append((_k, rline(_k, _mm.start()), _st, re.sub(r'\s+', ' ', _nc[_mm.start():_mm.start() + 60])))
+# setX((prev) => { prev.push(…) }) 형태
+_PREV_MUT = []
+for _k in RFILES:
+    _nc = RDOC[_k]['nc']
+    for _mm in re.finditer(r'\(\s*([A-Za-z_$][\w$]*)\s*\)\s*=>\s*\{', _nc):
+        _pname = _mm.group(1)
+        _j = _mm.end() - 1
+        _d = 0
+        _e = _j
+        while _e < len(_nc):
+            if _nc[_e] == '{':
+                _d += 1
+            elif _nc[_e] == '}':
+                _d -= 1
+                if _d == 0:
+                    break
+            _e += 1
+        _body = _nc[_mm.end():_e]
+        for _mu in re.finditer(r'(?<![\w$.])' + re.escape(_pname) + r'\s*(?:\.(push|splice|sort|reverse|pop|shift|unshift)\s*\(|\.\s*[A-Za-z_$][\w$]*\s*(?:\+\+|--)?=(?!=)|\[[^\]]*\]\s*(?:\+\+|--)?=(?!=))', _body):
+            _PREV_MUT.append((_k, rline(_k, _mm.end() + _mu.start()), re.sub(r'\s+', ' ', _mu.group(0))))
+print(f'[STATE] direct mutation of useState value vars {len(MUTATIONS)} | setter-callback mutation candidates {len(_PREV_MUT)}')
+for m_ in MUTATIONS:
+    print(f'[STATE-MUT] {m_[0][0]}/{m_[0][1]}:{m_[1]} {m_[2]} :: {m_[3]}')
+for p_ in _PREV_MUT[:10]:
+    print(f'[STATE-PREVMUT] {p_[0][0]}/{p_[0][1]}:{p_[1]} {p_[2]}')
+
+# Context Provider value
+PROVIDERS = []
+for _k in RFILES:
+    _nc = RDOC[_k]['nc']
+    _m = RDOC[_k]['masked']
+    for _mm in re.finditer(r'<([A-Z][A-Za-z0-9_]*)(?:\.Provider)?\b[^>]*?\bvalue\s*=\s*', _m):
+        # only count if this file has createContext (likely a provider)
+        if 'createContext' not in _nc:
+            continue
+        _i = _mm.end()
+        if _i < len(_m) and _m[_i] == '{':
+            _d = 0
+            _j = _i
+            while _j < len(_m):
+                if _m[_j] == '{':
+                    _d += 1
+                elif _m[_j] == '}':
+                    _d -= 1
+                    if _d == 0:
+                        break
+                _j += 1
+            _val = _nc[_i + 1:_j].strip()
+            PROVIDERS.append((_k, rline(_k, _mm.start()), _mm.group(1), _val[:60]))
+_p_inline_obj = sum(1 for p_ in PROVIDERS if p_[3].startswith('{'))
+print(f'[STATE] createContext {_create_ctx} | Provider value sites {len(PROVIDERS)} (inline object literal {_p_inline_obj})')
+for p_ in PROVIDERS:
+    print(f'[STATE-PROVIDER] {p_[0][0]}/{p_[0][1]}:{p_[1]} <{p_[2]}> value={{{p_[3]}}}')
+print(f'[STATE] useReducer {_hook_counts.get("useReducer", 0)} | derived-state sync setState effects {len(_eff_sync_set)} | useSyncExternalStore {_hook_counts.get("useSyncExternalStore", 0)}')
+for _k in RFILES:
+    for _name, _s, _p in hook_calls(RDOC[_k]['masked'], names=('useReducer',)):
+        print(f'[STATE-REDUCER] {_k[0]}/{_k[1]}:{rline(_k, _s)}')
+
+
+# ===== 5) useMemo·useCallback·memo·ref 위생 =====
+MEMO_CALLS = []
+for _k in RFILES:
+    _m = RDOC[_k]['masked']
+    _nc = RDOC[_k]['nc']
+    for _name, _s, _p in hook_calls(_m, names=('useMemo', 'useCallback')):
+        _args = split_args(_m, _p + 1, match_paren(_m, _p))
+        _deps = _nc[_args[1][0]:_args[1][1]].strip() if len(_args) > 1 else '<NONE>'
+        _cbnc = _nc[_args[0][0]:_args[0][1]].strip() if _args else ''
+        _mm2 = re.match(r'(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>\s*', _cbnc)
+        _body = _cbnc[_mm2.end():].strip() if _mm2 else _cbnc
+        _identity = bool(re.fullmatch(r'[A-Za-z_$][\w$]*', _body)) and _body in set(re.findall(r'[A-Za-z_$][\w$]*', _deps))
+        _trivial_setter = _name == 'useCallback' and bool(re.fullmatch(r'set[A-Z]\w*\([^()]*\)', _body))
+        MEMO_CALLS.append(dict(k=_k, name=_name, line=rline(_k, _s), deps=_deps, body=_body[:60], identity=_identity, trivial_setter=_trivial_setter))
+_memo = [x for x in MEMO_CALLS if x['name'] == 'useMemo']
+_cb = [x for x in MEMO_CALLS if x['name'] == 'useCallback']
+print(f'[MEMO] useMemo {len(_memo)} (deps [] {sum(1 for x in _memo if x["deps"]=="[]")} · identity memo {sum(1 for x in _memo if x["identity"])}) | useCallback {len(_cb)} (deps [] {sum(1 for x in _cb if x["deps"]=="[]")} · trivial setter {sum(1 for x in _cb if x["trivial_setter"])})')
+print(f'[MEMO] React.memo {_react_memo} | forwardRef {_forward_ref} | useImperativeHandle {_hook_counts.get("useImperativeHandle", 0)} | useRef {_hook_counts.get("useRef", 0)} | useLayoutEffect {_hook_counts.get("useLayoutEffect", 0)}')
+for x in MEMO_CALLS:
+    if x['identity'] or x['trivial_setter']:
+        print(f'[MEMO-TRIVIAL] {x["name"]} {x["k"][0]}/{x["k"][1]}:{x["line"]} deps={x["deps"]} body={x["body"]}')
+for _k in RFILES:
+    _m = RDOC[_k]['masked']
+    for _name, _s, _p in hook_calls(_m, names=('useImperativeHandle',)):
+        _args = split_args(_m, _p + 1, match_paren(_m, _p))
+        print(f'[MEMO-IMPERATIVE] {_k[0]}/{_k[1]}:{rline(_k, _s)} args={len(_args)} deps=' + (_args[2] if False else ''))
+        if len(_args) < 3:
+            print(f'[MEMO-IMPERATIVE-NODEPS] {_k[0]}/{_k[1]}:{rline(_k, _s)}')
+for _k in RFILES:
+    for _name, _s, _p in hook_calls(RDOC[_k]['masked'], names=('useLayoutEffect',)):
+        print(f'[MEMO-LAYOUT] {_k[0]}/{_k[1]}:{rline(_k, _s)}')
+# useRef(new X()) — 렌더마다 새 객체
+_REF_NEW = []
+for _k in RFILES:
+    _m = RDOC[_k]['masked']
+    _nc = RDOC[_k]['nc']
+    for _name, _s, _p in hook_calls(_m, names=('useRef',)):
+        _args = split_args(_m, _p + 1, match_paren(_m, _p))
+        if not _args:
+            continue
+        _a0, _a1 = _args[0]
+        _init = _nc[_a0:_a1].strip()
+        if re.match(r'^(?:new\s+[A-Z]|new\s+(?:Map|Set|WeakMap|WeakSet)\b|[A-Za-z_$][\w$.]*\s*\()', _init):
+            _REF_NEW.append((_k, rline(_k, _s), _init[:60]))
+        elif re.match(r'^[A-Za-z_$][\w$.]*\s*\(', _init):
+            _REF_NEW.append((_k, rline(_k, _s), _init[:60]))
+print(f'[REF] useRef(new X()/call()) per-render init {len(_REF_NEW)}')
+for x in _REF_NEW:
+    print(f'[REF-NEW] {x[0][0]}/{x[0][1]}:{x[1]} {x[2]}')
+
+# 렌더 중 ref.current 접근: 컴포넌트/커스텀 훅 본문 최상위(중첩 함수 밖)
+RENDER_REF = []
+for _k in RFILES:
+    _rd = RDOC[_k]
+    _defs = (find_components(_rd) if _k[1].endswith(('.tsx', '.jsx')) else []) + find_hooks_defs(_rd)
+    for _d in _defs:
+        _body = _rd['masked'][_d['ob'] + 1:_d['cb']]
+        _fm = nested_fn_map(_body)
+        for _rm in re.finditer(r'\b([A-Za-z_$][\w$]*)\.current\b', _body):
+            if not _fm[_rm.start()]:
+                _pos = _d['ob'] + 1 + _rm.start()
+                _ln = rline(_k, _pos)
+                _w = bool(re.match(r'\s*=(?!=)', _body[_rm.end():_rm.end() + 4]))
+                RENDER_REF.append((_k, _ln, _d['name'], _rm.group(0), 'write' if _w else 'read', _rd['raw_lines'][_ln - 1].strip()[:100]))
+        # `useRef(…).current` 처럼 호출 결과를 바로 읽는 사슬 접근(변수 이름 뒤 .current가 아님)
+        for _rn, _rs, _rp in hook_calls(_body, names=('useRef',)):
+            if _fm[_rs]:
+                continue
+            _pe = match_paren(_body, _rp)
+            if re.match(r'\s*\.current\b', _body[_pe + 1:_pe + 16]):
+                _ln = rline(_k, _d['ob'] + 1 + _rs)
+                RENDER_REF.append((_k, _ln, _d['name'], 'useRef(…).current', 'read', _rd['raw_lines'][_ln - 1].strip()[:100]))
+RENDER_REF.sort(key=lambda x: (x[0][0], x[0][1], x[1], x[3]))
+print(f'[REF] ref.current at render phase (outside nested functions) {len(RENDER_REF)} (write {sum(1 for x in RENDER_REF if x[4] == "write")} · read {sum(1 for x in RENDER_REF if x[4] == "read")})')
+for x in RENDER_REF:
+    print(f'[REF-RENDER] {x[0][0]}/{x[0][1]}:{x[1]} in {x[2]} {x[3]} ({x[4]}) :: {x[5]}')
+
+# ===== 6) 구조·경계 — 중첩 컴포넌트 · innerHTML · target=_blank · StrictMode · ErrorBoundary =====
+def _nested_depth(spans, pos):
+    """pos를 둘러싼(시작이 pos보다 앞선) 중첩 함수 구간 수 — 0이면 컴포넌트 본문 바로 아래."""
+    return sum(1 for a, b in spans if a < pos < b)
+
+
+NESTED_COMPS = []
+for _k in RJSX:
+    _rd = RDOC[_k]
+    for _c in find_components(_rd):
+        _body = _rd['masked'][_c['ob'] + 1:_c['cb']]
+        _spans = nested_fn_spans(_body)
+        for _nm in re.finditer(r'\b(?:function\s+([A-Z][A-Za-z0-9_]*)\s*\(|const\s+([A-Z][A-Za-z0-9_]*)\s*(?::[^=]+)?=\s*(?:memo\(|forwardRef\()?\s*\([^)]*\)\s*(?::[^=]+)?=>)', _body):
+            if _nested_depth(_spans, _nm.start()) == 0:
+                NESTED_COMPS.append((_k, rline(_k, _c['ob'] + 1 + _nm.start()), _c['name'], _nm.group(0)[:50]))
+_dsih = [(k, rline(k, m.start())) for k in RFILES for m in re.finditer(r'dangerouslySetInnerHTML', RDOC[k]['masked'])]
+_innerhtml = [(k, rline(k, m.start())) for k in RFILES for m in re.finditer(r'\.innerHTML\b', RDOC[k]['nc'])]
+_blank_total = 0
+_blank_norel = []
+_blank_rel = collections.Counter()
+for _k in RFILES:
+    _nc = RDOC[_k]['nc']
+    for _mm in re.finditer(r'target\s*=\s*["\']_blank["\']', _nc):
+        _blank_total += 1
+        _seg = _nc[max(0, _mm.start() - 200):_mm.start() + 250]
+        _lm = re.search(r'rel\s*=\s*["\']([^"\']*)["\']', _seg[_seg.find('<'):] if '<' in _seg else _seg)
+        if _lm:
+            _blank_rel[_lm.group(1)] += 1
+        else:
+            # prop spread or multi-line: check within next 200 chars for rel
+            _seg2 = _nc[_mm.start():_mm.start() + 300]
+            if re.search(r'\brel\s*=', _seg2) or re.search(r'\brel\s*=', _nc[max(0, _mm.start() - 300):_mm.start()]):
+                _blank_rel['(multiline)'] += 1
+            else:
+                _blank_norel.append((_k, rline(_k, _mm.start())))
+_strict = [(_k[0], _k[1]) for _k in RFILES if re.search(r'<React\.StrictMode\b|<StrictMode\b', RDOC[_k]['masked']) and 'main.' in _k[1]]
+_strict_comment_only = [(_k[0], _k[1]) for _k in RFILES if 'StrictMode' in RDOC[_k]['text'] and not re.search(r'<React\.StrictMode\b|<StrictMode\b', RDOC[_k]['masked']) and 'main.' in _k[1]]
+_eb = [(_k, rline(_k, m.start())) for _k in RFILES for m in re.finditer(r'getDerivedStateFromError|componentDidCatch', RDOC[_k]['masked'])]
+_legacy_render = [(_k, rline(_k, m.start())) for _k in RFILES for m in re.finditer(r'ReactDOM\.render\s*\(', RDOC[_k]['nc'])]
+print(f'[STRUCT] nested component definitions {len(NESTED_COMPS)}')
+for x in NESTED_COMPS:
+    print(f'[STRUCT-NESTED] {x[0][0]}/{x[0][1]}:{x[1]} in {x[2]} :: {x[3]}')
+print(f'[STRUCT] dangerouslySetInnerHTML {len(_dsih)} | .innerHTML in react source {len(_innerhtml)} | target="_blank" {_blank_total} rel {dict(_blank_rel)} missing rel {len(_blank_norel)}')
+for x in _dsih + _innerhtml + _blank_norel:
+    print(f'[STRUCT-DOM] {x[0][0]}/{x[0][1]}:{x[1]}')
+print(f'[STRUCT] StrictMode in main entry {len(_strict)} {sorted(set(r for r, _ in _strict))} | mentioned only in comment {_strict_comment_only} | ErrorBoundary classes {len(set(x[0] for x in _eb))} {[f"{k[0]}/{k[1]}:{ln}" for k, ln in _eb]} | legacy ReactDOM.render {len(_legacy_render)} {[f"{k[0]}/{k[1]}:{ln}" for k, ln in _legacy_render]}')
+_main_files = [k for k in RFILES if re.search(r'(^|/)main\.[jt]sx$', k[1])]
+for _k in _main_files:
+    _su = bool(re.search(r'<React\.StrictMode\b|<StrictMode\b', RDOC[_k]['masked']))
+    _sc = ('StrictMode' in RDOC[_k]['text']) and not _su
+    print(f'[STRUCT-MAIN] {_k[0]}/{_k[1]} strict={_su} comment_only={_sc} lines={len(RDOC[_k]["raw_lines"])}')
+
+
+# ===== 7) 검토 후보 — (판정, repo, rel, 줄, 줄에 있어야 할 토큰, 메모) =====
+CANDIDATES = [
+    # --- P3: 비동기 구독 정리 경합 (3) ---
+    ('P3', 'confluence-studio', 'src/App.tsx', 102, 'await onEvent<ConfluenceChangedEvent>', 'effect 안 async IIFE가 await 뒤 cleanups.push — await 전에 cleanup이 돌면(StrictMode 이중 마운트) 구독이 해제되지 않는다. 같은 리포 ChatPanel.tsx:197은 cancelled 가드로 막는다'),
+    ('P3', 'confluence-studio', 'src/components/JobsPanel.tsx', 146, 'await onEvent<ExportProgressEvent>', '위와 같은 async 구독 등록 — cancelled 가드 없음, cleanups 배열이 비어 있는 동안 cleanup이 실행되면 진행 이벤트 구독이 남는다'),
+    ('P3', 'confluence-export-desktop', 'ui/src/store.tsx', 116, 'return () => unlisten?.();', 'listen()을 await 하는 async IIFE — 해석 전에 정리되면 unlisten이 null이라 해제되지 않는다(StrictMode는 의도적으로 생략돼 있어 dev 이중 마운트는 없음)'),
+    # --- P3: 렌더 중 ref 쓰기 (3) ---
+    ('P3', 'agent-lounge', 'web/src/hooks/useWorkspace.ts', 111, 'roomRef.current = roomId;', '렌더 단계에서 ref를 쓴다(refresh가 최신 roomId를 읽게 하는 latest-ref 패턴) — 커밋되지 않은 렌더에서도 바뀌는 concurrent 안전성 위험. 같은 코퍼스 confluence-studio App.tsx:42는 effect로 동기화'),
+    ('P3', 'agent-lounge', 'web/src/hooks/useWorkspace.ts', 112, 'viewRef.current = view;', '위와 같은 렌더 중 ref 쓰기 두 번째'),
+    ('P3', 'spec-studio', 'apps/web/src/App.tsx', 469, 'fileHandler.current = (file: File) => {', '붙여넣기 effect가 fileHandler.current를 호출하는 latest-ref 패턴 — 렌더 중 ref 쓰기'),
+    # --- P3: useRef(new …) 렌더마다 버리는 할당 (4) ---
+    ('P3', 'spec-studio', 'apps/web/src/App.tsx', 128, 'useRef(new DaemonClient()).current', 'useRef(인자)는 초기값을 매 렌더 평가한다 — DaemonClient 인스턴스를 렌더마다 새로 만들어 버린다(생성자는 baseUrl 정규화뿐이라 실해는 작음)'),
+    ('P3', 'spec-studio', 'apps/web/src/App.tsx', 181, 'useRef(new Map<string, string>())', 'useRef(new Map()) — 렌더마다 새 Map을 만들어 버린다'),
+    ('P3', 'agent-lounge', 'web/src/hooks/useWorkspace.ts', 104, 'useRef<Set<string>>(new Set())', 'useRef(new Set()) — 렌더마다 새 Set 할당'),
+    ('P3', 'agent-lounge', 'web/src/hooks/useWorkspace.ts', 107, 'useRef<Set<string>>(new Set())', 'useRef(new Set()) — 렌더마다 새 Set 할당 두 번째'),
+    # --- P3: 과잉 메모·deps 누락 (4) ---
+    ('P3', 'agent-lounge', 'web/src/components/Toast.tsx', 30, 'useMemo(() => notify, [notify])', '이미 useCallback으로 고정된 notify를 그대로 돌려주는 항등 useMemo — 아무것도 막지 못한다'),
+    ('P3', 'agent-lounge', 'web/src/components/ChatFeed.tsx', 70, 'useImperativeHandle(ref, () => ({ scrollToBottom, jumpTo }))', 'useImperativeHandle에 deps 배열이 없다 — 렌더마다 핸들 객체를 다시 만든다(세 번째 인자 [])'),
+    ('P3', 'damon-chat-desk', 'src/components/ConnectPanel.tsx', 37, '}, [open]);', 'deps가 [open]뿐 — 열려 있는 동안 current(state.connection.transport 파생 탭)가 바뀌어도 setTab(current)가 다시 돌지 않는다'),
+    ('P3', 'spec-studio', 'apps/web/src/components/OutputModal.tsx', 82, '}, [screen, pins, pinSeq]);', 'effect 본문은 doc을 읽어 buildOutputSet에 넘기는데 deps에 doc이 없다 — doc이 바뀌면 미리보기가 갱신되지 않는다'),
+    # --- P3: 죽은 eslint-disable 주석 (4) ---
+    ('P3', 'confluence-export-desktop', 'ui/src/run/RunModal.tsx', 109, 'eslint-disable-next-line react-hooks/exhaustive-deps', 'react-hooks/exhaustive-deps 억제 주석 — 이 리포에는 ESLint도 eslint-plugin-react-hooks도 없다(리포 전체 0)'),
+    ('P3', 'confluence-studio', 'src/components/ChatPanel.tsx', 200, 'eslint-disable-next-line react-hooks/exhaustive-deps', '같은 억제 주석 — ESLint 미설정이라 아무 규칙도 끄지 못한다'),
+    ('P3', 'confluence-studio', 'src/components/PageEditor.tsx', 58, 'eslint-disable-next-line react-hooks/exhaustive-deps', '같은 억제 주석 — ESLint 미설정'),
+    ('P3', 'damon-chat-desk', 'src/components/ConnectPanel.tsx', 36, 'eslint-disable-next-line react-hooks/exhaustive-deps', '같은 억제 주석 — ESLint 미설정'),
+    # --- P3: props → state 동기화 효과(파생 상태) (8) ---
+    ('P3', 'confluence-studio', 'src/components/PageEditor.tsx', 59, '}, [identity]);', '편집 로컬 state를 identity(page.id)가 바뀔 때만 다시 채운다 — 같은 페이지 내용이 서버에서 갱신돼도 편집창은 옛 값을 유지'),
+    ('P3', 'agent-lounge', 'web/src/components/RoomPanel.tsx', 360, 'setName(room.name);', '방 이름 입력 draft를 room.name과 동기화 — 다른 사람이 방 이름을 바꾸면 입력 중인 이름이 덮인다'),
+    ('P3', 'damon-chat-desk', 'src/components/MemoryPanel.tsx', 160, 'if (memory.view.owner) setOwnerDraft(memory.view.owner);', 'owner 입력 draft를 서버 값과 동기화 — 편집 중 서버 값이 바뀌면 draft가 덮인다'),
+    ('P3', 'spec-studio', 'apps/web/src/components/DocPanel.tsx', 531, 'setText(block.text);', '문단 입력 draft를 block.text·block.id로 동기화 — 되돌리기·외부 수정으로 block.text가 바뀌면 편집 중인 문장이 덮인다'),
+    ('P3', 'spec-studio', 'apps/web/src/components/DocPanel.tsx', 729, 'useEffect(()=>setData(block.data??{}),[block.id,block.data]);', '리치 블록 편집 state를 block.data로 동기화 — block.data 객체가 새로 오면 편집 중 값이 덮인다'),
+    ('P3', 'agent-lounge', 'web/src/components/Composer.tsx', 108, 'setText(seed.text);', 'seed prop이 바뀌면 입력창을 seed.text로 덮는다(의도된 인용 시드) — seed 객체가 새로 들어오면 타이핑이 날아가는 구조'),
+    ('P3', 'confluence-studio', 'src/components/ChatPanel.tsx', 105, 'setPermissions([]);', 'sessionId가 바뀔 때 권한 카드 state를 effect로 비운다 — key로 리마운트하거나 sessionId별로 나누면 effect가 필요 없다'),
+    ('P3', 'assignment-map', 'web/src/views/Opportunities.jsx', 495, 'useEffect(() => { setCur(0) }', '필터 11개가 바뀔 때마다 커서만 0으로 되돌리는 effect — deps 12개'),
+    # --- P3: 엔트리·번들 위생 (2) ---
+    ('P3', 'assignment-map', 'web/src/main.jsx', 8, 'ReactDOM.render(<App />, document.getElementById(\'root\'))', 'React 18인데 레거시 동기 렌더(ReactDOM.render) — 주석에 사유(임베디드 브라우저 동시성 스톨)가 있다. createRoot·StrictMode·동시성 기능 없음'),
+    ('P3', 'confluence-export-desktop', 'ui/src/main.tsx', 6, 'StrictMode is intentionally omitted', 'StrictMode를 의도적으로 뺐다(일회성 run_job effect 이중 호출 방지) — 대신 effect 정리 경합을 개발 중에 잡아 주지 못한다'),
+    # --- P3: 사소한 콜백·리셋 (3) ---
+    ('P3', 'damon-chat-desk', 'src/App.tsx', 98, 'const closePalette = useCallback(() => setPaletteOpen(false), []);', 'setState만 부르는 한 줄 콜백을 useCallback으로 고정 — CommandPalette에 안정 참조를 주려는 의도이나 리마운트 비용만큼의 이득'),
+    ('P3', 'assignment-map', 'web/src/components/NoteField.jsx', 32, 'setText(noteFor(id))', 'id가 바뀔 때만 메모 draft를 다시 읽는다 — 다른 탭의 storage 이벤트로 같은 id 메모가 바뀌어도 갱신되지 않는다'),
+    ('P3', 'spec-studio', 'apps/web/src/components/DocPanel.tsx', 107, 'setArmed(false);', '탭이 바뀌면 삭제 버튼 무장(armed)을 effect로 해제 — 경미한 파생 상태'),
+    # --- FP: 정당·오탐 ---
+    ('FP', 'agent-ball', 'src/ui/App.tsx', 41, 'return () => window.removeEventListener', 'keydown 리스너를 같은 핸들러로 해제 — 정리 정상'),
+    ('FP', 'agent-lounge', 'web/src/App.tsx', 56, 'return () => window.removeEventListener("popstate", onPop);', 'popstate 리스너 정리 정상'),
+    ('FP', 'agent-lounge', 'web/src/hooks/useWorkspace.ts', 277, 'document.removeEventListener("visibilitychange", onVisible);', '적응형 폴링 타이머·visibilitychange 리스너 정리 정상(cancelled·clearTimeout·removeEventListener)'),
+    ('FP', 'ksponco-goldentime', 'src/hooks/useRecent.ts', 63, 'pending?.abort();', '정리에서 alive=false·AbortController.abort·interval 2개 해제·visibilitychange 해제 — async 가드 완비'),
+    ('FP', 'ksponco-goldentime', 'src/hooks/useParking.ts', 73, 'request?.abort();', '정리에서 활성 플래그 끄기·진행 요청 abort·interval 해제·리스너 해제'),
+    ('FP', 'confluence-studio', 'src/components/ChatPanel.tsx', 197, 'cancelled = true;', 'await 전에 cleanup이 돌면 cancelled를 보고 즉시 un1()/un2()를 해제 — async 구독 경합을 막은 모범'),
+    ('FP', 'confluence-export-desktop', 'ui/src/store.tsx', 134, 'removeEventListener("change", apply)', '테마 matchMedia 리스너 정리 정상'),
+    ('FP', 'damon-chat-desk', 'src/components/Transcript.tsx', 172, 'return () => clearInterval(timer);', 'hasLive 동안 250ms 타이머 — 정리 정상'),
+    ('FP', 'spec-studio', 'apps/web/src/App.tsx', 262, 'return () => window.clearTimeout(timer);', '5초 알림 타이머 정리 정상'),
+    ('FP', 'ksponco-goldentime', 'src/hooks/useGates.ts', 36, 'alive = false;', 'fetch 404→absent 매핑과 unmount alive 가드 — 정상'),
+    ('FP', 'spec-studio', 'apps/web/src/App.tsx', 185, 'let alive = true;', '데몬 health 프로브 effect — alive 가드로 언마운트 후 setState 차단'),
+    ('FP', 'spec-studio', 'apps/web/src/components/OutputModal.tsx', 71, 'let alive = true;', '출력 세트 생성 effect — alive 가드 정상'),
+    ('FP', 'agent-lounge', 'web/src/components/AuthScreen.tsx', 31, 'let live = true;', 'setup() .then — live 가드로 언마운트 후 setState 차단'),
+    ('FP', 'agent-lounge', 'web/src/App.tsx', 29, 'parseRoute(location.search)', 'useState 지연 초기화(() => …) — location·localStorage 읽기를 초기화 1회로 제한'),
+    ('FP', 'spec-studio', 'apps/web/src/App.tsx', 129, 'loadProject()', 'useState 지연 초기화(() => loadProject()) — 대형 프로젝트 파싱을 1회로'),
+    ('FP', 'agent-ball', 'src/ui/App.tsx', 152, 'key={issue.number}', '도메인 식별자(이슈 번호) key — 안정적'),
+    ('FP', 'agent-lounge', 'web/src/components/ChatFeed.tsx', 111, 'key={m.seq}', '메시지 시퀀스 key — 안정적'),
+    ('FP', 'spec-studio', 'apps/web/src/components/GraphView.tsx', 391, 'key={id}', '노드 id key — 안정적'),
+    ('FP', 'damon-chat-desk', 'src/components/MemoryPanel.tsx', 65, 'badge.kind', '배지 종류·라벨 조합 key — 배지 집합이 고정'),
+    ('FP', 'confluence-export-desktop', 'ui/src/store.tsx', 137, 'useMemo<StoreValue>(', 'Provider value를 useMemo로 고정 — 인라인 객체 생성 0'),
+    ('FP', 'agent-lounge', 'web/src/components/ConfirmDialog.tsx', 85, 'value={ask}', 'useCallback으로 안정화된 ask 함수를 그대로 value로 — 리렌더 없음'),
+    ('FP', 'confluence-studio', 'src/App.tsx', 42, 'currentSpaceRef.current = currentSpaceId;', 'ref를 effect에서 동기화하는 정석(렌더 중 쓰기 아님)'),
+    ('FP', 'confluence-studio', 'src/components/ChatPanel.tsx', 52, 'sessionIdRef.current = sessionId;', 'ref를 effect에서 동기화 — 정상'),
+    ('FP', 'confluence-studio', 'src/components/JobsPanel.tsx', 104, 'selectedJobIdRef.current = selectedJobId;', 'ref를 effect에서 동기화 — 정상'),
+    ('FP', 'assignment-map', 'web/src/views/Opportunities.jsx', 477, "return () => window.removeEventListener('keydown', onKey)", '단축키 리스너 정리 정상(의존 함수 12개 포함)'),
+    ('FP', 'agent-lounge', 'web/src/components/ChatFeed.tsx', 33, '[0, 1, 2, 3, 4].map', '스켈레톤 고정 배열([0,1,2,3,4])의 값=인덱스 — key={i}가 곧 값'),
+    ('FP', 'confluence-studio', 'src/components/Sidebar.tsx', 100, '[0, 1, 2].map', '로딩 스켈레톤 고정 배열 — key={i} 정당'),
+    ('FP', 'ksponco-goldentime', 'src/components/Heatmap.tsx', 21, 'pattern.weekdayHour.map', '7×24 고정 격자(요일·시간) — 인덱스가 곧 좌표'),
+    ('FP', 'assignment-map', 'web/src/components/DetailPane.jsx', 159, 'quotes.map', '읽기 전용 정적 문장 목록 — 인덱스 key 정당'),
+    ('FP', 'assignment-map', 'web/src/components/GuidePane.jsx', 82, 'g.essence.map', '읽기 전용 정적 문단 목록 — 인덱스 key 정당'),
+    ('FP', 'confluence-export-desktop', 'ui/src/run/RunModal.tsx', 254, 'log.map', '실행 로그(추가 전용 줄 목록) — 인덱스 key 정당'),
+    ('FP', 'damon-chat-desk', 'src/components/Markdown.tsx', 227, 'token.lines.map', '마크다운 토큰 줄 — 토큰 키에 줄 번호를 붙인 합성 키(정적 렌더)'),
+    ('FP', 'spec-studio', 'apps/web/src/components/DocPanel.tsx', 736, 'table.rows.map((row', '제어 입력 표(행 추가·마지막 행 삭제만) — 인덱스 key로 상태 없음'),
+    ('FP', 'damon-chat-desk', 'src/components/PlanCard.tsx', 39, 'plan.steps.map', '단계 목록 — `${index}-${step.title}` 합성 키(정적)'),
+    ('FP', 'ksponco-goldentime', 'src/components/Gauge.tsx', 62, 'THRESHOLDS.map', '상수 [40,70,85]의 값 key — 정당'),
+    ('FP', 'agent-ball', 'src/ui/components.tsx', 206, 'rel="noreferrer"', 'target="_blank"에 rel="noreferrer" — 33개 새 탭 링크 전부 rel 보유'),
+    ('FP', 'agent-lounge', 'web/src/lib/markdown.tsx', 38, 'noopener noreferrer nofollow', '마크다운 링크에 noopener noreferrer nofollow'),
+    ('FP', 'damon-chat-desk', 'src/components/Markdown.tsx', 160, 'safe = /', '링크 href를 http(s)로만 허용 — dangerouslySetInnerHTML 대신 React 노드로 렌더'),
+    ('FP', 'agent-lounge', 'web/src/lib/markdown.tsx', 2, 'dangerouslySetInnerHTML 금지', '마크다운을 dangerouslySetInnerHTML 없이 React 노드로 파싱 — 전 React 소스에 dangerouslySetInnerHTML·innerHTML 0'),
+    ('FP', 'confluence-studio', 'src/components/JobsPanel.tsx', 154, 'const next = new Set(prev)', 'Set/배열 상태를 복사-수정-반환 — 직접 변이 0'),
+    ('FP', 'agent-lounge', 'web/src/main.tsx', 10, '<StrictMode>', 'StrictMode로 마운트 — effect 정리 문제를 개발 중에 드러낸다'),
+    ('FP', 'ksponco-goldentime', 'src/main.tsx', 71, '<React.StrictMode>', 'StrictMode로 마운트'),
+    ('FP', 'confluence-studio', 'src/components/common.tsx', 77, 'class ErrorBoundary', 'ErrorBoundary 구현(8개 앱 중 유일) — render 오류가 창 전체를 비우지 않게'),
+    ('FP', 'confluence-studio', 'src/App.tsx', 175, '<ErrorBoundary>', 'App 전체를 ErrorBoundary로 감쌈'),
+    ('FP', 'livesay', 'src/announcer/react.ts', 34, 'optionsRef.current = options;', 'deps 없는 effect의 latest-ref 패턴(optionsRef.current = options) — 정당'),
+    ('FP', 'damon-chat-desk', 'src/lib/pwa.ts', 46, 'getSnapshot = (): ShellState => this.state;', 'useSyncExternalStore용 외부 스토어 — set()에서만 새 객체를 만들어 getSnapshot이 안정적'),
+    ('FP', 'damon-chat-desk', 'src/App.tsx', 91, 'useSyncExternalStore(desk.subscribe, desk.getSnapshot);', 'useSyncExternalStore로 데스크 상태 구독 — 정석'),
+    ('FP', 'agent-lounge', 'web/src/components/Composer.tsx', 101, 'removeEventListener("resize"', 'resize 리스너 해제 + rAF 취소 — 정리 정상'),
+    ('FP', 'confluence-export-desktop', 'ui/src/store.tsx', 101, 'clearInterval(timer)', 'next-run 폴링 interval 정리 + cancelled 가드 — 정상'),
+    ('FP', 'damon-chat-desk', 'src/components/CommandPalette.tsx', 51, "addEventListener('keydown'", 'Esc keydown 리스너 — 정리 정상'),
+    ('FP', 'spec-studio', 'apps/web/src/components/OutputModal.tsx', 89, "removeEventListener('keydown'", 'Esc keydown 리스너 정리 정상'),
+    ('FP', 'assignment-map', 'web/src/App.jsx', 65, 'useMemo(() => ({', '정적 rows(빌드 데이터) 요약 — deps [] 정당'),
+    ('FP', 'assignment-map', 'web/src/views/Opportunities.jsx', 156, 'filtersFromHash(readHash()), [])', '초기 해시 파싱 1회 — deps [] 정당'),
+    ('FP', 'agent-lounge', 'web/src/components/ChatFeed.tsx', 47, 'forwardRef<ChatFeedHandle, Props>', 'React 18 앱의 forwardRef 사용 — React 19 앱 6곳에는 forwardRef 0'),
+    ('FP', 'agent-ball', 'src/ui/App.tsx', 16, 'useCallback(async (): Promise<void> => {', '빈 deps의 useCallback(refresh) — setter만 쓰고 fetch 래퍼가 에러를 흡수'),
+]
+
+CITE_OK = 0
+CITE_BAD = 0
+EVID_OK = 0
+EVID_BAD = 0
+print('\n[CITE] — 검토 후보(판정·file:line·줄 토큰)와 [EVIDENCE] 실존 확인')
+for _v, _r, _rel, _ln, _tok, _note in CANDIDATES:
+    _p = ROOT / _r / _rel
+    if not _p.is_file():
+        CITE_BAD += 1
+        print(f'[CITE-BAD] {_v} {_r}/{_rel}:{_ln} 파일 없음')
+        continue
+    _lines = _p.read_text(encoding='utf-8', errors='replace').split('\n')
+    if not (1 <= _ln <= len(_lines)):
+        CITE_BAD += 1
+        print(f'[CITE-BAD] {_v} {_r}/{_rel}:{_ln} 줄 범위 밖({len(_lines)})')
+        continue
+    CITE_OK += 1
+    _line = _lines[_ln - 1].strip()
+    _ok = _tok in _line
+    if _ok:
+        EVID_OK += 1
+    else:
+        EVID_BAD += 1
+    print(f'[CITE] {_v} {_r}/{_rel}:{_ln} :: {_line[:110]}  → [EVIDENCE] {"ok" if _ok else "bad"}')
+    if not _ok:
+        print(f'[EVIDENCE-BAD] 기대 토큰 {_tok!r} 가 줄에 없음: {_line[:120]}')
+_verdict_counts = collections.Counter(c[0] for c in CANDIDATES)
+print(f'[CITE-SUMMARY] total {len(CANDIDATES)} | P1 {_verdict_counts.get("P1", 0)} | P2 {_verdict_counts.get("P2", 0)} | P3 {_verdict_counts.get("P3", 0)} | FP {_verdict_counts.get("FP", 0)} | cite_bad {CITE_BAD} | evidence_bad {EVID_BAD}')
+
+
+# ===== 8) 리포별 요약 =====
+_repo_stats = {}
+for _r in sorted(set(k[0] for k in RFILES)):
+    _jsx = sum(1 for k in RJSX if k[0] == _r)
+    _comp = sum(1 for c in COMPONENTS if c['k'][0] == _r)
+    _hook = sum(1 for h in CUSTOM_HOOKS if h['k'][0] == _r)
+    _us = sum(1 for u in USESTATES if u['k'][0] == _r)
+    _eff = sum(1 for e in EFFECTS if e['k'][0] == _r)
+    _clean = sum(1 for e in EFFECTS if e['k'][0] == _r and e['cleanup'])
+    _kidx = sum(1 for rr, _ in KEY_IDX if rr['k'][0] == _r)
+    _sync = sum(1 for e in _eff_sync_set if e['k'][0] == _r)
+    _mem = sum(1 for x in _memo if x['k'][0] == _r)
+    _cb_n = sum(1 for x in _cb if x['k'][0] == _r)
+    _rr = sum(1 for x in RENDER_REF if x[0][0] == _r)
+    _repo_stats[_r] = (_jsx, _comp, _hook, _us, _eff, _clean, _kidx, _sync, _mem, _cb_n, _rr)
+print('[REPO-ROW] repo | jsx | comp | hook | us | eff | clean | keyIdx | syncSet | memo | cb | refRender')
+for _r, _v in sorted(_repo_stats.items(), key=lambda kv: (-(kv[1][4] + kv[1][3]), kv[0])):
+    if sum(_v) == 0:
+        continue
+    print(f'[REPO-ROW] {_r} | ' + ' | '.join(str(x) for x in _v))
+print('[HOOK-ROW] hook | count | by-repo-top')
+for _h, _c in sorted(_hook_counts.items(), key=lambda kv: (-kv[1], kv[0])):
+    _by = collections.Counter(k[0] for k, n, *_ in HOOK_CALLS if n == _h)
+    print(f'[HOOK-ROW] {_h} | {_c} | ' + ', '.join(f'{r} {n}' for r, n in _by.most_common(3)))
+
+
+# ===== 9) [CHECK] — 지표 고정 상수 어설션 + 회귀 방지 픽스처 =====
+_CHECK = []
+
+
+def check(name, cond):
+    _CHECK.append((name, bool(cond)))
+    print(f'[CHECK] {name} {"ok" if cond else "FAIL"}')
+
+
+# 코퍼스·범위 (EP68·69와 같은 스코프 규칙)
+check('scope.tracked_files', tracked_total == 2954)
+check('scope.code_files', len(CODE) == 1395)
+check('scope.analysis_files', len(ANALYSIS) == 1312)
+check('scope.code_lines', code_lines_total == 298487)
+check('scope.normalized_lines', NORM_LINES_TOTAL == 234832)
+check('scope.js_ts', len(DOC_JS) == 1092)
+check('scope.jsx_balance', _check_jsx_balance(RJSX) == [])
+# React 분포
+check('react.apps', len(REACT_APPS) == 8)
+check('react.versions', len(set(REACT_VER.values())) == 4)
+check('react.files', len(RFILES) == 252)
+check('react.jsx_files', len(RJSX) == 119)
+check('react.ts_js_files', len(RTS) == 133)
+check('react.components', len(COMPONENTS) == 179)
+check('react.custom_hooks', len(CUSTOM_HOOKS) == 18)
+check('react.hook_calls_total', sum(_hook_counts.values()) == 660)
+check('react.usestate', _hook_counts['useState'] == 333)
+check('react.useeffect', _hook_counts['useEffect'] == 137)
+check('react.uselayouteffect', _hook_counts['useLayoutEffect'] == 2)
+check('react.useref', _hook_counts['useRef'] == 85)
+check('react.usecallback', _hook_counts['useCallback'] == 55)
+check('react.usememo', _hook_counts['useMemo'] == 39)
+check('react.usereducer', _hook_counts['useReducer'] == 1)
+check('react.usesyncexternalstore', _hook_counts['useSyncExternalStore'] == 4)
+check('react.useimperativehandle', _hook_counts['useImperativeHandle'] == 1)
+check('react.createcontext', _create_ctx == 6)
+check('react.forwardref', _forward_ref == 2)
+check('react.memo_zero', _react_memo == 0)
+check('react.icons_only_in_react18_agent_lounge', set(k[0] for k in RFILES for _ in re.finditer(r'\bforwardRef\b', RDOC[k]['masked'])) == {'agent-lounge'})
+check('frontend.astro_files', len(_astro) == 23)
+check('frontend.astro_no_client_islands', _astro_client == 0)
+check('frontend.astro_scripts', _astro_script == 11)
+check('frontend.vanilla_ui_files', len(_vanilla) == 9)
+check('frontend.vue_svelte_zero', len(_vue_svelte) == 0)
+check('lint.no_eslint_in_react_apps', not any(e.startswith(tuple(REACT_APPS)) for e in _eslint_repos))
+check('lint.no_eslint_deps_in_react_apps', sum(1 for r in REACT_APPS if any(n.startswith('eslint') for n in APP_DEPS[r])) == 0)
+check('lint.eslint_deps_corpus_1_nonreact', len(_plugin_deps) == 1 and _plugin_deps[0].startswith('notify-action-hub/'))
+check('lint.dead_eslint_disable_4', len(_eslint_disable_hooks) == 4)
+check('lint.biome_only_astro_repo', _biome_files == ['developjik.dev/biome.json'])
+check('lint.biome_react_rules_off', _react_biome_rules.get('useExhaustiveDependencies') == 'off' and _react_biome_rules.get('noArrayIndexKey') == 'off')
+# useEffect
+check('effect.total', EFFECT_TOTAL == 139)
+check('effect.deps_missing', sum(1 for e in EFFECTS if e['depskind'] == 'missing') == 2)
+check('effect.deps_empty', sum(1 for e in EFFECTS if e['depskind'] == 'empty') == 26)
+check('effect.deps_listed', sum(1 for e in EFFECTS if e['depskind'] == 'listed') == 111)
+check('effect.cleanup_return', _eff_cleanup == 69)
+check('effect.api_effects', len(_eff_api) == 46)
+check('effect.api_without_cleanup', len(_eff_api_noclean) == 1 and _eff_api_noclean[0]['k'][1].endswith('RoomView.tsx'))
+check('effect.listener_balance', len(_eff_imbalance) == 0)
+check('effect.async_effects', len(_eff_async) == 16)
+check('effect.async_with_guard', len(_eff_async_guard) == 11)
+check('effect.async_without_guard', len(_eff_async_noguard) == 5)
+check('effect.async_callback_direct', len(_eff_async_cb) == 0)
+check('effect.sync_setstate_effects', len(_eff_sync_set) == 32)
+check('effect.sync_setstate_calls', sum(len(e['sync_setters']) for e in _eff_sync_set) == 57)
+check('effect.no_spread_deps', len(_eff_spread) == 0)
+check('effect.no_risky_deps', len(_eff_deps_risky) == 0)
+# key
+check('key.map_total_in_jsx', _all_map == 255)
+check('key.jsx_returning_maps', MAP_JSX_TOTAL == 162)
+check('key.index_expr', _keycat['index'] == 23)
+check('key.bare', _keycat['bare'] == 35)
+check('key.member', _keycat['member'] == 105)
+check('key.missing_zero', _keycat['missing'] == 0)
+check('key.random_zero', _keycat['random'] == 0)
+check('key.no_math_random_in_keys', not any('Math.random' in t for _, t in KEY_IDX + KEY_BARE + KEY_MEMBER))
+# state
+check('state.usestate_lazy', _us_kind['lazy'] == 17)
+check('state.empty_container_init', _us_kind['empty_container'] == 26)
+check('state.container_init', _us_kind['container'] == 4)
+check('state.call_init', _us_kind['call'] == 1)
+check('state.no_direct_mutation', len(MUTATIONS) == 0)
+check('state.no_prev_mutation', len(_PREV_MUT) == 0)
+check('state.provider_inline_object_zero', _p_inline_obj == 0)
+check('state.providers', len(PROVIDERS) == 3)
+# memo/ref
+check('memo.usememo_empty_deps', sum(1 for x in _memo if x['deps'] == '[]') == 2)
+check('memo.usecallback_empty_deps', sum(1 for x in _cb if x['deps'] == '[]') == 29)
+check('memo.identity_memo', sum(1 for x in MEMO_CALLS if x['identity']) == 1)
+check('memo.trivial_setter_cb', sum(1 for x in MEMO_CALLS if x['trivial_setter']) == 1)
+check('ref.new_per_render', len(_REF_NEW) == 4)
+check('ref.render_phase_access', len(RENDER_REF) == 4)
+check('ref.render_phase_writes_3_reads_1', sum(1 for x in RENDER_REF if x[4] == 'write') == 3 and sum(1 for x in RENDER_REF if x[4] == 'read') == 1)
+check('effect.deps_arity_listed', dict(sorted(_eff_deps_len.items())) == {0: 26, 1: 74, 2: 25, 3: 7, 4: 2, 8: 1, 11: 1, 12: 1})
+# struct
+check('struct.nested_components_zero', len(NESTED_COMPS) == 0)
+check('struct.dangerously_set_inner_html_zero', len(_dsih) == 0)
+check('struct.innerhtml_zero', len(_innerhtml) == 0)
+check('struct.target_blank_all_rel', _blank_total == 33 and len(_blank_norel) == 0)
+check('struct.strictmode_6', len(_strict) == 6)
+check('struct.strictmode_comment_only', _strict_comment_only == [('confluence-export-desktop', 'ui/src/main.tsx')])
+check('struct.error_boundary_1', len(set(x[0] for x in _eb)) == 1)
+check('struct.legacy_reactdom_render_1', len(_legacy_render) == 1)
+# 후보·인용
+check('cite.total', len(CANDIDATES) == 86)
+check('cite.p3', _verdict_counts.get('P3', 0) == 31)
+check('cite.fp', _verdict_counts.get('FP', 0) == 55)
+check('cite.no_p1_p2', _verdict_counts.get('P1', 0) == 0 and _verdict_counts.get('P2', 0) == 0)
+check('cite.cite_bad_zero', CITE_BAD == 0)
+check('cite.evidence_bad_zero', EVID_BAD == 0)
+check('cite.evidence_ok_all', EVID_OK == len(CANDIDATES))
+
+# --- 픽스처: 스캐너 회귀 방지 ---
+_fx_jsx, _fx_nc, _fx_c = lex_jsx('const a = <X p={f()} />;\nconst y = g();\n')
+check('fixture.jsx_self_closing_keeps_tail', _fx_jsx.count('{') == _fx_jsx.count('}') and 'g' in _fx_jsx)
+_fx2, _, _ = lex_jsx('<div className={`a ${b(c)} d`} />\n')
+check('fixture.jsx_template_braces_balanced', _fx2.count('{') == _fx2.count('}'))
+_fx3, _, _ = lex_jsx('function X() { return <p>see https://a.b/c</p>; }\n')
+check('fixture.jsx_text_url_not_comment', 'function' in _fx3)
+_fx4 = list(hook_calls('const [x, setX] = useState<Foo | null>(null);'))
+check('fixture.hook_generic', len(_fx4) == 1 and _fx4[0][0] == 'useState')
+check('fixture.hook_import_not_counted', len(list(hook_calls("import { useState, useEffect } from 'react';"))) == 0)
+check('fixture.hook_usememo_member_call', list(hook_calls('React.useMemo(() => 1, []);'))[0][0] == 'useMemo')
+_fx5cb_arg = '() => { const t = setInterval(f, 1); return () => clearInterval(t); }'
+_fx5cb = callback_block(_fx5cb_arg)
+check('fixture.callback_block', _fx5cb is not None and _fx5cb_arg[_fx5cb[0]:_fx5cb[1]].strip().startswith('const t'))
+_fxin = _fx5cb_arg[_fx5cb[0]:_fx5cb[1]]
+_fm5 = nested_fn_map(_fxin)
+check('fixture.cleanup_detected', any((not _fm5[m.start()]) and _CLEANUP_TAIL.match(_fxin[m.end():m.end() + 80].lstrip()) for m in re.finditer(r'\breturn\b', _fxin)))
+_fxin2 = 'setX(1); const f = () => { setY(2); }; setTimeout(() => setZ(3), 0);'
+_fm6 = nested_fn_map(_fxin2)
+check('fixture.nested_fn_map', (not _fm6[_fxin2.index('setX')]) and _fm6[_fxin2.index('setY')] and _fm6[_fxin2.index('setZ')])
+_fx7 = 'const onPop = () => setRoute(x)\nwindow.addEventListener("popstate", onPop)\n'
+_fm7 = nested_fn_map(_fx7)
+check('fixture.expr_arrow_nested', _fm7[_fx7.index('setRoute')] and not _fm7[_fx7.index('window.addEventListener')])
+_fmk, _fmnc, _ = lex_jsx('a.map((x, i) => (<li key={i}>{x}</li>))')
+_kattrs = _key_attrs(_fmk, _fmnc, 0, len(_fmk))
+check('fixture.key_attr_extract', len(_kattrs) == 1 and _kattrs[0][1] == 'i')
+_fmk2, _fmnc2, _ = lex_jsx('a.map((x) => (<li>{x}</li>))')
+check('fixture.key_missing', len(_key_attrs(_fmk2, _fmnc2, 0, len(_fmk2))) == 0)
+_comp_src = 'function Foo() { return <div/>; }\n'
+_rd_fx = {'masked': _comp_src, 'nc': _comp_src}
+check('fixture.components', len(find_components(_rd_fx)) == 1)
+_nest_src = 'function Foo() { function Bar() { return <i/>; } return <Bar/>; }\n'
+_rd_fx2 = {'masked': _nest_src, 'nc': _nest_src}
+_fc2 = find_components(_rd_fx2)
+_fb2 = _rd_fx2['masked'][_fc2[0]['ob'] + 1:_fc2[0]['cb']]
+check('fixture.nested_component_detected', bool(re.search(r'\bfunction\s+Bar\s*\(', _fb2)) and _nested_depth(nested_fn_spans(_fb2), _fb2.index('function Bar')) == 0)
+_sib = 'function A(){return <i/>}\nfunction B(){return <b/>}\n'
+check('fixture.top_level_sibling_not_nested', _nested_depth(nested_fn_spans(_sib), _sib.index('function B')) == 0)
+check('fixture.format_pct', abs(_eff_cleanup / EFFECT_TOTAL * 100 - 49.6) < 0.06)
+check('fixture.alive_guard_regex', bool(re.search(r'\b(alive|live|cancelled|canceled|aborted)\b|AbortController|\.signal\b', 'let live = true; api().then(x => { if (!live) return; })')))
+check('fixture.regex_comment_not_strictmode', not bool(re.search(r'<React\.StrictMode\b|<StrictMode\b', lex_jsx('// <StrictMode> is intentionally omitted\nReactDOM.createRoot(el).render(<App/>);')[0])))
+_fxc, _fxa, _fxs = _scan_expr_effect_cb('() => setData(block.data ?? {})', {'setData'})
+check('fixture.expr_body_sync_setter', (not _fxc) and _fxs == ['setData'])
+_fxc2, _fxa2, _fxs2 = _scan_expr_effect_cb('() => () => { setX(1); }', {'setX'})
+check('fixture.expr_body_cleanup_not_sync', _fxc2 and _fxa2 == ['setX'] and _fxs2 == [])
+_dl = 'useDeps([block.id, block.data])'
+_lb = _dl.index('['); _rb = _dl.rindex(']')
+check('fixture.deps_arity_member_expressions', len(split_args(_dl, _lb + 1, _rb)) == 2)
+check('fixture.deps_arity_empty', len(split_args('[]', 1, 1)) == 0)
+_fxr = 'const c = useRef(new DaemonClient()).current;'
+_p = _fxr.index('useRef'); _pe = match_paren(_fxr, _fxr.index('(', _p))
+check('fixture.useref_chained_current', bool(re.match(r'\s*\.current\b', _fxr[_pe + 1:_pe + 16])))
+
+_ok_n = sum(1 for _, ok in _CHECK if ok)
+_bad = [n for n, ok in _CHECK if not ok]
+print(f'[CHECK-TOTAL] {_ok_n}/{len(_CHECK)} True' + (f' | FAILED {_bad}' if _bad else ''))
+```
+
+## 3. 코퍼스와 실측 방법 — 1,312파일 중 React 252파일·JSX 인식 스캐너
+
+EP 69와 같은 코드 코퍼스입니다: 코드 파일 1,395개(프로덕션 849·테스트 442·스크립트 78·데모 26) 298,487줄 12,007,733바이트(정규화), 분석 대상 1,312파일(JS/TS 1,092·Rust 140·Python 80), 주석 제거 후 234,832 정규화 코드 줄. EP 69 스냅샷(18:15 KST)과 달라진 것은 `developjik.dev`의 EP 69 글 MDX 1개와 `ksponco-goldentime`의 실시간 데이터 JSON 1개뿐이라 코드 수치는 동일하고, 추적 파일만 2,953 → 2,954, 텍스트 파일 2,558 → 2,559, doc 버킷 504 → 505로 늘었습니다. 주석 스팬은 19,060개로 같습니다.
+
+| 대상 | 파일 | 이 글에서 재는 것 |
+| --- | ---: | --- |
+| React 앱 8곳 UI 루트 + livesay React 바인딩 | **252** (JSX/TSX 119·TS/JS 133; 프로덕션·데모 206·테스트 46) | 컴포넌트 179 · 커스텀 훅 18 · 훅 호출 660 · effect 139 · key 163 · useState 333 · ref 85 |
+| 비교군: Astro (`developjik.dev`) | 23 `.astro` (2,323줄) | `client:` 지시자 0 · `<script>` 11 |
+| 비교군: 바닐라 JS/HTML UI | 9파일 (7,413줄) | `innerHTML` 26 (`damon-agent-core/src/ui.html` 6,033줄 14회) |
+| 비교군: Vue/Svelte | 0 | — |
+| 코퍼스 전체 (EP 68·69와 동일) | 1,395 코드 파일 / 분석 1,312 | 298,487줄 · 234,832 정규화 줄 |
+
+표의 `\|`는 표 셀 안의 파이프를 이스케이프한 것입니다. EP 69와 다른 방법론적 변화는 하나 — **TSX/JSX 119파일을 JSX 인식 스캐너 `lex_jsx`로 다시 마스킹합니다.** EP 69의 `lex_js`는 `/>` 자기닫힘 태그를 정규식 리터럴 시작으로 오인해(`}`\s*$ 뒤의 `/`) 줄 끝의 `}`를 공백으로 먹었고, JSX 텍스트의 `https://`를 한 줄 주석으로 지웠습니다. 그 결과 EP 69 스캐너로 React 파일을 세면 33개 JSX 파일에서 중괄호가 불균형했고(`agent-ball/src/ui/App.tsx` +1, `confluence-export-desktop/ui/src/components/Sidebar.tsx` +5 등), 컴포넌트 본문의 경계를 잘못 잡았습니다. `lex_jsx`는 `<tag …>`(속성)·자식 텍스트·`{식}` 상태를 스택으로 추적하고, 템플릿 리터럴 `${…}`의 닫는 `}`까지 짝을 맞춰 119파일 전부에서 `{}`·`()`·`[]` 균형을 맞춥니다(`[CHECK] scope.jsx_balance`). 바뀐 것은 이 스캐너뿐 아니라 **컴포넌트 본문 안의 중첩 함수를 구분하는 방식**입니다 — EP 69처럼 중괄호 깊이만 보지 않고, 블록 본문 화살표(`=> {…}`)·`function` 선언은 중괄호 짝으로, 식 본문 화살표(`=> expr`)는 문장 끝(세미콜론 또는 이어짐 연산자가 아닌 줄바꿈)까지로 구간을 잡아 `nested_fn_spans`를 만듭니다. 이 구간으로 "effect 콜백 최상위의 동기 `setState`"와 "렌더 단계의 `ref.current`"를 가릅니다.
+
+## 4. React·프론트엔드 분포 — 앱 8곳, React 19.3.1 4·19.1.0 2·18.3.1 2
+
+| 앱 | react | react-dom | 번들러 | Tauri | 라우터 | JSX/TSX | 컴포넌트 | 커스텀 훅 | 훅 호출 |
+| --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: |
+| `agent-ball` (`src/ui`) | ^19.3.1 | ^19.3.1 | Vite 8.3.8 | - | - | 3 | 12 | 0 | 16 |
+| `agent-lounge` (`web/src`) | ^18.3.1 | ^18.3.1 | Vite 6.0.0 | - | - | 18 | 29 | 5 | 160 |
+| `assignment-map` (`web/src`) | ^18.3.1 | ^18.3.1 | Rollup + Babel | - | - | 22 | 31 | 7 | 126 |
+| `confluence-export-desktop` (`ui/src`) | ^19.1.0 | ^19.1.0 | Vite 8.4.1 | ^2.13.0 | - | 12 | 21 | 1 | 50 |
+| `confluence-studio` (`src`) | ^19.1.0 | ^19.1.0 | Vite 8.4.1 | ^2 | - | 10 | 11 | 0 | 98 |
+| `damon-chat-desk` (`src`) | 19.3.1 | 19.3.1 | Vite 8.4.1 | - | - | 28 | 35 | 0 | 70 |
+| `ksponco-goldentime` (`src`) | ^19.3.1 | ^19.3.1 | Vite 8.4.1 | - | ^7.18.7 | 10 | 19 | 4 | 19 |
+| `spec-studio` (`apps/web/src`) | ^19.3.1 | ^19.3.1 | Vite 8.4.1 | - | - | 16 | 21 | 0 | 115 |
+| `livesay` (`src/announcer/react.ts`, 바인딩) | >=18 | — | — | — | — | 0 | 0 | 1 | 6 |
+| **합** | | | | | | **119** | **179** | **18** | **660** |
+
+- **훅 호출 660회 분포**: `useState` 333(`spec-studio` 82·`confluence-studio` 58·`agent-lounge` 56·`assignment-map` 55·`confluence-export-desktop` 34·`damon-chat-desk` 34·`ksponco-goldentime` 8·`agent-ball` 6) · `useEffect` 137(`assignment-map` 38·`agent-lounge` 32·`spec-studio` 21·`confluence-studio` 16·`damon-chat-desk` 14·`confluence-export-desktop` 6·`ksponco-goldentime` 5·`agent-ball` 3·`livesay` 2) · `useRef` 85(`agent-lounge` 30·`assignment-map` 17·`spec-studio` 11·`confluence-studio` 9·`damon-chat-desk` 8·`confluence-export-desktop` 3·`ksponco-goldentime` 3·`agent-ball` 2·`livesay` 2) · `useCallback` 55(`agent-lounge` 32·`confluence-studio` 15·`confluence-export-desktop` 3·`agent-ball` 1·`damon-chat-desk` 1·`ksponco-goldentime` 1·`livesay` 1·`spec-studio` 1) · `useMemo` 39(`assignment-map` 16·`agent-lounge` 7·`damon-chat-desk` 7·`agent-ball` 4·`confluence-export-desktop` 3·`ksponco-goldentime` 1·`livesay` 1) · `useSyncExternalStore` 4(전부 `damon-chat-desk`) · `useContext` 3 · `useLayoutEffect` 2(`damon-chat-desk` 2) · `useImperativeHandle` 1 · `useReducer` 1(`ksponco-goldentime`).
+- **React 19 기능 사용은 보수적입니다.** `React.memo` **0개**, `forwardRef` **2개**(둘 다 React 18 앱 `agent-lounge/web/src/components/ChatFeed.tsx:47`), React 19의 `ref` prop 선언 0, `use()` 0, `useOptimistic`·`useActionState`·`useFormStatus` 0입니다. `useSyncExternalStore` 4회는 `damon-chat-desk/src/lib/pwa.ts`의 외부 스토어(`ShellStatus`)와 `damon-chat-desk/src/App.tsx:91`의 구독입니다.
+- **컴포넌트 179개 중 함수 선언 178·화살표 1**입니다. 커스텀 훅 18개는 `assignment-map` 7(`useNotes`·`useFreshness`·`useStarred`·`useStatuses`·`useGuideProgress` 등 `web/src/lib/*.js`)·`agent-lounge` 5(`useWorkspace`·`useTheme`·`useMediaQuery` 등)·`ksponco-goldentime` 4(`useGates`·`useParking`·`usePattern`·`useRecentHistory`)·`confluence-export-desktop` 1(`useStore`)·`livesay` 1(`useStreamingAnnouncer`)입니다.
+- **비-React 비교군**: `developjik.dev`는 Astro 5의 23개 `.astro`(2,323줄)로 `client:` 아일랜드를 **한 번도** 쓰지 않고 `<script>` 11개로 상호작용을 붙입니다. 바닐라 JS/HTML UI 9파일(7,413줄) 중 `damon-agent-core/src/ui.html` 한 파일이 6,033줄·`innerHTML` 14회·`querySelector` 35회이고, `streamscope/src/ui/panel.ts`(395줄·`innerHTML` 5), `agent-ui-guard/demo/public/app.js`(430줄), `notify-action-hub/site/assets/site.js`(128줄), `Classy/public/js/classroom.js`(266줄)가 뒤를 잇습니다. Vue/Svelte는 0개입니다.
+- **스코프 밖의 React**: `proofshot/test/fixtures/nested-router/app.tsx`(React 19.2.0 테스트 픽스처) 1파일과 `livesay`의 데모·테스트는 React 소스 252파일에 넣지 않았습니다. `livesay`는 JSX가 없는 React 바인딩 라이브러리(`src/announcer/react.ts`, 훅 6회) 한 파일만 포함합니다.
+
+## 5. `useEffect` 위생 — 139개 중 정리 함수 69(49.6%), 리스너·타이머 정리 누락 1
+
+| 구분 | 전체 | 프로덕션·테스트 |
+| --- | ---: | --- |
+| `useEffect` | **137** | `assignment-map` 38·`agent-lounge` 32·`spec-studio` 21·`confluence-studio` 16·`damon-chat-desk` 14·`confluence-export-desktop` 6·`ksponco-goldentime` 5·`agent-ball` 3·`livesay` 2 |
+| `useLayoutEffect` | **2** | `damon-chat-desk` `Inspector.tsx:168`(deps 나열) · `Transcript.tsx:175`(deps 없음) |
+| deps 생략(매 렌더 실행) | **2** | `Transcript.tsx:175`(useLayoutEffect 스크롤) · `livesay/src/announcer/react.ts:34`(latest-ref) |
+| deps 빈 배열 `[]` | **26** | 이 중 정리 함수 반환 **25** |
+| deps 나열 | **111** | 이 중 정리 함수 반환 **44** |
+| **정리 함수 반환** | **69 (49.6%)** | 빈 25/26 · 나열 44/111 · 생략 0/2 |
+| 본문에 DOM API(리스너·타이머·관찰자·matchMedia) | **46** | 정리 함수 없음 **1** — `agent-lounge/web/src/components/RoomView.tsx:189` 0ms `setTimeout` |
+| `addEventListener`/`removeEventListener` 개수 불일치 | **0** | — |
+| 비동기 effect(`await`·`.then`) | **16** | 가드 있음 **11** · 없음 **5** · `useEffect(async …)` **0** |
+| `setState` 호출 effect | **69** | 그중 **동기(콜백 최상위) 32 effect·57회** |
+| `...spread` deps · deps 안 함수/객체 리터럴 | **0** · **0** | deps 원소 수 분포(최상위 쉼표로 나눈 식 기준, `[block.id, block.data]`는 2개): 1개 74 · 2개 25 · 3개 7 · 4개 2 · 8개 1 · 11개 1 · 12개 1 · 빈 배열 26은 별도 · 비리터럴 0 |
+
+- **정리 함수 반환 69개 중 빈 deps가 25개**입니다 — 마운트 1회 구독·타이머·리스너에 정리가 붙어 있다는 뜻입니다. 빈 deps 26개 중 정리가 없는 하나는 `Transcript.tsx:175`의 `useLayoutEffect`(스크롤 고정, 정리할 것이 없음)입니다.
+- **DOM API를 쓰는 46개 중 정리 함수가 없는 곳은 하나뿐입니다** — `agent-lounge/web/src/components/RoomView.tsx:189`의 `window.setTimeout(() => document.querySelector<HTMLElement>(".sheet [data-close]")?.focus(), 0)`(모바일 시트 열림 시 포커스 이동, 한 번 실행). 같은 파일 `agent-lounge/web/src/components/RoomView.tsx:54`의 keydown 리스너(정리 `:60`)와 `:64`의 `clearTimeout` 정리, `agent-lounge/web/src/components/Composer.tsx:93`의 resize 리스너 + `cancelAnimationFrame`(`:101`)는 모두 정리가 붙어 있습니다.
+- **비동기 effect 16개 중 5개에 가드가 없습니다** — `confluence-export-desktop/ui/src/store.tsx:78`(`(async () => { await refresh(); setReady(true); })();` — 앱 루트 1회), `store.tsx:106`(`listen()`을 await 뒤 `unlisten`에 담음), `confluence-studio/src/App.tsx:70`(`getConnection().then(setHasConnection)`), `App.tsx:98`·`confluence-studio/src/components/JobsPanel.tsx:142`(`await onEvent(…)`를 `cleanups.push`로 쌓음). 뒤의 세 곳은 **구독 해제 경합**(§14 P3)이라 따로 다룹니다. 가드가 붙은 11개는 `alive`/`live`/`cancelled` 플래그나 `AbortController`를 쓰고 — 대표로 `ksponco-goldentime/src/hooks/useRecent.ts:63`(`pending?.abort()`·interval 2개 해제·`visibilitychange` 해제), `confluence-studio/src/components/ChatPanel.tsx:197`(`cancelled = true`) — 정리의 모범입니다.
+- **동기 `setState` 32 effect**가 이 글의 가장 큰 묶음(파생 상태 후보)입니다 — 블록 본문과 식 본문(`DocPanel.tsx:729`의 `() => setData(…)`) 모두에서 중첩 함수 밖 setter 호출을 셉니다. 대부분은 "prop/id가 바뀌면 로컬 편집 상태를 다시 채운다"(`RoomPanel` `setName(room.name)`·`PageEditor` `setTitle/setMarkdown`·`DocPanel` `setText(block.text)`·`MemoryPanel` `setOwnerDraft`) 또는 "필터가 바뀌면 커서를 0으로"(`Opportunities.jsx:495`)입니다. 이 중 8곳을 P3로, 나머지를 정당·오탐으로 판정했습니다(§14).
+
+## 6. 리스트 `key` — JSX 반환 `.map` 162개, 인덱스 23·누락 0·`Math.random()` 0
+
+| 형태 | 개수 | 예 |
+| --- | ---: | --- |
+| 도메인 멤버 식(`x.id`·`m.seq`·`issue.number`) | **105** | `agent-ball/src/ui/App.tsx:152` `key={issue.number}` · `agent-lounge/web/src/components/ChatFeed.tsx:111` `key={m.seq}` · `spec-studio/apps/web/src/components/GraphView.tsx:391` `key={id}` |
+| 단일 식별자(`value`·`type`·`label`·`line`·`key` 류) | **35** | `JobEditor.tsx:145` `key={value}`(선택지 값) · `Transcript.tsx:70` `key={line}`(전달 요약 줄) · `MemoryPanel.tsx:65` `${badge.kind}-${badge.label}` |
+| 인덱스 파생 | **23** | 아래 목록 |
+| 누락 | **0** | — |
+| `Math.random()`·`Date.now()` | **0** | — |
+
+인덱스 파생 23곳을 전부 읽고 분류하면 이렇습니다.
+
+| 분류 | 사이트 | 판정 |
+| --- | --- | --- |
+| 고정 격자·상수 배열 | `ksponco-goldentime/src/components/Heatmap.tsx:21`·`:24`(7×24 요일·시간) · `spec-studio/apps/web/src/components/GraphView.tsx:167`(`COLUMNS`) · `ksponco-goldentime/src/components/Gauge.tsx:62`(`THRESHOLDS`) | FP — 인덱스가 좌표 |
+| 읽기 전용 정적 텍스트 | `assignment-map/web/src/components/DetailPane.jsx:159`·`:199`·`:223` · `GuidePane.jsx:82`·`:93` · `confluence-export-desktop/ui/src/run/RunModal.tsx:254`(실행 로그) · `damon-chat-desk/src/components/Markdown.tsx:227`·`:237`·`:246` · `PlanCard.tsx:39` · `ToolViewer.tsx:34` · `Opportunities.jsx:847`(이력) · `agent-lounge/web/src/lib/markdown.tsx:120`·`:130` | FP — 상태 없는 정적 목록 |
+| 제어 입력 표 | `spec-studio/apps/web/src/components/DocPanel.tsx:736`(행·열 인덱스, 행 추가·마지막 행 삭제만) | FP — 입력이 제어값 |
+| 합성 index key | `agent-lounge/web/src/components/Composer.tsx:357`(`${img.name}-${i}`, 첨부 삭제 가능) · `confluence-studio/src/components/JobsPanel.tsx:262`(스케줄 시각 `times` 편집) | P3 — 삭제·변경 시 리마운트 후보 |
+| 진단용 작은 변형 | `assignment-map/web/src/views/Changelog.jsx:42`(`'site' + i`)·`:49`(`r.date + i`) · `News.jsx:15`(`n.id \|\| i`) | FP — 정적 로그 |
+
+단일 식별자 key 35개 중 `[0, 1, 2, 3, 4].map((i) => …key={i})`처럼 **원소가 곧 인덱스인 고정 배열**이 2곳(`agent-lounge/web/src/components/ChatFeed.tsx:33`, `confluence-studio/src/components/Sidebar.tsx:100` — 스켈레톤)이고, `Calendar.jsx:143`(`DOW.map((d, i) => key={d})` 요일 이름)·`ShortcutsHelp.jsx:46`(`key` 문자열)처럼 원소 값이 key인 곳이 다수입니다. `key={line}`(`Transcript.tsx:70`, 전달 요약 줄)·`key={type}`·`key={label}`·`key={risk}`은 같은 목록 안에서 중복되지 않는 값 목록이라 판단했습니다.
+
+## 7. `useState`·상태 관리 — 변이 0, 지연 초기화 17, Provider 인라인 객체 0
+
+| 구분 | 실측값 |
+| --- | --- |
+| `useState` 호출 | **333** — 원시값 초기값 285 · 빈 컨테이너(`[]`·`{}`·`new Set()`·`new Map()`) 26 · **지연 초기화 `() => …` 17** · 비어 있지 않은 객체/배열/`new` 4 · 호출 초기값 1 |
+| 비어 있지 않은 리터럴 초기값 4 | `ksponco-goldentime/src/hooks/useGates.ts:15`·`usePattern.ts:15`·`useRecent.ts:15`(`{ status: 'loading' }` 판별 유니온 — 값싼 고정 객체) · `spec-studio/apps/web/src/App.tsx:170`(AI 설정 객체) |
+| 호출 초기값 1 | `confluence-export-desktop/ui/src/screens/JobEditor.tsx:13` `useState(job.schedule.times.join(", "))` — 편집 시 1회면 충분 |
+| 지연 초기화 대표 | `agent-lounge/web/src/App.tsx:29` `useState<Route>(() => parseRoute(location.search))` · `spec-studio/apps/web/src/App.tsx:129` `useState<Project \| null>(() => loadProject())` |
+| 상태 직접 변이 | **0** — 같은 파일 `useState` 값 변수에 `push`·`splice`·`sort`·`reverse`·속성·인덱스 대입 0 · `setX(prev => { prev.push(…) })` 0 |
+| Context | `createContext` 6 · Provider 3곳 — `agent-lounge/web/src/components/ConfirmDialog.tsx:85` `value={ask}` · `Toast.tsx:33` `value={value}` · `confluence-export-desktop/ui/src/store.tsx:162` `value={value}` · **인라인 객체 `value={{…}}` 0** |
+| `useReducer` · `useSyncExternalStore` | `useReducer` **1** — `ksponco-goldentime/src/components/Gauge.tsx:35`(1초 틱용 `tick`, `useEffect` []에서 `setInterval(tick, 1000)` + `clearInterval`) · `useSyncExternalStore` 4(`damon-chat-desk`) |
+| 파생 상태(동기 `setState` effect) | **32 effect** — §14 P3 8 + 정당·오탐 24 |
+
+- **상태 직접 변이 신호가 0**이라는 것은 스타일이 철저하다는 뜻입니다. `confluence-studio/src/components/JobsPanel.tsx:154`(`const next = new Set(prev); next.delete(ev.jobId); return next;`)처럼 Set·배열을 복사해 수정한 뒤 돌려주고, `agent-lounge/web/src/hooks/useWorkspace.ts`의 `mergeMessages`도 새 배열을 만듭니다.
+- **Provider value 3곳 모두 고정**입니다 — `confluence-export-desktop/ui/src/store.tsx:137`은 상태 11개를 deps로 둔 `useMemo<StoreValue>`, `ConfirmDialog.tsx`는 `useCallback` `ask`, `Toast.tsx`는 `useMemo(() => notify, [notify])`(이건 항등 — P3). 인라인 `value={{…}}`가 한 번도 없다는 점이 이 코퍼스 Context 사용의 특징입니다.
+- **전역 상태 라이브러리는 없습니다.** Redux·Zustand·Jotai·Recoil·TanStack Query 의존성이 React 앱 8곳의 `package.json`에 하나도 없고, 상태는 `useState` + 커스텀 훅 18개 + Context 3개 + `useSyncExternalStore` 1개 스토어로만 다룹니다.
+
+## 8. `useMemo`·`useCallback`·`memo`·`ref` — 항등 메모 1, 렌더 중 ref 쓰기 3, `useRef(new …)` 4
+
+| 지표 | 실측값 |
+| --- | --- |
+| `useMemo` | **39** — 빈 deps **2**(`assignment-map/web/src/App.jsx:65` 정적 요약 · `Opportunities.jsx:156` 초기 해시 1회, 둘 다 정당) · **항등 메모 1** `agent-lounge/web/src/components/Toast.tsx:30` `useMemo(() => notify, [notify])` |
+| `useCallback` | **55** — 빈 deps **29** · **setter 한 줄 1** `damon-chat-desk/src/App.tsx:98` `useCallback(() => setPaletteOpen(false), [])` |
+| `React.memo`(`memo(`) | **0** |
+| `forwardRef` · `useImperativeHandle` | `forwardRef` **2**(`agent-lounge` React 18) · `useImperativeHandle` **1** `agent-lounge/web/src/components/ChatFeed.tsx:70` — **deps 배열 없음**(렌더마다 핸들 객체 재생성) |
+| `useRef` | **85** — 렌더마다 새로 만드는 초기값 **4** · 렌더 단계 `ref.current` 접근 **4**(쓰기 3·읽기 1) |
+| `useRef(new …)` 4곳 | `agent-lounge/web/src/hooks/useWorkspace.ts:104`·`:107`(`useRef<Set<string>>(new Set())`) · `spec-studio/apps/web/src/App.tsx:128`(`useRef(new DaemonClient()).current`) · `:181`(`useRef(new Map<string, string>())`) |
+| 렌더 중 `ref.current` 4곳(쓰기 3·읽기 1) | 쓰기: `agent-lounge/web/src/hooks/useWorkspace.ts:111`(`roomRef.current = roomId;`) · `:112`(`viewRef.current = view;`) · `spec-studio/apps/web/src/App.tsx:469`(`fileHandler.current = (file: File) => {…}`) · 읽기: `spec-studio/apps/web/src/App.tsx:128`(`useRef(new DaemonClient()).current` — 호출 결과를 바로 읽는 사슬 접근) |
+| `useLayoutEffect` | **2** — `damon-chat-desk/src/components/Inspector.tsx:168`(deps 나열) · `Transcript.tsx:175`(deps 없음 — 매 렌더 스크롤 고정) |
+
+- **렌더 중 ref 쓰기 3곳은 전부 "최신 값 ref" 패턴**입니다 — `useWorkspace`는 `refresh`가 `roomRef.current`·`viewRef.current`를 읽어 effect 밖에서도 현재 방·화면을 보게 하고, `spec-studio`는 붙여넣기 effect(마운트 1회)가 `fileHandler.current(file)`을 부릅니다. 동작하는 패턴이지만 React 규칙은 렌더 중 ref 쓰기를 금합니다(커밋되지 않는 렌더에서도 값이 바뀜). 같은 코퍼스 `confluence-studio/src/App.tsx:42`(`useEffect(() => { currentSpaceRef.current = currentSpaceId; }, [currentSpaceId])`), `ChatPanel.tsx:52`, `JobsPanel.tsx:104`는 effect로 동기화하는 정석을 씁니다. `livesay/src/announcer/react.ts:34`의 deps 없는 `useEffect(() => { optionsRef.current = options; })`도 같은 latest-ref 패턴인데 이쪽은 **effect 안**이라 정당합니다.
+- **`useRef(new …)` 4곳**은 `useRef` 인자가 렌더마다 평가돼 새 Set·Map·DaemonClient를 만들어 버립니다. `DaemonClient` 생성자는 `baseUrl` 정규화뿐(`spec-studio/apps/web/src/model/daemon.ts:216`)이라 실해는 작지만 `useRef<Set<string> | null>(null); if (!ref.current) ref.current = new Set();`처럼 지연 초기화가 정석입니다.
+- **`React.memo` 0·`useMemo` 39·`useCallback` 55**는 "과잉 메모"보다 절제된 쪽에 가깝습니다. `useCallback` 빈 deps 29개 대부분은 안정적인 핸들러를 만들어 effect·자식 의존성에서 안정 참조를 유지하려는 의도입니다(`agent-lounge` 32개가 `useWorkspace`의 반환 API 17개와 액션들).
+
+## 9. 컴포넌트 구조·DOM 경계 — 중첩 컴포넌트 0, `dangerouslySetInnerHTML` 0, `target="_blank"` rel 누락 0
+
+| 지표 | 실측값 |
+| --- | --- |
+| 컴포넌트 내부 중첩 컴포넌트 정의 | **0** — 179개 컴포넌트 본문 바로 아래(중첩 함수 깊이 0)에 다른 컴포넌트 정의 0. `Transcript.tsx:162`·`ToolViewer.tsx:109`·`Predict.tsx:45`·`DocPanel.tsx:727` 등은 모두 같은 파일의 **최상위** 함수 |
+| `dangerouslySetInnerHTML` | **0** (React 소스 252파일) |
+| `.innerHTML` | **0** (React 소스) |
+| `target="_blank"` 링크 | **33** — 전부 `rel` 보유: `noreferrer` 28 · `noreferrer noopener` 3 · `noopener noreferrer` 1 · `noopener noreferrer nofollow` 1 · **누락 0** |
+| StrictMode | **6/8 앱** — `agent-ball`·`agent-lounge`·`confluence-studio`·`damon-chat-desk`·`ksponco-goldentime`·`spec-studio` |
+| StrictMode 없음 | `confluence-export-desktop/ui/src/main.tsx:6` — "개발 이중 마운트가 `run_job` 같은 일회성 effect를 두 번 부른다"는 주석으로 의도적 생략 · `assignment-map/web/src/main.jsx:8` — 레거시 `ReactDOM.render` |
+| ErrorBoundary | **1** — `confluence-studio/src/components/common.tsx:77` `class ErrorBoundary`(`getDerivedStateFromError`·`componentDidCatch`), `confluence-studio/src/App.tsx:175`에서 App 전체를 감쌈 |
+| 컴포넌트 엔트리 | 8개 앱 중 7개가 `main.tsx`(13~75줄), `assignment-map`만 `main.jsx`(9줄) |
+
+- **마크다운 렌더러 두 곳 모두 `dangerouslySetInnerHTML`을 쓰지 않습니다.** `agent-lounge/web/src/lib/markdown.tsx:2`는 주석에 "dangerouslySetInnerHTML 금지"를 적어 두고 토큰을 React 노드로 만들며, 링크는 `target="_blank" rel="noopener noreferrer nofollow"`(`:38`). `damon-chat-desk/src/components/Markdown.tsx:160`은 `const safe = /^https?:\/\//i.test(link[2]);`로 http(s) 링크만 `<a>`로 만들고 나머지는 텍스트로 둡니다. 같은 코퍼스의 바닐라 UI(`damon-agent-core/src/ui.html` `innerHTML` 14회, `streamscope/src/ui/panel.ts` 5회)와 대조됩니다.
+- **`target="_blank"` 33개 전부 `rel`을 갖습니다** — 외부 링크를 다루는 `agent-ball/src/ui/components.tsx:206`·`:269`·`:313`(`rel="noreferrer"`), `confluence-studio/src/components/PageEditor.tsx:173`(`rel="noreferrer"`), `ksponco-goldentime/src/pages/Guide.tsx:36`(`rel="noreferrer noopener"`), `spec-studio/apps/web/src/components/EvidencePanel.tsx:191` 등입니다.
+- **중첩 컴포넌트 0은 이 코퍼스의 일관된 규율**입니다 — `damon-chat-desk`의 `Transcript`/`SlotCard`/`StatusLabel`, `ksponco-goldentime`의 `Preparing`/`Ready`/`GatePanel`, `confluence-export-desktop`의 `QuickRun`/`DetailItem`처럼 파일마다 여러 컴포넌트가 있지만 전부 최상위에 있습니다.
+- **`ErrorBoundary`는 `confluence-studio` 한 곳뿐**입니다. 나머지 7개 앱은 렌더 중 예외가 나면 React 19 기본 동작(트리 언마운트)으로 창이 비어 버립니다(P3로 따로 세지는 않았지만 개선 후보 §16에 넣었습니다).
+
+## 10. 린트 설정 — react-hooks 규칙을 켠 React 앱 0곳, 죽은 `eslint-disable` 4개
+
+| 지표 | 실측값 |
+| --- | --- |
+| `eslint-plugin-react-hooks` 의존성 | React 앱 8곳 중 **0곳** |
+| ESLint 설정 파일 | React 앱 0 · 코퍼스 전체 1(`notify-action-hub/eslint.config.mjs`, 비-React) · `eslint*` 패키지 의존성 1(`notify-action-hub`의 `eslint ^10.16.0`, 비-React) |
+| Biome 설정 | **1** — `developjik.dev/biome.json`(Astro 블로그)에서 `useExhaustiveDependencies: off` · `noArrayIndexKey: off` · `noDangerouslySetInnerHtml: off` |
+| `eslint-disable-next-line react-hooks/exhaustive-deps` 주석 | **4** — `confluence-export-desktop/ui/src/run/RunModal.tsx:109` · `confluence-studio/src/components/ChatPanel.tsx:200` · `confluence-studio/src/components/PageEditor.tsx:58` · `damon-chat-desk/src/components/ConnectPanel.tsx:36` |
+
+- **이 코퍼스의 React 앱에는 `react-hooks` 규칙을 평가하는 도구가 하나도 없습니다.** `package.json`에 `eslint`·`eslint-plugin-react-hooks`가 있는 React 앱 0곳, `.eslintrc`/`eslint.config.*` 0개, Biome 0개입니다. 유일한 Biome 설정은 Astro 블로그(`developjik.dev`)의 것이고, 거기서 React 규칙 3개(`useExhaustiveDependencies`·`noArrayIndexKey`·`noDangerouslySetInnerHtml`)가 명시적으로 `off`입니다.
+- **억제 주석 4개는 그래서 아무 규칙도 끄지 못합니다.** `RunModal.tsx:109`은 `[jobId]`만 둔 effect의 의존성 경고를, `ChatPanel.tsx:200`은 `[finalizeTurn, reloadSessions]`만 둔 구독 effect의 누락 경고를, `PageEditor.tsx:58`은 `[identity]` effect의 경고를, `ConnectPanel.tsx:36`은 `[open]` effect의 경고를 끄려고 쓴 것인데, 규칙이 설치돼 있지 않아 주석은 실행되지 않습니다. EP 63이 센 억제 지시자 중 React 훅 규칙 문맥의 4건입니다.
+- **의존성 누락 2곳을 이 도구가 없다는 점과 겹쳐 봅니다** — `damon-chat-desk/src/components/ConnectPanel.tsx:35`의 `if (open) setTab(current);` effect는 deps가 `[open]`뿐(`:37`)이라 열린 상태에서 `current`가 바뀌어도 다시 돌지 않고, `spec-studio/apps/web/src/components/OutputModal.tsx:72`의 `buildOutputSet({ screen, pins, pinSeq, doc: doc ?? null, … })` effect는 deps `[screen, pins, pinSeq]`(`:82`)에 `doc`이 없습니다. `exhaustive-deps`가 켜져 있었다면 둘 다 경고가 났을 자리입니다.
+
+## 11. 정탐 vs 오탐 — 후보 86
+
+스크립트의 `CANDIDATES`는 후보 86건을 `(판정, repo, rel, 줄, 토큰, 메모)`으로 고정합니다. 86건 모두 파일·줄이 실존하고(`cite_bad 0`) 그 줄에 기대한 토큰이 실제로 있습니다(`evidence_bad 0`, `[EVIDENCE] ok 86/86`). 판정은 코드를 직접 읽고 내렸고, 기준은 다음과 같습니다.
+
+| 판정 | 정의 | 건수 |
+| --- | --- | ---: |
+| **P1** | 지금 사용자 경로에서 실제로 어긋난다 — 화면·데이터가 틀린다 | **0** |
+| **P2** | 경계 조건에서 잘못 표시되거나 동작한다 | **0** |
+| **P3** | 경미 — 정리 경합·렌더 중 ref 쓰기·렌더마다 할당·과잉 메모·deps 누락·죽은 억제·파생 상태 동기화·엔트리 위생 | **31** |
+| **FP** | 정당·오탐 — 정리 함수·alive 가드·지연 초기화·도메인 key·정적 목록 인덱스·고정 Provider value·effect ref 동기화·latest-ref·외부 스토어·rel | **55** |
+| 합 | | **86** |
+
+P1·P2가 0입니다. EP 69(107건 중 P1 5·P2 8·P3 16·FP 78)와 달리 이 코퍼스의 React UI에서는 **실제로 잘못 동작하는 곳을 찾지 못했습니다**. P3 31건도 "지금 동작은 맞지만 규칙·성능·유지보수 관점에서 고칠 것이 있는 자리"입니다. 오탐 55건의 묶음은 (1) **정리 함수·가드가 붙은 effect** 15건, (2) **안정적 key** 14건(도메인 멤버 식·정적 목록 인덱스·고정 격자·상수 배열), (3) **effect로 동기화한 ref·고정 Provider value** 4건, (4) **지연 초기화·정적 deps `[]`** 6건, (5) **DOM 경계** 4건(`rel`·href 제한·마크다운 노드 렌더), (6) **StrictMode·ErrorBoundary·복사-수정 상태 동기화** 6건, (7) **latest-ref·`useSyncExternalStore` 외부 스토어·React 18 `forwardRef`·정당한 `useCallback`** 6건입니다.
+
+## 12. 리포별 요약
+
+아래 표는 12개 지표 중 하나라도 0이 아닌 9개 리포를 정리한 것입니다. `jsx`는 JSX/TSX 파일 수, `comp`는 컴포넌트, `hook`은 커스텀 훅, `us`는 `useState`, `eff`는 `useEffect`+`useLayoutEffect`, `clean`은 그중 정리 함수 반환, `keyIdx`는 인덱스 파생 key, `syncSet`은 동기 `setState` effect, `memo`는 `useMemo`, `cb`는 `useCallback`, `refRender`은 렌더 중 `ref.current` 접근 수입니다.
+
+| 리포 | jsx | comp | hook | us | eff | clean | keyIdx | syncSet | memo | cb | refRender |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `spec-studio` | 16 | 21 | 0 | 82 | 21 | 12 | 2 | 7 | 0 | 1 | 2 |
+| `assignment-map` | 22 | 31 | 7 | 55 | 38 | 20 | 9 | 9 | 16 | 0 | 0 |
+| `agent-lounge` | 18 | 29 | 5 | 56 | 32 | 14 | 3 | 7 | 7 | 32 | 2 |
+| `confluence-studio` | 10 | 11 | 0 | 58 | 16 | 3 | 1 | 4 | 0 | 15 | 0 |
+| `damon-chat-desk` | 28 | 35 | 0 | 34 | 16 | 8 | 5 | 4 | 7 | 1 | 0 |
+| `confluence-export-desktop` | 12 | 21 | 1 | 34 | 6 | 4 | 1 | 0 | 3 | 3 | 0 |
+| `ksponco-goldentime` | 10 | 19 | 4 | 8 | 5 | 5 | 2 | 1 | 1 | 1 | 0 |
+| `agent-ball` | 3 | 12 | 0 | 6 | 3 | 2 | 0 | 0 | 4 | 1 | 0 |
+| `livesay` | 0 | 0 | 1 | 0 | 2 | 1 | 0 | 0 | 1 | 1 | 0 |
+
+리포별로 읽히는 특징입니다. **`agent-lounge`는 훅 밀도가 가장 높은 리포** — 커스텀 훅 `useWorkspace` 하나(484줄)에 `useCallback` 17·`useRef` 13·`useState` 9·`useEffect` 5가 몰려 있고, 렌더 중 ref 쓰기 2곳·`useRef(new Set())` 2곳·`useMemo` 항등 1곳이 전부 여기서 나옵니다. 반면 `useCallback` 32개는 대부분 반환 API를 안정화하는 정당한 사용입니다. **`assignment-map`은 `useEffect` 38개로 가장 많고 정리 반환도 20개**로 가장 많은데, `useEffect` 38개 중 9개가 동기 `setState`(필터 변경 시 커서 0·id 변경 시 로컬 상태 초기화)입니다. `useCallback`이 0개인 점도 특징입니다(리포가 전부 일반 함수로 만듦). **`confluence-studio`는 정리 반환 3/16(18.8%)으로 가장 낮습니다** — 16개 중 13개가 정리할 것이 없는 동기 setState·이벤트 구독(비동기 구독 경합 2건 포함)입니다. **`ksponco-goldentime`은 정리 반환 5/5(100%)**이고 판별 유니온 상태(`{status:'loading'}`) 3개로 상태 설계가 가장 엄격합니다. **`spec-studio`는 `useState` 82개로 가장 많고** 동기 `setState` 7개·렌더 중 ref 접근 2곳(쓰기 1·읽기 1)·`useRef(new …)` 2곳이 나옵니다. **`confluence-export-desktop`은 effect 6개짜리 작은 UI인데 deps 누락·비동기 구독 경합·StrictMode 생략이 겹치는 리포**입니다. **`agent-ball`은 훅 16회뿐인 작은 UI지만 `useMemo` 4개로 계산 파생을 잘 쓰고** 정리 반환이 2/3입니다.
+
+## 13. 지표별 총괄
+
+| 영역 | 전체 | 실측 | 판정 요약 |
+| --- | ---: | --- | --- |
+| `useEffect` 정리 | 139 | 정리 69(49.6%) · API effect 46 중 정리 없음 1 · 리스너 불일치 0 | P3 3(비동기 구독 경합) · FP 15 |
+| `useEffect` 의존성 | 139 | 생략 2·빈 26·나열 111 · `spread` 0·위험 deps 0 · 비동기 16(가드 11) | P3 2(deps 누락) · FP 다수 |
+| 파생 상태(동기 setState) | 32 effect·57회 | props→state 8 · 리셋·초기화 24 | P3 8 · FP 24 |
+| 리스트 `key` | 162 콜백·163 key | 멤버 105·식별자 35·인덱스 23·누락 0·random 0 | P3 2(합성 index key) · FP 21+ |
+| `useState` 초기값·변이 | 333 | 지연 17·빈 컨테이너 26·비어 있지 않은 리터럴 4·호출 1 · 변이 0 | FP (호출 초기값 1 포함) |
+| Context | Provider 3 | 인라인 객체 0 · `createContext` 6 · `useContext` 3 | FP |
+| 메모이제이션 | `useMemo` 39·`useCallback` 55 | 항등 메모 1 · setter 한 줄 1 · `React.memo` 0 | P3 2 · FP 2 |
+| ref | `useRef` 85 | 렌더 중 접근 4(쓰기 3·읽기 1) · `useRef(new …)` 4 · `useImperativeHandle` 1(deps 없음) | P3 8 · FP 3 |
+| 구조·DOM 경계 | 252파일 | 중첩 컴포넌트 0 · `dangerouslySetInnerHTML` 0 · `innerHTML` 0 · `target="_blank"` 33 전부 rel | FP |
+| 엔트리·린트 | 앱 8 | StrictMode 6 · ErrorBoundary 1 · `ReactDOM.render` 1 · react-hooks 린트 0 · 죽은 eslint-disable 4 | P3 6 · FP 3 |
+| **합** | | **후보 86** | **P3 31 · FP 55 · P1·P2 0** |
+
+## 14. 검토 후보 31건과 오탐 55건
+
+P3 31건은 여덟 묶음입니다.
+
+**(1) 비동기 구독 정리 경합 — 3건.**
+
+| 위치 | 판정 근거 |
+| --- | --- |
+| `confluence-studio/src/App.tsx:102` | `await onEvent<ConfluenceChangedEvent>(…)`을 async IIFE에서 `cleanups.push` — await가 끝나기 전에 cleanup이 돌면(StrictMode 이중 마운트, 개발 모드) `cleanups`가 비어 구독이 해제되지 않는다. 같은 리포 `ChatPanel.tsx:197`은 `cancelled = true` 뒤 즉시 `un1()`/`un2()`를 부른다 |
+| `confluence-studio/src/components/JobsPanel.tsx:146` | `await onEvent<ExportProgressEvent>`·`await onEvent<ExportRunFinishedEvent>` 두 개를 같은 방식으로 쌓는다 — `cancelled` 가드 없음 |
+| `confluence-export-desktop/ui/src/store.tsx:116` | `let unlisten = null; (async () => { const stop = await listen("runs://changed", …); unlisten = stop; })(); return () => unlisten?.();` — 해석 전 정리되면 `unlisten`이 null이라 리스너가 남는다(StrictMode는 의도적 생략) |
+
+**(2) 렌더 중 `ref.current` 쓰기 — 3건(읽기 1건 포함하면 4곳).** `agent-lounge/web/src/hooks/useWorkspace.ts:111`(`roomRef.current = roomId;`)·`:112`(`viewRef.current = view;`), `spec-studio/apps/web/src/App.tsx:469`(`fileHandler.current = (file: File) => {…}`). 모두 latest-ref 패턴이지만 렌더 함수 본문에서 쓴다 — `confluence-studio/src/App.tsx:42`처럼 effect로 동기화하거나, `useWorkspace`는 `roomId`·`view`를 인자로 넘기면 된다. 렌더 단계 읽기 1건은 `spec-studio/apps/web/src/App.tsx:128`의 `useRef(new DaemonClient()).current`(`useRef(new …)` 4건 중 하나와 같은 줄)입니다.
+
+**(3) `useRef(new …)` 렌더마다 할당 — 4건.** `agent-lounge/web/src/hooks/useWorkspace.ts:104`·`:107`(`new Set()`), `spec-studio/apps/web/src/App.tsx:128`(`new DaemonClient()`), `:181`(`new Map<string, string>()`). 렌더마다 새 객체를 만들고 버린다 — 지연 초기화(`if (!ref.current) ref.current = new …`)로 바꾼다.
+
+**(4) 과잉 메모·deps 누락 — 4건.** `agent-lounge/web/src/components/Toast.tsx:30` `useMemo(() => notify, [notify])`(항등 — `value = notify`면 된다), `agent-lounge/web/src/components/ChatFeed.tsx:70` `useImperativeHandle(ref, () => ({ scrollToBottom, jumpTo }))`(세 번째 인자 deps 없음), `damon-chat-desk/src/components/ConnectPanel.tsx:37` deps `[open]`에 `current` 누락, `spec-studio/apps/web/src/components/OutputModal.tsx:82` deps `[screen, pins, pinSeq]`에 `doc` 누락.
+
+**(5) 죽은 `eslint-disable-next-line react-hooks/exhaustive-deps` — 4건.** `confluence-export-desktop/ui/src/run/RunModal.tsx:109`, `confluence-studio/src/components/ChatPanel.tsx:200`, `confluence-studio/src/components/PageEditor.tsx:58`, `damon-chat-desk/src/components/ConnectPanel.tsx:36`. 리포에 ESLint·`eslint-plugin-react-hooks`가 없다(§10).
+
+**(6) props → state 파생 상태 동기화 — 8건.**
+
+| 위치 | 판정 근거 |
+| --- | --- |
+| `confluence-studio/src/components/PageEditor.tsx:59` | `[identity]`(page.id)가 바뀔 때만 `setTitle`/`setMarkdown` — 같은 페이지 내용이 서버에서 갱신돼도 편집창은 옛 값 유지 |
+| `agent-lounge/web/src/components/RoomPanel.tsx:360` | `[room.name]`이 바뀌면 `setName(room.name)` — 다른 사람이 방 이름을 바꾸면 입력 중인 draft가 덮인다 |
+| `damon-chat-desk/src/components/MemoryPanel.tsx:160` | `[memory.view.owner]`가 바뀌면 `setOwnerDraft(memory.view.owner)` — 같은 문제 |
+| `spec-studio/apps/web/src/components/DocPanel.tsx:531` | `[block.text, block.id]` → `setText(block.text)` — 되돌리기·외부 수정 중 편집 문장 덮임 |
+| `spec-studio/apps/web/src/components/DocPanel.tsx:729` | `useEffect(() => setData(block.data ?? {}), [block.id, block.data])` — 같은 문제 |
+| `agent-lounge/web/src/components/Composer.tsx:108` | `[seed]` → `setText(seed.text)` — seed 객체가 새로 들어오면 타이핑이 날아가는 구조 |
+| `confluence-studio/src/components/ChatPanel.tsx:105` | `[sessionId]` → `setPermissions([])` — key 리마운트나 세션별 상태로 대신할 수 있는 effect |
+| `assignment-map/web/src/views/Opportunities.jsx:495` | 필터 11개가 바뀔 때 `setCur(0)` — deps 12개 |
+
+**(7) 엔트리 위생 — 2건.** `assignment-map/web/src/main.jsx:8` `ReactDOM.render(<App />, …)`(React 18인데 레거시 동기 렌더 — 주석에 임베디드 브라우저 스톨 사유가 있음, `createRoot`·StrictMode 없음), `confluence-export-desktop/ui/src/main.tsx:6` StrictMode 의도적 생략(사유 주석 있음 — 일회성 `run_job` effect 이중 호출 방지).
+
+**(8) 사소한 콜백·리셋 — 3건.** `damon-chat-desk/src/App.tsx:98` `useCallback(() => setPaletteOpen(false), [])`(setter 한 줄), `assignment-map/web/src/components/NoteField.jsx:32`(`[id]`일 때만 `setText(noteFor(id))` — 같은 id 메모가 다른 탭에서 바뀌어도 갱신 안 됨), `spec-studio/apps/web/src/components/DocPanel.tsx:107`(`[props.activeDocId]`일 때 `setArmed(false)`).
+
+**정당·오탐 55건**은 §11의 일곱 묶음이고, 대표적입니다 — 정리 함수: `agent-ball/src/ui/App.tsx:41`(`removeEventListener`), `agent-lounge/web/src/App.tsx:56`(`popstate` 정리), `agent-lounge/web/src/hooks/useWorkspace.ts:277`(적응형 폴링 정리), `ksponco-goldentime/src/hooks/useRecent.ts:63`(`pending?.abort()`), `confluence-studio/src/components/ChatPanel.tsx:197`(`cancelled = true`), `damon-chat-desk/src/components/Transcript.tsx:172`(`clearInterval`). 가드: `spec-studio/apps/web/src/App.tsx:185`(`let alive = true`), `agent-lounge/web/src/components/AuthScreen.tsx:31`(`let live = true`). key: `agent-ball/src/ui/App.tsx:152`(`issue.number`), `agent-lounge/web/src/components/ChatFeed.tsx:111`(`m.seq`), `ksponco-goldentime/src/components/Heatmap.tsx:21`(고정 격자), `confluence-studio/src/components/Sidebar.tsx:100`(스켈레톤 배열). Provider·ref: `confluence-export-desktop/ui/src/store.tsx:137`(`useMemo<StoreValue>`), `confluence-studio/src/App.tsx:42`(effect ref 동기화). DOM: `agent-ball/src/ui/components.tsx:206`(`rel="noreferrer"`), `agent-lounge/web/src/lib/markdown.tsx:38`(`noopener noreferrer nofollow`), `damon-chat-desk/src/components/Markdown.tsx:160`(http(s) 링크 제한). 그 외: `livesay/src/announcer/react.ts:34`(latest-ref), `damon-chat-desk/src/lib/pwa.ts:46`(외부 스토어 `getSnapshot`), `agent-lounge/web/src/main.tsx:10`(`<StrictMode>`), `confluence-studio/src/components/common.tsx:77`(`ErrorBoundary`)입니다.
+
+## 15. 눈에 띄는 사례 — 긍정 10가지
+
+1. **`confluence-studio` `ChatPanel`의 비동기 구독 취소 가드.** `confluence-studio/src/components/ChatPanel.tsx:173`은 `let cancelled = false;`를 두고 `await onEvent(...)` 뒤 `if (cancelled) { un1(); return; }`로 즉시 해제합니다(`:197` `cancelled = true;`). StrictMode 이중 마운트에서도 구독이 겹치지 않는 정답 — 같은 리포 `App.tsx:98`·`JobsPanel.tsx:142`가 이 패턴을 안 쓴 것이 아쉽습니다.
+2. **`ksponco-goldentime` 훅 4개의 정리·가드.** `useRecent.ts:63`은 `alive = false; pending?.abort();`와 interval 2개·`visibilitychange` 해제를 한 줄에, `useParking.ts:73`은 진행 요청 abort·interval·리스너 해제를, `useGates.ts:36`은 `alive = false`를, `Gauge.tsx:35`는 `useReducer` 틱과 `clearInterval`을 짝짓습니다. 정리 반환 5/5(100%)입니다.
+3. **`confluence-export-desktop` `store.tsx`의 고정 Provider value.** `store.tsx:137`은 상태 11개를 deps로 둔 `useMemo<StoreValue>`로 value를 고정해 `useStore()` 소비자의 불필요한 리렌더를 막습니다. `ConfirmDialog.tsx:85` `value={ask}`(`useCallback`)도 같은 방식입니다.
+4. **`agent-lounge` `useWorkspace`의 세대(generation) 가드와 적응형 폴링.** `useWorkspace.ts:210`의 방 변경 effect는 `gen.current += 1`로 이전 방 응답을 버리고, `:238`의 폴링 effect는 `document.hidden`이면 쉬고 새 메시지가 없으면 4→6→10→15→20초로 늦추며 정리에서 `cancelled`·`removeEventListener("visibilitychange")`(`:277`)·`clearTimeout`을 모두 합니다.
+5. **`ksponco-goldentime` `useGates`·`usePattern`·`useRecentHistory`의 판별 유니온 상태.** `useGates.ts:4`의 `GatesState`는 `loading | ready | absent | error` 네 갈래이고 404를 `absent`로, 갱신 실패는 `lastData`가 있으면 `ready`에 `refreshError`만 붙입니다(`useRecent.ts` — EP 69에서도 꼽힌 4-state 설계).
+6. **마크다운 두 곳이 `dangerouslySetInnerHTML`을 쓰지 않습니다.** `agent-lounge/web/src/lib/markdown.tsx:2`(주석 "dangerouslySetInnerHTML 금지")는 토큰을 React 노드로 만들고 링크에 `noopener noreferrer nofollow`(`:38`), `damon-chat-desk/src/components/Markdown.tsx:160`은 `^https?://` 링크만 `<a>`로 렌더합니다. React 252파일의 `innerHTML` 0과 바닐라 UI 9파일의 `innerHTML` 26이 대조됩니다.
+7. **`damon-chat-desk`의 `useSyncExternalStore` 외부 스토어.** `damon-chat-desk/src/lib/pwa.ts:46`의 `ShellStatus`는 `set()`에서만 새 객체를 만들고 `getSnapshot`이 `this.state`를 그대로 돌려줘 `useSyncExternalStore(desk.subscribe, desk.getSnapshot)`(`damon-chat-desk/src/App.tsx:91`)이 안정적으로 동작합니다.
+8. **상태를 복사-수정-반환하고 직접 변이하지 않습니다.** `confluence-studio/src/components/JobsPanel.tsx:154` `const next = new Set(prev); next.delete(ev.jobId); return next;`, `Sidebar.tsx:53`의 Set 토글, `agent-lounge/web/src/hooks/useWorkspace.ts`의 `mergeMessages`가 모두 새 컬렉션을 만듭니다 — 코퍼스의 `useState` 직접 변이 0.
+9. **`useState` 지연 초기화 17개와 정적 `useMemo` 2개.** `agent-lounge/web/src/App.tsx:29`(`parseRoute(location.search)`)·`spec-studio/apps/web/src/App.tsx:129`(`loadProject()`)가 대표이고, `assignment-map/web/src/App.jsx:65`·`Opportunities.jsx:156`의 deps `[]` `useMemo`는 빌드 데이터·초기 해시 1회 계산이라 정당합니다.
+10. **컴포넌트 최상위 정의와 `rel`을 붙인 새 탭 링크 33개.** 중첩 컴포넌트 0(179개 전부 최상위), `target="_blank"` 33개 전부 `rel` 보유(누락 0), `confluence-studio`는 `ErrorBoundary`(`common.tsx:77`)로 App 전체를 감쌉니다.
+
+## 16. 개선 후보와 트레이드오프 7가지
+
+1. **`react-hooks` 린트를 React 앱에 켠다.** 가장 값이 큰 한 가지입니다. 8개 앱의 `package.json`에 `eslint-plugin-react-hooks`(또는 `biome`의 `useExhaustiveDependencies`·`noArrayIndexKey`·`useHookAtTopLevel`)를 넣고 `exhaustive-deps`를 `warn`으로 시작합니다. 트레이드오프: 이미 있는 `eslint-disable` 4개가 비로소 "동작"하게 되고, 새 경고가 수십 건 나옵니다 — `warn`부터 켜고 CI를 막지 않게 둔 뒤 P3 8건(파생 상태)과 deps 누락 2건부터 정리하는 순서가 현실적입니다.
+2. **비동기 구독 3곳에 `cancelled` 가드.** `confluence-studio/src/App.tsx:98`·`JobsPanel.tsx:142`·`confluence-export-desktop/ui/src/store.tsx:106`을 `ChatPanel.tsx:173` 패턴(`let cancelled = false; ... if (cancelled) { un(); return; }`)으로 바꿉니다. 트레이드오프: 없음(코드 3~6줄 추가). `store.tsx`는 `unlisten = stop; if (cancelled) stop();` 형태로 await 뒤에도 해제합니다.
+3. **`useWorkspace`의 렌더 중 ref 쓰기·`useRef(new Set())` 정리.** `agent-lounge/web/src/hooks/useWorkspace.ts:111`·`:112`를 `useEffect`로 옮기거나 `refresh(roomId, view)` 인자로 넘기고, `:104`·`:107`을 지연 초기화로 바꿉니다. 트레이드오프: `refresh`가 읽는 `roomRef`·`viewRef`가 effect 커밋 전 한 렌더 뒤처질 수 있어 — `refresh` 호출부(폴링 `loop`는 effect 안, 나머지는 이벤트 핸들러)에서 인자를 직접 넘기는 편이 더 안전합니다.
+4. **props → state effect 8건을 key 리마운트 또는 파생 계산으로.** `RoomPanel.tsx:360`·`MemoryPanel.tsx:160`·`DocPanel.tsx:531`·`:729`·`Composer.tsx:108`·`PageEditor.tsx:59`을 (a) 편집 대상이 바뀌면 `<Editor key={id} />`로 리마운트하거나 (b) "서버 값이 바뀌었고 사용자가 편집 중이 아니면 반영"하도록 좁힙니다. 트레이드오프: key 리마운트는 편집 중 포커스·커서·undo 스택을 잃습니다 — 편집 중 보존이 중요한 곳은 (b)가 맞습니다.
+5. **`useRef(new …)` 4곳·`useImperativeHandle` deps·항등 `useMemo`.** `spec-studio/apps/web/src/App.tsx:128`·`:181`과 `useWorkspace.ts:104`·`:107`을 지연 초기화로, `ChatFeed.tsx:70`에 `[]`를, `Toast.tsx:30`을 `value={notify}`로. 트레이드오프: `useImperativeHandle`에 `[]`를 주면 `scrollToBottom`·`jumpTo`가 첫 렌더 클로저를 붙드는데, 둘 다 ref와 prop `onJump`만 쓰므로 안전합니다(`onJump`은 deps에 넣거나 ref로).
+6. **deps 누락 2건과 죽은 억제 4개.** `ConnectPanel.tsx:37`에 `current`를, `OutputModal.tsx:82`에 `doc`을 넣고, ESLint를 켤 때 억제 주석 4개를 같은 커밋에서 제대로 된 deps·이유 주석으로 바꿉니다. 트레이드오프: `ConnectPanel`은 `current`가 열려 있는 동안 바뀌면 탭이 따라 움직이는데, 사용자가 이미 다른 탭을 눌렀다면 그 선택을 덮을 수 있습니다 — "열릴 때만" 초기화하려는 의도였다면 eslint-disable 대신 deps에서 `current`를 빼는 대신 다른 방식(예: `key={open ? 'open' : 'closed'}`)으로 의도를 적습니다.
+7. **엔트리 위생과 ErrorBoundary.** `assignment-map/web/src/main.jsx:8`의 `ReactDOM.render`은 주석 사유를 유지하고 `createRoot` 전환을 별도 이슈로 두며, `confluence-export-desktop`의 StrictMode 생략도 사유를 주석으로 남긴 채 유지합니다. 대신 `confluence-studio` 외 7개 앱에 최상위 `ErrorBoundary`(`common.tsx:77` 이식)를 두면 렌더 예외로 창이 비는 일을 막습니다. 트레이드오프: ErrorBoundary는 렌더·수명주기 예외만 잡고 이벤트 핸들러·비동기 예외는 못 잡습니다 — 비동기 오류는 별도 `window.onunhandledrejection`가 필요합니다.
+
+## 17. 개선 우선순위 10줄
+
+1. `confluence-studio/src/App.tsx:98`·`JobsPanel.tsx:142`, `confluence-export-desktop/ui/src/store.tsx:106` — 비동기 구독 등록에 `cancelled` 가드를 넣어 await 전 cleanup 경합을 막는다 (P3, 3건).
+2. React 앱 8곳에 `eslint-plugin-react-hooks`(또는 Biome `useExhaustiveDependencies`)을 `warn`으로 켠다 — 진짜 deps 누락 2건이 자동으로 드러난다 (P3·린트).
+3. `damon-chat-desk/src/components/ConnectPanel.tsx:37`(deps `[open]` → `current` 포함 또는 의도 명시)과 `spec-studio/apps/web/src/components/OutputModal.tsx:82`(deps에 `doc` 추가)를 고친다 (P3, deps 누락 2건).
+4. `agent-lounge/web/src/hooks/useWorkspace.ts:111`·`:112`, `spec-studio/apps/web/src/App.tsx:469` — 렌더 중 ref 쓰기를 effect 동기화·인자 전달로 옮긴다 (P3, 3건).
+5. `agent-lounge/web/src/hooks/useWorkspace.ts:104`·`:107`, `spec-studio/apps/web/src/App.tsx:128`·`:181` — `useRef(new …)`를 지연 초기화로 (P3, 4건).
+6. `agent-lounge/web/src/components/Toast.tsx:30`·`ChatFeed.tsx:70`, `damon-chat-desk/src/App.tsx:98` — 항등 `useMemo` 제거·`useImperativeHandle` deps `[]`·setter 한 줄 콜백 정리 (P3, 3건).
+7. `RunModal.tsx:109`·`ChatPanel.tsx:200`·`PageEditor.tsx:58`·`ConnectPanel.tsx:36` — 죽은 `eslint-disable` 4개를 제거하거나 린트 도입과 함께 실제 deps로 바꾼다 (P3, 4건).
+8. props → state effect 8건(`PageEditor.tsx:59`·`RoomPanel.tsx:360`·`MemoryPanel.tsx:160`·`DocPanel.tsx:531`·`:729`·`Composer.tsx:108`·`ChatPanel.tsx:105`·`Opportunities.jsx:495`)을 key 리마운트·파생 계산으로 줄인다 (P3, 8건).
+9. `assignment-map/web/src/main.jsx:8`(`ReactDOM.render` → `createRoot` 검토)과 `confluence-export-desktop/ui/src/main.tsx:6`(StrictMode 생략 사유 유지)를 정리하고, 7개 앱에 `ErrorBoundary`를 둔다 (P3, 2건).
+10. `NoteField.jsx:32`·`DocPanel.tsx:107`의 파생 리셋과 `Composer.tsx:357`·`JobsPanel.tsx:262`의 합성 index key를 다듬는다 (P3, 4건).
+
+## 18. 검증 방법과 한계
+
+- **확인 방법**: 29개 리포를 §2의 `pinned-repos.txt` SHA로 체크아웃하고, 이 글 §2 코드 블록에서 `ep70_audit.py`(**1935줄**)를 그대로 추출해 실행해 아래 수치가 본문과 일치함을 확인했습니다. 출력은 **398줄**이고, `PYTHONHASHSEED` 0·1·42·12345에서 모두 같은 sha256(`682b01f99a42d637b0021de817cfb56d60ef883f760bb0e2a8e5ec8b5a7f434f`)이 나옵니다. 스크립트 안의 `[CHECK]` **117개**가 모두 True(지표 고정 상수 어설션 + JSX 자기닫힘 태그·템플릿 중괄호·JSX 텍스트 URL·제네릭 훅·정리 함수 탐지·중첩 함수 구간·표현식 화살표·key 추출·중첩 컴포넌트·alive 가드·StrictMode 주석·식 본문 effect setter·deps 원소 수·`useRef(…).current` 사슬 읽기 픽스처)이고, `CANDIDATES` 86건은 `[CITE]`로 출력한 뒤 `[EVIDENCE]`가 줄 토큰 존재를 확인합니다(`ok 86/86`, `cite_bad 0`, `evidence_bad 0`). 본문의 `repo/path:line` 인용도 `cite_check.py`로 29개 리포 파일 실존·줄 범위를 대조해 bad 0입니다.
+- **확인하지 못한 것·한계**: (1) **정적 텍스트 분석**입니다 — 의존성을 설치해 `tsc`·ESLint·React를 돌린 것이 아니고, 훅 규칙 위반(조건부 훅 호출·루프 안 훅)은 규칙 엔진이 아니라 `nested_fn_spans` 기반 휴리스틱으로 판정했습니다. (2) **리렌더 횟수·런타임 프로파일링을 재지 않았습니다** — React DevTools Profiler·`why-did-you-render`·실제 커밋 수를 측정하지 않았으므로 "메모 과잉/누락"은 코드 모양으로만 판정했고, Provider value·`useMemo`·`useCallback`의 실제 절감 효과는 측정치가 아닙니다. (3) **`useEffect` 정리 함수 판정은 `return` 뒤 토큰 모양 기반**입니다 — `return cleanup;`처럼 변수를 돌려주는 형태는 함수로 보지 않아 놓칠 수 있고, 반대로 `return fn()`이 함수를 돌려주지 않는 호출이면 오탐이 될 수 있습니다(본 코퍼스에서 둘 다 0건으로 `[EFFECT]` 목록을 눈으로 확인). (4) **동기 `setState`·렌더 중 `ref.current` 판정은 중첩 함수 구간 근사**에 기댑니다 — 식 본문 화살표(`=> expr`)의 끝을 세미콜론·줄바꿈으로 근사해, 한 줄에 여러 문장이 있는 압축 코드(`spec-studio` `App.tsx:139`의 한 줄 effect 등)에서 경계가 흔들릴 수 있습니다. (5) **`lex_jsx`는 완전한 JSX 파서가 아닙니다** — JSX 시작 판정은 직전 토큰(`( [ { , ; : ? = & | ! >`·`return` 등) 휴리스틱이고, 제네릭 화살표 함수(`<T,>`)는 코퍼스에 없어 대비하지 않았습니다. TSX가 아닌 `.ts` 파일은 EP 69의 `lex_js`로 마스킹합니다. (6) **key의 안정성 판정은 수동**입니다 — `key={line}`·`key={type}` 같은 단일 식별자 key가 목록 안에서 유일한지는 코드를 읽어 판단했고(35곳 전부), 실제 중복 key 경고를 런타임에서 확인하지는 않았습니다. (7) **린트 설정 조사는 정적 파일 기준**입니다 — CI나 개발자 로컬에 설정이 있을 가능성은 스코프 밖이며, `package.json`·설정 파일 0을 근거로 판정했습니다. (8) **EP 69 스냅샷과 비교** — 코드 코퍼스는 같지만 `developjik.dev` doc 1개(EP 69 글)와 `ksponco-goldentime` 데이터 JSON 1개가 바뀌었고, 스냅샷 시각은 18:15 → 21:25 KST로 3시간 10분 차이입니다.
