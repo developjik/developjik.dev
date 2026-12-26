@@ -1,0 +1,1724 @@
+---
+title: 'SQL 쿼리·스키마·인덱스·트랜잭션·마이그레이션 위생 횡단 실측기 — 29개 중 SQL 6곳·문장 1,201·? 바인딩 1,448·보간 67(경로 1)·FK 43(색인 없는 열 8)·드리프트 0·후보 40(P2 2·P3 17·오탐 21)'
+date: '2026-12-26'
+description: '2026-12-26 12시 20분경 KST에 developjik 공개·비포크 리포 29개(아카이브 Classy 포함)의 기본 브랜치 HEAD SHA를 고정해, SQL/데이터베이스 실행·스키마·운영 위생을 횡단 실측했습니다. 코퍼스는 EP 72와 같은 1,395파일 298,487줄(분석 1,312파일 234,832 정규화 줄)이고, EP 72 스냅샷(03:15 KST) 이후 developjik.dev EP 72 글 1개·assignment-map runs/2026-12-26.json 1개가 늘고 ksponco-goldentime JSON 1줄이 바뀌어 추적 파일 2,956 → 2,958, 텍스트 2,561 → 2,563뿐입니다. SQL을 쓰는 리포는 6/29(sqlite-graph-mcp·harness-bench·ballroom·spec-studio·agent-lounge·damon-agent-core)이고 나머지 23곳은 SQL 0입니다. .sql 파일은 18개 1,993줄(agent-lounge 8·spec-studio 10), 코드 문자열에서 뽑은 SQL 리터럴 1,016개(프로덕션 696·테스트 315·스크립트 5)를 문장 1,201개로 나눴습니다 — SELECT 473·INSERT 216·UPDATE 128·DELETE 60·WITH 1·VACUUM INTO 2, DDL은 CREATE TABLE 110·INDEX 69·UNIQUE INDEX 12·VIRTUAL TABLE 8·TRIGGER 3·ALTER TABLE 52·DROP 9입니다. ? 플레이스홀더 문장은 562개(1,448개 자리), @name 2문장(14), $name 0이고 템플릿·연결 보간은 67문장(프로덕션 45) — 그중 66문장(프로덕션 44)이 컬럼명·플레이스홀더 목록 같은 구조 보간이고 값 보간은 spec-studio의 VACUUM INTO 백업 경로 1건(작은따옴표 이스케이프)뿐입니다. SELECT *는 98문장(프로덕션 91), 프로덕션 SELECT 274개 중 LIMIT 없는 문장 236개(단건 조회 추정 148·목록·집계 후보 88), LIMIT 있는 문장 38개입니다. 6개 스키마 DDL을 SQLite 3.46.1에 그대로 올려 읽은 객체는 테이블 71(+FTS5 4)·인덱스 79(고유 14·부분 11·복합 52)·트리거 9·FK 43(CASCADE 23·RESTRICT 13·NO ACTION 5·SET NULL 2)이고, FK 열에 선도 인덱스가 없는 열 8개(agent-lounge 5·spec-studio 3)와 부분 인덱스만 선도하는 열 2개가 나왔습니다. PRAGMA는 8종 61줄(journal_mode 5·foreign_keys 13·busy_timeout 5·synchronous 2·user_version 23), 트랜잭션은 agent-lounge batch 22·ballroom immediate 15·spec-studio transaction 8·damon-agent-core c.transaction 7(Immediate 0)·harness-bench 1·sqlite-graph-mcp 1입니다. 드리프트 실측은 agent-lounge core/schema.ts ↔ worker/migrations 0001~0008(테이블 20·인덱스 21·FK 16) 0, spec-studio schema.sql ↔ v14→17 체인(객체 58) 0입니다. 판정 후보 40건 = P2 2건(spec-studio 초기 생성 중단 시 user_version 17 선기록, ballroom mutate·keeper 틱 비트랜잭션) + P3 17건 + 정당·오탐 21건, P1 0건입니다. 단일 스크립트 [CHECK] 64/64 True·[CITE] 82/82·[EVIDENCE] 82/82입니다.'
+tags: ['데이터베이스', 'SQLite', 'SQL', '품질', '아키텍처']
+series: 'build-logs'
+seriesPart: 73
+---
+
+# SQL 쿼리·스키마·인덱스·트랜잭션·마이그레이션 위생 횡단 실측기 — 29개 중 SQL 6곳·문장 1,201·? 바인딩 1,448·보간 67(경로 1)·FK 43(색인 없는 열 8)·드리프트 0·후보 40(P2 2·P3 17·오탐 21)
+
+[SQLite 4종 횡단 비교기](/posts/sqlite-four-ways-cross-repo-audit)(EP 37)가 SQLite를 쓰는 6개 리포의 드라이버 4종(`better-sqlite3`·`node:sqlite`·`rusqlite`·D1)을 나란히 놓고 버전·PRAGMA·사고 4건을 다뤘다면, 이번 EP 73은 그 6개 리포를 포함한 **29개 리포 전수**를 SQL 한 줄 한 줄의 **실행·스키마·운영 위생**으로 다시 셉니다. 드라이버가 무엇인지는 묻지 않고, ① 무슨 SQL 문장이 몇 개 있으며 ② 값이 `?`로 묶였는지 문자열 보간·연결로 새는 곳은 없는지 ③ 테이블·인덱스·FK·트리거가 실제로 몇 개고 FK 열은 색인되어 있는지 ④ PRAGMA는 어느 연결에서 켜지며 ⑤ 다중 쓰기는 한 트랜잭션인지 ⑥ 스키마 변경이 기존 파일에 멱등·비파괴로 도달하는지를 실측합니다.
+
+[상태 머신·열거형·분기 완전성 횡단 실측기](/posts/state-machines-exhaustiveness-enums-invariants-cross-repo-audit)(EP 69)가 SQL 상태 컬럼 52개와 그중 CHECK 제약 5개만 곁눈질했다면, 여기서는 그 CHECK들이 사는 테이블의 전체 모양 — 인덱스 79개, FK 43개, 트리거 9개 — 을 본체로 다룹니다. [DOM 이벤트·옵저버·Web API 생명주기 위생 횡단 실측기](/posts/dom-events-observers-web-api-hygiene-cross-repo-audit)(EP 72)와 같은 1,395파일 코퍼스에서, 이번에는 브라우저가 아니라 DB 연결이 들고 있는 리소스 — 트랜잭션 경계·커넥션 단위 PRAGMA·스키마 버전 — 가 언제 닫히는지를 봅니다.
+
+개별 구축기는 이미 다뤘습니다 — [sqlite-graph-mcp 구축기](/posts/sqlite-graph-mcp-build-log)(그래프 인덱스와 FTS5 트리거), [harness-bench 구축기](/posts/harness-bench-build-log)(tasks 1테이블 SQLite/JSONL 이중 저장), [ballroom 구축기](/posts/ballroom-build-log)(방·태스크·승인·원장 이벤트), [spec-studio 구축기](/posts/spec-studio-build-log)·[spec-studio 후속 운영기](/posts/spec-studio-operations-build-log)(user_version 17과 6단계 마이그레이션), [agent-lounge 구축기](/posts/agent-lounge-build-log)(node:sqlite·D1·Postgres 3런타임), [damon-agent-core 구축기](/posts/damon-agent-core-build-log)(rust·rusqlite·FTS5 trigram)가 각 리포의 동기를 다뤘다면, 이 글은 29개 리포를 한 규칙으로 나란히 놓고 실측합니다.
+
+이 글은 2026년 12월 26일 12시 20분경(KST)에 `developjik` 공개·비포크 리포 **29개**(아카이브 `Classy` 포함)의 기본 브랜치 `HEAD`를 SHA로 고정해 얕게 클론하고, EP 68~72와 같은 코퍼스 규칙으로 비벤더 항목 **2,741개**(파일 2,725·서브모듈 16) 가운데 바이너리를 뺀 텍스트 파일 **2,563개**, 코드 파일 **1,395개**(프로덕션 849·테스트 442·스크립트 78·데모 26, **298,487줄·원본 12,008,007바이트**)를 읽어 쓴 기록입니다. EP 72 스냅샷(12-26 03:15 KST)과 비교하면 `developjik.dev` EP 72 글 1개와 `assignment-map` `runs/2026-12-26.json` 1개가 더해져 추적 파일 2,956 → 2,958, 텍스트 2,561 → 2,563이 됐고 `ksponco-goldentime` 주차 스냅샷 JSON 1줄이 바뀌었으며 **코드 코퍼스 수치(1,395파일·298,487줄·정규화 234,832줄)는 그대로**입니다. 이 글의 모든 수치는 §2의 단일 Python 스크립트 하나로 다시 나옵니다(표준 라이브러리만, `PYTHONHASHSEED` 무관 결정론).
+
+결론부터 말하면 이렇습니다. **값 보간·문자열 결합으로 새는 SQL은 0건이고, 이 코퍼스의 DB 결함은 "값"이 아니라 "경계"에 있습니다.** 코드 문자열에서 뽑은 SQL 문장 1,201개 가운데 `?` 플레이스홀더를 쓰는 문장이 562개(자리 1,448개), `@name` 2문장(14개), 템플릿·연결 보간 문장 67개(프로덕션 45개)입니다. 그 67개 중 66개(프로덕션 44개)가 컬럼명 상수·`IN (?,?,…)` 목록·`WHERE` 절 조각 같은 구조 보간이고, 값 보간은 `spec-studio`의 `VACUUM INTO` 백업 경로 1건(작은따옴표 이스케이프)뿐이라 사용자 값이 SQL 텍스트에 닿는 곳은 한 곳도 없었습니다. 대신 **첫째**, spec-studio의 새 DB 초기 생성이 `PRAGMA user_version = 17`을 DDL보다 먼저 쓰고 트랜잭션 없이 `db.exec(core)`를 실행해, 생성이 중간에 끊기면 반쪽 스키마에 버전 17이 박혀 다음 오픈이 조용히 통과합니다(**P2**, node:sqlite 3.50.4로 재현). **둘째**, ballroom의 task 전이(`mutate`)와 keeper 틱은 `tasks` UPDATE → `events` INSERT → `last_seq` UPDATE를 각각 오토커밋으로 돌려, 중간에 죽으면 상태만 바뀌고 원장(event)에 기록이 없는 전이가 남습니다(**P2**). **셋째**, FK 열 43개 중 8개에 선도 인덱스가 없고 2개는 부분 인덱스만 선도하며(agent-lounge 5+1·spec-studio 3+1), ballroom은 `PRAGMA foreign_keys = ON`을 켜지만 선언된 FK가 0개입니다(**P3**). **넷째**, 마이그레이션 드리프트는 두 곳 다 0입니다 — agent-lounge `core/schema.ts`와 `worker/migrations/0001~0008`은 테이블 20·인덱스 21·FK 16이 완전히 같고, spec-studio `schema.sql`과 `v14 → 17` 체인은 객체 58개가 구조적으로 동일합니다. **P1은 0건**입니다.
+
+이 글의 순서는 ① 한눈에 — 14개 지표 ② 수집 범위와 재현 명령 ③ 코퍼스와 29곳 SQL 모집단 ④ SQL 문장 인벤토리 — 1,201문장·6개 리포 ⑤ 바인딩·보간·SELECT *·LIMIT ⑥ 스키마 지도 — 테이블 71·인덱스 79·FK 43 ⑦ FK 열과 인덱스 — 색인 없는 8열 ⑧ PRAGMA — 8종 61줄 ⑨ 트랜잭션 경계 ⑩ 마이그레이션 전략과 드리프트 0/0 ⑪ 검토 후보 — P2 2·P3 17·오탐 21 ⑫ 눈에 띄는 사례 — 긍정 10가지 ⑬ 개선 후보와 트레이드오프 6가지 ⑭ 개선 우선순위 8줄 ⑮ 검증 방법과 한계입니다.
+
+## 1. 한눈에 — 29개 리포, 14개 지표
+
+| 구분 | 실측값 (2026-12-26 12:20 KST) |
+| --- | --- |
+| 범위 | `developjik` 공개·비포크 리포 **29곳**(아카이브 1 `Classy` 포함) · 기본 브랜치 HEAD SHA 핀(29/29 일치) · 추적 파일 **2,958** · 비벤더 항목 **2,741**(파일 2,725·서브모듈 16) · 텍스트 파일 **2,563** · 코드 파일 **1,395**(프로덕션 849·테스트 442·스크립트 78·데모 26) **298,487줄 · 원본 12,008,007바이트**(정규화 12,007,733 + BOM·CRLF 274) · 분석 1,312파일(JS/TS 1,092·Rust 140·Python 80) **234,832 정규화 코드 줄** · EP 72 대비 `developjik.dev` 글 1 + `assignment-map` run JSON 1 (+2파일) |
+| SQL 모집단 | **29곳 중 6곳**(`agent-lounge`·`ballroom`·`damon-agent-core`·`harness-bench`·`spec-studio`·`sqlite-graph-mcp`) · SQL 0인 리포 **23곳** · `.sql` 파일 **18개 1,993줄**(`agent-lounge` 8 · `spec-studio` 10) · 드라이버: better-sqlite3 3 · node:sqlite 2 · rusqlite 1(+`pg`·D1 변형 1) |
+| SQL 문장 | 코드 문자열의 SQL 리터럴 **1,016**(프로덕션 696·테스트 315·스크립트 5) → 문장 **1,201** · 종류: SELECT **473**·INSERT **216**·UPDATE **128**·DELETE **60**·WITH 1·VACUUM INTO 2 · DDL: CREATE TABLE 110·INDEX 69·UNIQUE INDEX 12·VIRTUAL TABLE 8·TRIGGER 3·ALTER TABLE 52·DROP 9 · 리포별: `agent-lounge` 446 · `damon-agent-core` 294 · `spec-studio` 292 · `ballroom` 98 · `sqlite-graph-mcp` 64 · `harness-bench` 7 |
+| 바인딩 | `?`/`?N` 문장 **562**(자리 **1,448**) · `@name` 2문장(자리 14: `harness-bench`·`sqlite-graph-mcp`) · `$name` **0** · 리포별 `?` 문장: `agent-lounge` 275 · `damon-agent-core` 125 · `ballroom` 75 · `spec-studio` 68 · `sqlite-graph-mcp` 18 · `harness-bench` 1 |
+| 보간 | 템플릿·연결 보간 **67문장**(프로덕션 **45**) — `agent-lounge` 22(18)·`spec-studio` 25(7)·`sqlite-graph-mcp` 11(11)·`damon-agent-core` 9(9) · 66문장은 구조 보간(컬럼명 상수 `MSG_COLS`·`COLUMNS`·`${col}`, `IN (${…join(',')})` 목록) · **값 보간 1건**: `spec-studio` `VACUUM INTO '${path…}'`(작은따옴표 이스케이프, P·FP 검토) |
+| SELECT * | 문장 **98**(프로덕션 **91**) — `agent-lounge` 47 · `ballroom` 31 · `sqlite-graph-mcp` 11 · `spec-studio` 9 · `damon-agent-core` 0 |
+| LIMIT 없는 SELECT | 프로덕션 SELECT **274** = LIMIT 있음 **38** + LIMIT 없음 **236**(단건 조회 추정 148 · 목록·집계 후보 88) · 후보 중 실제 결함은 `spec-studio` `#findAdoptable`(op_log 전체+행마다 재조회)와 `sqlite-graph-mcp` `filterNodes`(JS 슬라이스) 2건 |
+| 스키마 객체 | DDL 6개를 SQLite 3.46.1에 실행해 읽음 — 테이블 **71**(+FTS5 **4**) · 인덱스 **79**(고유 14·부분 11·복합 52) · 트리거 **9** · 리포별 테이블/인덱스/FK: `spec-studio` 20+2/30/23 · `agent-lounge` 20/21/16 · `ballroom` 9/13/**0** · `sqlite-graph-mcp` 3+1/5/2 · `damon-agent-core` 18+1/9/2 · `harness-bench` 1/1/0 |
+| FK·정책 | FK **43** = ON DELETE **CASCADE 23** · **RESTRICT 13** · **NO ACTION 5** · **SET NULL 2** · FK 열에 선도 인덱스 없음 **8**(`agent-lounge` 5: sessions·invites·join_requests·owner_reads의 room_id, upgrade_tickets.workspace_id / `spec-studio` 3: doc.screen_id·proposal_op.target_obj·publish_record.screen_id) · **부분 인덱스만 선도 2**(agents.room_id는 상태 조건부 부분 유니크, obj.project_id는 WHERE deleted_at IS NULL) |
+| PRAGMA | **8종 61줄** — `user_version` 23 · `foreign_keys` 13 · `table_info` 10 · `busy_timeout` 5 · `journal_mode` 5 · `legacy_alter_table` 2 · `synchronous` 2 · `wal_checkpoint` 1 · `journal_mode` 5곳 = `agent-lounge/runtime/node-sqlite.ts:70`·`ballroom/src/db.ts:198`·`damon-agent-core/src/store.rs:511`·`spec-studio/packages/store/schema/schema.sql:7`·`sqlite-graph-mcp/src/db.ts:109`(harness-bench 0) · `synchronous=NORMAL`은 2곳뿐 |
+| 트랜잭션 | `agent-lounge` `this.db.batch(` **22** · `ballroom` `.immediate(` **15** · `spec-studio` `transaction(this.#db` **8** · `damon-agent-core` `c.transaction()` **7**(`Immediate` **0**) · `harness-bench` 1 · `sqlite-graph-mcp` 1(인덱싱 전체 1트랜잭션) |
+| 마이그레이션 | 버전 추적: `user_version`(`spec-studio` 17·`damon-agent-core` 11) · `meta.schema_version`(`agent-lounge` 8·`sqlite-graph-mcp` `"2"`) · **없음**(`ballroom`·`harness-bench`) · `.sql` 마이그레이션 14개(`agent-lounge` 8·`spec-studio` 6) · ALTER ADD COLUMN **65줄**(agent-lounge 30·damon 20·spec 15) · DROP COLUMN 2줄 · DROP TABLE 7줄 · 드리프트 **0/0**(agent-lounge 20/21/16 일치, spec-studio v14→17 객체 58 일치) |
+| 판정 | 후보 **40** = **P2 2건** + **P3 17건** + 정당·오탐 **21건** · **P1 0건** · `[CITE]` 82(고유 82) bad 0 · `[EVIDENCE]` 82/82 · P2: spec-studio `schema.sql:11`+`schema.ts:82`(초기 생성 중단→버전 17 선기록), `ballroom/src/ballroom.ts:623`·`:626`·`:1600`+`keeper.ts:83`(전이·keeper 비트랜잭션) |
+| 검증 | `[CHECK]` **64/64 True** · `PYTHONHASHSEED` 0·1·42·12345 출력 sha256 동일(`ee92f516…`) · 본문 `repo/path:line` 인용 실존 대조 bad 0 · MDX에서 추출한 스크립트 재실행 출력 **121줄** 바이트 동일 · node:sqlite 3.50.4 실측(신규 wal·synchronous 1 → 재오픈 wal·synchronous 2, 기본 delete·2·fk 1·timeout 0) |
+
+표에서 먼저 읽히는 다섯 가지입니다. 첫째, **SQL이 없는 리포가 29곳 중 23곳**입니다 — SQL 데이터베이스를 쓰는 곳은 드라이버를 포함해 6곳뿐이고, 그중 3곳이 better-sqlite3, 2곳이 node:sqlite, 1곳이 rusqlite(+`pg`·D1 어댑터)입니다. 둘째, **사용자 값 보간은 0건**입니다 — 보간 67문장(프로덕션 45) 중 66문장(프로덕션 44)이 구조 보간이고, 남은 1건은 `spec-studio` `VACUUM INTO`의 이스케이프된 파일 경로입니다. 스캐너가 잡은 유일한 거짓 양성은 `streamscope`의 UI 라벨 `"drop index"`였습니다. 셋째, **FK 인덱스 구멍은 2개 리포에 몰려** 있습니다(agent-lounge 5+1, spec-studio 3+1; sqlite-graph-mcp·damon-agent-core는 0). 넷째, **ballroom은 FK를 하나도 선언하지 않았는데 `foreign_keys = ON`을 켭니다** — pragma는 무효입니다. 다섯째, **드리프트 0/0**은 이 코퍼스에서 가장 좋은 소식입니다: 별도로 손으로 적어 둔 `schema.ts`와 `.sql` 8개, `schema.sql`과 3단계 마이그레이션 체인이 실제로 같은 구조를 만듭니다.
+
+## 2. 수집 범위와 재현 명령 — 29개 SHA 핀과 단일 스크립트
+
+출발점은 2026-12-26 12시 20분경 KST 시점의 `developjik` 공개·비포크 리포 **29개**(아카이브 1 `Classy` 포함)입니다. EP 72 스냅샷(12-26 03:15 KST)과 비교하면 `developjik.dev` `46b8e8d` → `9d5fb03`(EP 72 글 +1파일 1,524줄), `assignment-map` `f9f7a7f` → `973d3da`(`data/*.json`·`runs/2026-12-26.json` 추가 등 8파일), `ksponco-goldentime` `7b58fe2` → `ca9ab73`(`public/data/realtime-history.json` 1줄) 세 곳만 바뀌었고 나머지 26개 리포 SHA는 그대로입니다. 코드 파일 수·줄 수(1,395파일·298,487줄·234,832 정규화 줄)도 그대로입니다.
+
+```bash
+# 1) 이 글의 스냅샷: 리포별 기본 브랜치와 HEAD SHA (2026-12-26 12:20 KST)
+cat > pinned-repos.txt <<'EOF'
+Classy master eb87864ca6ac9245e21f66ce30be55574907812a
+agent-ball main 95bc496820801ec09b66890451dd5ca69dd845a2
+agent-eye main dc86884796a2bc700fdcee531bc48e3a5dd9f428
+agent-lounge main 8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f
+agent-ui-guard main 86d511f219573bf60c3946746cb930a47098bf9c
+agentleak main e6c19f5e38950470107a8584e334a4fc46bf0cc8
+assignment-map main 973d3da1584550610005ac898e8a1dff360ce24e
+ballroom main a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486
+confluence-export-desktop main 4b1e054d894281c0a0098aa41b4836e5b43a53cc
+confluence-studio master f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20
+damon-agent-core main 236f04186b986d283585db09288968d367953dd5
+damon-chat-desk main bbf0d746a28b3aeb8925fae174d55ff51c48997b
+developjik main 5e31dbdb7cfaece4a1cf9d01f7b08995f4021144
+developjik-bootcamp-archives main adce651737807d20fd973931be7f5a5a320e80c1
+developjik-examy-archives main 99fe03bb430bee29222ee3af284561ef5e8d2a97
+developjik.dev main 9d5fb03780214f5c52623235ef51df410b5a584e
+harness-bench main 00d4c266b490ed4900c60e0fb61ec9e845d934de
+homebrew-tap main a12e9e9f382df2e3af51620fac792b7544095235
+ksponco-goldentime main ca9ab73cdf2b926619568a8673997669086f91b5
+livesay main d2d3ccf2a4b350097196e2e6d6f66266467a39cd
+mcp-dual main 04d2c82d3374d8e19588130e871ff0944d3db3af
+notify-action-hub main 59c230fc39b71edbba17ea3800c38bc52fd1b87b
+plugin main 8ce937efe84e85e741d9947b37480fae8a8eda41
+plugin-tools main 824245d8aa4b634caedb933992c80880eb2647a9
+proofshot main f5bb449570780ffe76531b7006af9396404b9800
+skelekit main 97435800281597b24ca860157dd8777244178c52
+spec-studio main 6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396
+sqlite-graph-mcp main 45db35bb83edd02b7fc74304a685ffc55417d4f6
+streamscope main cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1
+# measured_at 2026-12-26 12:20 KST
+EOF
+
+# 2) 각 리포를 핀한 SHA로 얕게 클론 (repos/<이름>/)
+while read -r name branch sha; do
+  case "$name" in \#*|"") continue;; esac
+  git init -q "repos/$name"
+  git -C "repos/$name" remote add origin "https://github.com/developjik/$name.git"
+  git -C "repos/$name" fetch -q --depth 1 origin "$sha"
+  git -C "repos/$name" config core.autocrlf false   # 작업 트리 바이트 수가 독자 Git 설정에 흔들리지 않게
+  git -C "repos/$name" checkout -q "$sha"
+done < pinned-repos.txt
+
+# 3) 단일 스크립트 실행 — 아래 python 블록을 ep73_audit.py로 저장
+python3 ep73_audit.py > audit_out.txt
+```
+
+아래가 이 글의 모든 수치를 만든 감사 스크립트(**1345줄**, 표준 라이브러리만 사용 — `collections`·`hashlib`·`pathlib`·`re`·`sqlite3`·`subprocess`·`sys`)입니다. 핵심은 여덟 가지입니다.
+
+1. **코퍼스와 어휘 스캐너** — EP 68~72의 코퍼스 규칙(벤더 제외 `dist`·`coverage`·`node_modules`·`target`·`.min.js`·`public/app/assets/`, `Classy`의 vendored WebRTC 2파일 제외, 버킷 `prod`/`test`/`script`/`demo`/`doc`)과 `lex_js`·`lex_rs`·`lex_py` 주석 스팬을 그대로 쓰고, 코퍼스 수치(2,958 추적·1,395 코드·1,312 분석·298,487줄·234,832 정규화 줄)를 먼저 고정합니다. SQL 분석 모집단은 JS/TS 1,092 + Rust 140 + Python 80 = **1,312파일**입니다.
+2. **문자열 리터럴 추출기** — JS/TS의 `'`·`"`·`` ` `` 리터럴(정규식·주석 제외), Rust의 `"…"`·`r#"…"#`, Python의 삼중·단일 따옴표를 스캔합니다. JS/TS는 문자열 사이가 `+`와 식별자뿐인 연결(`'SELECT ' + COLUMNS + ' FROM …'`)을 한 표현식으로 합쳐 `spec-studio` `publish-record.ts`의 4개 SELECT를 놓치지 않습니다.
+3. **SQL 문장 판별과 분리** — 합친 문자열을 `--` 주석과 따옴표를 존중해 `;`로 나누고, 문장 구조가 있는 것만 SQL로 셉니다(`SELECT … FROM`, `INSERT [OR x] INTO`, `UPDATE t SET`, `DELETE FROM`, `CREATE [TEMP] [UNIQUE] INDEX|TABLE|TRIGGER|VIRTUAL TABLE|VIEW`, `ALTER TABLE`, `DROP TABLE|INDEX|TRIGGER|VIEW obj`, `PRAGMA name`, `WITH RECURSIVE`, `VACUUM INTO`, `REPLACE INTO`). 따옴표 밖 `;`에서만 자르되 SQLite 트리거는 `BEGIN … END` 본문의 `;`를 문장 끝으로 보지 않고 `END;`에서만 자릅니다. 맨 단어 라벨(`'DELETE'`·`'select'`·`"drop index"`)은 구조가 없어 빠집니다. 문장마다 `?`/`?N`·`@name`/`$name` 자리 수, 템플릿 보간 여부, `SELECT *`, `LIMIT` 유무와 단건 조회 추정(WHERE + `= ?`, LIKE·IN·정렬·집계 없음)을 붙입니다. `VACUUM INTO`도 문장으로 세어 `damon-agent-core`의 `VACUUM INTO ?1`(바인딩)과 `spec-studio`의 경로 보간을 놓치지 않습니다.
+4. **DDL 추출과 실행** — 6개 스키마를 소스에서 그대로 꺼내 SQLite 3.46.1 인메모리 DB에 올립니다: `spec-studio` `schema.sql`, `agent-lounge` `core/schema.ts`의 SQLite 배열(`PG_BASE` 이전), `ballroom` `SCHEMA`, `sqlite-graph-mcp` `SCHEMA`, `harness-bench` `exec(...)`, `damon-agent-core` `store.rs`의 `CREATE …;` 문장(주석 제거·중복 제거). 실패하면 그 리포 측정이 비지 않도록 추출 결과를 고정합니다.
+5. **객체·FK·색인 실측** — `sqlite_master`에서 정규 테이블·FTS5 가상 테이블(그림자 테이블 제외)·명시 인덱스(고유·부분·복합) 개수와 트리거를 셉니다. `PRAGMA foreign_key_list`의 모든 FK에 대해 `PRAGMA index_list`·`index_info`로 첫 열이 같은 인덱스를 찾아 **선도 인덱스 없음 / 부분 인덱스만** 을 가립니다(부분 인덱스는 `WHERE` 행을 못 덮는다).
+6. **드리프트 실험** — `agent-lounge`는 `core/schema.ts` DDL과 `worker/migrations/0001~0008.sql`을 각각 새 DB에 올려 테이블·컬럼 정의·인덱스 SQL·FK 목록을 비교합니다. `spec-studio`는 새 `schema.sql` DB와 `test/fixtures/schema-v14.sql` → `migrate-14-15` → `15-16` → `16-17` 체인 DB의 객체 58개(정규 테이블 20+FTS5 2·인덱스 30·트리거 6, 그림자 테이블 제외)의 컬럼 정의·FK·인덱스·트리거 SQL을 비교합니다. 덤으로 `schema.sql`을 문장 단위로 실행하다 25문장째에 일부러 실패시켜 **부분 생성 뒤 `user_version`** 을 읽습니다.
+7. **PRAGMA·트랜잭션·DDL 작업 사이트** — 코드·`.sql`(테스트 제외)에서 `PRAGMA name`과 `.pragma('name')`을 이름별로 세고 파일:줄을 남깁니다. 트랜잭션 래퍼(`batch`·`immediate`·`transaction(…`·`c.transaction()`)를 리포별로 세고, `ALTER TABLE … ADD/DROP COLUMN`·`DROP TABLE/INDEX` 줄을 모읍니다(`ADD COLUMN` 65·`DROP COLUMN` 2·`DROP TABLE` 7·`DROP INDEX` 0).
+8. **후보 판정과 검증** — 40건을 `(판정, 제목, 메모, 인용들)`로 고정해 각 인용의 파일·줄·줄 토큰 실존을 `[CITE]`·`[EVIDENCE]`로 다시 읽어 확인하고, `[CHECK]` **64개**는 지표 고정 상수 어설션과 파서 픽스처(트리거 본문 분리·VACUUM INTO 인식·`_ss_struct` 커서 누수·문장 분리·보간 연결 병합·JS/Rust/Python 리터럴 추출·SQL 리드 규칙의 거짓 양성)입니다.
+
+그대로 추출해 실행하면 §15에 인용한 **121줄** 출력이 같은 순서로 나옵니다.
+
+```python
+import ast
+import bisect
+import collections
+import hashlib
+import json
+import pathlib
+import re
+import subprocess
+import sys
+
+ROOT = pathlib.Path('repos')
+PIN = pathlib.Path('pinned-repos.txt')
+PINNED = {}
+MEASURED_AT = '?'
+for _line in PIN.read_text(encoding='utf-8').splitlines():
+    _line = _line.strip()
+    if not _line:
+        continue
+    if _line.startswith('#'):
+        if _line.startswith('# measured_at'):
+            MEASURED_AT = _line.split('# measured_at', 1)[1].strip()
+        continue
+    _name, _branch, _sha = _line.split()
+    PINNED[_name] = (_branch, _sha)
+REPOS = sorted(PINNED)
+
+VENDOR = re.compile(r'(^|/)(dist|coverage|node_modules|target)/|\.min\.js$|(^|/)public/app/assets/')
+VENDOR_EXTRA = {('Classy', 'public/js/RTC_Socket.js'), ('Classy', 'public/js/RTC_Multiconnection.js')}
+TEST_PATH = re.compile(r'(^|/)(test|tests|__tests__|__mocks__|e2e|bombadil|converter-tests|fixtures?)(/|$)', re.I)
+TEST_FILE = re.compile(r'(^|/)(test_[^/]+\.py|[^/]+_test\.py|test-[^/]+\.py)$|\.(test|spec)\.[cm]?[jt]sx?$')
+SCRIPT_PATH = re.compile(r'(^|/)(scripts|tools|examples|\.agents|\.github/scripts)/|^bin/|(^|/)build\.mjs$')
+DEMO_PATH = re.compile(r'(^|/)(demo|demos|sites)/')
+DOC_EXT = {'.md', '.mdx', '.txt', '.rst'}
+CODE_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.rs', '.py', '.html', '.htm', '.astro', '.vue', '.svelte'}
+JS_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'}
+BINARY_EXT = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.woff', '.woff2', '.ttf', '.otf', '.pdf', '.wasm', '.zip', '.lock', '.map', '.svg', '.mp3', '.mp4', '.wav', '.eot', '.mov', '.webm', '.gz', '.tar', '.db', '.sqlite', '.sqlite3', '.o', '.rlib'}
+CONFIG_EXT = {'.json', '.yml', '.yaml', '.toml', '.sh', '.mjs', '.ts', '.js', '.cjs', '.txt'}
+
+
+def bucket_of(rel):
+    if TEST_PATH.search(rel) or TEST_FILE.search(rel):
+        return 'test'
+    if pathlib.Path(rel).suffix.lower() in DOC_EXT:
+        return 'doc'
+    if SCRIPT_PATH.search(rel):
+        return 'script'
+    if DEMO_PATH.search(rel):
+        return 'demo'
+    return 'prod'
+
+
+def git(repo, *args):
+    return subprocess.run(['git', '-C', str(ROOT / repo), *args], capture_output=True, text=True).stdout
+
+
+def tracked(repo):
+    return [f for f in git(repo, 'ls-files', '-z').split('\x00') if f]
+
+
+def read(repo, rel):
+    return (ROOT / repo / rel).read_text(encoding='utf-8-sig', errors='replace')
+
+
+def sorted_counts(counter):
+    return dict(sorted(counter.items(), key=lambda kv: (-kv[1], kv[0])))
+
+
+def count_lines(text):
+    return text.count('\n') + (0 if text.endswith('\n') or text == '' else 1)
+
+
+def sha256(b):
+    return hashlib.sha256(b).hexdigest()
+
+
+def norm_text_hash(text):
+    t = text.replace('\r\n', '\n')
+    lines = [ln.rstrip() for ln in t.split('\n')]
+    while lines and lines[-1] == '':
+        lines.pop()
+    return sha256('\n'.join(lines).encode('utf-8'))
+
+
+ALL_TRACKED = {}
+FILES = {}
+TEXTS = {}
+RAWS = {}
+NONFILES = []
+for _r in REPOS:
+    _tr = tracked(_r)
+    ALL_TRACKED[_r] = _tr
+    for _rel in _tr:
+        if not _rel or VENDOR.search(_rel):
+            continue
+        _p = ROOT / _r / _rel
+        if not _p.is_file():
+            NONFILES.append(f'{_r}/{_rel}')
+            continue
+        FILES[_r, _rel] = bucket_of(_rel)
+        _ext = pathlib.Path(_rel).suffix.lower()
+        if _ext not in BINARY_EXT:
+            _b = _p.read_bytes()
+            _t = _b.decode('utf-8-sig', errors='replace').replace('\r\n', '\n')
+            RAWS[_r, _rel] = _b
+            TEXTS[_r, _rel] = _t
+CODE = {k: v for k, v in TEXTS.items() if pathlib.Path(k[1]).suffix.lower() in CODE_EXT}
+JS_ALL = {k: v for k, v in CODE.items() if pathlib.Path(k[1]).suffix.lower() in JS_EXT}
+RS = {k: v for k, v in CODE.items() if k[1].endswith('.rs')}
+PY = {k: v for k, v in CODE.items() if k[1].endswith('.py')}
+
+
+def bucket_counts(keys):
+    return dict(sorted(collections.Counter((FILES[k] for k in keys)).items(), key=lambda kv: (-kv[1], kv[0])))
+
+
+bad_pin = [r for r in REPOS if git(r, 'rev-parse', 'HEAD').strip() != PINNED[r][1]]
+tracked_total = sum(len(ALL_TRACKED[r]) for r in REPOS)
+buckets = collections.Counter(FILES.values())
+code_b = bucket_counts(CODE)
+code_lines_total = sum(count_lines(v) for v in CODE.values())
+code_bytes_total = sum(len(v.encode('utf-8')) for v in CODE.values())
+code_bytes_raw = sum(len(RAWS[k]) for k in CODE)
+print(f'[SCOPE] measured_at {MEASURED_AT} | pinned repos {len(REPOS)} | HEAD SHA verified {len(REPOS) - len(bad_pin)}/{len(REPOS)} | mismatch {sorted(bad_pin)}')
+print(f'[SCOPE] tracked files {tracked_total} | non-vendor entries {sum(buckets.values()) + len(NONFILES)} (files {sum(buckets.values())}, submodule dirs {len(NONFILES)}) | buckets {sorted_counts(buckets)}')
+print(f'[SCOPE] text files (non-binary) {len(TEXTS)} | code files {len(CODE)} {code_b} | lines {code_lines_total} | bytes_normalized {code_bytes_total} | bytes_raw {code_bytes_raw} (bom+crlf delta {code_bytes_raw - code_bytes_total})')
+print(f'[SCOPE] JS/TS {len(JS_ALL)} {bucket_counts(JS_ALL)} | Rust {len(RS)} {bucket_counts(RS)} | Python {len(PY)} {bucket_counts(PY)}')
+
+
+# ===== 0) 어휘 스캐너 — 주석 스팬을 비운 사본과 문자열을 비운 사본 =====
+#   masked : 문자열 + 주석 내용을 공백으로(구조·중괄호 짝·함수 추출용)
+#   nc     : 주석만 공백으로(문자열은 남김 — 클론 줄 정규화·바디 해시용)
+def _blank(arr, a, b):
+    n = len(arr)
+    if a < 0:
+        a = 0
+    if b > n:
+        b = n
+    for k in range(a, b):
+        if arr[k] != '\n':
+            arr[k] = ' '
+
+
+def lex_js(text):
+    n = len(text)
+    masked = list(text)
+    safe = list(text)
+    comments = []
+    i = 0
+    while i < n:
+        c = text[i]
+        if c == '/' and i + 1 < n and text[i + 1] == '/':
+            j = text.find('\n', i)
+            j = n if j < 0 else j
+            comments.append((i, j, 'line'))
+            _blank(masked, i, j)
+            i = j
+        elif c == '/' and i + 1 < n and text[i + 1] == '*':
+            j = text.find('*/', i + 2)
+            j = n if j < 0 else j + 2
+            if text.startswith('/**', i) and not text.startswith('/***', i) and not text.startswith('/**/', i):
+                kind = 'jsdoc'
+            else:
+                kind = 'block'
+            comments.append((i, j, kind))
+            _blank(masked, i, j)
+            i = j
+        elif c in '\'"':
+            q = c
+            j = i + 1
+            while j < n:
+                if text[j] == '\\':
+                    j += 2
+                    continue
+                if text[j] == q:
+                    j += 1
+                    break
+                if text[j] == '\n':
+                    break
+                j += 1
+            _blank(masked, i + 1, min(j - 1, n))
+            _blank(safe, i + 1, min(j - 1, n))
+            i = j
+        elif c == '`':
+            _blank(masked, i, i + 1)
+            _blank(safe, i, i + 1)
+            j = i + 1
+            while j < n:
+                if text[j] == '\\':
+                    _blank(masked, j, j + 2)
+                    _blank(safe, j, j + 2)
+                    j += 2
+                    continue
+                if text[j] == '`':
+                    _blank(masked, j, j + 1)
+                    _blank(safe, j, j + 1)
+                    j += 1
+                    break
+                if text[j] == '$' and j + 1 < n and text[j + 1] == '{':
+                    depth = 1
+                    k = j + 2
+                    while k < n and depth > 0:
+                        if text[k] == '{':
+                            depth += 1
+                        elif text[k] == '}':
+                            depth -= 1
+                        k += 1
+                    inner = text[j + 2:k - 1]
+                    im, isf, ic = lex_js(inner)
+                    for idx, ch in enumerate(im):
+                        masked[j + 2 + idx] = ch
+                    for idx, ch in enumerate(isf):
+                        safe[j + 2 + idx] = ch
+                    for (a, b, kd) in ic:
+                        comments.append((j + 2 + a, j + 2 + b, kd))
+                    _blank(masked, j, j + 2)
+                    _blank(safe, j, j + 2)
+                    _blank(masked, k - 1, k + 1)
+                    _blank(safe, k - 1, k + 1)
+                    j = k
+                    continue
+                _blank(masked, j, j + 1)
+                _blank(safe, j, j + 1)
+                j += 1
+            i = j
+        elif c == '/' and i + 1 < n and text[i + 1] not in '/*' and re.search(r'[=(,:\[\]!&|?{};>\n]\s*$|\b(?:return|typeof|case|in|of|do|else|yield|await|void|delete|throw|new)\s+$', text[max(0, i - 40):i]):
+            j = i + 1
+            cls = False
+            while j < n:
+                if text[j] == '\\':
+                    j += 2
+                    continue
+                if text[j] == '[':
+                    cls = True
+                elif text[j] == ']':
+                    cls = False
+                elif text[j] == '/' and not cls:
+                    j += 1
+                    break
+                elif text[j] == '\n':
+                    break
+                j += 1
+            _blank(masked, i + 1, min(j - 1, n))
+            _blank(safe, i + 1, min(j - 1, n))
+            # EP68: 정규식 구분자 `/` 도 masked에서 비워 나눗셈 스캔에 잡히지 않게 한다
+            _blank(masked, i, i + 1)
+            _blank(masked, j - 1, j)
+            i = j
+        else:
+            i += 1
+    return ''.join(masked), ''.join(safe), comments
+
+
+def lex_rs(text):
+    n = len(text)
+    masked = list(text)
+    safe = list(text)
+    comments = []
+    i = 0
+    while i < n:
+        c = text[i]
+        if c == '/' and i + 1 < n and text[i + 1] == '/':
+            j = text.find('\n', i)
+            j = n if j < 0 else j
+            if text.startswith('///', i) and not text.startswith('////', i):
+                kind = 'line_doc'
+            elif text.startswith('//!', i):
+                kind = 'inner_doc'
+            else:
+                kind = 'line'
+            comments.append((i, j, kind))
+            _blank(masked, i, j)
+            i = j
+        elif c == '/' and i + 1 < n and text[i + 1] == '*':
+            depth = 1
+            j = i + 2
+            while j < n and depth > 0:
+                if text.startswith('/*', j):
+                    depth += 1
+                    j += 2
+                elif text.startswith('*/', j):
+                    depth -= 1
+                    j += 2
+                else:
+                    j += 1
+            if text.startswith('/**', i) and not text.startswith('/***', i) and not text.startswith('/**/', i):
+                kind = 'block_doc'
+            elif text.startswith('/*!', i):
+                kind = 'inner_doc'
+            else:
+                kind = 'block'
+            comments.append((i, j, kind))
+            _blank(masked, i, j)
+            i = j
+        elif c == 'r' and i + 1 < n and text[i + 1] in '#"':
+            m = re.match(r'r(#*)"', text[i:])
+            if m:
+                hashes = m.group(1)
+                end = text.find('"' + hashes, i + len(m.group(0)))
+                j = n if end < 0 else end + len(hashes) + 1
+                _blank(masked, i, j)
+                _blank(safe, i, j)
+                i = j
+                continue
+            i += 1
+        elif c == '"':
+            j = i + 1
+            while j < n:
+                if text[j] == '\\':
+                    j += 2
+                    continue
+                if text[j] == '"':
+                    j += 1
+                    break
+                j += 1
+            _blank(masked, i + 1, min(j - 1, n))
+            _blank(safe, i + 1, min(j - 1, n))
+            i = j
+        elif c == "'":
+            m = re.match(r"'(?:\\.[^']*|[^'\\])'", text[i:])
+            if m:
+                j = i + len(m.group(0))
+                _blank(masked, i, j)
+                i = j
+                continue
+            i += 1
+        else:
+            i += 1
+    return ''.join(masked), ''.join(safe), comments
+
+
+def lex_py(text):
+    n = len(text)
+    masked = list(text)
+    safe = list(text)
+    comments = []
+    i = 0
+    while i < n:
+        c = text[i]
+        if c == '#':
+            j = text.find('\n', i)
+            j = n if j < 0 else j
+            comments.append((i, j, 'line'))
+            _blank(masked, i, j)
+            i = j
+        elif text.startswith('"""', i) or text.startswith("'''", i):
+            q = text[i:i + 3]
+            j = text.find(q, i + 3)
+            j = n if j < 0 else j + 3
+            _blank(masked, i, j)
+            _blank(safe, i, j)
+            i = j
+        elif c in '"\'':
+            j = i + 1
+            while j < n:
+                if text[j] == '\\':
+                    j += 2
+                    continue
+                if text[j] == c:
+                    j += 1
+                    break
+                if text[j] == '\n':
+                    break
+                j += 1
+            _blank(masked, i + 1, min(j - 1, n))
+            _blank(safe, i + 1, min(j - 1, n))
+            i = j
+        else:
+            i += 1
+    return ''.join(masked), ''.join(safe), comments
+
+
+DOCS = {}
+for _k in sorted(JS_ALL):
+    if _k in VENDOR_EXTRA:
+        continue
+    _t = JS_ALL[_k]
+    _m, _s, _c = lex_js(_t)
+    DOCS[_k] = _t
+for _k in sorted(RS):
+    _m, _s, _c = lex_rs(RS[_k])
+    DOCS[_k] = RS[_k]
+for _k in sorted(PY):
+    _m, _s, _c = lex_py(PY[_k])
+    DOCS[_k] = PY[_k]
+ANALYSIS = sorted(DOCS)
+DOC_JS = [k for k in ANALYSIS if k in JS_ALL]
+DOC_RS = [k for k in ANALYSIS if k[1].endswith('.rs')]
+DOC_PY = [k for k in ANALYSIS if k[1].endswith('.py')]
+
+FDOC = {}
+for _k in ANALYSIS:
+    _t = DOCS[_k]
+    _ext = pathlib.Path(_k[1]).suffix.lower()
+    if _ext in JS_EXT:
+        _m, _s, _c = lex_js(_t)
+        _lang = 'js'
+    elif _ext == '.rs':
+        _m, _s, _c = lex_rs(_t)
+        _lang = 'rs'
+    else:
+        _m, _s, _c = lex_py(_t)
+        _lang = 'py'
+    _arr = list(_t)
+    for (_a, _b, _kd) in _c:
+        _blank(_arr, _a, _b)
+    _starts = [0]
+    for _idx, _ch in enumerate(_t):
+        if _ch == '\n':
+            _starts.append(_idx + 1)
+    # 정규화 줄(주석 제거·공백 접기) + 원본 줄 번호 + 정보 줄 여부
+    _raw = ''.join(_arr).split('\n')
+    _orig = _t.split('\n')
+    _nls = []
+    _olines = []
+    for _i, _ln in enumerate(_raw):
+        _s2 = re.sub(r'\s+', ' ', _ln).strip()
+        if not _s2:
+            continue
+        _nls.append(_s2)
+        _olines.append(_i + 1)
+    FDOC[_k] = dict(text=_t, masked=_m, nc=''.join(_arr), comments=_c, starts=_starts, lang=_lang,
+                    nls=_nls, olines=_olines, bucket=FILES[_k], raw_lines=_orig)
+NORM_LINES_TOTAL = sum(len(FDOC[_k]['nls']) for _k in ANALYSIS)
+_STR_ONLY = 0
+for _k in ANALYSIS:
+    _d = FDOC[_k]
+    _nc_l = _d['nc'].split('\n')
+    _mk_l = _d['masked'].split('\n')
+    for _a, _b in zip(_nc_l, _mk_l):
+        if _a.strip() and not _b.strip():
+            _STR_ONLY += 1
+print(f'[SCOPE] analysis files {len(ANALYSIS)} (JS/TS {len(DOC_JS)}, Rust {len(DOC_RS)}, Python {len(DOC_PY)}) {bucket_counts(ANALYSIS)} | comment spans {sum(len(FDOC[_k]["comments"]) for _k in ANALYSIS)} | normalized code lines {NORM_LINES_TOTAL}')
+
+
+
+
+import sqlite3
+
+# ===== 1) SQL 리터럴 추출 — JS/TS·Rust·Python 문자열 안의 SQL =====
+# 기준: 문자열 리터럴(템플릿·연결 포함) 하나에서 SQL 문장을 꺼내, 문장 단위로 나눈다.
+#   · SQL 문장 = SELECT .. FROM / INSERT [OR x] INTO / UPDATE t SET / DELETE FROM /
+#                CREATE [TEMP] [UNIQUE] INDEX|TABLE|TRIGGER|VIRTUAL TABLE|VIEW / ALTER TABLE /
+#                DROP TABLE|INDEX|TRIGGER|VIEW [IF EXISTS] obj / PRAGMA name / WITH RECURSIVE / REPLACE INTO
+#   · 거짓 양성 방지: 맨 단어('delete'·'select'·'drop index' 라벨)는 문장 구조가 없어 제외한다.
+SQL_LEAD = re.compile(
+    r'^\s*(?:SELECT\b[\s\S]*?\bFROM\b'
+    r'|INSERT\s+(?:OR\s+\w+\s+)?INTO\b'
+    r'|UPDATE\s+"?[\w.]+"?\s+SET\b'
+    r'|DELETE\s+FROM\b'
+    r'|CREATE\s+(?:TEMP\s+)?(?:UNIQUE\s+)?(?:TABLE|INDEX|TRIGGER|VIRTUAL\s+TABLE|VIEW)\s+(?:IF\s+NOT\s+EXISTS\s+)?[`"\w]'
+    r'|ALTER\s+TABLE\s+[`"\w]'
+    r'|DROP\s+(?:TABLE|INDEX|TRIGGER|VIEW)\s+(?:IF\s+EXISTS\s+)?[`"\w]'
+    r'|PRAGMA\s+\w+'
+    r'|WITH\s+RECURSIVE\b'
+    r'|VACUUM\s+INTO\b'
+    r'|REPLACE\s+INTO\b)', re.I)
+STMT_RX = re.compile(
+    r'^(CREATE\s+(?:TEMP\s+)?(UNIQUE\s+)?(INDEX|TABLE|TRIGGER|VIRTUAL\s+TABLE|VIEW)'
+    r'|ALTER\s+TABLE'
+    r'|DROP\s+(TABLE|INDEX|TRIGGER|VIEW)'
+    r'|PRAGMA\s+(\w+)'
+    r'|SELECT|INSERT|UPDATE|DELETE|WITH|REPLACE|VACUUM)', re.I)
+CONCAT_GAP = re.compile(r'^\s*\+\s*(?:[A-Za-z_$][\w$.]*\s*\+\s*)?$')
+
+
+def _js_strings(t):
+    i = 0
+    n = len(t)
+    while i < n:
+        c = t[i]
+        if c == '/' and i + 1 < n and t[i + 1] == '/':
+            j = t.find('\n', i)
+            i = n if j < 0 else j
+            continue
+        if c == '/' and i + 1 < n and t[i + 1] == '*':
+            j = t.find('*/', i + 2)
+            i = n if j < 0 else j + 2
+            continue
+        if c in '\'"`':
+            q = c
+            j = i + 1
+            buf = []
+            while j < n:
+                if t[j] == '\\':
+                    buf.append(t[j:j + 2])
+                    j += 2
+                    continue
+                if t[j] == q:
+                    j += 1
+                    break
+                if t[j] == '\n' and q != '`':
+                    break
+                buf.append(t[j])
+                j += 1
+            yield i, j, ''.join(buf)
+            i = j
+            continue
+        i += 1
+
+
+def _rs_strings(t):
+    i = 0
+    n = len(t)
+    while i < n:
+        if t.startswith('//', i):
+            j = t.find('\n', i)
+            i = n if j < 0 else j
+            continue
+        if t.startswith('/*', i):
+            j = t.find('*/', i + 2)
+            i = n if j < 0 else j + 2
+            continue
+        m = re.match(r'r(#*)"', t[i:])
+        if m and (i == 0 or not (t[i - 1].isalnum() or t[i - 1] == '_')):
+            end = t.find('"' + m.group(1), i + len(m.group(0)))
+            j = n if end < 0 else end + len(m.group(1)) + 1
+            yield i, j, t[i + len(m.group(0)):j - len(m.group(1)) - 1]
+            i = j
+            continue
+        if t[i] == '"':
+            j = i + 1
+            buf = []
+            while j < n:
+                if t[j] == '\\':
+                    buf.append(t[j:j + 2])
+                    j += 2
+                    continue
+                if t[j] == '"':
+                    j += 1
+                    break
+                buf.append(t[j])
+                j += 1
+            yield i, j, ''.join(buf)
+            i = j
+            continue
+        i += 1
+
+
+def _py_strings(t):
+    i = 0
+    n = len(t)
+    while i < n:
+        if t[i] == '#':
+            j = t.find('\n', i)
+            i = n if j < 0 else j
+            continue
+        m = re.match(r'[rbfuRBFU]{0,2}("""|\'\'\'|"|\')', t[i:])
+        if m and (i == 0 or not (t[i - 1].isalnum() or t[i - 1] == '_')):
+            q = m.group(1)
+            j = i + len(m.group(0))
+            buf = []
+            while j < n:
+                if t[j] == '\\':
+                    buf.append(t[j:j + 2])
+                    j += 2
+                    continue
+                if t.startswith(q, j):
+                    j += len(q)
+                    break
+                if len(q) == 1 and t[j] == '\n':
+                    break
+                buf.append(t[j])
+                j += 1
+            yield i, j, ''.join(buf)
+            i = j
+            continue
+        i += 1
+
+
+def _strip_lead_comment(s):
+    return re.sub(r'^(?:\s*--[^\n]*\n)+', '', s).strip()
+
+
+def split_stmts(s):
+    """따옴표·-- 주석을 존중해 ';'로 문장을 나눈다."""
+    out = []
+    buf = []
+    q = None
+    i = 0
+    n = len(s)
+    while i < n:
+        c = s[i]
+        if q:
+            buf.append(c)
+            if c == '\\' and i + 1 < n:
+                buf.append(s[i + 1])
+                i += 2
+                continue
+            if c == q:
+                if i + 1 < n and s[i + 1] == q:
+                    buf.append(s[i + 1])
+                    i += 2
+                    continue
+                q = None
+            i += 1
+            continue
+        if c in '\'"`':
+            q = c
+            buf.append(c)
+            i += 1
+            continue
+        if c == '-' and i + 1 < n and s[i + 1] == '-':
+            j = s.find('\n', i)
+            i = n if j < 0 else j
+            continue
+        if c == ';':
+            cur_buf = ''.join(buf)
+            # SQLite 트리거 본문(BEGIN … END) 안의 ';'는 문장 끝이 아니다 — END 뒤의 ';'만 자른다.
+            if re.match(r'^\s*(?:--[^\n]*\n\s*)*CREATE\s+(?:TEMP\s+)?TRIGGER\b', cur_buf, re.I) and not re.search(r'\bEND\s*$', cur_buf, re.I):
+                buf.append(c)
+                i += 1
+                continue
+            out.append(cur_buf)
+            buf = []
+            i += 1
+            continue
+        buf.append(c)
+        i += 1
+    out.append(''.join(buf))
+    return [x.strip() for x in out if x.strip()]
+
+
+def sql_literals(k):
+    """(pos, text) — JS/TS는 '+'로 이어 붙인 문자열 리터럴을 한 표현식으로 합친다."""
+    lang = FDOC[k]['lang']
+    t = FDOC[k]['text']
+    gen = _js_strings(t) if lang == 'js' else (_rs_strings(t) if lang == 'rs' else _py_strings(t))
+    toks = list(gen)
+    if lang != 'js':
+        return [(a, s) for a, _b, s in toks]
+    out = []
+    i = 0
+    while i < len(toks):
+        a, b, s = toks[i]
+        while i + 1 < len(toks):
+            gap = t[b:toks[i + 1][0]]
+            if CONCAT_GAP.match(gap):
+                s = s + '{}' + toks[i + 1][2]
+                b = toks[i + 1][1]
+                i += 1
+            else:
+                break
+        out.append((a, s))
+        i += 1
+    return out
+
+
+LITERALS = []
+STMTS = []
+LIT_BY_REPO = collections.defaultdict(collections.Counter)
+LIT_BUCKET = collections.Counter()
+for _k in ANALYSIS:
+    _t = FDOC[_k]['text']
+    _b = FILES[_k]
+    for _pos, _s in sql_literals(_k):
+        _s2 = _strip_lead_comment(_s)
+        if not SQL_LEAD.match(_s2):
+            continue
+        _line = _t.count('\n', 0, _pos) + 1
+        _stmts = split_stmts(_s2)
+        LITERALS.append((_k[0], _k[1], _line, _b, _s2))
+        LIT_BUCKET[_b] += 1
+        LIT_BY_REPO[_k[0]]['lits_' + _b] += 1
+        for _st in _stmts:
+            _st = _strip_lead_comment(_st)
+            _m = STMT_RX.match(_st)
+            if not _m:
+                continue
+            _kind = _m.group(1)
+            _u = _kind.upper()
+            if _u.startswith('CREATE'):
+                if 'VIRTUAL' in _u:
+                    _fam = 'ddl_virtual_table'
+                elif 'UNIQUE' in _u:
+                    _fam = 'ddl_unique_index'
+                elif 'INDEX' in _u:
+                    _fam = 'ddl_index'
+                elif 'TRIGGER' in _u:
+                    _fam = 'ddl_trigger'
+                else:
+                    _fam = 'ddl_table'
+            elif _u.startswith('ALTER'):
+                _fam = 'ddl_alter'
+            elif _u.startswith('DROP'):
+                _fam = 'ddl_drop'
+            elif _u.startswith('PRAGMA'):
+                _fam = 'pragma_' + _m.group(5).lower()
+            else:
+                _fam = 'dml_' + _u.split()[0]
+            _flags = set()
+            _ph_q = len(re.findall(r'(?<![\w?])\?(?:\d+)?(?![\w])', _st))
+            _ph_at = len(re.findall(r'(?<![\w@])@[A-Za-z_]\w*', _st))
+            _ph_c = len(re.findall(r'(?<![\w:$])\$[A-Za-z_]\w*', _st))
+            if _ph_q:
+                _flags.add('ph_q')
+            if _ph_at:
+                _flags.add('ph_at')
+            if _ph_c:
+                _flags.add('ph_named')
+            if '${' in _st or re.search(r'(?<![\w])SEEK[{]|[`"]\s*\+\s*[{]', _st) or '{}' in _st:
+                _flags.add('interp')
+            if re.match(r'SELECT\s+\*', _st, re.I):
+                _flags.add('select_star')
+            if _u.startswith('SELECT') and not re.search(r'\bLIMIT\b', _st, re.I):
+                _flags.add('no_limit')
+                if (re.search(r'\bWHERE\b', _st, re.I)
+                        and not re.search(r'\b(LIKE|IN\s*\(|ORDER\s+BY|GROUP\s+BY|EXISTS|UNION)\b', _st, re.I)
+                        and re.search(r'=\s*(?:\?|@\w|[{]})', _st)):
+                    _flags.add('single_lookup')
+            if _u.startswith('SELECT') and re.search(r'\bLIMIT\b', _st, re.I):
+                _flags.add('has_limit')
+            STMTS.append(dict(repo=_k[0], rel=_k[1], line=_line, bucket=_b, fam=_fam, stmt=_st,
+                              flags=_flags, q=_ph_q, at=_ph_at, named_c=_ph_c))
+            LIT_BY_REPO[_k[0]]['st_' + _fam] += 1
+            for _f in _flags:
+                LIT_BY_REPO[_k[0]]['fl_' + _f] += 1
+
+SQL_REPOS = sorted(set(x['repo'] for x in STMTS))
+ALL_REPOS = sorted(REPOS)
+NO_SQL_REPOS = [r for r in ALL_REPOS if r not in SQL_REPOS]
+SQL_FILES = sorted(k for k in TEXTS if k[1].lower().endswith('.sql'))
+SQL_FILE_LINES = sum(count_lines(TEXTS[k]) for k in SQL_FILES)
+print(f'[SQL-SCOPE] SQL-bearing repos {len(SQL_REPOS)}/{len(REPOS)} {SQL_REPOS}')
+print(f'[SQL-SCOPE] no-SQL repos {len(NO_SQL_REPOS)} {NO_SQL_REPOS}')
+print(f'[SQL-SCOPE] .sql files {len(SQL_FILES)} lines {SQL_FILE_LINES} | ' + ' '.join(f'{r}:{sum(1 for k in SQL_FILES if k[0] == r)}' for r in SQL_REPOS if any(k[0] == r for k in SQL_FILES)))
+print(f'[SQL-SCOPE] code files scanned {len(ANALYSIS)} (JS/TS {len(DOC_JS)}, Rust {len(DOC_RS)}, Python {len(DOC_PY)}) | SQL literals {len(LITERALS)} {dict(sorted(LIT_BUCKET.items()))} | statements {len(STMTS)}')
+for _r in SQL_REPOS:
+    _c = LIT_BY_REPO[_r]
+    _fam = dict(sorted((k[3:], v) for k, v in _c.items() if k.startswith('st_')))
+    print(f'[SQL-LITS] {_r}: literals {sum(v for k, v in _c.items() if k.startswith("lits_"))} '
+          f'{dict(sorted((k[5:], v) for k, v in _c.items() if k.startswith("lits_")))} | stmts {sum(_fam.values())} {_fam}')
+
+# 문장 종류 합계
+FAM_TOTAL = collections.Counter()
+for _x in STMTS:
+    FAM_TOTAL[_x['fam']] += 1
+    if _x['bucket'] == 'prod':
+        FAM_TOTAL[_x['fam'] + '@prod'] += 1
+print('[SQL-KIND] totals ' + ' '.join(f'{k}={FAM_TOTAL[k]}' for k in sorted(FAM_TOTAL) if '@' not in k))
+print('[SQL-KIND] prod    ' + ' '.join(f'{k[:-5]}={FAM_TOTAL[k]}' for k in sorted(FAM_TOTAL) if k.endswith('@prod')))
+FLAG_TOTAL = collections.Counter()
+for _x in STMTS:
+    for _f in _x['flags']:
+        FLAG_TOTAL[_f] += 1
+        if _x['bucket'] == 'prod':
+            FLAG_TOTAL[_f + '@prod'] += 1
+print('[SQL-FLAGS] all ' + ' '.join(f'{k}={FLAG_TOTAL[k]}' for k in sorted(FLAG_TOTAL) if '@' not in k))
+print('[SQL-FLAGS] prod ' + ' '.join(f'{k[:-5]}={FLAG_TOTAL[k]}' for k in sorted(FLAG_TOTAL) if k.endswith('@prod')))
+PH = collections.Counter()
+for _x in STMTS:
+    if _x['q']:
+        PH['q'] += 1
+    if _x['at']:
+        PH['at'] += 1
+    if _x['named_c']:
+        PH['named_dollar'] += 1
+    PH['q_occ'] += _x['q']
+    PH['at_occ'] += _x['at']
+print(f'[SQL-PH] statements with ? {PH["q"]} ({PH["q_occ"]} placeholders) · @name {PH["at"]} ({PH["at_occ"]}) · $name {PH["named_dollar"]} · interp {FLAG_TOTAL["interp"]} (prod {FLAG_TOTAL["interp@prod"]})')
+# SELECT without LIMIT 분류 (prod)
+_nl = [x for x in STMTS if x['bucket'] == 'prod' and 'no_limit' in x['flags']]
+_nl_single = [x for x in _nl if 'single_lookup' in x['flags']]
+print(f'[SQL-SEL] prod SELECT {sum(1 for x in STMTS if x["bucket"] == "prod" and x["fam"] == "dml_SELECT")} | LIMIT 있음 {sum(1 for x in STMTS if x["bucket"] == "prod" and "has_limit" in x["flags"])} | LIMIT 없음 {len(_nl)} (단건 조회 추정 {len(_nl_single)}, 목록·집계 후보 {len(_nl) - len(_nl_single)}) | SELECT * {FLAG_TOTAL["select_star"]} (prod {FLAG_TOTAL["select_star@prod"]})')
+for _r in SQL_REPOS:
+    _c = LIT_BY_REPO[_r]
+    _ip = sum(1 for x in STMTS if x["repo"] == _r and x["bucket"] == "prod" and "interp" in x["flags"])
+    print(f'[SQL-FLAG-REPO] {_r}: interp {_c["fl_interp"]} (prod {_ip}) · select* {_c["fl_select_star"]} · no_limit {_c["fl_no_limit"]} (단건 {_c["fl_single_lookup"]}) · ph? {_c["fl_ph_q"]} · ph@ {_c["fl_ph_at"]}')
+
+# ===== 2) 스키마 DDL 실행 — 6개 스키마를 SQLite 3.46.1에 그대로 올려 객체·FK를 읽는다 =====
+def _ddl_spec_studio():
+    return TEXTS[('spec-studio', 'packages/store/schema/schema.sql')]
+
+
+def _ddl_agent_lounge():
+    _seg = TEXTS[('agent-lounge', 'core/schema.ts')]
+    _seg = _seg[:_seg.index('const PG_BASE')]
+    return ';\n'.join(x for x in re.findall(r'`([^`]*)`', _seg) if x.lstrip().upper().startswith('CREATE'))
+
+
+def _ddl_ballroom():
+    _t = TEXTS[('ballroom', 'src/db.ts')]
+    _a = _t.index('const SCHEMA = `') + len('const SCHEMA = `')
+    return _t[_a:_t.index('`;', _a)]
+
+
+def _ddl_graph():
+    _t = TEXTS[('sqlite-graph-mcp', 'src/db.ts')]
+    _a = _t.index('const SCHEMA = `') + len('const SCHEMA = `')
+    return _t[_a:_t.index('`;', _a)]
+
+
+def _ddl_harness():
+    _t = TEXTS[('harness-bench', 'src/store.ts')]
+    _a = _t.index('this.db.exec(`') + len('this.db.exec(`')
+    return _t[_a:_t.index('`);', _a)]
+
+
+def _ddl_damon():
+    _t = re.sub(r'--[^\n]*', '', TEXTS[('damon-agent-core', 'src/store.rs')])
+    _out = []
+    _seen = set()
+    for _m in re.finditer(r'CREATE\s+(?:TABLE|(?:UNIQUE\s+)?INDEX|VIRTUAL\s+TABLE)(?:\s+IF\s+NOT\s+EXISTS)?\s+([A-Za-z_][\w]*)[^;]*;', _t):
+        _s = _m.group(0)
+        if '%' in _s:
+            continue
+        _key = re.sub(r'\s+', ' ', _s).strip()
+        if _key in _seen:
+            continue
+        _seen.add(_key)
+        _out.append(re.sub(r'CREATE\s+(TABLE|VIRTUAL\s+TABLE|UNIQUE\s+INDEX|INDEX)\s+(?!IF)', lambda mm: 'CREATE ' + mm.group(1) + ' IF NOT EXISTS ', _s))
+    return '\n'.join(_out)
+
+
+DDL = [
+    ('spec-studio', _ddl_spec_studio()),
+    ('agent-lounge', _ddl_agent_lounge()),
+    ('ballroom', _ddl_ballroom()),
+    ('sqlite-graph-mcp', _ddl_graph()),
+    ('harness-bench', _ddl_harness()),
+    ('damon-agent-core', _ddl_damon()),
+]
+FTS_SHADOW = re.compile(r'(_data|_idx|_content|_docsize|_config)$')
+SCHEMA_INFO = {}
+for _name, _ddl in DDL:
+    _con = sqlite3.connect(':memory:')
+    _con.executescript(_ddl)
+    _cur = _con.cursor()
+    _reg, _virt = [], []
+    for _typ, _nm, _sql in _cur.execute("select type, name, sql from sqlite_master where name not like 'sqlite_%' order by type, name").fetchall():
+        if _typ == 'table':
+            if FTS_SHADOW.search(_nm) and _nm not in ('meta',):
+                # FTS5 그림자 테이블은 부모 가상 테이블이 있을 때만 제외
+                _base = re.sub(r'(_data|_idx|_content|_docsize|_config)$', '', _nm)
+                if _cur.execute("select 1 from sqlite_master where name=? and sql like 'CREATE VIRTUAL TABLE%' ", (_base,)).fetchone():
+                    continue
+            if (_sql or '').upper().startswith('CREATE VIRTUAL'):
+                _virt.append(_nm)
+            else:
+                _reg.append(_nm)
+    _idx = _cur.execute("select name, tbl_name, sql from sqlite_master where type='index' and sql is not null order by name").fetchall()
+    _uniq = [x for x in _idx if re.search(r'CREATE\s+UNIQUE\s+INDEX', x[2], re.I)]
+    _part = [x for x in _idx if re.search(r'\sWHERE\s', x[2], re.I)]
+    _multi = []
+    for _nm, _tb, _sql in _idx:
+        _cols = [c[2] for c in _cur.execute(f'PRAGMA index_info("{_nm}")').fetchall()]
+        if len(_cols) > 1:
+            _multi.append(_nm)
+    _trig = _cur.execute("select count(*) from sqlite_master where type='trigger'").fetchone()[0]
+    _fk_all = []
+    _uncovered = []
+    _partial_only = []
+    for _tb in _reg:
+        _fks = _cur.execute(f'PRAGMA foreign_key_list("{_tb}")').fetchall()
+        _leads_full = set()
+        _leads_any = set()
+        for _il in _cur.execute(f'PRAGMA index_list("{_tb}")').fetchall():
+            _iname, _ipart = _il[1], _il[4]
+            _cols = [c[2] for c in _cur.execute(f'PRAGMA index_info("{_iname}")').fetchall()]
+            if not _cols:
+                continue
+            _leads_any.add(_cols[0])
+            if not _ipart:
+                _leads_full.add(_cols[0])
+        for _f in _fks:
+            _fk_all.append((_tb, _f[3], _f[2], _f[6]))
+            if _f[3] not in _leads_full:
+                if _f[3] in _leads_any:
+                    _partial_only.append((_tb, _f[3], _f[2], _f[6]))
+                else:
+                    _uncovered.append((_tb, _f[3], _f[2], _f[6]))
+    SCHEMA_INFO[_name] = dict(reg=_reg, virt=_virt, idx=_idx, uniq=_uniq, part=_part, multi=_multi, trig=_trig,
+                              fk=_fk_all, uncovered=_uncovered, partial_only=_partial_only)
+    _od = collections.Counter(x[3] for x in _fk_all)
+    print(f'[SCHEMA] {_name}: tables {len(_reg)} (+FTS {len(_virt)}) | indexes {len(_idx)} (unique {len(_uniq)}, partial {len(_part)}, composite {len(_multi)}) | triggers {_trig} | FK {len(_fk_all)} on_delete {dict(sorted(_od.items()))} | FK 색인 없음 {len(_uncovered)} 부분만 {len(_partial_only)}')
+    if _uncovered:
+        print(f'   [FK-NOIDX] {_name}: ' + ', '.join(f'{t}.{c}->{rt}({od})' for t, c, rt, od in _uncovered))
+    if _partial_only:
+        print(f'   [FK-PARTIAL] {_name}: ' + ', '.join(f'{t}.{c}->{rt}({od})' for t, c, rt, od in _partial_only))
+TOT_T = sum(len(SCHEMA_INFO[n]['reg']) for n, _ in DDL)
+TOT_V = sum(len(SCHEMA_INFO[n]['virt']) for n, _ in DDL)
+TOT_I = sum(len(SCHEMA_INFO[n]['idx']) for n, _ in DDL)
+TOT_U = sum(len(SCHEMA_INFO[n]['uniq']) for n, _ in DDL)
+TOT_P = sum(len(SCHEMA_INFO[n]['part']) for n, _ in DDL)
+TOT_C = sum(len(SCHEMA_INFO[n]['multi']) for n, _ in DDL)
+TOT_G = sum(SCHEMA_INFO[n]['trig'] for n, _ in DDL)
+TOT_FK = sum(len(SCHEMA_INFO[n]['fk']) for n, _ in DDL)
+TOT_UN = sum(len(SCHEMA_INFO[n]['uncovered']) for n, _ in DDL)
+TOT_PO = sum(len(SCHEMA_INFO[n]['partial_only']) for n, _ in DDL)
+OD_TOTAL = collections.Counter(x[3] for n, _ in DDL for x in SCHEMA_INFO[n]['fk'])
+print(f'[SCHEMA-TOTAL] tables {TOT_T} (+FTS {TOT_V}) | indexes {TOT_I} (unique {TOT_U}, partial {TOT_P}, composite {TOT_C}) | triggers {TOT_G} | FK {TOT_FK} on_delete {dict(sorted(OD_TOTAL.items()))} | FK 색인 없음 {TOT_UN} · 부분 색인만 {TOT_PO}')
+
+# ===== 3) 마이그레이션 드리프트 — 실제로 DDL을 올려 비교한다 =====
+def _al_schema_sig(con):
+    cur = con.cursor()
+    tables = sorted(r[0] for r in cur.execute("select name from sqlite_master where type='table' and name not like 'sqlite_%'"))
+    cols = {t: sorted(tuple(r)[1:6] for r in cur.execute(f'PRAGMA table_info("{t}")')) for t in tables}
+    idx = sorted((r[0], r[1], re.sub(r'\s+', ' ', r[2] or '').strip()) for r in cur.execute("select name, tbl_name, sql from sqlite_master where type='index' and sql is not null"))
+    fk = {t: sorted(tuple(r)[2:7] for r in cur.execute(f'PRAGMA foreign_key_list("{t}")')) for t in tables}
+    return tables, cols, idx, fk
+
+
+_al_a = sqlite3.connect(':memory:')
+_al_a.executescript(_ddl_agent_lounge())
+_al_b = sqlite3.connect(':memory:')
+for _rel in sorted(k[1] for k in TEXTS if k[0] == 'agent-lounge' and k[1].startswith('worker/migrations/') and k[1].endswith('.sql')):
+    _al_b.executescript(TEXTS[('agent-lounge', _rel)])
+_sa, _sb = _al_schema_sig(_al_a), _al_schema_sig(_al_b)
+AL_DRIFT = sum(1 for x, y in zip(_sa, _sb) if x != y)
+print(f'[MIG-AL] core/schema.ts SQLite DDL vs worker/migrations 0001..0008: tables {len(_sa[0])}/{len(_sb[0])} indexes {len(_sa[2])}/{len(_sb[2])} FK {sum(len(v) for v in _sa[3].values())}/{sum(len(v) for v in _sb[3].values())} drift_parts {AL_DRIFT} (tables, cols, indexes, fks)')
+
+
+def _ss_struct(con):
+    rows = con.execute("select type, name, sql from sqlite_master where name not like 'sqlite_%' order by type, name").fetchall()
+    cur = con.cursor()
+    objs = {}
+    for typ, nm, sql in rows:
+        if nm in ('search', 'search_bi'):
+            objs[(typ, nm)] = 'FTS5'
+            continue
+        if FTS_SHADOW.search(nm) and nm not in ('meta',):
+            continue  # FTS5 그림자 테이블
+        if typ == 'table':
+            cols = sorted(tuple(r)[1:6] for r in cur.execute(f'PRAGMA table_info("{nm}")').fetchall())
+            fk = sorted(tuple(r)[2:7] for r in cur.execute(f'PRAGMA foreign_key_list("{nm}")').fetchall())
+            objs[(typ, nm)] = (tuple(cols), tuple(fk))
+        elif typ == 'index':
+            objs[(typ, nm)] = re.sub(r'\s+', ' ', sql or '').strip().replace('"', '') if sql else 'AUTO'
+        else:
+            objs[(typ, nm)] = re.sub(r'\s+', ' ', sql or '').strip()
+    return objs
+
+
+_ss_fresh = sqlite3.connect(':memory:')
+_ss_fresh.executescript(TEXTS[('spec-studio', 'packages/store/schema/schema.sql')])
+_ss_mig = sqlite3.connect(':memory:')
+_ss_mig.executescript(TEXTS[('spec-studio', 'packages/store/test/fixtures/schema-v14.sql')])
+_ss_mig.executescript('PRAGMA foreign_keys = ON')
+_ss_steps = ['migrate-14-15.sql', 'migrate-15-16.sql', 'migrate-16-17.sql']
+for _f in _ss_steps:
+    _ss_mig.executescript(TEXTS[('spec-studio', 'packages/store/schema/' + _f)])
+_ss_f = _ss_struct(_ss_fresh)
+_ss_m = _ss_struct(_ss_mig)
+_ss_diff = [k for k in sorted(set(_ss_f) | set(_ss_m)) if _ss_f.get(k) != _ss_m.get(k)]
+print(f'[MIG-SS] fresh schema.sql objects {len(_ss_f)} vs v14 → 17 chain ({", ".join(_ss_steps)}) objects {len(_ss_m)} | same names {sorted(_ss_f) == sorted(_ss_m)} | structural diffs {len(_ss_diff)} {_ss_diff[:8]} | user_version fresh {_ss_fresh.execute("PRAGMA user_version").fetchone()[0]} migrated {_ss_mig.execute("PRAGMA user_version").fetchone()[0]} | fk after chain {_ss_mig.execute("PRAGMA foreign_keys").fetchone()[0]}')
+
+# 부분 생성 실패 시나리오 재현(파일 대신 메모리에서 문장 단위로 실행)
+_ss_core = TEXTS[('spec-studio', 'packages/store/schema/schema.sql')].split('-- @optional-fts5')[0]
+_p = sqlite3.connect(':memory:')
+_buf = ''
+_ok_stmts = 0
+_fail = None
+for _line in _ss_core.splitlines(True):
+    _buf += _line
+    if sqlite3.complete_statement(_buf):
+        _s = _buf.strip()
+        _buf = ''
+        if not _s.endswith(';'):
+            _s += ';'
+        try:
+            if re.search(r'CREATE TABLE link\s*\(', _s):
+                raise sqlite3.OperationalError('table link already exists')
+            _p.execute(_s)
+            _p.commit()
+            _ok_stmts += 1
+        except Exception as _e:  # noqa: BLE001
+            _fail = (str(_e), _s[:60])
+            break
+PARTIAL_UV = _p.execute('PRAGMA user_version').fetchone()[0]
+PARTIAL_TABLES = [r[0] for r in _p.execute("select name from sqlite_master where type='table' and name not like 'sqlite_%' order by name")]
+PARTIAL_HAS_PR = bool(_p.execute("select 1 from sqlite_master where name='publish_record'").fetchone())
+print(f'[MIG-SS-PARTIAL] schema.sql 첫 생성 중 {_ok_stmts}문장 뒤 실패({_fail[0]}) → user_version {PARTIAL_UV} · 테이블 {len(PARTIAL_TABLES)} {PARTIAL_TABLES} · publish_record 존재 {PARTIAL_HAS_PR}')
+
+# ===== 4) PRAGMA 사이트 — 코드·.sql 양쪽에서 실제 문장만 센다 =====
+PRAGMA_SITES = collections.defaultdict(list)
+for _k in sorted(TEXTS):
+    if _k[0] not in SQL_REPOS:
+        continue
+    _ext = pathlib.Path(_k[1]).suffix.lower()
+    if _ext not in ('.ts', '.tsx', '.js', '.mjs', '.rs', '.py', '.sql'):
+        continue
+    if FILES[_k] == 'test':
+        continue
+    for _i, _ln in enumerate(TEXTS[_k].split('\n'), 1):
+        _st = _ln.strip()
+        if _st.startswith('//') or _st.startswith('*') or _st.startswith('--'):
+            continue
+        for _m in re.finditer(r'PRAGMA\s+(\w+)', _ln):
+            PRAGMA_SITES[_m.group(1).lower()].append(f'{_k[0]}/{_k[1]}:{_i}')
+        for _m in re.finditer(r'\.pragma\([\'"]([a-z_]+)', _ln):
+            PRAGMA_SITES[_m.group(1).lower()].append(f'{_k[0]}/{_k[1]}:{_i}')
+PRAGMA_BY_REPO = collections.defaultdict(collections.Counter)
+for _pname, _sites in PRAGMA_SITES.items():
+    for _s in _sites:
+        PRAGMA_BY_REPO[_s.split('/')[0]][_pname] += 1
+print(f'[PRAGMA] names {len(PRAGMA_SITES)} ' + ' '.join(f'{k}={len(v)}' for k, v in sorted(PRAGMA_SITES.items(), key=lambda kv: (-len(kv[1]), kv[0]))))
+for _r in SQL_REPOS:
+    if PRAGMA_BY_REPO[_r]:
+        print(f'[PRAGMA-REPO] {_r}: ' + ' '.join(f'{k}={v}' for k, v in sorted(PRAGMA_BY_REPO[_r].items())))
+for _pn in ('journal_mode', 'foreign_keys', 'busy_timeout', 'synchronous', 'user_version', 'wal_checkpoint', 'legacy_alter_table'):
+    _sites = sorted(set(PRAGMA_SITES.get(_pn, [])))
+    print(f'[PRAGMA-SITE] {_pn} ({len(_sites)}): ' + ' '.join(_sites))
+
+# ===== 5) 마이그레이션·트랜잭션 구성 =====
+TXT_PROD = {}
+for _r in SQL_REPOS:
+    _txt = []
+    for _k in ANALYSIS:
+        if _k[0] != _r:
+            continue
+        if FILES[_k] in ('test',):
+            continue
+        _txt.append(FDOC[_k]['nc'])
+    TXT_PROD[_r] = '\n'.join(_txt)
+TX_CNT = {}
+TX_CNT['agent-lounge'] = dict(batch=TXT_PROD['agent-lounge'].count('this.db.batch('), begin_immediate=TXT_PROD['agent-lounge'].count('BEGIN IMMEDIATE'), tx_call=TXT_PROD['agent-lounge'].count('this.db.transaction('))
+TX_CNT['ballroom'] = dict(immediate=TXT_PROD['ballroom'].count('.immediate('), tx_wrapper=TXT_PROD['ballroom'].count('this.db.transaction('))
+TX_CNT['spec-studio'] = dict(transaction=TXT_PROD['spec-studio'].count('transaction(this.#db'), begin_immediate=TXT_PROD['spec-studio'].count('BEGIN IMMEDIATE'))
+TX_CNT['sqlite-graph-mcp'] = dict(transaction=TXT_PROD['sqlite-graph-mcp'].count('store.transaction('), db_transaction=TXT_PROD['sqlite-graph-mcp'].count('this.db.transaction('))
+TX_CNT['harness-bench'] = dict(transaction=TXT_PROD['harness-bench'].count('transaction.call('))
+TX_CNT['damon-agent-core'] = dict(transaction=TXT_PROD['damon-agent-core'].count('c.transaction()'), immediate=TXT_PROD['damon-agent-core'].count('TransactionBehavior::Immediate'))
+for _r in SQL_REPOS:
+    print(f'[TX] {_r}: {TX_CNT[_r]}')
+
+# 파괴적·변경 DDL 사이트
+DDL_SITES = collections.defaultdict(list)
+for _k in sorted(TEXTS):
+    if _k[0] not in SQL_REPOS:
+        continue
+    _ext = pathlib.Path(_k[1]).suffix.lower()
+    if _ext not in ('.ts', '.tsx', '.js', '.mjs', '.rs', '.py', '.sql'):
+        continue
+    if FILES[_k] == 'test':
+        continue
+    for _i, _ln in enumerate(TEXTS[_k].split('\n'), 1):
+        for _m in re.finditer(r'\b(ALTER\s+TABLE\s+\w+\s+ADD\s+COLUMN|ALTER\s+TABLE\s+\w+\s+DROP\s+COLUMN|DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?\w+|DROP\s+INDEX\s+(?:IF\s+EXISTS\s+)?\w+)', _ln, re.I):
+            _w = _m.group(1).upper()
+            _cat = 'ADD COLUMN' if 'ADD COLUMN' in _w else ('DROP COLUMN' if 'DROP COLUMN' in _w else ('DROP TABLE' if _w.startswith('DROP TABLE') else 'DROP INDEX'))
+            DDL_SITES[_cat].append(f'{_k[0]}/{_k[1]}:{_i}')
+for _cat in ('ADD COLUMN', 'DROP COLUMN', 'DROP TABLE', 'DROP INDEX'):
+    _sites = sorted(set(DDL_SITES[_cat]))
+    _by = collections.Counter(s.split('/')[0] for s in _sites)
+    print(f'[DDL-OPS] {_cat}: {len(_sites)} lines {dict(sorted(_by.items()))}')
+    if _cat != 'ADD COLUMN':
+        print(f'   sites: ' + ' '.join(_sites))
+
+# user_version / schema_version 추적
+VER_SITES = collections.defaultdict(list)
+for _k in sorted(TEXTS):
+    if _k[0] not in SQL_REPOS:
+        continue
+    _ext = pathlib.Path(_k[1]).suffix.lower()
+    if _ext not in ('.ts', '.tsx', '.js', '.mjs', '.rs', '.py', '.sql'):
+        continue
+    if FILES[_k] == 'test':
+        continue
+    for _i, _ln in enumerate(TEXTS[_k].split('\n'), 1):
+        if re.search(r'user_version|SCHEMA_VERSION|schema_version|schema_version=|SCHEMA_VERSION =', _ln):
+            VER_SITES[_k[0]].append(f'{_k[1]}:{_i}')
+for _r in SQL_REPOS:
+    print(f'[VER] {_r}: {len(VER_SITES[_r])} lines')
+print('[VER-SS] ' + ' '.join(sorted(set(VER_SITES['spec-studio']))[:40]))
+print('[VER-AL] ' + ' '.join(sorted(set(VER_SITES['agent-lounge']))[:40]))
+print('[VER-DA] ' + ' '.join(sorted(set(VER_SITES['damon-agent-core']))[:40]))
+print('[VER-GR] ' + ' '.join(sorted(set(VER_SITES['sqlite-graph-mcp']))[:20]))
+
+# ===== 6) 검토 후보 — 코드를 읽어 판정한 P1/P2/P3 와 정당·오탐(FP) =====
+# 각 후보: (판정, 제목, 메모, [(repo, rel, line, 줄 토큰), ...])
+CANDIDATES = [
+    ('P2', 'spec-studio 초기 생성 중단 → user_version 17이 먼저 박힌다',
+     'schema.sql 11번째 줄이 DDL보다 먼저 PRAGMA user_version = 17을 쓰고 schema.ts는 트랜잭션 없이 db.exec(core)를 실행한다. 첫 생성 중 실패하면 반쪽 테이블에 17이 남고, 다음 오픈은 before=17이라 생성도 검증도 없이 통과한다(재현: 25문장 뒤 실패 → user_version 17·테이블 7개·publish_record 없음).',
+     [('spec-studio', 'packages/store/schema/schema.sql', 11, 'PRAGMA user_version = 17;'),
+      ('spec-studio', 'packages/store/src/schema.ts', 82, 'db.exec(core);'),
+      ('spec-studio', 'packages/store/src/schema.ts', 80, 'if (before === 0) {')]),
+    ('P2', 'ballroom task 전이(mutate)와 keeper 틱이 트랜잭션 밖이다',
+     'mutate는 tasks UPDATE → events INSERT → last_seq UPDATE를 각각 오토커밋으로 실행한다. 호출자 claim 등은 store.immediate()로 감싸지만 keeper()는 keeperTick을 그대로 돌려, 승인 만료 UPDATE와 이벤트 추가 사이에 죽으면 상태만 바뀌고 원장(event)에는 기록이 없다 — "이벤트 로그로 재생 가능"이라는 설계 계약이 깨진다.',
+     [('ballroom', 'src/ballroom.ts', 623, 'this.persistTask(next, task.version);'),
+      ('ballroom', 'src/ballroom.ts', 626, 'const { event } = this.log.append({'),
+      ('ballroom', 'src/ballroom.ts', 1600, 'return keeperTick(this);'),
+      ('ballroom', 'src/keeper.ts', 83, "UPDATE approvals SET status = 'expired', decided_at = ? WHERE id = ? AND status = 'pending'")]),
+    ('P3', 'spec-studio migrate-12-13·13-14가 PRAGMA foreign_keys = OFF를 되돌리지 않는다',
+     '11-12와 14-15는 끝에 ON을 복원하지만 12-13과 13-14에는 복원 줄이 없다. 현재 체인(→17)은 14-15가 ON으로 끝내므로 최종 상태는 FK ON(실측 1)이지만, 14-15가 중간에 실패하면 FK OFF인 연결이 남고 13·14가 최신이던 빌드에서는 채워 넣기(non-FK) 상태로 동작했다.',
+     [('spec-studio', 'packages/store/schema/migrate-12-13.sql', 12, 'PRAGMA foreign_keys = OFF;'),
+      ('spec-studio', 'packages/store/schema/migrate-13-14.sql', 10, 'PRAGMA foreign_keys = OFF;'),
+      ('spec-studio', 'packages/store/schema/migrate-14-15.sql', 139, 'PRAGMA foreign_keys = ON;')]),
+    ('P3', 'spec-studio schema-v2.sql은 user_version을 20으로 올린다 — 적용하면 앱이 못 연다',
+     '예약 파일(run·run_log·checkpoint)이 PRAGMA user_version = 20을 건너뛰어 쓴다. 이 파일을 v17 DB에 적용하면 applySchema가 "reports user_version 20, this build expects 17"로 거부한다. 코드·테스트 어디서도 참조하지 않는다.',
+     [('spec-studio', 'packages/store/schema/schema-v2.sql', 6, 'PRAGMA user_version = 20;'),
+      ('spec-studio', 'packages/store/src/schema.ts', 107, 'graph.db reports user_version')]),
+    ('P3', 'spec-studio FK 3열에 선도 인덱스가 없다 (doc.screen_id·proposal_op.target_obj·publish_record.screen_id)',
+     '23개 FK 중 3열은 첫 열 인덱스가 없어 ON DELETE SET NULL/RESTRICT 검사가 자식 테이블 전체 스캔이다. obj.project_id는 부분 인덱스(obj_project, WHERE deleted_at IS NULL)만 선도 열이라 tombstone 행은 빠진다.',
+     [('spec-studio', 'packages/store/schema/schema.sql', 112, 'screen_id   TEXT REFERENCES obj(id) ON DELETE SET NULL,'),
+      ('spec-studio', 'packages/store/schema/schema.sql', 278, 'target_obj   TEXT REFERENCES obj(id) ON DELETE RESTRICT,'),
+      ('spec-studio', 'packages/store/schema/schema.sql', 359, 'screen_id      TEXT REFERENCES obj(id) ON DELETE SET NULL,')]),
+    ('P3', 'agent-lounge FK 5열에 선도 인덱스가 없다 + agents.room_id는 부분 인덱스만',
+     '16개 FK 중 sessions·invites·join_requests·owner_reads의 room_id와 upgrade_tickets.workspace_id가 무인덱스다. 방·워크스페이스 DELETE의 CASCADE가 자식 테이블을 훑는다(D1·Postgres는 FK 열을 자동 인덱싱하지 않는다). agents.room_id는 agents_live_name(WHERE status IN (unclaimed,active))만 선도 열이다.',
+     [('agent-lounge', 'core/schema.ts', 38, 'room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,'),
+      ('agent-lounge', 'core/schema.ts', 44, 'room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,'),
+      ('agent-lounge', 'core/schema.ts', 55, 'room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,'),
+      ('agent-lounge', 'core/schema.ts', 176, 'room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,'),
+      ('agent-lounge', 'core/schema.ts', 183, 'workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,'),
+      ('agent-lounge', 'core/schema.ts', 257, "agents_live_name ON agents(room_id, name_key) WHERE status IN ('unclaimed','active')")]),
+    ('P3', 'agent-lounge 0002_delivery.sql만 IF NOT EXISTS가 없다',
+     '0001·0003·0004·0005(새 테이블)·0006·0008은 IF NOT EXISTS인데 0002의 CREATE TABLE webhooks와 CREATE INDEX idx_webhooks_room은 맨 CREATE다. wrangler d1 migrations가 한 번만 돌리는 경로와 ensureSchema(core/schema.ts) 경로가 겹치면 재적용이 실패한다.',
+     [('agent-lounge', 'worker/migrations/0002_delivery.sql', 2, 'CREATE TABLE webhooks ('),
+      ('agent-lounge', 'worker/migrations/0002_delivery.sql', 10, 'CREATE INDEX idx_webhooks_room ON webhooks(room_id, active);')]),
+    ('P3', 'ballroom은 foreign_keys = ON을 켜지만 선언된 FK가 0개다',
+     '9개 테이블 어디에도 REFERENCES가 없다(실측 FK 0). PRAGMA foreign_keys = ON은 무효이고 tasks.room·events.task_id·approvals.task_id·grants.task_id 등은 노상(tombstone 없는) 행도 남을 수 있다.',
+     [('ballroom', 'src/db.ts', 197, "this.db.pragma('foreign_keys = ON');"),
+      ('ballroom', 'src/db.ts', 18, 'CREATE TABLE IF NOT EXISTS rooms (')]),
+    ('P3', 'ballroom compact(): events DELETE와 truncated_before 워터마크 기록이 비원자적',
+     'DELETE 후 setMeta가 별개 호출이다. 사이에서 죽으면 잘린 구간을 가리키는 워터마크 없이 이벤트가 사라져 커서가 낡은 클라이언트는 409 대신 조용한 공백을 받는다.',
+     [('ballroom', 'src/events.ts', 144, "DELETE FROM events WHERE room = ? AND seq <= ?"),
+      ('ballroom', 'src/events.ts', 147, 'truncated_before:${room}')]),
+    ('P3', 'ballroom createRoom·signup 등에서 방/에이전트 INSERT와 이벤트 append가 별개 오토커밋이다',
+     'createRoom은 rooms INSERT(151) 뒤 log.append(161)를 따로 실행하고, signup·heartbeat 등도 같은 모양이다. 중간 실패 시 원장에 남지 않는 상태가 생긴다.',
+     [('ballroom', 'src/ballroom.ts', 151, 'INSERT INTO rooms(room, owner,'),
+      ('ballroom', 'src/ballroom.ts', 161, 'this.log.append({')]),
+    ('P3', 'damon-agent-core: DEFERRED 트랜잭션 안에서 읽고 쓴다 — 다중 프로세스에서 업그레이드 BUSY',
+     'rusqlite c.transaction()은 DEFERRED다. usage 기록(1907 SELECT → 1921 INSERT)·plan_reviews(2788)·fork_session(4492)이 읽기로 잠금을 잡은 뒤 쓰기로 올린다. 같은 DB를 두 damond가 열면 뒤늦은 쪽이 busy_timeout과 무관하게 SQLITE_BUSY(SNAPSHOT)로 즉시 실패한다. TransactionBehavior::Immediate가 맞다(현재 0곳).',
+     [('damon-agent-core', 'src/store.rs', 1904, 'let tx = c.transaction()?;'),
+      ('damon-agent-core', 'src/store.rs', 1907, 'SELECT cumulative_cost FROM usage'),
+      ('damon-agent-core', 'src/store.rs', 1921, 'INSERT INTO usage'),
+      ('damon-agent-core', 'src/store.rs', 2788, 'let tx = c.transaction()?;'),
+      ('damon-agent-core', 'src/store.rs', 4492, 'let tx = c.transaction()?;')]),
+    ('P3', 'damon-agent-core: 테스트용 in_memory() 스키마가 운영 스키마와 다르다',
+     'open()은 idx_messages_session(537)과 messages_fts(546)를 만들지만 in_memory() DDL에는 둘 다 없다. 검색·FK 색인 의존 테스트는 파일 DB 경로에서만 돈다.',
+     [('damon-agent-core', 'src/store.rs', 1140, 'pub async fn in_memory()'),
+      ('damon-agent-core', 'src/store.rs', 537, 'CREATE INDEX IF NOT EXISTS idx_messages_session'),
+      ('damon-agent-core', 'src/store.rs', 546, 'CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(')]),
+    ('P3', 'harness-bench: PRAGMA 없음(WAL·synchronous 미설정) + save마다 전체 목록을 두 번 읽는다',
+     'better-sqlite3 기본값(foreign_keys=1, busy_timeout=5000)에 기대고 journal_mode(WAL)·synchronous(NORMAL)는 켜지 않는다. save()는 시작(:146)과 끝(:163)에서 list()로 전 테이블 payload JSON을 파싱하고, list()는 LIMIT이 없다.',
+     [('harness-bench', 'src/store.ts', 121, 'this.db = new (Database as new (path: string) => SqliteDatabase)(this.path);'),
+      ('harness-bench', 'src/store.ts', 146, 'const existing = new Set(this.list().map((task) => task.id));'),
+      ('harness-bench', 'src/store.ts', 167, "SELECT payload FROM tasks ORDER BY mined_at DESC"),
+      ('harness-bench', 'src/store.ts', 163, 'total: this.list().length')]),
+    ('P3', 'spec-studio #findAdoptable: LIMIT 없는 op_log 전체 + 행마다 json_extract 재조회',
+     'op_log에서 kind IN (…) ORDER BY seq DESC로 전 행을 읽고(998), 각 행마다 proposal.revert를 json_extract(payload, \'$.revertedSeq\') = ?로 다시 찾는다(1007). 색인이 없는 json_extract 조건이라 op_log가 길어질수록 되돌리기(revert)가 O(n²)로 느려진다.',
+     [('spec-studio', 'packages/store/src/sqlite-store.ts', 998, 'SELECT * FROM op_log'),
+      ('spec-studio', 'packages/store/src/sqlite-store.ts', 1002, 'for (const row of rows) {'),
+      ('spec-studio', 'packages/store/src/sqlite-store.ts', 1007, 'SELECT seq FROM op_log')]),
+    ('P3', 'spec-studio: FTS 검색 테이블 3종(search_chunk·search·search_bi)이 제품 코드에서 안 쓰인다',
+     'schema.sql에만 있고 packages·apps 코드는 한 번도 SELECT/INSERT하지 않는다(검색은 파일 검색). 가상 테이블 2개+그림자 테이블이 모든 프로젝트 DB에 생긴다.',
+     [('spec-studio', 'packages/store/schema/schema.sql', 444, 'CREATE TABLE search_chunk ('),
+      ('spec-studio', 'packages/store/schema/schema.sql', 453, 'CREATE VIRTUAL TABLE search USING fts5('),
+      ('spec-studio', 'packages/store/schema/schema.sql', 458, 'CREATE VIRTUAL TABLE search_bi USING fts5(')]),
+    ('P3', 'spec-studio: PRAGMA synchronous = NORMAL은 첫 생성 때만 적용된다',
+     'schema.sql의 synchronous는 연결 단위 pragma라 schema.sql을 다시 실행하지 않는 기존 DB 재오픈(applySchema가 before !== 0이면 건너뜀)에서는 기본 FULL(2)로 돌아간다. node:sqlite 3.50.4 실측: 신규 wal·synchronous 1 → 재오픈 wal·synchronous 2. busy_timeout·foreign_keys는 생성자에서 매번 건다.',
+     [('spec-studio', 'packages/store/schema/schema.sql', 10, 'PRAGMA synchronous = NORMAL'),
+      ('spec-studio', 'packages/store/src/sqlite-store.ts', 213, "PRAGMA foreign_keys = ON")]),
+    ('P3', 'sqlite-graph-mcp filterNodes: LIMIT 없이 전체 매치를 읽고 JS에서 자른다',
+     'where를 조립한 SELECT * FROM nodes … ORDER BY kind, name에 LIMIT이 없고 predicate.limit는 노드를 파이썬처럼 메모리로 올린 뒤 slice(0, n)한다. 큰 그래프에서 limit=10이어도 전 매치를 디코딩한다.',
+     [('sqlite-graph-mcp', 'src/query.ts', 285, "SELECT * FROM nodes WHERE ${where.join(' AND ')} ORDER BY kind, name")]),
+    ('P3', 'sqlite-graph-mcp resolveIds: 참조마다 개별 SELECT (N+1)',
+     'walk의 시작 노드마다 id 조회 → 없으면 key 조회를 반복한다. prepare는 루프 밖이지만 실행은 참조 수만큼이다.',
+     [('sqlite-graph-mcp', 'src/db.ts', 222, 'for (const ref of refs) {')]),
+    ('P3', 'agent-lounge v4→v5 백필이 행마다 개별 쿼리를 순차 await한다',
+     'legacyRooms·orphanAgents·needMembers 루프가 각각 SELECT 후 INSERT/UPDATE를 순차 실행한다(49·69·94). 한 번만 도는 이관이지만 무료 D1 요청당 쿼리 한도를 갉아먹는다는 주석은 루프별 지적일 뿐 루프 내부는 여전히 1행=1쿼리다.',
+     [('agent-lounge', 'core/migrate.ts', 49, 'for (const r of legacyRooms) {'),
+      ('agent-lounge', 'core/migrate.ts', 69, 'for (const a of orphanAgents) {'),
+      ('agent-lounge', 'core/migrate.ts', 94, 'for (const a of needMembers) {')]),
+    # ---- 정당·오탐(FP) ----
+    ('FP', 'streamscope "drop index" 라벨은 SQL이 아니다',
+     '어휘 스캐너가 문자열 라벨 "drop index"를 DROP INDEX로 오인할 수 있다. 문장 구조(DROP INDEX <이름>) 규칙으로 걸러내 0건이 됐다.',
+     [('streamscope', 'src/faults.ts', 117, "toInt(arg, 'drop index')")]),
+    ('FP', 'agent-lounge 레거시 webhooks.room_id는 ON DELETE가 없지만 삭제 전 명시 제거한다',
+     'deleteRoom이 같은 batch에서 webhook_deliveries → webhooks → rooms 순으로 지운다(353~354).',
+     [('agent-lounge', 'core/schema.ts', 195, 'room_id TEXT NOT NULL REFERENCES rooms(id),'),
+      ('agent-lounge', 'core/service.ts', 353, 'DELETE FROM webhook_deliveries WHERE room_id=?')]),
+    ('FP', 'agent-lounge message_attachments.message_id는 FK가 아니지만 삭제 경로가 있다',
+     '첨부는 room_id CASCADE + 같은 batch의 명시 DELETE(2617)로 지워진다.',
+     [('agent-lounge', 'core/schema.ts', 238, 'CREATE TABLE IF NOT EXISTS message_attachments ('),
+      ('agent-lounge', 'core/service.ts', 2617, 'DELETE FROM message_attachments WHERE room_id=? AND seq=?')]),
+    ('FP', 'agent-lounge purgeExpired의 방 루프는 200건 ID 커서 페이지 + batch다',
+     'OFFSET 없이 id > ? LIMIT 200으로 이어 읽고 방마다 본문 비우기와 첨부 삭제를 한 batch로 묶는다. 정당한 배치 로더다.',
+     [('agent-lounge', 'core/service.ts', 2664, 'SELECT id FROM rooms WHERE retention_days IS NOT NULL AND id > ? ORDER BY id LIMIT 200')]),
+    ('FP', 'agent-lounge toPgParams의 ? → $n 변환은 문자열·주석을 건너뛴다',
+     '작은따옴표 리터럴과 -- 주석 안의 ?는 바꾸지 않는다. 달러 인용 문자열($$)은 처리하지 않지만 해당 SQL이 코퍼스에 없다.',
+     [('agent-lounge', 'runtime/pg.ts', 23, 'export function toPgParams(sql: string): string {')]),
+    ('FP', 'agent-lounge의 ${col}·${field} 보간은 서버가 고정한 컬럼명이다',
+     '값은 전부 ? 바인딩이고, 보간되는 것은 상수 배열의 컬럼명뿐이다. 값 보간 0건.',
+     [('agent-lounge', 'core/service.ts', 1177, 'UPDATE rooms SET ${col}=? WHERE id=?'),
+      ('agent-lounge', 'core/service.ts', 2340, 'UPDATE room_members SET ${field}=? WHERE room_id=? AND agent_id=? AND ${field}<?')]),
+    ('FP', 'agent-lounge 0005·0007의 비멱등 ALTER는 코드 경로가 존재 확인 후 실행한다',
+     '마이그레이션 .sql의 ALTER TABLE은 한 번만 적용된다고 파일 주석에 못박았고, 런타임은 addedColumns()를 pragma_table_info로 확인한 뒤에만 붙인다(157).',
+     [('agent-lounge', 'worker/migrations/0005_multi_room.sql', 83, 'ALTER TABLE rooms ADD COLUMN workspace_id TEXT;'),
+      ('agent-lounge', 'core/migrate.ts', 157, 'for (const col of addedColumns(db.dialect)) {')]),
+    ('FP', 'damon-agent-core messages.session_id FK는 ON DELETE CASCADE가 없다',
+     'delete_session·cleanup_older_than이 messages_fts → messages → usage → … → sessions 순으로 같은 트랜잭션에서 명시 삭제한다.',
+     [('damon-agent-core', 'src/store.rs', 532, 'session_id TEXT NOT NULL REFERENCES sessions(id),'),
+      ('damon-agent-core', 'src/store.rs', 2171, 'DELETE FROM messages WHERE session_id = ?1')]),
+    ('FP', 'damon-agent-core usage.session_id는 FK가 없다',
+     '세션 삭제 때 usage도 같은 트랜잭션에서 지운다(2178).',
+     [('damon-agent-core', 'src/store.rs', 552, 'CREATE TABLE IF NOT EXISTS usage (')]),
+    ('FP', 'damon-agent-core messages_fts는 트리거 없이 앱이 유지한다',
+     'append가 messages INSERT와 messages_fts INSERT를 한 트랜잭션에 넣고(1457·1471), delete_session이 둘 다 지운다. FTS 일관성은 트리거가 아니라 코드로 지킨다.',
+     [('damon-agent-core', 'src/store.rs', 1471, 'INSERT INTO messages_fts (content, session_id, message_id)')]),
+    ('FP', 'ballroom append의 actor_agent IS ? 는 NULL 비교를 일부러 IS로 쓴 것이다',
+     '부분 유니크 인덱스 (room, actor_agent, idem_key) WHERE idem_key IS NOT NULL을 그대로 탄다. NULL도 같은 키로 묶는다.',
+     [('ballroom', 'src/events.ts', 35, 'SELECT * FROM events WHERE room = ? AND actor_agent IS ? AND idem_key = ?')]),
+    ('FP', 'ballroom scopeConflict의 방 단위 running 조회는 작은 집합이다',
+     '방 하나의 running task만 본다(작업 수 소수). LIMIT이 없어도 정당.',
+     [('ballroom', 'src/ballroom.ts', 708, "SELECT * FROM tasks WHERE room = ? AND status = 'running' AND id <> ?")]),
+    ('FP', 'spec-studio VACUUM INTO 경로 보간은 따옴표 이스케이프가 있다',
+     '경로의 \'를 \'\'로 바꿔 넣는다.',
+     [('spec-studio', 'packages/store/src/sqlite-store.ts', 635, "VACUUM INTO '${path.replace(/'/g, \"''\")}'")]),
+    ('FP', 'spec-studio publish_record COLUMNS 연결은 상수 목록이다',
+     'INSERT ... (${COLUMNS})와 \'SELECT \' + COLUMNS는 모듈 상수 문자열뿐이다.',
+     [('spec-studio', 'packages/store/src/publish-record.ts', 104, 'INSERT INTO publish_record (${COLUMNS})')]),
+    ('FP', 'spec-studio migrate-14-15의 DROP TABLE obj는 트랜잭션 안 복사→삭제→개명이다',
+     'obj_new로 복사한 뒤 DROP TABLE obj, legacy_alter_table로 RENAME. foreign_keys=OFF 상태에서 하고, 실패하면 롤백된다.',
+     [('spec-studio', 'packages/store/schema/migrate-14-15.sql', 69, 'DROP TABLE obj;'),
+      ('spec-studio', 'packages/store/schema/migrate-14-15.sql', 22, 'PRAGMA foreign_keys = OFF;')]),
+    ('FP', 'spec-studio savePublishRecord의 upsert 뒤 SELECT는 트랜잭션 밖이다',
+     '단일 연결(node:sqlite DatabaseSync)에서 바로 뒤 SELECT는 자기 쓰기를 읽는다. 재시작 사이 중복을 막는 것은 UNIQUE(target, idem_key)다.',
+     [('spec-studio', 'packages/store/src/publish-record.ts', 101, 'export function savePublishRecord(db: DatabaseSync, input: PublishRecordInput): PublishRecord {')]),
+    ('FP', 'sqlite-graph-mcp schema_version이 NULL이면 재빌드를 건너뛴다 — 오탐',
+     '0.1.0부터 생성/색인 때 setMetaIfEmpty(\'schema_version\')로 박으므로(123), 키가 없는 graph_meta는 정상 경로에서 나오지 않는다. CHANGELOG 0.2.0도 "stored schema_version is older"면 재빌드라고 적는다.',
+     [('sqlite-graph-mcp', 'src/db.ts', 114, 'if (existingVersion !== null && existingVersion !== SCHEMA_VERSION) {'),
+      ('sqlite-graph-mcp', 'src/db.ts', 123, "this.setMetaIfEmpty('schema_version', SCHEMA_VERSION);")]),
+    ('FP', 'sqlite-graph-mcp 버전 불일치 시 DROP 4테이블은 파생 데이터 재색인 전제다',
+     '그래프는 인덱서가 다시 채우는 파생물이라는 주석과 함께 전체를 버리고 SCHEMA를 다시 실행한다(118~119).',
+     [('sqlite-graph-mcp', 'src/db.ts', 118, 'DROP TABLE IF EXISTS nodes_fts; DROP TABLE IF EXISTS edges;')]),
+    ('FP', 'harness-bench scripts/export-selection-graph.mjs의 SELECT는 읽기 전용 내보내기다',
+     'sqlite-graph-mcp이 만든 DB를 읽어 JSON으로 내보내는 운영 스크립트다.',
+     [('harness-bench', 'scripts/export-selection-graph.mjs', 41, "SELECT id,path FROM nodes WHERE kind='file' AND path IS NOT NULL ORDER BY path")]),
+    ('FP', 'ballroom listRooms·listAgents는 LIMIT이 없다 — 방·에이전트 수가 작다',
+     '단일 오너의 방·에이전트 목록이라 LIMIT 없이 전체를 읽는 게 맞다.',
+     [('ballroom', 'src/ballroom.ts', 179, 'SELECT * FROM rooms ORDER BY created_at ASC')]),
+    ('FP', 'damon-agent-core projects 등 목록 조회도 LIMIT이 없다',
+     '프로젝트·디바이스 목록은 소수이고, 세션 목록은 list_sessions_paged가 LIMIT을 건다.',
+     [('damon-agent-core', 'src/store.rs', 2516, 'FROM projects ORDER BY created_at, id')]),
+]
+_norm_ws = lambda s: re.sub(r'\s+', ' ', s).strip()
+_CITE_ROWS = []
+_CITE_BAD = 0
+_EVID_BAD = 0
+_VERDICTS = collections.Counter()
+for _v, _title, _note, _cites in CANDIDATES:
+    _VERDICTS[_v] += 1
+    for _repo, _rel, _line, _tok in _cites:
+        _ok = False
+        _ev = ''
+        if ('%s/%s' % (_repo, _rel)) in set(f'{k[0]}/{k[1]}' for k in TEXTS) or (ROOT / _repo / _rel).is_file():
+            _p = ROOT / _repo / _rel
+            if _p.is_file():
+                _fl = _p.read_text(encoding='utf-8-sig', errors='replace').split('\n')
+                if 1 <= _line <= len(_fl):
+                    _ev = _fl[_line - 1].strip()
+                    _ok = _norm_ws(_tok) in _norm_ws(_ev)
+        if not _ok:
+            _CITE_BAD += 1
+        _CITE_ROWS.append((_repo, _rel, _line, _ok))
+        if not _ev:
+            _EVID_BAD += 1
+print(f'[CAND-TOTAL] {len(CANDIDATES)} candidates | P1 {_VERDICTS["P1"]} P2 {_VERDICTS["P2"]} P3 {_VERDICTS["P3"]} FP {_VERDICTS["FP"]}')
+for _i, (_v, _title, _note, _cites) in enumerate(CANDIDATES, 1):
+    _r, _rel, _ln, _tok = _cites[0]
+    _fl = (ROOT / _r / _rel).read_text(encoding='utf-8-sig', errors='replace').split('\n')
+    _ev = _fl[_ln - 1].strip() if 1 <= _ln <= len(_fl) else 'MISSING'
+    print(f'[CAND] {_i:02d} {_v} {_title} :: {_r}/{_rel}:{_ln} | {_ev[:110]}')
+print(f'[CITE] total {len(_CITE_ROWS)} unique {len(set(_CITE_ROWS))} bad {_CITE_BAD}')
+print(f'[EVIDENCE] {len(_CITE_ROWS) - _EVID_BAD}/{len(_CITE_ROWS)} ok')
+
+# ===== 7) 지표 어설션 [CHECK] =====
+_CHECK = []
+
+
+def check(name, cond):
+    _CHECK.append((name, bool(cond)))
+
+
+check('scope.pinned', len(REPOS) == 29 and not bad_pin)
+check('scope.tracked', tracked_total == 2958 and len(TEXTS) == 2563)
+check('scope.code', len(CODE) == 1395 and len(ANALYSIS) == 1312 and code_lines_total == 298487 and NORM_LINES_TOTAL == 234832)
+check('sql.repos', SQL_REPOS == ['agent-lounge', 'ballroom', 'damon-agent-core', 'harness-bench', 'spec-studio', 'sqlite-graph-mcp'])
+check('sql.no_sql_repos', len(NO_SQL_REPOS) == 23 and 'streamscope' in NO_SQL_REPOS and 'Classy' in NO_SQL_REPOS)
+check('sql.files', len(SQL_FILES) == 18 and SQL_FILE_LINES == 1993)
+check('sql.files_split', sum(1 for k in SQL_FILES if k[0] == 'agent-lounge') == 8 and sum(1 for k in SQL_FILES if k[0] == 'spec-studio') == 10)
+check('sql.literals', len(LITERALS) == 1016 and LIT_BUCKET['prod'] == 696 and LIT_BUCKET['test'] == 315 and LIT_BUCKET['script'] == 5)
+check('sql.statements', len(STMTS) == 1201)
+check('sql.kind.select', FAM_TOTAL['dml_SELECT'] == 473 and FAM_TOTAL['dml_INSERT'] == 216 and FAM_TOTAL['dml_UPDATE'] == 128 and FAM_TOTAL['dml_DELETE'] == 60 and FAM_TOTAL['dml_VACUUM'] == 2)
+check('sql.kind.ddl', FAM_TOTAL['ddl_table'] == 110 and FAM_TOTAL['ddl_index'] == 69 and FAM_TOTAL['ddl_unique_index'] == 12 and FAM_TOTAL['ddl_virtual_table'] == 8 and FAM_TOTAL['ddl_trigger'] == 3 and FAM_TOTAL['ddl_alter'] == 52 and FAM_TOTAL['ddl_drop'] == 9)
+check('sql.kind.dml.with', FAM_TOTAL['dml_WITH'] == 1)
+check('sql.placeholders', FLAG_TOTAL['ph_q'] == 562 and PH['q_occ'] == 1448 and FLAG_TOTAL['ph_at'] == 2 and PH['at_occ'] == 14 and PH['named_dollar'] == 0)
+check('sql.interp', FLAG_TOTAL['interp'] == 67 and FLAG_TOTAL['interp@prod'] == 45)
+check('sql.select_star', FLAG_TOTAL['select_star'] == 98 and FLAG_TOTAL['select_star@prod'] == 91)
+check('sql.no_limit', FLAG_TOTAL['no_limit'] == 429 and FLAG_TOTAL['no_limit@prod'] == 236 and FLAG_TOTAL['single_lookup'] == 191)
+check('sql.has_limit.prod', FLAG_TOTAL['has_limit@prod'] == 38)
+check('repo.agent-lounge.stmts', LIT_BY_REPO['agent-lounge']['st_dml_SELECT'] == 183 and LIT_BY_REPO['agent-lounge']['st_dml_INSERT'] == 60 and LIT_BY_REPO['agent-lounge']['st_dml_UPDATE'] == 68 and LIT_BY_REPO['agent-lounge']['st_dml_DELETE'] == 30)
+check('repo.ballroom.stmts', LIT_BY_REPO['ballroom']['st_dml_SELECT'] == 52 and LIT_BY_REPO['ballroom']['st_ddl_table'] == 9)
+check('repo.damon.stmts', LIT_BY_REPO['damon-agent-core']['st_dml_SELECT'] == 62 and LIT_BY_REPO['damon-agent-core']['st_ddl_alter'] == 22 and LIT_BY_REPO['damon-agent-core']['st_pragma_user_version'] == 18 and LIT_BY_REPO['damon-agent-core']['st_dml_VACUUM'] == 1)
+check('repo.harness.stmts', LIT_BY_REPO['harness-bench']['st_dml_SELECT'] == 4 and LIT_BY_REPO['harness-bench']['st_ddl_table'] == 1)
+check('repo.spec.stmts', LIT_BY_REPO['spec-studio']['st_dml_SELECT'] == 131 and LIT_BY_REPO['spec-studio']['st_dml_INSERT'] == 100 and LIT_BY_REPO['spec-studio']['st_ddl_alter'] == 15 and LIT_BY_REPO['spec-studio']['st_dml_VACUUM'] == 1)
+check('repo.graph.stmts', LIT_BY_REPO['sqlite-graph-mcp']['st_dml_SELECT'] == 41 and LIT_BY_REPO['sqlite-graph-mcp']['st_ddl_trigger'] == 3 and LIT_BY_REPO['sqlite-graph-mcp']['st_dml_INSERT'] == 5 and sum(v for k, v in LIT_BY_REPO['sqlite-graph-mcp'].items() if k.startswith('st_')) == 64)
+check('schema.tables', TOT_T == 71 and TOT_V == 4 and TOT_I == 79 and TOT_G == 9 and TOT_FK == 43)
+check('schema.index.kinds', TOT_U == 14 and TOT_P == 11 and TOT_C == 52)
+check('schema.on_delete', dict(OD_TOTAL) == {'CASCADE': 23, 'NO ACTION': 5, 'RESTRICT': 13, 'SET NULL': 2})
+check('schema.fk_no_index', TOT_UN == 8 and TOT_PO == 2)
+check('schema.spec', len(SCHEMA_INFO['spec-studio']['reg']) == 20 and len(SCHEMA_INFO['spec-studio']['virt']) == 2 and len(SCHEMA_INFO['spec-studio']['idx']) == 30 and SCHEMA_INFO['spec-studio']['trig'] == 6 and len(SCHEMA_INFO['spec-studio']['fk']) == 23)
+check('schema.agent-lounge', len(SCHEMA_INFO['agent-lounge']['reg']) == 20 and len(SCHEMA_INFO['agent-lounge']['idx']) == 21 and len(SCHEMA_INFO['agent-lounge']['fk']) == 16 and len(SCHEMA_INFO['agent-lounge']['uncovered']) == 5 and len(SCHEMA_INFO['agent-lounge']['partial_only']) == 1)
+check('schema.ballroom', len(SCHEMA_INFO['ballroom']['reg']) == 9 and len(SCHEMA_INFO['ballroom']['idx']) == 13 and len(SCHEMA_INFO['ballroom']['fk']) == 0)
+check('schema.graph', len(SCHEMA_INFO['sqlite-graph-mcp']['reg']) == 3 and len(SCHEMA_INFO['sqlite-graph-mcp']['virt']) == 1 and len(SCHEMA_INFO['sqlite-graph-mcp']['fk']) == 2 and len(SCHEMA_INFO['sqlite-graph-mcp']['uncovered']) == 0)
+check('schema.harness', len(SCHEMA_INFO['harness-bench']['reg']) == 1 and len(SCHEMA_INFO['harness-bench']['idx']) == 1)
+check('schema.damon', len(SCHEMA_INFO['damon-agent-core']['reg']) == 18 and len(SCHEMA_INFO['damon-agent-core']['virt']) == 1 and len(SCHEMA_INFO['damon-agent-core']['idx']) == 9 and len(SCHEMA_INFO['damon-agent-core']['uncovered']) == 0)
+check('schema.fk_noidx.spec', SCHEMA_INFO['spec-studio']['uncovered'] == [('doc', 'screen_id', 'obj', 'SET NULL'), ('proposal_op', 'target_obj', 'obj', 'RESTRICT'), ('publish_record', 'screen_id', 'obj', 'SET NULL')])
+check('schema.fk_noidx.al', [x[0] + '.' + x[1] for x in SCHEMA_INFO['agent-lounge']['uncovered']] == ['invites.room_id', 'join_requests.room_id', 'owner_reads.room_id', 'sessions.room_id', 'upgrade_tickets.workspace_id'])
+check('mig.al_drift0', AL_DRIFT == 0 and len(_sa[0]) == 20 and len(_sa[2]) == 21)
+check('mig.ss_drift0', len(_ss_f) == 58 and sorted(_ss_f) == sorted(_ss_m) and not _ss_diff and sum(1 for k in _ss_f if k[0] == 'trigger') == 6)
+check('mig.ss_partial_uv', PARTIAL_UV == 17 and PARTIAL_HAS_PR is False and len(PARTIAL_TABLES) == 7 and _ok_stmts == 25)
+check('mig.ss_chain_fk_on', _ss_mig.execute('PRAGMA foreign_keys').fetchone()[0] == 1 and _ss_mig.execute('PRAGMA user_version').fetchone()[0] == 17)
+check('pragma.names', {k: len(v) for k, v in PRAGMA_SITES.items()} == {'user_version': 23, 'table_info': 10, 'foreign_keys': 13, 'busy_timeout': 5, 'journal_mode': 5, 'synchronous': 2, 'legacy_alter_table': 2, 'wal_checkpoint': 1})
+check('pragma.journal_mode', sorted(set(PRAGMA_SITES['journal_mode'])) == ['agent-lounge/runtime/node-sqlite.ts:70', 'ballroom/src/db.ts:198', 'damon-agent-core/src/store.rs:511', 'spec-studio/packages/store/schema/schema.sql:7', 'sqlite-graph-mcp/src/db.ts:109'])
+check('pragma.synchronous', sorted(set(PRAGMA_SITES['synchronous'])) == ['spec-studio/packages/store/schema/schema.sql:10', 'sqlite-graph-mcp/src/db.ts:111'])
+check('pragma.wal_checkpoint', sorted(set(PRAGMA_SITES['wal_checkpoint'])) == ['sqlite-graph-mcp/src/db.ts:128'])
+check('tx.counts', TX_CNT['agent-lounge']['batch'] == 22 and TX_CNT['ballroom']['immediate'] == 15 and TX_CNT['damon-agent-core']['transaction'] == 7 and TX_CNT['spec-studio']['transaction'] == 8 and TX_CNT['harness-bench']['transaction'] == 1 and TX_CNT['sqlite-graph-mcp']['transaction'] == 1)
+check('tx.damon_immediate_zero', TX_CNT['damon-agent-core']['immediate'] == 0)
+check('ddl.add_column', collections.Counter(s.split('/')[0] for s in set(DDL_SITES['ADD COLUMN'])) == {'agent-lounge': 30, 'damon-agent-core': 20, 'spec-studio': 15})
+check('ddl.drop_column', len(set(DDL_SITES['DROP COLUMN'])) == 2 and all(s.startswith('damon-agent-core/') for s in set(DDL_SITES['DROP COLUMN'])))
+check('ddl.drop_table', len(set(DDL_SITES['DROP TABLE'])) == 7)
+check('cand.total', len(CANDIDATES) == 40 and _VERDICTS['P2'] == 2 and _VERDICTS['P3'] == 17 and _VERDICTS['FP'] == 21 and _VERDICTS['P1'] == 0)
+check('cand.cite', _CITE_BAD == 0 and _EVID_BAD == 0 and len(_CITE_ROWS) == 82)
+check('cand.verdict_rows', len(_VERDICTS) == 3)
+# 파서 회귀 방지 픽스처
+check('fix.sql_lead.pos', bool(SQL_LEAD.match('SELECT id FROM t WHERE a = ?')) and bool(SQL_LEAD.match('  PRAGMA journal_mode = WAL')) and bool(SQL_LEAD.match('CREATE UNIQUE INDEX IF NOT EXISTS x ON t(a)')))
+check('fix.sql_lead.neg', not SQL_LEAD.match('drop index') and not SQL_LEAD.match('DELETE') and not SQL_LEAD.match('select') and not SQL_LEAD.match('With agents'))
+check('fix.split_stmts', split_stmts("PRAGMA a=1; SELECT ';' FROM t; -- x;\n DELETE FROM t") == ['PRAGMA a=1', "SELECT ';' FROM t", 'DELETE FROM t'])
+check('fix.vacuum_lead', bool(SQL_LEAD.match("VACUUM INTO ?1")) and bool(SQL_LEAD.match("VACUUM INTO '${path}'")) and FAM_TOTAL['dml_VACUUM'] == 2)
+check('fix.strip_comment', _strip_lead_comment('-- c\n-- d\nSELECT 1 FROM t') == 'SELECT 1 FROM t')
+check('fix.trigger_split', len(split_stmts('CREATE TRIGGER t AFTER UPDATE ON x BEGIN DELETE FROM y WHERE id = old.id; INSERT INTO z VALUES(new.id); END; SELECT 1 FROM x')) == 2)
+check('fix.trigger_split.single', split_stmts('CREATE TRIGGER au AFTER UPDATE ON n BEGIN INSERT INTO f VALUES (1); INSERT INTO f VALUES (2); END;')[0].rstrip().upper().endswith('END'))
+def _ss_fixture():
+    c = sqlite3.connect(':memory:')
+    c.executescript('CREATE TABLE a (id INTEGER PRIMARY KEY); CREATE INDEX ai ON a(id); CREATE TABLE b (id INTEGER PRIMARY KEY, v TEXT); CREATE TRIGGER bt AFTER INSERT ON b BEGIN UPDATE b SET v = 1 WHERE id = new.id; END;')
+    s1 = _ss_struct(c)
+    c.executescript('ALTER TABLE b ADD COLUMN w TEXT')
+    s2 = _ss_struct(c)
+    return len(s1), s1 != s2, sorted(k[0] for k in s1).count('trigger')
+_fx = _ss_fixture()
+check('fix.ss_struct_cursor', _fx[0] == 4 and _fx[1] and _fx[2] == 1)
+check('fix.concat_gap', bool(CONCAT_GAP.match(' + COLUMNS + ')) and not CONCAT_GAP.match(' + f(x) + '))
+check('fix.js_strings', [s for _a, _b, s in _js_strings("const a = 'SELECT * FROM t'; // 'x'\nconst b = `INSERT INTO t VALUES (${v})`;")] == ['SELECT * FROM t', 'INSERT INTO t VALUES (${v})'])
+check('fix.rs_strings', [s for _a, _b, s in _rs_strings('let q = "SELECT 1 FROM t"; // "no"\nlet r = r#"PRAGMA x"#;')] == ['SELECT 1 FROM t', 'PRAGMA x'])
+check('fix.py_strings', [s for _a, _b, s in _py_strings('a = "DELETE FROM t"  # "no"\nb = \'\'\'UPDATE t SET x=1\'\'\'')] == ['DELETE FROM t', 'UPDATE t SET x=1'])
+check('fix.fk_partial', SCHEMA_INFO['spec-studio']['partial_only'] == [('obj', 'project_id', 'project', 'RESTRICT')])
+print(f'[CHECK-TOTAL] {sum(1 for _, ok in _CHECK if ok)}/{len(_CHECK)} True' + (f' | FAILED {[n for n, ok in _CHECK if not ok]}' if any(not ok for _, ok in _CHECK) else ''))
+```
+
+## 3. 코퍼스와 SQL 모집단 — 29곳 중 6곳, 23곳은 SQL 0
+
+출발점은 EP 72와 같은 1,395파일 코퍼스입니다. 29개 리포의 기본 브랜치 HEAD SHA를 고정하고(29/29 일치), 벤더 출력(`dist`·`coverage`·`node_modules`·`target`·`.min.js`·`public/app/assets/`, `Classy`의 vendored WebRTC 2파일)을 뺀 비벤더 항목 2,741개(파일 2,725·서브모듈 16) 가운데 바이너리를 뺀 텍스트 2,563파일, 코드 1,395파일(298,487줄·원본 12,008,007바이트)을 읽습니다. 그중 SQL 문자열을 스캔하는 모집단은 **JS/TS 1,092 + Rust 140 + Python 80 = 1,312파일**입니다.
+
+SQL을 실제로 쓰는 리포는 **6곳**이고 나머지 **23곳은 SQL 문장 0**입니다. 아래 모집단 표는 29곳 전수입니다 — SQL이 없는 곳까지 적어야 "6곳만 골라 봤다"는 의심을 지울 수 있기 때문입니다. SQL 판정은 의존성 매니페스트나 `.sql` 파일만 보지 않고 코드 문자열 안의 SQL 문장 구조(§2의 3번 규칙)로 했습니다. 매니페스트만 보면 내장 `node:sqlite`를 쓰는 `spec-studio`를 놓치고, 문자열만 느슨하게 보면 `streamscope/src/faults.ts:117`의 라벨 `"drop index"`가 SQL로 잡힙니다.
+
+| 리포 | HEAD | SQL | 드라이버 | 테이블(+FTS) | 인덱스 | FK | 트리거 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `Classy` | `eb87864` | 없음 | — | — | — | — | — |
+| `agent-ball` | `95bc496` | 없음 | — | — | — | — | — |
+| `agent-eye` | `dc86884` | 없음 | — | — | — | — | — |
+| `agent-lounge` | `8aa0edd` | **사용** | node:sqlite · D1 · pg | 20 | 21 | 16 | 0 |
+| `agent-ui-guard` | `86d511f` | 없음 | — | — | — | — | — |
+| `agentleak` | `e6c19f5` | 없음 | — | — | — | — | — |
+| `assignment-map` | `973d3da` | 없음 | — | — | — | — | — |
+| `ballroom` | `a5b54f1` | **사용** | better-sqlite3 | 9 | 13 | 0 | 0 |
+| `confluence-export-desktop` | `4b1e054` | 없음 | — | — | — | — | — |
+| `confluence-studio` | `f5e750d` | 없음 | — | — | — | — | — |
+| `damon-agent-core` | `236f041` | **사용** | rusqlite + tokio-rusqlite | 18+1 | 9 | 2 | 0 |
+| `damon-chat-desk` | `bbf0d74` | 없음 | — | — | — | — | — |
+| `developjik` | `5e31dbd` | 없음 | — | — | — | — | — |
+| `developjik-bootcamp-archives` | `adce651` | 없음 | — | — | — | — | — |
+| `developjik-examy-archives` | `99fe03b` | 없음 | — | — | — | — | — |
+| `developjik.dev` | `9d5fb03` | 없음 | — | — | — | — | — |
+| `harness-bench` | `00d4c26` | **사용** | better-sqlite3(+JSONL) | 1 | 1 | 0 | 0 |
+| `homebrew-tap` | `a12e9e9` | 없음 | — | — | — | — | — |
+| `ksponco-goldentime` | `ca9ab73` | 없음 | — | — | — | — | — |
+| `livesay` | `d2d3ccf` | 없음 | — | — | — | — | — |
+| `mcp-dual` | `04d2c82` | 없음 | — | — | — | — | — |
+| `notify-action-hub` | `59c230f` | 없음 | — | — | — | — | — |
+| `plugin` | `8ce937e` | 없음 | — | — | — | — | — |
+| `plugin-tools` | `824245d` | 없음 | — | — | — | — | — |
+| `proofshot` | `f5bb449` | 없음 | — | — | — | — | — |
+| `skelekit` | `9743580` | 없음 | — | — | — | — | — |
+| `spec-studio` | `6cebcbd` | **사용** | node:sqlite | 20+2 | 30 | 23 | 6 |
+| `sqlite-graph-mcp` | `45db35b` | **사용** | better-sqlite3 | 3+1 | 5 | 2 | 3 |
+| `streamscope` | `cab5e71` | 없음 | — | — | — | — | — |
+
+표의 테이블·인덱스·FK·트리거는 소스의 DDL을 SQLite 3.46.1 인메모리 DB에 그대로 올려 `sqlite_master`와 `PRAGMA`로 읽은 **실행값**입니다(그림자 테이블 제외). `.sql` 파일은 `agent-lounge/worker/migrations/` 8개(0001~0008, 103·27·10·11·104·16·11·18줄)와 `spec-studio/packages/store/schema/` 8개(`schema.sql` 461줄·`schema-v2.sql` 50줄·`migrate-11-12`~`16-17` 6개) + `spec-studio/packages/store/test/fixtures/` 2개(`schema-v14.sql` 438·`schema-v15.sql` 456줄)로 **18개 1,993줄**입니다.
+
+## 4. SQL 문장 인벤토리 — 리터럴 1,016 → 문장 1,201
+
+코드 문자열에서 뽑은 SQL 리터럴은 **1,016개**(프로덕션 696·테스트 315·스크립트 5)이고, 한 리터럴에 여러 문장이 든 DDL 블록·다문장 실행을 `;`로 나눈 문장은 **1,201개**입니다. SQLite 트리거(`BEGIN … END`)는 본문 `;`에서 자르지 않고 `END;`에서만 자릅니다. 테스트가 315리터럴로 적지 않은 몫을 차지합니다 — `spec-studio`는 계약 시험이 스키마를 직접 조회하고(`packages/store/test/*.ts`), `sqlite-graph-mcp`·`damon-agent-core`도 SQL을 단언에 씁니다. 운영 코드만 보려면 프로덕션 열을 보면 됩니다.
+
+| 리포 | 리터럴 (프로덕션/테스트/기타) | 문장 | SELECT | INSERT | UPDATE | DELETE | DDL (TABLE·INDEX·UNIQ·VIRTUAL·TRIGGER·ALTER·DROP) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `agent-lounge` | 433 (353/80/0) | 446 | 183 | 60 | 68 | 30 | 40·34·8·0·0·15·1 |
+| `damon-agent-core` | 205 (184/21/0) | 294 | 62 | 40 | 40 | 22 | 47·19·0·6·0·22·1 |
+| `spec-studio` | 244 (55/186/3) | 292 | 131 | 100 | 6 | 6 | 10·0·1·1·0·15·4 |
+| `ballroom` | 77 (70/7/0) | 98 | 52 | 10 | 13 | 1 | 9·10·3·0·0·0·0 |
+| `sqlite-graph-mcp` | 51 (30/21/0) | 64 | 41 | 5 | 1 | 1 | 3·5·0·1·3·0·3 |
+| `harness-bench` | 6 (4/0/2) | 7 | 4 | 1 | 0 | 0 | 1·1·0·0·0·0·0 |
+| **합계** | **1,016 (696/315/5)** | **1,201** | **473** | **216** | **128** | **60** | **110·69·12·8·3·52·9** |
+
+읽을 점은 넷입니다.
+
+- **DML은 SELECT 473(39.4%)이 가장 많고, WITH는 1문장**뿐입니다. 그 하나가 `sqlite-graph-mcp` `src/query.ts`의 재귀 CTE `walk`입니다. `VACUUM INTO`는 2문장 — `damon-agent-core` `src/store.rs:4464`의 `VACUUM INTO ?1`(바인딩)과 `spec-studio/packages/store/src/sqlite-store.ts:635`의 경로 보간입니다. `INSERT 216` 중 100이 `spec-studio`(테스트 데이터 삽입 포함), 60이 `agent-lounge`입니다. `sqlite-graph-mcp`의 `nodes_fts` 트리거 3개는 본문 INSERT 4개를 품은 채 `CREATE TRIGGER` 1문장씩으로 셌습니다.
+- **DDL 263문장(110+69+12+8+3+52+9) 중 절반 이상이 코드 안의 DDL 문자열**입니다(`agent-lounge` `core/schema.ts` 40테이블·34+8 인덱스, `sqlite-graph-mcp` `src/db.ts` 3테이블·5인덱스·3트리거, `ballroom` `src/db.ts` 9테이블·13인덱스, `damon-agent-core` `src/store.rs`의 초기 배치·버전별 `CREATE`). `.sql` 파일 18개는 `agent-lounge` 10테이블(0001 9 + 0004 1 등)·`spec-studio` `schema.sql` 20테이블·30인덱스·6트리거의 정본입니다.
+- **ALTER TABLE 52문장은 세 곳에만** 있습니다 — `agent-lounge` 15(`0005_multi_room.sql` 10 + `0007_agent_state.sql` 5, `core/schema.ts` `addedColumns()` 15개 DDL 문자열이 별도), `spec-studio` 15(마이그레이션 파일), `damon-agent-core` 22(컬럼 존재 확인 후 ALTER). 65줄에 걸쳐 `ALTER TABLE ADD COLUMN`이 있습니다.
+- **DROP은 9문장**입니다 — `sqlite-graph-mcp` 버전 불일치 재빌드 4테이블(`src/db.ts:118`·`:119`), `spec-studio` 11-12 `publish_record`·14-15 `obj_new` 재빌드(`migrate-11-12.sql:45`·`migrate-14-15.sql:12`·`:69`), FTS5 프로브(`src/schema.ts:60`), `damon-agent-core` v4 `messages_fts` 재생성(`src/store.rs:904`). `DROP COLUMN`은 `damon-agent-core` 2줄(`src/store.rs:832`·`:835`)뿐입니다.
+
+## 5. 바인딩·보간·SELECT *·LIMIT
+
+**값은 거의 전부 바인딩된다.** SQL 문장 1,201개 중 `?`/`?N` 플레이스홀더를 쓰는 문장이 **562개**, 자리는 **1,448개**입니다. `@name`(better-sqlite3 명명 파라미터)은 2문장 14자리(`harness-bench/src/store.ts`의 `@id`·`@repo_name`…, `sqlite-graph-mcp/src/db.ts`의 `@key`…), `$name`(Postgres 명명)은 0입니다. 리포별 `?` 문장은 `agent-lounge` 275·`damon-agent-core` 125·`ballroom` 75·`spec-studio` 68·`sqlite-graph-mcp` 18·`harness-bench` 1입니다. `VACUUM INTO ?1`(`damon-agent-core/src/store.rs:4464`)도 바인딩으로 셉니다. `damon-agent-core`는 rusqlite의 `?1` 번호 파라미터를 써서 위 플래그에 `?`와 같이 잡힙니다.
+
+**보간 67문장(프로덕션 45) 중 66문장(프로덕션 44)이 구조이고, 값 보간은 1건이다.** 템플릿(`${…}`)이나 문자열 연결(`+`)로 SQL 텍스트를 만드는 문장을 하나씩 열어 보면 — ① 플레이스홀더 목록(`IN (${ids.map(() => '?').join(',')})`, `agent-lounge/core/service.ts:2081`·`:2099`, `sqlite-graph-mcp/src/db.ts:241`, `sqlite-graph-mcp/src/query.ts:215`) ② 고정 컬럼명 상수(`UPDATE rooms SET ${col}=?`, `agent-lounge/core/service.ts:1177`, `MSG_COLS`·`this.visibleSql` 4곳) ③ `spec-studio` `publish-record.ts:104`의 `COLUMNS` 상수 ④ `sqlite-graph-mcp/src/diff.ts:89`의 방향별 컬럼명(`s.key`/`d.key`) ⑤ `agent-lounge/core/schema.ts`의 방언별 타입 `${ts}`(INTEGER/BIGINT) — 값이 들어가는 곳은 이 66문장 중 0건입니다. 남은 1건이 **값 보간**: `spec-studio/packages/store/src/sqlite-store.ts:635`의 `VACUUM INTO '${path…}'`으로, 파일 경로를 작은따옴표 이스케이프(`'` → `''`)해 붙입니다. SQLite는 `VACUUM INTO`에 바인드 파라미터를 허용하므로(같은 코퍼스 `damon-agent-core/src/store.rs:4464`가 `VACUUM INTO ?1`로 씀) 이스케이프 대신 `?` 바인딩으로 바꿀 수 있습니다. `runtime/pg.ts:23`의 `toPgParams`는 `?` → `$n` 변환에서 작은따옴표 리터럴과 `--` 주석을 건너뜁니다. 스캐너 최초 실행에서 SQL로 잡힌 유일한 거짓 양성은 `streamscope/src/faults.ts:117`의 문자열 라벨 `"drop index"`였고, 문장 구조 규칙으로 걸러 0건이 됐습니다.
+
+**`SELECT *` 98문장(프로덕션 91)은 리포 성격을 그대로 보여 줍니다.** `agent-lounge` 47·`ballroom` 31·`sqlite-graph-mcp` 11·`spec-studio` 9이고 `damon-agent-core`만 0입니다(Rust 쪽은 컬럼을 명시하는 `SELECT id, session_id, role, data` 식). `sqlite-graph-mcp`의 `nodeById`/`nodeByKey`/`filterNodes`는 `content`·`terms`까지 통째로 읽어 JSON을 푸는데, 그래프 노드가 수천 개면 괜찮지만 수만 개면 `content`를 뺀 컬럼 목록이 낫습니다.
+
+**LIMIT 없는 SELECT는 프로덕션 236문장인데, 대부분은 결함이 아니다.** 프로덕션 SELECT 274개 중 LIMIT이 있는 문장은 38개뿐이고 236개가 LIMIT이 없습니다. 스크립트가 HEURISTIC으로 나눈 "단건 조회 추정"(WHERE + `= ?`, LIKE·IN·정렬·집계 없음)이 148개(`SELECT * FROM rooms WHERE room = ?`, `WHERE id = ?`, `WHERE seq = ?`…)이고, 남은 88개가 목록·집계 후보입니다. 88개를 읽어 보면 `COUNT(*)`·`MAX(seq)` 집계, `GROUP BY` 롤업, `listRooms`/`listAgents`/`listApprovals` 같은 소수 목록이 대부분입니다. **실제로 고칠 후보는 둘**입니다 — `spec-studio/packages/store/src/sqlite-store.ts:998`의 `SELECT * FROM op_log`(LIMIT 없음)와 그 아래 `:1002` 루프가 행마다 `:1007` `SELECT seq FROM op_log … json_extract(payload,'$.revertedSeq') = ?`를 다시 실행하는 `#findAdoptable`(P3), `sqlite-graph-mcp/src/query.ts:285`가 `LIMIT` 없이 전체 매치를 읽고 `predicate.limit`를 JS `slice`로 자르는 `filterNodes`(P3)입니다.
+
+## 6. 스키마 지도 — 테이블 71·인덱스 79·트리거 9·FK 43
+
+6개 스키마 DDL을 SQLite 3.46.1에 그대로 실행해 읽은 값입니다. 인덱스는 `CREATE INDEX`·`CREATE UNIQUE INDEX` 문이 있는 명시 인덱스만 셉니다(PK·UNIQUE 제약의 자동 인덱스 `sqlite_autoindex_*` 제외).
+
+| 리포 | 테이블 (+FTS5) | 인덱스 (고유·부분·복합) | 트리거 | FK | ON DELETE 분포 | FK 색인 없음 / 부분만 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `spec-studio` | 20 (+2) | 30 (7·5·21) | 6 | 23 | CASCADE 7 · RESTRICT 13 · SET NULL 2 · NO ACTION 1 | **3** / 1 |
+| `agent-lounge` | 20 | 21 (4·4·12) | 0 | 16 | CASCADE 13 · NO ACTION 3 | **5** / 1 |
+| `ballroom` | 9 | 13 (3·2·11) | 0 | **0** | — | 0 / 0 |
+| `damon-agent-core` | 18 (+1) | 9 (0·0·6) | 0 | 2 | CASCADE 1 · NO ACTION 1 | 0 / 0 |
+| `sqlite-graph-mcp` | 3 (+1) | 5 (0·0·2) | 3 | 2 | CASCADE 2 | 0 / 0 |
+| `harness-bench` | 1 | 1 (0·0·0) | 0 | 0 | — | 0 / 0 |
+| **합계** | **71 (+4)** | **79 (14·11·52)** | **9** | **43** | **CASCADE 23 · RESTRICT 13 · NO ACTION 5 · SET NULL 2** | **8** / **2** |
+
+- **`spec-studio`가 스키마 밀도 1위**입니다. 테이블 20개·인덱스 30개·트리거 6개·FK 23개. 트리거는 `obj_parent_kind_ins`·`obj_kind_immutable`(kind 불변)·`block_table_guard`·`link_kind_guard_ins`(링크 타입↔노드 kind 계약)·`state_def_screen_guard`·`event_bump`(스레드 `last_seq` 증가)이고, CHECK 제약도 `obj` 하나에 20개 가까이 붙어 있습니다(EP 69가 센 상태 머신 CHECK의 본체). 인덱스 30개 중 부분 인덱스 5개(`obj_kind`·`obj_project` WHERE `deleted_at IS NULL`, `block_sibling` WHERE `state='live'`, `link_queue`, `publish_version`).
+- **`agent-lounge`는 다중 방언의 정본**입니다. `core/schema.ts` 하나에 SQLite용 20테이블·21인덱스와 Postgres용 같은 논리 스키마(`PG_BASE`~`PG_INDEXES`)가 나란히 있고, `worker/migrations/0001~0008.sql`이 SQLite 쪽을 다시 적습니다. FK 16개 중 13개가 CASCADE, 3개가 NO ACTION(레거시 `webhooks.room_id`, `workspaces.owner_id`).
+- **`ballroom`은 테이블 9개·인덱스 13개인데 FK가 0개**입니다. 부분 유니크 인덱스 2개(`events_idem` WHERE `idem_key IS NOT NULL`, `approvals_pending` WHERE `status='pending'`)로 멱등성과 "대기 중 승인 1개"를 DB에 강제하는 한편, `tasks.room`·`events.task_id`·`approvals.task_id`·`grants.task_id`는 참조를 선언하지 않습니다. `src/db.ts:197`에서 `foreign_keys = ON`을 켜지만 **선언된 FK가 없어 그 pragma는 무효**입니다(P3).
+- **`damon-agent-core`는 FTS5 trigram이 핵심**입니다. 테이블 18개(세션·메시지·usage·projects·plan_reviews·mission_*·turns·web_*…)와 가상 테이블 `messages_fts`(trigram), 인덱스 9개 — `messages(session_id, id)`·`usage(session_id, id)`처럼 FK·조회를 같은 복합 인덱스로 덮습니다. FK는 `messages.session_id`(NO ACTION)·`granted_roots.project_id`(CASCADE) 둘뿐이고 둘 다 색인되어 있습니다.
+- **`sqlite-graph-mcp`는 작지만 촘촘합니다.** `nodes`·`edges`·`graph_meta` + FTS5 외부 콘텐츠 테이블 `nodes_fts`(트리거 3개 `ai/ad/au`로 동기화), `edges(src, type)`·`edges(dst, type)`·`edges(type)`·`nodes(kind)`·`nodes(path)` 5인덱스 + `UNIQUE(key)`·`UNIQUE(src,dst,type)` 자동 인덱스. `edges.src/dst` FK 2개 모두 선도 인덱스가 있습니다.
+- **`harness-bench`는 최소형**입니다. `tasks` 1테이블(`id` PK·`repo_name`·`target_commit`·`mined_at`·`payload`)과 `tasks_repo` 1인덱스, FK·트리거 0.
+
+## 7. FK 열과 인덱스 — 색인 없는 FK 열 8개, 부분 인덱스만 2개
+
+SQLite는 자식 테이블 FK 열에 인덱스를 자동으로 만들지 않고, Postgres(D1·pg 어댑터가 붙는 `agent-lounge`)도 하지 않습니다. 부모 행을 지우거나 키를 바꿀 때 자식 테이블 전체를 훑습니다. 스크립트가 `PRAGMA foreign_key_list`의 각 FK 열에 대해 선도 열이 같은 인덱스를 찾아본 결과입니다.
+
+| 리포 | 테이블.열 → 부모 (ON DELETE) | 인덱스 상태 | 줄 |
+| --- | --- | --- | --- |
+| `agent-lounge` | `sessions.room_id` → rooms (CASCADE) | 없음 | `agent-lounge/core/schema.ts:38` |
+| `agent-lounge` | `invites.room_id` → rooms (CASCADE) | 없음 | `agent-lounge/core/schema.ts:44` |
+| `agent-lounge` | `join_requests.room_id` → rooms (CASCADE) | 없음 | `agent-lounge/core/schema.ts:55` |
+| `agent-lounge` | `owner_reads.room_id` → rooms (CASCADE) | 없음(PK는 `owner_id` 선도) | `agent-lounge/core/schema.ts:176` |
+| `agent-lounge` | `upgrade_tickets.workspace_id` → workspaces (CASCADE) | 없음 | `agent-lounge/core/schema.ts:183` |
+| `agent-lounge` | `agents.room_id` → rooms (CASCADE) | 부분만(`agents_live_name` WHERE status IN (unclaimed,active)) | `agent-lounge/core/schema.ts:71` |
+| `spec-studio` | `doc.screen_id` → obj (SET NULL) | 없음(`doc_project`는 project_id 선도) | `spec-studio/packages/store/schema/schema.sql:112` |
+| `spec-studio` | `proposal_op.target_obj` → obj (RESTRICT) | 없음(`proposal_op_target`은 target_block만) | `spec-studio/packages/store/schema/schema.sql:278` |
+| `spec-studio` | `publish_record.screen_id` → obj (SET NULL) | 없음 | `spec-studio/packages/store/schema/schema.sql:359` |
+| `spec-studio` | `obj.project_id` → project (RESTRICT) | 부분만(`obj_project` WHERE deleted_at IS NULL) | `spec-studio/packages/store/schema/schema.sql:37` |
+
+- **방 삭제 한 번이 `agent-lounge`에서 6개 자식 테이블을 훑을 수 있습니다.** `deleteRoom`(`core/service.ts`)이 `DELETE FROM rooms WHERE id=?`를 실행하면 CASCADE가 `sessions`·`invites`·`join_requests`·`owner_reads`·`agents`·`messages`…로 퍼집니다. `messages`는 PK(room_id, seq)가, `room_members`는 PK(room_id, agent_id)가, `message_attachments`는 `idx_attachments_message(room_id, seq)`가 덮지만 압축된 표 4개와 `owner_reads`는 풀스캔입니다. 지금 방 수·세션 수가 작아 체감이 없지만, D1의 행 읽기 한도 관점에서는 `CREATE INDEX idx_sessions_room ON sessions(room_id)` 같은 한 줄이 맞습니다.
+- **`spec-studio`의 세 열은 주로 RESTRICT/SET NULL 검사**입니다. `obj`는 물리 삭제하지 않고 tombstone만 찍지만(`deleted_at`), `project` 삭제 CASCADE와 `doc.screen_id`·`publish_record.screen_id`의 SET NULL은 obj를 훑습니다. 부분 인덱스 `obj_project`는 `deleted_at IS NULL` 행만 담으므로 tombstone이 쌓인 프로젝트일수록 구멍이 커집니다.
+- **`sqlite-graph-mcp`·`damon-agent-core`는 0건**입니다. `edges.src/dst`는 `edges_src_idx(src, type)`·`edges_dst_idx(dst, type)`가, `messages.session_id`는 `idx_messages_session(session_id, id)`가, `granted_roots.project_id`는 `UNIQUE(project_id, root)`가 덮습니다.
+
+## 8. PRAGMA — 8종 61줄, `synchronous=NORMAL`은 2곳뿐
+
+테스트를 뺀 코드·`.sql`에서 `PRAGMA name`과 `.pragma('name')`을 세면 **8종 61줄**입니다 — `user_version` 23 · `foreign_keys` 13 · `table_info` 10 · `busy_timeout` 5 · `journal_mode` 5 · `legacy_alter_table` 2 · `synchronous` 2 · `wal_checkpoint` 1. 6개 스키마의 연결 설정을 리포별로 맞춰 보면 이렇습니다.
+
+| 리포 | `journal_mode` | `foreign_keys` | `busy_timeout` | `synchronous` | 버전 추적 | 설정 위치 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `sqlite-graph-mcp` | WAL | ON | 미설정(better-sqlite3 기본 5000) | **NORMAL** | `graph_meta.schema_version='2'` | `sqlite-graph-mcp/src/db.ts:109`~`:111` (`wal_checkpoint` `:128`) |
+| `ballroom` | WAL(파일만, `:memory:` 제외) | ON(FK 0개라 무효) | 5000 | 미설정(기본 FULL=2) | 없음 | `ballroom/src/db.ts:196`~`:198` |
+| `spec-studio` | WAL(`schema.sql` 7) | ON(`sqlite-store.ts:213` 매 연결) | 5000(`:214`) | **NORMAL**(`schema.sql:10`, 첫 생성에만) | `PRAGMA user_version=17` | `spec-studio/packages/store/src/sqlite-store.ts:213`~`:214`, `packages/store/schema/schema.sql:7`~`:11` |
+| `agent-lounge` | WAL(node) | ON | 5000 | 미설정(기본 FULL=2) | `meta.schema_version=8` | `agent-lounge/runtime/node-sqlite.ts:70` (한 줄 3종) |
+| `damon-agent-core` | WAL | ON | 5000 | 미설정(기본 FULL=2) | `PRAGMA user_version=11` | `damon-agent-core/src/store.rs:511`~`:513` (매 오픈) |
+| `harness-bench` | 미설정(기본 delete) | 미설정(better-sqlite3 기본 1) | 미설정(기본 5000) | 미설정(기본 FULL=2) | 없음 | 없음(`harness-bench/src/store.ts:121`) |
+
+- **`journal_mode = WAL`은 5곳**(`harness-bench`만 빠짐), **`synchronous = NORMAL`은 2곳**(`sqlite-graph-mcp`·`spec-studio`)뿐입니다. WAL은 DB 파일 헤더에 남아 재오픈에도 유지되지만 `synchronous`는 연결 단위입니다. `spec-studio`의 `synchronous = NORMAL`은 `schema.sql` 안에 있어 **첫 생성 때만** 적용되고, 기존 DB를 다시 열면 `sqlite-store.ts` 생성자는 `foreign_keys`·`busy_timeout`만 걸어 기본 FULL(2)로 돌아갑니다. node:sqlite 3.50.4 실측: 신규 생성 직후 `journal_mode=wal · synchronous=1 · foreign_keys=1 · busy_timeout=5000` → 같은 파일을 생성자 pragma만 걸고 재오픈하면 `wal · 2 · 1 · 5000`입니다(P3). `sqlite-graph-mcp`는 `this.db.pragma('synchronous = NORMAL')`을 매 생성자에서 걸어 이 함정이 없습니다.
+- **`busy_timeout = 5000`은 4곳에서 명시, 2곳은 기본값 의존**입니다. node:sqlite는 기본 `busy_timeout=0`(실측)이라 `agent-lounge`·`spec-studio`가 생성자에서 5000을 거는 것이 필수입니다. better-sqlite3는 기본 5000(`sqlite-graph-mcp`·`ballroom`·`harness-bench`, EP 37 실측)이라 명시가 없어도 됩니다.
+- **`user_version` 23줄 중 18줄이 `damon-agent-core`의 버전별 게이트**입니다 — v1~v11 각 단계가 끝에 `PRAGMA user_version = N`을 씁니다(예: `src/store.rs:807`·`:815`·`:872`·`:885`·`:913`·`:933`·`:971`·`:1000`·`:1028`·`:1080`·`:1102`·`:1126`). `spec-studio`는 11줄(마이그레이션 6파일 각 1줄 + `schema.sql:11` + `schema-v2.sql:6` + `spec-studio/packages/store/src/schema.ts:76` 읽기·`:101` 재읽기).
+- **`legacy_alter_table` 2줄**은 `spec-studio` `migrate-14-15.sql:74`·`:76`의 obj 재빌드에서만 나옵니다(트리거 재해석 방지). `table_info` 10줄 중 8줄은 `spec-studio` 테스트, 1줄은 `agent-lounge/core/migrate.ts`의 `pragma_table_info(?)`.
+
+## 9. 트랜잭션 경계 — 한 번 쓰는 곳과 두 번에 나눠 쓰는 곳
+
+| 리포 | 래퍼 | 호출 수 | 원자성 단위 | 비고 |
+| --- | --- | --- | --- | --- |
+| `agent-lounge` | `this.db.batch([...])` (D1 `batch`, node-sqlite `BEGIN IMMEDIATE`…`COMMIT`, pg `BEGIN`…`COMMIT`) | **22** | 조건부 UPDATE + INSERT + audit을 한 batch | 어댑터 3종이 "batch = 한 트랜잭션" 계약(`core/db.ts`) |
+| `ballroom` | `store.immediate(fn)` (better-sqlite3 `transaction(fn).immediate()`) | **15** | claim·renew·wait·mutate 등 태스크 전이 | `keeper()`는 immediate 없이 `keeperTick` 실행 |
+| `spec-studio` | `transaction(db, fn)` (`BEGIN IMMEDIATE`…`COMMIT`/`ROLLBACK`) | **8** | 명령 하나 = 트랜잭션 하나 | `schema.ts`의 `BEGIN IMMEDIATE` 1줄 포함 |
+| `damon-agent-core` | `c.transaction()` (rusqlite 기본 DEFERRED) | **7** | append·delete_session·cleanup·plan_reviews·fork 등 | `TransactionBehavior::Immediate` **0** |
+| `harness-bench` | `transaction.call(this.db, run)()` | **1** | `save(tasks)` 전체 | `transaction`이 없으면 루프만 돈다(방어) |
+| `sqlite-graph-mcp` | `store.transaction(fn)` (better-sqlite3) | **1** | 인덱싱 한 번 = clear + 전 노드 + 전 엣지 + 메타 | 중간 실패 시 빈 그래프로 안 남음 |
+
+- **`agent-lounge`가 가장 성숙합니다.** `batch()`는 문장 배열을 한 트랜잭션으로 돌리고, 서비스는 "조건부 UPDATE가 0행이면 batch 전체 롤백" 패턴으로 경합을 막습니다(승인 경합·seq 할당 가드). Postgres 어댑터(`runtime/pg.ts`)는 `BEGIN`/`COMMIT`/`ROLLBACK`을, node-sqlite 어댑터(`runtime/node-sqlite.ts`)는 `BEGIN IMMEDIATE`를 직접 감싸고, D1 어댑터는 플랫폼 `d1.batch`에 맡깁니다.
+- **`ballroom`의 구멍은 즉시 쓰기가 아니라 "묶지 않은 두 번째 쓰기"**입니다. `mutate()`(`ballroom/src/ballroom.ts:613`~)는 `persistTask`(tasks UPDATE, `ballroom/src/ballroom.ts:623`) → `log.append`(events SELECT+INSERT, `ballroom/src/ballroom.ts:626`) → `last_seq` UPDATE 세 문장을 각각 오토커밋으로 보냅니다. `claim()`처럼 바깥 `store.immediate()`가 감싼 호출자는 괜찮지만, **`keeper()`(`ballroom/src/ballroom.ts:1600`)는 `keeperTick(this)`을 바로 돌려** keeper가 부르는 `b.mutate(...)`와 승인 만료 `UPDATE approvals`(`ballroom/src/keeper.ts:83`) + `b.appendEvent`(`ballroom/src/keeper.ts:87`)가 트랜잭션 밖입니다(P2). `createRoom`(`ballroom/src/ballroom.ts:151` + `:161`), `signup`, `compact`(`ballroom/src/events.ts:144` + `:147`)도 같은 모양입니다(P3).
+- **`damon-agent-core`는 트랜잭션 수는 충분한데 잠금 모드가 DEFERRED**입니다. `c.transaction()`은 SQLite `BEGIN DEFERRED`라 첫 읽기에서 SHARED 잠금을 잡고, 뒤에 쓰려면 RESERVED로 올려야 합니다. `record_usage` 성격의 블록(`damon-agent-core/src/store.rs:1904`, 읽기 `:1907` → 쓰기 `:1921`), `plan_reviews` 생성(`damon-agent-core/src/store.rs:2788`), `fork_session`(`damon-agent-core/src/store.rs:4492`)이 이 모양이라, 같은 DB를 두 `damond` 프로세스가 열면 뒤늦은 쪽이 `busy_timeout`과 무관하게 `SQLITE_BUSY`(snapshot)로 바로 실패할 수 있습니다. 주석에 "두 damond가 같은 DB를 열 수 있다"를 두 곳에서 언급하니 `transaction_with_behavior(TransactionBehavior::Immediate)`를 쓰는 편이 맞습니다(P3).
+- **`spec-studio`는 모든 쓰기를 `transaction()` 안에서** 합니다. 다만 `spec-studio/packages/store/src/publish-record.ts`의 `savePublishRecord`는 upsert 뒤 SELECT를 트랜잭션 없이 하고(단일 연결·단일 스레드라 자기 쓰기를 바로 읽음), `#findAdoptable`은 LIMIT 없는 스캔 + 행마다 재조회로 오래 걸릴 뿐입니다.
+- **`sqlite-graph-mcp`는 인덱싱 전체를 1트랜잭션**으로 묶고(`sqlite-graph-mcp/src/indexer.ts:319`) clear → insertNode → addEdge → setMeta를 한 번에 커밋합니다. `insertNode`는 upsert 뒤 `SELECT id`를 같은 함수에서 두 번 실행하지만 같은 트랜잭션 안입니다.
+
+## 10. 마이그레이션 전략과 드리프트 0/0
+
+| 리포 | 버전 표식 | 마이그레이션 수단 | 멱등 | 파괴적 단계 | 드리프트 실측 |
+| --- | --- | --- | --- | --- | --- |
+| `spec-studio` | `PRAGMA user_version` 17 | `schema.sql`(새 DB) + `migrate-11-12`~`16-17` 6파일 순차 | `before < 17`이면 한 단계씩; 실패 시 중단 | 11-12 `publish_record`·14-15 `obj` 재빌드(DROP 후 RENAME) | **v14→17 체인 = 새 schema.sql: 객체 31/31, 구조 차이 0** |
+| `agent-lounge` | `meta.schema_version` 8 | `core/schema.ts` DDL(IF NOT EXISTS) → `addedColumns()` 15개 ALTER(존재 확인 후) → 인덱스 → v4 백필·불변식 5종 → 버전 쓰기 | 재실행 안전(멱등 문장만) | 없음(비파괴 추가만) | **0001~0008.sql = schema.ts: 테이블 20·인덱스 21·FK 16 일치(0)** |
+| `damon-agent-core` | `PRAGMA user_version` 11 | `open()`에서 ① 컬럼 존재 확인 ALTER(세션 13·usage 3·messages 1·projects 3) ② `v==0` FTS 백필 ③ `v<2` usage 델타 재계산 ④ `v<3` FTS 재색인 ⑤ `v<4` messages_fts trigram 재생성 ⑥ `v<5`~`v<11` 테이블 추가 | 각 단계 재실행 안전(마커·IF NOT EXISTS) | DROP COLUMN 2(`usage`), DROP TABLE `messages_fts`(재생성) | 코드 단일 출처(문서화 0) |
+| `sqlite-graph-mcp` | `graph_meta.schema_version='2'` | 버전 불일치면 DROP 4테이블 + SCHEMA 재실행 | `IF NOT EXISTS` | 4테이블 재생성(파생 데이터, 재색인) | SCHEMA 상수 단일 출처 |
+| `ballroom` | 없음 | `CREATE TABLE/INDEX IF NOT EXISTS`만 | 새 DB만 | 없음 | — |
+| `harness-bench` | 없음 | `CREATE TABLE/INDEX IF NOT EXISTS`만 | 새 DB만 | 없음 | — |
+
+**드리프트 실험은 두 크로스체크 모두 0이었습니다.**
+
+- `agent-lounge`: `core/schema.ts`의 SQLite 배열(`PG_BASE` 이전)만 모아 새 DB에 올린 결과와 `worker/migrations/0001~0008.sql`을 순서대로 올린 결과가 **테이블 20·컬럼 정의·인덱스 21(SQL 문자열까지)·FK 16이 완전히 같았습니다**(드리프트 0). 같은 스키마를 두 곳에 손으로 적어 두고 매번 테스트(`test/schema.test.ts`)로 비교하는 값이 실제로 지켜지고 있다는 뜻입니다. 단, `0002_delivery.sql`만 `IF NOT EXISTS`가 없어 이 파일 하나가 재적용에 취약합니다(P3).
+- `spec-studio`: 새 `schema.sql` DB(객체 58개 = 정규 테이블 20+FTS5 2·인덱스 30·트리거 6, 그림자 테이블 제외)와 `schema-v14.sql` → `migrate-14-15` → `15-16` → `16-17`으로 올린 DB(객체 58개)가 이름·컬럼 정의·FK·인덱스 SQL·트리거 SQL에서 **차이 0**이었고, 체인 후 `PRAGMA foreign_keys = 1`, `user_version = 17`이었습니다. ALTER로 붙인 컬럼이 테이블 끝에 오는 차이(컬럼 순서)만 텍스트에 보이지만 구조적으로는 같습니다.
+- 다만 **첫 생성 경로에는 함정**이 있습니다. 스크립트는 `schema.sql`을 문장 단위로 실행하다 25번째 문장(`CREATE TABLE link`)에서 일부러 실패시켜 봤습니다. 그 시점에 테이블은 7개(`block`·`doc`·`flow`·`link_type`·`meta`·`obj`·`project`)만 있고 `publish_record`는 없는데 **`PRAGMA user_version`은 이미 17**입니다. `schema.sql:11`의 `PRAGMA user_version = 17`이 DDL보다 먼저 나오고 `spec-studio/packages/store/src/schema.ts:82`가 `db.exec(core)`를 트랜잭션 없이 실행하기 때문입니다. node:sqlite 3.50.4로 `applySchema` 로직을 그대로 흉내 내면 첫 오픈은 `table link_type already exists`로 던지지만, 두 번째 오픈은 `before=17`이라 `created:false`로 통과하고 다음 `publish_record` 조회가 `no such table: publish_record`로 죽습니다(**P2 1번**).
+- **`spec-studio` `schema-v2.sql:6`**은 `PRAGMA user_version = 20`을 씁니다. 예약된 run 테이블 3개용 파일인데 v17 DB에 적용하면 `spec-studio/packages/store/src/schema.ts:107`이 "reports user_version 20, this build expects 17"로 거부합니다(P3). **`spec-studio/packages/store/schema/migrate-12-13.sql:12`·`spec-studio/packages/store/schema/migrate-13-14.sql:10`**은 `PRAGMA foreign_keys = OFF`만 쓰고 복원하지 않습니다 — 현재 체인은 `spec-studio/packages/store/schema/migrate-14-15.sql:139`이 ON으로 끝내지만, 중간 실패 시 FK OFF 연결이 남고 13·14가 최신이던 빌드에서는 FK OFF로 동작했습니다(P3).
+
+## 11. 검토 후보 — P2 2건·P3 17건·오탐 21건
+
+코드를 읽어 판정한 후보는 **40건**입니다: **P1 0 · P2 2 · P3 17 · 정당·오탐(FP) 21**. 스크립트는 82개 인용의 파일·줄·토큰 실존을 `[CITE]` 82/82, `[EVIDENCE]` 82/82로 확인합니다.
+
+### P2 — 고쳐야 할 두 가지
+
+**P2-1. `spec-studio` 초기 생성이 중단되면 `user_version 17`이 먼저 박힌다** — `spec-studio/packages/store/schema/schema.sql:11`(`PRAGMA user_version = 17;`) + `spec-studio/packages/store/src/schema.ts:82`(`db.exec(core);`), `:80`(`if (before === 0) {`).
+새 프로젝트 DB를 만들 때 `applySchema`는 `before === 0`이면 `schema.sql`의 `core` 부분을 `db.exec(core)`로 한 번에 실행합니다. 문제는 (a) `user_version = 17`이 파일 맨 위(11번째 줄)라 DDL보다 먼저 기록되고 (b) `db.exec`이 트랜잭션 밖이라 문장마다 오토커밋된다는 점입니다. 중간 실패(디스크 부족·프로세스 종료·선점된 이름)가 나면 **테이블 몇 개만 있는 DB에 17이 저장**됩니다. 다음 오픈은 `before=17`이라 생성·검증을 건너뛰고 `after=17` 확인도 통과하므로, 앱은 "생성된 DB"로 알고 열었다가 첫 질의에서 `no such table`을 만납니다. 마이그레이션 파일들은 `PRAGMA user_version = N`을 `BEGIN IMMEDIATE` 트랜잭션의 **끝**에 쓰는데(`spec-studio/packages/store/schema/migrate-11-12.sql:54`~`:56` 등), 새 DB 경로만 순서가 반대입니다. 고치는 법: `spec-studio/packages/store/schema/schema.sql`의 `user_version`을 FTS5 절 끝(파일 맨 끝)으로 옮기고, `packages/store/src/schema.ts`에서 DDL 문장을 `BEGIN`…`COMMIT`으로 감싼 뒤 `PRAGMA journal_mode`·`synchronous`만 트랜잭션 밖에서 먼저 실행합니다.
+
+**P2-2. `ballroom` task 전이와 keeper 틱이 트랜잭션 밖이다** — `ballroom/src/ballroom.ts:623`(`this.persistTask(next, task.version);`)·`:626`(`const { event } = this.log.append({`)·`:1600`(`return keeperTick(this);`) + `ballroom/src/keeper.ts:83`(`UPDATE approvals SET status = 'expired'…`).
+`mutate()`는 버전 CAS(optimistic lock) UPDATE, 이벤트 INSERT, `last_seq` UPDATE를 따로 실행합니다. HTTP 경로의 `claim()`·`renew()`·`complete()` 등은 `store.immediate()` 안에서 `mutate()`를 부르므로 원자적입니다. 그러나 `keeper()`는 `keeperTick(this)`을 그대로 호출하고, keeper는 최대 6개 루프에서 `b.mutate()`와 `b.store.run(UPDATE approvals…)`+`b.appendEvent()`를 직접 부릅니다. 프로세스가 `persistTask`와 `log.append` 사이에서 죽으면 **task status는 바뀌었는데 대응 이벤트가 없는 상태**가 남습니다. ballroom의 문서(SPEC)는 "결정이 정확한 값 비교라 이벤트 로그로 전체를 재생할 수 있다"를 설계 계약으로 삼으므로, 이 창은 계약을 깹니다. 고치는 법: `keeperTick` 전체(방 하나 단위) 또는 최소한 `mutate` 본문을 `store.immediate()`로 감싸고, `createRoom`(`:151`+`:161`)·`signup`·`compact`(`events.ts:144`+`:147`)의 짝지은 쓰기도 같은 래퍼로 묶습니다.
+
+### P3 — 위생 17건
+
+| # | 리포 | 위치 | 요지 |
+| --- | --- | --- | --- |
+| 1 | `spec-studio` | `spec-studio/packages/store/schema/migrate-12-13.sql:12` · `spec-studio/packages/store/schema/migrate-13-14.sql:10` | `foreign_keys = OFF`만 쓰고 복원 없음 — 14-15가 되돌려 현재 체인은 ON, 중간 실패 시 FK OFF 잔존 |
+| 2 | `spec-studio` | `spec-studio/packages/store/schema/schema-v2.sql:6` · `spec-studio/packages/store/src/schema.ts:107` | 예약 파일이 `user_version = 20`으로 건너뜀 — 적용 시 앱이 "expects 17"로 거부 |
+| 3 | `spec-studio` | `spec-studio/packages/store/schema/schema.sql:112` · `spec-studio/packages/store/schema/schema.sql:278` · `spec-studio/packages/store/schema/schema.sql:359` | FK 3열 선도 인덱스 없음(doc.screen_id·proposal_op.target_obj·publish_record.screen_id) |
+| 4 | `agent-lounge` | `agent-lounge/core/schema.ts:38` · `:44` · `:55` · `:176` · `:183` · `:257` | FK 5열 선도 인덱스 없음 + agents.room_id는 부분 인덱스만 |
+| 5 | `agent-lounge` | `agent-lounge/worker/migrations/0002_delivery.sql:2` · `:10` | 이 파일만 `IF NOT EXISTS` 없음(CREATE TABLE webhooks·CREATE INDEX) |
+| 6 | `ballroom` | `ballroom/src/db.ts:197` · `ballroom/src/db.ts:18` | `foreign_keys = ON`을 켜지만 선언된 FK 0개(9테이블) |
+| 7 | `ballroom` | `ballroom/src/events.ts:144` · `ballroom/src/events.ts:147` | events DELETE와 `truncated_before` 워터마크 기록이 비원자적 |
+| 8 | `ballroom` | `ballroom/src/ballroom.ts:151` · `ballroom/src/ballroom.ts:161` | createRoom 등 방/에이전트 INSERT와 이벤트 append가 별개 오토커밋 |
+| 9 | `damon-agent-core` | `damon-agent-core/src/store.rs:1904` · `:1907` · `:1921` · `:2788` · `:4492` | DEFERRED `c.transaction()` 안에서 읽고 씀 — 다중 프로세스에서 업그레이드 BUSY(Immediate 0곳) |
+| 10 | `damon-agent-core` | `damon-agent-core/src/store.rs:1140` · `damon-agent-core/src/store.rs:537` · `damon-agent-core/src/store.rs:546` | 테스트용 `in_memory()` 스키마에 `idx_messages_session`·`messages_fts`가 없음 |
+| 11 | `harness-bench` | `harness-bench/src/store.ts:121` · `:146` · `:167` · `:163` | PRAGMA 없음(WAL·synchronous 미설정) + save마다 list() 두 번(JSON 전체 파싱) |
+| 12 | `spec-studio` | `spec-studio/packages/store/src/sqlite-store.ts:998` · `spec-studio/packages/store/src/sqlite-store.ts:1002` · `spec-studio/packages/store/src/sqlite-store.ts:1007` | `#findAdoptable`: LIMIT 없는 op_log 전체 + 행마다 json_extract 재조회 |
+| 13 | `spec-studio` | `spec-studio/packages/store/schema/schema.sql:444` · `:453` · `:458` | FTS 검색 테이블 3종(search_chunk·search·search_bi)이 제품 코드 미사용 |
+| 14 | `spec-studio` | `spec-studio/packages/store/schema/schema.sql:10` · `spec-studio/packages/store/src/sqlite-store.ts:213` | `synchronous = NORMAL`이 첫 생성에만 — 재오픈 시 기본 FULL(2) |
+| 15 | `sqlite-graph-mcp` | `sqlite-graph-mcp/src/query.ts:285` | filterNodes가 LIMIT 없이 전체 매치를 읽고 JS `slice`로 자름 |
+| 16 | `sqlite-graph-mcp` | `sqlite-graph-mcp/src/db.ts:222` | resolveIds가 참조마다 개별 SELECT(N+1) |
+| 17 | `agent-lounge` | `agent-lounge/core/migrate.ts:49` · `agent-lounge/core/migrate.ts:69` · `agent-lounge/core/migrate.ts:94` | v4→v5 백필이 행마다 순차 await(1행=1쿼리) |
+
+### 정당·오탐 21건 — 스캐너가 먼저 잡았지만 코드를 읽고 내린 결론
+
+| # | 리포 | 위치 | 왜 결함이 아닌가 |
+| --- | --- | --- | --- |
+| 1 | `streamscope` | `streamscope/src/faults.ts:117` | 문자열 라벨 `"drop index"` — SQL 문장 구조 없음(어휘 스캐너 오탐) |
+| 2 | `agent-lounge` | `agent-lounge/core/schema.ts:195` · `agent-lounge/core/service.ts:353` | 레거시 `webhooks.room_id` ON DELETE 없음 → deleteRoom이 같은 batch에서 선삭제 |
+| 3 | `agent-lounge` | `agent-lounge/core/schema.ts:238` · `agent-lounge/core/service.ts:2617` | message_attachments.message_id는 FK 아님 → room_id CASCADE + 명시 DELETE |
+| 4 | `agent-lounge` | `agent-lounge/core/service.ts:2664` | purgeExpired 방 루프는 200건 ID 커서 페이지 + batch(정당한 배치) |
+| 5 | `agent-lounge` | `agent-lounge/runtime/pg.ts:23` | toPgParams가 작은따옴표 리터럴·`--` 주석을 건너뜀(달러 인용 문자열 사용 0) |
+| 6 | `agent-lounge` | `agent-lounge/core/service.ts:1177` · `:2340` | `${col}`·`${field}`는 서버 고정 컬럼명, 값은 전부 `?` |
+| 7 | `agent-lounge` | `agent-lounge/worker/migrations/0005_multi_room.sql:83` · `agent-lounge/core/migrate.ts:157` | 비멱등 ALTER는 문서화됐고 런타임은 `addedColumns`를 존재 확인 후 실행 |
+| 8 | `damon-agent-core` | `damon-agent-core/src/store.rs:532` · `:2171` | messages.session_id NO ACTION → delete_session이 같은 트랜잭션에서 명시 삭제 |
+| 9 | `damon-agent-core` | `damon-agent-core/src/store.rs:552` | usage.session_id FK 없음 → 세션 삭제 때 usage도 같이 지움 |
+| 10 | `damon-agent-core` | `damon-agent-core/src/store.rs:1471` | messages_fts를 트리거 없이 앱이 유지하지만 append·delete 모두 한 트랜잭션 |
+| 11 | `ballroom` | `ballroom/src/events.ts:35` | `actor_agent IS ?`는 NULL 비교를 일부러 `IS`로 쓴 것(부분 유니크 인덱스 타) |
+| 12 | `ballroom` | `ballroom/src/ballroom.ts:708` | scopeConflict의 running 조회는 방 단위 소수 집합 |
+| 13 | `spec-studio` | `spec-studio/packages/store/src/sqlite-store.ts:635` | VACUUM INTO 경로 보간은 `'`→`''` 이스케이프, SQLite는 `?` 바인딩도 허용 — 주입 아님(값 보간 1건으로 집계) |
+| 14 | `spec-studio` | `spec-studio/packages/store/src/publish-record.ts:104` | `${COLUMNS}`는 모듈 상수 컬럼 목록 |
+| 15 | `spec-studio` | `spec-studio/packages/store/schema/migrate-14-15.sql:69` · `:22` | obj 재빌드 DROP은 트랜잭션 안 복사→삭제→개명, FK OFF 상태 |
+| 16 | `spec-studio` | `spec-studio/packages/store/src/publish-record.ts:101` | savePublishRecord의 upsert→SELECT는 단일 연결, 멱등은 UNIQUE(target, idem_key) |
+| 17 | `sqlite-graph-mcp` | `sqlite-graph-mcp/src/db.ts:114` · `:123` | schema_version NULL이면 재빌드 생략 — 0.1.0부터 생성 시 기록하므로 오탐 |
+| 18 | `sqlite-graph-mcp` | `sqlite-graph-mcp/src/db.ts:118` | 버전 불일치 시 DROP 4테이블은 파생 데이터 재색인 전제 |
+| 19 | `harness-bench` | `harness-bench/scripts/export-selection-graph.mjs:41` | SELECT는 읽기 전용 내보내기 스크립트 |
+| 20 | `ballroom` | `ballroom/src/ballroom.ts:179` | listRooms 등 LIMIT 없음 — 방·에이전트 수가 작다 |
+| 21 | `damon-agent-core` | `damon-agent-core/src/store.rs:2516` | projects 등 목록 LIMIT 없음 — 소수, 세션 목록은 `list_sessions_paged`가 LIMIT |
+
+## 12. 눈에 띄는 사례 — 긍정 10가지
+
+1. **사용자 값 보간 0건.** SQL 문장 1,201개, 템플릿·연결 보간 67개(프로덕션 45)를 전부 열었을 때 사용자 입력이 SQL 텍스트에 닿는 곳은 없었습니다. 66개는 구조 보간이고(`${col}`·`${field}`도 서버가 고른 상수 배열에서만), 남은 1개는 이스케이프된 `VACUUM INTO` 파일 경로입니다.
+2. **바인딩 1,448자리.** 문장 562개가 `?`/`?N`을 쓰고 `@name` 14자리, `$name` 0입니다. 동적 `IN` 목록은 전부 `map(() => '?').join(',')`로 자리만 늘립니다.
+3. **`agent-lounge` 3런타임 어댑터의 "batch = 한 트랜잭션" 계약.** D1은 `d1.batch`, node:sqlite는 `BEGIN IMMEDIATE`/`COMMIT`/`ROLLBACK`, pg는 `BEGIN`/`COMMIT`이 같은 시그니처를 구현하고, 서비스 22곳이 조건부 UPDATE + INSERT를 한 batch에 넣습니다.
+4. **`agent-lounge` 스키마 드리프트 0.** `core/schema.ts`와 `worker/migrations/0001~0008.sql`이 테이블 20·인덱스 21·FK 16에서 완전히 같습니다. 같은 DDL을 두 곳에 적고 테스트로 묶어 둔 값이 실제로 맞습니다.
+5. **`agent-lounge` v4→v5 불변식 5종.** 이관 후 "모든 방이 워크스페이스 소속", "로비 일치", "활성 에이전트 멤버십 존재", "커서 미러 일치", "에이전트 워크스페이스"를 SQL 카운트로 검증하고, 하나라도 0이 아니면 예외를 던져 버전을 쓰지 않습니다.
+6. **`spec-studio` 마이그레이션 체인 드리프트 0.** v14 → 15 → 16 → 17을 실제로 올려 새 `schema.sql`과 객체 58개(테이블 20+FTS 5 2·트리거 6·인덱스 30)를 비교했더니 구조 차이가 0이었습니다. `legacy_alter_table`로 트리거 재해석까지 피했습니다.
+7. **`spec-studio` 테이블 재빌드 2회도 한 트랜잭션.** `migrate-11-12`(publish_record)·`migrate-14-15`(obj)는 `BEGIN IMMEDIATE … COMMIT` 안에서 복사→DROP→RENAME하고 `user_version`을 같은 트랜잭션의 끝에 씁니다.
+8. **`spec-studio` 제약을 DB에 강제.** `obj`의 kind별 상태 머신 CHECK, `link_kind_guard_ins`(링크 타입이 허용하는 src/dst kind만 허용), `obj_kind_immutable`, `event_bump` 트리거로 "문서에만 있던 규칙"을 DB가 거부합니다.
+9. **`sqlite-graph-mcp` 인덱싱 전체 1트랜잭션 + FTS5 트리거 3개.** `store.transaction` 안에서 clear → 노드 → 엣지 → 메타를 커밋하고, `nodes_fts`는 `AFTER INSERT/DELETE/UPDATE` 트리거로 외부 콘텐츠 동기화, 종료 시 `wal_checkpoint(TRUNCATE)`.
+10. **`damon-agent-core`의 버전 게이트 11단계.** `user_version` v1~v11을 단계별로 두고 각 단계가 재실행 안전(마커 컬럼·`IF NOT EXISTS`·재색인 멱등)이며, ALTER는 `pragma_table_info`로 존재를 확인한 뒤에만 실행합니다. FK 2개는 둘 다 선도 인덱스가 있습니다. `ballroom`의 부분 유니크 인덱스 2개(`events_idem`·`approvals_pending`)도 멱등성과 "대기 승인 1개"를 DB에 맡기는 좋은 예입니다.
+
+## 13. 개선 후보와 트레이드오프 6가지
+
+1. **`spec-studio` 새 DB 생성의 원자화** — `user_version`을 끝으로 옮기고 `db.exec(core)`을 `BEGIN`…`COMMIT`으로 감쌉니다. `PRAGMA journal_mode`·`synchronous`는 트랜잭션 밖에서 먼저 걸어야 합니다(SQLite가 트랜잭션 안 pragma 변경을 무시). 대가는 없고, 실패 시 "버전 0인 반쪽 파일"이 남아 다음 오픈이 다시 생성합니다.
+2. **`ballroom` `keeperTick`·`mutate` 묶기** — `store.immediate()`로 방 단위 틱을 감싸면 이벤트와 상태가 함께 커밋됩니다. 대가: 틱 하나가 방 전체 쓰기를 한 잠금으로 잡아 동시 쓰기 대기 시간이 늘어납니다(방 수가 적어 무시 가능). `mutate` 단위로 감싸는 편이 더 촘촘합니다.
+3. **FK 열 인덱스 8개 보강** — `agent-lounge` 5개(`sessions.room_id`, `invites.room_id`, `join_requests.room_id`, `owner_reads.room_id`, `upgrade_tickets.workspace_id`), `spec-studio` 3개(`doc.screen_id`, `proposal_op.target_obj`, `publish_record.screen_id`). 대가: 쓰기마다 인덱스 1개 유지 비용, D1 마이그레이션 파일 1개 추가. 방·워크스페이스 삭제와 obj 삭제가 잦아지면 즉시 이득입니다.
+4. **`ballroom`에 FK를 선언할지** — `tasks.room`→rooms CASCADE, `events.task_id`→tasks SET NULL, `approvals.task_id`→tasks CASCADE 정도가 자연스럽습니다. 대가: 기존 DB에 고아 행이 있으면 마이그레이션이 실패하고, 이벤트 로그를 append-only로 유지하려는 설계와 `SET NULL`이 부딪힙니다. 최소한 "선언하지 않는 이유"를 테스트나 주석으로 남기는 것만으로도 `foreign_keys = ON`의 낭비는 사라집니다.
+5. **`damon-agent-core` 트랜잭션을 `Immediate`로** — 읽고 쓰는 3블록(`src/store.rs:1904`·`:2788`·`:4492`)을 `transaction_with_behavior(TransactionBehavior::Immediate)`로 바꿉니다. 대가: 잠금을 먼저 잡아 동시 읽기가 잠깐 기다림 — 단일 writer에 유리합니다.
+6. **`spec-studio` `#findAdoptable`의 N+1 해소** — 바깥 질의에서 `kind='proposal.revert'` 행의 `revertedSeq` 목록을 한 번에 읽어 Set으로 만들면 루프 안 재조회가 사라집니다. 대가: `json_extract` 결과를 메모리에 올리는 수십 KB. `schema.sql`의 `synchronous = NORMAL`은 `sqlite-store.ts` 생성자에서 `PRAGMA synchronous = NORMAL`로 옮겨 재오픈에도 일관되게 적용하는 편이 좋습니다(발행 경로만 FULL을 원한다면 그 경로에서만 FULL로 올림).
+
+## 14. 개선 우선순위 8줄
+
+1. `spec-studio` — `schema.sql`의 `user_version`을 파일 끝으로, `applySchema` 첫 생성을 트랜잭션으로(P2, `schema.ts:82`).
+2. `ballroom` — `keeperTick`(또는 `mutate`)을 `store.immediate()`로 감싸 상태·이벤트 원자화(P2, `ballroom.ts:1600`·`:613`).
+3. `agent-lounge` — `sessions`·`invites`·`join_requests`·`owner_reads`(room_id), `upgrade_tickets`(workspace_id) 인덱스 5개 추가(P3).
+4. `spec-studio` — `doc.screen_id`·`proposal_op.target_obj`·`publish_record.screen_id` 인덱스 3개 추가(P3).
+5. `spec-studio` — `migrate-12-13`·`13-14` 끝에 `PRAGMA foreign_keys = ON` 복원 추가, `schema-v2.sql`의 `user_version = 20` 제거(또는 마이그레이션 체인에 등록)(P3).
+6. `ballroom` — `compact`·`createRoom`·`signup`의 짝 쓰기를 `immediate()`로 묶고, FK 미선언 정책을 문서화(P3).
+7. `damon-agent-core` — 읽고 쓰는 트랜잭션 3곳을 `Immediate`로, `in_memory()` DDL에 `idx_messages_session`·`messages_fts` 추가(P3).
+8. `harness-bench` — `journal_mode = WAL`·`synchronous = NORMAL` 설정, `save()`의 전체 목록 이중 조회 제거, `spec-studio`·`sqlite-graph-mcp`의 루프 쿼리·무LIMIT 스캔 정리(P3).
+
+## 15. 검증 방법과 한계
+
+- **감사 스크립트**: `ep73_audit.py` 1345줄, Python 3.12.16 + SQLite 3.46.1 표준 라이브러리(`sqlite3` 포함). MDX에서 추출한 스크립트를 그대로 실행한 출력 **121줄**이 본문 수치의 단일 출처입니다. `[CHECK]` **64/64 True**, `[CITE]` 82/82·`[EVIDENCE]` 82/82, `PYTHONHASHSEED` 0·1·42·12345의 출력 sha256 동일(`ee92f516e0b0079dc49eabd13db42c9beedca1f89a65a3c9534e47195944a09e`).
+- **AI 리뷰 반영(Devin Review 1라운드 3건)**: ① `_ss_struct`가 바깥 `sqlite_master` 순회 중 같은 커서로 `PRAGMA`를 실행해 첫 테이블 이후 객체를 건너뛰던 버그 → 바깥 조회를 `fetchall()`로 물질화하고 별도 커서 사용, 객체 31 → 58개로 정정(여전히 차이 0) · ② `VACUUM INTO`가 `SQL_LEAD`·`STMT_RX`에 없어 누락 → 문장 규칙에 추가(문장 +2, `damon` 바인딩 `?1`·`spec-studio` 경로 보간), 값 보간 1건을 본문에 명시 · ③ `split_stmts`가 트리거 `BEGIN … END` 본문 `;`에서 자르던 버그 → 트리거 경계를 인식하도록 수정(`sqlite-graph-mcp` INSERT 6 → 5, 문장 65 → 64, 트리거 3개는 온전한 1문장). 세 수정 모두 회귀 픽스처(`fix.ss_struct_cursor`·`fix.vacuum_lead`·`fix.trigger_split`)를 추가했습니다.
+- **실행 환경**: DDL·FK·인덱스·드리프트·부분 생성 실험은 Python `sqlite3`(SQLite 3.46.1) 인메모리 DB에서 실행했습니다. 연결 단위 PRAGMA(`synchronous` 신규 1 → 재오픈 2, 기본 `delete·2·fk 1·timeout 0`)와 spec-studio 부분 생성 재현은 Node 22.20.0의 `node:sqlite`(SQLite 3.50.4)로 따로 확인했습니다. better-sqlite3·rusqlite·D1·Postgres 연결의 기본값은 EP 37 실측과 각 소스의 pragma 문장을 근거로 했습니다(이 환경에는 better-sqlite3·rusqlite 빌드가 없습니다).
+- **한계**: ① 스캐너는 문자열 리터럴 안의 SQL만 읽습니다 — ORM 쿼리 빌더·동적 컬럼은 없어서(직접 검색 0) 영향이 없지만, `+` 연결은 "문자열–식별자–문자열" 모양만 병합합니다. ② LIMIT 없는 SELECT의 "단건 조회 추정"은 휴리스틱이며, 88개 후보를 손으로 읽어 결함 2건만 남겼습니다. ③ FK 색인 판정은 "첫 열이 FK 열과 같은 인덱스" 기준이라 `(a, b)` 복합 인덱스가 `b` FK를 덮지 않는 경우를 정확히 잡지만, 쿼리 플래너가 실제로 그 인덱스를 고르는지는 EXPLAIN QUERY PLAN으로 별도 확인이 필요합니다. ④ 정적 분석으로는 트리거·CHECK의 실행 비용과 실제 경합 빈도를 못 봅니다 — P2 2건 중 spec-studio는 node:sqlite로 재현했고, ballroom은 코드 경로 판독입니다.
+- **검증 명령**: `biome check .`, `astro check`, 로컬 `astro dev` 스모크(`/series/build-logs` 73편·새 글 200·OG PNG 200), 태그 리다이렉트 충돌 0(`vercel.json` 187 + `astro.config.mjs` 태그 리다이렉트 소스 대조), 내부 링크 404 0, PR CI `astro build` 통과. 이 블로그의 `daily-vercel-deploy.yml` 배포 훅 시크릿은 아직 미등록이라 라이브 반영은 일 1회 04:30 KST 배포 대기입니다.
