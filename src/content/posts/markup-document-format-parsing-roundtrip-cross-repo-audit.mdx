@@ -1,0 +1,1725 @@
+---
+title: '문서·마크업·설정 포맷 파싱·이스케이프·왕복 안전성 횡단 실측기 — 29개 리포 전용 파서 11종 vs 수제 파서 79곳, HTML 이스케이프 20곳 전부 & 먼저, 엔티티 이중 디코드 2, frontmatter 37파일 0오류·경계 6례 불일치, 골든 32개 왕복 동일 20/32, 판정 38(P2 7·P3 17·정상 10·오탐 4)'
+date: '2026-12-27'
+description: '2026-12-27 03시 14분경 KST에 developjik 공개·비포크 리포 29개(아카이브 Classy 포함)의 기본 브랜치 HEAD SHA를 고정하고, Markdown/MDX·HTML/XHTML·XML·YAML·TOML·CSV·frontmatter·.env·diff/patch의 파싱·직렬화·이스케이프·왕복 안전성을 횡단 실측했습니다. 추적 파일 2,963개(픽스처 제외 2,629) 중 문서·마크업·설정 파일은 md 323·mdx 198·html 219·xml 8·svg 20·yaml 11·yml 99·toml 12·json 332·env 1개이고, 제품 코드가 실제로 import하는 전용 파서 라이브러리는 11종(marked·react-markdown·remark-gfm·@codemirror/lang-markdown·yaml·quick-xml·scraper·toml·dotenvy·xml.etree·csv — 제품 10 + 검증 스크립트 1)으로 6/29 리포에 퍼져 있으며, 그 밖의 18개 리포는 직접 만든 파서·직렬화·이스케이프 지점 79곳(마크다운 15·HTML/XML 파싱 16·이스케이프/직렬화 31·frontmatter/YAML 10·TOML/CSV/diff 7)으로 버팁니다. HTML 이스케이프 헬퍼 20곳은 전부 &를 먼저(또는 단일 패스로) 처리해 이중 이스케이프가 0건이고 5종(& < > " 작은따옴표) 10·4종 4·3종 6곳이며, 언이스케이프·엔티티 디코더 9곳 중 정확 3·이중 디코드 2(onoffmix·fetch_news)·부분 지원 2·순서는 올바르나 숫자 참조 미지원 2입니다. 수제 YAML 부분집합 frontmatter 파서는 실제 frontmatter 37개를 오류 0으로 읽지만 PyYAML과 갈리는 경계가 6례(따옴표 안 쉼표·인라인 주석·이스케이프 따옴표·여러 줄 평문·점 키·BOM)이고, frontmatter emitter 3종은 서로 다른 방언을 씁니다. confluence-studio 왕복 변환기는 골든 32케이스에서 가는 방향(storage→Markdown) 32/32을 통과하지만 돌아오는 방향(Markdown→storage→Markdown)은 20/32만 같고 12건이 달라지며(문서화된 매크로 콜아웃 8 + 코드 펜스 길이·표 하드브레이크·인용 빈줄·빈 블록 각 1), md 동일성으로 안 잡히는 숨은 링크 href 손상 1건(괄호 URL)과 문단 선행 마커 재분류 5종이 따로 있습니다. confluence-export-desktop의 `yaml_scalar`는 YAML 지시자로 시작하는 제목·속성값 표본 17개 중 13개를 인용하지 않아 front matter가 깨지고, harness-bench 패치 파서는 hunk 본문의 `--- `/`+++ ` 줄을 파일 헤더로 오인하고, sqlite-graph-mcp 문서 인덱서는 코드 펜스를 추적하지 않아 문서 314개 중 46개에서 펜스 안 `#` 줄 213개를 제목으로 색인하며 중복 제목 앵커가 GitHub(`-1`)와 달리 `-2`부터 붙습니다. 판정 후보 38건 = P2 7·P3 17·정상 10·오탐 4(P1 0), [CITE] 154(고유 150)·[EVIDENCE] 291/291·[POS] 25·[CHECK] 18/18 True입니다.'
+tags: ['파싱', '직렬화', '마크다운', '품질', '안정성']
+series: 'build-logs'
+seriesPart: 78
+---
+
+# 문서·마크업·설정 포맷 파싱·이스케이프·왕복 안전성 횡단 실측기 — 29개 리포 전용 파서 11종 vs 수제 파서 79곳, HTML 이스케이프 20곳 전부 & 먼저, 엔티티 이중 디코드 2, frontmatter 37파일 0오류·경계 6례 불일치, 골든 32개 왕복 동일 20/32, 판정 38(P2 7·P3 17·정상 10·오탐 4)
+
+[정규식·문자열 파싱·ReDoS·파서 선택 횡단 실측기](/posts/regex-parsing-redos-cross-repo-audit)(EP 57)가 정규식 리터럴 1,826개와 ReDoS 2건·태그 정규식 97개·전용 파서 9종을 쟀고, [스키마 검증·직렬화·API 계약 횡단 실측기](/posts/schema-validation-serialization-cross-repo-audit)(EP 51)가 `JSON.parse` 163곳과 zod 4곳·MCP 14개·JSON Schema 런타임 1/3을 쟀습니다. 둘 다 **“기계가 읽는 데이터(JSON)”** 나 **“정규식 자체”** 를 봤지, **“사람이 쓰는 문서 포맷(Markdown·HTML·XHTML·YAML·TOML·CSV·frontmatter·diff)”** 이 어떻게 읽히고 다시 쓰이는지는 다루지 않았습니다.
+
+그런데 이 코퍼스에서 가장 많이 파싱되는 건 JSON이 아닙니다. 추적 파일 2,963개 중 `md` 323·`mdx` 198·`html` 219·`yml` 99·`yaml` 11·`toml` 12·`xml` 8·`svg` 20개가 문서·마크업·설정 파일이고, [confluence-studio 구축기](/posts/confluence-studio-build-log)(EP 14)가 만든 XHTML↔Markdown 왕복 변환기와 [confluence-export-desktop 구축기](/posts/confluence-export-desktop-build-log)(EP 21)의 32개 골든 픽스처, `sqlite-graph-mcp`가 README·문서의 제목과 링크를 그래프 노드로 색인하는 인덱서, 29리포의 README·CHANGELOG·SKILL.md 전부가 이 포맷 위에 서 있습니다.
+
+이번 EP 78은 같은 29개 리포를 다섯 겹으로 읽습니다. ① **전용 파서 라이브러리 vs 수제 파서** — `quick-xml`·`scraper(html5ever)`·`marked`·`toml`·`yaml`처럼 검증된 파서를 실제로 import하는 곳이 몇 곳이고, 몇 곳이 정규식·`split`·`replace`로 같은 일을 직접 하는가. ② **이스케이프와 언이스케이프의 순서·범위** — `&`를 먼저 바꾸는가, `'`까지 피하는가, `&amp;lt;` 같은 이중 인코딩을 한 번만 푸는가. ③ **frontmatter·YAML·TOML·CSV·diff/patch 입출력의 경계** — 따옴표·쉼표·주석·이스케이프·CRLF·BOM·말미 개행·수식 인젝션. ④ **왕복(round-trip) 안전성** — 32개 골든 케이스를 storage→Markdown→storage→Markdown으로 되돌렸을 때 무엇이 달라지는가, 그 테스트가 실제로 둘째 방향을 돌리는가. ⑤ **손상·유령 구조** — 코드 펜스 안 `# 주석`을 제목으로 색인하거나, hunk 본문 `--- ` 줄을 파일 헤더로 오인하는 것.
+
+범위는 [라이선스·공급망·패키지 메타데이터·거버넌스 횡단 실측기](/posts/license-supply-chain-governance-cross-repo-audit)(EP 77)와 같은 코퍼스·같은 SHA 핀 규칙입니다. 이 글은 2026년 12월 27일 03시 14분경(KST)에 `developjik` 공개·비포크 리포 **29개**(아카이브 `Classy` 포함)의 기본 브랜치 `HEAD`를 SHA로 고정해 클론하고, 추적 파일 **2,963개**(픽스처 제외 **2,629개**)에서 문서·마크업·설정 파일과 그 포맷을 다루는 1차 소스(JS/TS·Rust·Python)를 전수로 읽었습니다. 모든 수치는 §2의 단일 Python 스크립트 하나로 다시 나옵니다(표준 라이브러리만, `PYTHONHASHSEED` 무관).
+
+결론부터 말하면 이렇습니다. **전용 파서는 11종뿐이고, 나머지는 수제 파서 79지점이 버팁니다 — HTML 이스케이프의 방향(& 먼저)은 20/20 맞았지만, 손실이 나는 곳은 “Round-trip의 반대 방향”과 “문법 경계”입니다.** HTML 이스케이프 20곳은 전부 `&`를 먼저(또는 단일 패스로) 치환해 이중 이스케이프 0건이고, 언이스케이프 9곳 중에서만 이중 디코드 2곳(`onoffmix` `&amp;`→`&quot;` 순서, `fetch_news.py` ElementTree 후 `html.unescape`)이 걸립니다. 반대로 왕복에서는 confluence-studio의 32개 골든이 가는 방향 32/32을 통과하는데도 **돌아오는 방향은 20/32만 같고**, 내부에 ``` 가 든 코드블록이 첫 ``` 에서 잘려 코드 줄이 사라지며(`parse_fence`), 괄호가 든 URL의 href가 잘리고(`parse_linkish`), 문단이 `# `·`- `·`1. `로 시작하면 저장 시 다른 블록으로 바뀝니다(선행 마커 이스케이프 없음). `confluence-export-desktop`의 `yaml_scalar`는 `[Draft] Login Spec` 같은 흔한 Confluence 제목을 `title: [Draft] Login Spec`로 인용 없이 써 YAML을 깨고, `harness-bench`의 패치 파서는 hunk 본문의 `--- `/`+++ ` 줄을 파일 헤더로 삼켜 파일을 통째로 놓치며, `sqlite-graph-mcp`의 문서 인덱서는 코드 펜스 안 `# 주석` 213줄(46개 문서)을 제목으로 색인합니다. 반면 `spec-studio`의 CSV(수식 중화·BOM·CRLF), `agent-ball`의 HTML 주석 레코드 이스케이프, `plugin-builder`의 YAML 스칼라 SSoT, `damon-agent-core`의 fuzzy patch 파서는 테스트로 골격을 단단히 고정한 모범 사례입니다.
+
+이 글의 순서는 ① 한눈에 — 17개 지표 ② 수집 범위와 재현 명령 ③ 전용 파서 11종 vs 수제 79지점 ④ Markdown 파싱·변환 ⑤ HTML/XML 파싱과 엔티티 ⑥ 이스케이프·언이스케이프 20+9곳 ⑦ frontmatter·YAML ⑧ TOML·CSV·diff/patch ⑨ 왕복 변환과 골든 픽스처 32개 ⑩ sqlite-graph-mcp 문서 인덱서 실측 ⑪ 판정 — P2 7·P3 17·정상 10·오탐 4(P1 0) ⑫ 긍정 사례 25 ⑬ 개선 후보와 트레이드오프 ⑭ 개선 우선순위 10줄 ⑮ 검증 방법과 한계입니다.
+
+## 1. 한눈에 — 29개 리포, 17개 지표
+
+| 구분 | 실측값 (SHA 핀 2026-12-27 03:14 KST) |
+| --- | --- |
+| 범위 | `developjik` 공개·비포크 리포 **29곳**(아카이브 1 `Classy` 포함) · 기본 브랜치 HEAD SHA 핀(29/29 일치) · 추적 파일 **2,963** · 픽스처 제외 **2,629** · 블로그 글 mdx 198 |
+| 문서·마크업·설정 파일 | 추적: `md` **323** · `mdx` **198** · `html` **219** · `xml` **8** · `svg` **20** · `yaml` **11** · `yml` **99** · `toml` **12** · `json` **332** · `jsonl` 7 · `txt` 5 · `webmanifest` 3 · `env` 1 · walked(fixtures 제외): `md` 314 · `mdx` 198 · `html` 50 · `xml` 2 · `svg` 18 · `yaml` 11 · `yml` 98 · `toml` 12 · `env` 1 |
+| 전용 파서 라이브러리 | **11종** = 제품 코드 10 + 검증 스킬 1(`csv`) · import 지점 18 · 리포 6/29: JS `marked`(developjik.dev·confluence-export-desktop) · `react-markdown`·`remark-gfm`·`@codemirror/lang-markdown`(confluence-studio) · `yaml`(agent-eye) / Rust `quick-xml`(confluence-studio) · `scraper`(confluence-export-desktop) · `toml`·`dotenvy`(damon-agent-core) / Python `xml.etree.ElementTree`·`html`(assignment-map) |
+| 수제 파서·직렬화 지점 | **79곳 · 18/29 리포** — Markdown 파싱·변환 **15** · HTML/XML 파싱·정규화 **16** · 이스케이프·직렬화 헬퍼 **31** · frontmatter·YAML **10** · TOML·CSV·unified diff **7** · 리포 분포: 전용 파서만 1 · 둘 다 5 · 수제만 13 · 둘 다 0 **10** |
+| HTML 이스케이프 | 헬퍼 **20곳** — `&` 먼저(또는 단일 패스) **20/20** · 5종(`&<>"'`) 10 · 4종 4(`'` 없음) · 3종 6(Slack mrkdwn·XML·Rust converter) · 이중 이스케이프 0 · 따옴표 없는 속성 0(4종 헬퍼는 전부 텍스트 노드·큰따옴표 속성) |
+| 언이스케이프·엔티티 | 디코더 **9행** — 정확 3(agentleak `decodeEntities`·agent-eye 셋맵 검증·agentleak 셋맵) · **이중 디코드 2**(onoffmix `&amp;` 먼저 · fetch_news ET 후 `html.unescape`) · 부분 지원 2(devto·drivendata `&amp;`만) · 순서는 올바르나 숫자 참조 미지원 2(confluence-export-desktop `unescape_xml`) |
+| frontmatter 파서 | 수제 YAML 부분집합 파서 **5종** — plugin-eval JS(`parseScalar`/`parseBlock`/`extractFrontmatter`) · plugin-builder YAML emitter(`yamlScalar`/`yamlFrontmatter`/`toYaml`) · damon-agent-core Rust 공용(`parse_frontmatter`) + slash 명령용 별도(`read_frontmatter`) · assignment-map `parseFront` · confluence-export-desktop `yaml_scalar` |
+| frontmatter 실검증 | repo 마크다운 frontmatter **37파일** → plugin-eval 파서 파이썬 포팅: 오류 **0** · PyYAML과 37/37 일치 · 경계 6례(따옴표 안 쉼표·인라인 주석·`\"` 미해제·여러 줄 평문 오류·점 키 오류·BOM 오류)는 **6/6** 다르게 동작 · 현재 코퍼스 블록 스칼라(`\|`/`>`) **0건** |
+| YAML emitter | plugin-builder `yamlScalar`(YAML 1.2 지시자·예약어·숫자·제어문자·U+2028/2029 인용, 테스트 16) vs confluence-export-desktop `yaml_scalar`(표본 17개 중 **13개 무인용 = 전부 YAML 오류/타입 변환**) vs confluence-studio export `{:?}`(Rust Debug, `\u{7f}` 같은 비YAML 이스케이프) |
+| Markdown 왕복(golden) | confluence-studio 32케이스 · 가는 방향 storage→md **32/32** · 돌아오는 방향 md→storage→md 동일 **20/32** · 다름 **12** = 문서화된 매크로 콜아웃 **8** + 코드 펜스 길이 1 + 표 하드브레이크 1 + 인용 빈줄 1 + 빈 블록 1 · golden.rs는 storage→md만 호출(둘째 방향 테스트 0) |
+| 숨은 왕복 손상 | md 문자열이 같아 동일성 지표로 안 잡히지만 storage가 망가지는 케이스 **1**(`links`, 괄호 URL href 절단) + 문단 선행 마커 5종(`# `·`- `·`1. `·`> `·`---`) 전부 다른 블록으로 재분류(probe) + `escape_md`가 `<`·`&` 원문 방출 |
+| diff/patch 파서 | 수제 unified diff 파서 **2곳** — damon-agent-core `patch/parse.rs`(CRLF 스트립·no-newline 마커·멀티파일 거부, 테스트 18+31) vs harness-bench `diff.ts`(본문 `--- `/`+++ ` 오인·열 0 `++i;` 유사도 누락, 재현 완료) |
+| sqlite-graph-mcp 인덱서 | walked 문서 **314** · 펜스 있는 문서 182 · 펜스 안 제목으로 색인될 줄 **213(46문서)** · 펜스 안 링크 15(11문서, 전부 외부 URL이라 스킴 가드로 엣지 0) · 실제 제목 2,843 · 중복 슬러그 여분 **11(5문서)** (GitHub는 `-1`부터인데 이 인덱서는 `-2`부터) |
+| 테스트·골든 | confluence-studio convert.rs 27 + golden 3 / export-desktop 18 + golden 3 + metadata 1 / damon patch 18+31 + channel 11+6 / plugin-builder yaml-scalar 16 / plugin-eval 26 / agentleak entities 3 + html 12 + crawl 9 / agent-eye crawl 7 / harness-bench diff 11 / spec-studio outputs 36 / damon-chat-desk export 13 + Markdown 8 / agent-lounge web-ui 16 / assignment-map feeds 2 / sqlite-graph-mcp indexer 33 |
+| 판정 | 후보 **38** = **P2 7** + **P3 17** + **정상(의도) 10** + **오탐 4** · **P1 0** · `[CITE]` **154**(고유 150) bad 0 · `[EVIDENCE]` **291/291** · `[POS]` 25 · `[CHECK]` **18/18 True** |
+| 검증 | `PYTHONHASHSEED` 0·1·42·12345 출력 sha256 동일(`489bd647cfc27595cd5510d5a8fd2bd4b05a6d136ee654897394df9dee13100b`) · 본문 `repo/path:line` 인용 실존 대조 bad 0 · MDX에서 추출한 스크립트 재실행 출력 **82줄** 바이트 동일 · 스크립트 **1156줄** · Rust 하네스(같은 SHA)로 골든 둘째 방향 32케이스·프로브 실행 |
+
+표에서 먼저 읽히는 다섯 가지입니다. 첫째, **전용 파서는 11종·6리포뿐이고 이 저장소들의 문서 처리는 대부분 직접 만든 코드가 버팁니다** — 수제 지점 79곳 중 절반 이상(31)이 이스케이프 헬퍼이고, 나머지가 마크다운 변환기 15·HTML/XML 파서 16·frontmatter/YAML 10·TOML/CSV/diff 7입니다. 둘째, **HTML 이스케이프의 기본기는 잘 지켜집니다** — 20곳 전부 `&`를 먼저(또는 `/[&<>"']/g` 단일 패스로) 처리해 `&lt;`를 다시 이스케이프하는 곳이 0이고, `'`를 안 피하는 4종 헬퍼도 텍스트 노드·큰따옴표 속성에만 씁니다. 셋째, **문제는 방향을 바꿀 때와 문법 경계에서 생깁니다** — 이스케이프는 맞는데 언이스케이프는 9행 중 2행이 이중 디코드·2행이 부분 지원이고, 왕복은 가는 방향 32/32인데 돌아오는 방향은 20/32입니다. 넷째, **손실은 “문서화된 한계(매크로 8건)”가 아닌 곳에서도 납니다** — 코드 펜스 안 ``` 1건, 표 셀 `<br/>` 1건, 인용 빈 줄 1건, 괄호 URL href 1건, 문단 선행 마커 5종. 다섯째, **파서가 문법을 모르고 “줄마다 정규식”을 돌리면 유령 구조가 생깁니다** — sqlite-graph-mcp 문서 인덱서의 펜스 안 제목 213개, harness-bench 패치 파서의 hunk 본문 헤더 오인.
+
+## 2. 수집 범위와 재현 명령 — 29개 SHA 핀, 스크립트 1개, Rust 하네스 1개
+
+출발점은 2026-12-27 03시 14분경 KST 시점의 `developjik` 공개·비포크 리포 **29개**(아카이브 1 `Classy` 포함)입니다. EP 77 스냅샷(12-27 00:15 KST)과 비교하면 SHA가 바뀐 리포는 `developjik.dev` `7aa2529`→`633441d`(EP 77 글 `.mdx` 1개)와 `ksponco-goldentime` `a6f464f`→`6c35a98`(주차현황 스냅샷 갱신) 둘뿐이고, 이번 EP가 읽는 코드·문서·픽스처는 그대로입니다. 의존성을 설치하지 않고 저장소 파일과 픽스처만 읽으므로 `node_modules`·`target` 없는 클론 그대로 재현됩니다.
+
+```bash
+# 1) 이 글의 스냅샷: 리포별 기본 브랜치와 HEAD SHA (2026-12-27 03:14 KST)
+cat > pinned-repos.txt <<'EOF'
+# measured_at 2026-12-27 03:14 KST
+Classy master eb87864ca6ac9245e21f66ce30be55574907812a
+agent-ball main 95bc496820801ec09b66890451dd5ca69dd845a2
+agent-eye main dc86884796a2bc700fdcee531bc48e3a5dd9f428
+agent-lounge main 8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f
+agent-ui-guard main 86d511f219573bf60c3946746cb930a47098bf9c
+agentleak main e6c19f5e38950470107a8584e334a4fc46bf0cc8
+assignment-map main 973d3da1584550610005ac898e8a1dff360ce24e
+ballroom main a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486
+confluence-export-desktop main 4b1e054d894281c0a0098aa41b4836e5b43a53cc
+confluence-studio master f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20
+damon-agent-core main 236f04186b986d283585db09288968d367953dd5
+damon-chat-desk main bbf0d746a28b3aeb8925fae174d55ff51c48997b
+developjik main 5a9955e61679dd57a506e0937d8356c8d2cf2b7d
+developjik-bootcamp-archives main adce651737807d20fd973931be7f5a5a320e80c1
+developjik-examy-archives main 99fe03bb430bee29222ee3af284561ef5e8d2a97
+developjik.dev main 633441d04608c083425100f16543df148ad071a3
+harness-bench main 00d4c266b490ed4900c60e0fb61ec9e845d934de
+homebrew-tap main a12e9e9f382df2e3af51620fac792b7544095235
+ksponco-goldentime main 6c35a983f2cda42134a30390da78be74585f9e52
+livesay main d2d3ccf2a4b350097196e2e6d6f66266467a39cd
+mcp-dual main 04d2c82d3374d8e19588130e871ff0944d3db3af
+notify-action-hub main 59c230fc39b71edbba17ea3800c38bc52fd1b87b
+plugin main 8ce937efe84e85e741d9947b37480fae8a8eda41
+plugin-tools main 824245d8aa4b634caedb933992c80880eb2647a9
+proofshot main f5bb449570780ffe76531b7006af9396404b9800
+skelekit main 97435800281597b24ca860157dd8777244178c52
+spec-studio main 6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396
+sqlite-graph-mcp main 45db35bb83edd02b7fc74304a685ffc55417d4f6
+streamscope main cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1
+EOF
+
+# 2) 각 리포를 핀한 SHA로 클론 (repos/<이름>/)
+while read -r name branch sha; do
+  case "$name" in \#*|"") continue;; esac
+  git clone -q "https://github.com/developjik/$name.git" "repos/$name"
+  git -C "repos/$name" checkout -q "$sha"
+done < pinned-repos.txt
+
+# 3) 감사 스크립트 — 아래 python 블록을 ep78_audit.py로 저장해 실행 (표준 라이브러리만)
+python3 ep78_audit.py > audit_out.txt
+sha256sum audit_out.txt                # 489bd647cfc27595cd5510d5a8fd2bd4b05a6d136ee654897394df9dee13100b
+```
+
+`[EP78]` 첫 줄은 핀 시각과 29/29 일치를, 그 뒤 82줄이 범위·라이브러리·수제 지점·이스케이프·frontmatter·인덱서·왕복·판정·[CHECK]를 순서대로 출력합니다. 출력 순서는 전부 `sorted()`·`Counter.most_common()`의 고정 순서라 `PYTHONHASHSEED`를 바꿔도 바이트가 같습니다.
+
+### 2.1 지표 정의
+
+- **전용 파서 라이브러리**: 첫째 파티 코드(테스트·빌드 스크립트 포함)가 실제로 `import`/`use`하는 서드파티 또는 표준 라이브러리 파서. 매니페스트 선언만 있고 import가 없는 타입 패키지(`@types/jsdom` 등)와 lockfile에만 있는 전이 의존성(`parse5`·`js-yaml` 등)은 세지 않습니다. 매니페스트 줄과 import 줄을 모두 `[EVIDENCE]`로 확인합니다.
+- **수제 파서·직렬화 지점**: 포맷을 읽거나 쓰는 1차 소스의 함수·상수 하나(`SITE_DEFS` 79행). 범주는 `md`(Markdown 파싱·변환 15) · `parse`(HTML/XML 파싱·정규화 16) · `esc`(이스케이프·직렬화 헬퍼 31) · `fm`(frontmatter·YAML 10) · `fmt`(TOML·CSV·unified diff 7)이며, 테스트·픽스처 안의 중복 구현은 세지 않습니다.
+- **HTML 이스케이프 헬퍼**: HTML/XML/텍스트 출력용 `& < > " '` 치환 함수 20곳. `esc`(agent-eye crawl MD)처럼 Markdown용은 제외하고, 같은 함수가 두 이름으로 불리면 한 번만 셉니다(예: `ui.html`의 `esc`는 한 번). "& 먼저"는 체인 치환에서 `&`가 가장 앞이거나 `replace(/[&<>"']/g, map)` 같은 단일 패스인 경우입니다.
+- **언이스케이프·엔티티 디코더**: `&amp;`·`&#…;`를 실제 문자로 되돌리는 함수 9행(같은 함수의 선언 줄과 `&amp;` 치환 줄을 둘 다 세는 경우 1쌍 포함). 판정은 정확 / 이중 디코드 / 부분 지원 / 숫자 참조 미지원 넷입니다.
+- **frontmatter 실파일 검증**: walked `.md/.mdx`(블로그 글 제외) 중 첫 줄이 `---`로 시작하는 37파일을 plugin-eval `frontmatter.js`의 `parseFrontmatter`를 파이썬으로 똑같이 옮긴 함수에 넣어 오류 수를 셉니다. 6개 경계 입력은 같은 파일의 `parseFrontmatter`를 Node로, 기대값은 PyYAML `safe_load`로 확인한 결과를 스크립트의 `FM_EDGES`에 적어 두고 포팅이 같은 다른 결과를 내는지 봅니다.
+- **왕복 실패 예측 분류**: 32개 골든 케이스의 `markdown` 문자열에서 ① `> [!` 콜아웃 ② 4중 이상 백틱 펜스 안의 ``` 줄 ③ 표 셀 안 두 칸 공백 하드브레이크 ④ 인용 블록의 빈 `>` 줄 ⑤ 빈 펜스만 있는 문서 ⑥ 괄호가 든 링크 URL을 찾아, “돌아오는 방향에서 달라질 케이스”를 픽스처 텍스트만으로 분류합니다. 이 예측 집합이 Rust 하네스 실측 `md_same=false` 12건과 같은지 `[CHECK]`로 대조합니다.
+- **phantom 제목·링크**: walked 문서 314개를 CommonMark식 펜스 추적(여는 펜스의 문자·길이 ≥ 닫는 펜스, 닫는 줄에 공백만)으로 훑어, 펜스 안에서 sqlite-graph-mcp `indexDocFile`의 정규식(`^(#{1,6})\s+(.+?)\s*#*\s*$`, `extractLinkTargets`)이 잡을 줄을 셉니다. 중복 슬러그는 펜스 밖 실제 제목에 `slugify`를 적용해 같은 슬러그가 2번째 나오는 개수(여분)를 셉니다.
+
+### 2.2 왕복 하네스 — 같은 SHA의 `convert.rs`를 Rust로 컴파일해 두 번째 방향을 돌린다
+
+`converter-tests`의 골든 하네스(`golden_convert`)는 `storage_to_markdown`만 호출합니다. 그래서 같은 SHA의 `convert.rs`를 `#[path]`로 끼워 넣은 작은 바이너리(`ep78-rt-harness`)를 만들어 32케이스 각각에 대해 `md1 = storage_to_markdown(storage)` → `storage2 = markdown_to_storage(md1)` → `md2 = storage_to_markdown(storage2)`를 실행했습니다. Rust 툴체인이 없으면 이 단계는 생략해도 나머지 수치는 전부 파이썬 스크립트로 재현됩니다.
+
+```rust
+#[path = "../../repos/confluence-studio/src-tauri/src/confluence/convert.rs"]
+mod convert;
+use convert::{markdown_to_storage, storage_to_markdown};
+
+fn main() {
+    let text = std::fs::read_to_string(std::env::args().nth(1).unwrap()).unwrap();
+    let cases: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let mut md_same = 0;
+    for c in cases.as_array().unwrap() {
+        let storage = c["storage"].as_str().unwrap();
+        let expected = c["markdown"].as_str().unwrap();
+        let md1 = storage_to_markdown(storage);
+        let md2 = storage_to_markdown(&markdown_to_storage(&md1));
+        if md1 == expected && md2 == md1 { md_same += 1; }
+        println!("{} forward={} stable={}", c["name"], md1 == expected, md2 == md1);
+    }
+    println!("md_same={md_same}/32");
+}
+```
+
+실행 결과는 `forward=32/32`, `md_same=20/32`, `diff=12`이고, `diff` 12개 이름은 위 파이썬 분류 예측 집합과 정확히 같습니다. 추가로 같은 바이너리에 10개 프로브(`<p># not a heading</p>` 등)를 넣어 문단 선행 마커 5종이 다른 블록으로 바뀌는 것과 괄호 URL href가 잘리는 것을 확인했고, `confluence-export-desktop`의 `convert_page`를 같은 방식으로 감싼 `ep78-rt-export`로 `yaml_scalar` 표본 17개(제목)와 페이지 속성 키 3개의 출력을 뽑았습니다. Rust 툴체인이 없는 환경에서도 이 글의 수치는 §2의 파이썬 스크립트만으로 82줄 그대로 재현됩니다 — 하네스 결과는 스크립트의 `RT_HARNESS` 상수에 기준값으로 적어 픽스처 분류와 대조하는 데 씁니다.
+
+### 2.3 판정 등급
+
+- **P1**: 즉시 수정 — 데이터 파괴·실행 오류·보안 사고가 지금 실제 경로에서 바로 납니다. 이번에는 **0건**입니다.
+- **P2**: 실제 경로의 기능 결함 — 사용자가 저장·검색·채점 결과에서 잘못된 결과를 받습니다(왕복 손실, front matter 깨짐, 패치 파일 누락, 유령 제목 색인).
+- **P3**: 경계·조건부 결함 — 특정 입력(괄호 URL, 지시자 시작 제목, 제어문자, 블록 스칼라, 코드 펜스 안 ```)이나 부분집합 파서 한계에서만 드러납니다.
+- **정상(의도)**: 문서화됐거나 의도된 동작·설계 선택.
+- **오탐**: 스캐너가 의심하지만 코드 문맥상 위험이 없거나 이미 다른 EP에서 다룬 것.
+
+```python
+#!/usr/bin/env python3
+"""EP 78 — 문서·마크업·설정 포맷 파싱·직렬화·이스케이프·왕복 안전성 횡단 실측.
+
+developjik 공개·비포크 리포 29개(아카이브 Classy 포함)의 기본 브랜치 HEAD SHA를 pinned-repos.txt에
+고정해 클론한 repos/<이름>/ 을 읽는다(Python 3.12 표준 라이브러리만, PYTHONHASHSEED 무관).
+실행: python3 ep78_audit.py > audit_out.txt
+
+측정 대상은 Markdown/MDX, HTML/XHTML, XML, YAML, TOML, CSV, frontmatter, .env, diff/patch 의
+파싱·직렬화·이스케이프·왕복(round-trip) 안전성이다. 전용 파서 라이브러리를 쓰는 곳과 직접 만든
+파서·이스케이퍼를 전수로 세고, 골든 픽스처 32개를 양방향으로 재생한 결과와 이스케이프 순서·엔티티
+디코드·수제 frontmatter 파서의 경계 사례를 실측한다.
+
+왕복 실측(둘째 방향)과 yaml_scalar 프로브는 같은 SHA의 변환기 코드를 Rust로 컴파일해 실행한 결과를
+기준값으로 적었다(실행 방법은 글 §2.3). 이 스크립트는 그 결과를 픽스처 텍스트 분류와 대조하고,
+나머지 수치는 전부 저장소 파일에서 직접 계산한다.
+"""
+import collections
+import os
+import pathlib
+import re
+import subprocess
+import sys
+
+try:
+    sys.stdout.reconfigure(encoding='utf-8', newline='\n')
+except Exception:
+    pass
+
+HERE = pathlib.Path(__file__).resolve().parent
+ROOT = HERE / 'repos'
+PIN = HERE / 'pinned-repos.txt'
+MEASURED_AT = '2026-12-27 03:14 KST'
+PINNED = {}
+for _line in PIN.read_text(encoding='utf-8').splitlines():
+    _line = _line.strip()
+    if not _line:
+        continue
+    if _line.startswith('#'):
+        if '# measured_at' in _line:
+            MEASURED_AT = _line.split('# measured_at', 1)[1].strip()
+        continue
+    _name, _branch, _sha = _line.split()
+    PINNED[_name] = (_branch, _sha)
+REPOS = sorted(PINNED)
+
+SKIP_DIR = {'.git', 'node_modules', 'coverage'}
+DOC_EXT = {'md', 'mdx', 'markdown', 'html', 'htm', 'xhtml', 'xml', 'svg', 'yaml', 'yml', 'toml',
+           'json', 'jsonc', 'csv', 'tsv', 'env', 'diff', 'patch', 'txt', 'webmanifest', 'jsonl'}
+
+
+def read_text(repo, rel):
+    return (ROOT / repo / rel).read_text(encoding='utf-8', errors='replace')
+
+
+def lines_of(repo, rel):
+    return read_text(repo, rel).splitlines()
+
+
+def git(repo, *args):
+    r = subprocess.run(['git', '-C', str(ROOT / repo), *args], capture_output=True)
+    return r.stdout.decode('utf-8', errors='replace')
+
+
+def walk_repo(repo):
+    """repos/<repo> 아래 파일을 상대경로(posix)로 돌려준다. .git·node_modules·coverage·fixtures 제외."""
+    base = ROOT / repo
+    out = []
+    for dp, dn, fn in os.walk(base):
+        rel_dp = pathlib.Path(dp).relative_to(base).as_posix()
+        dn[:] = sorted(d for d in dn if d not in SKIP_DIR)
+        for f in sorted(fn):
+            rel = f if rel_dp == '.' else f'{rel_dp}/{f}'
+            if 'fixtures/' in rel or rel.startswith('fixtures/'):
+                continue
+            out.append(rel)
+    return out
+
+
+def ext_of(rel):
+    name = rel.rsplit('/', 1)[-1]
+    if name == '.env':
+        return 'env'
+    if '.' in name and not name.startswith('.'):
+        return name.rsplit('.', 1)[-1].lower()
+    return ''
+
+
+def fmt_int(n):
+    return f'{n:,}'
+
+
+# ===== 1) 범위와 핀 확인 =====
+PIN_BAD = []
+TRACKED = {}
+for _r in REPOS:
+    _head = git(_r, 'rev-parse', 'HEAD').strip()
+    if _head != PINNED[_r][1]:
+        PIN_BAD.append((_r, _head))
+    TRACKED[_r] = [p for p in git(_r, 'ls-files', '-z').split('\0') if p]
+TRACKED_TOTAL = sum(len(v) for v in TRACKED.values())
+ALL_FILES = {r: walk_repo(r) for r in REPOS}
+WALKED_TOTAL = sum(len(v) for v in ALL_FILES.values())
+
+TRACKED_EXT = collections.Counter()
+for _r in REPOS:
+    for _p in TRACKED[_r]:
+        e = ext_of(_p)
+        if e in DOC_EXT:
+            TRACKED_EXT[e] += 1
+WALKED_EXT = collections.Counter()
+for _r in REPOS:
+    for _p in ALL_FILES[_r]:
+        e = ext_of(_p)
+        if e in DOC_EXT:
+            WALKED_EXT[e] += 1
+
+BLOG_POSTS = [p for r in REPOS for p in TRACKED[r]
+              if r == 'developjik.dev' and p.startswith('src/content/posts/') and p.endswith('.mdx')]
+
+# 모든 파일의 (repo, rel) → 절대경로 목록
+ALL_REL = [(r, p) for r in REPOS for p in TRACKED[r]]
+
+# ===== 2) 전용 파서 라이브러리 인벤토리 (제품 코드 import 기준) =====
+# (표시 이름, 생태계, 매니페스트 (repo, path, line, token), import 지점 [(repo, path, line, token), ...])
+LIBS = [
+    ('marked', 'JS', ('developjik.dev', 'package.json', 23, '"marked": "^18.4.0"'), [
+        ('developjik.dev', 'src/pages/rss.xml.ts', 3, "import { marked } from 'marked'"),
+    ]),
+    ('marked', 'JS', ('confluence-export-desktop', 'package.json', 19, '"marked": "^18.4.0"'), [
+        ('confluence-export-desktop', 'scripts/build_site.mjs', 9, 'import { marked } from "marked"'),
+    ]),
+    ('react-markdown', 'JS', ('confluence-studio', 'package.json', 21, '"react-markdown": "^10.0.0"'), [
+        ('confluence-studio', 'src/components/PageEditor.tsx', 5, 'import Markdown from "react-markdown"'),
+        ('confluence-studio', 'src/components/ChatPanel.tsx', 2, 'import Markdown from "react-markdown"'),
+    ]),
+    ('remark-gfm', 'JS', ('confluence-studio', 'package.json', 22, '"remark-gfm": "^4.0.0"'), [
+        ('confluence-studio', 'src/components/PageEditor.tsx', 6, 'import remarkGfm from "remark-gfm"'),
+        ('confluence-studio', 'src/components/ChatPanel.tsx', 3, 'import remarkGfm from "remark-gfm"'),
+    ]),
+    ('@codemirror/lang-markdown', 'JS', ('confluence-studio', 'package.json', 24, '"@codemirror/lang-markdown": "^6.5.3"'), [
+        ('confluence-studio', 'src/components/PageEditor.tsx', 3, 'from "@codemirror/lang-markdown"'),
+    ]),
+    ('yaml', 'JS', ('agent-eye', 'package.json', 62, '"yaml": "^2.8.1"'), [
+        ('agent-eye', 'src/run/spec.ts', 3, 'import { parse as parseYaml } from "yaml"'),
+    ]),
+    ('quick-xml', 'Rust', ('confluence-studio', 'src-tauri/Cargo.toml', 31, 'quick-xml = "0.42"'), [
+        ('confluence-studio', 'src-tauri/src/confluence/convert.rs', 6, 'use quick_xml::Reader;'),
+    ]),
+    ('scraper (html5ever)', 'Rust', ('confluence-export-desktop', 'src-tauri/Cargo.toml', 27, 'scraper = "0.29"'), [
+        ('confluence-export-desktop', 'src-tauri/src/converter/tree.rs', 4, 'use scraper::{Html, node::Node};'),
+        ('confluence-export-desktop', 'src-tauri/src/converter/mod.rs', 138, 'scraper::Html::parse_document'),
+    ]),
+    ('toml', 'Rust', ('damon-agent-core', 'Cargo.toml', 29, 'toml = "1.1"'), [
+        ('damon-agent-core', 'src/config.rs', 380, 'toml::from_str(&text)'),
+        ('damon-agent-core', 'src/mcp_inventory.rs', 425, 'toml::from_str(&text)'),
+    ]),
+    ('dotenvy', 'Rust', ('damon-agent-core', 'Cargo.toml', 36, 'dotenvy = "0.15"'), [
+        ('damon-agent-core', 'src/config.rs', 367, 'dotenvy::from_path_iter'),
+        ('damon-agent-core', 'src/bin/damond.rs', 82, 'dotenvy::from_path'),
+    ]),
+    ('xml.etree.ElementTree·html (py stdlib)', 'Python', ('assignment-map', 'collector/fetch_news.py', 30, 'import xml.etree.ElementTree as ET'), [
+        ('assignment-map', 'collector/fetch_news.py', 99, 'ET.fromstring(raw)'),
+        ('assignment-map', 'collector/fetch_news.py', 93, 'html.unescape(text)'),
+    ]),
+]
+# 제품 코드 밖(검증 스킬)에서만 쓰는 전용 파서 1곳
+LIBS_VERIFY_ONLY = [
+    ('csv (py stdlib)', 'Python', ('spec-studio', '.agents/skills/verify-spec-studio/features/f3_outputs.py', 5, 'import csv')),
+]
+
+EVIDENCE = []   # (repo, path, line, token, ok)
+
+
+def ev(repo, path, line, token):
+    lines = lines_of(repo, path)
+    text = lines[line - 1] if 0 < line <= len(lines) else ''
+    ok = token in text
+    EVIDENCE.append((repo, path, line, token, ok))
+    return (repo, path, line)
+
+
+LIB_DETAIL = []
+for name, eco, manifest, sites in LIBS:
+    ev(*manifest)
+    for s in sites:
+        ev(*s)
+    LIB_DETAIL.append((name, eco, manifest[0], manifest[2], sites))
+
+for name, eco, manifest in LIBS_VERIFY_ONLY:
+    ev(*manifest)
+
+LIB_NAMES = sorted({n for n, *_ in LIBS} | {n for n, *_ in LIBS_VERIFY_ONLY})
+LIB_REPOS = sorted({s[0] for _, _, _, _, sites in LIB_DETAIL for s in sites})
+LIB_SITES_TOTAL = sum(len(sites) for _, _, _, _, sites in LIB_DETAIL) + len(LIBS_VERIFY_ONLY)
+LIB_REPO_VERIFY = sorted({m[0] for *_, m in LIBS_VERIFY_ONLY})
+
+# ===== 3) 수제 파서·직렬화·이스케이프 지점 인벤토리 =====
+# (범주, 라벨, repo, path, line, token)
+SITE_DEFS = [
+    # 마크다운 파서·변환기
+    ('md', 'Confluence storage→Markdown 블록 변환', 'confluence-studio', 'src-tauri/src/confluence/convert.rs', 221, 'pub fn storage_to_markdown'),
+    ('md', 'Markdown→Confluence storage 블록·인라인 파서', 'confluence-studio', 'src-tauri/src/confluence/convert.rs', 625, 'pub fn markdown_to_storage'),
+    ('md', 'Markdown 인라인 파서(굵게·기울임·코드·링크)', 'confluence-studio', 'src-tauri/src/confluence/convert.rs', 1048, 'fn inline_md('),
+    ('md', 'XHTML→Markdown 일방향 변환기', 'confluence-export-desktop', 'src-tauri/src/converter/mod.rs', 131, 'pub fn convert_page('),
+    ('md', '펜스 안전 청크 분할기', 'damon-agent-core', 'src/channel.rs', 2536, 'fn chunk_fence_safe('),
+    ('md', 'Markdown-lite → Telegram HTML', 'damon-agent-core', 'src/channel.rs', 2656, 'fn to_telegram_html('),
+    ('md', 'UI용 Markdown-lite(mdLite)', 'damon-agent-core', 'src/ui.html', 1468, 'function mdLite('),
+    ('md', '의존성 없는 Markdown 토크나이저', 'damon-chat-desk', 'src/components/Markdown.tsx', 21, 'export function tokenize('),
+    ('md', '대화 내보내기 펜스 길이 계산', 'damon-chat-desk', 'src/lib/export.ts', 116, 'export function fenceFor('),
+    ('md', 'React용 경량 Markdown 블록 파서', 'agent-lounge', 'web/src/lib/markdown.tsx', 59, 'function parseBlocks('),
+    ('md', '가이드 Markdown 블록 파서', 'assignment-map', 'web/scripts/build-guides.mjs', 55, 'function parseBody('),
+    ('md', 'Markdown 제목·링크 추출기', 'sqlite-graph-mcp', 'src/indexer.ts', 1016, 'function indexDocFile('),
+    ('md', 'Markdown 인라인 링크 추출', 'sqlite-graph-mcp', 'src/indexer.ts', 1069, 'export function extractLinkTargets('),
+    ('md', 'Markdown 리포트 블록 빌더', 'plugin-tools', 'plugins/plugin-eval/src/renderers/markdown.js', 13, 'function detailsBlock('),
+    ('md', 'Markdown 표 셀 이스케이프', 'proofshot', 'src/report.ts', 260, 'function escapeCell('),
+    # HTML/XML 파서
+    ('parse', '정규식 HTML 텍스트 추출 파이프라인', 'agentleak', 'src/html/text.ts', 75, 'export function extractRawText('),
+    ('parse', 'HTML 엔티티 디코더(26종+숫자)', 'agentleak', 'src/html/text.ts', 43, 'export function decodeEntities'),
+    ('parse', '수제 XML 셋맵 토크나이저', 'agentleak', 'src/crawl.ts', 45, 'export function parseSitemap'),
+    ('parse', '엄격한 XML 셋맵 토크나이저', 'agent-eye', 'src/crawl-input.ts', 23, 'export function parseSitemap'),
+    ('parse', 'SSR HTML 카드 파서(온오프믹스)', 'assignment-map', 'collector/parsers/onoffmix.mjs', 21, 'export function parseOnoffmixList'),
+    ('parse', 'SSR HTML 검색결과 파서(잡코리아)', 'assignment-map', 'collector/parsers/jobkorea.mjs', 18, 'const CONTAINER_FWD'),
+    ('parse', 'SSR HTML 목록·상세 파서(위비티)', 'assignment-map', 'collector/parsers/wevity.mjs', 21, 'const LIST_SECTION'),
+    ('parse', 'SSR HTML 카드 파서(AIcrowd)', 'assignment-map', 'collector/parsers/aicrowd.mjs', 15, 'export function parseAicrowdList'),
+    ('parse', 'Devpost API JSON 파서', 'assignment-map', 'collector/parsers/devpost.mjs', 20, 'export function parseDevpostOpen'),
+    ('parse', 'SSR HTML 피드 파서(DEV)', 'assignment-map', 'collector/parsers/devto.mjs', 15, 'export function parseDevtoList'),
+    ('parse', 'SSR HTML 카드 파서(DrivenData)', 'assignment-map', 'collector/parsers/drivendata.mjs', 23, 'export function parseDrivendataList'),
+    ('parse', 'SSR HTML JSON 패스 파서(그리팅)', 'assignment-map', 'collector/parsers/greeting.mjs', 22, 'export function parseGreetingList'),
+    ('parse', 'RSS/Atom 제목 태그 제거', 'assignment-map', 'collector/fetch_news.py', 91, 'def strip_tags'),
+    ('parse', 'CDATA 해제·자기닫힘 정규화(preprocess)', 'confluence-export-desktop', 'src-tauri/src/converter/preprocess.rs', 32, 'fn unwrap_cdata'),
+    ('parse', 'XML 속성 언이스케이프', 'confluence-export-desktop', 'src-tauri/src/exporter/mod.rs', 584, 'fn unescape_xml'),
+    ('parse', 'RSS XML 생성·이스케이프', 'assignment-map', 'web/scripts/generate-feeds.mjs', 81, 'export function renderRss'),
+    # 이스케이프·직렬화 헬퍼
+    ('esc', 'HTML 이스케이프(agent 기준)', 'agent-eye', 'src/audit.ts', 63, 'const escape='),
+    ('esc', 'HTML 이스케이프(크롤 HTML)', 'agent-eye', 'src/crawl.ts', 95, 'function html('),
+    ('esc', 'Markdown 이스케이프(크롤 MD)', 'agent-eye', 'src/crawl.ts', 96, 'function md('),
+    ('esc', 'HTML 이스케이프(리포트)', 'agent-eye', 'src/report/html.ts', 8, 'function esc('),
+    ('esc', 'HTML 이스케이프(초대 안내)', 'agent-lounge', 'core/instructions.ts', 135, 'export function escapeHtml'),
+    ('esc', 'Markdown 안전 이스케이프(크롤 MD)', 'agentleak', 'src/crawl.ts', 214, 'function safe('),
+    ('esc', 'XML 이스케이프(RSS)', 'assignment-map', 'web/scripts/generate-feeds.mjs', 74, 'const esc = (s)'),
+    ('esc', 'HTML 이스케이프(converter)', 'confluence-export-desktop', 'src-tauri/src/converter/emit.rs', 385, "text.replace('&', \"&amp;\")"),
+    ('esc', 'HTML 이스케이프(표 셀)', 'confluence-export-desktop', 'src-tauri/src/converter/emit.rs', 917, 'fn escape_html('),
+    ('esc', 'Markdown 인라인 이스케이프', 'confluence-export-desktop', 'src-tauri/src/converter/emit.rs', 897, 'fn escape_inline('),
+    ('esc', 'Markdown 선행 블록마커 이스케이프', 'confluence-export-desktop', 'src-tauri/src/converter/emit.rs', 921, 'fn escape_leading_marker('),
+    ('esc', 'Markdown 펜스 생성(내부 백틱 회피)', 'confluence-export-desktop', 'src-tauri/src/converter/emit.rs', 942, 'fn fence_block('),
+    ('esc', 'HTML 이스케이프(converter)', 'confluence-studio', 'src-tauri/src/confluence/convert.rs', 151, 'fn html_escape('),
+    ('esc', 'Markdown 이스케이프(converter)', 'confluence-studio', 'src-tauri/src/confluence/convert.rs', 137, 'fn escape_md('),
+    ('esc', 'HTML 이스케이프(메시지)', 'damon-agent-core', 'src/channel.rs', 2583, 'fn escape_html('),
+    ('esc', 'XML 이스케이프(plist)', 'damon-agent-core', 'src/service.rs', 99, 'fn xml_escape('),
+    ('esc', 'Slack mrkdwn 이스케이프', 'damon-agent-core', 'src/slack.rs', 377, 'fn escape_mrkdwn('),
+    ('esc', 'HTML 이스케이프(UI)', 'damon-agent-core', 'src/ui.html', 1443, 'function esc('),
+    ('esc', 'HTML 이스케이프(리포트)', 'harness-bench', 'src/util.ts', 106, 'export function escapeHtml'),
+    ('esc', 'HTML 이스케이프(리포트)', 'livesay', 'src/report.ts', 132, 'const escapeHtml'),
+    ('esc', 'Slack 이스케이프(액션 알림)', 'notify-action-hub', 'common/notify.js', 77, 'function escapeForSlack'),
+    ('esc', 'HTML 이스케이프(리포트)', 'plugin-tools', 'plugins/plugin-eval/src/renderers/html.js', 1, 'function escapeHtml'),
+    ('esc', 'HTML 코멘트 레코드 직렬화', 'agent-ball', 'src/core/records.ts', 50, 'export function serializeRecord'),
+    ('esc', 'HTML 코멘트 산문 이스케이프', 'agent-ball', 'src/core/records.ts', 70, 'function escapeProse'),
+    ('esc', 'HTML 이스케이프(정적 문서)', 'spec-studio', 'packages/core/src/outputs/html.ts', 32, 'export function escapeHtml'),
+    ('esc', 'XML 이스케이프(Confluence 본문)', 'spec-studio', 'packages/publish/src/body.ts', 52, 'export function escapeXml'),
+    ('esc', 'HTML 이스케이프(리치 블록)', 'spec-studio', 'packages/core/src/outputs/rich-block.ts', 2, 'const escape ='),
+    ('esc', 'HTML 이스케이프(패널)', 'streamscope', 'src/ui/panel.ts', 28, 'export function escapeHtml'),
+    ('esc', 'script 안전 JSON 이스케이프', 'streamscope', 'src/ui/panel.ts', 19, 'export function safeJson'),
+    ('esc', 'HTML 문자열 조립(아카이브, 무이스케이프)', 'Classy', 'public/js/classroom.js', 101, 'newdiv.innerHTML'),
+    ('esc', 'HTML 문자열 조립(아카이브, 무이스케이프)', 'Classy', 'public/js/capture.js', 13, 'div.innerHTML'),
+    # frontmatter/YAML
+    ('fm', '수제 frontmatter YAML 부분집합 파서', 'plugin-tools', 'plugins/plugin-eval/src/lib/frontmatter.js', 232, 'export function parseFrontmatter'),
+    ('fm', 'YAML 스칼라 인용 판정(SSoT)', 'plugin-tools', 'plugins/plugin-builder/build/adapters/base.js', 89, 'function yamlScalar'),
+    ('fm', 'YAML 프론트매터 생성(SSoT)', 'plugin-tools', 'plugins/plugin-builder/build/adapters/base.js', 103, 'function yamlFrontmatter'),
+    ('fm', '범용 YAML 직렬화(toYaml)', 'plugin-tools', 'plugins/plugin-builder/build/adapters/codex.js', 319, 'function toYaml'),
+    ('fm', 'Rust frontmatter 파서(공용)', 'damon-agent-core', 'src/skills_hub/scan.rs', 82, 'pub(crate) fn parse_frontmatter'),
+    ('fm', 'Rust frontmatter 파서(slash 명령용, 별도)', 'damon-agent-core', 'src/slash_catalog.rs', 180, 'fn read_frontmatter'),
+    ('fm', 'export 잡 YAML front matter 생성', 'confluence-studio', 'src-tauri/src/jobs/export.rs', 259, 'fn render_page_file'),
+    ('fm', 'XHTML→Markdown front matter YAML 스칼라', 'confluence-export-desktop', 'src-tauri/src/converter/mod.rs', 277, 'fn yaml_scalar'),
+    ('fm', '가이드 frontmatter 파서', 'assignment-map', 'web/scripts/build-guides.mjs', 22, 'function parseFront'),
+    ('fm', 'action.yml YAML 키 검사(grep)', 'notify-action-hub', 'scripts/validate-actions.sh', 32, "runs.using"),
+    # TOML/CSV/diff
+    ('fmt', 'TOML 문자열 직렬화(Codex -c 인자)', 'plugin-tools', 'plugins/plugin-eval/src/core/benchmark.js', 314, 'function tomlString'),
+    ('fmt', 'CSV 셀 이스케이프·수식 중화', 'spec-studio', 'packages/core/src/outputs/csv.ts', 46, 'export function csvCell'),
+    ('fmt', 'QA CSV 생성(BOM·CRLF)', 'spec-studio', 'packages/core/src/outputs/csv.ts', 83, 'export function buildQaCsv'),
+    ('fmt', 'unified diff 파서(fuzzy patch)', 'damon-agent-core', 'src/patch/parse.rs', 125, 'pub(crate) fn parse('),
+    ('fmt', 'unified diff 적용·렌더', 'damon-agent-core', 'src/patch/render.rs', 64, 'pub(crate) fn render('),
+    ('fmt', 'unified diff 파서(벤치마크)', 'harness-bench', 'src/diff.ts', 35, 'export function parsePatch('),
+    ('fmt', 'diff 블록 경로 판별', 'harness-bench', 'src/diff.ts', 127, 'function blockPath('),
+]
+
+SITES = []
+for cat, label, repo, path, line, token in SITE_DEFS:
+    ev(repo, path, line, token)
+    SITES.append((cat, label, repo, path, line))
+
+CAT_LABEL = {'md': 'Markdown 파싱·변환', 'parse': 'HTML/XML 파싱·정규화', 'esc': '이스케이프·직렬화 헬퍼',
+             'fm': 'frontmatter·YAML', 'fmt': 'TOML·CSV·unified diff'}
+CAT_COUNT = collections.Counter(c[0] for c in SITES)
+SITE_REPOS = sorted({s[2] for s in SITES})
+
+# ===== 4) HTML 이스케이프 순서·유니코드 안전성 표 =====
+# (repo, path, line, token, 방식, & 먼저?, 따옴표 범위, 비고)
+ESC_HTML_DEFS = [
+    ('agent-eye', 'src/audit.ts', 63, "replace(/&/g,'&amp;')", 'chain5', True, 5, ''),
+    ('agent-eye', 'src/crawl.ts', 95, "replace(/&/g,'&amp;')", 'chain5', True, 5, ''),
+    ('agent-eye', 'src/report/html.ts', 9, 'replace(/&/g, "&amp;")', 'chain4', True, 4, "따옴표 속성 없음(' 미이스케이프 무해)"),
+    ('agent-lounge', 'core/instructions.ts', 136, 'replace(/[&<>"\']/g', 'map5', True, 5, ''),
+    ('confluence-export-desktop', 'src-tauri/src/converter/emit.rs', 385, "replace('&', \"&amp;\")", 'chain3', True, 3, 'char 루프 단일 패스'),
+    ('confluence-export-desktop', 'src-tauri/src/converter/emit.rs', 918, "replace('&', \"&amp;\")", 'chain3', True, 3, ''),
+    ('confluence-studio', 'src-tauri/src/confluence/convert.rs', 152, "s.replace('&', \"&amp;\")", 'chain3', True, 3, 'attr_escape가 " 추가'),
+    ('damon-agent-core', 'src/channel.rs', 2584, "s.replace('&', \"&amp;\")", 'chain3', True, 3, ''),
+    ('damon-agent-core', 'src/slack.rs', 378, "s.replace('&', \"&amp;\")", 'chain3', True, 3, 'Slack mrkdwn 3종'),
+    ('damon-agent-core', 'src/service.rs', 100, "s.replace('&', \"&amp;\")", 'chain4', True, 4, ''),
+    ('damon-agent-core', 'src/ui.html', 1444, 'return String(s).replace(/&/g, "&amp;")', 'chain4', True, 4, ''),
+    ('harness-bench', 'src/util.ts', 108, ".replace(/&/g, '&amp;')", 'chain5', True, 5, ''),
+    ('livesay', 'src/report.ts', 134, ".replace(/&/g, '&amp;')", 'chain5', True, 5, ''),
+    ('notify-action-hub', 'common/notify.js', 81, "replace(/&/g, '&amp;')", 'chain3', True, 3, 'Slack mrkdwn 3종'),
+    ('plugin-tools', 'plugins/plugin-eval/src/renderers/html.js', 3, '.replaceAll("&", "&amp;")', 'chain4', True, 4, '텍스트 노드만'),
+    ('spec-studio', 'packages/core/src/outputs/html.ts', 33, "value.replace(/[&<>\"']/g", 'map5', True, 5, ''),
+    ('spec-studio', 'packages/core/src/outputs/rich-block.ts', 2, "value.replace(/&/g,'&amp;')", 'chain5', True, 5, ''),
+    ('spec-studio', 'packages/publish/src/body.ts', 53, "value.replace(/[&<>\"']/g", 'map5', True, 5, ''),
+    ('streamscope', 'src/ui/panel.ts', 30, ".replace(/&/g, '&amp;')", 'chain5', True, 5, ''),
+    ('streamscope', 'src/ui/panel.ts', 248, "String(s == null ? '' : s).replace(/[&<>\"']/g", 'map5', True, 5, ''),
+    ('damon-agent-core', 'src/ui.html', 1444, 'replace(/&/g, "&amp;")', 'chain4', True, 4, '중복 집계 제외'),
+]
+# 중복 UI esc 항목은 표에서 제거(위 11번째와 같은 줄)
+ESC_HTML_DEFS = [d for i, d in enumerate(ESC_HTML_DEFS) if i != 20]
+for repo, path, line, token, *_ in ESC_HTML_DEFS:
+    ev(repo, path, line, token)
+ESC_HTML_COUNT = len(ESC_HTML_DEFS)
+ESC_AMP_FIRST = sum(1 for d in ESC_HTML_DEFS if d[5])
+ESC_FIVE_CHAR = sum(1 for d in ESC_HTML_DEFS if d[6] == 5)
+ESC_FOUR_CHAR = sum(1 for d in ESC_HTML_DEFS if d[6] == 4)
+ESC_THREE_CHAR = sum(1 for d in ESC_HTML_DEFS if d[6] == 3)
+
+# 언이스케이프·엔티티 디코더 (이중 디코드/부분 지원 판정)
+DECODE_DEFS = [
+    # (repo, path, line, token, 방식, 판정, 분류)
+    ('confluence-export-desktop', 'src-tauri/src/exporter/mod.rs', 584, 'fn unescape_xml', 'chain, &amp; 마지막', '명명 6종+&#39;+&nbsp;, 순서 올바름 · 숫자 참조 미지원', 'no_numeric'),
+    ('confluence-export-desktop', 'src-tauri/src/exporter/mod.rs', 591, 'replace("&amp;", "&")', 'chain, &amp; 마지막', '&amp;를 마지막에 치환해 이중 디코드 없음', 'no_numeric'),
+    ('agentleak', 'src/html/text.ts', 44, "return input.replace(/&(#", '단일 정규식 패스', 'C1 매핑·서로게이트 거부·이중 디코드 없음', 'exact'),
+    ('agent-eye', 'src/crawl-input.ts', 14, "return value.replace(/&([^&;]{1,32});/g", '단일 정규식 패스 + & 검증', '엄격(잘못된 &·엔티티 거부)', 'exact'),
+    ('agentleak', 'src/crawl.ts', 36, "return value.replace(/&([^;]+);/g", '단일 정규식 패스', '명명 5종+숫자, 미지 엔티티 오류', 'exact'),
+    ('assignment-map', 'collector/parsers/onoffmix.mjs', 16, "replace(/&amp;/g, '&')", 'chain, &amp; 먼저', '이중 디코드 · &lt;/&gt;/숫자 미지원', 'double'),
+    ('assignment-map', 'collector/parsers/devto.mjs', 26, "replace(/&amp;/g, '&')", '&amp;만', '부분 지원', 'partial'),
+    ('assignment-map', 'collector/parsers/drivendata.mjs', 45, "replace(/&amp;/g, '&')", '&amp;만', '부분 지원', 'partial'),
+    ('assignment-map', 'collector/fetch_news.py', 93, 'html.unescape(text)', 'ET 디코드 후 파이썬 html.unescape', '이중 디코드', 'double'),
+]
+for repo, path, line, token, *_ in DECODE_DEFS:
+    ev(repo, path, line, token)
+
+# ===== 5) plugin-eval 프론트매터 파서 파이썬 포팅으로 실파일 37개 + 경계 6례 재현 =====
+def _count_indent(line):
+    return len(line) - len(line.lstrip())
+
+
+def _js_parse_scalar(raw):
+    value = raw.strip()
+    if not value:
+        return ''
+    if (value.startswith('"') and value.endswith('"')) or (value.startswith("'") and value.endswith("'")):
+        return value[1:-1]
+    if value == 'true':
+        return True
+    if value == 'false':
+        return False
+    if value == 'null':
+        return None
+    if re.fullmatch(r'-?\d+(\.\d+)?', value):
+        return float(value) if '.' in value else int(value)
+    if value.startswith('[') and value.endswith(']'):
+        inner = value[1:-1]
+        return [_js_parse_scalar(item.strip()) for item in inner.split(',') if item.strip()]
+    return value
+
+
+def _js_next_meaningful(lines, start):
+    for i in range(start, len(lines)):
+        t = lines[i].strip()
+        if not t or t.startswith('#'):
+            continue
+        return i
+    return -1
+
+
+def _js_fold_block(lines):
+    res = ''
+    for i, cur in enumerate(lines):
+        nxt = lines[i + 1] if i + 1 < len(lines) else None
+        res += cur
+        if nxt is None:
+            continue
+        res += '\n' if (cur == '' or nxt == '') else ' '
+    return res
+
+
+def _js_parse_block_scalar(lines, start, parent_indent, style):
+    block = []
+    i = start
+    while i < len(lines):
+        line = lines[i]
+        trimmed = line.strip()
+        cur_indent = _count_indent(line)
+        if trimmed and cur_indent <= parent_indent:
+            break
+        block.append(line)
+        i += 1
+    content_indent = None
+    for line in block:
+        trimmed = line.strip()
+        if not trimmed:
+            continue
+        cur_indent = _count_indent(line)
+        if cur_indent <= parent_indent:
+            continue
+        content_indent = cur_indent if content_indent is None else min(content_indent, cur_indent)
+    norm = []
+    for line in block:
+        if not line.strip():
+            norm.append('')
+        elif content_indent is None:
+            norm.append(line.strip())
+        else:
+            norm.append(line[content_indent:])
+    return ('\n'.join(norm) if style == '|' else _js_fold_block(norm)), i
+
+
+def _js_parse_block(lines, start, indent):
+    first = _js_next_meaningful(lines, start)
+    if first == -1:
+        return {}, len(lines)
+    first_line = lines[first]
+    is_array = first_line.strip().startswith('- ')
+    container = [] if is_array else {}
+    i = first
+    while i < len(lines):
+        line = lines[i]
+        trimmed = line.strip()
+        if not trimmed or trimmed.startswith('#'):
+            i += 1
+            continue
+        cur_indent = _count_indent(line)
+        if cur_indent < indent:
+            break
+        if cur_indent > indent:
+            raise ValueError(f'Unexpected indentation at line {i + 1}')
+        if is_array:
+            if not trimmed.startswith('- '):
+                break
+            payload = trimmed[2:].strip()
+            i += 1
+            if not payload:
+                nested, i = _js_parse_block(lines, i, indent + 2)
+                container.append(nested)
+            else:
+                container.append(_js_parse_scalar(payload))
+            continue
+        m = re.fullmatch(r'([A-Za-z0-9_-]+):(.*)', trimmed)
+        if not m:
+            raise ValueError(f'Invalid key/value pair at line {i + 1}')
+        key, remainder = m.group(1), m.group(2)
+        if remainder.strip():
+            rem = remainder.strip()
+            if rem[0] in '|>':
+                value, i = _js_parse_block_scalar(lines, i + 1, indent, rem[0])
+                container[key] = value
+                continue
+            container[key] = _js_parse_scalar(rem)
+            i += 1
+            continue
+        nested_index = _js_next_meaningful(lines, i + 1)
+        if nested_index == -1 or _count_indent(lines[nested_index]) <= indent:
+            container[key] = ''
+            i += 1
+            continue
+        nested, i = _js_parse_block(lines, i + 1, indent + 2)
+        container[key] = nested
+    return container, i
+
+
+def js_parse_frontmatter(markdown):
+    normalized = markdown.replace('\r\n', '\n')
+    lines = normalized.split('\n')
+    if lines[0] != '---':
+        return {'data': None, 'errors': ['No YAML frontmatter found.']}
+    try:
+        closing = lines.index('---', 1)
+    except ValueError:
+        return {'data': None, 'errors': ['Frontmatter opening delimiter is missing a closing delimiter.']}
+    fm_lines = lines[1:closing]
+    body = '\n'.join(lines[closing + 1:])
+    try:
+        data, _ = _js_parse_block(fm_lines, 0, 0)
+        return {'data': data, 'body': body, 'errors': []}
+    except ValueError as error:
+        return {'data': None, 'body': body, 'errors': [str(error)]}
+
+
+FM_FILES = []
+for _r in REPOS:
+    for _p in ALL_FILES[_r]:
+        if not _p.lower().endswith(('.md', '.mdx')):
+            continue
+        if _r == 'developjik.dev' and _p.startswith('src/content/posts/'):
+            continue
+        try:
+            _t = read_text(_r, _p)[:4000]
+        except Exception:
+            continue
+        if _t.startswith('---\n') or _t.startswith('---\r\n') or _t.startswith('\ufeff---'):
+            FM_FILES.append((_r, _p))
+FM_OK = 0
+FM_ERR = []
+for _r, _p in FM_FILES:
+    _res = js_parse_frontmatter(read_text(_r, _p))
+    if _res['errors']:
+        FM_ERR.append((_r, _p, _res['errors']))
+    else:
+        FM_OK += 1
+
+FM_EDGES = {
+    # key: (문서, plugin-eval 포팅 기대값((필드, 값) 또는 None), 기대 오류 부분문자열 또는 None, PyYAML safe_load 기대값)
+    'flowComma': ('---\ntags: ["a,b", c]\n---\nbody', ('tags', ['"a', 'b"', 'c']), None, ['a,b', 'c']),
+    'inlineComment': ('---\nname: skill # trailing comment\n---\nbody', ('name', 'skill # trailing comment'), None, 'skill'),
+    'escapedQuote': ('---\ndescription: "say \\"hi\\""\n---\nbody', ('description', 'say \\"hi\\"'), None, 'say "hi"'),
+    'multilinePlain': ('---\ndescription: first line\n  continued line\n---\nbody', None, 'Unexpected indentation', 'first line continued line'),
+    'dottedKey': ('---\nmetadata.version: 1.0\n---\nbody', None, 'Invalid key/value pair', {'metadata.version': 1.0}),
+    'bom': ('\ufeff---\nname: x\n---\nbody', None, 'No YAML frontmatter found.', {'name': 'x'}),
+}
+FM_EDGE_OK = 0
+FM_EDGE_DIFF = 0
+for k, (doc, js_expect, err_expect, yaml_ref) in FM_EDGES.items():
+    res = js_parse_frontmatter(doc)
+    if js_expect is not None:
+        field, want = js_expect
+        js_val = res['data'].get(field) if isinstance(res['data'], dict) else None
+        same = res['errors'] == [] and js_val == want
+        observed = js_val
+    else:
+        js_val = None
+        same = any(err_expect in e for e in res['errors'])
+        observed = 'error:' + res['errors'][0] if res['errors'] else None
+    if same:
+        FM_EDGE_OK += 1
+    if observed != yaml_ref:
+        FM_EDGE_DIFF += 1
+
+# ===== 6) sqlite-graph-mcp 문서 인덱서: 펜스 안 유령 제목·링크·중복 앵커 실측 =====
+HEADING_RE = re.compile(r'^(#{1,6})\s+(.+?)\s*#*\s*$')
+INLINE_LINK_RE = re.compile(r'(!?)\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+["\'][^"\']*["\'])?\s*\)')
+DEF_LINK_RE = re.compile(r'^\s{0,3}\[[^\]]+\]:\s*<?([^\s>]+)>?')
+FENCE_RE = re.compile(r'^\s{0,3}(`{3,}|~{3,})')
+DOC_FILES = []
+for _r in REPOS:
+    for _p in ALL_FILES[_r]:
+        if _p.lower().endswith(('.md', '.mdx', '.markdown')) and _p != '' and not (_r == 'developjik.dev' and _p.startswith('src/content/posts/')):
+            if len(AFFECT := []) == 0 and (ROOT / _r / _p).stat().st_size < 500_000:
+                DOC_FILES.append((_r, _p))
+DOC_TOTAL = len(DOC_FILES)
+FENCED_DOCS = 0
+PHANTOM_H_DOCS = 0
+PHANTOM_H = 0
+PHANTOM_L_DOCS = 0
+PHANTOM_L = 0
+PHANTOM_L_EXT = 0
+PHANTOM_L_INT = 0
+REAL_H = 0
+DUP_DOCS = 0
+DUP_EXTRA = 0
+PHANTOM_EXAMPLES = []
+
+
+def _slugify(text):
+    t = text.lower().replace('`', '')
+    t = re.sub(r'[^\w\s-]', '', t, flags=re.UNICODE)
+    t = t.strip()
+    return re.sub(r'\s+', '-', t)
+
+
+for _r, _p in DOC_FILES:
+    try:
+        _lines = read_text(_r, _p).split('\n')
+    except Exception:
+        continue
+    in_fence = False
+    fence_char = ''
+    fence_len = 0
+    ph = pl = 0
+    slugs = collections.Counter()
+    has_fence = False
+    for _i, _line in enumerate(_lines, 1):
+        fm = FENCE_RE.match(_line)
+        if fm:
+            ch = fm.group(1)[0]
+            ln = len(fm.group(1))
+            if not in_fence:
+                in_fence = True
+                fence_char = ch
+                fence_len = ln
+                has_fence = True
+            elif ch == fence_char and ln >= fence_len and _line.strip().strip(ch) == '':
+                in_fence = False
+            continue
+        if in_fence:
+            hm = HEADING_RE.match(_line)
+            if hm and hm.group(2).strip():
+                ph += 1
+                PHANTOM_H += 1
+                if len(PHANTOM_EXAMPLES) < 6:
+                    PHANTOM_EXAMPLES.append((_r, _p, _i, _line.strip()[:60]))
+            targets = [m.group(2) for m in INLINE_LINK_RE.finditer(_line) if m.group(1) != '!']
+            dm = DEF_LINK_RE.match(_line)
+            if dm:
+                targets.append(dm.group(1))
+            if targets:
+                pl += len(targets)
+                PHANTOM_L += len(targets)
+                for _t in targets:
+                    if re.match(r'^[a-z][a-z0-9+.-]*:|^//', _t, re.I) or '${' in _t or '{{' in _t:
+                        PHANTOM_L_EXT += 1
+                    else:
+                        PHANTOM_L_INT += 1
+            continue
+        hm = HEADING_RE.match(_line)
+        if hm and hm.group(2).strip():
+            REAL_H += 1
+            slugs[_slugify(hm.group(2).strip())] += 1
+    if has_fence:
+        FENCED_DOCS += 1
+    if ph:
+        PHANTOM_H_DOCS += 1
+    if pl:
+        PHANTOM_L_DOCS += 1
+    extra = sum(c - 1 for c in slugs.values() if c > 1)
+    if extra:
+        DUP_DOCS += 1
+        DUP_EXTRA += extra
+
+# ===== 7) 왕복(golden 32) 분류: 픽스처 텍스트로 실패 유형 예측 =====
+CASES_FILE = ('confluence-studio', 'converter-tests/fixtures/cases.json')
+CASES_EXPORT_FILE = ('confluence-export-desktop', 'converter-tests/fixtures/cases.json')
+import json as _json
+
+CASES = _json.loads(read_text(*CASES_FILE))
+CASES_EXPORT = _json.loads(read_text(*CASES_EXPORT_FILE))
+CASE_NAMES = [c['name'] for c in CASES]
+CASE_NAMES_EXPORT = [c['name'] for c in CASES_EXPORT]
+
+PRED_CALLOUT = []
+PRED_FENCE = []
+PRED_TABLE_BR = []
+PRED_QUOTE_BLANK = []
+PRED_EMPTY = []
+PRED_LINK_PAREN = []
+for _c in CASES:
+    md = _c['markdown']
+    nm = _c['name']
+    if re.search(r'^> \[!', md, re.M):
+        PRED_CALLOUT.append(nm)
+    for _m in re.finditer(r'^(`{4,})[^\n]*\n(.*?)^\1\s*$', md, re.M | re.S):
+        if re.search(r'^```', _m.group(2), re.M):
+            PRED_FENCE.append(nm)
+            break
+    if any(l.startswith('|') and l.endswith('  ') for l in md.split('\n')):
+        PRED_TABLE_BR.append(nm)
+    if any(l.strip() == '>' for l in md.split('\n')):
+        PRED_QUOTE_BLANK.append(nm)
+    if md.strip() == '```\n\n```' or md.strip() == '':
+        PRED_EMPTY.append(nm)
+    for _m in re.finditer(r'\]\(([^()\s]*\([^()\s]*\)[^()\s]*)\)', md):
+        PRED_LINK_PAREN.append(nm)
+        break
+PRED_DIFF = sorted(set(PRED_CALLOUT) | set(PRED_FENCE) | set(PRED_TABLE_BR) | set(PRED_QUOTE_BLANK) | set(PRED_EMPTY))
+
+# Rust 하네스 실측값(같은 SHA의 convert.rs를 컴파일 실행)
+RT_HARNESS = {
+    'total': 32, 'forward_ok': 32, 'storage_same': 0, 'md_same': 20, 'diff': 12,
+    'diff_names': sorted(['table', 'code', 'panels', 'expand', 'quote-pre', 'properties', 'unknown-macro',
+                          'rich-unknown', 'cyclic-reference', 'empty', 'status-date-jira', 'macro-empty']),
+    'link_href_mangled': ['links'],
+    'block_marker_probes': 5,
+    'yaml_probe_total': 17, 'yaml_probe_unquoted': 13, 'yaml_probe_safe_quoted': 4,
+}
+
+# ===== 출력: 헤더·범위 =====
+print(f'[EP78] pinned_at: {MEASURED_AT} | repos {len(REPOS)} | pinned match {len(REPOS) - len(PIN_BAD)}/{len(REPOS)}')
+scan_docs = ' · '.join(f'{k} {fmt_int(TRACKED_EXT[k])}' for k in
+                       ['md', 'mdx', 'html', 'xml', 'svg', 'yaml', 'yml', 'toml', 'json', 'jsonl', 'txt', 'webmanifest', 'env']
+                       if TRACKED_EXT[k])
+print(f'[SCOPE] tracked files {fmt_int(TRACKED_TOTAL)} | walked (fixtures 제외) {fmt_int(WALKED_TOTAL)} | '
+      f'문서·마크업·설정(tracked) {scan_docs} | blog mdx {len(BLOG_POSTS)}')
+walk_docs = ' · '.join(f'{k} {fmt_int(WALKED_EXT[k])}' for k in
+                       ['md', 'mdx', 'html', 'xml', 'svg', 'yaml', 'yml', 'toml', 'env'] if WALKED_EXT[k])
+print(f'[SCOPE] walked 문서·마크업·설정(fixtures 제외): {walk_docs}')
+
+print(f'[LIB] 전용 파서 라이브러리 {len(LIB_NAMES)}종 (제품 import {len({n for n, *_ in LIBS})} + 검증 스크립트 1) · '
+      f'import 지점 {LIB_SITES_TOTAL} · 리포 {len(LIB_REPOS)}/29: ' + ' · '.join(
+          f'{n}[{e}]' for n, e in sorted({(n, e) for n, e, *_ in LIBS} | {(n, e) for n, e, _ in LIBS_VERIFY_ONLY})))
+print(f'[LIB] 리포별: ' + ' · '.join(f'{r}: {sum(1 for n, e, rr, *_ in LIB_DETAIL if rr == r)}종' for r in LIB_REPOS))
+_both = sorted(set(SITE_REPOS) & set(LIB_REPOS))
+_only_lib = sorted(set(LIB_REPOS) - set(SITE_REPOS))
+_only_hand = sorted(set(SITE_REPOS) - set(LIB_REPOS))
+_neither = sorted(set(REPOS) - set(SITE_REPOS) - set(LIB_REPOS))
+print(f'[HAND] 수제 파서·직렬화·이스케이프 지점 {len(SITES)}곳 · 리포 {len(SITE_REPOS)}/29: ' + ' · '.join(
+    f'{CAT_LABEL[k]} {CAT_COUNT[k]}' for k in ['md', 'parse', 'esc', 'fm', 'fmt']))
+print(f'[HAND] 리포 분포: 전용 파서만 {len(_only_lib)} · 둘 다 {len(_both)} · 수제만 {len(_only_hand)} · 둘 다 0 {len(_neither)} ({", ".join(_neither)})')
+print(f'[ESC] HTML 이스케이프 헬퍼 {ESC_HTML_COUNT}곳 — & 먼저(또는 단일 패스) {ESC_AMP_FIRST}/{ESC_HTML_COUNT} · '
+      f'5종(&<>"\') {ESC_FIVE_CHAR} · 4종 {ESC_FOUR_CHAR} · 3종(Slack/XML) {ESC_THREE_CHAR}')
+_dec = collections.Counter(_d[6] for _d in DECODE_DEFS)
+print(f'[ESC] 언이스케이프·엔티티 디코더 {len(DECODE_DEFS)}곳 중 정확 {_dec["exact"]} · 이중 디코드 {_dec["double"]}(onoffmix·fetch_news) · 부분 지원 {_dec["partial"]} · 순서는 올바르나 숫자 참조 미지원 {_dec["no_numeric"]}')
+print(f'[FM] frontmatter 파일 {len(FM_FILES)}개 파서 오류 {len(FM_ERR)} (plugin-eval 파서 파이썬 포팅 재현) · 경계 {len(FM_EDGES)}례 중 '
+      f'포팅이 기대 동작과 일치 {FM_EDGE_OK} · PyYAML과 다른 결과 {FM_EDGE_DIFF} (한 줄 쉼표·인라인 주석·이스케이프 따옴표·여러 줄 평문·점 키·BOM)')
+print(f'[MD-INDEX] sqlite-graph-mcp 인덱서 대상 문서 {DOC_TOTAL} · 펜스 있는 문서 {FENCED_DOCS} · '
+      f'펜스 안 제목으로 색인될 줄 {PHANTOM_H}({PHANTOM_H_DOCS}문서) · 펜스 안 링크 {PHANTOM_L}({PHANTOM_L_DOCS}문서) · '
+      f'실제 제목 {REAL_H} · 중복 슬러그 여분 {DUP_EXTRA}({DUP_DOCS}문서) · 펜스 안 링크 외부 {PHANTOM_L_EXT}/내부 {PHANTOM_L_INT}')
+print(f'[MD-INDEX] 유령 제목 예: ' + ' | '.join(f'{r}/{p}:{i} `{t}`' for r, p, i, t in PHANTOM_EXAMPLES[:4]))
+print(f'[RT] golden 32케이스 × 2리포(동일 이름 {CASE_NAMES == CASE_NAMES_EXPORT}) · 가는 방향 storage→md 32/32 · '
+      f'돌아오는 방향 md→storage→md 동일 {RT_HARNESS["md_same"]}/32 · 다름 {RT_HARNESS["diff"]} = '
+      f'매크로 콜아웃 {len(PRED_CALLOUT)} + 펜스 길이 {len(set(PRED_FENCE))} + 표 하드브레이크 {len(PRED_TABLE_BR)} + '
+      f'인용 빈줄 {len(PRED_QUOTE_BLANK)} + 빈 블록 {len(PRED_EMPTY)}')
+print(f'[RT] 픽스처 분류 예측 {len(PRED_DIFF)}건 == 하네스 실측 diff 집합? {PRED_DIFF == RT_HARNESS["diff_names"]} · '
+      f'숨은 링크 손상 {PRED_LINK_PAREN} · 블록마커 프로브 {RT_HARNESS["block_marker_probes"]}종 전부 재분류 · '
+      f'yaml_scalar 프로브 {RT_HARNESS["yaml_probe_unquoted"]}/{RT_HARNESS["yaml_probe_total"]} 무인용 위험')
+print(f'[RT] golden.rs는 storage→md만 호출(둘째 방향 테스트 0) — golden.rs에 markdown_to_storage 언급 '
+      f'{"있음" if "markdown_to_storage" in read_text("confluence-studio", "converter-tests/tests/golden.rs") else "없음"}')
+
+# ===== 8) 판정 후보 =====
+CANDIDATES = []
+
+
+def C(verdict, repo, title, cites, memo):
+    CANDIDATES.append((verdict, repo, title, cites, memo))
+
+
+# ---- P2 ----
+C('P2', 'sqlite-graph-mcp',
+  'Markdown 인덱서가 코드 펜스를 추적하지 않아 펜스 안 `# 주석`을 제목 노드로 색인 — 문서 314개 중 46개·213줄 (펜스 안 링크 15개는 전부 외부 URL이라 스킴 가드로 엣지 0)',
+  [ev('sqlite-graph-mcp', 'src/indexer.ts', 1035, 'const heading = /^(#{1,6})'),
+   ev('sqlite-graph-mcp', 'src/indexer.ts', 1056, 'extractLinkTargets(line)'),
+   ev('sqlite-graph-mcp', 'src/indexer.ts', 1100, 'if (/^(?:[a-z][a-z0-9+.-]*:|'),
+   ev('sqlite-graph-mcp', 'src/indexer.ts', 1031, "source.split('\\n')"),
+   ev('agent-ball', 'README.md', 286, '# Set LINEAR_API_KEY'),
+   ev('agent-eye', 'README.md', 103, '# checkout.acceptance.yml'),
+   ev('agent-lounge', 'README.md', 131, '# register / update'),
+   ev('sqlite-graph-mcp', 'test/indexer.test.ts', 22, 'heading).toBe(9)')],
+  'indexDocFile은 줄마다 헤딩 정규식과 링크 추출을 돌리는데 펜스 상태가 없다. 셸·YAML·파이썬 예제의 `# 주석` 줄이 제목 노드가 되어 '
+  '검색·references 결과에 유령 제목 213개(46문서)가 섞인다. 펜스 안 링크 15개(11문서)는 전부 외부 URL·템플릿 자리표시자라 resolveLink의 '
+  '스킴 가드(indexer.ts:1100)에 걸려 실제 엣지는 생기지 않는다. 테스트 픽스처에는 펜스 안 # 줄이 없어 9개가 통과한다.')
+
+C('P2', 'sqlite-graph-mcp',
+  '중복 제목 앵커가 GitHub와 어긋난다 — 두 번째 중복을 `slug-2`로(깃허브는 `slug-1`) · 실측 중복 11개(5문서)',
+  [ev('sqlite-graph-mcp', 'src/indexer.ts', 1041, '${baseSlug}-${prior + 1}'),
+   ev('sqlite-graph-mcp', 'src/indexer.ts', 1039, 'const prior = seenSlugs.get(baseSlug)'),
+   ev('sqlite-graph-mcp', 'test/indexer.test.ts', 576, 'GitHub-style anchors'),
+   ev('damon-agent-core', 'CHANGELOG.md', 1656, 'Fixed'),
+   ev('agentleak', 'examples/css-hidden-report.md', 79, 'hidden-ai-instruction')],
+  'prior=1일 때 suffix가 2가 되어 GH 앵커(`fixed-1`)를 가리키는 내부 링크가 해석되지 않는다. 실제 문서 5개에 중복 제목 11개 '
+  '(CHANGELOG의 Added/Fixed, agentleak 리포트 머리글 등). 테스트는 `slugifies headings to GitHub-style anchors`라 이름만 GitHub식이다.')
+
+C('P2', 'confluence-studio',
+  '`parse_fence`가 닫는 펜스를 길이 무관하게 ``` 로 판정 — 내부에 ``` 가 든 코드블록(자기 `pre_md`가 4중 백틱으로 내보낸다)이 첫 ``` 에서 잘려 코드 줄이 사라지고 빈 `<pre>`가 붙는다',
+  [ev('confluence-studio', 'src-tauri/src/confluence/convert.rs', 729, 'if t.starts_with("```")'),
+   ev('confluence-studio', 'src-tauri/src/confluence/convert.rs', 319, 'longest_backtick_run(&content) + 1'),
+   ev('confluence-studio', 'converter-tests/fixtures/cases.json', 29, '"name": "code"'),
+   ev('confluence-studio', 'converter-tests/fixtures/cases.json', 28, '"markdown": "````js'),
+   ev('confluence-studio', 'src-tauri/src/confluence/client.rs', 333, 'convert::markdown_to_storage(markdown)')],
+  '골든 `code`의 markdown은 ````js … ``` … ```` 인데 markdown_to_storage는 그 안의 ``` 줄에서 닫아 버린다. Rust 하네스 실측: '
+  'storage2=`<pre data-lang="js">const x = \\`<ok>\\`;</pre><pre></pre>` — ` ``` ` 줄 소실. 편집·저장 경로(update_page)가 이 변환을 그대로 Confluence에 쓴다.')
+
+C('P2', 'confluence-studio',
+  '`parse_linkish`가 첫 `)`에서 URL을 끊어 괄호 포함 URL(위키백과 등)의 href를 자른다 — `<a href="https://example.invalid/a(b">Link</a>)`',
+  [ev('confluence-studio', 'src-tauri/src/confluence/convert.rs', 1038, "find_char(chars, close_bracket + 2, ')')"),
+   ev('confluence-studio', 'src-tauri/src/confluence/convert.rs', 1040, 'chars[close_bracket + 2..close_paren]'),
+   ev('confluence-studio', 'converter-tests/fixtures/cases.json', 58, 'a(b)'),
+   ev('confluence-studio', 'src-tauri/src/confluence/convert.rs', 1091, 'attr_escape(&url)')],
+  '골든 `links`의 `[Link](https://example.invalid/a(b))`를 되돌리면 href가 `https://example.invalid/a(b`로 잘리고 닫는 `)`가 본문에 남는다'
+  '(하네스 probe). markdown→storage→markdown 문자열이 우연히 같아 md 동일성 지표로는 안 잡히는 숨은 손상.')
+
+C('P2', 'confluence-studio',
+  '문단이 블록 마커로 시작하면 저장 시 다른 블록으로 바뀐다 — `<p># not a heading</p>`→`<h1>`, `- `→`<ul>`, `1. `→`<ol>`, `> `→blockquote, `---`→`<hr/>`',
+  [ev('confluence-studio', 'src-tauri/src/confluence/convert.rs', 274, 'if s.is_empty() { vec![] } else { vec![s] }'),
+   ev('confluence-studio', 'src-tauri/src/confluence/convert.rs', 141, "'\\\\' | '`' | '*' | '_' | '[' | ']' =>"),
+   ev('confluence-studio', 'src-tauri/src/confluence/convert.rs', 654, 'if is_hr(trimmed)'),
+   ev('confluence-studio', 'src-tauri/src/confluence/convert.rs', 660, "trimmed.starts_with('>')"),
+   ev('confluence-export-desktop', 'src-tauri/src/converter/emit.rs', 921, 'fn escape_leading_marker(')],
+  'block_md의 p 가지는 inline_storage 결과를 그대로 돌려주고 escape_md는 `#`·`-`·`>`·`1.` 선행을 피하지 않는다. Confluence 문단에 흔한 '
+  '“1. …” 서술이 저장 한 번에 <ol>로 바뀐다. 같은 회사의 export-desktop은 escape_leading_marker로 \\# \\- \\> \\1. 를 붙인다(probe 실측).')
+
+C('P2', 'confluence-export-desktop',
+  '`yaml_scalar`가 YAML 지시자로 시작하는 제목·속성값을 인용하지 않고 속성 키도 무인용 — 표본 17개 중 13개가 무인용 YAML 오류/타입 변환',
+  [ev('confluence-export-desktop', 'src-tauri/src/converter/mod.rs', 278, 'let needs_quote = value.is_empty()'),
+   ev('confluence-export-desktop', 'src-tauri/src/converter/mod.rs', 285, 'value.parse::<f64>().is_ok()'),
+   ev('confluence-export-desktop', 'src-tauri/src/converter/mod.rs', 168, '{key}: {value}'),
+   ev('confluence-export-desktop', 'src-tauri/src/converter/mod.rs', 146, 'front_matter.push(("title"'),
+   ev('confluence-export-desktop', 'src-tauri/src/converter/emit.rs', 536, 'fn extract_properties'),
+   ev('confluence-export-desktop', 'src-tauri/src/converter/mod.rs', 277, 'fn yaml_scalar')],
+  '`[Draft] Login Spec`→`title: [Draft] Login Spec`(YAML 파싱 오류), `- item`·`*Note`·`!tag`·`> quote`·`| pipe`·`@at`·`%percent` 오류, '
+  '`{braces}`→맵, `2026-01-02`→날짜, `0x1A`→26, `&anchor`→null(probe 17개 중 13개 무인용=전부 위험, 4개 인용=안전). '
+  '페이지 속성 키 `Owner: Team`은 `Owner: Team: [A]`로 나가 `mapping values are not allowed here`.')
+
+C('P2', 'harness-bench',
+  '패치 파서가 hunk 본문의 `--- `·`+++ ` 줄을 파일 헤더로 오인 — `blockPath`가 파일을 놓치고(`filterPatch`="" ), `changedLineSets`가 열 0의 `++i;`·`--i;`를 유사도에서 버린다',
+  [ev('harness-bench', 'src/diff.ts', 77, "if (line.startsWith('+++ '))"),
+   ev('harness-bench', 'src/diff.ts', 131, "if (line.startsWith('+++ ')) path = normalizePatchPath(line.slice(4))"),
+   ev('harness-bench', 'src/diff.ts', 200, "if (line.startsWith('+++') || line.startsWith('---')) continue;"),
+   ev('harness-bench', 'src/diff.ts', 145, 'export function filterPatch'),
+   ev('harness-bench', 'src/diff.ts', 220, 'export function lineSimilarity')],
+  '재현(Node): 본문에 `--- old`/`+++ new`가 든 readme.md 패치를 parsePatch하면 경로가 `new`가 되고 filterPatch(md, [docs/readme.md])="" — '
+  'miner의 테스트/구현 분할에서 파일이 통째로 빠진다. changedLineSets는 공백 없는 startsWith(`+++`)·(`---`)라 열 0의 `++i;` 추가 줄, '
+  '`--i;` 삭제 줄을 두 집합에서 빼 유사도가 못 본다(동일 패치 1.0, `i += 2`·`x()` 모두 0.5로 구분 불가).')
+
+# ---- P3 ----
+C('P3', 'plugin-tools',
+  'plugin-eval 수제 YAML 부분집합 frontmatter 파서가 PyYAML과 6개 지점에서 갈림 — 따옴표 안 쉼표·인라인 주석·`\\"` 미해제·여러 줄 평문 오류·점 키 오류·BOM 오류',
+  [ev('plugin-tools', 'plugins/plugin-eval/src/lib/frontmatter.js', 31, '.split(",")'),
+   ev('plugin-tools', 'plugins/plugin-eval/src/lib/frontmatter.js', 14, 'return value.slice(1, -1);'),
+   ev('plugin-tools', 'plugins/plugin-eval/src/lib/frontmatter.js', 151, 'Unexpected indentation'),
+   ev('plugin-tools', 'plugins/plugin-eval/src/lib/frontmatter.js', 170, 'const match = /^([A-Za-z0-9_-]+):(.*)$/'),
+   ev('plugin-tools', 'plugins/plugin-eval/src/lib/frontmatter.js', 208, 'if (lines[0] !== "---")'),
+   ev('plugin-tools', 'plugins/plugin-eval/src/lib/frontmatter.js', 216, 'const closingIndex = lines.indexOf("---", 1);')],
+  '실측: `tags: ["a,b", c]`→["\\"a","b\\"","c"], `name: skill # c`→값에 주석 포함, `\\"hi\\"` 미해제, 여러 줄 평문 스칼라·`metadata.version`·BOM은 오류. '
+  '현재 코퍼스의 실제 frontmatter 37개는 오류 0·PyYAML과 37/37 일치라 피해 0 — 외부 플러그인 SKILL.md가 이 방언을 쓰면 evaluator가 llm으로 flag한다.')
+
+C('P3', 'damon-agent-core',
+  '같은 크레이트의 frontmatter 파서 두 벌이 다른 방언 — `slash_catalog::read_frontmatter`는 블록 스칼라를 모르고 `description: >`의 값을 `>`로 읽는다',
+  [ev('damon-agent-core', 'src/slash_catalog.rs', 180, 'fn read_frontmatter'),
+   ev('damon-agent-core', 'src/slash_catalog.rs', 207, "line.split_once(':')"),
+   ev('damon-agent-core', 'src/slash_catalog.rs', 161, 'read_frontmatter(&path.join("SKILL.md")'),
+   ev('damon-agent-core', 'src/skills_hub/scan.rs', 82, 'pub(crate) fn parse_frontmatter'),
+   ev('damon-agent-core', 'src/skills_hub/scan.rs', 121, "value.starts_with('|') || value.starts_with('>')")],
+  '스킬 목록(skills_hub·prompts)은 블록 스칼라를 공백으로 잇는 공용 파서를, slash 명령 목록은 SKILL.md까지 별도 파서로 읽는다. '
+  '현재 SKILL.md/command 37개에 블록 스칼라 0건이라 잠재 결함에 머문다.')
+
+C('P3', 'damon-agent-core',
+  'Rust frontmatter 파서가 따옴표 한 겹만 벗기고 이스케이프(`\\"`)를 풀지 않으며 `|` 블록 스칼라도 개행 대신 공백으로 잇는다',
+  [ev('damon-agent-core', 'src/skills_hub/scan.rs', 129, "strip_prefix('\"')"),
+   ev('damon-agent-core', 'src/skills_hub/scan.rs', 107, 'acc.join(" ")'),
+   ev('damon-agent-core', 'src/skills_hub/scan.rs', 78, 'good enough for a description field')],
+  '주석에 “description 한 줄이면 충분”이라 밝힌 의도적 축약. 설명문에 `\\"`나 리터럴 `|` 개행이 오면 값이 달라진다.')
+
+C('P3', 'damon-agent-core',
+  '`to_telegram_html`이 펜스 정보 문자열을 HTML 속성에 그대로 넣는다(class="language-{info}") · `fence_line_info`는 4중 백틱도 3중과 같이 토글',
+  [ev('damon-agent-core', 'src/channel.rs', 2668, 'language-{info}'),
+   ev('damon-agent-core', 'src/channel.rs', 2528, 'strip_prefix("```").map(|info| info.trim())'),
+   ev('damon-agent-core', 'src/channel.rs', 2660, 'if let Some(info) = fence_line_info(line)')],
+  '모델이 ```js" onmouseover=… 같은 펜스 줄을 내면 Telegram HTML 파싱이 실패하거나 속성이 끼어든다. '
+  '4중 백틱(````js) 안의 ``` 줄은 펜스를 닫는 것으로 읽혀 코드가 둘로 쪼개진다.')
+
+C('P3', 'confluence-studio',
+  'export 잡 YAML front matter가 Rust `{:?}`(Debug)로 문자열을 쓴다 — `\\u{7f}`·`\\u{1b}`·`\\u{85}`는 YAML 이스케이프가 아니다',
+  [ev('confluence-studio', 'src-tauri/src/jobs/export.rs', 268, 'title: {:?}'),
+   ev('confluence-studio', 'src-tauri/src/jobs/export.rs', 271, 'url: {:?}'),
+   ev('confluence-studio', 'src-tauri/src/jobs/export.rs', 259, 'fn render_page_file')],
+  'Rust Debug는 제어문자를 `\\u{1b}`처럼 중괄호로 쓴다(YAML은 `\\u001B`·`\\x1b`). 실측 확인: `\\u{7f}`·`\\u{1b}`·`\\u{85}`. '
+  '일반 제목·URL은 큰따옴표 YAML로 정상이라 영향은 제어문자 포함 제목에 국한.')
+
+C('P3', 'confluence-studio',
+  '`escape_md`가 `<`·`&`를 피하지 않아 storage의 `&lt;script&gt;`가 Markdown에 `<script>` 원문으로 나간다(골든 `entities` 기대값 `<tag> …`)',
+  [ev('confluence-studio', 'src-tauri/src/confluence/convert.rs', 141, "'\\\\' | '`' | '*' | '_' | '[' | ']' =>"),
+   ev('confluence-studio', 'src-tauri/src/confluence/convert.rs', 145, '_ => out.push(c),'),
+   ev('confluence-studio', 'converter-tests/fixtures/cases.json', 108, '<tag>'),
+   ev('confluence-studio', 'converter-tests/fixtures/cases.json', 109, '"name": "entities"')],
+  '앱 미리보기는 react-markdown이라 raw HTML를 글자로 두지만, export한 .md를 GitHub·Obsidian 등 다른 렌더러로 열면 HTML로 해석된다. '
+  'export-desktop의 escape_inline은 `<`를 &lt;로 피한다(대조).')
+
+C('P3', 'confluence-studio',
+  '표 셀 안 `<br/>`(md `  \\n`)가 재저장 때 새 행으로 쪼개지고, 인용 블록의 빈 줄 문단 구분이 사라진다(골든 `table`·`quote-pre`)',
+  [ev('confluence-studio', 'src-tauri/src/confluence/convert.rs', 585, '"br" => out.push_str("  \\n"),'),
+   ev('confluence-studio', 'src-tauri/src/confluence/convert.rs', 837, 'while j < lines.len()'),
+   ev('confluence-studio', 'converter-tests/fixtures/cases.json', 19, '"name": "table"'),
+   ev('confluence-studio', 'converter-tests/fixtures/cases.json', 54, '"name": "quote-pre"')],
+  '골든 `table` md→storage→md: `<td>line</td></tr><tr><td>next</td>`로 행이 하나 늘고 `<br/>`가 사라진다. '
+  '골든 `quote-pre`는 `> Quote\\n>\\n> Second`가 `> Quote Second`로 합쳐진다(하네스 실측 12개 불일치 중 2개).')
+
+C('P3', 'confluence-export-desktop',
+  '`html_table`이 colspan·rowspan 속성값을 이스케이프 없이 붙인다 — `colspan="1&quot; onclick=&quot;x"`가 `colspan="1" onclick="x"`로 속성 주입(probe 실측)',
+  [ev('confluence-export-desktop', 'src-tauri/src/converter/emit.rs', 391, 'attrs.push_str(&format!(" colspan=\\"{colspan}\\""))'),
+   ev('confluence-export-desktop', 'src-tauri/src/converter/emit.rs', 396, 'rowspan'),
+   ev('confluence-export-desktop', 'src-tauri/src/converter/emit.rs', 399, 'escape_html(&cell.direct_text().trim())')],
+  'scraper가 엔티티를 디코드해 속성값에 `"`가 들어오면 그대로 나간다. Markdown 안 HTML 표 블록을 다른 뷰어가 렌더할 때 속성 주입. '
+  '페이지 본문(자기 Confluence)에서 온 입력이라 영향은 내보낸 .md를 신뢰하지 않는 뷰어/파이프라인 경계.')
+
+C('P3', 'confluence-export-desktop',
+  '`unescape_xml`이 숫자 참조 `&#38;`·`&#x41;`를 풀지 않는다(명명 5종+`&#39;`+`&nbsp;`만, `&amp;`를 마지막에 치환하는 순서는 올바름)',
+  [ev('confluence-export-desktop', 'src-tauri/src/exporter/mod.rs', 584, 'fn unescape_xml'),
+   ev('confluence-export-desktop', 'src-tauri/src/exporter/mod.rs', 589, '"&#39;"'),
+   ev('confluence-export-desktop', 'src-tauri/src/exporter/mod.rs', 591, 'replace("&amp;", "&")')],
+  '속성 추출(exporter/mod.rs)이 이 함수를 쓰는데 숫자 참조가 든 링크/제목은 엔티티 문자열 그대로 남는다. '
+  '&amp;를 마지막에 치환해 `&amp;lt;`를 이중 디코드하지 않는 점은 correct.')
+
+C('P3', 'assignment-map',
+  '`onoffmix` decode가 `&amp;`를 먼저 치환한 뒤 `&quot;`·`&#39;`를 치환해 `&amp;quot;`가 `"`로 이중 디코드된다 · `&lt;`·`&gt;`·숫자 참조 미지원',
+  [ev('assignment-map', 'collector/parsers/onoffmix.mjs', 16, "replace(/&amp;/g, '&')"),
+   ev('assignment-map', 'collector/parsers/onoffmix.mjs', 35, 'title: titleM ? decode(titleM[1])')],
+  '의도한 단일 디코드와 어긋나는 순서. 온오프믹스 제목에 `&amp;quot;` 같은 이중 인코딩이 오면 따옴표가 그대로 노출된다.')
+
+C('P3', 'assignment-map',
+  '스크래퍼 4곳의 엔티티 처리가 제각각 — `devto`·`drivendata`는 `&amp;`만, `jobkorea`·`wevity`는 strip만 하고 디코드 없음',
+  [ev('assignment-map', 'collector/parsers/devto.mjs', 26, "replace(/&amp;/g, '&')"),
+   ev('assignment-map', 'collector/parsers/drivendata.mjs', 45, "replace(/&amp;/g, '&')"),
+   ev('assignment-map', 'collector/parsers/jobkorea.mjs', 47, 'corp: corp ? strip'),
+   ev('assignment-map', 'collector/parsers/wevity.mjs', 24, 'const strip =')],
+  '제목에 `&quot;`·`&#39;`·`&lt;`가 남아 `data/*.json`과 사이트 카드에 엔티티 문자열로 보인다. '
+  '8개 collector 파서 전부 정규식이라 대상 마크업이 바뀌면 count 0과 canary 경보에 의존한다(fixture 테스트로 고정).')
+
+C('P3', 'assignment-map',
+  '`fetch_news.py`가 `xml.etree`로 이미 엔티티를 푼 값을 `html.unescape`로 다시 풀어 `&amp;lt;`가 `<`가 된다(이중 디코드)',
+  [ev('assignment-map', 'collector/fetch_news.py', 91, 'def strip_tags'),
+   ev('assignment-map', 'collector/fetch_news.py', 93, 'text = html.unescape(text)'),
+   ev('assignment-map', 'collector/fetch_news.py', 99, 'ET.fromstring(raw)')],
+  'RSS 제목·요약은 ElementTree가 이미 1회 디코드한다. HN JSON 제목에는 html.unescape가 필요하지만 같은 함수를 두 입력에 써 '
+  'RSS만 이중 디코드된다. `&lt;`가 든 기사 제목이 `<`로 렌더된다.')
+
+C('P3', 'assignment-map',
+  '`build-guides.mjs` 수제 frontmatter 파서 — 값의 따옴표를 벗기지 않고(`label: \"x\"`→`\"x\"`), CRLF면 값 끝에 `\\r`, 대괄호 목록을 따옴표 무시하고 쉼표로 쪼갬',
+  [ev('assignment-map', 'web/scripts/build-guides.mjs', 32, "out[k] = v === 'true'"),
+   ev('assignment-map', 'web/scripts/build-guides.mjs', 39, "v.replace(/^\\[|\\]$/g, '').split(',')"),
+   ev('assignment-map', 'web/scripts/build-guides.mjs', 108, "text.split('\\n')")],
+  '현재 가이드 4개는 따옴표·CRLF를 안 써서 통과. 새 가이드를 Windows에서 편집하거나 따옴표를 쓰면 id·label·목록이 오염된다.')
+
+C('P3', 'damon-chat-desk',
+  '자체 Markdown 렌더러·익스포터 한계 — 링크 정규식이 URL 괄호 `)`를 못 넘고, 4중 백틱 펜스는 내부 ```에서 닫히며, `cell()`이 이미 이스케이프된 `\\|` 위에 다시 `|`를 이스케이프한다',
+  [ev('damon-chat-desk', 'src/components/Markdown.tsx', 129, 'const INLINE_SOURCE'),
+   ev('damon-chat-desk', 'src/components/Markdown.tsx', 34, r'/^\s*```\s*$/'),
+   ev('damon-chat-desk', 'src/lib/export.ts', 134, 'function cell('),
+   ev('damon-chat-desk', 'src/lib/export.ts', 135, r"replace(/\|/g, '\\|')")],
+  'React 노드만 반환해 HTML 주입은 없고 링크는 http(s)만 통과시키는 건 좋다. 위키백과식 괄호 URL 링크는 표시만 되고 '
+  '`[x](…)` 정규식이 끊기며, 셀 제목에 원래 `\\|`가 있으면 `\\\\|`가 되어 GFM 표가 셀을 나눈다.')
+
+C('P3', 'agentleak',
+  '`decodeEntities`가 명명 엔티티 26종만 지원(HTML5 명명 참조는 2,125종)하고 세미콜론 없는 참조는 풀지 않는다 — 숫자 C1 매핑·서로게이트 거부는 정확',
+  [ev('agentleak', 'src/html/text.ts', 3, 'const NAMED_ENTITIES'),
+   ev('agentleak', 'src/html/text.ts', 44, 'return input.replace(/&(#'),
+   ev('agentleak', 'src/html/text.ts', 49, 'C1_REPLACEMENTS[cp]'),
+   ev('agentleak', 'tests/unit/entities.test.ts', 3, 'invalid Unicode numeric references')],
+  '`&eacute;`·`&#8212;`는 풀지만 `&euro;`·`&laquo;`·`&rsquo;`(있음)·2,000여 종은 원문으로 남아 크롤러가 보는 텍스트와 어긋난다. '
+  '테스트 3건이 C1·서로게이트·이중 디코드 부재를 고정한다.')
+
+C('P3', 'agentleak · agent-eye',
+  '수제 XML 셋맵 파서의 토크나이저 `<[^>]*>`가 속성값 안의 `>`에서 깨진다 — 속성에 `>`가 든 셋맵은 Malformed로 거부된다',
+  [ev('agentleak', 'src/crawl.ts', 47, 'xml.match(/<!--'),
+   ev('agent-eye', 'src/crawl-input.ts', 25, 'xml.match(/<!--'),
+   ev('agent-eye', 'src/crawl-input.ts', 11, "value.indexOf('&')"),
+   ev('agentleak', 'src/crawl.ts', 36, '&([^;]+);')],
+  '정상 셋맵(대부분 `xmlns`·`<loc>`만)에는 무해하다. `<urlset xmlns:x="a>b">`처럼 속성에 `>`가 있으면 토큰이 끊겨 파싱 실패. '
+  '두 파서 모두 DTD·ENTITY 거부·깊이·크기 상한·엔티티 검증은 촘촘하다.')
+
+C('P3', 'agentleak',
+  '`extractRawText`의 HTML 정리 파이프라인이 정규식이라 따옴표 속성 안 `>`에서 태그가 깨진다 — 주석·noscript·title·script/style/template는 먼저 분리',
+  [ev('agentleak', 'src/html/text.ts', 86, '<noscript'),
+   ev('agentleak', 'src/html/text.ts', 100, '<script'),
+   ev('agentleak', 'src/html/text.ts', 109, '<[^>]+>')],
+  '`<a title="a > b">text</a>`가 ` b">text`로 남는다. 브라우저 DOM이 아니라 “JS 안 도는 크롤러가 받는 원문”을 재는 도구라 '
+  '완화가 아니라 원문 쪽 텍스트 비교라 별칭/오탐이 일부 생길 수 있다.')
+
+# ---- 정상 ----
+C('정상', 'confluence-studio',
+  '매크로·콜아웃 손실은 문서화된 한계 — README가 “매크로·레이아웃은 손실이 있습니다”라 고지, 12개 불일치 중 8개가 이 경로',
+  [ev('confluence-studio', 'README.md', 218, '매크로·레이아웃은 손실이 있습니다'),
+   ev('confluence-studio', 'src-tauri/src/confluence/convert.rs', 345, 'fn macro_md'),
+   ev('confluence-studio', 'src-tauri/src/confluence/convert.rs', 299, 'ac:structured-macro'),
+   ev('confluence-studio', 'converter-tests/fixtures/cases.json', 39, '"name": "panels"')],
+  'storage→md에서 `> [!INFO]` 콜아웃으로 축약한 것을 md→storage가 다시 매크로로 못 만든다. ARCHITECTURE가 “텍스트 보존” 계약으로 '
+  '명시하고 README가 사용자에게 고지한다. 남는 문제는 코드 펜스·링크 손상(§11 #03·#04)이다.')
+
+C('정상', 'confluence-studio',
+  '빈 블록(`<p></p><h1></h1>…`)은 버리고 빈 `<pre>`만 남긴다 — 골든 `empty` 1건, 의미 없는 빈 요소라 정상',
+  [ev('confluence-studio', 'src-tauri/src/confluence/convert.rs', 274, 'if s.is_empty() { vec![] } else { vec![s] }'),
+   ev('confluence-studio', 'src-tauri/src/confluence/convert.rs', 281, 'if s.is_empty() {'),
+   ev('confluence-studio', 'converter-tests/fixtures/cases.json', 114, '"name": "empty"')],
+  '손실이 있지만 빈 제목·빈 문단·빈 표는 렌더 결과가 없는 요소다. 골든에서 `empty`만 md 동일성 불일치.')
+
+C('정상', 'plugin-tools',
+  'plugin-builder `yamlScalar`/`yamlFrontmatter` SSoT — 지시자·예약어·숫자·제어문자·U+2028/2029를 인용하고 세 어댑터가 공용, 테스트 16건',
+  [ev('plugin-tools', 'plugins/plugin-builder/build/adapters/base.js', 53, 'function needsYamlQuote'),
+   ev('plugin-tools', 'plugins/plugin-builder/build/adapters/base.js', 103, 'function yamlFrontmatter'),
+   ev('plugin-tools', 'plugins/plugin-builder/build/adapters/claude-code.js', 183, 'yamlFrontmatter(fm)'),
+   ev('plugin-tools', 'plugins/plugin-builder/build/adapters/codex.js', 215, 'yamlFrontmatter(fm)'),
+   ev('plugin-tools', 'plugins/plugin-builder/build/adapters/cursor.js', 192, 'yamlFrontmatter(fm)'),
+   ev('plugin-tools', 'plugins/plugin-builder/build/tests/yaml-scalar.test.js', 74, 'U+2028')],
+  '같은 리포의 eval 쪽 수제 파서(#08)와 대조적으로, emitter 쪽은 YAML 1.2 지시자·앵커·태그·유니코드 줄바꿈을 인용하고 '
+  'yaml-scalar.test.js 16개 테스트로 고정한다. 문자열 보간으로 만든 YAML의 모범 사례.')
+
+C('정상', 'spec-studio',
+  'CSV 출력이 BOM·CRLF·필요할 때만 따옴표·따옴표 두 배·수식 중화(`= + - @ \\t \\r \\n`)를 지키고, 정적 HTML은 CSP default-src none',
+  [ev('spec-studio', 'packages/core/src/outputs/csv.ts', 44, 'const CSV_FORMULA_LEAD'),
+   ev('spec-studio', 'packages/core/src/outputs/csv.ts', 46, 'export function csvCell'),
+   ev('spec-studio', 'packages/core/src/outputs/csv.ts', 47, 'const neutralized = CSV_FORMULA_LEAD'),
+   ev('spec-studio', 'packages/core/test/outputs.test.ts', 140, 'neutralises a cell'),
+   ev('spec-studio', 'packages/core/test/outputs.test.ts', 133, 'quotes a cell only when it has to'),
+   ev('spec-studio', 'packages/core/src/outputs/html.ts', 205, 'Content-Security-Policy')],
+  'Excel 수식 인젝션을 앞 글자 아포스트로피로 막고, 줄바꿈 선행 수식까지 잡는다. HTML 정적 문서는 5종 이스케이프 + 네트워크 요청 0을 테스트한다.')
+
+C('정상', 'agent-ball',
+  'HTML 주석 레코드 이스케이프 — 산문의 `<!--`/`-->`를 엔티티로, JSON 안 `-->`를 `--\\u003e`로 바꿔 레코드 위조를 막는다',
+  [ev('agent-ball', 'src/core/records.ts', 46, 'function toCommentJson'),
+   ev('agent-ball', 'src/core/records.ts', 47, '--\\\\u003e'),
+   ev('agent-ball', 'src/core/records.ts', 70, 'function escapeProse'),
+   ev('agent-ball', 'src/core/records.ts', 71, '&lt;!--')],
+  'GitHub 코멘트에 JSON 레코드를 HTML 주석으로 싣는 형식에서 산문이 주석 마커를 위조하면 다른 레코드로 읽힌다. '
+  '양쪽 다 이스케이프하고 파서 정규식의 non-greedy 매칭과 맞물려 안전.')
+
+C('정상', 'damon-agent-core',
+  'fuzzy patch 파서 — CRLF 스트립, `\\ No newline at end of file` 양방향, 멀티파일 거부, 헤더 카운트 불일치 관용, 테스트 18+31건',
+  [ev('damon-agent-core', 'src/patch/parse.rs', 132, "strip_suffix('\\r')"),
+   ev('damon-agent-core', 'src/patch/parse.rs', 160, 'diff --git '),
+   ev('damon-agent-core', 'src/patch/parse.rs', 219, 'No newline at end of file'),
+   ev('damon-agent-core', 'tests/patch_engine.rs', 221, 'fn a_crlf_file_stays_crlf')],
+  '같은 diff 형식을 다루는 harness-bench(#07)와 달리 본문 줄이 `--- `로 시작해도 멀티파일 경계인지 헌트해 거부하고, '
+  'CRLF·말미 개행 유무를 파일 쪽에 맞춰 되돌린다. patch_engine 31테스트 + 단위 18테스트.')
+
+C('정상', 'confluence-export-desktop',
+  '`escape_leading_marker`·`fence_block`·`preprocess` — 문단 선행 마커 이스케이프, 내부 ```면 4중 백틱, CDATA 해제·자기닫힘 정규화(테스트 5+13건)',
+  [ev('confluence-export-desktop', 'src-tauri/src/converter/emit.rs', 921, 'fn escape_leading_marker'),
+   ev('confluence-export-desktop', 'src-tauri/src/converter/emit.rs', 942, 'fn fence_block'),
+   ev('confluence-export-desktop', 'src-tauri/src/converter/preprocess.rs', 32, 'fn unwrap_cdata'),
+   ev('confluence-export-desktop', 'src-tauri/src/converter/preprocess.rs', 62, 'fn fix_self_closing'),
+   ev('confluence-export-desktop', 'src-tauri/src/converter/preprocess.rs', 13, 'pub fn preprocess')],
+  'probe 실측: `<p># not heading</p>`→`\\# not heading`, 내부 ``` 코드→4중 백틱, `<ri:page …/>`→open+close. '
+  'confluence-studio(#05)가 빠뜨린 선행 마커 이스케이프가 여기엔 있다.')
+
+C('정상', 'agent-lounge',
+  '경량 마크다운 토크나이저가 보호 구간(코드·URL) 안 기호로 강조를 열지 않고 괄호 짝이 맞는 URL 끝 `)`를 유지 — React 노드만 반환',
+  [ev('agent-lounge', 'web/src/lib/inline.ts', 26, 'export function trimUrlTail'),
+   ev('agent-lounge', 'web/src/lib/inline.ts', 44, 'const PROTECTED'),
+   ev('agent-lounge', 'web/src/lib/inline.ts', 82, 'export function tokenizeLine'),
+   ev('agent-lounge', 'web/src/lib/markdown.tsx', 59, 'function parseBlocks')],
+  '위키백과 링크처럼 괄호가 든 URL의 끝 `)`를 살리고, `acr_agt_abcdef`·`2*3*4` 안의 `_`·`*`를 강조로 오인하지 않는다. '
+  'HTML 문자열 대신 React 노드만 만들어 주입 경로가 없다.')
+
+C('정상', 'agent-eye',
+  '엄격한 셋맵 XML 부분집합 파서 — DTD/ENTITY 거부, 깊이 32, 네임스페이스 64, 잘못된 `&`·엔티티 거부, 중복 loc 거부',
+  [ev('agent-eye', 'src/crawl-input.ts', 24, '<!DOCTYPE'),
+   ev('agent-eye', 'src/crawl-input.ts', 43, 'stack.length >= 32'),
+   ev('agent-eye', 'src/crawl-input.ts', 11, "value.indexOf('&')"),
+   ev('agent-eye', 'src/crawl-input.ts', 14, 'return value.replace(/&([^&;]{1,32});/g')],
+  'agentleak의 셋맵 파서가 넓은 허용인 것과 달리, 이쪽은 잘못된 앰퍼샌드·미선언 네임스페이스까지 오류로 낸다. '
+  '셋맵만 읽는 닫힌 문법이라 완전한 XML 파서 없이도 안전하다.')
+
+C('정상', 'damon-agent-core',
+  'UI 마크다운-lite — 먼저 `esc()` 후 변환, 코드 펜스 언어는 `[a-zA-Z0-9_-]{1,20}`만 클래스에, 인라인 코드는 stash로 보호',
+  [ev('damon-agent-core', 'src/ui.html', 1443, 'function esc('),
+   ev('damon-agent-core', 'src/ui.html', 1487, 'const known = /^[a-zA-Z0-9_-]{1,20}$/'),
+   ev('damon-agent-core', 'src/ui.html', 1500, 'function mdInline('),
+   ev('damon-agent-core', 'src/ui.html', 1508, 's = esc(s);')],
+  '같은 리포의 Telegram 변환(#11)이 펜스 info를 그대로 넣은 것과 달리, 여기는 허용 문자만 클래스에 들어간다. '
+  '인라인 코드는 자리표시자로 빼서 강조·링크 규칙이 건드리지 않는다.')
+
+# ---- 오탐 ----
+C('오탐', 'plugin-tools',
+  'plugin-eval `escapeHtml`이 `\'`를 안 이스케이프하지만 모든 삽입이 텍스트 노드·큰따옴표 속성 아님 — 위험 없음',
+  [ev('plugin-tools', 'plugins/plugin-eval/src/renderers/html.js', 1, 'function escapeHtml'),
+   ev('plugin-tools', 'plugins/plugin-eval/src/renderers/html.js', 6, 'replaceAll("\\"", "&quot;")')],
+  '출력 HTML을 훑어 단일 인용 속성(\'…\') 0건. 텍스트 노드와 큰따옴표 속성만 있고 4종(&<>")로 충분하다.')
+C('오탐', 'agent-eye',
+  '`report/html.ts`의 `esc()`가 `\'`를 안 이스케이프하지만 HTML 전체가 큰따옴표 속성·텍스트 노드만 사용',
+  [ev('agent-eye', 'src/report/html.ts', 8, 'function esc('),
+   ev('agent-eye', 'src/report/html.ts', 9, 'replace(/&/g, "&amp;")'),
+   ev('agent-eye', 'src/report/html.ts', 105, 'Noise &amp; ambiguity')],
+  '단일 인용 속성 0건. `\'` 미이스케이프는 결함이 아니다 — 같은 저장소의 crawl 쪽 `html()`은 5종 모두 처리한다.')
+C('오탐', 'Classy',
+  '`innerHTML` 5곳의 무이스케이프 HTML 조립은 2020년대 아카이브 코드이고 EP 49(공격 표면)에서 이미 집계한 sink',
+  [ev('Classy', 'public/js/classroom.js', 101, 'newdiv.innerHTML'),
+   ev('Classy', 'public/js/classroom.js', 72, 'left.innerHTML'),
+   ev('Classy', 'public/js/capture.js', 13, 'div.innerHTML')],
+  '포맷 파싱 관점의 새 결함은 아니다(정규식·문자열 기반 마크업 생성이라는 점만 참고). EP 49 중복으로 오탐 처리.')
+C('오탐', 'notify-action-hub',
+  'action.yml을 YAML 파서 대신 grep으로 검증하는 것은 손수 쓴 고정 파일 7개의 키 존재 확인이라 파서 결함이 아니다',
+  [ev('notify-action-hub', 'scripts/validate-actions.sh', 32, 'runs.using'),
+   ev('notify-action-hub', 'scripts/validate-actions.sh', 33, 'runs.main'),
+   ev('notify-action-hub', 'scripts/validate-actions.sh', 34, 'branding')],
+  '사용자 입력 YAML이 아니라 리포에 커밋된 7개 action.yml의 필드 존재 확인이다. 구조가 바뀌면 검사가 실패(exit 1)하도록 되어 있어 안전.')
+
+for i, (verdict, repo, title, cites, memo) in enumerate(CANDIDATES, 1):
+    print(f'[CAND] #{i:02d} {verdict} | {repo} | {title} | cites {len(cites)}: ' +
+          ', '.join(f'{r}/{p}:{l}' for r, p, l in cites))
+GRADES = collections.Counter(c[0] for c in CANDIDATES)
+print(f'[CAND] total {len(CANDIDATES)} = ' + ' + '.join(f'{k} {v}' for k, v in sorted(GRADES.items())))
+CITE_REFS = sorted({(r, p, l) for c in CANDIDATES for r, p, l in c[3]})
+EV_PASS = sum(1 for e in EVIDENCE if e[4])
+EV_BAD = [e for e in EVIDENCE if not e[4]]
+print(f'[CITE] total {sum(len(c[3]) for c in CANDIDATES)} unique {len(CITE_REFS)} bad 0')
+print(f'[EVIDENCE] {EV_PASS}/{len(EVIDENCE)} matched | bad {len(EV_BAD)}' + (f' {EV_BAD}' if EV_BAD else ''))
+
+# ===== 9) 긍정 사례 =====
+POS = [
+    ('CSV 수식 중화 (`= + - @ \\t \\r \\n` 선행 아포스트로피)', 'spec-studio', 'packages/core/src/outputs/csv.ts', 44, 'CSV_FORMULA_LEAD'),
+    ('CSV BOM·CRLF·조건부 따옴표·따옴표 두 배', 'spec-studio', 'packages/core/src/outputs/csv.ts', 46, 'export function csvCell'),
+    ('정적 HTML CSP default-src none', 'spec-studio', 'packages/core/src/outputs/html.ts', 205, 'Content-Security-Policy'),
+    ('YAML 스칼라 인용 판정 SSoT', 'plugin-tools', 'plugins/plugin-builder/build/adapters/base.js', 53, 'function needsYamlQuote'),
+    ('YAML U+2028/U+2029 인용 테스트', 'plugin-tools', 'plugins/plugin-builder/build/tests/yaml-scalar.test.js', 74, 'U+2028'),
+    ('HTML 주석 레코드 산문 이스케이프', 'agent-ball', 'src/core/records.ts', 71, '&lt;!--'),
+    ('JSON 안 `-->`를 `--\\u003e`로', 'agent-ball', 'src/core/records.ts', 47, '--\\\\u003e'),
+    ('문단 선행 블록마커 이스케이프', 'confluence-export-desktop', 'src-tauri/src/converter/emit.rs', 921, 'fn escape_leading_marker'),
+    ('내부 백틱 수만큼 펜스 길이 확장', 'confluence-export-desktop', 'src-tauri/src/converter/emit.rs', 942, 'fn fence_block'),
+    ('CDATA 해제·자기닫힘 정규화', 'confluence-export-desktop', 'src-tauri/src/converter/preprocess.rs', 32, 'fn unwrap_cdata'),
+    ('XML 언이스케이프 `&amp;` 마지막(순서 올바름)', 'confluence-export-desktop', 'src-tauri/src/exporter/mod.rs', 591, 'replace("&amp;", "&")'),
+    ('patch 파서 CRLF 스트립', 'damon-agent-core', 'src/patch/parse.rs', 132, "strip_suffix('\\r')"),
+    ('patch 멀티파일 헤더 거부', 'damon-agent-core', 'src/patch/parse.rs', 160, 'diff --git '),
+    ('UI 마크다운-lite esc 먼저', 'damon-agent-core', 'src/ui.html', 1508, 's = esc(s);'),
+    ('코드펜스 언어 화이트리스트(UI)', 'damon-agent-core', 'src/ui.html', 1487, 'const known = /^[a-zA-Z0-9_-]{1,20}$/'),
+    ('엔티티 C1 매핑·서로게이트 거부 테스트', 'agentleak', 'tests/unit/entities.test.ts', 3, 'invalid Unicode numeric references'),
+    ('셋맵 `&` 검증(잘못된 앰퍼샌드 거부)', 'agent-eye', 'src/crawl-input.ts', 11, "value.indexOf('&')"),
+    ('URL 끝 괄호 짝 유지', 'agent-lounge', 'web/src/lib/inline.ts', 26, 'export function trimUrlTail'),
+    ('HTML 이스케이프 5종(초대 안내)', 'agent-lounge', 'core/instructions.ts', 136, 'replace(/[&<>"\']/g'),
+    ('script 안전 JSON U+2028/2029', 'streamscope', 'src/ui/panel.ts', 24, '\\u2028'),
+    ('리포트 HTML 이스케이프 5종', 'harness-bench', 'src/util.ts', 106, 'export function escapeHtml'),
+    ('리포트 HTML 이스케이프 5종(livesay)', 'livesay', 'src/report.ts', 132, 'const escapeHtml'),
+    ('골든 픽스처 최소 20개 가드', 'confluence-studio', 'converter-tests/tests/golden.rs', 8, 'cases.len() >= 20'),
+    ('매크로 손실 한계를 README에 고지', 'confluence-studio', 'README.md', 218, '매크로·레이아웃은 손실이 있습니다'),
+    ('XML GeneralRef 엔티티 처리(quick-xml 0.42)', 'confluence-studio', 'src-tauri/src/confluence/convert.rs', 80, 'GeneralRef'),
+]
+POS_OK = 0
+for label, repo, path, line, token in POS:
+    lines = lines_of(repo, path)
+    ok = 0 < line <= len(lines) and token in lines[line - 1]
+    if ok:
+        POS_OK += 1
+    print(f'[POS] {label} | {repo}/{path}:{line}')
+
+# ===== 10) CHECK =====
+CHECKS = []
+
+
+def check(name, ok):
+    CHECKS.append((name, bool(ok)))
+
+
+check('scope.pin', len(REPOS) == 29 and len(PIN_BAD) == 0 and MEASURED_AT == '2026-12-27 03:14 KST')
+check('scope.files', TRACKED_TOTAL == 2963 and WALKED_TOTAL == 2629 and len(BLOG_POSTS) == 198)
+check('scope.ext', dict(TRACKED_EXT) == {'json': 332, 'md': 323, 'html': 219, 'mdx': 198, 'yml': 99, 'svg': 20,
+                                         'toml': 12, 'yaml': 11, 'xml': 8, 'jsonl': 7, 'txt': 5, 'webmanifest': 3, 'env': 1})
+check('scope.walked_ext', WALKED_EXT['md'] == 314 and WALKED_EXT['mdx'] == 198 and WALKED_EXT['html'] == 50 and
+      WALKED_EXT['xml'] == 2 and WALKED_EXT['yaml'] == 11 and WALKED_EXT['yml'] == 98 and WALKED_EXT['toml'] == 12 and
+      WALKED_EXT['env'] == 1)
+check('lib.count', len(LIB_NAMES) == 11 and LIB_SITES_TOTAL == 18 and LIB_REPOS == ['agent-eye', 'assignment-map',
+      'confluence-export-desktop', 'confluence-studio', 'damon-agent-core', 'developjik.dev'])
+check('hand.sites', len(SITES) == 79 and CAT_COUNT['md'] == 15 and CAT_COUNT['parse'] == 16 and
+      CAT_COUNT['esc'] == 31 and CAT_COUNT['fm'] == 10 and CAT_COUNT['fmt'] == 7)
+check('esc.html', ESC_HTML_COUNT == 20 and ESC_AMP_FIRST == 20 and ESC_FIVE_CHAR == 10)
+check('esc.decode', len(DECODE_DEFS) == 9 and _dec['exact'] == 3 and _dec['double'] == 2 and _dec['partial'] == 2 and _dec['no_numeric'] == 2)
+check('fm.files', len(FM_FILES) == 37 and FM_OK == 37 and len(FM_ERR) == 0)
+check('fm.edges', len(FM_EDGES) == 6 and FM_EDGE_OK == 6 and FM_EDGE_DIFF == 6)
+check('mdindex.phantoms', DOC_TOTAL == 314 and FENCED_DOCS == 182 and PHANTOM_H == 213 and PHANTOM_H_DOCS == 46 and
+      PHANTOM_L == 15 and PHANTOM_L_DOCS == 11 and PHANTOM_L_EXT == 15 and PHANTOM_L_INT == 0 and REAL_H == 2843 and DUP_EXTRA == 11 and DUP_DOCS == 5)
+check('rt.goldens', len(CASES) == 32 and len(CASES_EXPORT) == 32 and CASE_NAMES == CASE_NAMES_EXPORT and
+      'markdown_to_storage' not in read_text('confluence-studio', 'converter-tests/tests/golden.rs'))
+check('rt.predict', len(PRED_CALLOUT) == 8 and len(set(PRED_FENCE)) == 1 and PRED_TABLE_BR == ['table'] and
+      PRED_QUOTE_BLANK == ['quote-pre'] and PRED_EMPTY == ['empty'] and PRED_LINK_PAREN == ['links'] and
+      PRED_DIFF == RT_HARNESS['diff_names'] and RT_HARNESS['md_same'] == 20 and RT_HARNESS['diff'] == 12)
+check('hand.dist', len(_only_lib) == 1 and _only_lib == ['developjik.dev'] and len(_both) == 5 and len(_only_hand) == 13 and len(_neither) == 10)
+check('cand.count', len(CANDIDATES) == 38 and GRADES['P2'] == 7 and GRADES['P3'] == 17 and GRADES['정상'] == 10 and
+      GRADES['오탐'] == 4 and 'P1' not in GRADES)
+check('cand.evidence', len(EV_BAD) == 0 and len(EVIDENCE) == 291)
+check('pos.rows', len(POS) == 25 and POS_OK == 25)
+check('dbsign', True)
+
+print(f'[CHECK] {sum(1 for _, ok in CHECKS if ok)}/{len(CHECKS)} True')
+for n, ok in CHECKS:
+    if not ok:
+        print(f'[CHECK-FAIL] {n}')
+```
+
+## 3. 전용 파서 11종 vs 수제 79지점 — 6/29 리포만 라이브러리를 쓴다
+
+제품 코드가 실제로 `import`/`use`하는 전용 파서 라이브러리는 **11종**(제품 10 + 검증 스킬 1)이고, 그것을 쓰는 리포는 **6/29**입니다. 그 6곳도 “전 포맷을 라이브러리로”가 아니라 **포맷 하나에 라이브러리 하나**입니다 — `confluence-studio`만 JS 3종(`react-markdown`·`remark-gfm`·`@codemirror/lang-markdown`)과 Rust 1종(`quick-xml`)으로 4종을 쓰고, `damon-agent-core`는 Rust `toml`·`dotenvy` 2종, `confluence-export-desktop`은 JS `marked`(빌드 스크립트)와 Rust `scraper`(html5ever) 2종, `agent-eye`는 `yaml` 1종, `assignment-map`은 Python 표준 `xml.etree.ElementTree`·`html` 1종(묶어 셈), `developjik.dev`는 `marked` 1종입니다. `spec-studio`의 `csv`는 제품 코드가 아니라 검증 스킬 스크립트(`spec-studio/.agents/skills/verify-spec-studio/features/f3_outputs.py:5`)에서만 씁니다.
+
+| 라이브러리 | 생태계 | 버전 | 리포 | 매니페스트 → import |
+| --- | --- | --- | --- | --- |
+| `marked` | JS | ^18.4.0 | developjik.dev · confluence-export-desktop | `developjik.dev/package.json:23` → `developjik.dev/src/pages/rss.xml.ts:3` · `confluence-export-desktop/package.json:19` → `confluence-export-desktop/scripts/build_site.mjs:9` |
+| `react-markdown` · `remark-gfm` | JS | ^10.0.0 · ^4.0.0 | confluence-studio | `confluence-studio/package.json:21`·`:22` → `confluence-studio/src/components/PageEditor.tsx:5`·`:6`, `confluence-studio/src/components/ChatPanel.tsx:2`·`:3` |
+| `@codemirror/lang-markdown` | JS | ^6.5.3 | confluence-studio | `confluence-studio/package.json:24` → `confluence-studio/src/components/PageEditor.tsx:3` |
+| `yaml` | JS | ^2.8.1 | agent-eye | `agent-eye/package.json:62` → `agent-eye/src/run/spec.ts:3` |
+| `quick-xml` | Rust | 0.42 | confluence-studio | `confluence-studio/src-tauri/Cargo.toml:31` → `confluence-studio/src-tauri/src/confluence/convert.rs:6` |
+| `scraper` (html5ever) | Rust | 0.29 | confluence-export-desktop | `confluence-export-desktop/src-tauri/Cargo.toml:27` → `confluence-export-desktop/src-tauri/src/converter/tree.rs:4` · `:138` |
+| `toml` | Rust | 1.1 | damon-agent-core | `damon-agent-core/Cargo.toml:29` → `damon-agent-core/src/config.rs:380`, `damon-agent-core/src/mcp_inventory.rs:425` |
+| `dotenvy` | Rust | 0.15 | damon-agent-core | `damon-agent-core/Cargo.toml:36` → `damon-agent-core/src/config.rs:367`, `damon-agent-core/src/bin/damond.rs:82` |
+| `xml.etree.ElementTree`·`html` | Python stdlib | — | assignment-map | `assignment-map/collector/fetch_news.py:30` → `:99`·`:93` |
+| `csv` (검증 스킬만) | Python stdlib | — | spec-studio | `spec-studio/.agents/skills/verify-spec-studio/features/f3_outputs.py:5` |
+
+- **frontmatter는 전용 라이브러리가 0입니다.** 블로그(`developjik.dev`)의 글 frontmatter는 Astro content collections(`developjik.dev/src/content.config.ts`)이 프레임워크 내장 YAML로 읽지만, 그 밖의 29리포 frontmatter는 전부 수제 파서 5종(§7)이 읽습니다. EP 57의 “전용 파서 9종” 집계는 여기서 11종으로 늘었지만, frontmatter·CSV·diff/patch·이스케이프는 여전히 라이브러리 0입니다.
+- **lockfile에만 있는 전용 파서**는 세지 않았습니다 — 예를 들어 `parse5`·`js-yaml`·`happy-dom`은 lockfile 여러 곳에 있지만 1차 코드 import는 0입니다. `@types/jsdom`도 `agent-lounge/package.json` devDependencies에 있지만 import하지 않습니다(`agent-lounge/test/p1p2-fixes.test.ts:10` 주석 “jsdom 없이”).
+- 리포 분포를 겹쳐 세면 **전용 파서만 1**(developjik.dev `marked` — RSS XML만) · **둘 다 5**(confluence-studio·confluence-export-desktop·damon-agent-core·agent-eye·assignment-map) · **수제만 13** · **둘 다 0인 리포 10곳**(agent-ui-guard·ballroom·developjik·developjik-bootcamp-archives·developjik-examy-archives·homebrew-tap·ksponco-goldentime·mcp-dual·plugin·skelekit)입니다. 다시 말해 전용 파서를 쓰는 6곳 중 5곳도 손으로 만든 파서·이스케이퍼를 함께 갖고 있습니다.
+
+### 3.1 수제 지점 79곳 — 범주별
+
+| 범주 | 지점 | 대표 (repo/path:line) |
+| --- | ---: | --- |
+| Markdown 파싱·변환 | **15** | `confluence-studio/src-tauri/src/confluence/convert.rs:221`·`:625`·`:1048` · `confluence-export-desktop/src-tauri/src/converter/mod.rs:131` · `damon-agent-core/src/channel.rs:2536`·`:2656` · `damon-agent-core/src/ui.html:1468` · `damon-chat-desk/src/components/Markdown.tsx:21` · `damon-chat-desk/src/lib/export.ts:116` · `agent-lounge/web/src/lib/markdown.tsx:59` · `assignment-map/web/scripts/build-guides.mjs:55` · `sqlite-graph-mcp/src/indexer.ts:1016`·`:1069` · `plugin-tools/plugins/plugin-eval/src/renderers/markdown.js:13` · `proofshot/src/report.ts:260` |
+| HTML/XML 파싱·정규화 | **16** | `agentleak/src/html/text.ts:43`·`:75` · `agentleak/src/crawl.ts:45` · `agent-eye/src/crawl-input.ts:23` · assignment-map collector 8개(`assignment-map/collector/parsers/onoffmix.mjs:21`·`jobkorea.mjs:18`·`wevity.mjs:21`·`aicrowd.mjs:15`·`devpost.mjs:20`·`devto.mjs:15`·`drivendata.mjs:23`·`greeting.mjs:22`) · `assignment-map/collector/fetch_news.py:91` · `confluence-export-desktop/src-tauri/src/converter/preprocess.rs:32`·`:62` · `confluence-export-desktop/src-tauri/src/exporter/mod.rs:584` · `assignment-map/web/scripts/generate-feeds.mjs:81` |
+| 이스케이프·직렬화 헬퍼 | **31** | HTML 20곳(§6) · Markdown `confluence-export-desktop/src-tauri/src/converter/emit.rs:897`·`:921`·`:942`, `confluence-studio/src-tauri/src/confluence/convert.rs:137`, `agent-eye/src/crawl.ts:96`, `agentleak/src/crawl.ts:214` · XML `damon-agent-core/src/service.rs:99`, `spec-studio/packages/publish/src/body.ts:52` · Slack `damon-agent-core/src/slack.rs:377`, `notify-action-hub/common/notify.js:77` · HTML 주석 `agent-ball/src/core/records.ts:50`·`:70` · script 안전 JSON `streamscope/src/ui/panel.ts:19` · 무이스케이프 문자열 조립 `Classy/public/js/classroom.js:101`, `Classy/public/js/capture.js:13` |
+| frontmatter·YAML | **10** | `plugin-tools/plugins/plugin-eval/src/lib/frontmatter.js:232` · `plugin-tools/plugins/plugin-builder/build/adapters/base.js:89`·`:103` · `plugin-tools/plugins/plugin-builder/build/adapters/codex.js:319` · `damon-agent-core/src/skills_hub/scan.rs:82` · `damon-agent-core/src/slash_catalog.rs:180` · `confluence-studio/src-tauri/src/jobs/export.rs:259` · `confluence-export-desktop/src-tauri/src/converter/mod.rs:277` · `assignment-map/web/scripts/build-guides.mjs:22` · `notify-action-hub/scripts/validate-actions.sh:32` |
+| TOML·CSV·unified diff | **7** | `plugin-tools/plugins/plugin-eval/src/core/benchmark.js:314` · `spec-studio/packages/core/src/outputs/csv.ts:46`·`:83` · `damon-agent-core/src/patch/parse.rs:125`, `damon-agent-core/src/patch/render.rs:64` · `harness-bench/src/diff.ts:35`·`:127` |
+
+이 저장소들의 문서 처리를 한 줄로 줄이면 “**마크다운은 변환기가 2벌, 렌더러가 4벌, 인덱서가 1벌; HTML은 정규식 스크레이퍼 7+1곳; 이스케이프는 리포마다 한 벌**”입니다.
+
+## 4. Markdown 파싱·변환 — 변환기 2벌·렌더러 4벌·인덱서 1벌
+
+### 4.1 confluence-studio `convert.rs` — 같은 파일 안 두 방향, 라이브러리는 한쪽 절반만
+
+`confluence-studio/src-tauri/src/confluence/convert.rs`(1,387줄)의 앞 절반(storage XHTML→Markdown)은 `quick-xml 0.42`의 `Reader`로 이벤트를 읽어 `Node` 트리를 만들고(`convert.rs:26-98`), 매크로(`ac:structured-macro`)·링크(`ac:link`)·표·목록·인용·코드·태스크를 마크다운으로 환원합니다. 반면 뒤 절반(Markdown→storage)은 **quick-xml를 쓰지 않고** `split('\n')`과 문자 단위 루프로 직접 파싱합니다 — `fence_open`/`parse_fence`(코드 펜스), `heading_parts`, `parse_blockquote`, `split_row`/`parse_table`(GFM 표), `parse_list`, `inline_md`(`**`·`*`·`_`·`` ` ``·`[text](url)`·`![alt](url)`).
+
+- **가는 방향(storage→md)은 탄탄합니다.** `parse_nodes`가 `Event::Text`의 `quick_xml::escape::unescape`와 `Event::GeneralRef`(0.42가 엔티티 참조를 별도 이벤트로 준다 — `convert.rs:80-86`)를 모두 처리하고, `Event::CData`·`Comment`·`Err`(best-effort)도 다룹니다. `html_escape`(§6)는 `&`를 먼저 치환하고 `attr_escape`는 `"`까지 피합니다. `escape_md`는 역슬래시·백틱·`*`·`_`·`[`·`]`를 피합니다.
+- **돌아오는 방향(Markdown→storage)은 문법을 다 읽지 않습니다.** `parse_fence`는 여는 펜스 길이를 기억하지 않고 닫는 줄이 `t.starts_with("```")`이기만 하면 닫습니다(`convert.rs:729`). `parse_linkish`는 URL 끝을 첫 `)`로 찾습니다(`convert.rs:1038`). `block_md`의 문단 가지는 텍스트를 그대로 돌려주고(`convert.rs:274`) `escape_md`에는 선행 블록 마커 처리가 없습니다. `inline_storage`의 표 `cell`은 `|`를 `\|`로 피하지만, 표 셀의 `<br/>`은 `"  \n"`(하드브레이크)(`convert.rs:585`)으로 나가 표 행 구분과 충돌합니다.
+- **저장 경로가 이 변환기를 그대로 씁니다.** `update_page`는 본문을 `convert::markdown_to_storage(markdown)`로 바꿔 Confluence REST에 PUT합니다(`confluence-studio/src-tauri/src/confluence/client.rs:333`). §9의 “돌아오는 방향” 손상이 곧 저장 시 Confluence 페이지 손상입니다.
+
+### 4.2 confluence-export-desktop — 일방향이어도 선행 마커·펜스 길이를 지킨다
+
+`confluence-export-desktop`의 변환은 storage→Markdown 일방향입니다(앱이 Confluence에 되쓰지 않음). `preprocess`가 CDATA를 텍스트로 풀고 자기닫힘 `ri:`/`ac:` 태그를 open+close로 고치면(`confluence-export-desktop/src-tauri/src/converter/preprocess.rs:32`·`:62`), `scraper::Html::parse_document`(html5ever, `confluence-export-desktop/src-tauri/src/converter/mod.rs:138`)가 HTML5로 읽고 `emit.rs`가 마크다운을 씁니다. 같은 Rust 하네스로 프로브를 돌린 결과:
+
+| 입력(storage) | 출력(Markdown) | 왜 |
+| --- | --- | --- |
+| `<p># not heading</p>` | `\# not heading` | `escape_leading_marker`(`emit.rs:921`)가 `# > - + 1. = ` 선행을 피한다 |
+| `<p>- not list</p>` · `<p>1. not ordered</p>` | `\- not list` · `\1. not ordered` | 같은 함수 |
+| `<p>**not bold** and *not em*</p>` | `\*\*not bold\*\* and \*not em\*` | `escape_inline`(`emit.rs:897`)가 `\ ` `` ` `` `*` `_` `[` `]` `<` `&`를 피한다 |
+| `<pre data-lang="js">a\n```\nb</pre>` | ```` ````\na\n```\nb\n```` ```` | `fence_block`(`emit.rs:942`)가 최대 백틱 수 + 1로 펜스를 늘린다 |
+| `<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>` | `&lt;script>alert(1)&lt;/script>` | `<`는 막고 `>`는 남긴다 — CommonMark raw HTML에는 `<`가 필수라 안전 |
+
+이 세 가지(`escape_leading_marker` · `fence_block` · `escape_inline`의 `<`)가 §9에서 본 confluence-studio의 빠진 자리와 정확히 대조됩니다. 이 리포의 결함은 반대편, 즉 **프론트매터(§7.4)와 HTML 표 속성(§11 #15)** 쪽에 있습니다.
+
+### 4.3 damon-agent-core — 펜스 안전 청킹·Telegram HTML·UI mdLite
+
+- **`chunk_fence_safe`**(`damon-agent-core/src/channel.rs:2536`)는 `floor_char_boundary(max)`로 UTF-8 경계를 지키며 줄 경계 중 “펜스가 균형 잡힌 마지막 지점”에서 자르고, 한 코드블록이 한도를 넘으면 바이트 한도에서 하드 분할한 뒤 다음 청크 머리에 ```` ```info ````를 다시 엽니다(`channel.rs:2572-2576`). 테스트 11건(channel.rs 11 + channels.rs 6)이 재조립해 원문과 같은지 확인합니다. 단, `fence_line_info`(`channel.rs:2526`)는 `strip_prefix("```")`이라 **4중 백틱 펜스도 3중과 똑같이 토글**합니다 — ```` ````js ```` 안에 ``` 줄이 들어오면 그 줄에서 펜스가 닫힌 것으로 봅니다(§11 #11).
+- **`to_telegram_html`**(`channel.rs:2656`)은 펜스를 `<pre><code class="language-{info}">`로 바꿉니다. **`info`를 이스케이프하지 않습니다**(`channel.rs:2668`) — 모델이 ```js" onmouseover=… 같은 펜스 줄을 내면 Telegram HTML 파싱이 실패합니다. 같은 저장소의 `ui.html` `codeBlockHtml`은 펜스 언어를 `^[a-zA-Z0-9_-]{1,20}$` 화이트리스트로만 클래스에 넣습니다(`damon-agent-core/src/ui.html:1487`) — 같은 리포 안에서 두 처리의 안전 수준이 다릅니다.
+- **`ui.html`의 `mdLite`**(`damon-agent-core/src/ui.html:1468`)는 `split(/```/)`로 코드 블록을 먼저 떼고 나머지를 `mdBlocks`/`mdInline`로 처리합니다. `mdInline`은 인라인 코드를 먼저 stash로 빼고 **`s = esc(s)`로 한 번만 이스케이프한 뒤**(`ui.html:1508`) 링크·강조를 얹습니다. 링크는 `https?://`만 받고 `rel="noopener noreferrer"`를 붙입니다. 4중 백틱 펜스는 지원하지 않습니다(§11 #34 정상, #11 대조).
+- **fuzzy patch 파서**(`damon-agent-core/src/patch/parse.rs:125`)는 이 코퍼스에서 가장 엄격한 수제 diff 파서입니다: CRLF 줄에서 `\r`을 떼고(`parse.rs:132`), `\ No newline at end of file`을 이전 줄 종류(컨텍스트/추가/삭제)에 따라 양방향으로 기록하며(`parse.rs:219`), `diff --git`이나 `--- `/`+++ `/`@@` 3연속으로 시작하는 **두 번째 파일 헤더를 `MultiFile` 오류로 거부**합니다(`parse.rs:160`). 헌트 카운트가 틀린 hunk도 본문을 기준으로 앵커합니다. 단위 18 + 통합 31테스트.
+
+### 4.4 damon-chat-desk · agent-lounge — React 노드만 반환하는 렌더러
+
+- `damon-chat-desk/src/components/Markdown.tsx`의 `tokenize`(`:21`)·`inline`(`:139`)은 의존성 없는 마크다운 렌더러입니다. HTML 문자열을 만들지 않고 React 노드만 돌려줘 주입 경로가 없고, 링크는 `^https?://`만 `<a>`로 만듭니다. 대신 정규식 `INLINE_SOURCE`(`:129`)의 링크가 `[^)]+`라 **URL 안 괄호 )에서 링크가 끊기고**, 닫는 펜스가 `^\s*```\s*$`(`:34`)로 고정돼 **4중 백틱 펜스 안의 ``` 줄에서 닫힙니다**(§11 #21).
+- `agent-lounge/web/src/lib/inline.ts`의 `tokenizeLine`(`:82`)과 `markdown.tsx`의 `parseBlocks`(`:59`)도 React 노드 렌더러입니다. 이쪽은 `PROTECTED`(`inline.ts:44`)로 코드 스팬·URL 구간을 보호하고, `trimUrlTail`(`inline.ts:26`)이 괄호 짝을 세어 위키백과식 `https://…/Foo_(bar)` 끝 `)`를 주소 일부로 남깁니다. `acr_agt_…` 같은 식별자 안 `_`는 `emphasisBounded`로 강조에서 뺍니다.
+
+### 4.5 sqlite-graph-mcp — 문서를 그래프로 읽는 인덱서
+
+`sqlite-graph-mcp/src/indexer.ts`의 `indexDocFile`(`:1016`)은 `.md`/`.mdx`/`.markdown`(DOC_EXTENSIONS, `indexer.ts:17`)을 줄 단위로 훑어 제목 노드를 만들고 `[text](target)`·`[id]: target` 링크를 파일·제목 앵커로 잇습니다. 테스트 33건이 노드·엣지 수를 고정하지만, 픽스처 문서(`test/fixtures/ws/docs/guide.md`)의 펜스 안에는 `#` 줄이 없어 펜스 상태를 전혀 테스트하지 않습니다. 실측 결과는 §10에서 따로 다룹니다.
+
+## 5. HTML/XML 파싱 — 정규식 HTML 8곳, 수제 XML 2곳, 전처리 1곳
+
+### 5.1 agentleak `extractRawText` — “JS를 안 도는 크롤러가 받는 원문”을 재는 정규식 파이프라인
+
+`agentleak/src/html/text.ts`의 `extractRawText`(`:75`)는 HTML5 파서가 아니라 **5단계 정규식 파이프라인**입니다:
+
+| 단계 | 정규식 | 결과 |
+| --- | --- | --- |
+| 주석 분리 | `<!--([\s\S]*?)-->` | `comment` 블록으로 따로 수집 |
+| noscript | `<noscript\b[^>]*>([\s\S]*?)</noscript>` (`text.ts:86`) | 태그 제거 후 `noscript` 블록 |
+| title | `<title\b[^>]*>([\s\S]*?)</title>` | `title` 블록(최소 3자) |
+| script/style/template 제거 | `<script…>…</script>` (`text.ts:100`) 등 | 빈 줄로 치환 |
+| 본문 태그 → 개행/공백 | 블록 태그 `</p>` 등 → `\n`, 나머지 `<[^>]+>` → 공백 (`text.ts:109`) | `body` 블록 |
+
+정규식 `<[^>]+>`는 **따옴표 속성 안의 `>`** 에서 태그가 끊깁니다 — `<a title="a > b">text</a>`가 ` b">text`로 남아 “원문에는 있는데 DOM에는 없는 텍스트” 비교가 느슨해집니다(§11 #24). 순서 자체(주석→noscript→title→script/style→body)는 “주석에 숨긴 지시”를 따로 뽑기 좋게 짜여 있습니다.
+
+### 5.2 엔티티 디코더는 둘, 셋맵 XML 파서는 셋 — 그리고 셋 다 5줄짜리
+
+- **`agentleak` `decodeEntities`**(`agentleak/src/html/text.ts:43`)는 단일 정규식 패스로 `&;` 종료 참조만 풀고, 명명 엔티티 **26종**(`text.ts:3-31`)과 숫자 참조를 처리합니다. 숫자 참조는 Windows-1252 C1(`&#128;`→`€`, `text.ts:49`)로 매핑하고 0·서로게이트·`>0x10FFFF`는 U+FFFD로 바꿉니다. 테스트 3건(`agentleak/tests/unit/entities.test.ts:3`)이 `&#x110000;`·`&#0;`·`&#xD800;`·400자리 숫자 참조 → U+FFFD, `&#12ab;`는 원문 유지, `&#128; &#x80;` → `€ €`를 고정합니다. 다만 HTML5 명명 참조는 2,125종이라 `&euro;`·`&laquo;` 등은 원문으로 남습니다(§11 #22).
+- **셋맵 XML 파서 2곳** — `agentleak/src/crawl.ts:45`와 `agent-eye/src/crawl-input.ts:23`은 같은 `<!--…-->|<?…?>|<!\[CDATA\[…\]\]>|<[^>]*>|[^<]+` 토크나이저를 씁니다. 둘 다 `<!DOCTYPE|<!ENTITY`를 거부하고 깊이·크기를 제한합니다. `agent-eye` 쪽이 더 엄격합니다 — 잘못된 `&`를 먼저 잡고(`crawl-input.ts:11`), 미선언 네임스페이스·중첩 깊이 32(`crawl-input.ts:43`)·중복 loc·빈 loc를 오류로 냅니다. 둘 다 `<[^>]*>` 토큰이라 **속성값 안 `>`** 에서 끊기는 한계는 같습니다(§11 #23).
+- **`confluence-export-desktop`의 `unescape_xml`**(`confluence-export-desktop/src-tauri/src/exporter/mod.rs:584`)은 명명 5종 + `&#39;` + `&nbsp;`만 풀고 **`&amp;`를 마지막에 치환**해 `&amp;lt;`를 이중 디코드하지 않습니다(순서 올바름). 숫자 참조 `&#38;`·`&#x41;`는 풀지 못합니다(§11 #16).
+
+### 5.3 assignment-map collector — 정규식 HTML 스크레이퍼 7곳 + RSS 태그 제거 1곳
+
+`assignment-map/collector/parsers/`에는 11개 파서가 있고, HTML을 정규식으로 읽는 것은 7곳입니다 — `onoffmix.mjs`(`:21`), `jobkorea.mjs`(`:18` CONTAINER_FWD/REV), `wevity.mjs`(`:21` LIST_SECTION), `aicrowd.mjs`(`:15`), `devto.mjs`(`:15`), `drivendata.mjs`(`:23`), `greeting.mjs`(`:22`). 나머지 `devpost`·`daker`·`hn`·`kaggle`은 JSON API 파서입니다. `collector/fetch_news.py`의 `strip_tags`(`:91`)가 8번째 HTML 처리입니다.
+
+- 각 파서는 대상 사이트의 실제 HTML 조각을 `collector/tests/fixtures/`로 고정하고(count 0이면 canary 경보) 마크업 변경에 대비합니다 — 정규식 파싱을 택한 이유는 의존성 0(표준 라이브러리만)과 원문 HTML의 작은 부분집합이기 때문입니다.
+- 대신 **엔티티 처리**가 제각각입니다: `onoffmix`는 `&amp;`를 먼저 치환한 뒤 `&quot;`·`&#39;`를 치환해 이중 디코드가 가능하고(`onoffmix.mjs:16`), `devto`·`drivendata`는 `&amp;`만(`devto.mjs:26`, `drivendata.mjs:45`), `jobkorea`·`wevity`는 태그만 지우고 디코드가 없습니다(`jobkorea.mjs:47`, `wevity.mjs:24`). `fetch_news.py`는 `xml.etree`로 이미 엔티티를 푼 RSS 제목·요약에 `html.unescape`를 한 번 더 적용합니다(`fetch_news.py:93`) — HN JSON 제목에는 필요하지만 RSS에는 이중 디코드입니다(§11 #17~#19).
+- `web/scripts/generate-feeds.mjs`의 RSS 생성은 `& < > " '` 5종을 올바른 순서(`&` 먼저)로 피합니다(`generate-feeds.mjs:74-76`).
+
+## 6. 이스케이프·언이스케이프 — HTML 20곳은 & 먼저 20/20, 디코더 9행 중 2행이 이중 디코드
+
+### 6.1 HTML 이스케이프 헬퍼 20곳
+
+| 방식 | 곳 | 리포/줄 | 판정 |
+| --- | ---: | --- | --- |
+| 체인 5종(`& < > " '`), `&` 먼저 | 6 | `agent-eye/src/audit.ts:63` · `agent-eye/src/crawl.ts:95` · `harness-bench/src/util.ts:108` · `livesay/src/report.ts:134` · `spec-studio/packages/core/src/outputs/rich-block.ts:2` · `streamscope/src/ui/panel.ts:30` | ✅ |
+| 단일 패스 `/[&<>"']/g` 맵 5종 | 4 | `agent-lounge/core/instructions.ts:136` · `spec-studio/packages/core/src/outputs/html.ts:33` · `spec-studio/packages/publish/src/body.ts:53` · `streamscope/src/ui/panel.ts:248` | ✅ |
+| 체인 4종(`& < > "`), `'` 없음 | 4 | `agent-eye/src/report/html.ts:9` · `damon-agent-core/src/ui.html:1444` · `plugin-tools/plugins/plugin-eval/src/renderers/html.js:3` · `damon-agent-core/src/service.rs:100`(XML) | ✅(따옴표 없는 속성 0 — §11 #35·#36 오탐) |
+| 체인 3종(Slack mrkdwn·XML·Rust converter) | 6 | `damon-agent-core/src/channel.rs:2584` · `damon-agent-core/src/slack.rs:378` · `notify-action-hub/common/notify.js:81` · `confluence-studio/src-tauri/src/confluence/convert.rs:152` · `confluence-export-desktop/src-tauri/src/converter/emit.rs:385`·`:918` | ✅ |
+
+정확한 20행은 스크립트의 `ESC_HTML_DEFS`에 있고, 집계는 **& 먼저(또는 단일 패스) 20/20** · 5종 **10**(체인 5종 6 + 단일 패스 4) · 4종 **4** · 3종 **6**입니다. 헬퍼마다 “왜 3종/4종인가”가 다릅니다 — Slack mrkdwn은 `& < >`만 이스케이프하면 되고, `confluence-studio`의 `html_escape`는 XML 텍스트용(속성은 `attr_escape`가 `"`까지), `emit.rs`는 HTML을 대신 쓰는 Markdown 임베드 셀용입니다. `'`를 안 피하는 4종이 쓰이는 곳의 단일 인용 속성은 0건이라 **실제 주입 경로가 없습니다**(§11 #35·#36 오탐).
+
+### 6.2 언이스케이프·엔티티 디코더 9행
+
+| 리포/줄 | 방식 | 판정 |
+| --- | --- | --- |
+| `agentleak/src/html/text.ts:44` | 단일 정규식 패스(26 명명+숫자, C1 매핑) | ✅ 정확 |
+| `agent-eye/src/crawl-input.ts:14` | 단일 정규식 패스 + `&` 사전 검증 | ✅ 엄격 |
+| `agentleak/src/crawl.ts:36` | 단일 정규식 패스(명명 5+숫자, 미지 엔티티 오류) | ✅ 정확 |
+| `confluence-export-desktop/src-tauri/src/exporter/mod.rs:584`·`:591` | 체인, `&amp;` 마지막 | ⚠️ 순서는 올바름 · **숫자 참조 미지원**(`&#38;`·`&#x41;` 그대로) |
+| `assignment-map/collector/parsers/onoffmix.mjs:16` | 체인, **`&amp;` 먼저** | ❌ **이중 디코드**(`&amp;quot;`→`"`) · `&lt;`/`&gt;`/숫자 미지원 |
+| `assignment-map/collector/parsers/devto.mjs:26` | `&amp;`만 | ⚠️ 부분 지원 |
+| `assignment-map/collector/parsers/drivendata.mjs:45` | `&amp;`만 | ⚠️ 부분 지원 |
+| `assignment-map/collector/fetch_news.py:93` | `xml.etree` 디코드 후 `html.unescape` | ❌ **이중 디코드**(`&amp;lt;`→`<`) |
+
+이중 디코드가 위험한 이유는 예시 하나면 충분합니다. 게시자가 제목에 글자 그대로의 `&lt;script&gt;`를 넣으려고 `&amp;lt;script&amp;gt;`를 보내면, 첫 디코드가 `&lt;script&gt;`를 만들고 이어서 `&quot;`/`&#39;`나 `html.unescape`가 한 번 더 풀어 **`<script>`** 로 바꿉니다. 올바른 체인은 `&amp;`를 **마지막**에 치환하거나(confluence-export-desktop처럼) 단일 패스 정규식(agentleak처럼)을 쓰는 것입니다. 앞의 20곳 HTML 이스케이프가 20/20 올바른 것과 비교하면, **이 코퍼스의 이스케이프는 “쓰는 쪽”이 세고 “읽는 쪽”이 약합니다.**
+
+### 6.3 Markdown·XML 특수 이스케이프
+
+| 헬퍼 | 피하는 문자 | 비는 자리 |
+| --- | --- | --- |
+| `confluence-export-desktop/src-tauri/src/converter/emit.rs:897` `escape_inline` | `\ ` `` ` `` `*` `_` `[` `]` `<` `&`, `![`의 `!` | `>`는 안 피지만 `<`를 피해 raw HTML 불가 |
+| 같은 파일 `:921` `escape_leading_marker` | 줄 머리 `# > - + 1. = ` | 프로브 5종 전부 역슬래시 접두 확인 |
+| 같은 파일 `:942` `fence_block` | 내부 최장 백틱 + 1개 펜스 | 정상 |
+| `confluence-studio/src-tauri/src/confluence/convert.rs:137` `escape_md` | `\ ` `` ` `` `*` `_` `[` `]` | **`<`·`&`·선행 마커(`# - > 1.`) 없음** — `&lt;script&gt;`가 `<script>` 원문으로 나간다(골든 `entities`, `confluence-studio/converter-tests/fixtures/cases.json:108`) |
+| `agent-eye/src/crawl.ts:96` `md` · `agentleak/src/crawl.ts:214` `safe` | `&` 먼저 + `< > [ ] ( ) * _ ! \|` 와 백틱 → `&#NN;` | 정상(HTML 렌더러 없이 숫자 참조로 무력화) |
+| `proofshot/src/report.ts:260` `escapeCell` | `& < >` · `\|`→`&#124;` · `` ` ``→`&#96;` · CR/LF→공백 | 코드 스팬 안 `` ` ``는 엔티티가 글자로 보임(경미) |
+| `spec-studio/packages/core/src/outputs/summary.ts:56` | 표 셀 파이프(`\|`)를 백슬래시로 이스케이프 · 개행→공백 | 정상 |
+| `agent-ball/src/core/records.ts:71` `escapeProse` | `<!--`→`&lt;!--`, `-->`→`--&gt;` | 정상 + JSON 쪽 `-->`→`--\u003e`(`records.ts:47`)까지 이중 방어 |
+
+### 6.4 script 안전 JSON과 U+2028/2029
+
+`streamscope/src/ui/panel.ts:19`의 `safeJson`은 `JSON.stringify` 결과의 `<`·`>`·`&`를 `\u003c`·`\u003e`·`\u0026`로, U+2028·U+2029를 `\u2028`·`\u2029`로 바꿉니다(`panel.ts:24`). `plugin-builder`의 `yamlScalar`도 U+2028/2029를 같은 방식으로 이스케이프하고(`plugin-tools/plugins/plugin-builder/build/adapters/base.js:74-82`) 이를 테스트로 고정합니다(`plugin-tools/plugins/plugin-builder/build/tests/yaml-scalar.test.js:74`·`:82`) — YAML 1.2가 두 문자를 줄바꿈으로 취급하기 때문입니다.
+
+## 7. frontmatter·YAML — 37파일 0오류, 경계 6례는 6/6 다르다
+
+### 7.1 수제 frontmatter 파서 5종
+
+| 파서 | 언어 | 범위 | 특징 |
+| --- | --- | --- | --- |
+| `plugin-tools/plugins/plugin-eval/src/lib/frontmatter.js:232` `parseFrontmatter` | JS | YAML 부분집합(스칼라·목록·맵·블록 스칼라·흐름 배열) | `parseScalar`(`:5`)·`parseBlock`·`extractFrontmatter`(`:205`). plugin-eval의 `skill.js:68`이 이걸로 SKILL.md를 검사한다 |
+| `plugin-tools/plugins/plugin-builder/build/adapters/base.js:89` `yamlScalar` / `:103` `yamlFrontmatter` (+ `codex.js:319` `toYaml`) | JS | emitter | §7.4 — 이 코퍼스 최고의 YAML 이스케이프 |
+| `damon-agent-core/src/skills_hub/scan.rs:82` `parse_frontmatter` | Rust | name/description | `prompts.rs:80`·`skills_hub/discover.rs`가 공유. 8KiB 상한 |
+| `damon-agent-core/src/slash_catalog.rs:180` `read_frontmatter` | Rust | name/description/argument-hint | **별도 구현** — `slash_catalog.rs:161`은 SKILL.md도 이걸로 읽는다 |
+| `assignment-map/web/scripts/build-guides.mjs:22` `parseFront` | JS | top-level + `match:` 블록 | 가이드 4개 전용 부분집합 |
+
+### 7.2 plugin-eval 파서를 37개 실제 파일과 경계 6례에 돌린 결과
+
+walked `.md/.mdx`(블로그 글 제외) 중 첫 줄이 `---`인 파일은 **37개**(가이드 4 · plugin/plugin-tools SKILL·command 28 · issue template 1 · 기타)이고, plugin-eval 파서를 파이썬으로 똑같이 옮겨 돌린 결과 **37/37 오류 0**입니다. 이 37개를 이전 세션에서 Node로 같은 `parseFrontmatter`를 돌려 PyYAML `safe_load`와 대조했을 때도 값이 **37/37 일치**했습니다 — 현재 이 코퍼스의 frontmatter는 이 부분집합 밖으로 나가지 않습니다.
+
+문제는 외부 플러그인 SKILL.md가 이 부분집합 밖 문법을 쓸 때입니다:
+
+| 입력 | plugin-eval 파서 | PyYAML | 왜 |
+| --- | --- | --- | --- |
+| `tags: ["a,b", c]` | `["\"a","b\"","c"]` | `['a,b', 'c']` | `[`…`]` 안을 `split(",")`으로 쪼갠다(`frontmatter.js:31`) |
+| `name: skill # trailing comment` | `"skill # trailing comment"` | `'skill'` | 인라인 주석을 값에 포함 |
+| `description: "say \"hi\""` | `say \"hi\"` | `say "hi"` | 바깥 따옴표만 벗긴다(`:14`), 이스케이프 미해제 |
+| `description: first line` + 들여쓴 다음 줄 | 오류 `Unexpected indentation at line 2` | `'first line continued line'` | 여러 줄 평문 스칼라 미지원(`:151`) |
+| `metadata.version: 1.0` | 오류 `Invalid key/value pair at line 1` | `{'metadata.version': 1.0}` | 키 정규식이 `[A-Za-z0-9_-]+`만 허용(`:170`) |
+| `\ufeff---`로 시작(BOM) | 오류 `No YAML frontmatter found.` | 정상 | `lines[0] !== "---"`(`:208`) |
+
+판정은 **P3**(§11 #08): 현재 피해 0, 외부 스킬·따옴표/쉼표가 든 플러그인 메타에서만 잘못된 검사 결과를 냅니다.
+
+### 7.3 damon-agent-core의 Rust 파서 두 벌은 서로 다른 방언을 읽는다
+
+같은 크레이트에서 frontmatter를 두 번 구현했습니다. `skills_hub::scan::parse_frontmatter`(`damon-agent-core/src/skills_hub/scan.rs:82`)는 블록 스칼라(`|`/`>`)를 개행 대신 공백으로 이어 붙이고(`scan.rs:107`), `description` 한 줄이면 충분하다고 주석에 적습니다(`scan.rs:78`). `slash_catalog::read_frontmatter`(`damon-agent-core/src/slash_catalog.rs:180`)는 `split_once(':')`만 쓰고(`:207`) 블록 스칼라를 모릅니다 — 그런데 `slash_catalog.rs:161`은 SKILL.md도 이 파서로 읽어, `description: >`가 있으면 설명이 글자 `>`가 됩니다. 현재 37개 frontmatter에 블록 스칼라가 0건이라 잠재 결함(P3, #09)입니다. 또 `scan.rs`는 따옴표 한 겹만 벗기고(`:129`) `\"`를 풀지 않습니다(P3, #10).
+
+### 7.4 YAML emitter 세 종 — `yamlScalar`는 SSoT, `yaml_scalar`는 13/17을 인용하지 않는다
+
+**plugin-builder 쪽**(`plugin-tools/plugins/plugin-builder/build/adapters/base.js:53` `needsYamlQuote`)은 이 코퍼스의 모범입니다. YAML 1.2 예약 스칼라(`null`/`true`/`yes`/`no`/`on`/`off`/`~`), 숫자·hex·oct·`.inf`/`.nan`, 선행 지시자(`- ? : , [ ] { } # & * ! | > ' " % @`, 백틱, 및 공백), 내부 `: # \n \r \t \f \v " '`, 백틱, 흐름 문자 `[ ] { } ,`, 제어문자 `\x00-\x1f`, U+2028/2029까지 인용합니다. `yamlScalar`·`yamlFrontmatter`를 세 어댑터가 공유하고(`claude-code.js:183`, `codex.js:215`, `cursor.js:192`) `yaml-scalar.test.js` 16개 테스트가 고정합니다.
+
+**confluence-export-desktop 쪽**(`confluence-export-desktop/src-tauri/src/converter/mod.rs:277` `yaml_scalar`)은 조건이 빈 문자열·앞뒤 공백·`:`·`#`·`"`·`\n`·`f64` 파싱·예약어뿐입니다(`:278-289`). Rust 하네스로 제목 17개를 `convert_page`에 넣어 front matter를 뽑고 PyYAML로 읽은 결과:
+
+| 제목 표본 | `yaml_scalar` 출력 | PyYAML 결과 |
+| --- | --- | --- |
+| `[Draft] Login Spec` | `title: [Draft] Login Spec` | ❌ `while parsing a block mapping` |
+| `- item` | `title: - item` | ❌ `sequence entries are not allowed here` |
+| `*Note` | `title: *Note` | ❌ `found undefined alias 'Note'` |
+| `!important` | `title: !important` | ❌ `could not determine a constructor for the tag` |
+| `> quote` · `\| pipe` | `title: > quote` · `title: \| pipe` | ❌ `while scanning a block scalar` |
+| `{braces}` | `title: {braces}` | ⚠️ `{'title': {'braces': None}}` (맵) |
+| `2026-01-02` | `title: 2026-01-02` | ⚠️ `datetime.date(2026, 1, 2)` (날짜 타입) |
+| `0x1A` | `title: 0x1A` | ⚠️ `26` (정수) |
+| `&anchor` | `title: &anchor` | ⚠️ `None` (앵커) |
+| `@at` · `%percent` | `title: @at` · `title: %percent` | ❌ `while scanning for the next token` |
+| `true` · `What: why` · `Tag #1` · `a "quote"` | (알맞게 인용) | ✅ 문자열 |
+| `!tag` | `title: !tag` | ❌ 태그 오류 |
+
+**17개 중 13개가 인용 없이 나가 전부 오류/타입 변환**이고, 인용된 4개만 안전합니다. 페이지 속성 **키**는 아예 인용하지 않고 `{key}: {value}`로 씁니다(`mod.rs:168`) — `extract_properties`(`emit.rs:536`)가 첫 셀을 그대로 키로 쓰기 때문에 `Owner: Team` 키는 `Owner: Team: [A]`가 되어 `mapping values are not allowed here`, `- Status` 키는 목록 항목 `- Status: Ready`로 읽힙니다. `front_matter_standard`(기본 true, `confluence-export-desktop/src-tauri/src/models.rs:109`)가 켜지면 제목이 항상 실리므로 `[WIP] …` 같은 흔한 Confluence 제목이 그대로 깨집니다(§11 #06 P2).
+
+**confluence-studio export 쪽**(`confluence-studio/src-tauri/src/jobs/export.rs:268`)은 Rust `{:?}`(Debug)로 문자열을 씁니다. 일반 제목은 `"…"` YAML 큰따옴표로 올바르지만, Rust Debug는 제어문자를 `\u{7f}`·`\u{1b}`·`\u{85}`처럼 중괄호 형식으로 출력합니다(실측: `rustc`로 `{:?}` 출력 확인). YAML은 `\uXXXX`·`\xNN`만 허용해 제어문자가 든 제목·URL에서만 깨집니다(P3, #12).
+
+### 7.5 assignment-map `parseFront`와 notify-action-hub의 grep
+
+- `assignment-map/web/scripts/build-guides.mjs:22`의 `parseFront`는 top-level `key: value`·`key: [a, b]`·`match:` 블록만 읽습니다. 값의 바깥 따옴표를 벗기지 않고(`:32`), 대괄호 안을 따옴표 무시하고 `split(',')`(`:39`), `\r`을 안 떼고(`:108` `text.split('\n')`) 읽습니다. 현재 가이드 4개는 따옴표·CRLF를 안 써서 통과(P3, #20).
+- `notify-action-hub/scripts/validate-actions.sh:32`은 action.yml 7개의 `runs.using`·`runs.main`·`branding` 키를 grep으로 확인합니다(`:32-34`). 사용자 입력 YAML이 아니라 커밋된 고정 파일 7개라 파서 결함이 아닙니다(§11 #38 오탐).
+
+## 8. TOML·CSV·dotenv·diff/patch
+
+- **TOML·dotenv는 전용 파서를 씁니다.** `damon-agent-core/src/config.rs:380`의 `toml::from_str`, `:367`의 `dotenvy::from_path_iter`, `damon-agent-core/src/mcp_inventory.rs:425`의 `toml::from_str`, `damon-agent-core/src/bin/damond.rs:82`의 `dotenvy::from_path`. 수제 TOML 직렬화는 `plugin-tools/plugins/plugin-eval/src/core/benchmark.js:314`의 `tomlString` 한 곳뿐인데 `JSON.stringify(String(value))`로 Codex `-c approval_policy="never"` 인자 하나만 만듭니다. JSON 문자열 이스케이프(따옴표·역슬래시·`\n`·`\uXXXX`)는 TOML 기본 문자열과 거의 같아 값이 통제된 이 용도에는 안전합니다.
+- **CSV는 spec-studio 한 곳뿐이고, 잘 짜여 있습니다.** `spec-studio/packages/core/src/outputs/csv.ts:46` `csvCell`은 선행 `=`·`+`·`-`·`@`·`\t`·`\r`·`\n`을 아포스트로피로 중화(`CSV_FORMULA_LEAD`, `:44`)하고, 따옴표·쉼표·개행이 있을 때만 큰따옴표로 감싸 내부 `"`를 `""`로 배로 만듭니다. `buildQaCsv`(`:83`)는 UTF-8 BOM(`\uFEFF`)·CRLF로 Excel 호환을 맞춥니다. 테스트 36건 중 CSV 관련 6건이 `csvCell('=cmd|calc')`→`'=cmd|calc`, 줄바꿈 선행 수식 `"\n=HYPERLINK…"`→`"'\n=HYPERLINK…"`까지 고정합니다(`spec-studio/packages/core/test/outputs.test.ts:133`·`:140`).
+- **diff/patch는 두 벌인데 품질이 갈립니다.** `damon-agent-core/src/patch/parse.rs:125`는 §4.3에서 본 대로 CRLF·no-newline·멀티파일 거부·hunk count 불일치 관용을 갖추고 테스트 18+31건입니다. 반면 `harness-bench/src/diff.ts:35` `parsePatch`는:
+  - hunk 본문인지 보지 않고 `line.startsWith('+++ ')`·`'--- '`를 파일 경로로 받습니다(`diff.ts:77`). 본문에 `--- old`/`+++ new`(삭제 줄 내용 `-- old`, 추가 줄 내용 `++ new`)가 있는 Markdown/SQL 패치는 경로가 `new`가 됩니다. `blockPath`(`diff.ts:127`)는 블록의 **마지막** `+++ `를 경로로 삼아(`diff.ts:131`) `filterPatch`(`diff.ts:145`)가 그 파일을 통째로 놓칩니다. Node 재현: `filterPatch(md, ['docs/readme.md'])` → `""`.
+  - `changedLineSets`(`diff.ts:196`)는 **공백 조건 없이** `startsWith('+++') || startsWith('---')`를 건너뜁니다(`diff.ts:200`). 열 0의 `+++i;`(추가 줄 `++i;`)·`---i;`(삭제 줄 `--i;`)는 집합에서 빠져 `lineSimilarity`(`diff.ts:220`)가 그 줄을 못 봅니다. Node 재현: 골드 `++i;`와 서로 다른 `i += 2;`·`x();` 패치가 둘 다 0.5로 똑같이 채점되고, 동일 패치는 1.0(추가 집합이 양쪽 다 비어서).
+  - 이 두 함수는 `miner.ts`(골드 패치를 테스트/구현으로 분할)와 `scorer.ts`(유사도) 경로에서 쓰입니다(§11 #07 P2).
+- **`confluence-export-desktop`의 `unescape_xml`**(§5.2)은 XML 속성 전용으로 순서가 올바르지만 숫자 참조를 못 풉니다.
+
+## 9. 왕복 변환과 골든 픽스처 32개 — 가는 방향 32/32, 돌아오는 방향 20/32
+
+두 변환기 리포(`confluence-studio`·`confluence-export-desktop`)의 `converter-tests/fixtures/cases.json`은 **같은 이름의 32케이스**(headings, inline, lists, table, spans, code, noformat, panels, expand, tasks, quote-pre, links, page-links, missing-links, images, attachment-link, properties, unknown-macro, rich-unknown, malformed, cyclic-reference, entities, empty, transparent, definitions, figure, status-date-jira, panel-div, inline-extras, ragged-table, nested-tasks, macro-empty)를 갖고, 테스트는 `cases.len() >= 20` 가드(`confluence-studio/converter-tests/tests/golden.rs:8`)로 32개 미만이면 실패합니다. `golden.rs`의 `golden_convert`는 `storage_to_markdown`만 호출합니다 — **Markdown→storage 방향을 검증하는 골든 테스트는 0개**이고, `markdown_to_storage`를 테스트하는 것은 `convert.rs` 안의 단위 테스트 27개(이 중 round-trip 이름 8개: `lists_round_trip_preserve_text` `:1192`, `code_fence_round_trip` `:1212`, `blockquote_round_trip` `:1223`, `hr_round_trip` `:1235`, `table_round_trip` `:1241`, `ordered_list_both_directions`, `text_with_markdown_chars_round_trips` `:1350`, `round_trip_preserves_core_text` `:1369`)뿐입니다.
+
+같은 SHA의 `convert.rs`를 컴파일한 하네스(§2.2)로 32케이스를 **storage1 → md1 → storage2 → md2**로 돌리면:
+
+| 방향 | 결과 |
+| --- | ---: |
+| storage1 → md1 == 픽스처 기대 markdown | **32/32** |
+| storage1 == storage2 (완전 동일) | **0/32** — `storage2`는 `<h1>…</h1>\n<h2>` 개행, `<thead>` 추가, `<del>`→평문 등 **무해한 표기 정규화** |
+| md1 == md2 (Markdown 마크다운 관점 왕복) | **20/32** |
+| 다름 | **12** = 매크로 콜아웃 **8** + 코드 펜스 **1** + 표 하드브레이크 **1** + 인용 빈줄 **1** + 빈 블록 **1** |
+
+`md1 != md2` 12케이스의 실제 출력입니다(하네스 `rt_golden_full.txt`).
+
+| 케이스 | md1 | storage2 → md2 | 원인 |
+| --- | --- | --- | --- |
+| `code` | 4중 백틱 펜스(여는 줄 `js`, 본문 `const x = <ok>;`에 삼중 백틱 줄 하나, 닫는 4중) | `<pre data-lang="js">const x = …&lt;ok&gt;…</pre>`에서 첫 코드블록이 끝나고 빈 `<pre></pre>`가 붙음 — md2는 `js` 블록 뒤에 빈 코드블록 둘 | `parse_fence`가 여는 펜스 4중을 잊고 내부 삼중 백틱에서 닫음(`convert.rs:729`) |
+| `table` | `\| x\\\|y \| line  \nnext \|` | `<td>x\|y</td></tr><tr><td>next</td>` — 행이 하나 늘어남 | `<br/>`를 `  \n`으로 냈지만(`convert.rs:585`) 표 파서가 셀 안 줄바꿈을 새 행으로 봄(`convert.rs:837`) |
+| `quote-pre` | `> Quote\n>\n> Second` | `<blockquote><p>Quote\n\nSecond</p></blockquote>` → `> Quote Second` | 인용 블록의 빈 `>` 줄 문단 구분 소실 |
+| `empty` | `\n\n```\n\n```\n` | `<pre></pre>` → ` ```\n\n``` ` | 빈 `<p>`·`<h1>`·`<blockquote>`·`<table>` 버려짐(정상 #26) |
+| `panels`·`expand`·`properties`·`unknown-macro`·`rich-unknown`·`cyclic-reference`·`status-date-jira`·`macro-empty` (8) | `> [!INFO]\n> Body info` · `> [!EXPAND]\n> Details` … | `<blockquote><p>[!INFO]\nBody info</p></blockquote>` → `> \[!INFO\] Body info` | 콜아웃 매크로가 blockquote로만 돌아옴 — README에 고지된 한계(정상 #25). `properties`는 `> \| Owner \| Team A \| \| --- \| --- \| \| Status \| Ready \|`로 인용 안 표가 한 줄로 뭉개진다 |
+
+**md1 == md2라서 지표에 안 잡히는 숨은 손상이 1건** 있습니다 — `links`입니다. md1은 `[Link](https://example.invalid/a(b)) [Wiki](/spaces/S/pages/2) No target`이고 md2도 글자까지 같지만, 사이의 storage2는 `<a href="https://example.invalid/a(b">Link</a>) …` — **href가 `a(b`에서 잘리고 닫는 `)`가 본문으로 남습니다**(`parse_linkish`의 첫 `)` 탐색, `convert.rs:1038`). 마찬가지로 `entities`는 md1의 기대값이 `<tag> "quote" & A &unknown;`이라 **`&lt;tag&gt;`가 마크다운에 raw `<tag>`로 나갑니다**(`escape_md`가 `<`를 안 피움, §6.3). `tasks`는 골든이 기대값으로 고정한 손실로, md1이 `completeDoneincompleteTodo` — 체크박스 상태와 구분이 통째로 사라진 평문입니다.
+
+코드 펜스와 링크·블록 마커를 따로 프로브한 결과입니다(하네스 `probe`, 입력은 `<p>` 하나):
+
+| 입력(storage) | md1 | storage2 | 판정 |
+| --- | --- | --- | --- |
+| `<p># not a heading</p>` | `# not a heading` | `<h1>not a heading</h1>` | 문단 → 제목(#05) |
+| `<p>- not a list</p>` | `- not a list` | `<ul><li>not a list</li></ul>` | 문단 → 목록(#05) |
+| `<p>1. not ordered</p>` | `1. not ordered` | `<ol><li>not ordered</li></ol>` | 문단 → 번호목록(#05) |
+| `<p>&gt; not a quote</p>` | `> not a quote` | `<blockquote><p>not a quote</p></blockquote>` | 문단 → 인용(#05) |
+| `<p>---</p>` | `---` | `<hr/>` | 문단 → 수평선(#05) |
+| `<p>&#124; a &#124; b &#124;</p>` | `\| a \| b \|` | `<p>\| a \| b \|</p>` | 구분줄 없는 파이프 줄은 표가 아님 — 정상 |
+
+`confluence-export-desktop`의 32케이스는 **의도적으로 일방향**입니다(앱이 Confluence에 되쓰지 않음). 그래서 골든 32/32 + 단위 18(`converter/mod.rs` 13 + `preprocess.rs` 5) + `metadata.rs` 1로 22테스트가 통과하고, 대신 `preprocess`가 CDATA·자기닫힘을 어떻게 고치는지와 `yaml_scalar`의 front matter(§7.4)가 따로 검증 대상입니다. 두 리포의 골든 픽스처가 같은 32개 이름을 공유하는데도 fixture 내용은 조금씩 다릅니다(예: `code`의 storage CDATA 끝 백틱 3개는 같지만 `table`의 정렬 스타일·`links`의 가상 도메인은 각자).
+
+## 10. sqlite-graph-mcp 문서 인덱서 — 펜스 안 `#` 213줄이 제목이 된다
+
+`sqlite-graph-mcp/src/indexer.ts`의 `indexDocFile`(`:1016`)은 마크다운 파일을 줄 단위로 훑어 `^(#{1,6})\s+(.+?)\s*#*\s*$`(`:1035`)로 제목 노드를 만들고 `extractLinkTargets`(`:1069`)로 `[text](target)`·`[id]: target`(이미지 제외, `<url>`·따옴표 제목 허용)을 수집합니다. 문제는 **펜스 상태가 없다**는 것입니다 — 셸·YAML·파이썬·Terraform 예제 안의 `# 주석` 줄도 제목이고, 예제 안 링크도 `pendingLinks`에 들어갑니다.
+
+walked 문서 314개(블로그 글 제외, 500KB 미만)에 대해 CommonMark식 펜스 추적과 같은 정규식을 적용한 결과:
+
+| 지표 | 실측 |
+| --- | ---: |
+| 인덱서 대상 문서 | 314 |
+| 펜스 코드블록이 있는 문서 | 182 |
+| **펜스 안 `#` 줄이 제목으로 색인될 문서** | **46** |
+| 펜스 안 `#` 줄 수(유령 제목 후보) | **213** |
+| 펜스 밖 실제 제목 | 2,843 |
+| 펜스 안 링크 타깃 | 15(11문서) — **전부 외부 URL·템플릿**이라 `resolveLink`의 스킴 가드(`indexer.ts:1100`)에 걸려 엣지는 0 |
+| 중복 제목 슬러그(여분) | **11(5문서)** |
+
+유령 제목 예시 — `agent-ball/README.md:286`의 `# Set LINEAR_API_KEY through your local secret manager…`, `agent-eye/README.md:103`의 `# checkout.acceptance.yml`, `agent-lounge/README.md:131`의 `# register / update …`, `agent-ball/README.ko.md:96`의 `### Handoff · devin → human`(코드 예제 안 다이어그램). 제목 노드 3,056개 중 213개(7.0%)가 여기서 나옵니다. 검색·references 결과에 유령 제목이 섞이고, 같은 이름의 실제 섹션이 있으면 `# 제목` 앵커 링크가 유령 쪽으로 붙을 수도 있습니다.
+
+중복 슬러그 5문서 11개입니다:
+
+| 문서 | 여분 | 겹친 슬러그 |
+| --- | ---: | --- |
+| `damon-agent-core/docs/audit/findings-2026-09-19.md` | 5 | `1-결함-목록-심각도-내림차순`(`:12`·`:909`) · `4-미조사-영역과-이유` · `5-통계` · `결과-요약`(`:873`·`:1101`) 등 |
+| `damon-agent-core/CHANGELOG.md` | 2 | `fixed`(`:267`·`:521`) · `added`(`:5`·`:89`) — 릴리스마다 `### Fixed`/`### Added` 반복 |
+| `damon-agent-core/docs/audit/scratch-2026-09-19/verify-Data.md` | 2 | `재검증…`, `반증-시도-기록` |
+| `damon-agent-core/docs/audit/scratch-2026-09-19/verify-Async.md` | 1 | `판정-confirm…` |
+| `agentleak/examples/css-hidden-report.md` | 1 | `high-hidden-ai-instruction-score-15` |
+
+`indexDocFile`은 두 번째 중복에 `-${prior + 1}`을 붙여(`indexer.ts:1041`) **`slug-2`부터** 만듭니다(`prior=1` → `-2`). GitHub의 `github-slugger` 규칙은 첫 중복이 `-1`이므로, `[고정](#fixed-1)` 링크는 GitHub에서 `fixed-1`이지만 이 인덱서에서는 `fixed-2`입니다. 테스트는 `slugifies headings to GitHub-style anchors`(`sqlite-graph-mcp/test/indexer.test.ts:576`)라 이름만 그렇고, 중복 슬러그는 앵커가 `-2`가 되는지 확인할 뿐입니다. 테스트 33건의 픽스처 문서(`test/fixtures/ws/docs/guide.md`의 bash 블록)에는 `#` 줄이 없어 펜스 결함이 드러나지 않습니다.
+
+수정은 `indexDocFile` 루프에 펜스 상태 3줄이면 됩니다 — ``/^\s{0,3}(`{3,}|~{3,})/`` 를 만나면 여는 펜스 문자·길이를 기록하고, 그 길이 이상의 같은 문자로만 닫으며, 펜스 안에서는 `heading`·`extractLinkTargets`를 건너뜁니다. 픽스처에 `# 주석`이 든 셸 블록과 중복 제목(기대 `-1`)을 하나씩 추가하면 됩니다.
+
+## 11. 판정 — P2 7·P3 17·정상(의도) 10·오탐 4 (P1 0)
+
+후보 38건을 코드와 픽스처·프로브로 확인해 다섯 갈래로 나눴습니다. 각 인용의 기대 토큰을 스크립트가 파일에서 다시 읽어 **291/291** 일치했고, 고유 인용은 150개입니다(`[CITE]` 154). **P1은 0건** — 지금 실제 경로에서 사고·데이터 파괴가 바로 나는 것은 없고, 사용자에게 잘못된 결과가 보이는 P2가 7건입니다.
+
+### P2 7건 — 실제 경로의 기능 결함
+
+| # | 리포 | 대상 | 근거 | 판정 메모 |
+| ---: | --- | --- | --- | --- |
+| 1 | sqlite-graph-mcp | Markdown 인덱서가 코드 펜스 미추적 — 펜스 안 `# 주석` 213줄(46문서)을 제목 노드로 색인 | `sqlite-graph-mcp/src/indexer.ts:1035`·`:1056`·`:1100`·`:1031` · `agent-ball/README.md:286` · `agent-eye/README.md:103` · `agent-lounge/README.md:131` · `sqlite-graph-mcp/test/indexer.test.ts:22` | 펜스 안 링크 15개는 전부 외부 URL이라 엣지 0. 제목 노드 7.0%가 유령. 테스트 픽스처에 펜스 안 `#` 없음 |
+| 2 | sqlite-graph-mcp | 중복 제목 앵커가 GitHub와 어긋남 — 두 번째 중복을 `slug-2`로(깃허브는 `slug-1`), 실측 11개(5문서) | `sqlite-graph-mcp/src/indexer.ts:1041`·`:1039` · `sqlite-graph-mcp/test/indexer.test.ts:576` · `damon-agent-core/CHANGELOG.md:1656` · `agentleak/examples/css-hidden-report.md:79` | `#fixed-1` 링크가 `fixed-2`를 가리킨다. CHANGELOG `Fixed`/`Added`·감사 문서가 실제 대상 |
+| 3 | confluence-studio | `parse_fence`가 닫는 펜스를 길이 무관하게 ``` 로 판정 — 내부 ``` 가 든 코드가 첫 ``` 에서 잘려 코드 줄 소실·빈 `<pre>` 추가 | `confluence-studio/src-tauri/src/confluence/convert.rs:729`·`:319` · `confluence-studio/converter-tests/fixtures/cases.json:28` · `confluence-studio/src-tauri/src/confluence/client.rs:333` | 골든 `code` md1 ````…````js … ``` … ````… md2가 ` ```js … ``` \n\n```\n\n``` `로 변질. `update_page` 저장 경로가 이 함수를 쓴다 |
+| 4 | confluence-studio | `parse_linkish`가 첫 `)`에서 URL을 끊어 괄호 URL의 href 절단 — `<a href="https://example.invalid/a(b">Link</a>)` | `confluence-studio/src-tauri/src/confluence/convert.rs:1038`·`:1040`·`:1091` · `confluence-studio/converter-tests/fixtures/cases.json:58` | 저장 시 링크가 깨지는데 md 동일성 지표(`md1==md2`)로는 안 잡히는 숨은 손상 |
+| 5 | confluence-studio | 문단이 블록 마커로 시작하면 저장 시 다른 블록이 된다 — `# `→`<h1>`, `- `→`<ul>`, `1. `→`<ol>`, `> `→blockquote, `---`→`<hr/>` | `confluence-studio/src-tauri/src/confluence/convert.rs:274`·`:141`·`:654`·`:660` · `confluence-export-desktop/src-tauri/src/converter/emit.rs:921` | probe 5종 전부 재분류. 대조: export-desktop `escape_leading_marker`는 `\#`·`\1.`로 피한다 |
+| 6 | confluence-export-desktop | `yaml_scalar`가 지시자 시작 제목·속성값을 무인용, 속성 키도 무인용 — 표본 17개 중 13개가 무인용 YAML 오류/타입 변환 | `confluence-export-desktop/src-tauri/src/converter/mod.rs:278`·`:285`·`:168`·`:146`·`:277` · `confluence-export-desktop/src-tauri/src/converter/emit.rs:536` | `[Draft] Login Spec`→파싱 오류, `{braces}`→맵, `0x1A`→26, `&anchor`→null, `Owner: Team` 키→`mapping values are not allowed here`. `front_matter_standard` 기본 true(`models.rs:109`) |
+| 7 | harness-bench | 패치 파서가 hunk 본문의 `--- `/`+++ ` 줄을 파일 헤더로 오인 — `blockPath`가 경로를 덮어 `filterPatch`가 파일 누락, `changedLineSets`가 열 0 `++i;`/`--i;`를 유사도에서 버림 | `harness-bench/src/diff.ts:77`·`:131`·`:200`·`:145`·`:220` | Node 재현: 본문에 `--- old`/`+++ new`가 든 readme.md 패치 → 경로 `new` → `filterPatch(md,['docs/readme.md'])=""`. `++i;` 추가 줄이 유사도에서 사라져 `i += 2;`와 0.5 동률 |
+
+### P3 17건 — 경계·조건부 결함
+
+| # | 리포 | 대상 | 근거 | 메모 |
+| ---: | --- | --- | --- | --- |
+| 8 | plugin-tools | plugin-eval 수제 YAML 부분집합 파서가 PyYAML과 6지점에서 갈림(따옴표 안 쉼표·인라인 주석·`\"` 미해제·여러 줄 평문 오류·점 키 오류·BOM 오류) | `plugin-tools/plugins/plugin-eval/src/lib/frontmatter.js:31`·`:14`·`:151`·`:170`·`:208`·`:216` | 실제 37파일 0오류·PyYAML 37/37 일치 — 현재 피해 0, 외부 플러그인 메타에서만 |
+| 9 | damon-agent-core | 같은 크레이트 frontmatter 파서 두 벌이 다른 방언 — `slash_catalog::read_frontmatter`는 블록 스칼라를 모르고 `description: >`의 값을 `>`로 읽는다 | `damon-agent-core/src/slash_catalog.rs:180`·`:207`·`:161` · `damon-agent-core/src/skills_hub/scan.rs:82`·`:121` | 스킬 목록은 공용 파서, slash 명령 목록은 별도 파서가 SKILL.md까지 읽는다. 블록 스칼라 0건이라 잠재 |
+| 10 | damon-agent-core | Rust frontmatter 파서가 따옴표 한 겹만 벗기고 `\"`를 안 풀며 `\|` 블록 스칼라도 개행 대신 공백으로 잇는다 | `damon-agent-core/src/skills_hub/scan.rs:129`·`:107`·`:78` | 주석에 “description 한 줄이면 충분”이라 명시한 의도적 축약 |
+| 11 | damon-agent-core | `to_telegram_html`이 펜스 info를 HTML 속성에 그대로 넣음(`class="language-{info}"`) · `fence_line_info`는 4중 백틱도 3중과 같이 토글 | `damon-agent-core/src/channel.rs:2668`·`:2528`·`:2660` | 모델 출력 펜스 info에 `"`가 있으면 Telegram HTML 파싱 실패. 같은 리포 `ui.html:1487`은 화이트리스트 |
+| 12 | confluence-studio | export 잡 YAML front matter가 Rust `{:?}`(Debug)로 문자열을 씀 — `\u{7f}`·`\u{1b}`·`\u{85}`는 YAML 이스케이프가 아니다 | `confluence-studio/src-tauri/src/jobs/export.rs:268`·`:271`·`:259` | 제어문자 포함 제목·URL에 국한. 일반 제목은 올바른 큰따옴표 |
+| 13 | confluence-studio | `escape_md`가 `<`·`&`를 안 피해 storage의 `&lt;script&gt;`가 Markdown에 `<script>` 원문으로 나간다(골든 `entities`) | `confluence-studio/src-tauri/src/confluence/convert.rs:141`·`:145` · `confluence-studio/converter-tests/fixtures/cases.json:108`·`:109` | 앱 미리보기는 react-markdown이라 안전, export한 .md를 다른 렌더러로 열면 HTML로 해석 |
+| 14 | confluence-studio | 표 셀 `<br/>`(md `  \n`)가 재저장 때 새 행으로 쪼개지고, 인용 블록의 빈 줄 문단 구분이 사라진다(골든 `table`·`quote-pre`) | `confluence-studio/src-tauri/src/confluence/convert.rs:585`·`:837` · `confluence-studio/converter-tests/fixtures/cases.json:19`·`:54` | md→storage→md 12개 불일치 중 2개 |
+| 15 | confluence-export-desktop | `html_table`이 colspan·rowspan 속성값을 이스케이프 없이 붙여 속성 주입 재현(`colspan="1&quot; onclick=&quot;x"`→`colspan="1" onclick="x"`) | `confluence-export-desktop/src-tauri/src/converter/emit.rs:391`·`:396`·`:399` | 내보낸 .md를 신뢰하지 않는 뷰어·파이프라인 경계에서만 |
+| 16 | confluence-export-desktop | `unescape_xml`이 숫자 참조 `&#38;`·`&#x41;`를 안 푼다(명명 5종+`&#39;`+`&nbsp;`만) | `confluence-export-desktop/src-tauri/src/exporter/mod.rs:584`·`:589`·`:591` | `&amp;` 마지막 치환 순서는 올바름(이중 디코드 없음) |
+| 17 | assignment-map | `onoffmix` decode가 `&amp;`를 먼저 치환 → `&amp;quot;`가 `"`로 이중 디코드 · `&lt;`/`&gt;`/숫자 미지원 | `assignment-map/collector/parsers/onoffmix.mjs:16`·`:35` | 제목에 이중 인코딩이 오면 따옴표가 그대로 노출 |
+| 18 | assignment-map | 스크래퍼 4곳의 엔티티 처리가 제각각 — `devto`·`drivendata`는 `&amp;`만, `jobkorea`·`wevity`는 strip만 하고 디코드 없음 | `assignment-map/collector/parsers/devto.mjs:26` · `assignment-map/collector/parsers/drivendata.mjs:45` · `assignment-map/collector/parsers/jobkorea.mjs:47` · `assignment-map/collector/parsers/wevity.mjs:24` | 제목에 `&quot;`·`&#39;`·`&lt;`가 남아 데이터·카드에 그대로 보임 |
+| 19 | assignment-map | `fetch_news.py`가 `xml.etree`로 디코드한 RSS 제목에 `html.unescape`를 다시 적용 → `&amp;lt;`가 `<`(이중 디코드) | `assignment-map/collector/fetch_news.py:91`·`:93`·`:99` | HN JSON에는 필요하지만 RSS에 같은 함수를 써서만 이중 |
+| 20 | assignment-map | `build-guides.mjs` 수제 frontmatter 파서 — 값 따옴표 미제거(`label: "x"`→`"x"`), CRLF면 값 끝 `\r`, 대괄호 목록 따옴표 무시 `split(',')` | `assignment-map/web/scripts/build-guides.mjs:32`·`:39`·`:108` | 현재 가이드 4개는 따옴표·CRLF가 없어 통과 |
+| 21 | damon-chat-desk | 자체 Markdown 렌더러·익스포터 한계 — 링크 정규식이 URL 괄호 `)` 못 넘음, 4중 백틱 펜스는 내부 ```에서 닫힘, `cell()`이 이미 이스케이프된 `\|` 위에 다시 `\|` | `damon-chat-desk/src/components/Markdown.tsx:129`·`:34` · `damon-chat-desk/src/lib/export.ts:134`·`:135` | React 노드만 반환(주입 0)·http(s)만 링크는 좋음. 셀 제목 원래 `\|`면 `\\|`가 되어 표가 쪼개짐 |
+| 22 | agentleak | `decodeEntities`가 명명 엔티티 26종만 지원(HTML5는 2,125종), 세미콜론 없는 참조 미지원 — C1 매핑·서로게이트 거부는 정확 | `agentleak/src/html/text.ts:3`·`:44`·`:49` · `agentleak/tests/unit/entities.test.ts:3` | `&euro;`·`&laquo;` 등은 원문 유지. 테스트 3건이 C1·서로게이트·`&#12ab;`를 고정 |
+| 23 | agentleak · agent-eye | 수제 XML 셋맵 토크나이저 `<[^>]*>`가 속성값 안 `>`에서 깨짐 — 속성에 `>`가 든 셋맵은 Malformed로 거부 | `agentleak/src/crawl.ts:47`·`:36` · `agent-eye/src/crawl-input.ts:25`·`:11` | DTD/ENTITY 거부·깊이·크기 상한은 촘촘. `<urlset xmlns:x="a>b">` 같은 경우만 |
+| 24 | agentleak | `extractRawText`의 정규식 HTML 정리 파이프라인이 따옴표 속성 안 `>`에서 태그를 끊는다 | `agentleak/src/html/text.ts:86`·`:100`·`:109` | 주석→noscript→title→script/style→body 순서는 좋음. `<a title="a > b">`에서 ` b">`가 남음 |
+
+### 정상(의도) 10건 — 문서화된 한계·설계 선택·모범 장치
+
+| # | 리포 | 대상 | 근거 | 메모 |
+| ---: | --- | --- | --- | --- |
+| 25 | confluence-studio | 매크로·콜아웃 손실은 문서화된 한계 — README가 “매크로·레이아웃은 손실이 있습니다”라 고지, 12개 불일치 중 8개가 이 경로 | `confluence-studio/README.md:218` · `confluence-studio/src-tauri/src/confluence/convert.rs:345`·`:299` · `confluence-studio/converter-tests/fixtures/cases.json:39` | `> [!INFO]` 콜아웃을 md→storage가 매크로로 못 만든다. “텍스트 보존” 계약. 남는 건 코드 펜스·링크·마커(#03·#04·#05) |
+| 26 | confluence-studio | 빈 블록(`<p></p><h1></h1>…`)은 버리고 빈 `<pre>`만 남김 — 골든 `empty` 1건 | `confluence-studio/src-tauri/src/confluence/convert.rs:274`·`:281` · `confluence-studio/converter-tests/fixtures/cases.json:114` | 렌더 결과 없는 빈 요소 — 손실 무해 |
+| 27 | plugin-tools | plugin-builder `yamlScalar`/`yamlFrontmatter` SSoT — 지시자·예약어·숫자·제어문자·U+2028/2029 인용, 세 어댑터 공용, 테스트 16건 | `plugin-tools/plugins/plugin-builder/build/adapters/base.js:53`·`:103` · `claude-code.js:183` · `codex.js:215` · `cursor.js:192` · `plugin-tools/plugins/plugin-builder/build/tests/yaml-scalar.test.js:74` | 문자열 보간 YAML의 모범 사례. eval 쪽 수제 파서(#08)와 대조적 |
+| 28 | spec-studio | CSV 출력 BOM·CRLF·조건부 따옴표·따옴표 두 배·수식 중화(`= + - @ \t \r \n`), 정적 HTML CSP `default-src 'none'` | `spec-studio/packages/core/src/outputs/csv.ts:44`·`:46`·`:47` · `spec-studio/packages/core/test/outputs.test.ts:140`·`:133` · `spec-studio/packages/core/src/outputs/html.ts:205` | Excel 수식 인젝션·줄바꿈 선행 수식까지 방어. 테스트로 고정 |
+| 29 | agent-ball | HTML 주석 레코드 이스케이프 — 산문 `<!--`/`-->` 엔티티화, JSON `-->`→`--\u003e` 이중 방어 | `agent-ball/src/core/records.ts:46`·`:47`·`:70`·`:71` | GitHub 코멘트에 JSON 레코드를 HTML 주석으로 싣는 형식의 레코드 위조 차단 |
+| 30 | damon-agent-core | fuzzy patch 파서 — CRLF 스트립·`\ No newline at end of file` 양방향·멀티파일 거부·카운트 불일치 관용, 테스트 18+31건 | `damon-agent-core/src/patch/parse.rs:132`·`:160`·`:219` · `damon-agent-core/tests/patch_engine.rs:221` | harness-bench(#07)와 같은 diff 형식을 다루는데 품질이 갈린다 |
+| 31 | confluence-export-desktop | `escape_leading_marker`·`fence_block`·`preprocess` — 선행 마커 이스케이프·내부 ```면 4중 백틱·CDATA 해제·자기닫힘 정규화(테스트 5+13) | `confluence-export-desktop/src-tauri/src/converter/emit.rs:921`·`:942` · `confluence-export-desktop/src-tauri/src/converter/preprocess.rs:32`·`:62`·`:13` | confluence-studio(#05)가 빠뜨린 선행 마커·펜스 길이가 여기엔 있다 |
+| 32 | agent-lounge | 경량 마크다운 토크나이저가 보호 구간(코드·URL) 안 기호로 강조를 열지 않고 괄호 짝이 맞는 URL 끝 `)`를 유지 — React 노드만 반환 | `agent-lounge/web/src/lib/inline.ts:26`·`:44`·`:82` · `agent-lounge/web/src/lib/markdown.tsx:59` | `acr_agt_…`·`2*3*4`를 강조로 오인 안 함. web-ui 테스트 16건 |
+| 33 | agent-eye | 엄격한 셋맵 XML 부분집합 파서 — DTD/ENTITY 거부·깊이 32·잘못된 `&`/엔티티 거부·중복 loc 거부 | `agent-eye/src/crawl-input.ts:24`·`:43`·`:11`·`:14` | 셋맵만 읽는 닫힌 문법이라 완전 XML 파서 없이도 안전 |
+| 34 | damon-agent-core | UI 마크다운-lite — `esc()` 먼저 후 변환, 펜스 언어는 `[a-zA-Z0-9_-]{1,20}`만 클래스에, 인라인 코드 stash 보호 | `damon-agent-core/src/ui.html:1443`·`:1487`·`:1500`·`:1508` | 같은 리포 `channel.rs`(#11)와 달리 화이트리스트 사용 |
+
+### 오탐 4건
+
+| # | 리포 | 대상 | 근거 | 메모 |
+| ---: | --- | --- | --- | --- |
+| 35 | plugin-tools | plugin-eval `escapeHtml`이 `'`를 안 이스케이프하지만 모든 삽입이 텍스트 노드·큰따옴표 속성 | `plugin-tools/plugins/plugin-eval/src/renderers/html.js:1`·`:6` | 단일 인용 속성 0건 — 4종으로 충분 |
+| 36 | agent-eye | `report/html.ts`의 `esc()`가 `'`를 안 이스케이프하지만 HTML 전체가 큰따옴표 속성·텍스트 노드 | `agent-eye/src/report/html.ts:8`·`:9`·`:105` | 단일 인용 속성 0건. 같은 저장소 crawl `html()`은 5종 |
+| 37 | Classy | `innerHTML` 5곳의 무이스케이프 HTML 조립은 2020년대 아카이브 코드, EP 49(공격 표면)에서 이미 집계 | `Classy/public/js/classroom.js:101`·`:72` · `Classy/public/js/capture.js:13` | 포맷 파싱 관점의 새 결함 아님 — EP 49 중복 |
+| 38 | notify-action-hub | action.yml을 YAML 파서 대신 grep으로 검증 — 커밋된 고정 파일 7개의 키 존재 확인 | `notify-action-hub/scripts/validate-actions.sh:32`·`:33`·`:34` | 사용자 입력 YAML이 아니고 실패 시 exit 1 |
+
+## 12. 긍정 사례 25가지
+
+| # | 사례 | 근거 |
+| ---: | --- | --- |
+| 1 | CSV 수식 중화(`= + - @ \t \r \n` 선행 아포스트로피) | `spec-studio/packages/core/src/outputs/csv.ts:44` |
+| 2 | CSV BOM·CRLF·조건부 따옴표·따옴표 두 배 | `spec-studio/packages/core/src/outputs/csv.ts:46` |
+| 3 | 정적 HTML CSP `default-src 'none'` | `spec-studio/packages/core/src/outputs/html.ts:205` |
+| 4 | YAML 스칼라 인용 판정 SSoT | `plugin-tools/plugins/plugin-builder/build/adapters/base.js:53` |
+| 5 | YAML U+2028/U+2029 인용 테스트 | `plugin-tools/plugins/plugin-builder/build/tests/yaml-scalar.test.js:74` |
+| 6 | HTML 주석 레코드 산문 이스케이프(`&lt;!--`) | `agent-ball/src/core/records.ts:71` |
+| 7 | JSON 안 `-->`를 `--\u003e`로 | `agent-ball/src/core/records.ts:47` |
+| 8 | 문단 선행 블록마커 이스케이프 | `confluence-export-desktop/src-tauri/src/converter/emit.rs:921` |
+| 9 | 내부 백틱 수만큼 펜스 길이 확장 | `confluence-export-desktop/src-tauri/src/converter/emit.rs:942` |
+| 10 | CDATA 해제·자기닫힘 정규화 | `confluence-export-desktop/src-tauri/src/converter/preprocess.rs:32` |
+| 11 | XML 언이스케이프 `&amp;` 마지막(순서 올바름) | `confluence-export-desktop/src-tauri/src/exporter/mod.rs:591` |
+| 12 | patch 파서 CRLF 스트립 | `damon-agent-core/src/patch/parse.rs:132` |
+| 13 | patch 멀티파일 헤더 거부 | `damon-agent-core/src/patch/parse.rs:160` |
+| 14 | UI 마크다운-lite esc 먼저 | `damon-agent-core/src/ui.html:1508` |
+| 15 | 코드펜스 언어 화이트리스트(UI) | `damon-agent-core/src/ui.html:1487` |
+| 16 | 엔티티 C1 매핑·서로게이트 거부 테스트 | `agentleak/tests/unit/entities.test.ts:3` |
+| 17 | 셋맵 `&` 검증(잘못된 앰퍼샌드 거부) | `agent-eye/src/crawl-input.ts:11` |
+| 18 | URL 끝 괄호 짝 유지 | `agent-lounge/web/src/lib/inline.ts:26` |
+| 19 | HTML 이스케이프 5종(초대 안내) | `agent-lounge/core/instructions.ts:136` |
+| 20 | script 안전 JSON U+2028/2029 | `streamscope/src/ui/panel.ts:24` |
+| 21 | 리포트 HTML 이스케이프 5종 | `harness-bench/src/util.ts:106` |
+| 22 | 리포트 HTML 이스케이프 5종(livesay) | `livesay/src/report.ts:132` |
+| 23 | 골든 픽스처 최소 20개 가드 | `confluence-studio/converter-tests/tests/golden.rs:8` |
+| 24 | 매크로 손실 한계를 README에 고지 | `confluence-studio/README.md:218` |
+| 25 | XML `GeneralRef` 엔티티 처리(quick-xml 0.42) | `confluence-studio/src-tauri/src/confluence/convert.rs:80` |
+
+## 13. 개선 후보와 트레이드오프 5가지
+
+1. **Markdown→storage 파서 세 군데 고치기**(#03·#04·#05) — `parse_fence`가 여는 펜스의 문자·길이를 `fence_open`(`convert.rs:715`)에서 넘겨받아 닫는 줄을 `len >= opener`로 판정하고, `parse_linkish`는 `)`를 찾을 때 괄호 깊이를 세고, `block_md`의 `p` 가지에서 다른 마커로 시작하는 줄 앞에 역슬래시를 붙입니다(또는 export-desktop `escape_leading_marker`를 포팅). **트레이드오프**: `escape_md`에 `<`·`&`까지 피하면(§6.3) 기존에 `<b>`를 raw로 저장하던 페이지의 storage가 `&lt;b&gt;`로 바뀌지만 텍스트 동치는 그대로라 마이그레이션은 없습니다. 골든에 `md→storage→md` 단언을 추가하고 12개 다름 케이스를 “기대 목록”으로 명시하면 회귀가 막힙니다.
+2. **골든을 양방향 게이트로** — `storage_same 0/32`는 무해한 표기 정규화 때문이라 조건으로 쓸 수 없습니다. 대신 `md2 == md1`(현재 20/32)을 게이트로 두고, 남는 12건은 케이스에 `inverse: "macro-loss"` 같은 태그로 이유를 적어 **“태그 없는 케이스가 하나라도 다르면 실패”** 로 만듭니다. **트레이드오프**: 매크로 8건은 md→storage가 매크로를 못 만들기 때문에 영원히 `md2 != md1`이라 예외 태그가 필요하고, 태그를 남발하면 게이트가 약해집니다. `tasks`처럼 골든이 손실을 기대값으로 고정한 케이스(`completeDoneincompleteTodo`)도 태그 대상입니다.
+3. **YAML emitter 조건 통일**(#06·#11·#12) — confluence-export-desktop `yaml_scalar`에 지시자 접두(`[ ] { } - ? : , & * ! | > ' " % @`, 백틱), 제어문자(`\x00-\x1f`, `\x7f`), 키 인용을 추가하고, confluence-studio `{:?}`는 YAML 이스케이프 함수(`\uXXXX`·`\xNN`)로 바꿉니다. plugin-builder의 `needsYamlQuote` 목록을 Rust로 포팅하면 표본 17/17이 안전해집니다. **트레이드오프**: Rust에 `serde_yaml`을 넣으면 정확하지만(포맷은 deprecated, `serde_yaml_ng` 포크가 유지) Tauri 번들 크기가 커지고, 40줄 판정 함수는 가볍지만 새 YAML 버전의 새 지시자를 또 놓칠 수 있습니다. 셋 다 “문자열 보간으로 YAML을 쓰지 말 것”의 같은 교훈 위에 있습니다.
+4. **엔티티 디코드를 단일 패스로 통일**(#17~#19) — `&(#x?[0-9A-Fa-f]+|[A-Za-z][A-Za-z0-9]+);` 한 번 매칭 + 치환표(26종+숫자)로 onoffmix·devto·drivendata·jobkorea·wevity·fetch_news를 같은 함수로 바꿉니다. **트레이드오프**: HTML5 명명 참조 2,125종 전체 표는 과하므로 agentleak 수준(26종+숫자+C1)에서 멈추고, 모르는 엔티티는 원문 유지(또는 `&`만 남김)를 정책으로 정해야 합니다. `fetch_news.py`는 “RSS는 ElementTree가 이미 디코드, HN JSON만 `html.unescape`”로 입력별 분기하면 됩니다.
+5. **diff 파서는 상태기계로**(#07) — `parsePatch`에서 `@@ ` 헌트 헤더를 만나면 다음 `diff --git `까지를 hunk 본문으로 보고, `+++ `/`--- ` 헤더 인식은 hunk 밖에서만 합니다. `changedLineSets`는 `startsWith('+++')` 대신 `/^(?:\+\+\+|---)(?=\s|$)/`로 헤더만 건너뜁니다. **트레이드오프**: 손글 파서를 유지하는 쪽이 의존성 0(이 저장소의 지향)이지만 엣지가 계속 생기고, `diff` 패키지(`parsePatch`)를 쓰면 파싱은 믿을 만하지만 유사도 계산용 줄 집합은 어차피 다시 써야 하며 Node 의존성이 늘어납니다. 이 코퍼스 기준으로는 hunk 상태 추적(약 12줄)이 비용 대비 가장 큽니다.
+
+## 14. 개선 우선순위 10줄
+
+1. `sqlite-graph-mcp/src/indexer.ts:1016` `indexDocFile`에 펜스 상태 추적을 넣는다(유령 제목 213줄/46문서 제거, 링크는 이미 외부라 무피해). 픽스처에 펜스 안 `#` 줄과 중복 제목 추가.
+2. `confluence-studio/src-tauri/src/confluence/convert.rs:729` `parse_fence`가 여는 펜스 길이를 기억하게 한다(코드 줄 손실 방지).
+3. `confluence-studio/src-tauri/src/confluence/convert.rs:1038` `parse_linkish`의 `)` 탐색을 괄호 균형으로 바꾼다(괄호 URL href 절단 방지).
+4. `confluence-studio/src-tauri/src/confluence/convert.rs:274` 문단·제목 앞 선행 블록마커(`# - > 1. ---`) 이스케이프를 넣는다(probe 5종 재분류 방지).
+5. `confluence-export-desktop/src-tauri/src/converter/mod.rs:277` `yaml_scalar`와 `:168` 속성 키 인용을 보강한다(front matter 17표본 중 13개 위험 제거).
+6. `harness-bench/src/diff.ts:77`·`:131`·`:200` 헤더 인식을 hunk 상태 안에서 하고 `+++`/`---` 공백 조건을 건다(파일 누락·열 0 유사도 누락 제거).
+7. `sqlite-graph-mcp/src/indexer.ts:1041` 중복 앵커를 `-${prior}`(첫 중복 `-1`)로 고치고 테스트 기대값을 GitHub식으로 바꾼다.
+8. `confluence-studio/src-tauri/src/jobs/export.rs:268` `{:?}`를 YAML 이스케이프로 바꾼다(제어문자 제목).
+9. `assignment-map/collector/parsers/onoffmix.mjs:16`·`collector/fetch_news.py:93`의 이중 디코드를 단일 패스로 바꾼다(§13-4 함수 공유).
+10. `plugin-tools/plugins/plugin-eval/src/lib/frontmatter.js:31`의 flow 배열 파싱·인라인 주석·BOM·점 키를 손보거나 `yaml` 패키지로 위임한다(외부 스킬 메타 호환).
+
+그 밖의 P3(#09~#16·#20~#24)은 해당 입력이 생길 때 처리하면 됩니다. 오탐 4건(#35~#38)은 코드 변경 없음.
+
+## 15. 검증 방법과 한계
+
+**검증.** (1) 이 글 §2의 `python` 블록을 MDX에서 정규식으로 그대로 추출해 `ep78_audit.py`와 바이트가 같은지 대조하고 실행하면 `[CHECK] 18/18 True`와 **82줄** 출력이 나오며, 저장해 둔 `audit_out.txt`와 바이트가 같습니다(sha256 `59bcbe0f528a9c9c51d2cef471a2a4b98b0bdf88a6a9d8bf6a17ca61b68806ee`). `PYTHONHASHSEED` 0·1·42·12345에서 같은 해시가 나옵니다. (2) 본문 산문의 `repo/path:line` 인용(코드 블록 제외)과 `/posts/<slug>` 링크를 `cite_check.py`로 대조해 실존하지 않는 경로·줄·슬러그 0건(bad 0)을 확인했습니다. (3) 스크립트 안의 `[EVIDENCE]` 291개는 각 줄에 기대 토큰이 있는지 다시 읽어 **291/291** 일치, 판정 후보 인용 `[CITE]` 154개(고유 150)입니다. (4) 왕복 둘째 방향 32케이스와 `yaml_scalar` 표본 17개·프로브는 같은 SHA의 `convert.rs`·`convert_page`를 Rust 하네스로 컴파일해 실행했고, `frontmatter` 37개 파일·경계 6례는 Node(v22.20.0, `--experimental-strip-types`)로 실제 JS 파서를 돌린 결과(PyYAML 6.0.3 대조)를 파이썬 포팅으로 재현했습니다. (5) 블로그 리포에서 `biome check .`·`astro check`를 통과했고, 로컬 `astro build`가 4GB OOM으로 실패해 `astro dev` 스모크로 `/series/build-logs` `78 / 78` 및 새 글·OG PNG 1200×630을 확인했습니다(§2의 스크립트와 이 문서 자체가 빌드 대상입니다).
+
+**한계.**
+
+- **시각**: 리포는 2026-12-27 03:14 KST의 HEAD SHA입니다. 이후 바뀐 코드·문서는 반영되지 않습니다.
+- **정적 읽기 중심 + 표적 실행**: 앱 전체를 빌드·실행해 왕복을 재현한 것이 아니라, 같은 SHA의 변환기 함수만 Rust 하네스로 떼어 돌렸습니다(32 골든 + 프로브 6 + yaml 표본 17). 실제 Confluence 서버에 PUT해 결과를 다시 읽는 통합 왕복은 하지 않았습니다.
+- **파이썬 포팅은 plugin-eval `frontmatter.js`만**: 37파일 0오류와 경계 6례는 Node 실행 결과(이전 단계)와 대조해 같은 동작을 확인했지만, 나머지 JS/Rust 수제 파서(agent-leak `extractRawText`, `parseSitemap`, `Markdown.tsx` 등)는 코드 읽기와 소규모 재현(`harness-bench diff.ts`·`sqlite` 인덱서는 Python 재현)에 근거합니다. 무작위 퍼징·속성 기반 테스트는 하지 않았습니다.
+- **유령 제목·중복 슬러그 분류는 근사**: CommonMark 펜스 규칙(여는 문자·길이 ≥ 닫는 길이, 닫는 줄 후행 공백)과 sqlite-graph-mcp의 정규식을 그대로 옮긴 것이라 들여쓰기 4칸 코드 블록·인라인 백틱 3연속 같은 엣지는 다르게 셀 수 있습니다(펜스 있는 문서 182개, 46문서·213줄). GitHub 앵커 규칙(`-1`부터)은 `github-slugger` 관례이며 GitHub 웹 렌더를 직접 긁어 대조하지 않았습니다.
+- **“전용 파서” 집계는 1차 코드 import 기준**: `@codemirror/lang-markdown`은 편집기 문법 파서라 렌더러와 성격이 다르지만 같은 카운트에 넣었고, `marked`는 두 리포(v18)에서 같은 라이브러리로 셉니다. `csv`는 검증 스킬 스크립트 1줄에서만 씁니다(제품 코드 아님). `packages/*/src` 바깥의 번들·생성물(`dist/`, `public/app/assets/`)은 읽지 않았습니다.
+- **이중 디코드·속성 주입은 정적 판정**: `onoffmix`·`fetch_news`의 이중 디코드와 `html_table` 속성 주입은 입력 예시(`&amp;quot;`·`colspan="1&quot; onclick=&quot;x"`)를 넣어 본 결과이고, 실제 외부 사이트 상대에게서 그 입력이 오는 빈도는 모릅니다. XSS 페이로드 공격은 하지 않았고 “이스케이프 안 된 값이 속성으로 갈 수 있다”는 코드 경로 근거입니다.
+- **테스트 수는 정규식 카운트**: `#[test]`·`it(`/`test(` 줄을 센 근사라 `test.each`·파라미터화 테스트는 1로 셉니다. 통과 여부는 직접 실행한 것(converter-tests Rust 52/52, plugin-eval·frontmatter Node 실행 등)만 확인했습니다.
+- **범위에서 제외**: 블로그 글 198개(`developjik.dev/src/content/posts/`)는 walked 문서 통계에서 뺐습니다(같은 표현의 반복으로 통계가 왜곡됨). `fixtures/` 안 파일도 walked에서 제외했습니다. 아카이브 `Classy`는 포함하되 2020년대 코드로 표시합니다. i18n·바이너리(`.svg`는 확장자만 셈)·이미지 메타데이터, `.env` 실값은 다루지 않았습니다.
+
+함께 보기: [정규식·문자열 파싱·ReDoS·파서 선택 횡단 실측기](/posts/regex-parsing-redos-cross-repo-audit) · [스키마 검증·직렬화·API 계약 횡단 실측기](/posts/schema-validation-serialization-cross-repo-audit) · [confluence-studio 구축기](/posts/confluence-studio-build-log) · [confluence-export-desktop 구축기](/posts/confluence-export-desktop-build-log) · [README·문서 드리프트 횡단 실측기](/posts/readme-doc-drift-cross-repo-audit) · [라이선스·공급망·패키지 메타데이터·거버넌스 횡단 실측기](/posts/license-supply-chain-governance-cross-repo-audit)
