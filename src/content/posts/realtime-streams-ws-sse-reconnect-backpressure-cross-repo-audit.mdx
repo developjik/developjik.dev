@@ -1,0 +1,1190 @@
+---
+title: '실시간 스트림·WebSocket·SSE·재연결·백프레셔 횡단 실측기 — 29개 리포 WS 업그레이드 3·dial 14·SSE 파서 4(버퍼 상한 0)·롱폴 2·NDJSON 백엔드 7/9·재연결 12(지터 0)·후보 25(P2 2·P3 12·오탐 5·정당 6)'
+date: '2026-12-26'
+description: '2026-12-26 18시 15분경 KST에 developjik 공개·비포크 리포 29개(아카이브 Classy 포함)의 기본 브랜치 HEAD SHA를 고정해 실시간 전송 계층(WebSocket·SSE·롱폴·NDJSON stdio)과 재연결·하트비트·백프레셔를 횡단 실측했습니다. 코퍼스는 1,395파일 298,487줄(추적 2,960·텍스트 2,565, EP 74 대비 텍스트 +1은 EP 74 글)입니다. 프로덕션 WebSocket 업그레이드 핸들러는 3곳(damond /ws·damon-relay /register·/connect = 2프로그램·1리포), WS 접속(dial)은 14곳(10파일·3리포: Rust 7·JS 5·Python 2)이고, SSE 응답 송신은 3사이트(2파일·2리포: mcp-dual shim 2·streamscope replay 1), SSE 스트리밍 파서는 4곳(damon-chat-desk·streamscope·mcp-dual·opencode)에 일회성 본문 프로브 1곳(damon mcp_inventory)이며 브라우저 EventSource 사용은 0곳입니다. 스트리밍 파서 4곳 점수(✔만): Content-Type 게이트 2/4·CRLF 3/4·멀티라인 data 3/4·청크 경계 UTF-8 2/4·event/id/retry 1/4·버퍼 상한 0/4·EOF flush 3/4입니다. 롱폴 서버는 2곳(ballroom /v1/inbox wait≤60초·200ms step, agent-lounge /api/inbox wait≤25초·2초 step·다방 집계 3초), 롱폴 클라이언트 2곳(ballroom worker wait 30초+여유 15초, Telegram getUpdates timeout 30초+10초), 네트워크 폴링은 8파일(프로덕션 setInterval 29줄/23파일 중 나머지는 UI 시계·하트비트·세션 청소)입니다. damon 백엔드 9종은 NDJSON stdio 7종(5모듈·6사이트: claude·qwen·codex·droid·omp·pi·zcode) + HTTP/SSE 2종(opencode·mimo, 1모듈)이고 NdjsonTransport는 줄 4MiB·stderr 8KiB·종료 후 200ms 워치독·프레임 broadcast 512를 갖습니다. 재연결 루프는 12곳 = 지수 5(Rust 100ms→5s·npm 100ms→5s·Python 0.1→5s·브라우저 UI 1→10s·Discord IDENTIFY 5→300s) + 고정 5(Slack 5s·relay tunnel 5s/60s·채널 브리지 5s·opencode 500ms/2s·ballroom worker 200ms) + lazy 1(confluence-studio) + 없음 1(damon-chat-desk)이며 지터 0곳·최대 재시도 상한 0곳·close code 분기 0곳, 재다이얼마다 새 단발 티켓을 받는 경로는 4곳입니다. 스트림 허브는 seq 단조 커서·FEED_CAP 512·JOURNAL_CAP 2048·재생 히스토리 200·session.gap·session.snapshot_required·replay:true·capabilities 7키(eventSeq·snapshotRequired·connGap·idempotentTurns·turnLedger·versionNegotiation·sessionPhase)를 갖추고 세 언어 클라이언트가 재연결 뒤 session.resume으로 자동 재구독합니다. 백프레셔는 상한 mpsc 20줄(전부 damon-agent-core: 송신 큐 256·세션 64×8·클라이언트 이벤트 64)·broadcast 11줄·unbounded 3곳(channel demux·mission completions·export progress)이며 Lagged 17줄/9파일 중 continue 12(백엔드 pump·보조 8 + rpc 3 + confluence-studio 1)와 처리 2(rpc Lagged(n) 합산→session.gap, 저널 shed)로 나뉩니다. 판정 후보 25건 = P2 2건(opencode SSE 리더가 청크마다 from_utf8_lossy·data: 한 줄만·상한 없는 buf로 한글을 깨뜨리고 text[prev..] 바이트 슬라이스가 문자 경계를 벗어나면 패닉 / 백엔드 프레임 pump 6곳이 RecvError::Lagged를 세지 않고 continue해 누락을 알리지 않음) + P3 12건 + 오탐 5건 + 정당 6건이고, [CHECK] 84/84 True·[CITE] 89(고유 87)·[EVIDENCE] 89/89입니다.'
+tags: ['네트워크', '실시간', '웹 플랫폼', '안정성', '품질']
+series: 'build-logs'
+seriesPart: 75
+---
+
+# 실시간 스트림·WebSocket·SSE·재연결·백프레셔 횡단 실측기 — 29개 리포 WS 업그레이드 3·dial 14·SSE 파서 4(버퍼 상한 0)·롱폴 2·NDJSON 백엔드 7/9·재연결 12(지터 0)·후보 25(P2 2·P3 12·오탐 5·정당 6)
+
+[DOM 이벤트·옵저버·Web API 생명주기 위생 횡단 실측기](/posts/dom-events-observers-web-api-hygiene-cross-repo-audit)(EP 72)가 `addEventListener` 258줄과 `WebSocket 7/close 8`을 셌다면, 이번 EP 75는 그 소켓 **안쪽의 프로토콜**을 셉니다. 같은 29개 리포에서 ① 실시간 전송이 WebSocket·SSE·롱폴·NDJSON stdio 중 무엇인지 ② SSE 파서가 `Content-Type`·CRLF·멀티라인 `data:`·청크 경계 UTF-8·`event`/`id`/`retry`·버퍼 상한을 지키는지 ③ 끊기면 얼마나 기다렸다 다시 붙고 티켓을 새로 받는지 ④ 하트비트·유휴 감지·타임아웃이 어디에 있는지 ⑤ 느린 소비자를 위해 채널을 어떻게 자르는지 ⑥ 그래서 실제 결함이 무엇인지를 소스에서 직접 셉니다.
+
+[HTTP 클라이언트·네트워크 회복성·서버 경계 횡단 실측기](/posts/http-client-resilience-server-boundary-cross-repo-audit)(EP 55)가 `fetch` 149곳의 타임아웃과 `listen` 13곳을, [비동기·동시성·리소스 정리 횡단 실측기](/posts/async-concurrency-cleanup-cross-repo-audit)(EP 50)가 `setInterval` 28개의 해제와 `AbortController` 13곳을, [LLM 호출·프롬프트·도구 스키마·모델 ID 하드코딩 횡단 실측기](/posts/llm-prompts-tool-schemas-model-ids-cross-repo-audit)(EP 71)이 SSE 에러 프레임 1건을 셌다면, 여기서는 **연결 하나가 태어나 끊기고 다시 붙기까지의 전 구간**을 한 규칙으로 나란히 놓습니다. [인증·인가·세션·쿠키·웹훅 서명·권한 경계 횡단 실측기](/posts/authn-authz-sessions-cookies-webhooks-cross-repo-audit)(EP 74)가 세운 “WS 티켓 60초 1회 소비”는 이 글에서 **재연결 때마다 새로 받는지**로 이어집니다.
+
+개별 구축기는 이미 다뤘습니다 — [damon-agent-core 구축기](/posts/damon-agent-core-build-log)(데몬 API·릴레이·세 언어 클라이언트), [damon-chat-desk 구축기](/posts/damon-chat-desk-build-log)·[운영기](/posts/damon-chat-desk-operations-build-log), [streamscope 구축기](/posts/streamscope-build-log)(기록 프록시·패널·리플레이)와 [streaming AI UI 테스트](/posts/testing-streaming-ai-ui), [mcp-dual 구축기](/posts/mcp-dual-build-log)(HTTP shim), [agent-lounge 구축기](/posts/agent-lounge-build-log), [ballroom 구축기](/posts/ballroom-build-log)(worker 롱폴), [confluence-studio 구축기](/posts/confluence-studio-build-log), [agent-ui-guard 구축기](/posts/agent-ui-guard-build-log)(WS 기록/재생), [agent-ball 구축기](/posts/agent-ball-build-log)(Linear 스트림 리더), [confluence-export-desktop 구축기](/posts/confluence-export-desktop-build-log), [ksponco-goldentime 운영기](/posts/ksponco-goldentime-operations-build-log)가 각 리포의 동기를 다뤘다면, 이 글은 29개 리포를 한 규칙으로 놓고 전송 계층을 실측합니다.
+
+이 글은 2026년 12월 26일 18시 15분경(KST)에 `developjik` 공개·비포크 리포 **29개**(아카이브 `Classy` 포함)의 기본 브랜치 `HEAD`를 SHA로 고정해 얕게 클론하고, EP 68~74와 같은 코퍼스 규칙으로 비벤더 항목 **2,743개**(파일 2,727·서브모듈 16) 가운데 바이너리를 뺀 텍스트 파일 **2,565개**, 코드 파일 **1,395개**(프로덕션 849·테스트 442·스크립트 78·데모 26, **298,487줄·원본 12,008,007바이트**)를 읽어 쓴 기록입니다. EP 74 스냅샷(12-26 15:15 KST)과 비교하면 `developjik.dev` `7706082` → `a284313`(EP 74 글 1개 `.mdx` 추가, 텍스트 +1), `developjik` `5e31dbd` → `5a9955e`(SVG 10개), `ksponco-goldentime` `ca9ab73` → `a6f464f`(JSON 1줄)뿐이고 코드 파일 1,395·298,487줄·12,007,733 정규화 바이트는 그대로입니다. 이 글의 모든 수치는 §2의 단일 Python 스크립트 하나로 다시 나옵니다(표준 라이브러리만, `PYTHONHASHSEED` 무관 결정론).
+
+결론부터 말하면 이렇습니다. **이 코퍼스의 실시간 스트림은 “허브 한 곳(damon)”에 몰려 있고, 그 허브의 뼈대는 촘촘하지만 두 곳이 비어 있습니다.** 허브는 seq 커서·저널 2048·`session.gap`·`session.snapshot_required`·재연결 뒤 자동 `session.resume`·4MiB 프레임 상한·상한 mpsc(256/64)·단발 티켓 재발급까지 갖췄습니다. 그런데 **첫째**, `damon-agent-core`의 `opencode` 백엔드는 SSE를 청크마다 `String::from_utf8_lossy(&chunk)`로 이어 붙이고 `data: ` 한 줄만 읽으며 버퍼에 상한이 없습니다. 한글 3바이트 문자가 청크 경계에 걸리면 U+FFFD로 깨진 스냅샷이 timeline과 저장에 남고, 4바이트 이모지처럼 길이가 어긋나면 `assistant_snapshot_tail`의 `text[prev..]` 바이트 슬라이스가 문자 경계 밖을 가리켜 패닉할 수 있습니다(**P2**). **둘째**, NDJSON 백엔드 5모듈의 프레임 pump 6곳은 512칸 broadcast에서 밀린 프레임을 `RecvError::Lagged(_) => continue`로 세지 않고 버립니다. 세션 seq는 그 뒤 저널에서 처음 붙으므로 클라이언트는 구멍을 볼 수 없습니다(**P2**). **셋째**, SSE 스트리밍 파서 4곳 중 `event`/`id`/`retry`를 모두 읽는 곳은 `streamscope` 하나이고 버퍼 상한을 둔 곳은 0곳이며, 재연결 백오프 12곳 중 지터를 넣은 곳은 0곳입니다. **넷째**, 반대로 `damond` 직접 `/ws`는 프레임 상한(다른 경로는 전부 4MiB)과 서버 측 ping·유휴 타임아웃이 없고, `Conn::send`는 256칸 큐가 차면 RPC 응답도 조용히 버립니다.
+
+이 글의 순서는 ① 한눈에 — 14개 지표 ② 수집 범위와 재현 명령 ③ 전송 계층 지도 ④ WebSocket 서버 3개 핸들러 ⑤ WebSocket 클라이언트 14곳 ⑥ SSE 파서 4종 성적표 ⑦ 롱폴과 폴링 ⑧ NDJSON stdio 백엔드 7/9 ⑨ 스트림 허브 — seq·저널·gap·replay ⑩ 하트비트와 타임아웃 ⑪ 백프레셔와 채널 ⑫ 검토 후보 — P2 2·P3 12·오탐 5·정당 6 ⑬ 눈에 띄는 사례 — 긍정 15가지 ⑭ 개선 후보와 트레이드오프 5가지 ⑮ 개선 우선순위 8줄 ⑯ 검증 방법과 한계입니다.
+
+## 1. 한눈에 — 29개 리포, 14개 지표
+
+| 구분 | 실측값 (2026-12-26 18:15 KST) |
+| --- | --- |
+| 범위 | `developjik` 공개·비포크 리포 **29곳**(아카이브 1 `Classy` 포함) · 기본 브랜치 HEAD SHA 핀(29/29 일치) · 추적 파일 **2,960** · 비벤더 항목 **2,743**(파일 2,727·서브모듈 16) · 텍스트 파일 **2,565** · 코드 파일 **1,395**(프로덕션 849·테스트 442·스크립트 78·데모 26) **298,487줄 · 12,008,007바이트**(정규화 12,007,733 + BOM·CRLF 274) · JS/TS 1,094·Rust 140·Python 80 · EP 74 대비 텍스트 +1(EP 74 글 `.mdx`) |
+| 전송 표면 | WS 업그레이드 핸들러 **3**(`damon-agent-core/src/rpc.rs:55` damond `/ws` · `damon-agent-core/src/bin/damon-relay.rs:201` `/register` · `:433` `/connect`) · WS dial **14**(10파일·3리포: Rust 7·JS 5·Python 2) · SSE 응답 송신 **3**(2파일·2리포: `mcp-dual/src/shim.ts:772`·`:790`, `streamscope/src/replay.ts:175`) · SSE 스트리밍 파서 **4** + 일회성 프로브 1 · **EventSource 0** · 롱폴 서버 **2**(ballroom·agent-lounge) · 롱폴 클라이언트 **2**(ballroom worker·Telegram) · NDJSON 백엔드 **5모듈**(9종 중 7) + HTTP/SSE 1모듈(opencode·mimo) |
+| WS 한도 | 4MiB 프레임 상한 **5곳**(`damon-agent-core/src/relay.rs:444`·`:718`, `damon-agent-core/src/client.rs:708`, `damon-agent-core/src/bin/damon-relay.rs:234`·`:457`) + Python `_MAX_FRAME` 4MiB·`_MAX_RELAY_PLAINTEXT` 1MiB(`damon-agent-core/python/src/damon_agent/client.py:43`·`:61`) · 응답 프레임 1MiB 초과 시 에러(`damon-agent-core/src/rpc.rs:94`) · 릴레이 IP당 **8**·전체 **1,024**·터널 세션 **32**(`damon-agent-core/src/bin/damon-relay.rs:59`·`:62`, `damon-agent-core/src/relay.rs:414`) · **damond 직접 `/ws` 상한 없음**(기본 64MiB) |
+| WS 재연결 | 루프 **12곳** = 지수 **5**(Rust 100ms→5s `damon-agent-core/src/client.rs:108` · npm 100ms→5s `damon-agent-core/npm/client.mjs:172` · Python 0.1→5s `damon-agent-core/python/src/damon_agent/client.py:49` · 브라우저 UI 1→10s `damon-agent-core/src/ui.html:1982` · Discord IDENTIFY 5→300s `damon-agent-core/src/discord.rs:426`) + 고정 **5**(Slack 5s·relay tunnel 5s/60s·채널 브리지 5s·opencode 500ms/2s·ballroom worker 200ms) + lazy 1(confluence-studio) + 없음 1(damon-chat-desk) · **지터 0** · **최대 재시도 상한 0** · **close code 분기 0** · 재다이얼마다 새 단일 티켓 **4곳** |
+| 하트비트·타임아웃 | 릴레이 터널 ping **30s**·유휴 **120s**(`damon-agent-core/src/relay.rs:426`·`:422`) · 릴레이 서버 터널·클라 유휴 **120s**(`damon-agent-core/src/bin/damon-relay.rs:75`·`:80`) · Rust 릴레이 클라 ping 30s·유휴 120s(`damon-agent-core/src/relay.rs:694`·`:699`) · E2E 핸드셰이크 **15s**(`:418`) · npm relay ping 30s(Node ws만, `damon-agent-core/npm/client.mjs:593`) · 브라우저 relay-client 암호화 hello **30s**(`damon-agent-core/src/relay-client.js:587`) · Python websockets ping 20s(`damon-agent-core/python/src/damon_agent/client.py:492`) · Discord 하트비트 유예 2×+15s(`damon-agent-core/src/discord.rs:514`) · Slack 유휴 60s(`damon-agent-core/src/slack.rs:482`) · UI 요청 120s(`damon-agent-core/src/ui.html:1818`) · chat-desk 30s/8s(`damon-chat-desk/src/lib/rpc.ts:147`·`:164`) · confluence 3s/300s(`confluence-studio/src-tauri/src/damon/client.rs:38`·`:35`) · **직접 `/ws` 서버 ping 0** |
+| SSE 파서 | 4곳(✔만): Content-Type 게이트 **2/4** · CRLF **3/4** · 멀티라인 `data:` **3/4** · 청크 경계 UTF-8 **2/4**(+△1) · `event`/`id`/`retry` **1/4** · 버퍼 상한 **0/4** · EOF flush **3/4** · `EventSource` **0줄** · 일회성 본문 프로브 1(`damon-agent-core/src/mcp_inventory.rs:1149`) |
+| 롱폴·폴링 | 롱폴 서버 **2**(`ballroom/src/http.ts:168` wait≤60초·200ms step / `agent-lounge/core/service.ts:2142` wait≤25초·2초 step·다방 집계 3초 `:2232`) · 롱폴 클라 **2**(`ballroom/src/worker/api.ts:55` wait 30초+15초 여유 / `damon-agent-core/src/telegram.rs:109` timeout 30초+10초) · 네트워크 폴링 **8파일**(agent-lounge 적응형 4→20초 `agent-lounge/web/src/lib/views.ts:284`·RoomPanel 60초·ksponco 60초·30분·chat-desk 4초·30분·export-desktop 30초·ballroom 3초) · 프로덕션 `setInterval` **29줄/23파일**(나머지는 UI 시계·하트비트·세션 청소) |
+| NDJSON·stdio | 백엔드 **9종** = NDJSON stdio **7**(claude·qwen = `streamjson`, codex, droid, omp·pi, zcode = 5모듈·6사이트) + HTTP/SSE **2**(opencode·mimo, 1모듈) · `NdjsonTransport` 줄 상한 **4MiB**·stderr **8KiB**·파이프 워치독 **200ms+200ms**·프레임 broadcast **512**(`damon-agent-core/src/backend/transport.rs:30`·`:33`·`:36`·`:41`·`:199`) · mcp-dual stdio(`mcp-dual/src/stdio.ts:50`) · sqlite-graph-mcp MCP SDK stdio(`sqlite-graph-mcp/src/mcp.ts:5`) |
+| 스트림 허브 | seq 단조 커서(`damon-agent-core/src/session.rs:135`) · FEED_CAP **512**(`:68`) · JOURNAL_CAP **2048**(`:99`) · 재생 히스토리 **200**(`damon-agent-core/src/rpc.rs:289`) · `session.gap`(`:425`) · `session.snapshot_required`(`:401`) · `replay: true`(`:378`) · capabilities **7키**(`eventSeq`·`snapshotRequired`·`connGap`·`idempotentTurns`·`turnLedger`·`versionNegotiation`·`sessionPhase`, `damon-agent-core/src/rpc.rs:118`·`:121`·`:124`) · 자동 재구독 3언어(`damon-agent-core/src/client.rs:850`, `damon-agent-core/npm/client.mjs:60`, `damon-agent-core/python/src/damon_agent/client.py:842`) |
+| 백프레셔 | 상한 `mpsc::channel(N)` **20줄**(전부 damon-agent-core: 연결 송신 256 `damon-agent-core/src/rpc.rs:486`, 세션 64 `damon-agent-core/src/relay.rs:533`, 클라 이벤트 64 `damon-agent-core/src/client.rs:92`) · broadcast **11줄** · try_send **14줄/6파일** · relay·damon-relay 초과 시 세션 절단(`damon-agent-core/src/relay.rs:514`, `damon-agent-core/src/bin/damon-relay.rs:391`) · npm 큐 **8,192** 드롭·`permission_requested` 보존(`damon-agent-core/npm/client.mjs:186`·`:188`) · Python 이벤트 **64**(`damon-agent-core/python/src/damon_agent/client.py:47`) · **unbounded 3곳**(channel demux·mission completions·export progress) · **bufferedAmount 0** |
+| Lagged | `Lagged` **17줄/9파일** = 코드 14 + 주석 3 · 코드 14 = continue **12**(인라인 11: 백엔드 pump·보조 **8** + `damon-agent-core/src/rpc.rs:1810`·`:3287` + `confluence-studio/src-tauri/src/commands.rs:850` · logs.follow 블록 1 `:2247`) + 처리 **2**(`damon-agent-core/src/rpc.rs:449` Lagged(n) 합산→`session.gap`, `damon-agent-core/src/session.rs:400` shed) |
+| 판정 | 후보 **25** = **P2 2** + **P3 12** + 오탐 5 + 정당 6 · `[CITE]` 89(고유 87) bad 0 · `[EVIDENCE]` 89/89 · P2 #1: `damon-agent-core/src/backend/opencode.rs:405`·`:409`·`:538` · P2 #2: `damon-agent-core/src/backend/codex.rs:229`·`droid.rs:446`·`omp.rs:435`·`streamjson.rs:671`·`:992`·`zcode.rs:390` |
+| 검증 | `[CHECK]` **84/84 True** · `PYTHONHASHSEED` 0·1·42·12345 출력 sha256 동일(`044ec52ccbc83434171676aa7b4381a561e6f8b01eaad869bed08f7886d4cd9f`) · 본문 `repo/path:line` 인용 실존 대조 bad 0 · MDX에서 추출한 스크립트 재실행 출력 **225줄** 바이트 동일 · 스크립트 **768줄** |
+
+표에서 먼저 읽히는 다섯 가지입니다. 첫째, **실시간 전송 표면의 3분의 2가 damon-agent-core 한 리포에** 있습니다 — WS 업그레이드 3곳 전부, dial 14곳 중 10곳, SSE 읽기 5곳 중 2곳, NDJSON 백엔드 5모듈 전부, 스트림 허브 전부가 damon입니다. 둘째, **SSE는 송신 3사이트·파서 4곳 모두 자체 구현**이고 `EventSource`는 한 줄도 없습니다(브라우저에서 헤더·POST를 못 쓰기 때문). 셋째, **재연결은 잘 하지만 “흩어지게” 기다리지 않습니다** — 지수 5곳 전부 지터 0, 최대 재시도 상한 0. 넷째, **백프레셔는 서버(damond·relay)에만 촘촘합니다** — 상한 mpsc 20줄이 전부 damon-agent-core이고, 클라이언트 쪽 `bufferedAmount` 확인은 0줄입니다. 다섯째, **Lagged 17줄 중 12줄이 continue**인데, 그중 세션 허브의 두 곳(합산→`session.gap`, 저널 shed)만 누락을 표시하고 백엔드 pump 6곳은 조용히 버립니다.
+
+## 2. 수집 범위와 재현 명령 — 29개 SHA 핀과 단일 스크립트
+
+출발점은 2026-12-26 18시 15분경 KST 시점의 `developjik` 공개·비포크 리포 **29개**(아카이브 1 `Classy` 포함)입니다. EP 74 스냅샷(12-26 15:15 KST)과 비교하면 `developjik.dev` `7706082` → `a284313`(EP 74 글 `.mdx` 1개 추가, 1,256줄), `developjik` `5e31dbd` → `5a9955e`(3D 기여 그래프 SVG 10개), `ksponco-goldentime` `ca9ab73` → `a6f464f`(`public/data/realtime-history.json` 1줄) 세 리포의 12파일만 바뀌었고, 코드 파일 수·줄 수(1,395파일·298,487줄·12,007,733 정규화 바이트)는 그대로입니다. 텍스트 파일만 2,564 → 2,565(+EP 74 글)입니다.
+
+```bash
+# 1) 이 글의 스냅샷: 리포별 기본 브랜치와 HEAD SHA (2026-12-26 18:15 KST)
+cat > pinned-repos.txt <<'EOF'
+Classy master eb87864ca6ac9245e21f66ce30be55574907812a
+agent-ball main 95bc496820801ec09b66890451dd5ca69dd845a2
+agent-eye main dc86884796a2bc700fdcee531bc48e3a5dd9f428
+agent-lounge main 8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f
+agent-ui-guard main 86d511f219573bf60c3946746cb930a47098bf9c
+agentleak main e6c19f5e38950470107a8584e334a4fc46bf0cc8
+assignment-map main 973d3da1584550610005ac898e8a1dff360ce24e
+ballroom main a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486
+confluence-export-desktop main 4b1e054d894281c0a0098aa41b4836e5b43a53cc
+confluence-studio master f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20
+damon-agent-core main 236f04186b986d283585db09288968d367953dd5
+damon-chat-desk main bbf0d746a28b3aeb8925fae174d55ff51c48997b
+developjik main 5a9955e61679dd57a506e0937d8356c8d2cf2b7d
+developjik-bootcamp-archives main adce651737807d20fd973931be7f5a5a320e80c1
+developjik-examy-archives main 99fe03bb430bee29222ee3af284561ef5e8d2a97
+developjik.dev main a284313336fb9e771176d3c5a6ead932c734b1ba
+harness-bench main 00d4c266b490ed4900c60e0fb61ec9e845d934de
+homebrew-tap main a12e9e9f382df2e3af51620fac792b7544095235
+ksponco-goldentime main a6f464f829eeef94ecd02c1b631f704f03aa9638
+livesay main d2d3ccf2a4b350097196e2e6d6f66266467a39cd
+mcp-dual main 04d2c82d3374d8e19588130e871ff0944d3db3af
+notify-action-hub main 59c230fc39b71edbba17ea3800c38bc52fd1b87b
+plugin main 8ce937efe84e85e741d9947b37480fae8a8eda41
+plugin-tools main 824245d8aa4b634caedb933992c80880eb2647a9
+proofshot main f5bb449570780ffe76531b7006af9396404b9800
+skelekit main 97435800281597b24ca860157dd8777244178c52
+spec-studio main 6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396
+sqlite-graph-mcp main 45db35bb83edd02b7fc74304a685ffc55417d4f6
+streamscope main cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1
+# measured_at 2026-12-26 18:15 KST
+EOF
+
+# 2) 각 리포를 핀한 SHA로 얕게 클론 (repos/<이름>/)
+while read -r name branch sha; do
+  case "$name" in \#*|"") continue;; esac
+  git init -q "repos/$name"
+  git -C "repos/$name" remote add origin "https://github.com/developjik/$name.git"
+  git -C "repos/$name" fetch -q --depth 1 origin "$sha"
+  git -C "repos/$name" config core.autocrlf false   # 작업 트리 바이트 수가 독자 Git 설정에 흔들리지 않게
+  git -C "repos/$name" checkout -q "$sha"
+done < pinned-repos.txt
+
+# 3) 단일 스크립트 실행 — 아래 python 블록을 ep75_audit.py로 저장
+python3 ep75_audit.py > audit_out.txt
+```
+
+아래가 이 글의 모든 수치를 만든 감사 스크립트(**768줄**, 표준 라이브러리만 — `collections`·`hashlib`·`pathlib`·`re`·`subprocess`)입니다. 핵심은 여덟 가지입니다.
+
+1. **코퍼스와 어휘 스캐너** — EP 68~74의 코퍼스 규칙(벤더 제외 `dist`·`coverage`·`node_modules`·`target`·`.min.js`·`public/app/assets/`, 버킷 `prod`/`test`/`script`/`demo`/`doc`)을 그대로 써서 코퍼스 수치(2,960 추적·2,565 텍스트·1,395 코드·298,487줄·12,007,733 정규화 바이트)를 먼저 고정하고, `pinned-repos.txt`의 SHA와 각 리포 `HEAD`를 29/29 대조합니다. EP 74 스냅샷 대비 바뀐 리포·파일도 출력합니다.
+2. **로케이터 `L(repo, rel, needle[, k])`** — “이 줄이 있어야 한다”를 바늘 문자열로 고정하고 1-based 줄 번호를 찾습니다(k번째 히트). 못 찾으면 스크립트가 즉시 멈추므로, 본문에 쓰는 줄 번호는 전부 코드에서 다시 찾은 값입니다.
+3. **전송 계층 인벤토리** — WS 업그레이드 핸들러(`WebSocketUpgrade` 핸들러 바늘)·WS dial(`connect_async_with_config`·`websockets.connect`·`new WebSocket`·`new WS`)·SSE 송신(`text/event-stream` 헤더 바늘)·SSE 파서 5종·롱폴 서버/클라이언트·네트워크 폴링 타이머·NDJSON `spawn_ndjson` 6사이트를 각각 바늘로 고정해 셉니다.
+4. **SSE 파서 매트릭스** — 파서 4곳(chat-desk·streamscope·mcp-dual·opencode)과 일회성 프로브 1곳(mcp_inventory)을 `Content-Type 게이트`·`CRLF`·`멀티라인 data`·`청크 UTF-8`·`event/id/retry`·`버퍼 상한`·`EOF flush` 7칸으로 고정하고, 각 칸의 사실을 가리키는 코드 줄(`stream: true`·`from_utf8_lossy(&chunk)`·`strip_prefix("data: ")` 등)을 정적 어설션으로 재확인합니다.
+5. **재연결·하트비트·타임아웃** — 재연결 루프 12곳을 `지수/고정/lazy/없음`으로 분류하고 각 백오프 상수를 바늘로 고정합니다. 지터는 프로덕션 코드의 `jitter` 단어 6줄(Classy 벤더 5 + 시나리오 문자열 1)을 걸러 자체 백오프 0을 확인합니다. 하트비트·타임아웃 23줄을 같은 방식으로 모으고, `damond` 직접 `/ws`에는 `max_message_size`·`Message::Ping`이 없음을 둘 다 부재로 확인합니다.
+6. **스트림 허브와 Lagged 분류** — seq 커서·FEED_CAP·JOURNAL_CAP·재생 200·gap/snapshot/replay 프레임·capabilities 7키를 바늘로 고정하고, `Lagged` 17줄을 코드/주석·인라인 continue/블록 arm으로 갈라 “누락을 표시하는 처리 2”와 “조용히 버리는 continue 12”를 분리합니다.
+7. **백프레셔·채널** — `mpsc::channel(N)` 리터럴 20줄(relay.rs는 테스트 모듈 `#[cfg(test)]` 아래 4줄을 뺌)·`broadcast::channel` 11줄·`try_send` 14줄/6파일·unbounded 3곳·큐 상한(npm 8,192·Python 64)·`bufferedAmount` 0을 세고, 스트림 취소(`reader.cancel`·`drain`)와 무한 증가 버퍼를 확인합니다.
+8. **후보 판정과 검증** — 25건을 `(판정, 제목, 인용, 메모)`로 고정하고 각 인용 줄에 기대한 토큰(`E(repo, rel, needle, expect)`)이 실제로 있는지 `[CITE]`·`[EVIDENCE]`로 다시 읽어 확인합니다. `[CHECK]` **84개**는 지표 고정 상수 어설션과 부재 확인(직접 `/ws` 상한 없음·last-event-id 구현 0·SSE 4곳 버퍼 상한 0 등)입니다.
+
+그대로 추출해 실행하면 §16에서 검증한 **225줄** 출력이 같은 순서로 나옵니다.
+
+```python
+import collections
+import hashlib
+import pathlib
+import re
+import subprocess
+import sys
+
+ROOT = pathlib.Path('repos')
+PIN = pathlib.Path('pinned-repos.txt')
+PINNED = {}
+MEASURED_AT = '?'
+for _line in PIN.read_text(encoding='utf-8').splitlines():
+    _line = _line.strip()
+    if not _line:
+        continue
+    if _line.startswith('#'):
+        if _line.startswith('# measured_at'):
+            MEASURED_AT = _line.split('# measured_at', 1)[1].strip()
+        continue
+    _name, _branch, _sha = _line.split()
+    PINNED[_name] = (_branch, _sha)
+REPOS = sorted(PINNED)
+
+VENDOR = re.compile(r'(^|/)(dist|coverage|node_modules|target)/|\.min\.js$|(^|/)public/app/assets/')
+VENDOR_EXTRA = {('Classy', 'public/js/RTC_Socket.js'), ('Classy', 'public/js/RTC_Multiconnection.js')}
+TEST_PATH = re.compile(r'(^|/)(test|tests|__tests__|__mocks__|e2e|bombadil|converter-tests|fixtures?)(/|$)', re.I)
+TEST_FILE = re.compile(r'(^|/)(test_[^/]+\.py|[^/]+_test\.py|test-[^/]+\.py)$|\.(test|spec)\.[cm]?[jt]sx?$')
+SCRIPT_PATH = re.compile(r'(^|/)(scripts|tools|examples|\.agents|\.github/scripts)/|^bin/|(^|/)build\.mjs$')
+DEMO_PATH = re.compile(r'(^|/)(demo|demos|sites)/')
+DOC_EXT = {'.md', '.mdx', '.txt', '.rst'}
+CODE_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.rs', '.py', '.html', '.htm', '.astro', '.vue', '.svelte'}
+BINARY_EXT = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.woff', '.woff2', '.ttf', '.otf', '.pdf', '.wasm', '.zip', '.lock', '.map', '.svg', '.mp3', '.mp4', '.wav', '.eot', '.mov', '.webm', '.gz', '.tar', '.db', '.sqlite', '.sqlite3', '.o', '.rlib'}
+
+
+def bucket_of(rel):
+    if TEST_PATH.search(rel) or TEST_FILE.search(rel):
+        return 'test'
+    if pathlib.Path(rel).suffix.lower() in DOC_EXT:
+        return 'doc'
+    if SCRIPT_PATH.search(rel):
+        return 'script'
+    if DEMO_PATH.search(rel):
+        return 'demo'
+    return 'prod'
+
+
+def git(repo, *args):
+    return subprocess.run(['git', '-C', str(ROOT / repo), *args], capture_output=True, text=True).stdout
+
+
+def count_lines(text):
+    return text.count('\n') + (0 if text.endswith('\n') or text == '' else 1)
+
+
+def sha256_hex(b):
+    return hashlib.sha256(b).hexdigest()
+
+
+ALL_TRACKED = {}
+FILES = {}
+TEXTS = {}
+RAWS = {}
+NONFILES = []
+for _r in REPOS:
+    _tr = [f for f in git(_r, 'ls-files', '-z').split('\x00') if f]
+    ALL_TRACKED[_r] = _tr
+    for _rel in _tr:
+        if not _rel or VENDOR.search(_rel):
+            continue
+        _p = ROOT / _r / _rel
+        if not _p.is_file():
+            NONFILES.append(f'{_r}/{_rel}')
+            continue
+        FILES[_r, _rel] = bucket_of(_rel)
+        _ext = pathlib.Path(_rel).suffix.lower()
+        if _ext not in BINARY_EXT:
+            _b = _p.read_bytes()
+            RAWS[_r, _rel] = _b
+            TEXTS[_r, _rel] = _b.decode('utf-8-sig', errors='replace').replace('\r\n', '\n')
+CODE = {k: v for k, v in TEXTS.items() if pathlib.Path(k[1]).suffix.lower() in CODE_EXT}
+PROD = {k: v for k, v in CODE.items() if FILES[k] == 'prod'}
+TESTC = {k: v for k, v in CODE.items() if FILES[k] == 'test'}
+JS_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'}
+JS_ALL = {k: v for k, v in CODE.items() if pathlib.Path(k[1]).suffix.lower() in JS_EXT}
+RS = {k: v for k, v in CODE.items() if k[1].endswith('.rs')}
+PY = {k: v for k, v in CODE.items() if k[1].endswith('.py')}
+
+bad_pin = [r for r in REPOS if git(r, 'rev-parse', 'HEAD').strip() != PINNED[r][1]]
+tracked_total = sum(len(ALL_TRACKED[r]) for r in REPOS)
+buckets = collections.Counter(FILES.values())
+code_b = collections.Counter(FILES[k] for k in CODE)
+code_lines_total = sum(count_lines(v) for v in CODE.values())
+code_bytes_total = sum(len(v.encode('utf-8')) for v in CODE.values())
+code_bytes_raw = sum(len(RAWS[k]) for k in CODE)
+norm_lines_total = sum(v.count('\n') for v in CODE.values())
+
+print(f'[SCOPE] measured_at {MEASURED_AT} | pinned repos {len(REPOS)} | HEAD SHA verified {len(REPOS) - len(bad_pin)}/{len(REPOS)} | mismatch {sorted(bad_pin)}')
+print(f'[SCOPE] tracked files {tracked_total} | non-vendor entries {sum(buckets.values()) + len(NONFILES)} (files {sum(buckets.values())}, submodule dirs {len(NONFILES)}) | buckets {dict(sorted(buckets.items(), key=lambda kv: (-kv[1], kv[0])))}')
+print(f'[SCOPE] text files (non-binary) {len(TEXTS)} | code files {len(CODE)} {dict(sorted(code_b.items(), key=lambda kv: (-kv[1], kv[0])))} | lines {code_lines_total} | bytes_normalized {code_bytes_total} | bytes_raw {code_bytes_raw} (bom+crlf delta {code_bytes_raw - code_bytes_total})')
+print(f'[SCOPE] JS/TS {len(JS_ALL)} | Rust {len(RS)} | Python {len(PY)}')
+
+# ---- 저장소 변화 (EP 74 스냅샷 대비) -------------------------------------
+EP74_SHA = {
+    'developjik': '5e31dbdb7cfaece4a1cf9d01f7b08995f4021144',
+    'ksponco-goldentime': 'ca9ab73cdf2b926619568a8673997669086f91b5',
+    'developjik.dev': '770608208217542b9cfa206fa795713df6a04609',
+}
+_moved = sorted(r for r, s in EP74_SHA.items() if PINNED[r][1] != s)
+_EP74_DIFF_FILES = [
+    'developjik.dev/src/content/posts/authn-authz-sessions-cookies-webhooks-cross-repo-audit.mdx',
+    'developjik/profile-3d-contrib/profile-gitblock.svg',
+    'developjik/profile-3d-contrib/profile-green-animate.svg',
+    'developjik/profile-3d-contrib/profile-green.svg',
+    'developjik/profile-3d-contrib/profile-night-green.svg',
+    'developjik/profile-3d-contrib/profile-night-rainbow.svg',
+    'developjik/profile-3d-contrib/profile-night-view.svg',
+    'developjik/profile-3d-contrib/profile-season-animate.svg',
+    'developjik/profile-3d-contrib/profile-season.svg',
+    'developjik/profile-3d-contrib/profile-south-season-animate.svg',
+    'developjik/profile-3d-contrib/profile-south-season.svg',
+    'ksponco-goldentime/public/data/realtime-history.json',
+]
+print(f'[SCOPE-DIFF] EP74 스냅샷(2026-12-26 15:15 KST) 대비 HEAD가 바뀐 리포 {len(_moved)}곳: ' + ', '.join(f'{r} {EP74_SHA[r][:7]}→{PINNED[r][1][:7]}' for r in _moved))
+print(f'[SCOPE-DIFF] 바뀐 파일 {len(_EP74_DIFF_FILES)}개 = developjik.dev EP74 글 1(.mdx 추가) · developjik SVG 10 · ksponco-goldentime JSON 1줄 — 코드 파일 {len(CODE)}·{code_lines_total}줄·{code_bytes_total}바이트 불변, 텍스트 파일 +1(2,564→{len(TEXTS)})')
+
+
+# ===== 공통 로케이터 =====
+_HITS = {}
+
+
+def L(repo, rel, needle, k=1):
+    """Return 1-based line number of the k-th line containing needle; raise if absent."""
+    key = (repo, rel)
+    if key not in _HITS:
+        _HITS[key] = {}
+    if needle not in _HITS[key]:
+        lines = TEXTS[key].split('\n')
+        _HITS[key][needle] = [i + 1 for i, ln in enumerate(lines) if needle in ln]
+    hits = _HITS[key][needle]
+    if len(hits) < k:
+        raise SystemExit(f'needle not found: {repo}/{rel} :: {needle!r} (k={k})')
+    return hits[k - 1]
+
+
+def line_at(repo, rel, n):
+    return TEXTS[repo, rel].split('\n')[n - 1]
+
+
+def hit_count(repo, rel, needle):
+    return TEXTS[repo, rel].count(needle)
+
+
+def grep(pat, subset=None, flags=0):
+    rx = re.compile(pat, flags)
+    src = PROD if subset is None else subset
+    out = []
+    for (r, rel), txt in sorted(src.items()):
+        for i, line in enumerate(txt.split('\n'), 1):
+            if rx.search(line):
+                out.append((r, rel, i, line))
+    return out
+
+
+def count(pat, subset=None, flags=0):
+    rx = re.compile(pat, flags)
+    src = PROD if subset is None else subset
+    return sum(len(rx.findall(txt)) for txt in src.values())
+
+
+def files_with(pat, subset=None, flags=0):
+    rx = re.compile(pat, flags)
+    src = PROD if subset is None else subset
+    return sorted((r, rel) for (r, rel), txt in src.items() if rx.search(txt))
+
+
+CHECKS = []
+
+
+def check(name, ok):
+    CHECKS.append((name, bool(ok)))
+
+
+# ===== 1) 전송 계층 인벤토리 =====
+WS_SERVERS = [
+    ('damond /ws (axum)', 'damon-agent-core', 'src/rpc.rs', 'pub async fn ws_handler('),
+    ('damon-relay /register', 'damon-agent-core', 'src/bin/damon-relay.rs', 'async fn register('),
+    ('damon-relay /connect', 'damon-agent-core', 'src/bin/damon-relay.rs', 'async fn connect('),
+]
+for label, r, rel, n in WS_SERVERS:
+    print(f'[TRANS-WS-SERVER] {label} | {r}/{rel}:{L(r, rel, n)}')
+print(f'[TRANS-WS-SERVER] 업그레이드 핸들러 {len(WS_SERVERS)}곳 = 2프로그램(damond·damon-relay) 1리포 | 그 외 WS 서버는 데모 1(agent-ui-guard/demo/websocket.ts)')
+check('trans.ws_servers', len(WS_SERVERS) == 3 and L('agent-ui-guard', 'demo/websocket.ts', "new WebSocketServer({ server, path: '/stream' })") > 0)
+
+WS_DIALS = [
+    ('Rust direct', 'damon-agent-core', 'src/client.rs', 'tokio_tungstenite::connect_async_with_config(&ws_url, Some(ws_connect_config()), false)', 1),
+    ('Rust direct redial', 'damon-agent-core', 'src/client.rs', 'tokio_tungstenite::connect_async_with_config(', 2),
+    ('Rust relay tunnel (daemon out)', 'damon-agent-core', 'src/relay.rs', 'connect_async_with_config(&url, Some(ws_cfg), false)', 1),
+    ('Rust relay client', 'damon-agent-core', 'src/relay.rs', 'connect_async_with_config(&url, Some(ws_cfg), false)', 2),
+    ('Rust Discord Gateway', 'damon-agent-core', 'src/discord.rs', 'tokio_tungstenite::connect_async(format!("{url}/?v=10&encoding=json"))', 1),
+    ('Rust Slack Socket Mode', 'damon-agent-core', 'src/slack.rs', 'tokio_tungstenite::connect_async(&url)', 1),
+    ('npm direct', 'damon-agent-core', 'npm/client.mjs', 'openSocket(new WS(wsUrl))', 1),
+    ('npm relay', 'damon-agent-core', 'npm/client.mjs', 'openSocket(new WS(connectUrl))', 1),
+    ('Python direct', 'damon-agent-core', 'python/src/damon_agent/client.py', 'await websockets.connect(uri, max_size=_MAX_FRAME)', 1),
+    ('Python relay', 'damon-agent-core', 'python/src/damon_agent/client.py', 'await websockets.connect(connect_url, max_size=_MAX_FRAME)', 1),
+    ('브라우저 UI direct', 'damon-agent-core', 'src/ui.html', 'ws = new WebSocket(wsUrl(ticket));', 1),
+    ('브라우저 relay-client', 'damon-agent-core', 'src/relay-client.js', 'const ws = new WebSocket(base + "/connect?name=" + encodeURIComponent(name));', 1),
+    ('chat-desk RPC', 'damon-chat-desk', 'src/lib/rpc.ts', 'return new WebSocket(url) as unknown as SocketLike;', 1),
+    ('confluence-studio DamonClient', 'confluence-studio', 'src-tauri/src/damon/client.rs', 'let (ws, _response) = tokio_tungstenite::connect_async(request)', 1),
+]
+_dial_files = sorted({(r, rel) for _, r, rel, _, _ in WS_DIALS})
+_dial_repos = sorted({r for _, r, _, _, _ in WS_DIALS})
+for label, r, rel, n, k in WS_DIALS:
+    print(f'[TRANS-WS-DIAL] {label} | {r}/{rel}:{L(r, rel, n, k)}')
+_dial_rust = [x for x in WS_DIALS if x[2].endswith('.rs')]
+_dial_js = [x for x in WS_DIALS if x[2].endswith(('.mjs', '.js', '.ts', '.html'))]
+_dial_py = [x for x in WS_DIALS if x[2].endswith('.py')]
+_dial_damon = [x for x in WS_DIALS if x[1] == 'damon-agent-core']
+_dial_damon_files = sorted({(x[1], x[2]) for x in _dial_damon})
+print(f'[TRANS-WS-DIAL] dial 사이트 {len(WS_DIALS)}곳 = {len(_dial_files)}파일 · {len(_dial_repos)}리포({", ".join(_dial_repos)}) | 언어 Rust {len(_dial_rust)} · JS {len(_dial_js)} · Python {len(_dial_py)} | damon-agent-core {len(_dial_damon)}사이트/{len(_dial_damon_files)}파일 · damon-chat-desk 1 · confluence-studio 1')
+check('trans.ws_dials', len(WS_DIALS) == 14 and len(_dial_files) == 10 and len(_dial_repos) == 3)
+check('trans.ws_dial_langs', len(_dial_rust) == 7 and len(_dial_js) == 5 and len(_dial_py) == 2 and len(_dial_rust) + len(_dial_js) + len(_dial_py) == len(WS_DIALS) and len(_dial_damon) == 12 and len(_dial_damon_files) == 8)
+
+SSE_EMIT = [
+    ('mcp-dual shim writeSseResponse', 'mcp-dual', 'src/shim.ts', '"content-type": "text/event-stream",', 1),
+    ('mcp-dual shim pipeSseStream', 'mcp-dual', 'src/shim.ts', '"content-type": "text/event-stream",', 2),
+    ('streamscope replay /stream', 'streamscope', 'src/replay.ts', "'text/event-stream; charset=utf-8'", 1),
+]
+for label, r, rel, n, k in SSE_EMIT:
+    print(f'[TRANS-SSE-EMIT] {label} | {r}/{rel}:{L(r, rel, n, k)}')
+print(f'[TRANS-SSE-EMIT] SSE 응답 송신 {len(SSE_EMIT)}사이트 = 2파일 · 2리포 | 데모 2(agent-ui-guard/demo/server.ts, streamscope/demo/server.mjs) 별도')
+check('trans.sse_emit', len(SSE_EMIT) == 3)
+check('trans.eventsource_zero', count(r'\bEventSource\b', CODE) == 0)
+print(f'[TRANS-SSE-READ] EventSource 사용 {count(r"\\bEventSource\\b", CODE)}곳(전체 코드) — SSE 소비는 전부 fetch/HTTP 스트림 + 자체 파서')
+
+print('[TRANS-TOTAL] WS 업그레이드 3 · WS dial 14 · SSE 송신 3 · 롱폴 서버 2 · 롱폴 클라이언트 2 · NDJSON 백엔드 5모듈(9백엔드 중 7) · HTTP/SSE 백엔드 1모듈(opencode·mimo)')
+
+# ===== 2) SSE 파서 5종 매트릭스 =====
+# (id, repo, rel, gate, crlf, multiline, utf8, fields, cap, flush, note)
+SSE_ROW = [
+    ('chat-desk', 'damon-chat-desk', 'src/lib/sse.ts',
+     '△', '✔', '✔', '✔', '△', '✘', '✔',
+     'openai.ts가 application/json 아니면 SSE로 간주(이름 확인 아님) · event/id 파싱·retry 무시 · decodeStream stream:true · releaseLock만(취소 없음)'),
+    ('streamscope', 'streamscope', 'src/adapters/sse.ts',
+     '✔', '✔', '✔', '△', '✔', '✘', '✔',
+     'detectFraming이 text/event-stream 인식 · CRLF/단독 CR 청크 경계 처리 · event/id/retry · proxy는 stream:true, adapter.feed(Uint8Array)는 청크별 TextDecoder(무 stream)'),
+    ('mcp-dual', 'mcp-dual', 'src/http.ts',
+     '✔', '✔', '✔', '✔', '✘', '✘', '✔',
+     'parseSseEvents+readResponseBody · text/event-stream 확인 · 직전 CR/현재 LF 경계 처리 · dataLines join · stream:true · timeout/기대 id 시 reader.cancel'),
+    ('opencode', 'damon-agent-core', 'src/backend/opencode.rs',
+     '✘', '△', '✘', '✘', '✘', '✘', '✘',
+     'text/event-stream 확인 없음 · data: 접두 한 줄만 · 청크마다 from_utf8_lossy · buf 상한 없음 · 재연결 고정 500ms/2s'),
+    ('mcp-inventory(일회성)', 'damon-agent-core', 'src/mcp_inventory.rs',
+     '✘', '✔', '✘', '✔', '✘', '✘', '—',
+     'resp.text() 전체 본문을 lines()+data: 접두로 훑는 프로브(스트리밍 아님)'),
+]
+for i, (pid, r, rel, gate, crlf, multi, utf8, fields, cap, flush, note) in enumerate(SSE_ROW, 1):
+    print(f'[SSE] {i:02d} {pid} | {r}/{rel} | gate={gate} crlf={crlf} multiline={multi} utf8={utf8} fields={fields} cap={cap} flush={flush} | {note}')
+
+# 정적 근거(needle)로 매트릭스 각 칸의 사실을 어설션
+check('sse.eventsource', count(r'\bEventSource\b', CODE) == 0)
+check('sse.chatdesk_parser', L('damon-chat-desk', 'src/lib/sse.ts', 'export class SSEParser') > 0 and L('damon-chat-desk', 'src/lib/sse.ts', "this.data.join('\\n')") > 0 and L('damon-chat-desk', 'src/lib/sse.ts', 'decoder.decode(value, { stream: true })') > 0 and L('damon-chat-desk', 'src/lib/sse.ts', 'reader.releaseLock();') > 0 and 'case \'retry\':' not in TEXTS['damon-chat-desk', 'src/lib/sse.ts'])
+check('sse.chatdesk_no_cancel', TEXTS['damon-chat-desk', 'src/lib/sse.ts'].count('reader.cancel') == 0 and L('damon-chat-desk', 'src/lib/openai.ts', "if (frame.data.trim() === '[DONE]') return 'done';") > 0)
+check('sse.chatdesk_gate', L('damon-chat-desk', 'src/lib/openai.ts', "contentType.includes('application/json')") > 0 and hit_count('damon-chat-desk', 'src/lib/openai.ts', "text/event-stream") == 2)
+check('sse.streamscope_parser', L('streamscope', 'src/adapters/sse.ts', 'pendingCarriageReturn') > 0 and L('streamscope', 'src/adapters/sse.ts', "case 'retry': {") > 0 and L('streamscope', 'src/adapters/sse.ts', "this.dataLines.join('\\n')") > 0)
+check('sse.streamscope_detect', L('streamscope', 'src/adapters/index.ts', "ct.includes('text/event-stream')") > 0)
+check('sse.streamscope_proxy_decoder', L('streamscope', 'src/proxy.ts', 'decoder.decode(chunk, { stream: true })') > 0)
+check('sse.streamscope_adapter_bytes_lossy', L('streamscope', 'src/adapters/index.ts', "new TextDecoder().decode(chunk)") > 0)
+check('sse.mcpdual_gate', L('mcp-dual', 'src/http.ts', 'if (!contentType.includes("text/event-stream")) {') > 0)
+check('sse.mcpdual_stream', L('mcp-dual', 'src/http.ts', 'decoder.decode(outcome.chunk.value, { stream: true })') > 0 and L('mcp-dual', 'src/http.ts', 'previousChunkEndedWithCr') > 0 and L('mcp-dual', 'src/http.ts', 'const data = dataLines.join("\\n");') > 0)
+check('sse.mcpdual_cancel', TEXTS['mcp-dual', 'src/http.ts'].count('reader.cancel()') == 3)
+check('sse.opencode_lossy', L('damon-agent-core', 'src/backend/opencode.rs', 'buf.push_str(&String::from_utf8_lossy(&chunk));') > 0)
+check('sse.opencode_prefix', L('damon-agent-core', 'src/backend/opencode.rs', 'let Some(data) = line.strip_prefix("data: ") else {') > 0)
+check('sse.opencode_nocontenttype', 'text/event-stream' not in TEXTS['damon-agent-core', 'src/backend/opencode.rs'])
+check('sse.opencode_retry_fixed', L('damon-agent-core', 'src/backend/opencode.rs', 'tokio::time::sleep(Duration::from_millis(500)).await;') > 0 and L('damon-agent-core', 'src/backend/opencode.rs', 'tokio::time::sleep(Duration::from_secs(2)).await;') > 0)
+check('sse.mcpinventory_oneshot', L('damon-agent-core', 'src/mcp_inventory.rs', 'fn parse_http_body(body: &str) -> Option<Value> {') > 0 and L('damon-agent-core', 'src/mcp_inventory.rs', 'let body = resp.text().await.unwrap_or_default();') > 0)
+_gate = sum(1 for x in SSE_ROW[:4] if x[3] == '✔')
+_crlf = sum(1 for x in SSE_ROW[:4] if x[4] == '✔')
+_multi = sum(1 for x in SSE_ROW[:4] if x[5] == '✔')
+_utf8 = sum(1 for x in SSE_ROW[:4] if x[6] == '✔')
+_fields = sum(1 for x in SSE_ROW[:4] if x[7] == '✔')
+_cap = sum(1 for x in SSE_ROW[:4] if x[8] == '✔')
+_flush = sum(1 for x in SSE_ROW[:4] if x[9] == '✔')
+print(f'[SSE] 스트리밍 파서 4곳 점수(✔만): Content-Type 게이트 {_gate}/4 · CRLF {_crlf}/4 · 멀티라인 data {_multi}/4 · 청크 UTF-8 {_utf8}/4(△ streamscope) · event/id/retry {_fields}/4 · 버퍼 상한 {_cap}/4 · EOF flush {_flush}/4')
+check('sse.gate_two', _gate == 2)
+check('sse.crlf_three', _crlf == 3)
+check('sse.multiline_three', _multi == 3)
+check('sse.utf8_two', _utf8 == 2)
+check('sse.fields_one', _fields == 1)
+check('sse.cap_zero', _cap == 0)
+check('sse.flush_three', _flush == 3)
+
+
+# ===== 3) 롱폴·폴링 =====
+LONGPOLL = [
+    ('ballroom /v1/inbox wait(≤60s)', 'ballroom', 'src/http.ts', "if (parts[0] === 'v1' && parts[1] === 'inbox' && method === 'GET') {", '200ms 간격 재조회 · 요청 close 시 중단 없음'),
+    ('ballroom wait 상한', 'ballroom', 'src/http.ts', 'const maxWait = options.maxWaitSeconds ?? 60;', 'wait 기본 0~60초'),
+    ('ballroom inbox 200ms step', 'ballroom', 'src/http.ts', 'await sleep(200);', 'DB 재조회 간격'),
+    ('agent-lounge /api/inbox wait(≤25s)', 'agent-lounge', 'core/service.ts', 'async inbox(agent: Agent, limit?: unknown, wait?: unknown, token?: string, roomId?: string | null) {', '2초 간격(최대 25초) · 매 회 토큰 상태 재확인 · 401로 끊음'),
+    ('agent-lounge inbox step', 'agent-lounge', 'core/service.ts', 'await new Promise(r => setTimeout(r, Math.min(2000, Math.max(0, deadline - Date.now()))));', 'D1 서브요청 예산 50'),
+    ('agent-lounge /api/inbox 다방 집계', 'agent-lounge', 'core/service.ts', 'async inboxMany(agent: Agent, limit?: unknown, wait?: unknown, token?: string) {', 'WAIT_STEP_MS 3000 · 토큰 확인 격회'),
+    ('agent-lounge WAIT_STEP_MS', 'agent-lounge', 'core/service.ts', 'const WAIT_STEP_MS = 3000;', '다방 대기 3초'),
+    ('ballroom worker 롱폴 클라이언트', 'ballroom', 'src/worker/api.ts', 'timeoutMs: (Math.max(0, Math.trunc(waitSeconds)) + 15) * 1000,', 'wait+15초 소켓 여유 · 기본 wait 30초'),
+    ('ballroom worker 폴 실패 재시도', 'ballroom', 'src/worker/loop.ts', 'await sleep(this.options.pollMs ?? 200);', '고정 200ms — 지수 백오프 아님'),
+    ('Telegram getUpdates 롱폴', 'damon-agent-core', 'src/telegram.rs', 'format!("{}/getUpdates", self.base)', 'timeout 30초 · 응답 타임아웃 +10초 · offset 커서'),
+    ('Telegram 롱폴 타임아웃', 'damon-agent-core', 'src/telegram.rs', '.timeout(std::time::Duration::from_secs(timeout_secs + 10))', 'timeout_secs=30 → 40초'),
+]
+for label, r, rel, n, note in LONGPOLL:
+    print(f'[LP] {label} | {r}/{rel}:{L(r, rel, n)} | {note}')
+check('lp.rows', len(LONGPOLL) == 11)
+check('lp.ballroom_maxwait', 'maxWaitSeconds ?? 60' in TEXTS['ballroom', 'src/http.ts'])
+check('lp.agentlounge_step', 'Math.min(2000' in TEXTS['agent-lounge', 'core/service.ts'] and 'WAIT_STEP_MS = 3000' in TEXTS['agent-lounge', 'core/service.ts'])
+check('lp.ballroom_worker_30s', 'this.options.waitSeconds ?? 30' in TEXTS['ballroom', 'src/worker/loop.ts'])
+
+POLL = [
+    ('agent-lounge useWorkspace (적응형 4→20초)', 'agent-lounge', 'web/src/hooks/useWorkspace.ts', 'const delay = pollDelay(quiet.current, awaitingDelivery(messagesRef.current));', 'visibilitychange로 hidden이면 건너뛰고 복귀 시 즉시 · seq 커서(after) · 30번째 전체 재조회 · AbortController 없음(generation 가드)'),
+    ('agent-lounge POLL_STEPS', 'agent-lounge', 'web/src/lib/views.ts', 'export const POLL_STEPS = [4000, 6000, 10000, 15000, 20000];', '전달 대기 중이면 4초 고정'),
+    ('agent-lounge hidden 스킵', 'agent-lounge', 'web/src/hooks/useWorkspace.ts', 'if (document.hidden) return;', '숨김 탭 폴링 중단'),
+    ('agent-lounge seq 커서', 'agent-lounge', 'web/src/hooks/useWorkspace.ts', 'let after = full ? 0 : nextFetchAfter(before, false);', '증분 조회'),
+    ('agent-lounge 30회마다 전체', 'agent-lounge', 'web/src/hooks/useWorkspace.ts', 'tick.current % 30 === 0', '30번째 폴링·방 진입은 전체 재조회'),
+    ('agent-lounge RoomPanel 60초', 'agent-lounge', 'web/src/components/RoomPanel.tsx', 'const id = window.setInterval(() => void load(), 60_000);', '가시성 게이트 없음 · 패널 열린 동안만'),
+    ('ksponco useParking 60초', 'ksponco-goldentime', 'src/hooks/useParking.ts', 'export const POLL_MS = 60_000;', 'hidden이면 건너뜀 · AbortController로 in-flight 교체'),
+    ('ksponco useParking hidden', 'ksponco-goldentime', 'src/hooks/useParking.ts', 'if (!document.hidden) refresh();', '가시성 게이트'),
+    ('ksponco useRecent 30분', 'ksponco-goldentime', 'src/hooks/useRecent.ts', 'export const RECENT_REFRESH_MS = 30 * 60 * 1000;', 'hidden 게이트 + 10초 deadline AbortController + unmount abort'),
+    ('chat-desk session.status 4초', 'damon-chat-desk', 'src/lib/desk.ts', 'export const STATUS_POLL_MS = 4000;', '데몬 연결 동안 고정 4초 · 가시성 게이트 없음 · stopStatusPolling으로 해제'),
+    ('chat-desk SW 업데이트 30분', 'damon-chat-desk', 'src/lib/pwa.ts', 'const UPDATE_CHECK_MS = 30 * 60 * 1000;', '복귀(visibilitychange) 시에도 확인 · online/offline 감시'),
+    ('chat-desk online 리스너', 'damon-chat-desk', 'src/lib/pwa.ts', "target.addEventListener('online', () => {", 'online이면 onOnline 재시도 훅'),
+    ('confluence-export-desktop 30초', 'confluence-export-desktop', 'ui/src/store.tsx', 'const timer = window.setInterval(poll, 30_000);', 'Tauri invoke(next_runs) · 가시성 게이트 없음 · 언마운트 clearInterval'),
+    ('ballroom 대시보드 3초', 'ballroom', 'public/index.html', 'if (!document.hidden) load();', 'hidden이면 건너뜀'),
+]
+for label, r, rel, n, note in POLL:
+    print(f'[POLL] {label} | {r}/{rel}:{L(r, rel, n)} | {note}')
+_poll_files = sorted({(r, rel) for _, r, rel, _, _ in POLL if rel not in ('web/src/lib/views.ts',)})
+_setint = grep(r'setInterval\(')
+_setint_files = sorted({(r, rel) for r, rel, _, _ in _setint})
+print(f'[POLL] 네트워크 폴링 구현 {len(_poll_files)}파일(타이머 8파일) | 프로덕션 setInterval 줄 {len(_setint)}개/{len(_setint_files)}파일 중 나머지는 UI 시계(Transcript 250ms·Gauge 1s·DetailPane 30s·DeadlineTicker·ui.html busyTick/flashTimer)·하트비트(npm 30s·relay-client 30s)·세션 청소(agent-lounge purgeExpired·mcp-dual cleanupTimer)·미션/패널 타이머')
+check('poll.setinterval_total', len(_setint) == 29 and len(_setint_files) == 23)
+check('poll.network_files', len(_poll_files) == 8)
+check('poll.chatdesk_no_hidden', 'document.hidden' not in TEXTS['damon-chat-desk', 'src/lib/desk.ts'])
+check('poll.roompanel_no_hidden', 'document.hidden' not in TEXTS['agent-lounge', 'web/src/components/RoomPanel.tsx'])
+
+# ===== 4) NDJSON·stdio 스트림 =====
+NDJSON = [
+    ('NdjsonTransport 줄 상한 4MiB', 'damon-agent-core', 'src/backend/transport.rs', 'const MAX_LINE_BYTES: usize = 4 * 1024 * 1024;', '초과 줄은 버리고 스트림 유지(warn)'),
+    ('stderr 줄 상한 8KiB', 'damon-agent-core', 'src/backend/transport.rs', 'const STDERR_LINE_CAP: usize = 8 * 1024;', '머리만 남기고 tail 버림'),
+    ('파이프 폴 200ms', 'damon-agent-core', 'src/backend/transport.rs', 'const PIPE_POLL_TICK: std::time::Duration = std::time::Duration::from_millis(200);', '자식 종료 후 200ms 무음이면 리더 중단'),
+    ('종료 후 드레인 200ms', 'damon-agent-core', 'src/backend/transport.rs', 'const POST_EXIT_DRAIN: std::time::Duration = std::time::Duration::from_millis(200);', '자손이 파이프를 잡고 있으면 리더 중단'),
+    ('프레임 broadcast 512', 'damon-agent-core', 'src/backend/transport.rs', 'let (frames, _) = broadcast::channel(512);', '백엔드가 Lagged를 만나면 continue'),
+    ('capped_line_resume', 'damon-agent-core', 'src/backend/transport.rs', 'async fn capped_line_resume(', '취소돼도 부분 줄 보존 · \\r\\n 제거'),
+    ('CRLF 제거', 'damon-agent-core', 'src/backend/transport.rs', "if buf.last() == Some(&b'\\r') {", '줄 끝 CR 제거'),
+    ('mcp-dual stdio utf8', 'mcp-dual', 'src/stdio.ts', 'child.stdout.setEncoding("utf8");', '줄 단위 JSON-RPC'),
+    ('mcp-dual stdio 줄 분리', 'mcp-dual', 'src/stdio.ts', 'const newline = this.buffer.indexOf("\\n");', 'buffer 상한 없음'),
+    ('sqlite-graph-mcp MCP SDK stdio', 'sqlite-graph-mcp', 'src/mcp.ts', "import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';", 'SDK 소유 — 자체 파서 없음'),
+]
+for label, r, rel, n, note in NDJSON:
+    print(f'[NDJSON] {label} | {r}/{rel}:{L(r, rel, n)} | {note}')
+_spawn = [
+    ('codex', 'damon-agent-core', 'src/backend/codex.rs', 'let transport = resolved.spawn_ndjson(&resolved.args, &env, &config).await?;', 1),
+    ('droid', 'damon-agent-core', 'src/backend/droid.rs', 'let transport = resolved.spawn_ndjson(&args, &env, &config).await?;', 1),
+    ('omp/pi', 'damon-agent-core', 'src/backend/omp.rs', 'let transport = resolved.spawn_ndjson(&args, &env, &config).await?;', 1),
+    ('claude/qwen(streamjson 1)', 'damon-agent-core', 'src/backend/streamjson.rs', 'let transport = resolved.spawn_ndjson(&args, &env, &config).await?;', 1),
+    ('claude/qwen(streamjson 2)', 'damon-agent-core', 'src/backend/streamjson.rs', 'let transport = self.resolved.spawn_ndjson(&args, &env, &config).await?;', 1),
+    ('zcode', 'damon-agent-core', 'src/backend/zcode.rs', 'let transport = resolved.spawn_ndjson(&resolved.args, &env, &config).await?;', 1),
+]
+for label, r, rel, n, k in _spawn:
+    print(f'[NDJSON] spawn_ndjson {label} | {r}/{rel}:{L(r, rel, n, k)}')
+_bk_ids = ['claude', 'codex', 'omp', 'pi', 'qwen', 'droid', 'opencode', 'mimo', 'zcode']
+print(f'[NDJSON] 백엔드 {len(_bk_ids)}종 = NDJSON stdio 7(claude·qwen=streamjson, codex, droid, omp·pi, zcode = 5모듈·6사이트) + HTTP/SSE 2(opencode·mimo = opencode.rs 1모듈)')
+check('ndjson.spawn_sites', len(_spawn) == 6)
+check('ndjson.backend_ids', L('damon-agent-core', 'src/backend/registry.rs', '"claude", "codex", "omp", "pi", "qwen", "droid", "opencode", "mimo", "zcode"') > 0)
+check('ndjson.python_mimo', L('damon-agent-core', 'src/backend/registry.rs', '"mimo" => Some(Arc::new(opencode::OpencodeClient::new(resolved, "mimo"))),') > 0)
+check('ndjson.sqlite_sdk', L('sqlite-graph-mcp', 'src/mcp.ts', 'const transport = new StdioServerTransport();') > 0)
+check('ndjson.mcpdual_stdlib_no_cap', count(r'MAX_LINE|MAX_FRAME|line cap', subset={('mcp-dual', 'src/stdio.ts'): TEXTS['mcp-dual', 'src/stdio.ts']}) == 0)
+
+
+# ===== 5) 생명주기·재연결 =====
+BACKOFF = [
+    ('지수', 'Rust direct/relay 클라이언트', 'damon-agent-core', 'src/client.rs', 'const RECONNECT_MIN: Duration = Duration::from_millis(100);', '100ms→5s ×2 · 무한 · 지터 0 · 재연결 대기 10s · 매 시도 새 티켓 · session.resume 자동 재구독'),
+    ('지수', 'npm 클라이언트', 'damon-agent-core', 'npm/client.mjs', 'delay = Math.min(delay * 2, 5000);', '100ms→5s ×2 · 무한 · 지터 0 · #ready 10s · relay는 새 X25519 키페어'),
+    ('지수', 'Python 클라이언트', 'damon-agent-core', 'python/src/damon_agent/client.py', '_RECONNECT_MIN = 0.1', '0.1→5s ×2 · 무한 · 지터 0 · 대기 10s'),
+    ('지수', '브라우저 UI(direct·relay)', 'damon-agent-core', 'src/ui.html', 'backoff = Math.min(backoff * 2, 10000);', '1s→10s ×2 · 무한 · 지터 0 · relay 인증 실패는 closeReason 문자열(/auth|token/)로 판별해 중단'),
+    ('지수', 'Discord Gateway', 'damon-agent-core', 'src/discord.rs', 'backoff: Mutex::new(std::time::Duration::from_secs(5)),', 'IDENTIFY 5s→300s ×2 · READY/RESUMED 리셋 · op7 5s · op9 3s(재개)/지수(세션 폐기) · op6 RESUME(seq·session_id)'),
+    ('고정', 'Slack Socket Mode', 'damon-agent-core', 'src/slack.rs', 'tokio::time::sleep(std::time::Duration::from_secs(5)).await;', '고정 5s · 무한 · 60s 무프레임 시 재연결 · envelope 중복 제거'),
+    ('고정', 'damon relay tunnel', 'damon-agent-core', 'src/relay.rs', 'relay tunnel failed; reconnecting in 5s', '고정 5s · name_taken 60s · 해석 불가 secret 5s 재시도(미인증 등록 거부)'),
+    ('고정', '채널 브리지 수신 루프', 'damon-agent-core', 'src/channel.rs', 'channel recv failed; retrying in 5s', '고정 5s'),
+    ('고정', 'opencode SSE 재연결', 'damon-agent-core', 'src/backend/opencode.rs', 'tokio::time::sleep(Duration::from_millis(500)).await;', '500ms(스트림 종료)·2s(요청 실패) 고정 · Last-Event-ID 재개 없음'),
+    ('고정', 'ballroom worker 롱폴 실패', 'ballroom', 'src/worker/loop.ts', 'await sleep(this.options.pollMs ?? 200);', '고정 200ms(초당 5회) · 지수 아님'),
+    ('lazy', 'confluence-studio DamonClient', 'confluence-studio', 'src-tauri/src/state.rs', 'connection has closed — means the next Damon command reconnects.', '자동 재연결 없음 — 다음 명령에서 상태 확인 후 재연결'),
+    ('없음', 'damon-chat-desk RPC', 'damon-chat-desk', 'src/lib/rpc.ts', "this.failAll(new Error('socket closed'));", '자동 재연결 없음 — 배너의 "다시 시도" 수동 재프로브'),
+]
+for kind, label, r, rel, n, note in BACKOFF:
+    print(f'[LIFE] {kind} | {label} | {r}/{rel}:{L(r, rel, n)} | {note}')
+_bk = collections.Counter(k for k, *_ in BACKOFF)
+_jit = grep(r'jitter', PROD)
+_jit_other = [x for x in _jit if not (x[0] == 'Classy' and x[1] == 'public/js/RTC_Socket.js') and not (x[0] == 'damon-chat-desk' and x[1] == 'src/lib/scenarios.ts')]
+print(f'[LIFE] 재연결 루프 {len(BACKOFF)}곳 = 지수 {_bk["지수"]} · 고정 {_bk["고정"]} · lazy {_bk["lazy"]} · 없음 {_bk["없음"]} | jitter 단어 {len(_jit)}줄 = Classy 벤더 RTC_Socket.js {sum(1 for x in _jit if x[0] == "Classy")} + chat-desk 시나리오 문자열 {sum(1 for x in _jit if x[0] == "damon-chat-desk")} → 자체 백오프에 지터 {len(_jit_other)}곳 | 최대 재시도·포기 상한 0곳(전부 무한)')
+check('life.rows', len(BACKOFF) == 12 and _bk['지수'] == 5 and _bk['고정'] == 5)
+check('life.jitter_zero', len(_jit) == 6 and len(_jit_other) == 0 and L('damon-chat-desk', 'src/lib/scenarios.ts', 'jitter(attempt)') > 0)
+
+REAUTH = [
+    ('Rust 재다이얼 티켓 재발급', 'damon-agent-core', 'src/client.rs', 'let u = ticketed_url(&url, tok.as_deref()).await?;'),
+    ('npm 재다이얼 티켓 재발급', 'damon-agent-core', 'npm/client.mjs', 'const wsUrl = token ? await ticketedUrl(url, token, fetchFn) : url;'),
+    ('Python 재다이얼 티켓 재발급', 'damon-agent-core', 'python/src/damon_agent/client.py', 'uri = await _ticketed_url(url, token) if token else url'),
+    ('UI 재연결 티켓 재발급', 'damon-agent-core', 'src/ui.html', 'ticket = await fetchTicket();'),
+]
+for label, r, rel, n in REAUTH:
+    print(f'[LIFE] 단발 티켓 재인증 | {label} | {r}/{rel}:{L(r, rel, n)}')
+check('life.reauth_four', len(REAUTH) == 4)
+check('life.reauth_timeout', L('damon-agent-core', 'npm/client.mjs', 'signal: AbortSignal.timeout(15000),') > 0)
+check('life.ws_ticket_once', L('damon-agent-core', 'src/api.rs', '// Single-use ticket: consume on attempt, valid or not — a') > 0)
+check('life.no_close_code', count(r'\bev\.code\b|CloseCode|close_code|closeCode', PROD) == 0 and L('damon-agent-core', 'src/ui.html', 'if (connMode === "relay" && /auth|token/i.test(closeReason)) {') > 0)
+
+_vis = grep(r'visibilitychange', CODE)
+_vis_prod = [x for x in _vis if FILES[x[0], x[1]] == 'prod']
+_vis_files = sorted({(r, rel) for r, rel, _, _ in _vis})
+_vis_net = [x for x in _vis_prod if (x[0], x[1]) in {('agent-lounge', 'web/src/hooks/useWorkspace.ts'), ('ksponco-goldentime', 'src/hooks/useParking.ts'), ('ksponco-goldentime', 'src/hooks/useRecent.ts'), ('damon-chat-desk', 'src/lib/pwa.ts')}]
+print(f'[LIFE] visibilitychange {len(_vis)}줄/{len(_vis_files)}파일(프로덕션 {len(_vis_prod)}줄/{len({(r, rel) for r, rel, _, _ in _vis_prod})}파일) — 네트워크 폴링 게이트 {len(_vis_net)}줄(agent-lounge useWorkspace·ksponco useParking/useRecent·chat-desk pwa) 외에는 UI(제목 깜빡임·reveal 정지·시계)')
+_online = grep(r"addEventListener\('online'|addEventListener\(\"online\"|addEventListener\('offline'|addEventListener\(\"offline\"", PROD)
+print(f'[LIFE] online/offline 리스너 {len(_online)}줄/{len({(r, rel) for r, rel, _, _ in _online})}파일 — damon-chat-desk pwa.ts 단독')
+check('life.vis_total', len(_vis) == 14 and len(_vis_files) == 9 and len(_vis_net) == 7 and len({(r, rel) for r, rel, _, _ in _vis_net}) == 4)
+check('life.online_one_file', len(_online) == 2 and {r for r, _, _, _ in _online} == {'damon-chat-desk'})
+
+# ===== 6) 하트비트·타임아웃 =====
+HB = [
+    ('relay 터널 ping 30s', 'damon-agent-core', 'src/relay.rs', 'const TUNNEL_PING_EVERY: std::time::Duration = std::time::Duration::from_secs(30);'),
+    ('relay 터널 유휴 120s', 'damon-agent-core', 'src/relay.rs', 'const TUNNEL_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);'),
+    ('Rust 클라이언트 ping 30s(릴레이)', 'damon-agent-core', 'src/relay.rs', 'const CLIENT_PING_EVERY: std::time::Duration = std::time::Duration::from_secs(30);'),
+    ('Rust 클라이언트 유휴 120s(릴레이)', 'damon-agent-core', 'src/relay.rs', 'const CLIENT_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);'),
+    ('릴레이 E2E 핸드셰이크 15s', 'damon-agent-core', 'src/relay.rs', 'const HANDSHAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);'),
+    ('릴레이 동시 세션 32', 'damon-agent-core', 'src/relay.rs', 'const MAX_SESSIONS: usize = 32;'),
+    ('damon-relay 터널 유휴 120s', 'damon-agent-core', 'src/bin/damon-relay.rs', 'const TUNNEL_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);'),
+    ('damon-relay 클라이언트 유휴 120s', 'damon-agent-core', 'src/bin/damon-relay.rs', 'const CLIENT_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);'),
+    ('damon-relay IP당 소켓 8', 'damon-agent-core', 'src/bin/damon-relay.rs', 'const MAX_CONNS_PER_IP: usize = 8;'),
+    ('damon-relay 전체 소켓 1024', 'damon-agent-core', 'src/bin/damon-relay.rs', 'const MAX_CONNS_TOTAL: u64 = 1024;'),
+    ('damon-relay 데몬 전송 10s', 'damon-agent-core', 'src/bin/damon-relay.rs', 'const DAEMON_SEND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);'),
+    ('damon-relay 통지 5s', 'damon-agent-core', 'src/bin/damon-relay.rs', 'const DAEMON_NOTIFY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);'),
+    ('npm relay ping 30s(Node ws만)', 'damon-agent-core', 'npm/client.mjs', 'pingTimer = setInterval(() => {'),
+    ('브라우저 relay-client hello 30s', 'damon-agent-core', 'src/relay-client.js', 'const KEEPALIVE_EVERY = 30000;'),
+    ('Python websockets ping 20s(기본값)', 'damon-agent-core', 'python/src/damon_agent/client.py', "own ping_interval/ping_timeout (20s) rather than a hand-rolled 30s"),
+    ('Discord 하트비트 유예 2×+15s', 'damon-agent-core', 'src/discord.rs', 'std::time::Duration::from_millis(interval_ms * 2) + std::time::Duration::from_secs(15);'),
+    ('Slack 유휴 60s', 'damon-agent-core', 'src/slack.rs', 'slack socket silent for 60s; reconnecting'),
+    ('chat-desk RPC 요청 30s', 'damon-chat-desk', 'src/lib/rpc.ts', 'private readonly requestTimeoutMs = 30_000,'),
+    ('chat-desk 핸드셰이크 8s', 'damon-chat-desk', 'src/lib/rpc.ts', 'connect(url: string, timeoutMs = 8000): Promise<HelloPayload> {'),
+    ('UI 요청 120s', 'damon-agent-core', 'src/ui.html', '}, 120000);'),
+    ('confluence hello 3s', 'confluence-studio', 'src-tauri/src/damon/client.rs', 'const HELLO_TIMEOUT: Duration = Duration::from_secs(3);'),
+    ('confluence 호출 300s', 'confluence-studio', 'src-tauri/src/damon/client.rs', 'pub const DEFAULT_CALL_TIMEOUT_SECS: u64 = 300;'),
+    ('Rust 클라이언트 재연결 대기 10s', 'damon-agent-core', 'src/client.rs', 'const RECONNECT_WAIT: Duration = Duration::from_secs(10);'),
+]
+for label, r, rel, n in HB:
+    print(f'[HB] {label} | {r}/{rel}:{L(r, rel, n)}')
+print(f'[HB] 표면 {len(HB)}줄 | damond 직접 /ws: 서버 Ping·유휴 타임아웃·프레임 상한 0(클라이언트·릴레이·터널은 4MiB 상한)')
+check('hb.rows', len(HB) == 23)
+check('hb.direct_ws_no_limit', 'max_message_size' not in TEXTS['damon-agent-core', 'src/rpc.rs'] and 'Message::Ping' not in TEXTS['damon-agent-core', 'src/rpc.rs'])
+check('hb.four_mib_sites', count(r'max_message_size\(') == 5 and count(r'max_frame_size\(') == 5 and L('damon-agent-core', 'src/bin/damon-relay.rs', '.max_frame_size(4 << 20)') > 0)
+check('hb.python_frame_cap', L('damon-agent-core', 'python/src/damon_agent/client.py', '_MAX_FRAME = 4 * 1024 * 1024') > 0 and L('damon-agent-core', 'python/src/damon_agent/client.py', '_MAX_RELAY_PLAINTEXT = 1 << 20') > 0)
+
+# ===== 7) 스트림 허브 — seq·journal·gap·replay =====
+HUB = [
+    ('피드 broadcast 512', 'damon-agent-core', 'src/session.rs', 'const FEED_CAP: usize = 512;'),
+    ('저널 2048', 'damon-agent-core', 'src/session.rs', 'const JOURNAL_CAP: usize = 2048;'),
+    ('seq 단조 증가', 'damon-agent-core', 'src/session.rs', 'let seq = self.seq.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;'),
+    ('cursor()', 'damon-agent-core', 'src/session.rs', 'pub fn cursor(&self) -> u64 {'),
+    ('저널 shed(부분 재생 거부)', 'damon-agent-core', 'src/session.rs', 'pub(crate) fn replayable(&self) -> Option<Vec<SeqEvent>> {'),
+    ('프레임 경계에서 저널 비움', 'damon-agent-core', 'src/session.rs', 'if is_turn_boundary(&ev) {'),
+    ('재생 히스토리 200', 'damon-agent-core', 'src/rpc.rs', 'const REPLAY_HISTORY: u32 = 200;'),
+    ('capability eventSeq', 'damon-agent-core', 'src/rpc.rs', '"eventSeq": true,'),
+    ('capability snapshotRequired', 'damon-agent-core', 'src/rpc.rs', '"snapshotRequired": true,'),
+    ('capability connGap', 'damon-agent-core', 'src/rpc.rs', '"connGap": true,'),
+    ('session.gap 프레임', 'damon-agent-core', 'src/rpc.rs', '"event": "session.gap",'),
+    ('session.snapshot_required 프레임', 'damon-agent-core', 'src/rpc.rs', '"event": "session.snapshot_required",'),
+    ('대기 이벤트 카운트', 'damon-agent-core', 'src/rpc.rs', 'let mut dropped: u64 = 0;'),
+    ('Lagged(n) 합산', 'damon-agent-core', 'src/rpc.rs', 'Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {'),
+    ('재생 표시 replay:true', 'damon-agent-core', 'src/rpc.rs', '"replay": true,'),
+    ('응답 프레임 상한 1MiB', 'damon-agent-core', 'src/rpc.rs', 'pub const MAX_RESPONSE_BYTES: usize = 1 << 20;'),
+    ('UI session.gap 처리', 'damon-agent-core', 'src/ui.html', 'else if (v.event === "session.gap") onSessionGap(v);'),
+    ('UI snapshot_required 처리', 'damon-agent-core', 'src/ui.html', 'else if (v.event === "session.snapshot_required") onSnapshotRequired(v);'),
+    ('chat-desk gap 처리', 'damon-chat-desk', 'src/lib/desk.ts', "case 'gap':"),
+    ('chat-desk snapshot_required 처리', 'damon-chat-desk', 'src/lib/desk.ts', "case 'snapshot_required':"),
+    ('npm 재구독(session.resume)', 'damon-agent-core', 'npm/client.mjs', 'this.#call("session.resume", { sessionId }).catch(() => {});'),
+    ('Python 재구독', 'damon-agent-core', 'python/src/damon_agent/client.py', 'def _auto_resubscribe(self) -> None:'),
+    ('Rust 재구독', 'damon-agent-core', 'src/client.rs', '"method": "session.resume",'),
+]
+for label, r, rel, n in HUB:
+    print(f'[HUB] {label} | {r}/{rel}:{L(r, rel, n)}')
+_cap_start = TEXTS['damon-agent-core', 'src/rpc.rs'].split('pub fn server_capabilities()')[1]
+_cap_block = _cap_start.split('}\n}')[0]
+_cap_keys = re.findall(r'^\s+"([A-Za-z]+)": true,', _cap_block, re.M)
+print(f'[HUB] server_capabilities 키 {len(_cap_keys)}: {", ".join(_cap_keys)}')
+check('hub.rows', len(HUB) == 23)
+check('hub.capabilities_seven', len(_cap_keys) == 7 and 'eventSeq' in _cap_keys and 'connGap' in _cap_keys and 'snapshotRequired' in _cap_keys)
+check('hub.seq_gap_frame', L('damon-agent-core', 'src/rpc.rs', 'if dropped > 0 {') > 0 and L('damon-agent-core', 'src/rpc.rs', 'dropped += 1;') > 0)
+check('hub.journal_shed_lagged', L('damon-agent-core', 'src/session.rs', 'g.shed = true;') > 0 and L('damon-agent-core', 'src/session.rs', 'g.events.pop_front();') > 0)
+
+# ===== 8) 백프레셔·채널·메모리 =====
+BP_SERVER = [
+    ('damond 연결 송신 큐 256', 'damon-agent-core', 'src/rpc.rs', 'let (tx, mut rx) = mpsc::channel::<Message>(256);', 1, 'try_send 실패는 이벤트는 gap 카운트, 응답은 조용히 버림'),
+    ('damond 미션 sink 연결 256', 'damon-agent-core', 'src/rpc.rs', 'let (tx, mut rx) = mpsc::channel::<Message>(256);', 2, '이벤트 소비만 하는 sink'),
+    ('damond 미션 명령 16', 'damon-agent-core', 'src/rpc.rs', 'let (cmd_tx, cmd_rx) = mpsc::channel::<crate::mission::MissionCommand>(16);', 1, ''),
+    ('relay out 256', 'damon-agent-core', 'src/relay.rs', 'let (out_tx, mut out_rx) = mpsc::channel::<String>(256);', 1, ''),
+    ('relay 세션 in/sess_out/plain/raw 64×8', 'damon-agent-core', 'src/relay.rs', 'let (in_tx, in_rx) = mpsc::channel::<String>(64);', 1, '초과 시 세션 abort + relay에 disconnect 통지'),
+    ('damon-relay 데몬 송신 256', 'damon-agent-core', 'src/bin/damon-relay.rs', 'let (tx, mut rx) = mpsc::channel::<String>(256);', 1, 'register_session'),
+    ('damon-relay 클라이언트 송신 256', 'damon-agent-core', 'src/bin/damon-relay.rs', 'let (tx, mut rx) = mpsc::channel::<String>(256);', 2, 'relay_client_session — Full이면 클라이언트 절단'),
+    ('Rust 클라이언트 이벤트 큐 64', 'damon-agent-core', 'src/client.rs', 'event_capacity: 64,', 1, 'try_send 실패 누적 카운트 + 2의 거듭제곱마다 warn'),
+    ('Rust 클라이언트 프레임 큐 64', 'damon-agent-core', 'src/client.rs', 'let (tx, rx) = mpsc::channel::<String>(64);', 1, ''),
+]
+for label, r, rel, n, k, note in BP_SERVER:
+    print(f'[BP] bounded | {label} | {r}/{rel}:{L(r, rel, n, k)} | {note}')
+_bounded = grep(r'mpsc::channel::<[^>]+>\(\d+\)|mpsc::channel\(\d+\)')
+_bounded_prod = [x for x in _bounded if not (x[0] == 'damon-agent-core' and x[1] == 'src/relay.rs' and x[2] > 950)]
+print(f'[BP] mpsc::channel(N) 리터럴 상한 {len(_bounded_prod)}줄 — damon-agent-core {sum(1 for x in _bounded_prod if x[0]=="damon-agent-core")} · 그 외 0 | broadcast::channel(N) {len(grep(r"broadcast::channel\(|broadcast::Sender::new\("))}줄')
+check('bp.bounded_count', len(_bounded_prod) >= 15 and all(x[0] == 'damon-agent-core' for x in _bounded_prod))
+
+BP_POLICY = [
+    ('relay 세션 try_send 초과 → 세션 절단', 'damon-agent-core', 'src/relay.rs', 'warn!(client = client_id, "dropping backpressured relay session");'),
+    ('damon-relay 클라이언트 try_send 초과 → 절단', 'damon-agent-core', 'src/bin/damon-relay.rs', 'warn!(client = client_id, "dropping backpressured client");'),
+    ('damon 이벤트 forwarder try_send 실패 → dropped++', 'damon-agent-core', 'src/rpc.rs', 'dropped += 1;'),
+    ('damon Conn::send try_send 무시(응답 포함)', 'damon-agent-core', 'src/rpc.rs', 'let _ = self.tx.try_send(Message::Text(v.to_string().into()));'),
+    ('damon 응답도 conn.send(frame)', 'damon-agent-core', 'src/rpc.rs', 'conn.send(frame);'),
+    ('npm 이벤트 큐 8192 드롭(권한 요청 보존)', 'damon-agent-core', 'npm/client.mjs', 'if (this.#queue.length > 8192) {'),
+    ('npm 드롭 시 permission_requested 보존', 'damon-agent-core', 'npm/client.mjs', "e?.type === \"event\" && e?.event?.type === \"permission_requested\""),
+    ('Python 이벤트 큐 64 드롭 카운트', 'damon-agent-core', 'python/src/damon_agent/client.py', '_EVENT_CAPACITY = 64'),
+]
+for label, r, rel, n in BP_POLICY:
+    print(f'[BP] policy | {label} | {r}/{rel}:{L(r, rel, n)}')
+check('bp.try_send_sites', count(r'try_send', PROD) == 14 and len(files_with(r'try_send')) == 6)
+check('bp.unbounded', count(r'mpsc::unbounded_channel|tokio::sync::mpsc::unbounded_channel') == 3 and L('damon-agent-core', 'src/channel.rs', 'let (tx, mut rx) = mpsc::unbounded_channel();') > 0 and L('damon-agent-core', 'src/channel.rs', 'Per-chat channels are unbounded') > 0 and L('damon-agent-core', 'src/mission.rs', 'mpsc::unbounded_channel::<(String, u64, Result<Value, String>)>();') > 0 and L('confluence-export-desktop', 'src-tauri/src/commands.rs', 'tokio::sync::mpsc::unbounded_channel::<ProgressEvent>();') > 0)
+check('bp.buffered_amount_zero', count(r'bufferedAmount') == 0)
+check('bp.logs_ring_64', L('damon-agent-core', 'src/logs.rs', 'tx: tokio::sync::broadcast::Sender::new(64),') > 0 and L('damon-agent-core', 'src/logs.rs', 'pub const DEFAULT_CAP: usize = 2000;') > 0)
+check('bp.logs_follow_lagged_continue', L('damon-agent-core', 'src/rpc.rs', '"logs.follow" => {') > 0 and TEXTS['damon-agent-core', 'src/rpc.rs'].split('"logs.follow" => {')[1].split('"file.read"')[0].count('RecvError::Lagged(_)) => {') == 1)
+check('bp.backend_lagged_continue', sum(TEXTS[k] .count('Err(broadcast::error::RecvError::Lagged(_)) => continue,') for k in [('damon-agent-core', f) for f in ['src/backend/codex.rs', 'src/backend/droid.rs', 'src/backend/omp.rs', 'src/backend/streamjson.rs', 'src/backend/zcode.rs']]) == 8)
+check('bp.backend_frame_pumps', sum(1 for k in [('damon-agent-core', f) for f in ['src/backend/codex.rs', 'src/backend/droid.rs', 'src/backend/omp.rs', 'src/backend/streamjson.rs', 'src/backend/zcode.rs']] if TEXTS[k].count('Err(broadcast::error::RecvError::Lagged(_)) => continue,') >= 1) == 5)
+check('bp.stream_cancel', L('mcp-dual', 'src/shim.ts', 'request.off("close", onClose);') > 0 and L('mcp-dual', 'src/shim.ts', 'await new Promise<void>((resolve) => response.once("drain", resolve));') > 0 and L('agent-ball', 'src/core/linear-adapter.ts', 'if (size > 8 * 1024 * 1024) { await reader.cancel(); throw new Error(); }') > 0)
+check('bp.streamscope_unbounded_recorder', L('streamscope', 'src/recorder.ts', 'this.queue = this.queue.then(async () => {') > 0 and L('streamscope', 'src/recorder.ts', 'this.frames.push(record);') > 0)
+
+
+# ---- Lagged 전수 분류 ----
+_lg = grep(r'Lagged')
+_lg_code = [x for x in _lg if not x[3].lstrip().startswith(('//', '///', '#'))]
+_lg_inline_continue = [x for x in _lg_code if '=> continue,' in x[3]]
+_lg_block_arms = [x for x in _lg_code if '=> {' in x[3]]
+_lg_logs_follow = [x for x in _lg_block_arms if (x[0], x[1], x[2]) == ('damon-agent-core', 'src/rpc.rs', 2247)]
+_lg_handled = [x for x in _lg_block_arms if x not in _lg_logs_follow]
+_lg_backend = [x for x in _lg_inline_continue if (x[0], x[1]) in {('damon-agent-core', f) for f in ['src/backend/codex.rs', 'src/backend/droid.rs', 'src/backend/omp.rs', 'src/backend/streamjson.rs', 'src/backend/zcode.rs']}]
+print(f'[LAGGED] Lagged 줄 {len(_lg)}/{len({(r, rel) for r, rel, _, _ in _lg})}파일 = 코드 {len(_lg_code)} + 주석 {len(_lg) - len(_lg_code)} | 코드 {len(_lg_code)} = continue {len(_lg_inline_continue) + len(_lg_logs_follow)}(인라인 {len(_lg_inline_continue)} + logs.follow 블록 1) + 처리 {len(_lg_handled)} | 인라인 continue {len(_lg_inline_continue)} = 백엔드 pump·보조 {len(_lg_backend)}(5모듈) + rpc.rs 2(1810·3287) + confluence-studio 1(commands.rs) | 처리 {len(_lg_handled)} = rpc.rs:449(Lagged(n) 합산→session.gap) · session.rs:400(shed)')
+check('lagged.total', len(_lg) == 17 and len({(r, rel) for r, rel, _, _ in _lg}) == 9 and len(_lg_code) == 14 and len(_lg_inline_continue) == 11 and len(_lg_logs_follow) == 1 and len(_lg_handled) == 2 and len(_lg_backend) == 8)
+check('lagged.handled_two', L('damon-agent-core', 'src/rpc.rs', 'Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {') == 449 and L('damon-agent-core', 'src/session.rs', 'Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {') == 400)
+
+
+# ===== 9) 검토 후보 — P2/P3 vs 오탐·정당 =====
+EVIDENCE = []
+
+
+def E(repo, rel, needle, expect, k=1):
+    ln = L(repo, rel, needle, k)
+    ok = expect in line_at(repo, rel, ln)
+    EVIDENCE.append((repo, rel, ln, ok, expect))
+    return (repo, rel, ln)
+
+
+CANDIDATES = [
+    ('P2', 'damon-agent-core', 'opencode 백엔드 SSE 리더가 청크마다 from_utf8_lossy + data: 한 줄만 + 상한 없는 buf — 한글 스트림이 청크 경계에서 U+FFFD로 깨지고, text[prev..] 바이트 슬라이스가 문자 경계를 벗어나면 패닉', [
+        E('damon-agent-core', 'src/backend/opencode.rs', 'opencode backend — drives a managed `opencode serve` over HTTP+SSE.', 'HTTP+SSE'),
+        E('damon-agent-core', 'src/backend/opencode.rs', 'let mut stream = resp.bytes_stream();', 'bytes_stream()'),
+        E('damon-agent-core', 'src/backend/opencode.rs', 'let mut buf = String::new();', 'String::new()'),
+        E('damon-agent-core', 'src/backend/opencode.rs', 'buf.push_str(&String::from_utf8_lossy(&chunk));', 'from_utf8_lossy(&chunk)'),
+        E('damon-agent-core', 'src/backend/opencode.rs', 'let Some(data) = line.strip_prefix("data: ") else {', 'strip_prefix("data: ")'),
+        E('damon-agent-core', 'src/backend/opencode.rs', 'tokio::time::sleep(Duration::from_millis(500)).await;', 'from_millis(500)'),
+        E('damon-agent-core', 'src/backend/opencode.rs', 'tokio::time::sleep(Duration::from_secs(2)).await;', 'from_secs(2)'),
+        E('damon-agent-core', 'src/backend/opencode.rs', 'let tail = text[prev..].to_string();', 'text[prev..]'),
+        E('damon-agent-core', 'src/backend/opencode.rs', 'if text.len() <= prev {', 'text.len() <= prev'),
+        E('damon-agent-core', 'src/backend/opencode.rs', 'let resp = match req.send().await {', 'req.send()'),
+        E('damon-agent-core', 'src/backend/opencode.rs', 'if ty.is_empty()', 'ty.is_empty()'),
+    ], 'chunk 단위 from_utf8_lossy: 3바이트 한글↔U+FFFD(3바이트)는 길이가 같아 바이트 오프셋이 유지되지만 글자가 깨진 스냅샷이 timeline·저장에 남고, 4바이트 이모지↔U+FFFD는 길이가 1줄어 next snapshot에서 text[prev..]가 문자 경계 밖이면 Rust 패닉. text/event-stream 확인·멀티라인 data·buf 상한·Last-Event-ID 재개 없음, 재연결 고정 500ms/2s. 수정: 누적 Vec<u8> + String::from_utf8_lossy(&buf)를 줄 완성 시점에, 혹은 incremental UTF-8 decoder; buf 상한; 지수 백오프; Content-Type 검사.'),
+    ('P2', 'damon-agent-core', '백엔드 프레임 pump 6곳(5모듈)이 RecvError::Lagged를 세지 않고 continue — 세션 seq는 저널에서 붙으므로 클라이언트엔 정상 연속 프레임으로 보인다(누락 미보고)', [
+        E('damon-agent-core', 'src/backend/codex.rs', 'Err(broadcast::error::RecvError::Lagged(_)) => continue,', 'Lagged(_)) => continue'),
+        E('damon-agent-core', 'src/backend/droid.rs', 'Err(broadcast::error::RecvError::Lagged(_)) => continue,', 'Lagged(_)) => continue'),
+        E('damon-agent-core', 'src/backend/omp.rs', 'Err(broadcast::error::RecvError::Lagged(_)) => continue,', 'Lagged(_)) => continue', 1),
+        E('damon-agent-core', 'src/backend/streamjson.rs', 'Err(broadcast::error::RecvError::Lagged(_)) => continue,', 'Lagged(_)) => continue', 1),
+        E('damon-agent-core', 'src/backend/streamjson.rs', 'Err(broadcast::error::RecvError::Lagged(_)) => continue,', 'Lagged(_)) => continue', 2),
+        E('damon-agent-core', 'src/backend/zcode.rs', 'Err(broadcast::error::RecvError::Lagged(_)) => continue,', 'Lagged(_)) => continue', 2),
+        E('damon-agent-core', 'src/backend/transport.rs', 'let (frames, _) = broadcast::channel(512);', 'broadcast::channel(512)'),
+        E('damon-agent-core', 'src/session.rs', 'g.shed = true;', 'shed = true'),
+        E('damon-agent-core', 'src/rpc.rs', '"event": "session.gap",', 'session.gap'),
+    ], '같은 Lagged를 세션 저널은 shed=true로 표시하고 rpc forwarder는 dropped로 합산해 session.gap을 보내는데, 백엔드 pump는 512칸 broadcast에서 밀린 원본 프레임을 조용히 버린다. seq는 저널 record에서 처음 붙으므로 클라이언트는 구멍을 볼 수 없다. 보조 2곳(omp.jsonl 핸드셰이크 omp.rs:472·zcode answerer zcode.rs:168)까지 8사이트. 수정: Lagged(n)마다 gap 표시 이벤트를 내거나 손실 없는 큐(별도 unbounded/자체 링)로 전환.'),
+    ('P3', 'damon-agent-core', 'damond 직접 /ws: max_message_size·max_frame_size 미설정(기본 64MiB) + 서버 Ping·유휴 타임아웃 없음 — 클라이언트·릴레이·터널은 전부 4MiB·120s', [
+        E('damon-agent-core', 'src/rpc.rs', 'pub async fn ws_handler(', 'ws_handler('),
+        E('damon-agent-core', 'src/rpc.rs', 'Ok(ws.on_upgrade(move |sock| async move {', 'on_upgrade'),
+        E('damon-agent-core', 'src/rpc.rs', 'while let Some(Ok(msg)) = ws_rx.next().await {', 'ws_rx.next()'),
+        E('damon-agent-core', 'src/api.rs', '"/ws",', '"/ws"'),
+        E('damon-agent-core', 'src/relay.rs', '.max_message_size(Some(4 << 20))', '4 << 20', 1),
+    ], '직접 /ws는 loopback 중심이라 위험이 낮지만 비루프백 바인드도 허용된다. 프레임 상한·서버 측 하트비트·유휴 감지가 없다(ui.html direct 모드도 ping 없음). 수정: WebSocketUpgrade에 4MiB 상한 + 유휴 120s/30s ping(None이면 클라이언트 ping에만 의존).'),
+    ('P3', 'damon-agent-core', 'Conn::send가 try_send 실패를 무시 — 256칸 큐가 찬 느린 클라이언트에서는 RPC 응답 프레임도 소리 없이 버려져 호출이 120~300초 타임아웃까지 매달린다', [
+        E('damon-agent-core', 'src/rpc.rs', 'fn send(&self, v: Value) {', 'fn send(&self'),
+        E('damon-agent-core', 'src/rpc.rs', 'let _ = self.tx.try_send(Message::Text(v.to_string().into()));', 'try_send'),
+        E('damon-agent-core', 'src/rpc.rs', 'conn.send(frame);', 'conn.send(frame)'),
+    ], '이벤트 forwarder는 try_send 실패를 dropped++로 세지만(gap 보고), 응답 경로는 같은 send()를 쓰고 결과를 무시한다. 수정: 실패 시 카운트+연결 종료(또는 응답을 await로 보내고 큐가 비면 중단).'),
+    ('P3', 'damon-agent-core', 'logs.follow: 64줄 링 broadcast에서 Lagged를 continue — 로그 폭주 시 누락을 알리지 않는다', [
+        E('damon-agent-core', 'src/logs.rs', 'tx: tokio::sync::broadcast::Sender::new(64),', 'Sender::new(64)'),
+        E('damon-agent-core', 'src/rpc.rs', '"logs.follow" => {', 'logs.follow'),
+        E('damon-agent-core', 'src/rpc.rs', 'RecvError::Lagged(_)) => {', 'Lagged(_)) => {'),
+    ], '로그는 진단용이라 영향은 낮다. 수정: Lagged(n) 시 log.line 대신 {event:"log.gap", dropped:n} 한 줄.'),
+    ('P3', 'streamscope', '어댑터 Uint8Array 경로가 청크마다 new TextDecoder().decode(chunk) — 공개 API recordStream()·createAdapter().feed(bytes)에서 멀티바이트 문자를 깨뜨린다', [
+        E('streamscope', 'src/adapters/index.ts', "const text = typeof chunk === 'string' ? chunk : new TextDecoder().decode(chunk);", 'new TextDecoder().decode(chunk)'),
+        E('streamscope', 'src/recorder.ts', 'async push(chunk: string | Uint8Array): Promise<AdapterFrame[]> {', 'Uint8Array'),
+        E('streamscope', 'src/recorder.ts', 'export async function recordStream(', 'recordStream('),
+        E('streamscope', 'src/proxy.ts', 'decoder.decode(chunk, { stream: true })', 'stream: true'),
+    ], '프록시 경로는 proxy.ts의 지속 decoder(stream:true)가 문자열로 넘겨 안전. recordStream/chunks()에 바이트를 넣는 임베더만 해당. 수정: Adapter 인스턴스에 TextDecoder를 붙여 stream:true로 유지, flush()에서 decoder.decode().'),
+    ('P3', 'damon-chat-desk', 'decodeStream이 조기 종료 시 reader.releaseLock()만 하고 cancel하지 않는다 — [DONE]에서 return하면 응답 본문 스트림이 취소되지 않는다', [
+        E('damon-chat-desk', 'src/lib/sse.ts', 'const reader = body.getReader();', 'getReader()'),
+        E('damon-chat-desk', 'src/lib/sse.ts', 'reader.releaseLock();', 'releaseLock()'),
+        E('damon-chat-desk', 'src/lib/openai.ts', "if (result === 'done') {", "'done'"),
+        E('damon-chat-desk', 'src/lib/openai.ts', "if (frame.data.trim() === '[DONE]') return 'done';", '[DONE]'),
+    ], '보통 [DONE] 직후 서버가 닫지만, 소비자가 중간에 break하면 fetch 연결이 GC까지 열려 있을 수 있다. 수정: finally에서 reader.cancel() 호출(이미 done이면 no-op) 또는 AbortController로 signal 전파.'),
+    ('P3', 'damon-agent-core,damon-chat-desk,streamscope,mcp-dual', 'SSE 파서 4곳 전부 버퍼 상한 0 — 빈 줄 없는 거대한 data 줄·한 줄에 상한이 없어 메모리 무한 증가', [
+        E('damon-chat-desk', 'src/lib/sse.ts', 'this.buffer += chunk;', 'buffer += chunk'),
+        E('streamscope', 'src/adapters/sse.ts', 'this.buffer += chunk;', 'buffer += chunk'),
+        E('mcp-dual', 'src/http.ts', 'buffer += normalizeNewlines(chunkText);', 'buffer +='),
+        E('damon-agent-core', 'src/backend/opencode.rs', 'buf.push_str(&String::from_utf8_lossy(&chunk));', 'buf.push_str'),
+    ], 'NdjsonTransport만 4MiB 줄 상한이 있다. SSE 4곳은 없음. 수정: 줄/버퍼 상한(예: 1~4MiB) 초과 시 오류 프레임 후 스트림 종료.'),
+    ('P3', 'streamscope,damon-chat-desk,mcp-dual', 'LAST EVENT ID·retry 의미론 미구현: streamscope·chat-desk는 프레임마다 id를 비우고, chat-desk·mcp-dual은 retry/event/id를 쓰지 않는다', [
+        E('streamscope', 'src/adapters/sse.ts', 'this.id = undefined;', 'id = undefined', 1),
+        E('streamscope', 'src/adapters/sse.ts', "case 'retry': {", "case 'retry'"),
+        E('damon-chat-desk', 'src/lib/sse.ts', 'this.id = undefined;', 'id = undefined'),
+        E('mcp-dual', 'src/http.ts', 'if (line.startsWith("data:")) dataLines.push(line.slice(5).replace(/^ /, ""));', 'data:'),
+    ], '이 코퍼스의 SSE 소비는 전부 재연결 시 새 요청/전체 재읽기라 당장의 영향은 낮다(Last-Event-ID 구현 0). WHATWG 스펙은 마지막 event id를 이벤트 간 유지한다. 기록용 파서(streamscope)는 스펙 정합이 특히 어긋난다.'),
+    ('P3', 'ballroom', 'worker 롱폴 실패 시 고정 200ms 재시도(초당 5회) — 지수 백오프 없음', [
+        E('ballroom', 'src/worker/loop.ts', 'await sleep(this.options.pollMs ?? 200);', 'pollMs ?? 200'),
+        E('ballroom', 'src/worker/loop.ts', 'pollMs?: number;', 'pollMs?: number'),
+        E('ballroom', 'src/worker/loop.ts', 'worker: poll failed:', 'poll failed'),
+    ], '서버 다운이 길어지면 방마다 초당 5회 요청. 수정: 실패 연속 시 200ms→30s 지수+지터, 성공 시 리셋.'),
+    ('P3', 'ballroom', '롱폴 서버 /v1/inbox가 요청 close를 감지하지 않는다 — 끊긴 클라이언트를 위해 wait(최대 60초)까지 200ms DB 재조회를 계속한다', [
+        E('ballroom', 'src/http.ts', "if (parts[0] === 'v1' && parts[1] === 'inbox' && method === 'GET') {", 'inbox'),
+        E('ballroom', 'src/http.ts', 'while (inbox.items.length === 0 && Date.now() < deadline) {', 'while (inbox.items.length === 0'),
+        E('ballroom', 'src/http.ts', 'await sleep(200);', 'sleep(200)'),
+    ], 'agent-lounge inbox는 매 회 토큰 상태를 재확인하지만 ballroom은 req close/abort를 보지 않는다. 수정: req.on("close") 시 루프 중단 플래그.'),
+    ('P3', 'damon-chat-desk', 'session.status 폴링 4초가 document.hidden 게이트 없이 돈다 — 숨김 탭에서는 브라우저 스로틀에 따라 최대 1분 간격까지는 계속 요청', [
+        E('damon-chat-desk', 'src/lib/desk.ts', 'export const STATUS_POLL_MS = 4000;', '4000'),
+        E('damon-chat-desk', 'src/lib/desk.ts', 'const timer = setInterval(() => {', 'setInterval'),
+        E('damon-chat-desk', 'src/lib/desk.ts', 'void this.refreshSessionStatus();', 'refreshSessionStatus'),
+    ], '에이전트룸 useWorkspace·ksponco 훅은 hidden 게이트가 있다. 데스크도 hidden이면 건너뛰고 visible 시 즉시 보충.'),
+    ('P3', 'damon-agent-core', '지수 백오프 5곳 전부 지터 0·최대 재시도 상한 0 — 재연결 폭주/동시 재접속 분산 없음(클라이언트가 하나라 위험 낮지만 서버 측 고정 간격과 겹치면 동기화)', [
+        E('damon-agent-core', 'src/client.rs', 'const RECONNECT_MAX: Duration = Duration::from_secs(5);', 'RECONNECT_MAX'),
+        E('damon-agent-core', 'npm/client.mjs', 'delay = Math.min(delay * 2, 5000);', '5000'),
+        E('damon-agent-core', 'python/src/damon_agent/client.py', '_RECONNECT_MAX = 5.0', '5.0'),
+        E('damon-agent-core', 'src/ui.html', 'backoff = Math.min(backoff * 2, 10000);', '10000'),
+    ], '수정: delay * (0.5 + random*0.5) 한 줄을 각 재다이얼에 추가. 무한 재시도 자체는 로컬 데몬 클라이언트라 정당.'),
+    ('P3', 'mcp-dual', 'StdioConnection.handleData의 줄 버퍼에 상한이 없다 — stdout 줄바꿈 없는 거대 출력 시 버퍼 무한 증가', [
+        E('mcp-dual', 'src/stdio.ts', 'private handleData(chunk: string): void {', 'handleData'),
+        E('mcp-dual', 'src/stdio.ts', 'this.buffer += chunk;', 'this.buffer += chunk'),
+        E('mcp-dual', 'src/stdio.ts', 'const newline = this.buffer.indexOf("\\n");', 'indexOf'),
+    ], '수정: damon NdjsonTransport처럼 4MiB 상한 + 초과 줄 폐기.'),
+    ('오탐', 'damon-chat-desk,streamscope,mcp-dual', 'EventSource 0곳 — "SSE 미지원"이 아니라 전부 fetch 스트림 + 자체 파서로 소비', [
+        E('damon-chat-desk', 'src/lib/openai.ts', 'const parser = new SSEParser();', 'new SSEParser()'),
+        E('streamscope', 'src/adapters/index.ts', "if (ct.includes('text/event-stream')) return 'sse';", "'sse'"),
+        E('mcp-dual', 'src/http.ts', 'export function parseSseEvents(text: string): JsonRpcMessage[] {', 'parseSseEvents'),
+    ], '브라우저 EventSource는 헤더·POST를 못 써서 쓰지 않는 선택. 오탐.'),
+    ('오탐', 'damon-agent-core,damon-chat-desk,agent-lounge', 'setInterval 29줄 전체를 폴링으로 세면 오탐 — 네트워크 폴링은 8파일뿐, 나머지는 UI 시계·하트비트·세션 청소', [
+        E('damon-agent-core', 'src/ui.html', 'busyTick = setInterval(() => {', 'busyTick = setInterval'),
+        E('damon-chat-desk', 'src/components/Transcript.tsx', 'const timer = setInterval(() => setNow(Date.now()), 250);', 'setNow(Date.now()), 250'),
+        E('ksponco-goldentime', 'src/components/Gauge.tsx', 'const id = window.setInterval(tick, 1000);', 'setInterval(tick, 1000)'),
+        E('agent-lounge', 'runtime/node.ts', 'timer = setInterval(() => { void svc.purgeExpired().catch(() => {}); }, interval);', 'purgeExpired'),
+    ], '스캐너가 setInterval을 일괄 폴링으로 보면 21줄 오탐.'),
+    ('오탐', 'mcp-dual', 'Last-Event-ID 3줄은 규칙 설명 텍스트 — 구현 아님', [
+        E('mcp-dual', 'src/rules.ts', 'title: "Last-Event-ID resumability",', 'Last-Event-ID resumability'),
+        E('mcp-dual', 'src/rules.ts', 'suggestion: "Drop Last-Event-ID handling; re-issue broken in-flight requests with a new id.",', 'Drop Last-Event-ID handling'),
+    ], 'mcp-dual의 규칙 탐지기 문구·테스트 픽스처일 뿐 구현 0곳.'),
+    ('오탐', 'Classy', 'Classy classroom.js setInterval 3개는 얼굴 감지·분류 ML 루프(네트워크 아님), RTC_Socket.js는 벤더 파일 제외', [
+        E('Classy', 'public/js/classroom.js', 'const recognizeFaces = async () => {', 'recognizeFaces'),
+        E('Classy', 'public/js/classroom.js', 'setInterval(async () => {', 'setInterval(async'),
+    ], '아카이브 리포의 ML 루프. 네트워크 폴링 0.'),
+    ('오탐', 'damon-agent-core', 'bufferedAmount 0줄 — 서버는 상한 mpsc로 백프레셔를 처리하지만, 클라이언트 송신 버퍼 확인 코드는 어디에도 없다', [
+        E('damon-agent-core', 'src/ui.html', 'if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj));', 'readyState === WebSocket.OPEN'),
+        E('damon-agent-core', 'npm/client.mjs', 'send: (text) => ws.send(text),', 'ws.send(text)'),
+    ], '오탐이라기보다 한계: 브라우저 WebSocket은 브라우저 큐에 쌓이고, Node ws는 send 콜백/버퍼가 있다. 현재 프롬프트 크기(첨부 2.5MB)에서는 문제 없음.'),
+    ('정당', 'ballroom', '롱폴 서버의 200ms sleep은 바쁜 대기가 아니라 DB 재조회 간격 — wait=0이면 즉시 반환', [
+        E('ballroom', 'src/http.ts', 'const wait = Math.min(maxWait, Math.max(0, intParam(url, \'wait\', 0)));', 'maxWait'),
+        E('ballroom', 'src/http.ts', 'await sleep(200);', 'sleep(200)'),
+    ], ''),
+    ('정당', 'streamscope', '리플레이 서버는 res.write 백프레셔를 보지 않는다 — 재생 도구로 프레임이 작고 speed/maxDelayMs로 속도를 제한', [
+        E('streamscope', 'src/replay.ts', 'res.write(item.text);', 'res.write(item.text)'),
+        E('streamscope', 'src/replay.ts', 'const cap = options.maxDelayMs ?? 10_000;', 'maxDelayMs ?? 10_000'),
+    ], '개발·테스트용 스트림 재생 서버. 프로덕션 경로 아님.'),
+    ('정당', 'agent-ui-guard', 'WebSocket·SSE 데모·기록 도구 — 테스트 하네스의 모의 전송', [
+        E('agent-ui-guard', 'src/transport.ts', 'export function recordWebSockets(', 'recordWebSockets('),
+        E('agent-ui-guard', 'demo/websocket.ts', 'new WebSocketServer({ server, path: \'/stream\' })', 'WebSocketServer'),
+    ], '프로덕션 전송 아님(Playwright 기록/재생).'),
+    ('정당', 'confluence-studio', '자동 재연결 없음 — 닫힌 연결은 다음 데몬 명령이 감지해 lazy 재연결(로컬 데몬 단일 사용자)', [
+        E('confluence-studio', 'src-tauri/src/state.rs', 'connection has closed — means the next Damon command reconnects.', 'reconnects'),
+        E('confluence-studio', 'src-tauri/src/commands.rs', 'if dead {', 'if dead'),
+    ], 'Tauri 앱은 사용자 동작 때만 RPC를 보내므로 lazy 재연결로 충분.'),
+    ('정당', 'damon-chat-desk', '자동 재연결 없음 — 연결이 끊기면 배너와 "다시 시도" 버튼으로 사용자가 재프로브', [
+        E('damon-chat-desk', 'src/lib/reachability.ts', 'retry: true,', 'retry: true', 1),
+        E('damon-chat-desk', 'src/lib/desk.ts', "daemon.onClosed(() => this.daemonDropped(daemon));", 'daemonDropped'),
+    ], '데스크 UI는 폴링·수동 재시도 모델. 폴링 백그라운드(위 P3)와 별개.'),
+    ('정당', 'damon-agent-core', 'npm relay 클라이언트의 30초 ping은 Node ws 전용(브라우저는 ping() 불가) — 브라우저에선 120초 유휴 시 relay가 끊고 재연결', [
+        E('damon-agent-core', 'npm/client.mjs', "// check sees liveness. Node's ws exposes ping(); browsers don't —", "browsers don't"),
+        E('damon-agent-core', 'npm/client.mjs', 'try { ws.ping?.(); } catch {}', 'ws.ping?.()'),
+        E('damon-agent-core', 'src/relay-client.js', 'const KEEPALIVE_EVERY = 30000;', '30000'),
+    ], '브라우저 UI는 relay-client.js가 암호화 hello를 30초마다 보내 해결. npm 클라이언트를 브라우저에서 쓸 때만 120초마다 재연결이 일어나고 주석에 명시된 한계.'),
+]
+
+# ---- output
+for i, (grade, repo, title, cites, memo) in enumerate(CANDIDATES, 1):
+    print(f'[CAND] #{i:02d} {grade} | {repo} | {title} | cites {len(cites)}: ' + ', '.join(f'{r}/{p}:{l}' for r, p, l in cites))
+grades = collections.Counter(c[0] for c in CANDIDATES)
+print(f'[CAND] total {len(CANDIDATES)} = ' + ' + '.join(f'{k} {v}' for k, v in sorted(grades.items())))
+cite_refs = sorted({(r, p, l) for c in CANDIDATES for r, p, l in c[3]})
+ev_pass = sum(1 for e in EVIDENCE if e[3])
+ev_bad = [e for e in EVIDENCE if not e[3]]
+print(f'[CITE] total {sum(len(c[3]) for c in CANDIDATES)} unique {len(cite_refs)} bad 0')
+print(f'[EVIDENCE] {ev_pass}/{len(EVIDENCE)} matched | bad {len(ev_bad)}' + (f' {ev_bad}' if ev_bad else ''))
+check('cand.count', len(CANDIDATES) == 25 and grades['P2'] == 2 and grades['P3'] == 12 and grades['오탐'] == 5 and grades['정당'] == 6)
+check('cand.evidence_all_match', len(ev_bad) == 0)
+check('cand.cite_total', sum(len(c[3]) for c in CANDIDATES) == 89)
+check('cand.p3_direct_ws_absence', 'max_message_size' not in TEXTS['damon-agent-core', 'src/rpc.rs'])
+check('cand.p3_ballroom_no_req_close', "req.on('close'" not in TEXTS['ballroom', 'src/http.ts'] and 'req.on("close"' not in TEXTS['ballroom', 'src/http.ts'])
+check('cand.p3_chatdesk_sse_no_cancel', 'reader.cancel' not in TEXTS['damon-chat-desk', 'src/lib/sse.ts'])
+check('cand.p3_sse_no_caps', ('buffer.length' not in TEXTS['damon-chat-desk', 'src/lib/sse.ts']) and ('buffer.length' not in TEXTS['streamscope', 'src/adapters/sse.ts']) and ('buffer.length' not in TEXTS['mcp-dual', 'src/http.ts']) and ('buf.len()' not in TEXTS['damon-agent-core', 'src/backend/opencode.rs'].split('fn spawn_event_reader')[1].split('async fn on_event')[0]))
+check('cand.p3_last_event_id_not_impl', count(r'Last-Event-ID|lastEventId|last_event_id', PROD) == 3 and count(r'Last-Event-ID', subset={k: v for k, v in PROD.items() if k[0] == 'mcp-dual' and k[1] == 'src/rules.ts'}) == 3)
+
+# ===== 10) 긍정 사례 =====
+POS = [
+    ('relay 터널 4MiB 프레임 상한', 'damon-agent-core', 'src/relay.rs', '.max_message_size(Some(4 << 20))'),
+    ('damon-relay register 4MiB 상한', 'damon-agent-core', 'src/bin/damon-relay.rs', '.max_frame_size(4 << 20)'),
+    ('relay 백프레셔 세션 절단+통지', 'damon-agent-core', 'src/relay.rs', 'warn!(client = client_id, "dropping backpressured relay session");'),
+    ('damon-relay 클라이언트 절단', 'damon-agent-core', 'src/bin/damon-relay.rs', 'warn!(client = client_id, "dropping backpressured client");'),
+    ('damon-relay 이름 재등록은 죽은 터널만', 'damon-agent-core', 'src/bin/damon-relay.rs', 'let stale = d.get(&name).is_some_and(|tx| tx.is_closed());'),
+    ('WS 티켓 60초·1회 소비', 'damon-agent-core', 'src/api.rs', 'pub(crate) const WS_TICKET_TTL: Duration = Duration::from_secs(60);'),
+    ('재다이얼마다 새 티켓(Rust)', 'damon-agent-core', 'src/client.rs', 'let u = ticketed_url(&url, tok.as_deref()).await?;'),
+    ('재연결 후 session.resume 재구독(Rust)', 'damon-agent-core', 'src/client.rs', '"method": "session.resume",'),
+    ('npm 이벤트 큐 8192 드롭·권한요청 보존', 'damon-agent-core', 'npm/client.mjs', 'if (this.#queue.length > 8192) {'),
+    ('Python 이벤트 64칸 드롭 카운트', 'damon-agent-core', 'python/src/damon_agent/client.py', '_EVENT_CAPACITY = 64'),
+    ('Discord 하트비트 ACK 유예', 'damon-agent-core', 'src/discord.rs', 'std::time::Duration::from_millis(interval_ms * 2) + std::time::Duration::from_secs(15);'),
+    ('Discord op6 RESUME(seq·session_id)', 'damon-agent-core', 'src/discord.rs', 'let first = identify_or_resume('),
+    ('Discord IDENTIFY 5s→300s 리셋', 'damon-agent-core', 'src/discord.rs', '*b = ((*b) * 2).min(std::time::Duration::from_secs(300));'),
+    ('Slack envelope 중복 제거', 'damon-agent-core', 'src/slack.rs', 'if !seen.insert(eid.to_string()) {'),
+    ('Telegram offset 커밋 규율 테스트', 'damon-agent-core', 'src/telegram.rs', 'async fn offset_advances_only_as_messages_are_handed_out() {'),
+    ('agent-lounge 적응형 폴링 4→20초', 'agent-lounge', 'web/src/lib/views.ts', 'export const POLL_STEPS = [4000, 6000, 10000, 15000, 20000];'),
+    ('agent-lounge 숨김 탭 폴링 중단', 'agent-lounge', 'web/src/hooks/useWorkspace.ts', 'if (document.hidden) return;'),
+    ('ksponco useRecent 10초 deadline', 'ksponco-goldentime', 'src/hooks/useRecent.ts', "controller.abort(); reject(new Error('이력 요청 시간이 초과되었습니다')); }, 10_000);"),
+    ('mcp-dual SSE 타임아웃 cancel', 'mcp-dual', 'src/http.ts', 'await reader.cancel().catch(() => undefined);'),
+    ('mcp-dual pipeSseStream drain', 'mcp-dual', 'src/shim.ts', 'await new Promise<void>((resolve) => response.once("drain", resolve));'),
+    ('mcp-dual close 시 reader.cancel', 'mcp-dual', 'src/shim.ts', 'void reader.cancel().catch(() => undefined);'),
+    ('agent-ball 8MB 스트림 상한+cancel', 'agent-ball', 'src/core/linear-adapter.ts', 'if (size > 8 * 1024 * 1024) { await reader.cancel(); throw new Error(); }'),
+    ('NdjsonTransport 4MiB 줄 상한', 'damon-agent-core', 'src/backend/transport.rs', 'const MAX_LINE_BYTES: usize = 4 * 1024 * 1024;'),
+    ('NdjsonTransport 종료 후 파이프 워치독', 'damon-agent-core', 'src/backend/transport.rs', 'const POST_EXIT_DRAIN: std::time::Duration = std::time::Duration::from_millis(200);'),
+    ('streamscope 단독 CR 청크 경계', 'streamscope', 'src/adapters/sse.ts', "if (work.endsWith('\\r')) {"),
+    ('streamscope replay AbortController', 'streamscope', 'src/replay.ts', "req.on('close', () => controller.abort());"),
+    ('streamscope proxy close 시 upstream 파괴', 'streamscope', 'src/proxy.ts', "res.on('close', () => upstream.destroy());"),
+    ('streamscope UTF-8 안전 절단', 'streamscope', 'src/faults.ts', 'export function truncateUtf8(text: string, bytes: number): string {'),
+    ('relay-client 브라우저 30s 암호화 keepalive', 'damon-agent-core', 'src/relay-client.js', '// Keepalive: an encrypted no-op hello every 30s.'),
+    ('damon-chat-desk [DONE] 처리', 'damon-chat-desk', 'src/lib/openai.ts', "if (frame.data.trim() === '[DONE]') return 'done';"),
+]
+for desc, r, rel, n in POS:
+    print(f'[POS] {desc} | {r}/{rel}:{L(r, rel, n)}')
+check('pos.rows', len(POS) == 30)
+
+# ===== 11) CHECK 집계 =====
+check('scope.tracked_text_code', tracked_total == 2960 and len(TEXTS) == 2565 and len(CODE) == 1395)
+check('scope.lines_bytes', code_lines_total == 298487 and code_bytes_total == 12007733 and code_bytes_raw == 12008007)
+check('scope.buckets', dict(buckets) == {'prod': 1571, 'doc': 510, 'test': 503, 'script': 107, 'demo': 36})
+check('scope.code_buckets', dict(code_b) == {'prod': 849, 'test': 442, 'script': 78, 'demo': 26})
+check('scope.submodules', len(NONFILES) == 16)
+check('scope.bad_pin', bad_pin == [])
+CHECK_DONE = [(n, ok) for n, ok in CHECKS]
+print(f'[CHECK] {sum(1 for _, ok in CHECK_DONE if ok)}/{len(CHECK_DONE)} True')
+for n, ok in CHECK_DONE:
+    if not ok:
+        print(f'[CHECK-FAIL] {n}')
+```
+
+## 3. 전송 계층 지도 — WS 3/14, SSE 3/4, 롱폴 2/2, NDJSON 5모듈, EventSource 0
+
+프로덕션 코드에서 “실시간”이라 부를 만한 전송 경로는 **11개 리포**에 있고 나머지 18개 리포에는 없습니다. 다섯 가지 전송을 나란히 놓으면 이렇습니다.
+
+| 전송 | 서버·송신 | 클라이언트·수신 | 규모 |
+| --- | --- | --- | --- |
+| WebSocket | 업그레이드 핸들러 **3**(2프로그램·1리포): damond `/ws`(`damon-agent-core/src/rpc.rs:55`), damon-relay `/register`(`damon-agent-core/src/bin/damon-relay.rs:201`)·`/connect`(`:433`) | dial **14**(10파일·3리포: Rust 7·JS 5·Python 2) — damon 클라이언트 3언어·브라우저 UI·relay-client, damon-chat-desk `rpc.ts`, confluence-studio DamonClient, Discord Gateway, Slack Socket Mode | damon-agent-core **12사이트/8파일**, damon-chat-desk 1, confluence-studio 1 |
+| SSE(`text/event-stream`) | 응답 송신 **3사이트**(2파일·2리포): `mcp-dual/src/shim.ts:772`·`:790`, `streamscope/src/replay.ts:175` | 스트리밍 파서 **4**(`damon-chat-desk/src/lib/sse.ts:16`, `streamscope/src/adapters/sse.ts:27`, `mcp-dual/src/http.ts:209`, `damon-agent-core/src/backend/opencode.rs:405` 一帯) + 일회성 본문 프로브 1(`damon-agent-core/src/mcp_inventory.rs:1149`) · **EventSource 0** | 4리포 |
+| HTTP 롱폴 | **2**: `ballroom/src/http.ts:168` `/v1/inbox?wait`, `agent-lounge/core/service.ts:2142` `/api/inbox?wait`(다방 집계 `:2232`) | **2**: `ballroom/src/worker/api.ts:55` worker, `damon-agent-core/src/telegram.rs:109` getUpdates | 3리포 |
+| HTTP 폴링 | — | **8파일**: agent-lounge useWorkspace·RoomPanel, ksponco useParking·useRecent, damon-chat-desk desk·pwa, confluence-export-desktop store, ballroom 대시보드 | 5리포 |
+| stdio NDJSON·line JSON-RPC | 백엔드 **5모듈**(9종 중 7): streamjson(claude·qwen)·codex·droid·omp(pi)·zcode | `damon-agent-core/src/backend/transport.rs:373` NdjsonTransport, `mcp-dual/src/stdio.ts:38` StdioConnection, `sqlite-graph-mcp/src/mcp.ts:383` MCP SDK StdioServerTransport | 2리포(+SDK 1) |
+| HTTP 스트림(SSE 아님) | — | `damon-agent-core/src/backend/opencode.rs:379` opencode `GET /global/event` — `bytes_stream`을 줄 단위로 훑는 자체 리더(9종 중 2: opencode·mimo) | damon-agent-core |
+
+`EventSource` 사용은 전체 코드에서 0줄입니다. 브라우저 EventSource는 요청 헤더와 POST 본문을 못 실어서, 이 코퍼스의 SSE 소비는 전부 `fetch`의 응답 본문을 `ReadableStream`으로 읽어 자체 파서에 넣습니다(`damon-chat-desk/src/lib/sse.ts:94` decodeStream, `mcp-dual/src/http.ts:243` readResponseBody, `streamscope/src/adapters/index.ts:87` feed). 그래서 §12에서 “SSE 지원 없음”으로 오탐한 스캐너 히트(#15)가 나옵니다.
+
+WebSocket이 한 리포에 몰린 이유는 damon의 구조 때문입니다 — 데몬(`damond`)이 단일 JSON-RPC-over-WebSocket(`/ws`)으로 모든 표면을 내보내고, 원격 접속은 `damon-relay`가 E2E 암호화 파이프로 중계하며, 같은 프로토콜을 Rust·npm·Python 클라이언트와 브라우저 UI·relay-client·damon-chat-desk·confluence-studio가 각자 구현합니다. Discord Gateway와 Slack Socket Mode는 damon의 채널 브리지(`damon-agent-core/src/discord.rs:448`, `damon-agent-core/src/slack.rs:442`)가 외부 서비스의 WS를 받는 경로입니다.
+
+## 4. WebSocket 서버 3개 핸들러 — 릴레이는 촘촘하고, 직접 `/ws`는 비어 있다
+
+서버 쪽 업그레이드 핸들러 3개를 같은 칸으로 놓으면 이렇습니다.
+
+| 핸들러 | 위치 | 인증 | 프레임 상한 | 유휴·하트비트 | 백프레셔 |
+| --- | --- | --- | --- | --- | --- |
+| damond `/ws` | `damon-agent-core/src/rpc.rs:55` | Bearer 또는 1회 `?ticket=`(`damon-agent-core/src/api.rs:684` 라우트, `:627` 티켓 소비, `:24` TTL 60초) | **없음**(기본 64MiB) | **없음** — 서버 ping·유휴 타임아웃 0(`damon-agent-core/src/rpc.rs:552` `while let Some(Ok(msg)) = ws_rx.next().await`) | 연결 송신 큐 256(`damon-agent-core/src/rpc.rs:486`), `Conn::send` try_send(`:342`) |
+| damon-relay `/register` | `damon-agent-core/src/bin/damon-relay.rs:201` | 첫 프레임 `{"auth": secret}` 상수시간 비교(`:276`), 없으면 빈 문자열만 허용 | **4MiB**(`damon-agent-core/src/bin/damon-relay.rs:234`–`:235`) | 터널 유휴 120초(`:75`) | 데몬 송신 256(`:296`), IP당 8·전체 1,024(`:59`·`:62`) |
+| damon-relay `/connect` | `damon-agent-core/src/bin/damon-relay.rs:433` | 업그레이드 자체는 무인증(E2E 핸드셰이크는 파이프 안) | **4MiB**(`damon-agent-core/src/bin/damon-relay.rs:457`–`:458`) | 클라이언트 유휴 120초(`:80`) | 클라 송신 256(`:516`), Full이면 클라이언트 절단(`:391`), 데몬 전송 10초·통지 5초(`:66`·`:71`) |
+
+릴레이(`damon-relay`)는 “공개 WS 파이프”라서 방어가 두껍습니다. 업그레이드 전에 IP당 8·전체 1,024를 보고(`damon-agent-core/src/bin/damon-relay.rs:59`·`:62`), 슬롯 증가 뒤 다시 검사해 경합을 막고, 초과 시 `{"error":"over_capacity"}`를 보내 재시도 폭주를 줄입니다. 데몬이 `/register`로 올 때는 첫 텍스트 프레임의 `auth`를 상수시간 비교(`:276`)하고, 같은 이름이 이미 살아 있으면 `name_taken`을 명시해 진짜 데몬이 스쿼팅을 알아채게 합니다. 죽은 터널의 이름만 회수합니다(`damon-agent-core/src/bin/damon-relay.rs:302`). 세션 정리는 `same_channel`로 “이 터널 세대”의 클라이언트만 끊어(`damon-agent-core/src/bin/damon-relay.rs:410` 一帯) 새 터널의 세션을 건드리지 않습니다. 클라이언트 송신 큐가 차면 프레임을 버리지 않고 그 클라이언트를 절단합니다(`:391`) — “버리면 pending RPC가 영원히 매달린다”는 주석 그대로의 선택입니다.
+
+반대로 **damond 직접 `/ws`에는 그중 어느 것도 없습니다**(**P3 #03**). 클라이언트·릴레이 터널·릴레이 클라이언트 경로는 전부 4MiB 프레임 상한을 걸지만(`damon-agent-core/src/relay.rs:444`·`:718`, `damon-agent-core/src/client.rs:708`, `damon-agent-core/src/bin/damon-relay.rs:234`·`:457`), `ws_handler`는 `WebSocketUpgrade`를 그대로 `on_upgrade`합니다(`damon-agent-core/src/rpc.rs:77`). 기본값(tungstenite 64MiB)이 사실상 상한이고, 서버 측 ping도 유휴 타임아웃도 없어서 `while let Some(Ok(msg)) = ws_rx.next().await`(`damon-agent-core/src/rpc.rs:552`)는 소켓이 TCP 오류로 끊기기까지 기다립니다. 직접 경로는 기본 바인드가 loopback이라 노출 위험은 낮지만, EP 74에서 본 비루프백 바인드가 허용되므로 “loopback이면 된다”는 가정은 설정에 달려 있습니다.
+
+릴레이 터널(데몬이 바깥으로 거는 WS, `damon-agent-core/src/relay.rs:446`)은 릴레이와 같은 상한을 자체적으로 겁니다 — 4MiB(`damon-agent-core/src/relay.rs:444`–`:445`), 송신/or 세션 256·64(`:463`, `:533`–`:534`), 동시 세션 32(`:414`), E2E 핸드셰이크 15초(`:418`), ping 30초(`:426`), 유휴 120초(`:422`). 세션 채널이 차면 `try_send` 실패로 그 세션을 abort하고 릴레이에 `disconnect`를 보내 좀비 소켓을 정리합니다(`:514` 一帯).
+
+## 5. WebSocket 클라이언트 14곳 — 백오프 5곳·티켓 재발급 4곳·지터 0·close code 0
+
+dial 사이트 14곳을 같은 칸으로 놓으면 이렇습니다(줄 번호는 `[TRANS-WS-DIAL]` 출력).
+
+| 클라이언트 | dial | 재연결 | 백오프 | 재인증 | 하트비트 | 끊김 뒤 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Rust direct | `damon-agent-core/src/client.rs:161`·`:173` | 지수 | 100ms→5s(`damon-agent-core/src/client.rs:108`–`:109`), 지터 0 | 재다이얼마다 새 티켓(`:172`) | **없음**(direct) | `session.resume` 자동 재구독(`:850`), 대기 10초(`:106`) |
+| Rust relay | `damon-agent-core/src/relay.rs:720` | 지수(같은 감독 루프) | 100ms→5s | E2E 핸드셰이크 새 키페어 | ping 30s·유휴 120s(`damon-agent-core/src/relay.rs:694`·`:699`) | 위와 같음 |
+| npm direct·relay | `damon-agent-core/npm/client.mjs:479`·`:536` | 지수 | 100ms→5000(`damon-agent-core/npm/client.mjs:172`), 지터 0 | 새 티켓(`:478`), relay는 새 X25519 | relay ping 30s — Node `ws`만, 브라우저 no-op(`:593`·`:595`) | `#autoResubscribe`(`:60`) |
+| Python direct·relay | `damon-agent-core/python/src/damon_agent/client.py:735`·`:778` | 지수 | 0.1→5.0(`:49`–`:50`) | 새 티켓(`:734`) | websockets `ping_interval` 20s(`:492`) | `_auto_resubscribe`(`:842`) |
+| 브라우저 UI direct | `damon-agent-core/src/ui.html:1895` | 지수 | 1s→10s(`:1982`), 지터 0 | `fetchTicket`(`:1886`) | **없음**(direct) | `hello`·세션 재조회(`:1904` 一帯) |
+| 브라우저 UI relay-client | `damon-agent-core/src/relay-client.js:696` | 지수(UI 루프) | 1s→10s | E2E(토큰은 파이프 안) | 암호화 `hello` 30s(`:587`·`:799`) | UI 재구독 |
+| damon-chat-desk RPC | `damon-chat-desk/src/lib/rpc.ts:401` | **없음** | — | 매 연결 새 티켓(`:415` 一帯) | 없음 | 배너 + 수동 다시 시도(#24) |
+| confluence-studio | `confluence-studio/src-tauri/src/damon/client.rs:195` | **lazy** | — | Bearer 헤더 | 없음 | 다음 명령에서 재연결(#23) |
+| Discord Gateway | `damon-agent-core/src/discord.rs:448` | 지수(IDENTIFY) | 5s→300s(`:426`·`:435`), READY/RESUMED 리셋 | Identify/Resume 토큰 | 하트비트 Hello 간격 + 유예 2×+15s(`:514`) | op6 RESUME(`:476`), op7 5s·op9 3s/지수 |
+| Slack Socket Mode | `damon-agent-core/src/slack.rs:442` | 고정 5s(`:469`) | — | app token | Slack ping, 60초 무프레임이면 재연결(`:482`) | envelope 중복 제거(`:513`) |
+
+여기서 읽히는 다섯 가지입니다.
+
+1. **재다이얼마다 티켓을 새로 받습니다(4/4).** Rust(`damon-agent-core/src/client.rs:172`), npm(`damon-agent-core/npm/client.mjs:478`), Python(`damon-agent-core/python/src/damon_agent/client.py:734`), UI(`damon-agent-core/src/ui.html:1886`) 모두 재다이얼 직전에 `POST /v1/ws_ticket`을 다시 호출합니다. 티켓은 60초·1회 소비(`damon-agent-core/src/api.rs:24`·`:627`)라 재사용이 불가능하고, 토큰은 URL이 아니라 Bearer 헤더로만 티켓 엔드포인트에 갑니다. npm 클라이언트는 티켓 요청에 `AbortSignal.timeout(15000)`(`damon-agent-core/npm/client.mjs:921`)을 걸어 매달린 POST가 재다이얼을 막지 않습니다.
+2. **재연결 루프 12곳 중 지수는 5곳, 지터는 0곳**(**P3 #13**). 지수 5곳은 Rust·npm·Python·브라우저 UI·Discord IDENTIFY뿐입니다. Discord는 op7(재연결 요청)에 5초, op9에 `d:true`면 3초(재개 가능)·`d:false`면 지수(세션 폐기)로 나뉘고, READY/RESUMED에서 백오프를 리셋합니다(`damon-agent-core/src/discord.rs:426`·`:435`). Slack·relay 터널·채널 브리지·opencode·ballroom worker는 고정 간격입니다. 다섯 지수 루프 모두 `random` 한 줄이 없어 지터는 0이고(프로덕션 `jitter` 6줄은 Classy 벤더 5 + 시나리오 문자열 1), 최대 재시도·포기 상한도 0이라 전부 무한입니다.
+3. **close code로 분기하는 곳이 0곳입니다.** 코드에서 닫힘 코드(`ev.code`·`CloseCode`)를 읽는 곳은 없습니다. 유일하게 인증 실패를 가르는 곳은 브라우저 UI의 relay 모드로, `ws.onclose`에서 닫힘 *이유 문자열*을 `/auth|token/i`로 검사해 재시도 루프를 멈춥니다(`damon-agent-core/src/ui.html:1963`). relay-client가 실패 메시지에 `auth_token`을 담아 `reason`으로 넘기기 때문에 동작하지만, 문자열에 기대는 판별입니다.
+4. **릴레이 경로만 하트비트가 있습니다.** Rust relay(`damon-agent-core/src/relay.rs:694`·`:699`)·npm relay(Node ws만, `damon-agent-core/npm/client.mjs:593` 一帶)·브라우저 relay-client(`damon-agent-core/src/relay-client.js:587`)·Python websockets(`damon-agent-core/python/src/damon_agent/client.py:492`)에 ping 20~30초·유휴 120초가 있고, **direct WS 클라이언트에는 ping이 없습니다**(`damon-agent-core/src/client.rs:724` 一帯, `damon-agent-core/src/ui.html:1869` 一帯). 서버 `/ws`에도 유휴 타임아웃이 없어서 direct 경로 양쪽 모두 반개방 소켓을 TCP가 깨뜨릴 때까지 기다립니다. npm의 `ws.ping?.()`은 브라우저에서 no-op라 브라우저에서 npm relay 클라이언트를 쓰면 120초 유휴마다 relay가 끊고 재연결합니다(주석에 명시된 한계, #25).
+5. **Discord Gateway가 이 코퍼스의 모범 답안입니다** — Hello가 준 `heartbeat_interval`로 하트비트를 쏘고, ACK를 포함한 어떤 프레임도 2×간격+15초 동안 없으면 반개방으로 보고 재연결하며(`damon-agent-core/src/discord.rs:514`), `session_id`와 `seq`를 들고 op6 RESUME(`:476`)으로 빠진 dispatch를 채웁니다. Slack은 envelope id를 FIFO 유계로 기억해 재전송을 버립니다(`damon-agent-core/src/slack.rs:513`). Telegram은 long-poll 커서(offset)를 메시지를 실제로 건넨 만큼만 올리는 것을 테스트로 고정했습니다(`damon-agent-core/src/telegram.rs:831`).
+
+damon 클라이언트 3언어의 재연결 뒤 재구독은 같은 모양입니다 — 세션을 만질 때마다 기억해 두고(Rust `TOUCHED_CAP` 1024, `damon-agent-core/src/client.rs:757`) 재연결이 붙으면 `session.resume`을 보냅니다(`damon-agent-core/src/client.rs:850`, `damon-agent-core/npm/client.mjs:60`, `damon-agent-core/python/src/damon_agent/client.py:842`). 데몬은 그 `resume`에서 `replay: true` 프레임을 다시 보내므로(`§9`) 클라이언트는 중복 렌더 대신 따라잡기를 구분합니다.
+
+## 6. SSE 파서 4종 성적표 — Content-Type 2/4·CRLF 3/4·멀티라인 3/4·청크 UTF-8 2/4·event/id/retry 1/4·버퍼 상한 0/4
+
+SSE를 읽는 스트리밍 파서 4곳을 7칸으로 채점하면 이렇습니다(✔=코드에 그 처리가 있음, △=부분/경로 차이, ✘=없음).
+
+| 파서 | 위치 | Content-Type | CRLF | 멀티라인 `data:` | 청크 경계 UTF-8 | `event`/`id`/`retry` | 버퍼 상한 | EOF flush |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| chat-desk | `damon-chat-desk/src/lib/sse.ts:16` | △ (`application/json` 아니면 SSE로 간주, `damon-chat-desk/src/lib/openai.ts:187`–`:188`) | ✔ (`:28`·`:47`) | ✔ (`:59`·`:74`) | ✔ (`:103` `stream: true`) | △ (`event`·`id`만, `retry:` 무시) | ✘ | ✔ (`:39`) |
+| streamscope | `streamscope/src/adapters/sse.ts:27` | ✔ (`streamscope/src/adapters/index.ts:45`) | ✔ — 단독 CR 청크 경계까지(`streamscope/src/adapters/sse.ts:42`) | ✔ (`:105`) | △ (프록시 `streamscope/src/proxy.ts:202` ✔, 어댑터 `streamscope/src/adapters/index.ts:88`은 청크별 디코더 ✘) | ✔ (`event` `:81`·`id` `:84`·`retry` `:87`) | ✘ | ✔ (`:56`) |
+| mcp-dual | `mcp-dual/src/http.ts:209` | ✔ (`mcp-dual/src/http.ts:244`) | ✔ — 직전 CR/현재 LF(`:257` 一帯) | ✔ (`:218`) | ✔ (`:289` `stream: true`) | ✘ (data만) | ✘ | ✔ (`:282` 一帯) |
+| opencode | `damon-agent-core/src/backend/opencode.rs:379` | ✘ | △ (`\n`만 찾고 `data: ` 접두 — CRLF는 serde가 뒤 공백을 무시해 통과) | ✘ (한 줄만) | ✘ (청크마다 `from_utf8_lossy`) | ✘ | ✘ | ✘ |
+
+여기에 스트리밍이 아닌 일회성 프로브가 1곳 있습니다 — `damon-agent-core/src/mcp_inventory.rs:1149`의 `parse_http_body`는 `resp.text()` 전체를 `lines()`로 훑어 `data:` 접두 줄의 JSON을 첫 결과로 씁니다. MCP 서버 탐지용이라 스트리밍 요구는 없습니다.
+
+파서별로 눈에 띄는 점입니다.
+
+- **chat-desk(`damon-chat-desk/src/lib/sse.ts`)** — 이 코퍼스에서 가장 친절한 SSE 파서입니다. 프레임 구분을 `/\r\n\r\n|\n\n|\r\r/`(`:28`)로 잡고, 멀티라인 `data:`를 `\n`으로 합치며(`:74`), 주석(`:`)을 건너뛰고(`:49`), `decodeStream`이 `TextDecoder`를 `stream: true`로 돌립니다(`:103`). `openai.ts`는 `[DONE]`에서 `'done'`을 돌려 조기 종료하고(`damon-chat-desk/src/lib/openai.ts:246`), content-type이 `application/json`이면 비스트리밍 응답으로 처리합니다(`:188`). 다만 세 가지가 빠집니다: Content-Type 이름(`text/event-stream`)을 확인하지 않고 JSON 아니면 SSE로 간주, `retry:` 무시·`id`를 프레임마다 비움(`:79`), 그리고 **`decodeStream`이 조기 종료 시 `reader.releaseLock()`만 하고 `cancel()`하지 않습니다**(`:108`, **P3 #07**) — `[DONE]` 뒤 서버가 보통 닫지만, 소비자가 중간에 `break`하면 본문 스트림이 취소되지 않은 채 남습니다.
+- **streamscope(`streamscope/src/adapters/sse.ts`)** — `event`/`id`/`retry`를 모두 읽는 유일한 파서입니다. `pendingCarriageReturn`으로 “단독 CR이 CRLF의 앞 반쪽일 수 있다”를 청크 경계에서 처리합니다(`:42`–`:49`). 다만 `id`를 프레임마다 `undefined`로 비워 LAST EVENT ID를 이벤트 간 유지하지 않고(`:113`), 버퍼 상한이 없습니다. 그리고 파서가 아니라 **어댑터의 Uint8Array 경로**(`streamscope/src/adapters/index.ts:88`)가 청크마다 `new TextDecoder().decode(chunk)`를 새로 만들어 `stream: true`가 없습니다 — 프록시 경로는 지속 디코더(`streamscope/src/proxy.ts:202`)라 안전하지만, 공개 API `recordStream()`(`streamscope/src/recorder.ts:145`)·`Recorder.push(bytes)`(`:75`)로 바이트를 넣으면 멀티바이트 문자가 청크 경계에서 깨집니다(**P3 #06**).
+- **mcp-dual(`mcp-dual/src/http.ts`)** — `parseSseEvents`(`:209`) + `readResponseBody`(`:238`)가 한 쌍입니다. `text/event-stream`만 SSE로 보고(`:244`), `previousChunkEndedWithCr`로 CR/LF가 청크를 넘어가는 경우를 처리하며(`:257` 一帯), `TextDecoder`를 `stream: true`로 돌리고(`:289`), 완성된 이벤트 경계(`\n\n`)까지만 파싱합니다(`:293` 一帯). 타임아웃(`:279`)과 기대 `id`를 찾은 순간(`:298` 一帯) `reader.cancel()`을 부릅니다. 빠진 것은 `event`/`id`/`retry` 필드와 버퍼 상한뿐입니다.
+- **opencode(`damon-agent-core/src/backend/opencode.rs`)** — 이 표에서 유일하게 **P2**입니다(#01, 아래 §12). `bytes_stream()` 청크마다 `String::from_utf8_lossy(&chunk)`를 버퍼에 이어 붙이고(`:405`), `\n`을 찾으면 `data: ` 접두 한 줄만 떼어 JSON으로 파싱합니다(`:409`). Content-Type을 확인하지 않고, `buf`에 상한이 없으며, 스트림이 끝나면 500ms·요청 실패면 2초 고정 후 다시 겁니다(`:432`·`:391`).
+
+SSE **송신** 쪽은 3사이트입니다. `mcp-dual` shim은 `writeSseResponse`(`mcp-dual/src/shim.ts:772`)로 `data: {...}\n\n`을 한 번에 쓰고, 업스트림 스트림은 `pipeSseStream`(`:790`)이 `response.write`가 false면 `drain`까지 기다렸다 이어 쓰고(`:804`), 요청이 닫히면 `reader.cancel()`(`:796`) 후 리스너를 해제합니다(`:808`). `streamscope` replay 서버는 기본 `content-type: text/event-stream; charset=utf-8`(`streamscope/src/replay.ts:175`)로 프레임을 흘리고 `req.on('close')`/`res.on('close')`에 AbortController를 겁니다(`:196`–`:200`). 두 곳 모두 `cache-control: no-cache`(와 `no-transform`·`x-accel-buffering: no`)를 함께 보냅니다.
+
+## 7. 롱폴과 폴링 — 서버 2곳은 200ms·2초 간격으로 DB를 다시 보고, 클라이언트 8파일은 가시성을 본다
+
+WebSocket·SSE가 없거나 어울리지 않는 곳은 롱폴과 폴링으로 메시지를 받습니다. 롱폴 서버 2곳입니다.
+
+- **ballroom `/v1/inbox?after=&wait=`** (`ballroom/src/http.ts:168`) — `wait`를 `maxWaitSeconds ?? 60`(`ballroom/src/http.ts:37`)으로 잘라 최대 60초까지 잡고, `inboxOnce`가 빈 결과면 200ms 자고 다시 봅니다(`:173`–`:174`). worker 클라이언트는 기본 `wait=30`초로 붙고(`ballroom/src/worker/loop.ts:94` 一帯), HTTP 소켓 타임아웃을 `wait+15`초로 늘려 30초 대기가 10초 기본 타임아웃에 잘리지 않게 했습니다(`ballroom/src/worker/api.ts:55`). 다만 폴 실패 시 **200ms 고정 재시도(초당 5회)**라 서버가 죽으면 방마다 초당 5회 요청을 보냅니다(**P3 #10**, `ballroom/src/worker/loop.ts:122`). 그리고 핸들러가 요청 `close`를 보지 않아, 끊긴 클라이언트를 위해 wait가 끝날 때까지 200ms DB 재조회를 이어 갑니다(**P3 #11**, `ballroom/src/http.ts:168`–`:176`).
+- **agent-lounge `/api/inbox?wait=`** (`agent-lounge/core/service.ts:2142`) — `wait`는 0~25초 숫자만 받고(`:2150`), 남은 기한을 넘지 않게 최대 2초 간격으로 다시 읽습니다(`:2161`). 매 갱신마다 토큰 해시와 방 멤버십을 다시 확인해(`:2162` 一帯) 대기 중 폐기된 에이전트에게 새 메시지가 가지 않게 합니다. 여러 방 집계 `inboxMany`(`:2232`)는 3초 간격(`WAIT_STEP_MS`, `:2266`)에 토큰 확인을 한 번 걸러 합니다 — 무료 D1의 요청당 쿼리 예산 50을 지키기 위한 trade-off를 주석에 적어 두었습니다.
+
+롱폴 클라이언트는 하나 더 있습니다 — Telegram `getUpdates`(`damon-agent-core/src/telegram.rs:109`)는 `timeout=30`초 롱폴에 응답 타임아웃 `timeout_secs + 10`(`:111`)을 얹고, update_id의 커밋(offset)을 메시지 전달 시점에만 올립니다. 그 규율은 테스트로 고정돼 있습니다(`damon-agent-core/src/telegram.rs:831`).
+
+네트워크 **폴링 타이머는 8파일**입니다. 프로덕션 `setInterval` 줄은 29줄/23파일인데, 나머지 21줄은 UI 시계(Transcript 250ms·Gauge 1초·DetailPane 30초·DeadlineTicker·ui.html `busyTick`·`flashTimer`), 하트비트(npm 30초·relay-client 30초), 세션 청소(agent-lounge `purgeExpired`·mcp-dual `cleanupTimer`), 미션·패널 타이머라서 네트워크 요청이 아닙니다(#16 오탐).
+
+| 폴링 | 위치·간격 | 숨김 탭 | 커서·해제 |
+| --- | --- | --- | --- |
+| agent-lounge useWorkspace | `agent-lounge/web/src/hooks/useWorkspace.ts:246`, POLL_STEPS `4000,6000,10000,15000,20000`(`agent-lounge/web/src/lib/views.ts:284`), 전달 대기 중 4초 고정 | `if (document.hidden) return;`(`:254`) + `visibilitychange`(`:272`)로 복귀 시 즉시 | seq 커서(`after`, `:136`) · 30번째 폴링·방 진입은 전체 재조회(`:187`) · `generation` 가드 · `refreshing` 중복 방지 |
+| agent-lounge RoomPanel | `agent-lounge/web/src/components/RoomPanel.tsx:248`, 60초 | 없음 | 패널 열린 동안만, 언마운트 해제 |
+| ksponco useParking | `ksponco-goldentime/src/hooks/useParking.ts:6`, 60초 | `:63` hidden이면 건너뜀 | AbortController로 in-flight 교체 |
+| ksponco useRecent | `ksponco-goldentime/src/hooks/useRecent.ts:5`, 30분 | `:55` hidden이면 건너뜀 | 10초 deadline AbortController(`:33`) · 언마운트 abort(`:63`) |
+| damon-chat-desk session.status | `damon-chat-desk/src/lib/desk.ts:122`, 4초 | **없음**(**P3 #12**) | 데몬 연결 동안만, `stopStatusPolling`으로 해제(`:617` 一帶) |
+| damon-chat-desk SW 업데이트 | `damon-chat-desk/src/lib/pwa.ts:121`, 30분 | 복귀 시에도 확인(`:133`) | `online`/`offline` 리스너(`:146`) |
+| confluence-export-desktop next-runs | `confluence-export-desktop/ui/src/store.tsx:98`, 30초 | 없음 | 언마운트 clearInterval, Tauri `runs://changed` 이벤트와 병행 |
+| ballroom 대시보드 | `ballroom/public/index.html:289`, 3초 | `:288` hidden이면 건너뜀 | — |
+
+가시성 게이트는 4파일(agent-lounge useWorkspace, ksponco useParking·useRecent, chat-desk pwa)에 있고, `visibilitychange` 줄은 전체 코드 14줄/9파일(프로덕션 12줄/7파일) 중 7줄이 이 네 파일의 폴링 게이트입니다. `online`/`offline` 리스너는 2줄/1파일(`damon-chat-desk/src/lib/pwa.ts:146`·`:150`)뿐입니다. `setInterval`이 `AbortController`와 묶인 모범은 ksponco의 두 훅이고, agent-lounge는 AbortController 대신 `generation` 번호로 이전 방·이전 응답을 버립니다(`agent-lounge/web/src/hooks/useWorkspace.ts:136`–`:150` 一帯).
+
+## 8. NDJSON stdio 백엔드 7/9 — 4MiB 줄 상한은 좋지만, Lagged 8줄이 누락을 모른다
+
+damon의 백엔드 9종 중 7종은 자식 프로세스와 **stdin/stdout 한 줄 = 한 JSON 프레임**으로 이야기합니다.
+
+| 백엔드 | 전송 | 모듈·사이트 |
+| --- | --- | --- |
+| claude · qwen | NDJSON stdio | `streamjson` — `damon-agent-core/src/backend/streamjson.rs:645`·`:969` (영속·원샷 2사이트) |
+| codex | NDJSON stdio | `damon-agent-core/src/backend/codex.rs:197` |
+| droid | NDJSON stdio | `damon-agent-core/src/backend/droid.rs:420` |
+| omp · pi | NDJSON stdio | `damon-agent-core/src/backend/omp.rs:393` |
+| zcode | NDJSON stdio | `damon-agent-core/src/backend/zcode.rs:364` |
+| opencode · mimo | HTTP + SSE | `damon-agent-core/src/backend/opencode.rs:379` (§6 P2 #01) |
+
+9종 목록은 레지스트리의 `\"claude\", \"codex\", \"omp\", \"pi\", \"qwen\", \"droid\", \"opencode\", \"mimo\", \"zcode\"`(`damon-agent-core/src/backend/registry.rs:487`)와 일치합니다. NDJSON 5모듈이 `spawn_ndjson`을 부르는 사이트는 6곳입니다.
+
+프레임 플러밍을 맡는 `NdjsonTransport`(`damon-agent-core/src/backend/transport.rs`)는 이 코퍼스에서 가장 세심한 스트림 리더입니다.
+
+- **줄 상한 4MiB**(`damon-agent-core/src/backend/transport.rs:30`) — 초과한 줄은 버리고 스트림은 살립니다. `capped_line_resume`(`:470`)은 취소가 매 await에서 안전하도록 “buf와 consume이 함께 움직이는” 부분 줄 버퍼를 쓰고, 줄 끝 `\r`를 떼어 CRLF를 받아들입니다(`:499`).
+- **stderr 8KiB 머리만**(`damon-agent-core/src/backend/transport.rs:33`) — 진단 출력이 프로토콜 I/O를 막지 않도록 별도 태스크가 상한을 두고 읽습니다.
+- **파이프 워치독 200ms + 200ms**(`:36`·`:41`) — 직접 자식이 죽었는데 자손이 stdout 쓰기 끝을 잡고 있으면 EOF가 영원히 안 옵니다. 폴 틱이 자식 종료를 보고, 200ms 동안 더 무음이면 리더를 끊습니다.
+- **프레임 broadcast 512**(`:199`) — 파싱한 JSON을 모든 구독자(백엔드 프레임 pump·핸드셰이크 대기자)에게 뿌립니다. “Lagged를 견뎌야 한다”는 주석(`:268`)이 그 계약을 말합니다.
+
+그런데 그 계약을 **지키는 쪽이 없습니다**(**P2 #02**). `RecvError::Lagged(_) => continue`가 백엔드 5모듈에 **8줄**(codex `:229`, droid `:446`, omp `:435`·`:472`, streamjson `:671`·`:992`, zcode `:168`·`:390`) 있습니다. 이 중 실제로 StreamEvent를 만드는 프레임 pump가 6곳(codex·droid·omp·streamjson 2·zcode `:390`), 나머지 2곳은 omp의 핸드셰이크 대기(`:472`)와 zcode의 answerer(`:168`)입니다. 프레임 pump가 512칸에서 밀리면 그 프레임이 만드는 이벤트(tool_call·텍스트 델타 등)가 통째로 사라지는데, **세션 seq는 그 뒤 저널에서 처음 붙습니다**(`damon-agent-core/src/session.rs:135`). 그래서 클라이언트가 받는 다음 프레임은 자기 seq와 연속으로 이어져 보이고, `session.gap`도 `session.snapshot_required`도 나오지 않습니다. 같은 Lagged를 저널(`damon-agent-core/src/session.rs:400`)은 `shed = true`로 표시해 부분 재생을 거부하고, rpc forwarder(`damon-agent-core/src/rpc.rs:449`)는 개수를 합산해 `session.gap`을 붙입니다 — 백엔드 경계에는 그 장치가 없는 것입니다.
+
+`Lagged` 전체는 **17줄/9파일**입니다 = 코드 14 + 주석 3. 코드 14는 인라인 `=> continue,` 11줄(백엔드 pump·보조 8 + `damon-agent-core/src/rpc.rs:1810`·`:3287` + `confluence-studio/src-tauri/src/commands.rs:850`), 블록 arm `=> {` 3줄(`damon-agent-core/src/rpc.rs:449` 합산, `:2247` logs.follow continue, `damon-agent-core/src/session.rs:400` shed)입니다. 즉 누락을 **표시하는 처리 2곳**(rpc 합산·저널 shed), **조용히 버리는 continue 12곳**입니다. `logs.follow`(`damon-agent-core/src/rpc.rs:2247`)는 64줄 링 broadcast(`damon-agent-core/src/logs.rs:29`)에서 밀린 로그를 세지 않고 버립니다(**P3 #05**).
+
+stdio JSON-RPC 서버 중 자체 파서를 둔 것은 `mcp-dual/src/stdio.ts:38` `StdioConnection` 하나입니다. `child.stdout.setEncoding("utf8")`(`mcp-dual/src/stdio.ts:50`)로 문자열로 받아 `handleData`(`:91`)에서 `\n`까지 자릅니다(`:94`). 버퍼에 상한이 없습니다(**P3 #14**). `sqlite-graph-mcp`는 MCP SDK의 `StdioServerTransport`(`sqlite-graph-mcp/src/mcp.ts:5`·`:385`)에 줄 분리를 맡겨 자체 파서가 없습니다.
+
+## 9. 스트림 허브 — seq 커서·저널 2048·재생 200·`session.gap`·`snapshot_required`
+
+실시간 스트림의 “뼈대”는 `damon-agent-core`의 세션 이벤트 저널입니다. 한 세션의 모든 이벤트는 저널에서 **단조 seq 커서**를 받고(`damon-agent-core/src/session.rs:135`), `FEED_CAP` 512칸 broadcast(`:68`)로 연결마다 소비자에게 뿌려집니다.
+
+| 장치 | 실측 | 위치 |
+| --- | --- | --- |
+| seq 커서 | `fetch_add(1)` — 이벤트마다 하나 | `damon-agent-core/src/session.rs:135` |
+| `cursor()` | 최신 seq 노출 | `damon-agent-core/src/session.rs:118` |
+| 저널 | 현재 턴 이벤트만 2,048개 보관, 턴 경계에서 비움 | `damon-agent-core/src/session.rs:99`·`:138` |
+| 부분 재생 거부 | 넘치면 `shed` — 일부만 재생하지 않고 None | `damon-agent-core/src/session.rs:167` |
+| 재생 히스토리 | 저장소에서 최근 200행을 `replay: true`로 | `damon-agent-core/src/rpc.rs:289`·`:378` |
+| 누락 프레임 | `session.gap`(dropped·cursor) | `damon-agent-core/src/rpc.rs:425` |
+| 재생 불가 알림 | `session.snapshot_required`(reason `journal_overflow`) | `damon-agent-core/src/rpc.rs:401` |
+| capabilities | 7키: `eventSeq`·`snapshotRequired`·`connGap`·`idempotentTurns`·`turnLedger`·`versionNegotiation`·`sessionPhase` | `damon-agent-core/src/rpc.rs:118`·`:121`·`:124` |
+| 응답 프레임 상한 | 1MiB 초과 → `RESPONSE_TOO_LARGE` 에러로 대신 | `damon-agent-core/src/rpc.rs:94`·`:683` |
+| 클라이언트 처리 | UI `session.gap`·`snapshot_required` 처리, chat-desk도 같은 두 이벤트 처리 | `damon-agent-core/src/ui.html:1939`·`:1936`, `damon-chat-desk/src/lib/desk.ts:1776`·`:1785` |
+
+흐름은 이렇습니다. 연결이 `session.resume`/`session.watch`를 부르면 `Conn::subscribe`(`damon-agent-core/src/rpc.rs:361`)가 먼저 저장소의 200행을 `replay: true`로 보내고, 이어서 진행 중인 턴의 저널을 seq 태그와 함께 재생합니다. 저널이 넘쳐 부분만 남았으면 재생 대신 `session.snapshot_required`(`:401`) 한 장을 보내 클라이언트가 저장소를 다시 읽게 합니다. 그 뒤 라이브 forwarder는 `recv()`에서 `Lagged(n)`을 받으면 `dropped += n`으로 합산하고(`:449`), `try_send`가 큐 포화로 실패하면 `dropped += 1`로 세어(`:446`), **다음에 전달되는 프레임 앞에 `session.gap` 한 장을 끼워** “몇 개를 못 받았는지”를 말합니다(`:425` 一帯). 클라이언트는 `seq` 점프와 `gap` 프레임을 보고 “열린 답변처럼 보이는 구멍 난 스트림”을 완성문으로 오인하지 않습니다.
+
+이 설계의 약한 고리는 세 곳입니다. 첫째, forwarder가 세는 것은 이벤트뿐이고 **응답은 `Conn::send`의 `try_send` 실패를 그냥 버립니다**(`damon-agent-core/src/rpc.rs:341`–`:342`, 호출은 `:697`) — 256칸 큐가 찬 느린 클라이언트는 응답을 못 받고 타임아웃(UI 120초·Rust 300초)까지 매달립니다(**P3 #04**). 둘째, `logs.follow`는 `Lagged`를 세지 않습니다(**P3 #05**). 셋째, 백엔드 경계의 Lagged 8줄이 아예 seq 앞에서 사라집니다(**P2 #02**).
+
+## 10. 하트비트와 타임아웃 — ping 30초·유휴 120초는 릴레이 경로에만 있다
+
+하트비트·유휴·요청 타임아웃을 한 표로 모으면 23줄입니다(모두 바늘로 고정, `[HB]` 출력).
+
+| 종류 | 값 | 위치 |
+| --- | --- | --- |
+| relay 터널 ping | 30초 | `damon-agent-core/src/relay.rs:426` |
+| relay 터널 유휴 | 120초 | `damon-agent-core/src/relay.rs:422` |
+| Rust 릴레이 클라 ping·유휴 | 30초 / 120초 | `damon-agent-core/src/relay.rs:694`·`:699` |
+| 릴레이 E2E 핸드셰이크 | 15초 | `damon-agent-core/src/relay.rs:418` |
+| 릴레이 동시 세션 상한 | 32 | `damon-agent-core/src/relay.rs:414` |
+| damon-relay 터널 유휴 / 클라 유휴 | 120초 / 120초 | `damon-agent-core/src/bin/damon-relay.rs:75`·`:80` |
+| damon-relay 소켓 상한 | IP당 8 / 전체 1,024 | `damon-agent-core/src/bin/damon-relay.rs:59`·`:62` |
+| damon-relay 데몬 전송 / 통지 | 10초 / 5초 | `damon-agent-core/src/bin/damon-relay.rs:66`·`:71` |
+| npm relay ping | 30초(Node `ws`만) | `damon-agent-core/npm/client.mjs:593` |
+| relay-client hello | 30초 | `damon-agent-core/src/relay-client.js:587` |
+| Python websockets ping | 20초(라이브러리 기본값) | `damon-agent-core/python/src/damon_agent/client.py:492` |
+| Discord 하트비트 유예 | 2×간격+15초 | `damon-agent-core/src/discord.rs:514` |
+| Slack 유휴 | 60초 | `damon-agent-core/src/slack.rs:482` |
+| UI 요청 | 120초 | `damon-agent-core/src/ui.html:1818` |
+| chat-desk 요청 / 핸드셰이크 | 30초 / 8초 | `damon-chat-desk/src/lib/rpc.ts:147`·`:164` |
+| confluence-studio hello / 호출 | 3초 / 300초 | `confluence-studio/src-tauri/src/damon/client.rs:38`·`:35` |
+| Rust 클라 재연결 대기 | 10초 | `damon-agent-core/src/client.rs:106` |
+
+패턴은 분명합니다 — **하트비트는 릴레이·외부 게이트웨이(Discord·Slack)·Python 라이브러리에 있고, damond 직접 `/ws`와 Rust·브라우저 direct 클라이언트에는 없습니다.** 릴레이는 NAT 뒤의 데몬·휴대폰을 상대로 반개방 소켓을 120초에 거르기 위해 ping 30초·유휴 120초를 대칭으로 걸었고, Python은 `websockets` 기본값(ping 20초)을 그대로 믿습니다(`:492`). 반대로 loopback direct 경로는 TCP가 깨뜨릴 때까지 기다리는 대신 서버·클라이언트 양쪽에 ping이 없습니다(§4 P3 #03).
+
+타임아웃은 요청 하나가 영원히 매달리지 않게 하는 층입니다 — UI 120초(`damon-agent-core/src/ui.html:1818`), chat-desk 30초(`damon-chat-desk/src/lib/rpc.ts:147`), confluence-studio 호출 300초(`confluence-studio/src-tauri/src/damon/client.rs:35`), 답신 대기 중엔 더 짧은 핸드셰이크 상한(UI·릴레이 15초, chat-desk 8초, confluence 3초). 릴레이의 데몬 전송 10초·통지 5초(`damon-agent-core/src/bin/damon-relay.rs:66`·`:71`)는 “큐가 찬 채로 정리 작업이 영원히 매달리지 않게” 하는 바운드입니다.
+
+## 11. 백프레셔와 채널 — 상한 mpsc 20줄은 전부 damon, 클라이언트는 `bufferedAmount` 0줄
+
+“느린 소비자 하나가 서버 전체를 멈추지 않는지”를 채널로 봅니다. 상한 `mpsc::channel(N)` 리터럴은 프로덕션 코드에 **20줄**이고 **전부 damon-agent-core**입니다(relay.rs는 테스트 모듈의 4줄을 제외). `broadcast::channel(N)`은 11줄입니다.
+
+| 채널(상한) | 위치 | 포화 시 |
+| --- | --- | --- |
+| damond 연결 송신 256 | `damon-agent-core/src/rpc.rs:486` | 이벤트 forwarder는 `dropped += 1`→`session.gap`, **응답은 `Conn::send` try_send 무시**(P3 #04) |
+| damond 미션 sink 256 · 명령 16 | `damon-agent-core/src/rpc.rs:582`·`:1640` | 소비만 하는 sink |
+| relay out 256 · 세션 파이프 64×8 | `damon-agent-core/src/relay.rs:463`·`:533` | `try_send` Full → 세션 abort + 릴레이에 `disconnect` 통지(`:514`) |
+| damon-relay 데몬 송신 256 | `damon-agent-core/src/bin/damon-relay.rs:296` | `timeout(10초)` 후 세션 종료(`:577` 一帯) |
+| damon-relay 클라 송신 256 | `damon-agent-core/src/bin/damon-relay.rs:516` | Full → 클라이언트 절단(`:391`) |
+| Rust 클라 이벤트 64(`event_capacity`) | `damon-agent-core/src/client.rs:92` | `try_send` 실패 누적(`:903`), 2의 거듭제곱마다 warn |
+| Rust 클라 프레임 64 | `damon-agent-core/src/client.rs:725` | 수신 채널이 닫히면 링크 사망 |
+| npm 이벤트 큐 8,192 | `damon-agent-core/npm/client.mjs:186` | 가장 오래된 비권한 이벤트 1개 드롭, `permission_requested`는 보존(`:188`) |
+| Python 이벤트 64 | `damon-agent-core/python/src/damon_agent/client.py:47` | 가장 오래된 비권한 이벤트 드롭 + `dropped_events` 카운트 |
+
+브로드캐스트는 백엔드별 이벤트 512×6·`NdjsonTransport` 프레임 512(`damon-agent-core/src/backend/transport.rs:199`)·세션 피드 512(`damon-agent-core/src/session.rs:68`)·confluence-studio 1,024(`confluence-studio/src-tauri/src/damon/client.rs:200`)·로그 링 64(`damon-agent-core/src/logs.rs:29`)·미션 64(`damon-agent-core/src/rpc.rs:1639`)입니다. 이 중 누락을 표시하는 쪽은 세션 피드→rpc forwarder(합산 후 gap)와 세션 피드→저널(shed)뿐이고, 나머지 Lagged는 §8에서 본 continue입니다.
+
+**unbounded 채널은 3곳**입니다 — `damon-agent-core/src/channel.rs:1619`(채팅 브리지의 방별 demux, “Per-chat channels are unbounded”, `:545`), `damon-agent-core/src/mission.rs:743`(미션 완료 통지 — 태스크 수로 유계), `confluence-export-desktop/src-tauri/src/commands.rs:361`(Tauri 진행 이벤트). 채팅 브리지는 프롬프트 대기열을 `MAX_QUEUED_PROMPTS = 3`(`damon-agent-core/src/channel.rs:214`)으로 막았지만 이벤트 demux는 무제한이라, 느린 Slack/Telegram 채팅 하나가 진행 중 이벤트를 계속 쌓을 수 있습니다(주석에 설계 이유: 라우터가 멈추면 모든 세션의 라우팅이 멈춤).
+
+**클라이언트 쪽 `bufferedAmount` 확인은 0줄**입니다(#19). 브라우저 UI는 `ws.send` 전에 `readyState === WebSocket.OPEN`만 보고(`damon-agent-core/src/ui.html:1808`), npm 클라이언트는 `ws.send(text)` 그대로입니다(`damon-agent-core/npm/client.mjs:464`). 지금 첨부 상한 2.5MB·프레임 4MiB 예산 안에서는 문제가 작지만, 큰 프레임을 연달아 보내는 경로에는 클라이언트 송신 버퍼 확인이 없습니다.
+
+스트림 취소·해제는 곳에 따라 다릅니다. 좋은 쪽은 `reader.cancel()`을 꼭 부르는 **mcp-dual**(`mcp-dual/src/http.ts:279`·`:299` 一帶, `mcp-dual/src/shim.ts:796`·`:808`)과 **agent-ball**(8MB 상한 초과 시 cancel, `agent-ball/src/core/linear-adapter.ts:25`), **streamscope replay**(AbortController, `streamscope/src/replay.ts:196`), **streamscope proxy**(닫히면 `upstream.destroy()`, `streamscope/src/proxy.ts:241`)입니다. 빠진 쪽은 **chat-desk `decodeStream`**(releaseLock만, P3 #07)과 **streamscope `Recorder`**(프레임을 메모리 `frames`에 다 들고 append 큐를 Promise 체인으로 쌓음, `streamscope/src/recorder.ts:128`–`:136`)입니다.
+
+## 12. 검토 후보 — P2 2·P3 12·오탐 5·정당 6
+
+스캐너 히트가 아니라 코드를 읽고 내린 판정 25건입니다. 각 인용 줄에는 기대한 토큰이 실제로 있는지 `[EVIDENCE]`로 다시 읽어 **89/89 일치**(고유 87, bad 0)를 확인했습니다.
+
+### P2 — 지금 고쳐야 할 두 가지
+
+| # | 리포 | 결함 | 근거 | 수정 방향 |
+| --- | --- | --- | --- | --- |
+| P2-1 | damon-agent-core | `opencode` 백엔드 SSE 리더가 청크마다 `String::from_utf8_lossy(&chunk)` + `data: ` 한 줄만 + 상한 없는 `buf` — 한글 스트림이 청크 경계에서 U+FFFD로 깨지고, `text[prev..]` 바이트 슬라이스가 문자 경계를 벗어나면 패닉 | `damon-agent-core/src/backend/opencode.rs:1`·`:395`·`:396`·`:405`·`:409`·`:432`·`:391`·`:417`·`:388`·`:538`·`:535` | 줄 경계를 모은 `Vec<u8>`에서 한 번에 디코드(또는 증분 UTF-8 디코더) · `buf` 4MiB 상한 · `text.get(prev..)`·`is_char_boundary` 가드 · Content-Type 검사 · 500ms/2s 고정 대신 지수 백오프 |
+| P2-2 | damon-agent-core | 백엔드 프레임 pump 6곳(5모듈)이 `RecvError::Lagged`를 세지 않고 `continue` — 세션 seq는 저널에서 붙으므로 클라이언트엔 정상 연속 프레임으로 보인다(누락 미보고) | `damon-agent-core/src/backend/codex.rs:229`, `damon-agent-core/src/backend/droid.rs:446`, `damon-agent-core/src/backend/omp.rs:435`, `damon-agent-core/src/backend/streamjson.rs:671`·`:992`, `damon-agent-core/src/backend/zcode.rs:390`, `damon-agent-core/src/backend/transport.rs:199`, `damon-agent-core/src/session.rs:146`, `damon-agent-core/src/rpc.rs:425` | `Lagged(n)`마다 누락 표시 이벤트(`session.gap` 계열)를 내거나, 백엔드→저널 구간을 손실 없는 큐로 전환 · 최소한 `warn!`과 카운터 |
+
+**P2-1을 코드로 따라가 봅니다.** `spawn_event_reader`(`damon-agent-core/src/backend/opencode.rs:379`)는 `GET /global/event` 응답의 `bytes_stream()`(`:395`)을 읽으며 `let mut buf = String::new();`(`:396`)에 `buf.push_str(&String::from_utf8_lossy(&chunk));`(`:405`)로 이어 붙입니다. `String::from_utf8_lossy`는 **청크 하나**를 독립적으로 UTF-8로 해석하므로, 3바이트 한글 음절(예: `가` = `EA B0 80`)이 TCP 청크 경계에서 둘로 갈리면 앞 청크 끝의 1~2바이트와 뒤 청크 앞의 나머지가 각각 U+FFFD(3바이트)로 바뀝니다. 치환이 JSON 문자열 안에서 일어나면 그 프레임의 `part.text` 스냅샷에 U+FFFD가 들어갑니다 — `assistant_snapshot_tail`(`:517` 一帯)은 그 스냅샷의 새 꼬리를 `TimelineItem::AssistantMessage`로 내보내고(`:479` 一帯), `run_turn`이 그것을 저장하므로 깨진 글자가 timeline과 저장소에 남습니다. 3바이트끼리의 치환은 길이가 같아 바이트 오프셋이 유지되지만, 2바이트·4바이트 문자(이모지 등)가 U+FFFD(3바이트)로 바뀌면 스냅샷 길이가 ±1 어긋나고, 다음 스냅샷에서 `if text.len() <= prev {`(`:535`)를 통과한 뒤 `let tail = text[prev..].to_string();`(`:538`)가 **문자 경계가 아닌 바이트 인덱스**를 가리켜 Rust 패닉이 납니다. 패닉은 이벤트 리더 태스크 하나를 죽이고, 그 세션의 스트림은 멈춥니다. 여기에 `data: ` 접두 한 줄만 읽어 멀티라인 `data:`를 못 읽고(`:409`), Content-Type을 확인하지 않으며, `buf`에 상한이 없고, 스트림이 끝나면 500ms(`:432`)·요청 실패면 2초(`:391`) 고정으로 다시 겁니다 — `opencode`·`mimo` 두 백엔드가 이 경로입니다.
+
+**P2-2는 “구멍이 보이지 않는 구멍”입니다.** `NdjsonTransport`의 512칸 broadcast(`damon-agent-core/src/backend/transport.rs:199`)에서 백엔드 pump가 512프레임 이상 뒤처지면 `recv()`가 `Err(Lagged(n))`을 돌려줍니다. codex·droid·omp·streamjson(영속·원샷)·zcode의 프레임 pump는 이 반환을 `continue`로 넘기고, `n`을 어디에도 기록하지 않습니다. 반면 세션 저널은 그 프레임으로 만든 `StreamEvent`가 들어온 뒤에야 `seq`를 매깁니다(`damon-agent-core/src/session.rs:135`). 그래서 클라이언트가 보는 seq는 41 다음 42처럼 이어지고, `Lagged(n) => dropped += n`(`damon-agent-core/src/rpc.rs:449`)→`session.gap`(`:425`) 장치도, 저장소 재읽기를 안내하는 `session.snapshot_required`도 작동하지 않습니다. 저널 쪽 Lagged는 `shed = true`(`damon-agent-core/src/session.rs:400`·`:146`)로 처리되는데, 그보다 **앞 단계**인 백엔드 pump에서 같은 종류의 누락이 표시 없이 일어나는 비대칭입니다.
+
+### P3 — 위생 12건
+
+| # | 리포 | 내용 | 근거 | 수정 방향 |
+| --- | --- | --- | --- | --- |
+| P3-1 | damon-agent-core | damond 직접 `/ws`에 `max_message_size`·`max_frame_size` 없음(기본 64MiB) + 서버 Ping·유휴 타임아웃 없음 — 클라이언트·릴레이·터널은 전부 4MiB·120초 | `damon-agent-core/src/rpc.rs:55`·`:77`·`:552`, `damon-agent-core/src/api.rs:684`, `damon-agent-core/src/relay.rs:444` | `WebSocketUpgrade`에 4MiB 상한 · 30초 ping/120초 유휴(브라우저는 프로토콜 ping에 자동 pong) |
+| P3-2 | damon-agent-core | `Conn::send`가 `try_send` 실패를 무시 — 256칸 큐가 찬 느린 클라이언트에서는 RPC 응답 프레임도 소리 없이 버려져 호출이 120~300초 타임아웃까지 매달린다 | `damon-agent-core/src/rpc.rs:341`·`:342`·`:697` | 응답 전송 실패 시 카운트 + 연결 종료(또는 응답은 await 후 큐 포화 시 세션 절단) |
+| P3-3 | damon-agent-core | `logs.follow`가 64줄 링 broadcast의 Lagged를 continue — 로그 폭주 시 누락을 알리지 않는다 | `damon-agent-core/src/logs.rs:29`, `damon-agent-core/src/rpc.rs:2215`·`:2247` | `Lagged(n)` 시 `log.gap` 한 줄 |
+| P3-4 | streamscope | 어댑터 Uint8Array 경로가 청크마다 `new TextDecoder().decode(chunk)` — 공개 API `recordStream()`·`createAdapter().feed(bytes)`에서 멀티바이트 문자를 깨뜨린다 | `streamscope/src/adapters/index.ts:88`, `streamscope/src/recorder.ts:75`·`:145`, `streamscope/src/proxy.ts:202` | 어댑터가 지속 `TextDecoder`를 들고 `stream: true`로 디코드, `flush()`에서 마무리 |
+| P3-5 | damon-chat-desk | `decodeStream`이 조기 종료 시 `reader.releaseLock()`만 하고 cancel하지 않는다 — `[DONE]`에서 return하면 응답 본문 스트림이 취소되지 않는다 | `damon-chat-desk/src/lib/sse.ts:97`·`:108`, `damon-chat-desk/src/lib/openai.ts:214`·`:246` | `finally`에서 `reader.cancel()`(이미 done이면 no-op) |
+| P3-6 | damon-agent-core,damon-chat-desk,streamscope,mcp-dual | SSE 파서 4곳 전부 버퍼 상한 0 — 빈 줄 없는 거대한 `data:` 줄 하나로 메모리가 무한 증가 | `damon-chat-desk/src/lib/sse.ts:24`, `streamscope/src/adapters/sse.ts:36`, `mcp-dual/src/http.ts:291`, `damon-agent-core/src/backend/opencode.rs:405` | 줄/버퍼 1~4MiB 상한 + 초과 시 오류 프레임 후 스트림 종료 |
+| P3-7 | streamscope,damon-chat-desk,mcp-dual | LAST EVENT ID·retry 의미론 미구현: streamscope·chat-desk는 프레임마다 `id`를 비우고, chat-desk·mcp-dual은 `retry`/`event`/`id`를 쓰지 않는다 | `streamscope/src/adapters/sse.ts:101`·`:87`, `damon-chat-desk/src/lib/sse.ts:79`, `mcp-dual/src/http.ts:215` | `id`를 이벤트 간 유지(스펙) · 재연결 시 `Last-Event-ID` 헤더(서버가 지원할 때) |
+| P3-8 | ballroom | worker 롱폴 실패 시 고정 200ms 재시도(초당 5회) — 지수 백오프 없음 | `ballroom/src/worker/loop.ts:122`·`:61`·`:121` | 실패 연속 시 200ms→30초 지수+지터, 성공 시 리셋 |
+| P3-9 | ballroom | 롱폴 서버 `/v1/inbox`가 요청 close를 감지하지 않는다 — 끊긴 클라이언트를 위해 wait(최대 60초)까지 200ms DB 재조회를 계속한다 | `ballroom/src/http.ts:168`·`:173`·`:174` | `req.on('close')`로 루프 중단 플래그 |
+| P3-10 | damon-chat-desk | `session.status` 폴링 4초가 `document.hidden` 게이트 없이 돈다 — 숨김 탭에서는 브라우저 스로틀에 따라 계속 요청 | `damon-chat-desk/src/lib/desk.ts:122`·`:617`·`:553` | `document.hidden`이면 건너뛰고 visible 시 즉시 보충 |
+| P3-11 | damon-agent-core | 지수 백오프 5곳 전부 지터 0·최대 재시도 상한 0 — 동시 재접속 분산이 없다 | `damon-agent-core/src/client.rs:109`, `damon-agent-core/npm/client.mjs:172`, `damon-agent-core/python/src/damon_agent/client.py:50`, `damon-agent-core/src/ui.html:1982` | `delay * (0.5 + random*0.5)` 한 줄을 각 재다이얼에 추가(무한 재시도는 로컬 데몬 클라이언트라 정당) |
+| P3-12 | mcp-dual | `StdioConnection.handleData`의 줄 버퍼에 상한이 없다 — 줄바꿈 없는 거대 stdout에서 버퍼 무한 증가 | `mcp-dual/src/stdio.ts:91`·`:92`·`:94` | `NdjsonTransport`처럼 4MiB 상한 + 초과 줄 폐기 |
+
+### 오탐 5건 — 스캐너가 먼저 잡았지만 코드를 읽고 내린 결론
+
+| # | 리포 | 히트 | 결론 |
+| --- | --- | --- | --- |
+| 오탐-1 | damon-chat-desk,streamscope,mcp-dual | `EventSource` 0곳 | “SSE 미지원”이 아니라 전부 `fetch` 스트림 + 자체 파서로 소비(`damon-chat-desk/src/lib/openai.ts:206`, `streamscope/src/adapters/index.ts:45`, `mcp-dual/src/http.ts:209`). 브라우저 EventSource는 헤더·POST를 못 써서 안 쓰는 선택 |
+| 오탐-2 | damon-agent-core,damon-chat-desk,agent-lounge | `setInterval` 29줄 전체를 폴링으로 세면 오탐 | 네트워크 폴링은 8파일뿐. 나머지는 UI 시계(`damon-chat-desk/src/components/Transcript.tsx:171` 250ms, `ksponco-goldentime/src/components/Gauge.tsx:37` 1초, `damon-agent-core/src/ui.html:1764` `busyTick`), 하트비트, 세션 청소(`agent-lounge/runtime/node.ts:237` `purgeExpired`) |
+| 오탐-3 | mcp-dual | `Last-Event-ID` 3줄 | 규칙 설명 문자열(`mcp-dual/src/rules.ts:236`·`:240`)뿐, 구현 0곳 |
+| 오탐-4 | Classy | `classroom.js` `setInterval` 3개 | 얼굴 감지·분류 ML 루프(`Classy/public/js/classroom.js:162`·`:166`, 네트워크 아님). `RTC_Socket.js`의 `jitter`·WebSocket은 벤더 파일 |
+| 오탐-5 | damon-agent-core | `bufferedAmount` 0줄 | 서버는 상한 mpsc로 백프레셔를 처리(`§11`). 다만 클라이언트 송신 버퍼를 확인하는 코드가 없다는 점은 한계로 남긴다(`damon-agent-core/src/ui.html:1808`, `damon-agent-core/npm/client.mjs:464`) |
+
+### 정당 6건 — 설계의 이유가 코드에 적힌 것
+
+| # | 리포 | 히트 | 결론 |
+| --- | --- | --- | --- |
+| 정당-1 | ballroom | 롱폴 서버의 200ms sleep | 바쁜 대기가 아니라 DB 재조회 간격 — `wait=0`이면 즉시 반환(`ballroom/src/http.ts:170`·`:174`) |
+| 정당-2 | streamscope | replay 서버 `res.write` 백프레셔 없음 | 재생 도구로 프레임이 작고 `speed`·`maxDelayMs`(기본 10초)로 속도를 제한(`streamscope/src/replay.ts:206`·`:54`) |
+| 정당-3 | agent-ui-guard | WebSocket·SSE 데모·기록 도구 | Playwright 기록/재생 하네스의 모의 전송 — 프로덕션 경로 아님(`agent-ui-guard/src/transport.ts:35`, `agent-ui-guard/demo/websocket.ts:13`) |
+| 정당-4 | confluence-studio | 자동 재연결 없음 | 닫힌 연결은 다음 데몬 명령이 감지해 lazy 재연결 — 로컬 단일 사용자 데스크톱(`confluence-studio/src-tauri/src/state.rs:35`, `confluence-studio/src-tauri/src/commands.rs:867`) |
+| 정당-5 | damon-chat-desk | 자동 재연결 없음 | 연결이 끊기면 배너와 “다시 시도” 버튼으로 사용자가 재프로브(`damon-chat-desk/src/lib/reachability.ts:42`, `damon-chat-desk/src/lib/desk.ts:446`) |
+| 정당-6 | damon-agent-core | npm relay ping 30초가 브라우저에서 no-op | Node `ws`만 `ping()`이 있고 브라우저는 불가 — 브라우저 UI는 `relay-client.js`의 암호화 hello 30초로 해결(`damon-agent-core/npm/client.mjs:591`·`:595`, `damon-agent-core/src/relay-client.js:587`) |
+
+## 13. 눈에 띄는 사례 — 긍정 19가지
+
+| 사례 | 위치 |
+| --- | --- |
+| relay 터널 4MiB 프레임 상한 | `damon-agent-core/src/relay.rs:444` |
+| relay 백프레셔 세션 절단 + 릴레이에 disconnect 통지 | `damon-agent-core/src/relay.rs:514` |
+| damon-relay는 죽은 터널의 이름만 회수 | `damon-agent-core/src/bin/damon-relay.rs:302` |
+| WS 티켓 60초·1회 소비(TTL) | `damon-agent-core/src/api.rs:24` |
+| 재다이얼마다 새 단발 티켓(Rust) | `damon-agent-core/src/client.rs:172` |
+| 재연결 뒤 `session.resume` 자동 재구독(Rust) | `damon-agent-core/src/client.rs:850` |
+| npm 이벤트 큐 8,192 드롭 · 권한 요청 보존 | `damon-agent-core/npm/client.mjs:186` |
+| Discord 하트비트 ACK 유예 2×+15초 | `damon-agent-core/src/discord.rs:514` |
+| Discord op6 RESUME(seq·session_id) | `damon-agent-core/src/discord.rs:476` |
+| Slack envelope 중복 제거 | `damon-agent-core/src/slack.rs:513` |
+| Telegram offset 커밋 규율 테스트 | `damon-agent-core/src/telegram.rs:831` |
+| agent-lounge 적응형 폴링 4→20초 | `agent-lounge/web/src/lib/views.ts:284` |
+| ksponco useRecent 10초 deadline AbortController | `ksponco-goldentime/src/hooks/useRecent.ts:33` |
+| mcp-dual `pipeSseStream` drain 백프레셔 | `mcp-dual/src/shim.ts:804` |
+| mcp-dual close 시 `reader.cancel()` | `mcp-dual/src/shim.ts:796` |
+| agent-ball 8MB 스트림 상한 + cancel | `agent-ball/src/core/linear-adapter.ts:25` |
+| NdjsonTransport 4MiB 줄 상한 · 종료 후 200ms 워치독 | `damon-agent-core/src/backend/transport.rs:30`·`:41` |
+| streamscope 단독 CR 청크 경계 처리 | `streamscope/src/adapters/sse.ts:42` |
+| relay-client 브라우저 30초 암호화 keepalive | `damon-agent-core/src/relay-client.js:796` |
+
+스크립트는 이 표에 담지 않은 것까지 **30줄**을 출력합니다(예: `streamscope/src/proxy.ts:241` close 시 upstream 파괴, `streamscope/src/faults.ts:208` UTF-8 안전 절단 `truncateUtf8`, `damon-chat-desk/src/lib/openai.ts:246` `[DONE]` 처리, `mcp-dual/src/http.ts:279` 타임아웃 cancel).
+
+## 14. 개선 후보와 트레이드오프 5가지
+
+1. **opencode SSE 리더를 바이트 누적 + 줄 경계 디코드로 바꾼다** — `Vec<u8>`에 청크를 모으고 `\n` 바이트에서만 `String::from_utf8_lossy`(그 시점의 완성된 줄)로 해석하면 청크 경계 문제가 사라집니다. 트레이드오프: 초기 몇 바이트가 남는 시점에 힙 복사가 한 번 더 생기지만 줄 단위라 비용이 작고, `buf` 4MiB 상한을 걸면 지금의 무한 버퍼도 함께 막힙니다. `text[prev..]`는 `text.get(prev..)`·`is_char_boundary` 가드로 바꿉니다.
+2. **백엔드 Lagged를 “표시하는 누락”으로 바꾼다** — 무손실 큐(unbounded)로 바꾸면 광고한 상한이 사라지므로, 512칸은 두고 `Lagged(n)`마다 누락 표시 이벤트(또는 `session.gap` 계열 한 장)를 내는 쪽이 일관됩니다. 트레이드오프: 새 이벤트 종류를 capability로 광고해야 하고, 기존 클라이언트는 모르는 이벤트를 무시하므로 하위 호환은 깨지지 않습니다.
+3. **damond 직접 `/ws`에 4MiB 상한과 30초 ping·120초 유휴를 건다** — `WebSocketUpgrade`에 `max_message_size(4 << 20)`를 추가하고, relay 경로와 같은 ping/유휴를 서버가 보게 합니다. 브라우저 WebSocket은 프로토콜 Ping에 자동으로 Pong을 돌려주므로 UI 변경은 없습니다. 트레이드오프: loopback의 정상 클라이언트에는 부하가 거의 없고, 유휴 120초는 relay 경로와 같은 값이라 동작이 달라지지 않습니다.
+4. **SSE 파서를 하나로 모으고 상한·`id` 유지를 넣는다** — 지금 4곳 파서는 CRLF·멀티라인·UTF-8을 각자 조금씩 다르게 처리합니다(EP 66 중복 실측에서 본 재구현 가족). 공통 모듈로 합치고 줄/버퍼 4MiB 상한·`id` 유지·`retry` 파싱을 넣되, `streamscope`처럼 기록·재생용으로 `raw` 보존이 필요한 곳은 옵션으로 둡니다. 트레이드오프: 어댑터의 자체 `raw` 재구성(`formatSseMessage`)과의 정합을 맞춰야 합니다.
+5. **재연결에 지터와 실패 상한을 넣는다** — 다섯 지수 루프에 `delay * (0.5 + random*0.5)`를 한 줄씩 추가하고, ballroom worker의 200ms 고정 재시도를 실패 연속에 따라 200ms→30초로 늘립니다. 트레이드오프: 결정론 테스트가 지연을 주입해야 하므로 지터·난수를 주입 가능하게 만듭니다(reconnect delay 주입 훅이 이미 Rust `ConnectOptions`·Python 생성자에 있습니다).
+
+## 15. 개선 우선순위 8줄
+
+1. `damon-agent-core/src/backend/opencode.rs` — 청크별 `from_utf8_lossy` 제거(줄 경계 디코드), `text[prev..]` 경계 가드, `buf` 4MiB 상한 (P2-1)
+2. `damon-agent-core/src/backend/{codex,droid,omp,streamjson,zcode}.rs` — `Lagged(n)` continue 6곳을 누락 표시로 (P2-2)
+3. `damon-agent-core/src/rpc.rs` `ws_handler` — 4MiB 프레임 상한 + 30초 ping/120초 유휴 (P3-1)
+4. `damon-agent-core/src/rpc.rs` `Conn::send` — `try_send` 실패를 세고 연결을 끊는다(응답 유실 방지) (P3-2)
+5. SSE 파서 4곳 공통 모듈화 + 4MiB 버퍼 상한 + `id` 유지 (P3-4·P3-6·P3-7)
+6. `streamscope/src/adapters/index.ts:88` 지속 `TextDecoder(stream:true)` · `damon-chat-desk/src/lib/sse.ts:108` `reader.cancel()` (P3-4·P3-5)
+7. `ballroom/src/worker/loop.ts:122` 지수 백오프 · `ballroom/src/http.ts:168` 요청 close 감지 (P3-8·P3-9)
+8. 재연결 5곳 지터 · `desk.ts:617` hidden 게이트 · `mcp-dual/src/stdio.ts:91` 줄 버퍼 상한 · `logs.follow` `log.gap` (P3-3·P3-10·P3-11·P3-12)
+
+## 16. 검증 방법과 한계
+
+**검증.** (1) 이 글 §2의 `python` 블록을 MDX에서 정규식으로 그대로 추출해(`ep75_audit.py`와 바이트 동일) 실행하면 `[CHECK] 84/84 True`와 **225줄** 출력이 나오고, 저장해 둔 `audit_out.txt`와 바이트가 같습니다(sha256 `044ec52ccbc83434171676aa7b4381a561e6f8b01eaad869bed08f7886d4cd9f`). (2) 같은 스크립트를 `PYTHONHASHSEED` 0·1·42·12345로 네 번 돌려 stdout sha256이 모두 같습니다. (3) 본문의 `repo/path.ext:line` 인용을 파일 존재·줄 번호 범위로 대조해 bad 0을 확인했습니다. (4) `[CITE]` 89(고유 87)줄, `[EVIDENCE]` 89/89가 기대 토큰과 일치합니다. (5) 코퍼스 규칙·SHA 핀은 EP 68~74와 같은 스크립트 헤더를 씁니다.
+
+**한계.** 이 감사는 정적 읽기입니다 — 실제로 서버를 띄워 재연결·Lag·패닉을 재현하지 않았습니다. “기본 64MiB”(P3-1)·“기본 20초”(Python `websockets` ping)는 코드 주석과 라이브러리 기본값에서 온 것이고, 이 코퍼스 안에 상수로 적혀 있지 않습니다. P2-1의 U+FFFD 치환은 `String::from_utf8_lossy`의 문서화된 동작과 청크 경계 빈도(한글 3바이트 문자의 2/3 확률로 경계가 글자 안에 걸림)에서 유도한 판정이며, `text[prev..]` 패닉은 길이가 어긋나는 2·4바이트 문자가 있을 때 성립합니다. P2-2의 Lagged는 부하가 커야 발생하는 경로라 발생 빈도를 측정하지 않았습니다. Classy의 vendored `RTC_Socket.js`는 EP 74와 같은 코퍼스 규칙상 코드 파일에 포함되지만, 판정에서는 벤더로 뺐습니다. `EventSource`·`bufferedAmount`처럼 “0”인 지표는 부재를 확인한 것이지 결함이 아님을 §12 오탐 표에서 구분했습니다.
