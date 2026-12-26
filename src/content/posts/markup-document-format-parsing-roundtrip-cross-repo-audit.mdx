@@ -40,7 +40,7 @@ seriesPart: 78
 | sqlite-graph-mcp 인덱서 | walked 문서 **314** · 펜스 있는 문서 182 · 펜스 안 제목으로 색인될 줄 **213(46문서)** · 펜스 안 링크 15(11문서, 전부 외부 URL이라 스킴 가드로 엣지 0) · 실제 제목 2,843 · 중복 슬러그 여분 **11(5문서)** (GitHub는 `-1`부터인데 이 인덱서는 `-2`부터) |
 | 테스트·골든 | confluence-studio convert.rs 27 + golden 3 / export-desktop 18 + golden 3 + metadata 1 / damon patch 18+31 + channel 11+6 / plugin-builder yaml-scalar 16 / plugin-eval 26 / agentleak entities 3 + html 12 + crawl 9 / agent-eye crawl 7 / harness-bench diff 11 / spec-studio outputs 36 / damon-chat-desk export 13 + Markdown 8 / agent-lounge web-ui 16 / assignment-map feeds 2 / sqlite-graph-mcp indexer 33 |
 | 판정 | 후보 **38** = **P2 7** + **P3 17** + **정상(의도) 10** + **오탐 4** · **P1 0** · `[CITE]` **154**(고유 150) bad 0 · `[EVIDENCE]` **291/291** · `[POS]` 25 · `[CHECK]` **18/18 True** |
-| 검증 | `PYTHONHASHSEED` 0·1·42·12345 출력 sha256 동일(`59bcbe0f528a9c9c51d2cef471a2a4b98b0bdf88a6a9d8bf6a17ca61b68806ee`) · 본문 `repo/path:line` 인용 실존 대조 bad 0 · MDX에서 추출한 스크립트 재실행 출력 **82줄** 바이트 동일 · 스크립트 **1143줄** · Rust 하네스(같은 SHA)로 골든 둘째 방향 32케이스·프로브 실행 |
+| 검증 | `PYTHONHASHSEED` 0·1·42·12345 출력 sha256 동일(`489bd647cfc27595cd5510d5a8fd2bd4b05a6d136ee654897394df9dee13100b`) · 본문 `repo/path:line` 인용 실존 대조 bad 0 · MDX에서 추출한 스크립트 재실행 출력 **82줄** 바이트 동일 · 스크립트 **1156줄** · Rust 하네스(같은 SHA)로 골든 둘째 방향 32케이스·프로브 실행 |
 
 표에서 먼저 읽히는 다섯 가지입니다. 첫째, **전용 파서는 11종·6리포뿐이고 이 저장소들의 문서 처리는 대부분 직접 만든 코드가 버팁니다** — 수제 지점 79곳 중 절반 이상(31)이 이스케이프 헬퍼이고, 나머지가 마크다운 변환기 15·HTML/XML 파서 16·frontmatter/YAML 10·TOML/CSV/diff 7입니다. 둘째, **HTML 이스케이프의 기본기는 잘 지켜집니다** — 20곳 전부 `&`를 먼저(또는 `/[&<>"']/g` 단일 패스로) 처리해 `&lt;`를 다시 이스케이프하는 곳이 0이고, `'`를 안 피하는 4종 헬퍼도 텍스트 노드·큰따옴표 속성에만 씁니다. 셋째, **문제는 방향을 바꿀 때와 문법 경계에서 생깁니다** — 이스케이프는 맞는데 언이스케이프는 9행 중 2행이 이중 디코드·2행이 부분 지원이고, 왕복은 가는 방향 32/32인데 돌아오는 방향은 20/32입니다. 넷째, **손실은 “문서화된 한계(매크로 8건)”가 아닌 곳에서도 납니다** — 코드 펜스 안 ``` 1건, 표 셀 `<br/>` 1건, 인용 빈 줄 1건, 괄호 URL href 1건, 문단 선행 마커 5종. 다섯째, **파서가 문법을 모르고 “줄마다 정규식”을 돌리면 유령 구조가 생깁니다** — sqlite-graph-mcp 문서 인덱서의 펜스 안 제목 213개, harness-bench 패치 파서의 hunk 본문 헤더 오인.
 
@@ -92,7 +92,7 @@ done < pinned-repos.txt
 
 # 3) 감사 스크립트 — 아래 python 블록을 ep78_audit.py로 저장해 실행 (표준 라이브러리만)
 python3 ep78_audit.py > audit_out.txt
-sha256sum audit_out.txt                # 59bcbe0f528a9c9c51d2cef471a2a4b98b0bdf88a6a9d8bf6a17ca61b68806ee
+sha256sum audit_out.txt                # 489bd647cfc27595cd5510d5a8fd2bd4b05a6d136ee654897394df9dee13100b
 ```
 
 `[EP78]` 첫 줄은 핀 시각과 29/29 일치를, 그 뒤 82줄이 범위·라이브러리·수제 지점·이스케이프·frontmatter·인덱서·왕복·판정·[CHECK]를 순서대로 출력합니다. 출력 순서는 전부 `sorted()`·`Counter.most_common()`의 고정 순서라 `PYTHONHASHSEED`를 바꿔도 바이트가 같습니다.
@@ -659,17 +659,31 @@ for _r, _p in FM_FILES:
         FM_OK += 1
 
 FM_EDGES = {
-    'flowComma': ('---\ntags: ["a,b", c]\n---\nbody', ['"a', 'b"', 'c']),
-    'inlineComment': ('---\nname: skill # trailing comment\n---\nbody', 'skill # trailing comment'),
-    'escapedQuote': ('---\ndescription: "say \\"hi\\""\n---\nbody', 'say \\"hi\\"'),
-    'multilinePlain': ('---\ndescription: first line\n  continued line\n---\nbody', None),
-    'dottedKey': ('---\nmetadata.version: 1.0\n---\nbody', None),
-    'bom': ('\ufeff---\nname: x\n---\nbody', None),
+    # key: (문서, plugin-eval 포팅 기대값((필드, 값) 또는 None), 기대 오류 부분문자열 또는 None, PyYAML safe_load 기대값)
+    'flowComma': ('---\ntags: ["a,b", c]\n---\nbody', ('tags', ['"a', 'b"', 'c']), None, ['a,b', 'c']),
+    'inlineComment': ('---\nname: skill # trailing comment\n---\nbody', ('name', 'skill # trailing comment'), None, 'skill'),
+    'escapedQuote': ('---\ndescription: "say \\"hi\\""\n---\nbody', ('description', 'say \\"hi\\"'), None, 'say "hi"'),
+    'multilinePlain': ('---\ndescription: first line\n  continued line\n---\nbody', None, 'Unexpected indentation', 'first line continued line'),
+    'dottedKey': ('---\nmetadata.version: 1.0\n---\nbody', None, 'Invalid key/value pair', {'metadata.version': 1.0}),
+    'bom': ('\ufeff---\nname: x\n---\nbody', None, 'No YAML frontmatter found.', {'name': 'x'}),
 }
-FM_EDGE_RESULTS = {}
-for k, (doc, expected) in FM_EDGES.items():
+FM_EDGE_OK = 0
+FM_EDGE_DIFF = 0
+for k, (doc, js_expect, err_expect, yaml_ref) in FM_EDGES.items():
     res = js_parse_frontmatter(doc)
-    FM_EDGE_RESULTS[k] = (res['data'], res['errors'], expected)
+    if js_expect is not None:
+        field, want = js_expect
+        js_val = res['data'].get(field) if isinstance(res['data'], dict) else None
+        same = res['errors'] == [] and js_val == want
+        observed = js_val
+    else:
+        js_val = None
+        same = any(err_expect in e for e in res['errors'])
+        observed = 'error:' + res['errors'][0] if res['errors'] else None
+    if same:
+        FM_EDGE_OK += 1
+    if observed != yaml_ref:
+        FM_EDGE_DIFF += 1
 
 # ===== 6) sqlite-graph-mcp 문서 인덱서: 펜스 안 유령 제목·링크·중복 앵커 실측 =====
 HEADING_RE = re.compile(r'^(#{1,6})\s+(.+?)\s*#*\s*$')
@@ -834,8 +848,8 @@ print(f'[ESC] HTML 이스케이프 헬퍼 {ESC_HTML_COUNT}곳 — & 먼저(또�
       f'5종(&<>"\') {ESC_FIVE_CHAR} · 4종 {ESC_FOUR_CHAR} · 3종(Slack/XML) {ESC_THREE_CHAR}')
 _dec = collections.Counter(_d[6] for _d in DECODE_DEFS)
 print(f'[ESC] 언이스케이프·엔티티 디코더 {len(DECODE_DEFS)}곳 중 정확 {_dec["exact"]} · 이중 디코드 {_dec["double"]}(onoffmix·fetch_news) · 부분 지원 {_dec["partial"]} · 순서는 올바르나 숫자 참조 미지원 {_dec["no_numeric"]}')
-print(f'[FM] frontmatter 파일 {len(FM_FILES)}개 파서 오류 {len(FM_ERR)} (plugin-eval 파서 파이썬 포팅 재현) · 경계 6례 중 '
-      f'PyYAML과 다른 결과 6 (한 줄 쉼표·인라인 주석·이스케이프 따옴표·여러 줄 평문·점 키·BOM)')
+print(f'[FM] frontmatter 파일 {len(FM_FILES)}개 파서 오류 {len(FM_ERR)} (plugin-eval 파서 파이썬 포팅 재현) · 경계 {len(FM_EDGES)}례 중 '
+      f'포팅이 기대 동작과 일치 {FM_EDGE_OK} · PyYAML과 다른 결과 {FM_EDGE_DIFF} (한 줄 쉼표·인라인 주석·이스케이프 따옴표·여러 줄 평문·점 키·BOM)')
 print(f'[MD-INDEX] sqlite-graph-mcp 인덱서 대상 문서 {DOC_TOTAL} · 펜스 있는 문서 {FENCED_DOCS} · '
       f'펜스 안 제목으로 색인될 줄 {PHANTOM_H}({PHANTOM_H_DOCS}문서) · 펜스 안 링크 {PHANTOM_L}({PHANTOM_L_DOCS}문서) · '
       f'실제 제목 {REAL_H} · 중복 슬러그 여분 {DUP_EXTRA}({DUP_DOCS}문서) · 펜스 안 링크 외부 {PHANTOM_L_EXT}/내부 {PHANTOM_L_INT}')
@@ -1266,8 +1280,7 @@ check('hand.sites', len(SITES) == 79 and CAT_COUNT['md'] == 15 and CAT_COUNT['pa
 check('esc.html', ESC_HTML_COUNT == 20 and ESC_AMP_FIRST == 20 and ESC_FIVE_CHAR == 10)
 check('esc.decode', len(DECODE_DEFS) == 9 and _dec['exact'] == 3 and _dec['double'] == 2 and _dec['partial'] == 2 and _dec['no_numeric'] == 2)
 check('fm.files', len(FM_FILES) == 37 and FM_OK == 37 and len(FM_ERR) == 0)
-check('fm.edges', all(FM_EDGE_RESULTS[k][0] != FM_EDGE_RESULTS[k][2] or FM_EDGE_RESULTS[k][1]
-                      for k in ('flowComma', 'inlineComment', 'escapedQuote', 'multilinePlain', 'dottedKey', 'bom')))
+check('fm.edges', len(FM_EDGES) == 6 and FM_EDGE_OK == 6 and FM_EDGE_DIFF == 6)
 check('mdindex.phantoms', DOC_TOTAL == 314 and FENCED_DOCS == 182 and PHANTOM_H == 213 and PHANTOM_H_DOCS == 46 and
       PHANTOM_L == 15 and PHANTOM_L_DOCS == 11 and PHANTOM_L_EXT == 15 and PHANTOM_L_INT == 0 and REAL_H == 2843 and DUP_EXTRA == 11 and DUP_DOCS == 5)
 check('rt.goldens', len(CASES) == 32 and len(CASES_EXPORT) == 32 and CASE_NAMES == CASE_NAMES_EXPORT and
@@ -1427,9 +1440,9 @@ for n, ok in CHECKS:
 | 같은 파일 `:921` `escape_leading_marker` | 줄 머리 `# > - + 1. = ` | 프로브 5종 전부 역슬래시 접두 확인 |
 | 같은 파일 `:942` `fence_block` | 내부 최장 백틱 + 1개 펜스 | 정상 |
 | `confluence-studio/src-tauri/src/confluence/convert.rs:137` `escape_md` | `\ ` `` ` `` `*` `_` `[` `]` | **`<`·`&`·선행 마커(`# - > 1.`) 없음** — `&lt;script&gt;`가 `<script>` 원문으로 나간다(골든 `entities`, `confluence-studio/converter-tests/fixtures/cases.json:108`) |
-| `agent-eye/src/crawl.ts:96` `md` · `agentleak/src/crawl.ts:214` `safe` | `&` 먼저 + `< > [ ] ( ) * _ ! |` 와 백틱 → `&#NN;` | 정상(HTML 렌더러 없이 숫자 참조로 무력화) |
-| `proofshot/src/report.ts:260` `escapeCell` | `& < >` · `|`→`&#124;` · `` ` ``→`&#96;` · CR/LF→공백 | 코드 스팬 안 `` ` ``는 엔티티가 글자로 보임(경미) |
-| `spec-studio/packages/core/src/outputs/summary.ts:56` | 표 셀 `|`→`\|` · 개행→공백 | 정상 |
+| `agent-eye/src/crawl.ts:96` `md` · `agentleak/src/crawl.ts:214` `safe` | `&` 먼저 + `< > [ ] ( ) * _ ! \|` 와 백틱 → `&#NN;` | 정상(HTML 렌더러 없이 숫자 참조로 무력화) |
+| `proofshot/src/report.ts:260` `escapeCell` | `& < >` · `\|`→`&#124;` · `` ` ``→`&#96;` · CR/LF→공백 | 코드 스팬 안 `` ` ``는 엔티티가 글자로 보임(경미) |
+| `spec-studio/packages/core/src/outputs/summary.ts:56` | 표 셀 파이프(`\|`)를 백슬래시로 이스케이프 · 개행→공백 | 정상 |
 | `agent-ball/src/core/records.ts:71` `escapeProse` | `<!--`→`&lt;!--`, `-->`→`--&gt;` | 정상 + JSON 쪽 `-->`→`--\u003e`(`records.ts:47`)까지 이중 방어 |
 
 ### 6.4 script 안전 JSON과 U+2028/2029
@@ -1481,7 +1494,7 @@ walked `.md/.mdx`(블로그 글 제외) 중 첫 줄이 `---`인 파일은 **37�
 | `- item` | `title: - item` | ❌ `sequence entries are not allowed here` |
 | `*Note` | `title: *Note` | ❌ `found undefined alias 'Note'` |
 | `!important` | `title: !important` | ❌ `could not determine a constructor for the tag` |
-| `> quote` · `| pipe` | `title: > quote` · `title: | pipe` | ❌ `while scanning a block scalar` |
+| `> quote` · `\| pipe` | `title: > quote` · `title: \| pipe` | ❌ `while scanning a block scalar` |
 | `{braces}` | `title: {braces}` | ⚠️ `{'title': {'braces': None}}` (맵) |
 | `2026-01-02` | `title: 2026-01-02` | ⚠️ `datetime.date(2026, 1, 2)` (날짜 타입) |
 | `0x1A` | `title: 0x1A` | ⚠️ `26` (정수) |
