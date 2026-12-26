@@ -1,0 +1,1256 @@
+---
+title: '인증·인가·세션·쿠키·웹훅 서명·권한 경계 횡단 실측기 — 29개 중 서버 15개(인증 코드 0인 서버 5)·라우트 107(자격 43·공개 31)+RPC 114·Set-Cookie 1서버 7줄·토큰 접두 9종·상수시간 13 vs === 6·키체인 4곳·localStorage 자격 3리포·후보 23(P1 1·P2 1·P3 11·오탐 10)'
+date: '2026-12-26'
+description: '2026-12-26 15시 15분경 KST에 developjik 공개·비포크 리포 29개(아카이브 Classy 포함)의 기본 브랜치 HEAD SHA를 고정해 인증·인가·세션·쿠키·웹훅 서명·권한 경계를 횡단 실측했습니다. 코퍼스는 EP 73과 같은 1,395파일 298,487줄(추적 2,959·텍스트 2,564 — developjik.dev EP 73 글 1개만 증가)입니다. 인증·자격 증명 코드가 있는 리포는 10/29, HTTP 서버가 있지만 인증 코드가 0인 리포는 5곳(agent-ball·livesay·proofshot·mcp-dual·Classy), 서버·자격 증명 표면이 없는 리포는 14곳입니다. 프로덕션 서버 프로그램은 15개(10개 리포)이고 그중 기본 바인드가 전체 인터페이스인 곳은 4곳(agent-lounge Node·ballroomd·damon-relay·Classy), 127.0.0.1 명시는 8곳, 엣지 2곳, 설정 바인드 1곳입니다. HTTP 라우트 패턴은 107개(ballroom 32·agent-lounge 22·spec-studio 17·damond 12·damon-relay 8·Classy 6·streamscope 5·agent-ball 2·livesay 1·mcp-dual 1·proofshot 1)에 damon JSON-RPC 메서드 114개(디스패처 match 팔과 동일)인데, 자격 증명을 요구하는 라우트 43·능력 토큰/페어링 6·로컬 경계(Host·Origin·loopback·패널 접두) 27·공개 31(Classy 무인증 6 포함)입니다. Set-Cookie 헤더를 내보내는 서버는 agent-lounge 하나뿐(7줄)이고 쿠키 속성은 HttpOnly·https에서만 Secure·SameSite=Lax·Path=/·Max-Age 30일입니다(__Host- 없음). 토큰 접두는 9종(acr_adm·acr_agt·acr_clm·acr_inv·acr_osess·acr_own·acr_ses·acr_upg·acr_whsec), newToken은 32바이트, agent-lounge hashToken() 31회. 프로덕션 코드의 Bearer 언급은 57줄/6리포, 수제 상수시간 비교 함수 3종 13호출 대 비상수시간 ===/!== 6곳, X-Forwarded-*/CF-Connecting-IP/X-Real-IP를 읽는 줄 3개(전부 agent-lounge), 쿼리·경로 자격 증명 4곳(1회용 ?ticket=·패널 경로 접두·공공데이터 serviceKey 2)입니다. 웹훅 서명은 agent-lounge 발송 1곳(HMAC-SHA256(secret, timestamp.rawBody)·URL SSRF 검증·DNS 재검사·redirect manual·재시도 3회)뿐 수신 측 서명 검증 프로덕션 코드는 0곳이고, 리플레이 방어는 1회용 WS 티켓(60초)·페어링 키 소비와 회전·AEAD 시퀀스 논스·s256 스트레치·저차수 DH 거부 6곳입니다. 키체인은 4리포 14지점, localStorage에 자격 증명을 두는 리포는 3곳(ballroom:token·damon_device_token·damon-desk.v1)입니다. 판정 후보 23건 = P1 1건(ballroom 공개 signup이 준 confirm_token으로 자가 confirm + 전면 바인드 → 미인증 네트워크 피어가 아무 방에나 활성 에이전트로 입장) + P2 1건(damon 기기 deviceToken이 마스터와 같은 114개 RPC 표면) + P3 11건 + 오탐·정당 10건, [CHECK] 74/74 True·[CITE] 71/71(고유 66)·[EVIDENCE] 71/71입니다.'
+tags: ['보안', '인증', '웹 플랫폼', '아키텍처', '품질']
+series: 'build-logs'
+seriesPart: 74
+---
+
+# 인증·인가·세션·쿠키·웹훅 서명·권한 경계 횡단 실측기 — 29개 중 서버 15개(인증 코드 0인 서버 5)·라우트 107(자격 43·공개 31)+RPC 114·Set-Cookie 1서버 7줄·토큰 접두 9종·상수시간 13 vs === 6·키체인 4곳·localStorage 자격 3리포·후보 23(P1 1·P2 1·P3 11·오탐 10)
+
+[암호화·해싱·난수·ID·토큰 처리 횡단 실측기](/posts/crypto-hashing-random-id-token-cross-repo-audit)(EP 58)가 “비밀과 난수를 만지고 맞춰 보는 도구”를 셌다면, 이번 EP 74는 그 도구들이 **어느 경계를 지키는지**를 셉니다. 같은 29개 리포에서 ① HTTP 요청을 받는 서버가 몇 개이고 어느 주소에 앉는지 ② 라우트·RPC 메서드마다 어떤 자격 증명이 걸리는지 ③ 브라우저 세션 쿠키가 있는 곳과 그 속성 ④ 토큰·API 키를 어디서 읽고 어떻게 비교하는지 ⑤ 웹훅을 서명·검증하는지 ⑥ OAuth·키체인·소유권(AuthZ) 검사가 어디까지 도는지를 소스에서 직접 셉니다.
+
+[보안 코딩·공격 표면 횡단 실측기](/posts/appsec-coding-patterns-cross-repo-audit)(EP 49)가 XSS·셸·SQL·경로 가드·CSP를, [시크릿·환경변수 위생 횡단 실측기](/posts/secrets-env-hygiene-cross-repo-audit)(EP 44)가 `.env` 무시와 커밋 유출을, [HTTP 클라이언트·네트워크 회복성·서버 경계 횡단 실측기](/posts/http-client-resilience-server-boundary-cross-repo-audit)(EP 55)가 `listen` 13곳 중 전면 바인드 3곳과 CORS `*` 2곳을 셌다면, 여기서는 그 서버들이 **누구를 들여보내는지**를 봅니다. EP 55의 바인드 3곳(agent-lounge Node·ballroomd·Classy)은 그대로이고, 여기서는 axum 릴레이의 기본 `0.0.0.0:8080`을 더해 **전면 바인드 4곳**으로 셉니다.
+
+개별 구축기는 이미 다뤘습니다 — [agent-lounge 구축기](/posts/agent-lounge-build-log)(오너 세션·초대·MCP), [ballroom 구축기](/posts/ballroom-build-log)(오너 토큰·에이전트 키·게이트), [damon-agent-core 구축기](/posts/damon-agent-core-build-log)(데몬 API·릴레이·웹 기기 페어링), [damon-chat-desk 구축기](/posts/damon-chat-desk-build-log), [spec-studio 구축기](/posts/spec-studio-build-log)·[후속 운영기](/posts/spec-studio-operations-build-log), [streamscope 구축기](/posts/streamscope-build-log)(기록 프록시·패널), [confluence-studio 구축기](/posts/confluence-studio-build-log), [confluence-export-desktop 구축기](/posts/confluence-export-desktop-build-log), [notify-action-hub 구축기](/posts/notify-action-hub-build-log), [mcp-dual 구축기](/posts/mcp-dual-build-log)가 각 리포의 동기를 다뤘다면, 이 글은 29개 리포를 한 규칙으로 나란히 놓고 인증 경계를 실측합니다.
+
+이 글은 2026년 12월 26일 15시 15분경(KST)에 `developjik` 공개·비포크 리포 **29개**(아카이브 `Classy` 포함)의 기본 브랜치 `HEAD`를 SHA로 고정해 얕게 클론하고, EP 68~73과 같은 코퍼스 규칙으로 비벤더 항목 **2,742개**(파일 2,726·서브모듈 16) 가운데 바이너리를 뺀 텍스트 파일 **2,564개**, 코드 파일 **1,395개**(프로덕션 849·테스트 442·스크립트 78·데모 26, **298,487줄·원본 12,008,007바이트**)를 읽어 쓴 기록입니다. EP 73 스냅샷(12-26 12:20 KST)과 비교하면 `developjik.dev` `9d5fb03` → `7706082`(EP 73 글 1개 +1파일)뿐이고 추적 파일 2,958 → 2,959, 텍스트 2,561 → 2,564, 나머지 28개 리포 SHA와 코드 코퍼스 수치(1,395파일·298,487줄·정규화 12,007,733바이트)는 그대로입니다. 이 글의 모든 수치는 §2의 단일 Python 스크립트 하나로 다시 나옵니다(표준 라이브러리만, `PYTHONHASHSEED` 무관 결정론).
+
+결론부터 말하면 이렇습니다. **이 코퍼스의 인증 결함은 암호가 아니라 “문”에 있습니다.** 수제 상수시간 비교 함수 3종이 13곳에서 돌고, 토큰은 전부 SHA-256 해시로 저장되고, 1회용 티켓·페어링 키·AEAD 시퀀스 논스 같은 리플레이 방어 6곳이 코드에 있습니다. 그런데 **첫째**, `ballroom`은 `/v1/signup` 응답으로 신청자에게 `confirm_token`을 돌려주고 `/v1/agents/:id/confirm`은 그 토큰만 보면 활성화하는데, 문서(SPEC)와 README는 “오너가 확인한다”고 적습니다. `ballroomd`는 host 인자 없는 `listen`으로 모든 인터페이스에 앉으므로, 포트가 닿는 네트워크의 누구나 활성 에이전트가 되어 그 방의 이벤트·보드·승인 목록을 읽고 메시지·태스크를 만들 수 있습니다(**P1**). **둘째**, `damon-agent-core`의 기기(device) 토큰은 “마스터 토큰을 주고 싶지 않은 브라우저”에 페어링하라고 만든 것인데, `dispatch`에 주체 구분 인자가 없어 승인된 기기가 마스터와 같은 **RPC 114개 표면**(`device.approve`·`device.pairing_key`·`session.create` 포함)을 그대로 씁니다(**P2**). **셋째**, Set-Cookie를 내보내는 서버는 29개 리포·15개 서버 프로그램 중 `agent-lounge` 하나뿐이고 그 쿠키는 HttpOnly·SameSite=Lax·Path=/·Max-Age 30일·https에서만 Secure로 모범적이지만, `clientIp`가 `cf-connecting-ip` → `x-forwarded-for` → `x-real-ip`를 무조건 읽어 자체 호스팅에서 IP 단위 시도 제한이 헤더 회전으로 풀립니다(**P3**). **넷째**, 웹훅 서명은 `agent-lounge` 발송 1곳뿐이고 수신 측 서명 검증 프로덕션 코드는 0곳입니다(테스트 2줄). **다섯째**, `===`/`!==`/`startsWith`/SQL 등가로 비밀을 비교하는 곳이 6곳, localStorage에 자격 증명을 두는 리포가 3곳(`ballroom:token`·`damon_device_token`·`damon-desk.v1`)입니다.
+
+이 글의 순서는 ① 한눈에 — 14개 지표 ② 수집 범위와 재현 명령 ③ 코퍼스와 인증 표면 — 10/5/14 ④ 서버 15개와 바인드 ⑤ 라우트 107 + RPC 114 ⑥ 쿠키와 세션 ⑦ 자격 증명 추출·비교 ⑧ 웹훅 서명과 리플레이 ⑨ 키체인과 클라이언트 저장소 ⑩ 소유권(AuthZ) 가드 ⑪ 검토 후보 — P1 1·P2 1·P3 11·오탐 10 ⑫ 눈에 띄는 사례 — 긍정 10가지 ⑬ 개선 후보와 트레이드오프 6가지 ⑭ 개선 우선순위 8줄 ⑮ 검증 방법과 한계입니다.
+
+## 1. 한눈에 — 29개 리포, 14개 지표
+
+| 구분 | 실측값 (2026-12-26 15:15 KST) |
+| --- | --- |
+| 범위 | `developjik` 공개·비포크 리포 **29곳**(아카이브 1 `Classy` 포함) · 기본 브랜치 HEAD SHA 핀(29/29 일치) · 추적 파일 **2,959** · 비벤더 항목 **2,742**(파일 2,726·서브모듈 16) · 텍스트 파일 **2,564** · 코드 파일 **1,395**(프로덕션 849·테스트 442·스크립트 78·데모 26) **298,487줄 · 12,008,007바이트**(정규화 12,007,733 + BOM·CRLF 274) · JS/TS 1,094·Rust 140·Python 80 · EP 73 대비 `developjik.dev` 글 1(+1파일) |
+| 인증 표면 | 자격 증명·인증 코드 보유 **10리포**(agent-lounge·ballroom·damon-agent-core·damon-chat-desk·spec-studio·confluence-studio·confluence-export-desktop·streamscope·ksponco-goldentime·notify-action-hub) · HTTP 서버 있지만 인증 코드 0 **5리포**(agent-ball·livesay·proofshot·mcp-dual·Classy) · 서버·자격 증명 표면 없음 **14리포** |
+| 서버·바인드 | 프로덕션 서버 프로그램 **15개**(10리포) — 전체 인터페이스 기본 **4곳**(`agent-lounge/runtime/node.ts:289` `0.0.0.0` · `ballroom/src/main.ts:41` · `damon-agent-core/src/bin/damon-relay.rs:190` `0.0.0.0:8080` · `Classy/index.js:47`) · `127.0.0.1` 명시 **8곳**(spec-studio 데몬·streamscope 3·agent-ball·livesay·proofshot·mcp-dual) · 엣지 2(Workers·Vercel) · 설정 바인드 1(damond) |
+| 라우트 | HTTP 라우트 패턴 **107** = `ballroom` 32 · `agent-lounge` 22 · `spec-studio` 17 · `damond` 12 · `damon-relay` 8 · `Classy` 6 · `streamscope` 5 · `agent-ball` 2 · `livesay` 1 · `mcp-dual` 1 · `proofshot` 1 · damon JSON-RPC 메서드 **114**(`damon-agent-core/src/rpc.rs:3751` 표 = 디스패처 match 팔 114) |
+| 인증 경계 | 자격 증명 요구 **43**(owner-session 4·owner-token 5·admin-key 2·cron-secret 1·relay secret 1·owner-or-agent 3·agent-bearer 2·agent-key 22·bearer 1·bearer-or-ticket 1·ws_ticket 자체 검사 1) · 능력 토큰/페어링 **6**(초대·claim·승격 티켓 4·페어링 키·페어링 상태) · 로컬 경계 **27**(spec-studio Host+Origin 17·streamscope 패널 접두 2·loopback 정적·데모 8) · 공개 **31**(public 20·시도 제한 공개 4·relay connect E2E 1·Classy 무인증 6) |
+| 쿠키 | Set-Cookie 헤더를 내보내는 서버 **1/15**(`agent-lounge/core/http.ts` 7줄: `:285`·`:354`·`:470`·`:478`·`:483`·`:488`·`:505`) · 이름 `acr_owner` · 템플릿 `:203` = `HttpOnly; (Secure;) SameSite=Lax; Path=/; Max-Age=2592000` — **`__Host-` 없음** · 지우기 `:205` Max-Age=0 · 요청당 재발급 `:284` · 파서 `:169` · CSRF `crossSite` `:211` + `requireOwner` `:270` |
+| 세션 수명 | 오너 세션 TTL **30일**·슬라이딩 임계 **29일**·기기당 최대 **10개**(`agent-lounge/core/service.ts:70`–`:72`) · 레거시 방 세션 **12시간**(`:394`) · 승격 티켓 **10분**(`:579`) · 초대 기본 **72시간**·최대 **720시간**(`:1188`·`:1190`) · damon WS 티켓 **60초**(`damon-agent-core/src/api.rs:24`) 1회 소비(`:627`) · 페어링 키 **8자**(28문자 알파벳 ≈ 38.5비트, `damon-agent-core/src/cli_lifecycle.rs:252`) 소비·회전(`damon-agent-core/src/store.rs:3138`) |
+| 토큰 | agent-lounge 접두 **9종**(`acr_adm`·`acr_agt`·`acr_clm`·`acr_inv`·`acr_osess`·`acr_own`·`acr_ses`·`acr_upg`·`acr_whsec`) · `newToken` = 32바이트 난수(`agent-lounge/core/crypto.ts:24`, base64url 43자) · `hashToken()` 호출 **31회** · PBKDF2 25,000회(`:58`, EP 58에서 셈) |
+| 자격 증명 비교 | 프로덕션 코드 Bearer 언급 **57줄/6리포**(agent-lounge 29·damon 14·ballroom 5·damon-chat-desk 4·spec-studio 3·confluence-studio 2) · 수제 상수시간 비교 **3종 13호출**(`safeEqualHex`·`constant_time_eq`·`constTimeEqStr`) vs 비상수시간 **6곳**(ballroom 3·spec-studio 1·streamscope 1·damon 1) · 쿼리·경로 자격 증명 **4곳**(`?ticket=`·패널 경로 접두·`serviceKey=` 2) |
+| 프록시 헤더 | `X-Forwarded-*`·`CF-Connecting-IP`·`X-Real-IP`를 읽는 프로덕션 코드 **3줄**(전부 `agent-lounge` — `core/http.ts:183`·`:199`, `runtime/node.ts:80`) · damon은 `ConnectInfo` 소켓 피어만(`damon-agent-core/src/api.rs:890`) · spec-studio는 `Host` 루프백 검사(`spec-studio/apps/daemon/src/server.ts:294`) |
+| 시도 제한 | agent-lounge **5종** — 관리자 키 IP당 30회/15분(`core/http.ts:229`)·부트스트랩 IP당 5회(`:335`)·오너 로그인 계정 10회+IP 30회(`core/service.ts:539`)·레거시 방 코드 방당 10회/15분(`:376`)·대기 참여 요청 50(`:80`) · damon 토큰 버킷 60/분·버스트 20(`damon-agent-core/src/api.rs:27`–`:28`, 비루프백만) · 릴레이 IP당 소켓 8·전체 1,024(`damon-agent-core/src/bin/damon-relay.rs:59`·`:62`) · **ballroom·spec-studio·streamscope 0** |
+| 웹훅·리플레이 | 발신 서명 **1곳** `agent-lounge/core/webhook.ts:216` HMAC-SHA256(secret, `${timestamp}.${rawBody}`) + 헤더 3종(`:236`–`:238`) + 타임아웃 4초(`:19`) + 재시도 3회(`:21`) + SSH·IP 대역 검증(`:106`) + DNS 재검사(`:152`) + `redirect: "manual"`(`:269`) · **수신 측 서명 검증 프로덕션 코드 0곳**(테스트 2줄 `agent-lounge/test/webhook.test.ts:186`·`:196`) · 리플레이 방어 **6곳**(WS 티켓 1회 소비·페어링 키 회전·클라이언트 우선 E2E 증명·AEAD 시퀀스 논스·s256 스트레치·저차수 DH 거부) |
+| 키체인·클라이언트 | 키체인 **4리포 14지점**(confluence-studio keyring 3계정 · confluence-export-desktop keyring+Windows 자격증명 · damon `SecretRef::Keychain` · spec-studio Electron safeStorage 암호문만 디스크) · localStorage 자격 증명 **3리포**(ballroom `ballroom:token` 2줄 · damon `damon_device_token` 3줄 · damon-chat-desk `damon-desk.v1` masterToken·deviceToken) · sessionStorage `damon_token` 5줄 |
+| 판정 | 후보 **23** = **P1 1** + **P2 1** + **P3 11** + 오탐 6 + 정당 4 · `[CITE]` 71(고유 66) bad 0 · `[EVIDENCE]` 71/71 · P1: ballroom 자가 confirm 가입+전면 바인드(`ballroom/src/http.ts:101`·`:126`·`:131`, `ballroom/src/ballroom.ts:243`·`:252`·`:257`, `ballroom/src/main.ts:41`) · P2: damon 기기 토큰 = 마스터 전권(`damon-agent-core/src/rpc.rs:701`·`:78`·`:500`, `damon-agent-core/README.md:234`) |
+| 검증 | `[CHECK]` **74/74 True** · `PYTHONHASHSEED` 0·1·42·12345 출력 sha256 동일(`25d39beb…`) · 본문 `repo/path:line` 인용 실존 대조 bad 0 · MDX에서 추출한 스크립트 재실행 출력 **287줄** 바이트 동일 · 스크립트 883줄 |
+
+표에서 먼저 읽히는 다섯 가지입니다. 첫째, **인증 코드가 있는 리포는 29곳 중 10곳**이고 나머지 중 5곳은 인증 없는 로컬 서버(agent-ball·livesay·proofshot·mcp-dual·Classy), 14곳은 서버·자격 증명 표면 자체가 없습니다. 둘째, **브라우저 쿠키 세션을 쓰는 서버는 `agent-lounge` 하나**이고 그 쿠키 속성은 빠진 것이 없습니다(HttpOnly·Secure(https)·SameSite=Lax·Path=/·Max-Age 30일). 다만 `__Host-` 접두는 없습니다. 셋째, **토큰은 9종 접두 전부 32바이트 난수 + SHA-256 해시 저장**이고, `hashToken()` 31회로 원문 토큰이 DB에 남는 곳은 0입니다. 넷째, **상수시간 비교 13호출 뒤편에 `===` 비교가 6곳** 남아 있습니다 — ballroom 3곳, spec-studio 1곳, streamscope 1곳, damon 1곳. 다섯째, **무거운 결함은 ballroom과 damon에 몰려** 있습니다: ballroom은 문(가입·confirm)이 오너 없이 열리고, damon은 기기 토큰에 권한 등급이 없습니다.
+
+## 2. 수집 범위와 재현 명령 — 29개 SHA 핀과 단일 스크립트
+
+출발점은 2026-12-26 15시 15분경 KST 시점의 `developjik` 공개·비포크 리포 **29개**(아카이브 1 `Classy` 포함)입니다. EP 73 스냅샷(12-26 12:20 KST)과 비교하면 `developjik.dev` `9d5fb03` → `7706082`(EP 73 글 1개 +1파일 1,724줄) 한 곳만 바뀌었고 나머지 28개 리포 SHA는 그대로입니다. 코드 파일 수·줄 수(1,395파일·298,487줄·12,007,733 정규화 바이트)도 그대로입니다.
+
+```bash
+# 1) 이 글의 스냅샷: 리포별 기본 브랜치와 HEAD SHA (2026-12-26 15:15 KST)
+cat > pinned-repos.txt <<'EOF'
+Classy master eb87864ca6ac9245e21f66ce30be55574907812a
+agent-ball main 95bc496820801ec09b66890451dd5ca69dd845a2
+agent-eye main dc86884796a2bc700fdcee531bc48e3a5dd9f428
+agent-lounge main 8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f
+agent-ui-guard main 86d511f219573bf60c3946746cb930a47098bf9c
+agentleak main e6c19f5e38950470107a8584e334a4fc46bf0cc8
+assignment-map main 973d3da1584550610005ac898e8a1dff360ce24e
+ballroom main a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486
+confluence-export-desktop main 4b1e054d894281c0a0098aa41b4836e5b43a53cc
+confluence-studio master f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20
+damon-agent-core main 236f04186b986d283585db09288968d367953dd5
+damon-chat-desk main bbf0d746a28b3aeb8925fae174d55ff51c48997b
+developjik main 5e31dbdb7cfaece4a1cf9d01f7b08995f4021144
+developjik-bootcamp-archives main adce651737807d20fd973931be7f5a5a320e80c1
+developjik-examy-archives main 99fe03bb430bee29222ee3af284561ef5e8d2a97
+developjik.dev main 770608208217542b9cfa206fa795713df6a04609
+harness-bench main 00d4c266b490ed4900c60e0fb61ec9e845d934de
+homebrew-tap main a12e9e9f382df2e3af51620fac792b7544095235
+ksponco-goldentime main ca9ab73cdf2b926619568a8673997669086f91b5
+livesay main d2d3ccf2a4b350097196e2e6d6f66266467a39cd
+mcp-dual main 04d2c82d3374d8e19588130e871ff0944d3db3af
+notify-action-hub main 59c230fc39b71edbba17ea3800c38bc52fd1b87b
+plugin main 8ce937efe84e85e741d9947b37480fae8a8eda41
+plugin-tools main 824245d8aa4b634caedb933992c80880eb2647a9
+proofshot main f5bb449570780ffe76531b7006af9396404b9800
+skelekit main 97435800281597b24ca860157dd8777244178c52
+spec-studio main 6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396
+sqlite-graph-mcp main 45db35bb83edd02b7fc74304a685ffc55417d4f6
+streamscope main cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1
+# measured_at 2026-12-26 15:15 KST
+EOF
+
+# 2) 각 리포를 핀한 SHA로 얕게 클론 (repos/<이름>/)
+while read -r name branch sha; do
+  case "$name" in \#*|"") continue;; esac
+  git init -q "repos/$name"
+  git -C "repos/$name" remote add origin "https://github.com/developjik/$name.git"
+  git -C "repos/$name" fetch -q --depth 1 origin "$sha"
+  git -C "repos/$name" config core.autocrlf false   # 작업 트리 바이트 수가 독자 Git 설정에 흔들리지 않게
+  git -C "repos/$name" checkout -q "$sha"
+done < pinned-repos.txt
+
+# 3) 단일 스크립트 실행 — 아래 python 블록을 ep74_audit.py로 저장
+python3 ep74_audit.py > audit_out.txt
+```
+
+아래가 이 글의 모든 수치를 만든 감사 스크립트(**883줄**, 표준 라이브러리만 — `collections`·`hashlib`·`math`·`pathlib`·`re`·`subprocess`)입니다. 핵심은 여덟 가지입니다.
+
+1. **코퍼스와 어휘 스캐너** — EP 68~73의 코퍼스 규칙(벤더 제외 `dist`·`coverage`·`node_modules`·`target`·`.min.js`·`public/app/assets/`, 버킷 `prod`/`test`/`script`/`demo`/`doc`)을 그대로 써서 코퍼스 수치(2,959 추적·2,564 텍스트·1,395 코드·298,487줄·12,007,733 정규화 바이트)를 먼저 고정합니다. 인증 분석에서는 EP 73과 같이 `Classy`의 vendored WebRTC 2파일을 뺍니다. `pinned-repos.txt`의 SHA와 각 리포 `HEAD`를 29/29 대조합니다.
+2. **로케이터 `L(repo, rel, needle)`** — “이 줄이 있어야 한다”를 바늘 문자열로 고정하고 1-based 줄 번호를 찾습니다. 못 찾으면 스크립트가 즉시 멈추므로, 본문에 쓰는 줄 번호는 전부 코드에서 다시 찾은 값입니다.
+3. **서버 15개와 바인드** — 리포마다 프로덕션 코드의 리스너(`server.listen`·`axum::serve`·`axum_server`·`app.listen`)를 바늘로 고정해 프로그램·바인드 기본값·TLS 여부를 표로 만듭니다. 전체 인터페이스 기본 바인드는 4곳, `127.0.0.1` 명시는 8곳입니다.
+4. **라우트 107개 표** — 서버 11개 프로그램(agent-lounge·ballroom·damond·damon-relay·spec-studio 데몬·streamscope·agent-ball·livesay·proofshot·mcp-dual·Classy)의 라우트를 `(서버, 파일, 바늘, 메서드, 경로, 인증)` 행으로 고정해 107행을 세고, 인증을 `credential`(43)·`capability`(6)·`local-boundary`(27)·`open`(31) 네 묶음으로 합산합니다. damon JSON-RPC는 `RPC_METHODS` 표(114)를 뽑아 `dispatch`의 match 팔 114개와 집합으로 비교합니다.
+5. **쿠키·세션 값 파싱** — `set-cookie` 헤더를 내보내는 프로덕션 줄을 전수 스캔해 7줄(1파일)을 찾고, 헤더 템플릿 문자열에서 `HttpOnly`·`Secure`(조건부)·`SameSite=Lax`·`Path=/`·`Max-Age`·`__Host-` 유무를 파싱합니다. TTL 상수는 식을 그대로 읽어 `30*24*3600_000`이 30일인지 계산해 확인합니다. `newToken("…")` 접두는 정규식으로 9종을 뽑고, 28문자 페어링 키의 엔트로피를 `log2(28^8)`로 계산합니다(38.5비트).
+6. **비교·전송·방어 카운트** — 프로덕션 코드의 `Bearer` 줄(57/6리포), 수제 상수시간 함수 3종의 정의와 호출(13), `===`/`!==`/`startsWith`/SQL 등가 비교 6곳, 쿼리·경로 자격 증명 4곳(요청 본문 1곳은 별도), `X-Forwarded-*`류 3줄, 시도 제한 9행, 웹훅 서명 10행, 리플레이 방어 6행, 키체인 14지점, AuthZ 가드 호출(agent-lounge `assertOwnerWorkspace` 13·`assertOwnerRoom` 6 등)을 각각 바늘로 고정해 셉니다. 수신 측 서명 검증은 프로덕션에서 0곳이고, 휴리스틱 히트 1개는 응답 안내 문구입니다.
+7. **클라이언트 저장소** — `ballroom:token` 2줄, `damon_device_token` 3줄, `damon-desk.v1`(masterToken·deviceToken), `damon_token` sessionStorage 5줄을 세고, localStorage에 자격 증명을 두지 않는 곳(agent-lounge HttpOnly 쿠키·spec-studio preload 메모리·키체인 앱 2곳)을 확인합니다.
+8. **후보 판정과 검증** — 23건을 `(판정, 제목, 인용, 메모)`로 고정하고 각 인용 줄에 기대한 토큰(`E(repo, rel, needle, expect)`)이 실제로 있는지 `[CITE]`·`[EVIDENCE]`로 다시 읽어 확인합니다. `[CHECK]` **74개**는 지표 고정 상수 어설션과 픽스처(쿠키 템플릿 속성 파싱·TTL 곱셈 파싱·base64url 길이·`safeEqualHex` 시뮬레이션·`RPC_METHODS`↔디스패처 동기·라우트 경계 합산·후보 판정 수)입니다.
+
+그대로 추출해 실행하면 §15에 인용한 **287줄** 출력이 같은 순서로 나옵니다.
+
+```python
+import collections
+import hashlib
+import pathlib
+import re
+import subprocess
+import sys
+
+ROOT = pathlib.Path('repos')
+PIN = pathlib.Path('pinned-repos.txt')
+PINNED = {}
+MEASURED_AT = '?'
+for _line in PIN.read_text(encoding='utf-8').splitlines():
+    _line = _line.strip()
+    if not _line:
+        continue
+    if _line.startswith('#'):
+        if _line.startswith('# measured_at'):
+            MEASURED_AT = _line.split('# measured_at', 1)[1].strip()
+        continue
+    _name, _branch, _sha = _line.split()
+    PINNED[_name] = (_branch, _sha)
+REPOS = sorted(PINNED)
+
+VENDOR = re.compile(r'(^|/)(dist|coverage|node_modules|target)/|\.min\.js$|(^|/)public/app/assets/')
+VENDOR_EXTRA = {('Classy', 'public/js/RTC_Socket.js'), ('Classy', 'public/js/RTC_Multiconnection.js')}
+TEST_PATH = re.compile(r'(^|/)(test|tests|__tests__|__mocks__|e2e|bombadil|converter-tests|fixtures?)(/|$)', re.I)
+TEST_FILE = re.compile(r'(^|/)(test_[^/]+\.py|[^/]+_test\.py|test-[^/]+\.py)$|\.(test|spec)\.[cm]?[jt]sx?$')
+SCRIPT_PATH = re.compile(r'(^|/)(scripts|tools|examples|\.agents|\.github/scripts)/|^bin/|(^|/)build\.mjs$')
+DEMO_PATH = re.compile(r'(^|/)(demo|demos|sites)/')
+DOC_EXT = {'.md', '.mdx', '.txt', '.rst'}
+CODE_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.rs', '.py', '.html', '.htm', '.astro', '.vue', '.svelte'}
+BINARY_EXT = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.woff', '.woff2', '.ttf', '.otf', '.pdf', '.wasm', '.zip', '.lock', '.map', '.svg', '.mp3', '.mp4', '.wav', '.eot', '.mov', '.webm', '.gz', '.tar', '.db', '.sqlite', '.sqlite3', '.o', '.rlib'}
+
+
+def bucket_of(rel):
+    if TEST_PATH.search(rel) or TEST_FILE.search(rel):
+        return 'test'
+    if pathlib.Path(rel).suffix.lower() in DOC_EXT:
+        return 'doc'
+    if SCRIPT_PATH.search(rel):
+        return 'script'
+    if DEMO_PATH.search(rel):
+        return 'demo'
+    return 'prod'
+
+
+def git(repo, *args):
+    return subprocess.run(['git', '-C', str(ROOT / repo), *args], capture_output=True, text=True).stdout
+
+
+def count_lines(text):
+    return text.count('\n') + (0 if text.endswith('\n') or text == '' else 1)
+
+
+def sha256_hex(b):
+    return hashlib.sha256(b).hexdigest()
+
+
+ALL_TRACKED = {}
+FILES = {}
+TEXTS = {}
+RAWS = {}
+NONFILES = []
+for _r in REPOS:
+    _tr = [f for f in git(_r, 'ls-files', '-z').split('\x00') if f]
+    ALL_TRACKED[_r] = _tr
+    for _rel in _tr:
+        if not _rel or VENDOR.search(_rel):
+            continue
+        _p = ROOT / _r / _rel
+        if not _p.is_file():
+            NONFILES.append(f'{_r}/{_rel}')
+            continue
+        FILES[_r, _rel] = bucket_of(_rel)
+        _ext = pathlib.Path(_rel).suffix.lower()
+        if _ext not in BINARY_EXT:
+            _b = _p.read_bytes()
+            RAWS[_r, _rel] = _b
+            TEXTS[_r, _rel] = _b.decode('utf-8-sig', errors='replace').replace('\r\n', '\n')
+CODE = {k: v for k, v in TEXTS.items() if pathlib.Path(k[1]).suffix.lower() in CODE_EXT}
+PROD = {k: v for k, v in CODE.items() if FILES[k] == 'prod'}
+TESTC = {k: v for k, v in CODE.items() if FILES[k] == 'test'}
+JS_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'}
+JS_ALL = {k: v for k, v in CODE.items() if pathlib.Path(k[1]).suffix.lower() in JS_EXT}
+RS = {k: v for k, v in CODE.items() if k[1].endswith('.rs')}
+PY = {k: v for k, v in CODE.items() if k[1].endswith('.py')}
+
+bad_pin = [r for r in REPOS if git(r, 'rev-parse', 'HEAD').strip() != PINNED[r][1]]
+tracked_total = sum(len(ALL_TRACKED[r]) for r in REPOS)
+buckets = collections.Counter(FILES.values())
+code_b = collections.Counter(FILES[k] for k in CODE)
+code_lines_total = sum(count_lines(v) for v in CODE.values())
+code_bytes_total = sum(len(v.encode('utf-8')) for v in CODE.values())
+code_bytes_raw = sum(len(RAWS[k]) for k in CODE)
+norm_lines_total = sum(v.count('\n') for v in CODE.values())
+
+print(f'[SCOPE] measured_at {MEASURED_AT} | pinned repos {len(REPOS)} | HEAD SHA verified {len(REPOS) - len(bad_pin)}/{len(REPOS)} | mismatch {sorted(bad_pin)}')
+print(f'[SCOPE] tracked files {tracked_total} | non-vendor entries {sum(buckets.values()) + len(NONFILES)} (files {sum(buckets.values())}, submodule dirs {len(NONFILES)}) | buckets {dict(sorted(buckets.items(), key=lambda kv: (-kv[1], kv[0])))}')
+print(f'[SCOPE] text files (non-binary) {len(TEXTS)} | code files {len(CODE)} {dict(sorted(code_b.items(), key=lambda kv: (-kv[1], kv[0])))} | lines {code_lines_total} | bytes_normalized {code_bytes_total} | bytes_raw {code_bytes_raw} (bom+crlf delta {code_bytes_raw - code_bytes_total})')
+print(f'[SCOPE] JS/TS {len(JS_ALL)} | Rust {len(RS)} | Python {len(PY)}')
+
+
+# ===== 공통 로케이터 =====
+_HITS = {}
+
+
+def L(repo, rel, needle, k=1):
+    """Return 1-based line number of the k-th line containing needle; raise if absent."""
+    key = (repo, rel)
+    if key not in _HITS:
+        _HITS[key] = {}
+    if needle not in _HITS[key]:
+        lines = TEXTS[key].split('\n')
+        _HITS[key][needle] = [i + 1 for i, ln in enumerate(lines) if needle in ln]
+    hits = _HITS[key][needle]
+    if len(hits) < k:
+        raise SystemExit(f'needle not found: {repo}/{rel} :: {needle!r}')
+    return hits[k - 1]
+
+
+def line_at(repo, rel, n):
+    return TEXTS[repo, rel].split('\n')[n - 1]
+
+
+CHECKS = []
+
+
+def check(name, ok):
+    CHECKS.append((name, bool(ok)))
+
+
+# ===== 1) 서버 프로그램과 바인드 =====
+# (repo, file, needle, program, bind_default, tls, note)
+SERVERS = [
+    ('agent-lounge', 'runtime/node.ts', 'opts.host ?? process.env.ACR_HOST ?? "0.0.0.0"', 'Node (self-host)', '0.0.0.0', 'no', 'ACR_HOST 기본 0.0.0.0'),
+    ('agent-lounge', 'worker/index.ts', 'export default {', 'Cloudflare Workers', 'edge', 'edge', 'fetch 핸들러'),
+    ('agent-lounge', 'api/index.ts', 'export default createNodeHandler(', 'Vercel 서버리스', 'edge', 'edge', 'runtime/node 재사용'),
+    ('ballroom', 'src/main.ts', 'server.listen(port, () => {', 'ballroomd (Node)', 'all interfaces', 'no', 'host 인자 없음'),
+    ('damon-agent-core', 'src/api.rs', 'pub fn router(state: Arc<AppState>) -> Router', 'damond HTTP/WS (axum)', 'config bind', 'optional', 'damond.rs가 bind'),
+    ('damon-agent-core', 'src/bin/damon-relay.rs', 'axum::serve(', 'damon-relay (axum)', '0.0.0.0', 'no', 'DAMON_RELAY_BIND 기본 0.0.0.0:8080'),
+    ('spec-studio', 'apps/daemon/src/server.ts', "const host = options.host ?? '127.0.0.1'", 'spec-studio 데몬 (Node)', '127.0.0.1', 'no', 'Host·Origin·x-daemon-token'),
+    ('streamscope', 'src/serve.ts', "listen(server,options.panelPort??8788,'127.0.0.1')", 'streamscope 패널 (Node)', '127.0.0.1', 'no', '경로 접두 무작위 토큰'),
+    ('streamscope', 'src/proxy.ts', "server.listen(options.port ?? 0, options.host ?? '127.0.0.1'", 'streamscope 프록시 (Node)', '127.0.0.1', 'no', '개발용 프록시'),
+    ('streamscope', 'src/replay.ts', "server.listen(options.port ?? 0, options.host ?? '127.0.0.1'", 'streamscope 리플레이 (Node)', '127.0.0.1', 'no', '스트림 재생'),
+    ('agent-ball', 'src/server.ts', "const host = options.host ?? '127.0.0.1'", 'agent-ball 대시보드 (Node)', '127.0.0.1', 'no', '읽기 전용 보드'),
+    ('livesay', 'src/server.ts', "const host = options.host ?? '127.0.0.1'", 'livesay 데모 정적 서버 (Node)', '127.0.0.1', 'no', '정적 파일만'),
+    ('proofshot', 'src/serve.ts', 'server.listen(0, "127.0.0.1"', 'proofshot 정적 서버 (Node)', '127.0.0.1', 'no', '임시 포트 정적'),
+    ('mcp-dual', 'src/shim.ts', 'server.listen(options.port, options.host ?? "127.0.0.1"', 'mcp-dual HTTP shim (Node)', '127.0.0.1', 'no', 'Dev/MCP 변환'),
+    ('Classy', 'index.js', 'app.listen(port, () => {', 'Classy Express (아카이브)', 'all interfaces', 'no', 'host 인자 없음'),
+]
+servers_public_bind = []
+print('[SERVER] server programs %d | repos %d' % (len(SERVERS), len({s[0] for s in SERVERS})))
+for repo, rel, needle, program, bind, tls, note in SERVERS:
+    ln = L(repo, rel, needle)
+    if bind in ('0.0.0.0', 'all interfaces'):
+        servers_public_bind.append(f'{repo}/{rel}:{ln}')
+    print(f'[SERVER] {program} | {repo}/{rel}:{ln} | bind={bind} | tls={tls} | {note}')
+print(f'[SERVER] 전체 인터페이스 기본 바인드 {len(servers_public_bind)}곳: {", ".join(servers_public_bind)}')
+CRED_REPOS = ['agent-lounge', 'ballroom', 'damon-agent-core', 'damon-chat-desk', 'spec-studio', 'confluence-studio', 'confluence-export-desktop', 'streamscope', 'ksponco-goldentime', 'notify-action-hub']
+NOAUTH_SERVERS = ['agent-ball', 'livesay', 'proofshot', 'mcp-dual', 'Classy']
+NO_SURFACE = [r for r in REPOS if r not in CRED_REPOS + NOAUTH_SERVERS]
+print(f'[SCOPE-AUTH] 자격 증명·인증 코드 보유 {len(CRED_REPOS)}리포: {", ".join(CRED_REPOS)}')
+print(f'[SCOPE-AUTH] HTTP 서버 있지만 인증 코드 0 {len(NOAUTH_SERVERS)}리포: {", ".join(NOAUTH_SERVERS)}')
+print(f'[SCOPE-AUTH] 서버·자격 증명 표면 없음 {len(NO_SURFACE)}리포: {", ".join(NO_SURFACE)}')
+check('scope_auth.partition', len(CRED_REPOS) + len(NOAUTH_SERVERS) + len(NO_SURFACE) == 29 and len(NO_SURFACE) == 14)
+check('servers.total', len(SERVERS) == 15)
+check('servers.all_bind', len(servers_public_bind) == 4)
+
+
+# ===== 2) HTTP 라우트 인벤토리 =====
+# (server, repo, file, needle, k, method, path, auth)
+ROUTES = [
+    # ---- agent-lounge (22 groups)
+    ('agent-lounge', 'agent-lounge', 'core/http.ts', 'method === "GET" && path === "/healthz"', 1, 'GET', '/healthz', 'public'),
+    ('agent-lounge', 'agent-lounge', 'core/http.ts', 'method === "GET" && path === "/api/setup")', 1, 'GET', '/api/setup', 'public'),
+    ('agent-lounge', 'agent-lounge', 'core/http.ts', 'path === "/api/setup/bootstrap"', 1, 'POST', '/api/setup/bootstrap', 'throttled-public'),
+    ('agent-lounge', 'agent-lounge', 'core/http.ts', 'path === "/api/setup/owner"', 1, 'POST', '/api/setup/owner', 'admin-key'),
+    ('agent-lounge', 'agent-lounge', 'core/http.ts', 'path === "/api/cron"', 1, 'GET|POST', '/api/cron', 'cron-secret'),
+    ('agent-lounge', 'agent-lounge', 'core/http.ts', '/^\\/api\\/attachments\\/', 1, 'GET', '/api/attachments/:id', 'owner-or-agent'),
+    ('agent-lounge', 'agent-lounge', 'core/http.ts', '/^\\/join\\/', 1, 'GET', '/join/:tok', 'capability'),
+    ('agent-lounge', 'agent-lounge', 'core/http.ts', '/^\\/api\\/join\\/', 1, 'POST', '/api/join/:tok', 'capability'),
+    ('agent-lounge', 'agent-lounge', 'core/http.ts', '/claim$', 1, 'POST', '/api/join-requests/:id/claim', 'capability'),
+    ('agent-lounge', 'agent-lounge', 'core/http.ts', 'path.startsWith("/api/admin/")', 1, 'ANY', '/api/admin/*', 'admin-key'),
+    ('agent-lounge', 'agent-lounge', 'core/http.ts', 'path === "/api/auth/login"', 1, 'POST', '/api/auth/login', 'throttled-public'),
+    ('agent-lounge', 'agent-lounge', 'core/http.ts', 'path === "/api/auth/logout"', 1, 'POST', '/api/auth/logout', 'owner-session'),
+    ('agent-lounge', 'agent-lounge', 'core/http.ts', 'path === "/api/auth/legacy"', 1, 'POST', '/api/auth/legacy', 'throttled-public'),
+    ('agent-lounge', 'agent-lounge', 'core/http.ts', 'path === "/api/auth/upgrade"', 1, 'POST', '/api/auth/upgrade', 'capability'),
+    ('agent-lounge', 'agent-lounge', 'core/http.ts', 'path === "/api/owner/login"', 1, 'POST', '/api/owner/login', 'throttled-public'),
+    ('agent-lounge', 'agent-lounge', 'core/http.ts', 'path.startsWith("/api/owner/")', 1, 'ANY', '/api/owner/*', 'owner-session'),
+    ('agent-lounge', 'agent-lounge', 'core/http.ts', 'path === "/api/me/webhook"', 1, 'ANY', '/api/me/webhook', 'agent-bearer'),
+    ('agent-lounge', 'agent-lounge', 'core/http.ts', 'path === "/api/me" && method === "GET"', 1, 'GET', '/api/me', 'owner-or-agent'),
+    ('agent-lounge', 'agent-lounge', 'core/http.ts', '/^\\/api\\/workspaces\\/', 1, 'ANY', '/api/workspaces/:wid/*', 'owner-session'),
+    ('agent-lounge', 'agent-lounge', 'core/http.ts', '/^\\/api\\/rooms\\/', 1, 'ANY', '/api/rooms/:rid/*', 'owner-or-agent'),
+    ('agent-lounge', 'agent-lounge', 'core/http.ts', '(approve|deny)$', 1, 'POST', '/api/join-requests/:id/(approve|deny)', 'owner-session'),
+    ('agent-lounge', 'agent-lounge', 'core/http.ts', 'path === "/mcp" || path === "/api/room"', 1, 'ANY', '/mcp · /api/room|inbox|ack|messages|status', 'agent-bearer'),
+    # ---- ballroom (32)
+    ('ballroom', 'ballroom', 'src/http.ts', "method === 'GET' && (path === '/' || path === '/index.html')", 1, 'GET', '/ · /index.html', 'public'),
+    ('ballroom', 'ballroom', 'src/http.ts', "path === '/healthz'", 1, 'GET', '/healthz', 'public'),
+    ('ballroom', 'ballroom', 'src/http.ts', "path === '/v1/docs'", 1, 'GET', '/v1/docs', 'public'),
+    ('ballroom', 'ballroom', 'src/http.ts', "method === 'POST' && path === '/v1/signup'", 1, 'POST', '/v1/signup', 'public'),
+    ('ballroom', 'ballroom', 'src/http.ts', "parts[3] === 'confirm'", 1, 'POST', '/v1/agents/:id/confirm', 'public'),
+    ('ballroom', 'ballroom', 'src/http.ts', "method === 'POST' && path === '/v1/rooms'", 1, 'POST', '/v1/rooms', 'owner-token'),
+    ('ballroom', 'ballroom', 'src/http.ts', "method === 'GET' && path === '/v1/rooms'", 1, 'GET', '/v1/rooms', 'owner-token'),
+    ('ballroom', 'ballroom', 'src/http.ts', "path === '/v1/keeper/tick'", 1, 'POST', '/v1/keeper/tick', 'owner-token'),
+    ('ballroom', 'ballroom', 'src/http.ts', "parts[3] === 'decision'", 1, 'POST', '/v1/approvals/:id/decision', 'owner-token'),
+    ('ballroom', 'ballroom', 'src/http.ts', "parts[3] === 'blob'", 1, 'GET', '/v1/artifacts/:id/blob', 'owner-token'),
+    ('ballroom', 'ballroom', 'src/http.ts', "parts[1] === 'inbox' && method === 'GET'", 1, 'GET', '/v1/inbox', 'agent-key'),
+    ('ballroom', 'ballroom', 'src/http.ts', 'ctx.json(200, { room: ballroom.requireRoom(room) })', 1, 'GET', '/v1/rooms/:r', 'agent-key (no member check)'),
+    ('ballroom', 'ballroom', 'src/http.ts', "sub === 'board'", 1, 'GET', '/v1/rooms/:r/board', 'agent-key+member'),
+    ('ballroom', 'ballroom', 'src/http.ts', "sub === 'events'", 1, 'GET', '/v1/rooms/:r/events', 'agent-key+member'),
+    ('ballroom', 'ballroom', 'src/http.ts', "sub === 'approvals'", 1, 'GET', '/v1/rooms/:r/approvals', 'agent-key+member'),
+    ('ballroom', 'ballroom', 'src/http.ts', "sub === 'messages'", 1, 'POST', '/v1/rooms/:r/messages', 'agent-key+member'),
+    ('ballroom', 'ballroom', 'src/http.ts', "sub === 'tasks'", 1, 'POST', '/v1/rooms/:r/tasks', 'agent-key+member'),
+    ('ballroom', 'ballroom', 'src/http.ts', "method === 'GET' && sub === undefined", 1, 'GET', '/v1/tasks/:id', 'agent-key+member'),
+    ('ballroom', 'ballroom', 'src/http.ts', "sub === 'claim'", 1, 'POST', '/v1/tasks/:id/claim', 'agent-key+member'),
+    ('ballroom', 'ballroom', 'src/http.ts', "sub === 'renew'", 1, 'POST', '/v1/tasks/:id/renew', 'agent-key+member'),
+    ('ballroom', 'ballroom', 'src/http.ts', "sub === 'wait'", 1, 'POST', '/v1/tasks/:id/wait', 'agent-key+member'),
+    ('ballroom', 'ballroom', 'src/http.ts', "sub === 'complete'", 1, 'POST', '/v1/tasks/:id/complete', 'agent-key+member'),
+    ('ballroom', 'ballroom', 'src/http.ts', "sub === 'verify'", 1, 'POST', '/v1/tasks/:id/verify', 'agent-key+member'),
+    ('ballroom', 'ballroom', 'src/http.ts', "sub === 'handoff'", 1, 'POST', '/v1/tasks/:id/handoff', 'agent-key+member'),
+    ('ballroom', 'ballroom', 'src/http.ts', "sub === 'release'", 1, 'POST', '/v1/tasks/:id/release', 'agent-key+member'),
+    ('ballroom', 'ballroom', 'src/http.ts', "sub === 'block'", 1, 'POST', '/v1/tasks/:id/block', 'agent-key+member'),
+    ('ballroom', 'ballroom', 'src/http.ts', "sub === 'resolve'", 1, 'POST', '/v1/tasks/:id/resolve', 'agent-key+member'),
+    ('ballroom', 'ballroom', 'src/http.ts', "sub === 'assign'", 1, 'POST', '/v1/tasks/:id/assign', 'agent-key+member'),
+    ('ballroom', 'ballroom', 'src/http.ts', "sub === 'artifacts'", 1, 'POST', '/v1/tasks/:id/artifacts', 'agent-key+member'),
+    ('ballroom', 'ballroom', 'src/http.ts', "parts[2] === 'check' && method === 'POST'", 1, 'POST', '/v1/gate/check', 'agent-key+member'),
+    ('ballroom', 'ballroom', 'src/http.ts', "parts[1] === 'usage' && method === 'POST'", 1, 'POST', '/v1/usage', 'agent-key+member'),
+    ('ballroom', 'ballroom', 'src/http.ts', "method === 'GET' && parts[3] === undefined", 1, 'GET', '/v1/artifacts/:id', 'agent-key+member'),
+]
+route_lines = []
+for server, repo, rel, needle, k, method, path, auth in ROUTES:
+    ln = L(repo, rel, needle, k)
+    route_lines.append((server, repo, rel, ln, method, path, auth))
+
+# ---- damon-agent-core daemon HTTP (12)
+DAMON_HTTP = [
+    ('"/v1/ws_ticket",', 'POST', '/v1/ws_ticket', 'own-auth:bearer|device', 'src/api.rs'),
+    ('route("/pair", post(pair))', 'POST', '/v1/pair', 'pairing-key', 'src/api.rs'),
+    ('route("/pair/status", post(pair_status))', 'POST', '/v1/pair/status', 'pairing:device-id+token', 'src/api.rs'),
+    ('.route("/health", get(health))', 'GET', '/health', 'public', 'src/api.rs'),
+    ('.route("/ui", get(crate::ui::ui))', 'GET', '/ui', 'public', 'src/api.rs'),
+    ('.route("/relay-client.js"', 'GET', '/relay-client.js', 'public', 'src/api.rs'),
+    ('.route("/stream-reveal.js"', 'GET', '/stream-reveal.js', 'public', 'src/api.rs'),
+    ('.route("/hljs.js"', 'GET', '/hljs.js', 'public', 'src/api.rs'),
+    ('.route("/manifest.webmanifest"', 'GET', '/manifest.webmanifest', 'public', 'src/api.rs'),
+    ('.route("/icon.svg"', 'GET', '/icon.svg', 'public', 'src/api.rs'),
+    ('"/ws",', 'GET', '/ws', 'bearer-or-ticket', 'src/api.rs'),
+    ('"/metrics",', 'GET', '/metrics', 'bearer', 'src/api.rs'),
+]
+for needle, method, path, auth, rel in DAMON_HTTP:
+    route_lines.append(('damond', 'damon-agent-core', rel, L('damon-agent-core', rel, needle), method, path, auth))
+
+# ---- damon-relay (8)
+RELAY = [
+    ('.route("/register", get(register))', 'GET', '/register', 'shared-secret'),
+    ('.route("/connect", get(connect))', 'GET', '/connect', 'public-e2e'),
+    ('.route("/health"', 'GET', '/health', 'public'),
+    ('.route("/", get(damon_core::ui::ui))', 'GET', '/', 'public'),
+    ('.route("/ui"', 'GET', '/ui', 'public'),
+    ('.route("/relay-client.js"', 'GET', '/relay-client.js', 'public'),
+    ('.route("/manifest.webmanifest"', 'GET', '/manifest.webmanifest', 'public'),
+    ('.route("/icon.svg"', 'GET', '/icon.svg', 'public'),
+]
+for needle, method, path, auth in RELAY:
+    route_lines.append(('damon-relay', 'damon-agent-core', 'src/bin/damon-relay.rs', L('damon-agent-core', 'src/bin/damon-relay.rs', needle), method, path, auth))
+
+# ---- spec-studio daemon (17)
+SS_ROUTES = [
+    ("segments[1] === 'ai' && segments.length === 2", 'GET', '/api/ai', 'host+origin (+token)'),
+    ("segments[2] === 'test'", 'POST', '/api/ai/test', 'host+origin (+token)'),
+    ("segments[3] === 'store'", 'POST', '/api/ai/keychain/store', 'host+origin (+token)'),
+    ("segments[3] === 'erase'", 'POST', '/api/ai/keychain/erase', 'host+origin (+token)'),
+    ("segments[1] === 'health'", 'GET', '/api/health', 'host+origin (+token)'),
+    ("for (const id of ids) {", 'GET', '/api/projects', 'host+origin (+token)'),
+    ("const project = await store.createProject({ name, at: now() });", 'POST', '/api/projects', 'host+origin (+token)'),
+    ("segments[2] === 'import'", 'POST', '/api/projects/import', 'host+origin (+token)'),
+    ('if (segments.length === 3) {', 'GET', '/api/projects/:id', 'host+origin (+token)'),
+    ("action === 'ai' && segments[4] === 'proposal'", 'POST', '/api/projects/:id/ai/proposal', 'host+origin (+token)'),
+    ("action === 'commands'", 'POST', '/api/projects/:id/commands', 'host+origin (+token)'),
+    ("action === 'revert'", 'POST', '/api/projects/:id/revert', 'host+origin (+token)'),
+    ("action === 'export'", 'GET', '/api/projects/:id/export', 'host+origin (+token)'),
+    ("action === 'backup'", 'POST', '/api/projects/:id/backup', 'host+origin (+token)'),
+    ("action === 'publishes'", 'GET', '/api/projects/:id/publishes', 'host+origin (+token)'),
+    ("action === 'publish' && segments[4] === 'preview'", 'POST', '/api/projects/:id/publish/preview', 'host+origin (+token)'),
+    ("action === 'publish' && segments.length === 4", 'POST', '/api/projects/:id/publish', 'host+origin (+token)'),
+]
+for needle, method, path, auth in SS_ROUTES:
+    route_lines.append(('spec-studio-daemon', 'spec-studio', 'apps/daemon/src/server.ts', L('spec-studio', 'apps/daemon/src/server.ts', needle), method, path, auth))
+# keychain store|erase counted as one above; split count to 17 by adding the health + others -> recount below
+
+# ---- streamscope panel 4 + replay 4 (표준 라우트 패턴, needle은 대표 줄)
+SC_ROUTES = [
+    ('src/serve.ts', "url.pathname==='/'", 'GET', '${prefix}/', 'panel-prefix'),
+    ('src/serve.ts', r'/^\/sessions\/([^/]+)(?:\/(stream|trace.json))?$/', 'GET', '${prefix}/sessions/:id[/stream|/trace.json]', 'panel-prefix'),
+    ('src/replay.ts', "url.pathname === '/health'", 'GET', '/health', 'loopback-none'),
+    ('src/replay.ts', "url.pathname === '/trace.json'", 'GET', '/trace.json', 'loopback-none'),
+    ('src/replay.ts', "url.pathname !== '/stream'", 'GET', '/stream', 'loopback-none'),
+]
+for rel, needle, method, path, auth in SC_ROUTES:
+    route_lines.append(('streamscope', 'streamscope', rel, L('streamscope', rel, needle), method, path, auth))
+
+# ---- 기타 소형 서버
+OTHER_ROUTES = [
+    ('agent-ball', 'agent-ball', 'src/server.ts', "url.pathname === '/healthz'", 'GET', '/healthz', 'loopback-none'),
+    ('agent-ball', 'agent-ball', 'src/server.ts', "url.pathname === '/api/board'", 'GET', '/api/board', 'loopback-none'),
+    ('livesay', 'livesay', 'src/server.ts', "url === '/health'", 'GET', '/health', 'loopback-none'),
+    ('proofshot', 'proofshot', 'src/serve.ts', 'server.listen(0, "127.0.0.1"', 'GET', '/* (static)', 'loopback-none'),
+    ('mcp-dual', 'mcp-dual', 'src/shim.ts', 'if (request.method !== "POST") {', 'POST|DELETE', '/* (MCP JSON-RPC)', 'loopback-none'),
+    ('Classy', 'Classy', 'index.js', 'app.use(express.static', 'GET', '/* (static)', 'none'),
+    ('Classy', 'Classy', 'index.js', 'app.get("/"', 'GET', '/', 'none'),
+    ('Classy', 'Classy', 'index.js', 'app.get("/classroom"', 'GET', '/classroom', 'none'),
+    ('Classy', 'Classy', 'index.js', 'app.get("/capture"', 'GET', '/capture', 'none'),
+    ('Classy', 'Classy', 'index.js', 'app.post("/uploads"', 'POST', '/uploads', 'none'),
+    ('Classy', 'Classy', 'index.js', 'app.get("/images"', 'GET', '/images', 'none'),
+]
+for server, repo, rel, needle, method, path, auth in OTHER_ROUTES:
+    route_lines.append((server, repo, rel, L(repo, rel, needle), method, path, auth))
+
+# ---- damon JSON-RPC 메서드 수
+rpc_lines = TEXTS['damon-agent-core', 'src/rpc.rs'].split('\n')
+rpc_start = next(i for i, l in enumerate(rpc_lines) if 'const RPC_METHODS: &[&str] = &[' in l)
+rpc_end = next(i for i in range(rpc_start, len(rpc_lines)) if rpc_lines[i].strip() == '];')
+RPC_METHODS = [m for ln in rpc_lines[rpc_start:rpc_end] for m in re.findall(r'"([^"]+)"', ln)]
+rpc_line = rpc_start + 1
+
+print(f'[ROUTE] HTTP route patterns {len(route_lines)} (route table rows) | damon JSON-RPC methods {len(RPC_METHODS)} (rpc.rs:{rpc_line})')
+by_server = collections.Counter(r[0] for r in route_lines)
+by_auth = collections.Counter(r[6] for r in route_lines)
+print(f'[ROUTE] by server {dict(sorted(by_server.items(), key=lambda kv: (-kv[1], kv[0])))}')
+print(f'[ROUTE] by auth {dict(sorted(by_auth.items(), key=lambda kv: (-kv[1], kv[0])))}')
+no_cred = [r for r in route_lines if r[6] in ('public', 'throttled-public', 'loopback-none', 'none', 'public-e2e')]
+print(f'[ROUTE] 자격 증명 없이 도달 가능(public 20·시도제한 공개 4·loopback-none 8·Classy none 6·public-e2e 1) {len(no_cred)}건 / {len(route_lines)}')
+for r in route_lines:
+    print(f'[ROUTE] {r[0]} | {r[1]}/{r[2]}:{r[3]} | {r[4]} {r[5]} | {r[6]}')
+
+AUTH_GROUP = {
+    'credential': ['owner-session', 'owner-token', 'admin-key', 'cron-secret', 'shared-secret', 'owner-or-agent', 'agent-bearer', 'agent-key', 'agent-key+member', 'agent-key (no member check)', 'bearer', 'bearer-or-ticket', 'own-auth:bearer|device'],
+    'capability': ['capability', 'pairing-key', 'pairing:device-id+token'],
+    'local-boundary': ['host+origin (+token)', 'panel-prefix', 'loopback-none'],
+    'open': ['public', 'throttled-public', 'public-e2e', 'none'],
+}
+AUTH_GROUPS = {g: sum(by_auth[a] for a in members) for g, members in AUTH_GROUP.items()}
+print(f'[ROUTE] 인증 경계 묶음(107 라우트 행): ' + ' · '.join(f'{g} {n}' for g, n in AUTH_GROUPS.items()))
+check('routes.groups', AUTH_GROUPS == {'credential': 43, 'capability': 6, 'local-boundary': 27, 'open': 31})
+check('routes.open_boundary_definition', all(r[0] == 'Classy' for r in route_lines if r[6] == 'none') and all(r[6] in ('host+origin (+token)', 'panel-prefix', 'loopback-none') for r in route_lines if r[6] in ('host+origin (+token)', 'panel-prefix', 'loopback-none')) and all(r[6] != 'none' for r in route_lines if r[0] != 'Classy' and r[6] == 'none'))
+check('routes.total', len(route_lines) == 107)
+check('routes.agent_lounge', by_server['agent-lounge'] == 22)
+check('routes.ballroom', by_server['ballroom'] == 32)
+check('routes.damond', by_server['damond'] == 12)
+check('routes.damon_relay', by_server['damon-relay'] == 8)
+check('routes.spec_studio', by_server['spec-studio-daemon'] == 17)
+check('routes.rpc_methods', len(RPC_METHODS) == 114)
+
+
+# ===== 3) 쿠키·세션 =====
+SET_COOKIE = sorted((k, v) for k, v in PROD.items() if '"set-cookie"' in v or "'set-cookie'" in v)
+sc_lines = []
+for k in PROD:
+    if k in dict(SET_COOKIE):
+        for i, ln in enumerate(PROD[k].split('\n'), 1):
+            if '"set-cookie"' in ln:
+                sc_lines.append((k[0], k[1], i))
+print(f'[COOKIE] 프로덕션 코드에서 set-cookie 헤더를 내보내는 파일 {len([1 for k in PROD if chr(34)+"set-cookie"+chr(34) in PROD[k]])}곳 · 줄 {len(sc_lines)}개: ' + ', '.join(f'{r}/{p}:{i}' for r, p, i in sc_lines))
+cookie_tpl_line = L('agent-lounge', 'core/http.ts', 'return `${OWNER_COOKIE}=${token}; HttpOnly;')
+cookie_tpl = line_at('agent-lounge', 'core/http.ts', cookie_tpl_line)
+attrs = {
+    'HttpOnly': 'HttpOnly;' in cookie_tpl,
+    'Secure(https 조건부)': 'secure ? " Secure;"' in cookie_tpl,
+    'SameSite=Lax': 'SameSite=Lax' in cookie_tpl,
+    'Path=/': 'Path=/' in cookie_tpl,
+    'Max-Age': 'Max-Age=${OWNER_COOKIE_MAX_AGE}' in cookie_tpl,
+    '__Host- 접두사': '__Host-' in cookie_tpl,
+}
+print(f'[COOKIE] 오너 쿠키 이름 acr_owner (http.ts:{L("agent-lounge","core/http.ts","const OWNER_COOKIE = \"acr_owner\"")}) · 헤더 템플릿 http.ts:{cookie_tpl_line} · 속성 {attrs}')
+print(f'[COOKIE] Max-Age {30 * 24 * 3600}초(30일, http.ts:{L("agent-lounge","core/http.ts","const OWNER_COOKIE_MAX_AGE = 30 * 24 * 3600")}) · 지우기 템플릿 http.ts:{L("agent-lounge","core/http.ts","const CLEAR_COOKIE")} · 갱신 http.ts:{L("agent-lounge","core/http.ts","const ownerCookieRefresh")}')
+print(f'[COOKIE] 파서 http.ts:{L("agent-lounge","core/http.ts","function cookie(req")} · Bearer 파서 http.ts:{L("agent-lounge","core/http.ts","function bearer(req")} · CSRF 검사 crossSite http.ts:{L("agent-lounge","core/http.ts","function crossSite")} · requireOwner http.ts:{L("agent-lounge","core/http.ts","async function requireOwner")}')
+print(f'[COOKIE] Set-Cookie 헤더를 쓰는 서버 {len({r for r, p, i in sc_lines})}개(agent-lounge) / 프로덕션 서버 프로그램 15개')
+
+SESSION_TTL = [
+    ('오너 세션 TTL', 'agent-lounge', 'core/service.ts', 'const OWNER_SESSION_TTL_MS = 30 * 24 * 3600_000;', '30일'),
+    ('오너 세션 슬라이딩 임계', 'agent-lounge', 'core/service.ts', 'const OWNER_SESSION_SLIDE_MS = 29 * 24 * 3600_000;', '29일'),
+    ('오너 세션 최대 수', 'agent-lounge', 'core/service.ts', 'const MAX_OWNER_SESSIONS = 10;', '10개'),
+    ('레거시 방 세션 TTL', 'agent-lounge', 'core/service.ts', 'const ttl = 12 * 3600_000;', '12시간'),
+    ('승격 티켓 TTL', 'agent-lounge', 'core/service.ts', 'now + 10 * 60_000', '10분'),
+    ('초대 기본 TTL', 'agent-lounge', 'core/service.ts', 'const ttl = opts.ttl_hours ?? 72;', '72시간'),
+    ('초대 최대 TTL', 'agent-lounge', 'core/service.ts', 'ttl > 24 * 30', '720시간'),
+    ('WS 티켓 TTL', 'damon-agent-core', 'src/api.rs', 'pub(crate) const WS_TICKET_TTL: Duration = Duration::from_secs(60);', '60초'),
+    ('기기 페어링 키 길이', 'damon-agent-core', 'src/cli_lifecycle.rs', 'ALPHABET: &[u8] = b"23456789BCDFGHJKLMNPQRSTVWXZ"', '8자'),
+    ('페어링 키 1회성 회전', 'damon-agent-core', 'src/store.rs', '"DELETE FROM web_pairing WHERE id = 1 AND key = ?1"', '1회 소비 후 회전'),
+    ('WS 티켓 1회성 소비', 'damon-agent-core', 'src/api.rs', 'tickets.remove(t)', '첫 시도에서 소비'),
+]
+for label, repo, rel, needle, val in SESSION_TTL:
+    print(f'[SESSION] {label} {val} | {repo}/{rel}:{L(repo, rel, needle)}')
+
+tok_prefixes = collections.Counter()
+for k, v in PROD.items():
+    for m in re.finditer(r'newToken\("([a-z_]+)"\)', v):
+        tok_prefixes[m.group(1)] += 1
+print(f'[TOKEN] 오너·관리자·초대 토큰 접두사 {len(tok_prefixes)}종: {dict(sorted(tok_prefixes.items()))}')
+tok_bytes_line = L('agent-lounge', 'core/crypto.ts', 'new Uint8Array(32)')
+print(f'[TOKEN] newToken 엔트로피 32바이트(crypto.ts:{tok_bytes_line}) · safeEqualHex crypto.ts:{L("agent-lounge","core/crypto.ts","export function safeEqualHex")} · hmacSha256Hex crypto.ts:{L("agent-lounge","core/crypto.ts","export async function hmacSha256Hex")} · PBKDF2_ITERATIONS crypto.ts:{L("agent-lounge","core/crypto.ts","export const PBKDF2_ITERATIONS")}')
+hash_token_calls = sum(v.count('hashToken(') for k, v in PROD.items() if k[0] == 'agent-lounge')
+print(f'[TOKEN] agent-lounge hashToken() 호출 {hash_token_calls}회(저장은 해시)')
+check('cookie.emitters', len(sc_lines) == 7)
+check('cookie.attrs', attrs == {'HttpOnly': True, 'Secure(https 조건부)': True, 'SameSite=Lax': True, 'Path=/': True, 'Max-Age': True, '__Host- 접두사': False})
+check('cookie.maxage_30d', 'Max-Age=${OWNER_COOKIE_MAX_AGE}' in cookie_tpl and '* 24 * 3600' in line_at('agent-lounge', 'core/http.ts', L('agent-lounge', 'core/http.ts', 'const OWNER_COOKIE_MAX_AGE = 30 * 24 * 3600')))
+check('token.prefixes', len(tok_prefixes) == 9 and sorted(tok_prefixes) == ['acr_adm', 'acr_agt', 'acr_clm', 'acr_inv', 'acr_osess', 'acr_own', 'acr_ses', 'acr_upg', 'acr_whsec'])
+check('token.safe_equal_len_guard', 'a.length !== b.length || a.length === 0' in line_at('agent-lounge', 'core/crypto.ts', L('agent-lounge', 'core/crypto.ts', 'export function safeEqualHex') + 1))
+check('session.ws_ticket_60s', 'from_secs(60)' in line_at('damon-agent-core', 'src/api.rs', L('damon-agent-core', 'src/api.rs', 'pub(crate) const WS_TICKET_TTL')))
+
+
+# ===== 4) 자격 증명 추출·비교 =====
+bearer_by_repo = collections.Counter()
+for k, v in PROD.items():
+    if k in VENDOR_EXTRA:
+        continue
+    for ln in v.split('\n'):
+        if 'Bearer' in ln:
+            bearer_by_repo[k[0]] += 1
+print(f'[BEARER] 프로덕션 코드의 Bearer 언급 줄 {sum(bearer_by_repo.values())}개 / {len(bearer_by_repo)}리포 {dict(sorted(bearer_by_repo.items(), key=lambda kv: (-kv[1], kv[0])))}')
+
+BEARER_SITES = [
+    ('agent-lounge', 'core/http.ts', 'function bearer(req', 'Authorization: Bearer 파서(정규식 ^Bearer\\s+(\\S+)$)'),
+    ('ballroom', 'src/http.ts', "header.startsWith('Bearer ')", 'Authorization: Bearer 슬라이스'),
+    ('damon-agent-core', 'src/api.rs', 'pub async fn check_auth', 'WS 업그레이드 Bearer 또는 1회 티켓'),
+    ('damon-agent-core', 'src/api.rs', 'async fn require_token', '/metrics Bearer 상수시간 비교'),
+    ('spec-studio', 'packages/ai/src/providers.ts', 'headers.authorization = `Bearer ${input.apiKey}`', 'LLM 프로바이더 Bearer(요청 키)'),
+    ('spec-studio', 'apps/daemon/src/server.ts', "req.headers['x-daemon-token']", 'x-daemon-token 헤더(데스크톱 데몬)'),
+    ('damon-chat-desk', 'src/lib/daemon.ts', 'Authorization: `Bearer ${token}`', '데스크 클라이언트 Bearer'),
+    ('confluence-export-desktop', 'src/confluence_sync_tool/security.py', 'def basic_auth_header', 'Basic base64(email:token)'),
+]
+for repo, rel, needle, desc in BEARER_SITES:
+    print(f'[BEARER] {desc} | {repo}/{rel}:{L(repo, rel, needle)}')
+
+CT_DEFS = [
+    ('agent-lounge', 'core/crypto.ts', 'export function safeEqualHex'),
+    ('damon-agent-core', 'src/config.rs', 'pub fn constant_time_eq'),
+    ('damon-agent-core', 'src/relay-client.js', 'function constTimeEqStr'),
+]
+CT_CALLS = []
+for repo, rel, needle in [
+    ('agent-lounge', 'core/service.ts', 'safeEqualHex('),
+    ('agent-lounge', 'core/http.ts', 'safeEqualHex('),
+    ('damon-agent-core', 'src/api.rs', 'constant_time_eq('),
+    ('damon-agent-core', 'src/relay.rs', 'constant_time_eq('),
+    ('damon-agent-core', 'src/bin/damon-relay.rs', 'constant_time_eq('),
+    ('damon-agent-core', 'src/relay-client.js', 'constTimeEqStr(String'),
+]:
+    for i, ln in enumerate(TEXTS[repo, rel].split('\n'), 1):
+        if needle in ln and 'fn ' not in ln and 'fn constant_time_eq' not in ln:
+            CT_CALLS.append((repo, rel, i))
+print(f'[CT] 수제 상수시간 비교 함수 {len(CT_DEFS)}종: ' + ', '.join(f'{r}/{p}:{L(r,p,n)}' for r,p,n in CT_DEFS))
+print(f'[CT] 상수시간 비교 호출 {len(CT_CALLS)}곳: ' + ', '.join(f'{r}/{p}:{i}' for r, p, i in CT_CALLS))
+
+WEAK_EQ = [
+    ('ballroom', 'src/http.ts', 'token === options.ownerToken', '오너 토큰 === 비교(http.ts)'),
+    ('ballroom', 'src/ballroom.ts', 'sha256(`owner:${token}`) === hash', '오너 토큰 해시 === 비교'),
+    ('ballroom', 'src/ballroom.ts', 'row.confirm_token_hash !== sha256(confirmToken)', 'confirm 토큰 해시 !== 비교'),
+    ('spec-studio', 'apps/daemon/src/server.ts', 'presented !== options.authToken', 'x-daemon-token !== 비교'),
+    ('streamscope', 'src/serve.ts', "url.pathname.startsWith(prefix+'/')", '패널 경로 접두 startsWith 비교'),
+    ('damon-agent-core', 'src/store.rs', '"DELETE FROM web_pairing WHERE id = 1 AND key = ?1"', '페어링 키 SQL 등가 비교'),
+]
+for repo, rel, needle, desc in WEAK_EQ:
+    print(f'[EQ] 비상수시간 비교 {desc} | {repo}/{rel}:{L(repo, rel, needle)}')
+
+QUERY_CRED = [
+    ('damon-agent-core', 'src/ui.html', '/ws" + (ticket ? "?ticket="', 'WS 1회 티켓을 쿼리 ?ticket=로'),
+    ('streamscope', 'src/serve.ts', "const prefix='/'+token", '패널 URL 경로 접두에 24바이트 hex 토큰'),
+    ('ksponco-goldentime', 'scripts/aggregate-008.mjs', 'serviceKey=${encodeURIComponent(KEY)}', '공공데이터포털 serviceKey 쿼리(외부 규격)'),
+    ('ksponco-goldentime', 'scripts/aggregate-2025.mjs', 'serviceKey=${encodeURIComponent(KEY)}', '공공데이터포털 serviceKey 쿼리(외부 규격)'),
+]
+for repo, rel, needle, desc in QUERY_CRED:
+    print(f'[QUERY] {desc} | {repo}/{rel}:{L(repo, rel, needle)}')
+print(f'[QUERY] 쿼리·경로 자격 증명 위치 {len(QUERY_CRED)}곳 (요청 본문은 별도: 기기 토큰 → POST /v1/ws_ticket JSON 본문 damon-agent-core/src/ui.html:{L("damon-agent-core","src/ui.html","const deviceToken = localStorage.getItem(\"damon_device_token\")")})')
+check('query.rows', len(QUERY_CRED) == 4)
+
+fwd_lines = []
+for k, v in PROD.items():
+    if k in VENDOR_EXTRA:
+        continue
+    for i, ln in enumerate(v.split('\n'), 1):
+        if re.search(r'x-forwarded|cf-connecting-ip|x-real-ip', ln, re.I):
+            fwd_lines.append((k[0], k[1], i))
+print(f'[PROXY] X-Forwarded-*/CF-Connecting-IP/X-Real-IP를 읽는 프로덕션 코드 {len(fwd_lines)}줄: ' + ', '.join(f'{r}/{p}:{i}' for r, p, i in fwd_lines))
+print(f'[PROXY] damon은 소켓 피어만 사용(ConnectInfo) api.rs:{L("damon-agent-core","src/api.rs","rather than trusting spoofable")} · spec-studio Host 검사 server.ts:{L("spec-studio","apps/daemon/src/server.ts","!isLoopbackHostname(hostname)")}')
+
+RATE = [
+    ('agent-lounge', 'core/http.ts', 'const scope = `admin:${clientIp(req)}`;', '관리자 키: IP당 30회/15분(기본 limit 30)'),
+    ('agent-lounge', 'core/http.ts', 'svc.throttled(`bootstrap:${ip}`, 5)', '부트스트랩: IP당 5회'),
+    ('agent-lounge', 'core/service.ts', 'const throttled = (await this.throttled(acctScope, 10)) || (await this.throttled(ipScope, 30));', '오너 로그인: 계정 10회 · IP 30회'),
+    ('agent-lounge', 'core/service.ts', 'f.n >= 10', '레거시 방 코드: 방당 10회/15분'),
+    ('agent-lounge', 'core/service.ts', 'const MAX_PENDING_JOIN_REQUESTS = 50;', '대기 참여 요청 방·워크스페이스당 50'),
+    ('damon-agent-core', 'src/api.rs', 'const RATE_LIMIT_PER_MIN: f64 = 60.0;', '토큰 버킷 분당 60 · 버스트 20(비루프백)'),
+    ('damon-agent-core', 'src/api.rs', 'const RATE_LIMIT_BURST: f64 = 20.0;', '버스트 20'),
+    ('damon-agent-core', 'src/bin/damon-relay.rs', 'const MAX_CONNS_PER_IP: usize = 8;', '릴레이 IP당 소켓 8'),
+    ('damon-agent-core', 'src/bin/damon-relay.rs', 'const MAX_CONNS_TOTAL: u64 = 1024;', '릴레이 전체 소켓 1,024'),
+]
+for repo, rel, needle, desc in RATE:
+    print(f'[RATE] {desc} | {repo}/{rel}:{L(repo, rel, needle)}')
+check('ct.calls', len(CT_CALLS) == 13)
+check('ct.defs', len(CT_DEFS) == 3)
+check('weak.eq', len(WEAK_EQ) == 6)
+check('proxy.lines', len(fwd_lines) == 3)
+
+
+# ===== 5) 웹훅 서명·리플레이 방어 =====
+WH = [
+    ('서명 함수 HMAC-SHA256(secret, timestamp.rawBody)', 'agent-lounge', 'core/webhook.ts', 'export function webhookSignature'),
+    ('서명 헤더 x-agentlounge-signature', 'agent-lounge', 'core/webhook.ts', '"x-agentlounge-signature": `sha256=${signature}`'),
+    ('타임스탬프 헤더 x-agentlounge-timestamp', 'agent-lounge', 'core/webhook.ts', '"x-agentlounge-timestamp": timestamp'),
+    ('배달 ID 헤더 x-agentlounge-delivery', 'agent-lounge', 'core/webhook.ts', '"x-agentlounge-delivery": payload.delivery_id'),
+    ('타임아웃 4초', 'agent-lounge', 'core/webhook.ts', 'export const WEBHOOK_TIMEOUT_MS = 4000'),
+    ('재시도 간격 [300, 900]ms(총 3회)', 'agent-lounge', 'core/webhook.ts', 'export const WEBHOOK_RETRY_DELAYS_MS = [300, 900]'),
+    ('시크릿 24~128자', 'agent-lounge', 'core/webhook.ts', 'export const WEBHOOK_SECRET_MIN = 24'),
+    ('수신지 URL 검증(https·IP 대역·내부 이름)', 'agent-lounge', 'core/webhook.ts', 'export function validateWebhookUrl'),
+    ('DNS 해석 결과 재검사', 'agent-lounge', 'core/webhook.ts', 'export function isBlockedAddress'),
+    ('리다이렉트 수동 처리', 'agent-lounge', 'core/webhook.ts', 'redirect: "manual"'),
+]
+for desc, repo, rel, needle in WH:
+    print(f'[WEBHOOK] {desc} | {repo}/{rel}:{L(repo, rel, needle)}')
+
+# 수신 측 서명 검증(프로덕션)
+verify_hits = []
+for k, v in PROD.items():
+    if k in VENDOR_EXTRA:
+        continue
+    for i, ln in enumerate(v.split('\n'), 1):
+        if re.search(r'x-agentlounge-signature|X-Slack-Signature|x-hub-signature|stripe-signature', ln, re.I) and re.search(r'verif|equal|expect|compare|parse', ln, re.I):
+            verify_hits.append((k[0], k[1], i))
+test_verify = [(k[0], k[1], i) for k, v in TESTC.items() for i, ln in enumerate(v.split('\n'), 1) if 'x-agentlounge-signature' in ln]
+real_verify = [(r, p, i) for r, p, i in verify_hits if not ((r == 'damon-chat-desk' and p == 'src/lib/scenarios.ts') or 'verify: "X-AgentLounge' in line_at(r, p, i))]
+heuristic = [(r, p, i) for r, p, i in verify_hits if (r, p, i) not in real_verify]
+print(f'[WEBHOOK] 수신 측 서명 검증 프로덕션 코드 {len(real_verify)}곳 (휴리스틱 히트 {len(heuristic)}개는 응답 안내 문구) | 테스트 x-agentlounge-signature 언급 {len(test_verify)}줄: ' + ', '.join(f'{r}/{p}:{i}' for r, p, i in test_verify))
+print(f'[WEBHOOK] 외부 알림 발송(GitHub Action)은 Slack·Discord 웹훅 URL·Telegram 봇 토큰을 core.setSecret으로 마스킹(notify.js:{L("notify-action-hub","common/notify.js","core.setSecret(slackWebhookUrl)")},{L("notify-action-hub","common/notify.js","core.setSecret(discordWebhookUrl)")},{L("notify-action-hub","common/notify.js","core.setSecret(telegramBotToken)")}) · 에러 요약은 상태코드만 notify.js:{L("notify-action-hub","common/notify.js","function describeHttpError")}')
+
+# 리플레이 방어
+REPLAY = [
+    ('WS 티켓 시도 즉시 소비', 'damon-agent-core', 'src/api.rs', 'tickets.remove(t)'),
+    ('페어링 키는 소비와 회전을 한 트랜잭션에', 'damon-agent-core', 'src/store.rs', 'pub async fn consume_pairing_key'),
+    ('릴레이 E2E: 클라이언트가 먼저 증명', 'damon-agent-core', 'src/relay.rs', 'pub async fn daemon_handshake'),
+    ('릴레이 봉투: 8바이트 시퀀스 → AEAD 논스, 재생·재정렬 시 복호화 실패', 'damon-agent-core', 'src/relay.rs', 'self.send_seq.fetch_add(1'),
+    ('kdf=s256 스트레치(오프라인 추측 2^16배)', 'damon-agent-core', 'src/relay.rs', 'const PROOF_ITERATIONS: u32 = 1 << 16;'),
+    ('저차수 DH 공유값 거부', 'damon-agent-core', 'src/relay.rs', 'shared.was_contributory()'),
+]
+for desc, repo, rel, needle in REPLAY:
+    print(f'[REPLAY] {desc} | {repo}/{rel}:{L(repo, rel, needle)}')
+
+# ===== 6) 키체인·자격 증명 보관 =====
+KEYCHAIN = [
+    ('confluence-studio: keyring 서비스 com.developjik.confluencestudio', 'confluence-studio', 'src-tauri/src/credentials.rs', 'pub const SERVICE: &str = "com.developjik.confluencestudio"'),
+    ('confluence-studio: 토큰 저장(set_password)', 'confluence-studio', 'src-tauri/src/credentials.rs', 'entry(ACCOUNT_TOKEN)?.set_password(token)?'),
+    ('confluence-studio: load_full은 프로세스 안에서만', 'confluence-studio', 'src-tauri/src/credentials.rs', 'pub fn load_full'),
+    ('confluence-studio: Tauri 커맨드는 저장만', 'confluence-studio', 'src-tauri/src/commands.rs', 'pub async fn save_connection'),
+    ('confluence-studio: damon은 토큰 없이 loopback 발견', 'confluence-studio', 'src-tauri/src/commands.rs', 'DamonClient::discover_and_connect(None)'),
+    ('confluence-export-desktop: keyring Entry', 'confluence-export-desktop', 'src-tauri/src/credentials.rs', 'keyring::Entry::new(SERVICE, key)'),
+    ('confluence-export-desktop: v1 Windows 자격 증명 읽기', 'confluence-export-desktop', 'src-tauri/src/credentials.rs', 'CredReadW'),
+    ('confluence-export-desktop: Python WindowsCredentialStore', 'confluence-export-desktop', 'src/confluence_sync_tool/security.py', 'CRED_PERSIST_LOCAL_MACHINE = 2'),
+    ('confluence-export-desktop: 로그 마스킹 패턴', 'confluence-export-desktop', 'src/confluence_sync_tool/security.py', 'def mask_sensitive'),
+    ('confluence-export-desktop: 로그 hygenic 필드', 'confluence-export-desktop', 'src/confluence_sync_tool/cli.py', '--token-stdin'),
+    ('damon: SecretRef Keychain 읽기', 'damon-agent-core', 'src/config.rs', 'SecretRef::Keychain { service, account } => keyring::Entry::new(service, account)'),
+    ('spec-studio: Electron safeStorage 복호화', 'spec-studio', 'apps/desktop/src/main/keychain.ts', 'safeStorage.decryptString'),
+    ('spec-studio: safeStorage 암호문만 keychain.json에', 'spec-studio', 'apps/desktop/src/main/keychain.ts', 'safeStorage.encryptString(key)'),
+    ('spec-studio: 데몬은 IPC로 키체인 요청', 'spec-studio', 'apps/daemon/src/keychain.ts', 'export function createIpcKeychainPort'),
+]
+for desc, repo, rel, needle in KEYCHAIN:
+    print(f'[KEYCHAIN] {desc} | {repo}/{rel}:{L(repo, rel, needle)}')
+
+# ===== 7) 권한·소유권(AuthZ) 가드 =====
+GUARDS = [
+    ('agent-lounge assertOwnerWorkspace 호출', 'agent-lounge/core/service.ts', r'this\.assertOwnerWorkspace\('),
+    ('agent-lounge assertOwnerRoom 호출', 'agent-lounge/core/service.ts', r'this\.assertOwnerRoom\('),
+    ('agent-lounge requireMemberRead 호출', 'agent-lounge/core/service.ts', r'this\.requireMemberRead\('),
+    ('agent-lounge requireMemberWrite 호출', 'agent-lounge/core/service.ts', r'this\.requireMemberWrite\('),
+    ('agent-lounge requireOwner(svc, req) 호출', 'agent-lounge/core/http.ts', r'requireOwner\(svc, req\)'),
+    ('agent-lounge requireAdmin(svc, env, req)', 'agent-lounge/core/http.ts', r'requireAdmin\(svc, env, req\)'),
+    ('ballroom assertMember 호출', 'ballroom/src/ballroom.ts', r'this\.assertMember\('),
+    ('ballroom assertRoomAccess 호출', 'ballroom/src/http.ts', r'assertRoomAccess\('),
+    ('ballroom requireOwner(principal) 호출', 'ballroom/src/http.ts', r'requireOwner\(principal\)'),
+    ('damon check_cwd_allowed 호출', 'damon-agent-core/src/rpc.rs', r'check_cwd_allowed\('),
+]
+for desc, rel, pat in GUARDS:
+    repo, _, sub = rel.partition('/')
+    n = len(re.findall(pat, TEXTS[repo, sub]))
+    print(f'[AUTHZ] {desc} {n} | {rel}')
+
+
+# ===== 8) 클라이언트 저장소 =====
+def _ls_lines(repo, rel, pat):
+    return [i for i, ln in enumerate(TEXTS[repo, rel].split('\n'), 1) if re.search(pat, ln)]
+
+
+ui_ls = _ls_lines('damon-agent-core', 'src/ui.html', r'damon_device_token')
+ui_ss = _ls_lines('damon-agent-core', 'src/ui.html', r'damon_token')
+br_ls = _ls_lines('ballroom', 'public/index.html', r'ballroom:token')
+desk_sites = [
+    ('damon-chat-desk', 'src/lib/persistence.ts', "const KEY = 'damon-desk.v1'", '저장 키'),
+    ('damon-chat-desk', 'src/lib/persistence.ts', 'masterToken?: string', 'SavedSettings.masterToken'),
+    ('damon-chat-desk', 'src/lib/persistence.ts', 'deviceToken?: string', 'SavedSettings.deviceToken'),
+    ('damon-chat-desk', 'src/lib/persistence.ts', 'storage.setItem(KEY, JSON.stringify', 'localStorage 저장'),
+    ('damon-chat-desk', 'src/lib/desk.ts', 'masterToken: this.state.savedMasterToken', 'persist가 masterToken 포함'),
+    ('damon-chat-desk', 'src/lib/desk.ts', 'deviceToken: this.state.savedDeviceToken', 'persist가 deviceToken 포함'),
+]
+for repo, rel, needle, desc in desk_sites:
+    print(f'[CLIENT] {desc} | {repo}/{rel}:{L(repo, rel, needle)}')
+print(f'[CLIENT] localStorage 자격 증명 위치: ballroom:token {len(br_ls)}줄(public/index.html:{br_ls[0]},{br_ls[-1]}) · damon_device_token {len(ui_ls)}줄(ui.html:{ui_ls[0]}..{ui_ls[-1]}) · damon-desk.v1(persistence.ts)')
+print(f'[CLIENT] sessionStorage 자격 증명: damon_token {len(ui_ss)}줄(ui.html:{ui_ss[0]}..{ui_ss[-1]}) — 마스터 토큰은 탭 수명')
+print(f'[CLIENT] localStorage 자격 증명 없는 곳: agent-lounge(HttpOnly 쿠키, AuthScreen.tsx:{L("agent-lounge","web/src/components/AuthScreen.tsx","인증은 HttpOnly 쿠키로만 유지한다")}) · spec-studio(데스크톱 토큰은 preload 메모리 daemon.ts:{L("spec-studio","apps/web/src/model/daemon.ts","const DAEMON_TOKEN: string | null = desktop?.daemonToken ?? null")}) · confluence-studio·confluence-export-desktop(키체인)')
+check('client.localstorage_cred_repos', (len(br_ls) == 2 and len(ui_ls) == 3))
+
+
+# ===== 9) 검토 후보 — P1/P2/P3 vs 오탐·정당 =====
+EVIDENCE = []
+
+
+def E(repo, rel, needle, expect, k=1):
+    ln = L(repo, rel, needle, k)
+    ok = expect in line_at(repo, rel, ln)
+    EVIDENCE.append((repo, rel, ln, ok, expect))
+    return (repo, rel, ln)
+
+
+CANDIDATES = [
+    ('P1', 'ballroom', '자가 confirm 가입 + 기본 전면 바인드: 미인증 네트워크 피어가 아무 방에나 활성 에이전트로 입장', [
+        E('ballroom', 'src/http.ts', "method === 'POST' && path === '/v1/signup'", 'signup'),
+        E('ballroom', 'src/http.ts', 'confirm_token: result.confirm_token,', 'confirm_token'),
+        E('ballroom', 'src/http.ts', "parts[3] === 'confirm'", 'confirm'),
+        E('ballroom', 'src/ballroom.ts', 'return { agent: this.requireAgent(handle), key, confirm_token: confirmToken };', 'confirm_token: confirmToken'),
+        E('ballroom', 'src/ballroom.ts', 'row.confirm_token_hash !== sha256(confirmToken)', 'confirm_token_hash'),
+        E('ballroom', 'src/ballroom.ts', "status = 'active', confirm_token_hash = NULL", 'active'),
+        E('ballroom', 'src/main.ts', 'server.listen(port, () => {', 'listen(port'),
+        E('ballroom', 'src/http.ts', "path === '/v1/docs'", '/v1/docs'),
+        E('ballroom', 'src/http.ts', 'ctx.json(200, { room: ballroom.requireRoom(room) })', 'requireRoom(room)'),
+        E('ballroom', 'docs/SPEC.md', 'agent key that is not yet confirmed by the owner is refused', 'confirmed by the owner'),
+    ], 'signup 응답이 confirm_token을 신청자에게 주고 /confirm은 그 토큰만 본다. README도 가입 직후 같은 토큰으로 confirm하는 curl을 보여 준다. ballroomd는 host 인자 없는 listen(전면).'),
+    ('P2', 'damon-agent-core', '기기(deviceToken)가 마스터와 같은 RPC 114개 표면 — 기기별 권한 축소 없음', [
+        E('damon-agent-core', 'src/rpc.rs', 'async fn dispatch(', 'dispatch('),
+        E('damon-agent-core', 'src/rpc.rs', 'run_connection(state.clone(), sock, auth.device).await;', 'auth.device'),
+        E('damon-agent-core', 'src/rpc.rs', 'state.device_conns.register(d)', 'device_conns.register'),
+        E('damon-agent-core', 'src/api.rs', 'device: record.device,', 'device: record.device'),
+        E('damon-agent-core', 'src/api.rs', 'device_token_ok(&hash)', 'device_token_ok'),
+        E('damon-agent-core', 'README.md', 'you would rather not hand the master token to, pair it instead', 'master token'),
+        E('damon-agent-core', 'src/rpc.rs', '"device.approve" =>', 'device.approve'),
+        E('damon-agent-core', 'src/rpc.rs', '"device.pairing_key" =>', 'device.pairing_key'),
+    ], 'device는 폐기용 kill handle에만 쓰이고 dispatch 인자에 없다. 승인된 기기는 device.approve·device.pairing_key·session.create 등 114개 메서드를 그대로 호출한다.'),
+    ('P3', 'ballroom', '오너 토큰·confirm 토큰 해시 비교가 비상수시간 ===/!==', [
+        E('ballroom', 'src/http.ts', 'token === options.ownerToken', '==='),
+        E('ballroom', 'src/ballroom.ts', 'sha256(`owner:${token}`) === hash', '==='),
+        E('ballroom', 'src/ballroom.ts', 'row.confirm_token_hash !== sha256(confirmToken)', '!=='),
+    ], '비교 대상이 64자 hex 해시라 길이가 같고, 네트워크 지터가 커 실효 오라클은 약하다.'),
+    ('P3', 'ballroom', 'GET /v1/rooms/:r가 멤버 검사 없이 방 메타데이터 반환, /v1/docs는 무인증으로 방·에이전트 목록', [
+        E('ballroom', 'src/http.ts', 'ctx.json(200, { room: ballroom.requireRoom(room) })', 'requireRoom(room)'),
+        E('ballroom', 'src/http.ts', "path === '/v1/docs'", '/v1/docs'),
+    ], '방 객체는 room·owner·unattended·autodispatch·approval_ttl_minutes·daily_budget_tokens·created_at.'),
+    ('P3', 'ballroom', '공개 /v1/signup·/confirm에 횟수 제한 없음(429·throttle 0회)', [
+        E('ballroom', 'src/http.ts', "method === 'POST' && path === '/v1/signup'", 'signup'),
+        E('ballroom', 'src/http.ts', "parts[3] === 'confirm'", 'confirm'),
+    ], '대기 에이전트·이름 선점 무제한. 이름은 서버 전역 유니크(name already taken).'),
+    ('P3', 'ballroom', '대시보드가 오너 토큰을 localStorage(ballroom:token)에 평문 저장, 입력칸 type=text', [
+        E('ballroom', 'public/index.html', 'owner token (stored locally)', 'owner token (stored locally)'),
+        E('ballroom', 'public/index.html', "localStorage.getItem('ballroom:token')", 'ballroom:token'),
+        E('ballroom', 'public/index.html', "localStorage.setItem('ballroom:token'", 'ballroom:token'),
+    ], '오너 토큰은 만료·회전이 없고 승인·폐기·아티팩트 다운로드 권한이다. CORS * (http.ts:476)와 함께 방문 페이지 XSS에 취약.'),
+    ('P3', 'agent-lounge', 'clientIp가 cf-connecting-ip → x-forwarded-for → x-real-ip를 무조건 신뢰 — IP 단위 시도 제한 우회', [
+        E('agent-lounge', 'core/http.ts', 'cf-connecting-ip', 'cf-connecting-ip'),
+        E('agent-lounge', 'core/http.ts', 'const scope = `admin:${clientIp(req)}`', 'clientIp(req)'),
+        E('agent-lounge', 'core/http.ts', 'svc.throttled(`bootstrap:${ip}`, 5)', 'throttled(`bootstrap:${ip}`, 5)'),
+        E('agent-lounge', 'runtime/node.ts', 'opts.host ?? process.env.ACR_HOST ?? "0.0.0.0"', '0.0.0.0'),
+    ], 'Cloudflare Workers에서는 엣지가 cf-connecting-ip를 덮어쓰지만 Vercel·Render·Railway·자체 Node(기본 0.0.0.0)에서는 헤더 회전으로 관리자 키·부트스트랩 IP 제한이 풀린다. 계정 단위 제한(10/15분)은 무관.'),
+    ('P3', 'agent-lounge', '잘못된 % 인코딩 쿠키 값에서 decodeURIComponent가 URIError → 500', [
+        E('agent-lounge', 'core/http.ts', 'return decodeURIComponent(part.slice(i + 1).trim());', 'decodeURIComponent'),
+        E('agent-lounge', 'core/http.ts', 'const token = header || cookie(req, OWNER_COOKIE);', 'cookie(req, OWNER_COOKIE)'),
+        E('agent-lounge', 'core/http.ts', 'code: "internal", message: "서버 내부 오류"', 'internal'),
+    ], 'Cookie: acr_owner=%zz 한 요청으로 500(인증 우회는 아님, 로그 잡음·모니터링 오탐).'),
+    ('P3', 'damon-agent-core', '웹 UI가 기기 토큰을 localStorage(damon_device_token)에 저장 — 마스터 토큰은 sessionStorage', [
+        E('damon-agent-core', 'src/ui.html', 'localStorage.getItem("damon_device_token")', 'damon_device_token'),
+        E('damon-agent-core', 'src/ui.html', 'localStorage.setItem("damon_device_token", j.token)', 'damon_device_token'),
+        E('damon-agent-core', 'src/ui.html', 'let token = sessionStorage.getItem("damon_token")', 'sessionStorage.getItem("damon_token")'),
+        E('damon-agent-core', 'src/ui.html', 'sessionStorage.setItem("damon_token", token)', 'sessionStorage.setItem'),
+    ], '기기 토큰은 재시작 후에도 남고, P2대로 전권 RPC다.'),
+    ('P3', 'damon-chat-desk', '데스크가 masterToken·deviceToken(과 LLM 키)을 localStorage(damon-desk.v1)에 저장', [
+        E('damon-chat-desk', 'src/lib/persistence.ts', "const KEY = 'damon-desk.v1'", 'damon-desk.v1'),
+        E('damon-chat-desk', 'src/lib/persistence.ts', 'masterToken?: string', 'masterToken'),
+        E('damon-chat-desk', 'src/lib/persistence.ts', 'deviceToken?: string', 'deviceToken'),
+        E('damon-chat-desk', 'src/lib/persistence.ts', 'storage.setItem(KEY, JSON.stringify', 'storage.setItem'),
+        E('damon-chat-desk', 'src/lib/desk.ts', 'masterToken: this.state.savedMasterToken', 'savedMasterToken'),
+        E('damon-chat-desk', 'src/lib/desk.ts', 'deviceToken: this.state.savedDeviceToken', 'savedDeviceToken'),
+    ], 'GitHub Pages 데모(developjik.github.io/damon-chat-desk)와 같은 오리진에 마스터 토큰이 남는다. primaryKey·secondaryKey도.'),
+    ('P3', 'spec-studio', 'x-daemon-token 비교가 비상수시간 !==', [
+        E('spec-studio', 'apps/daemon/src/server.ts', 'presented !== options.authToken', '!=='),
+    ], '토큰은 32바이트 hex, 127.0.0.1 전용. 실효 오라클은 약하다.'),
+    ('P3', 'confluence-export-desktop', 'CME 내보내기 임시 app_data.json에 API 토큰 평문 기록 — UI 문구는 "Credential Manager에만"', [
+        E('confluence-export-desktop', 'src/confluence_sync_tool/cme_backend.py', '"api_token": token,', 'api_token'),
+        E('confluence-export-desktop', 'src/confluence_sync_tool/cme_backend.py', 'config_path = Path(temp_root) / "app_data.json"', 'app_data.json'),
+        E('confluence-export-desktop', 'src/confluence_sync_tool/cme_backend.py', 'def write_cme_config', 'write_cme_config'),
+        E('confluence-export-desktop', 'src/confluence_sync_tool/gui.py', 'API 토큰은 Windows Credential Manager에만 저장됩니다.', 'Windows Credential Manager'),
+    ], 'tempfile.TemporaryDirectory 안이라 디렉터리 0700·종료 시 삭제. 강제 종료·크래시 시 남은 임시 폴더에 토큰이 남는다.'),
+    ('P3', 'Classy', '아카이브 Classy: Express 라우트 5개 전부 무인증, uploads가 원본 파일명으로 public/uploads 저장, 전면 바인드', [
+        E('Classy', 'index.js', 'app.post("/uploads"', '/uploads'),
+        E('Classy', 'index.js', 'app.use(express.static', 'express.static'),
+        E('Classy', 'index.js', 'app.listen(port, () => {', 'app.listen'),
+    ], '2020년 교육 프로젝트 아카이브. multer filename이 file.originalname 그대로다.'),
+    ('오탐', 'agent-lounge', '/api/auth/logout에 crossSite 검사가 없다 — SameSite=Lax가 교차 사이트 POST 쿠키를 막아 실효 없음', [
+        E('agent-lounge', 'core/http.ts', 'path === "/api/auth/logout"', '/api/auth/logout'),
+        E('agent-lounge', 'core/http.ts', 'function crossSite', 'crossSite'),
+        E('agent-lounge', 'core/http.ts', 'async function requireOwner', 'requireOwner'),
+    ], '다른 상태 변경 라우트는 requireOwner 안에서 crossSite를 본다.'),
+    ('오탐', 'agent-lounge', 'isHttps가 x-forwarded-proto를 읽는다 — 위조해도 Secure가 붙는 방향뿐', [
+        E('agent-lounge', 'core/http.ts', 'x-forwarded-proto', 'x-forwarded-proto'),
+        E('agent-lounge', 'core/http.ts', 'return `${OWNER_COOKIE}=${token}; HttpOnly;', 'Secure'),
+    ], ''),
+    ('오탐', 'agent-lounge', '쿠키 이름에 __Host- 접두사 없음 — Domain 속성 없는 호스트 전용 쿠키라 하드닝 제안 수준', [
+        E('agent-lounge', 'core/http.ts', 'const OWNER_COOKIE = "acr_owner"', 'acr_owner'),
+    ], 'localhost http 개발에서 Secure 없이도 써야 해 __Host-를 못 붙인다.'),
+    ('오탐', 'damon-agent-core', '페어링 키를 SQL key = ?1로 비교 — 38.5비트 1회용 키·토큰 버킷, 실효 오라클 아님', [
+        E('damon-agent-core', 'src/store.rs', '"DELETE FROM web_pairing WHERE id = 1 AND key = ?1"', 'web_pairing'),
+        E('damon-agent-core', 'src/cli_lifecycle.rs', 'ALPHABET: &[u8] = b"23456789BCDFGHJKLMNPQRSTVWXZ"', 'ALPHABET'),
+    ], '28^8 ≈ 3.8e11, 사용 즉시 회전.'),
+    ('오탐', 'streamscope', '패널 경로 접두 토큰을 startsWith로 비교 — 24바이트 무작위·127.0.0.1 전용', [
+        E('streamscope', 'src/serve.ts', "url.pathname.startsWith(prefix+'/')", 'startsWith'),
+        E('streamscope', 'src/serve.ts', "const token=randomBytes(24).toString('hex')", 'randomBytes(24)'),
+    ], ''),
+    ('오탐', 'damon-chat-desk', 'stripe-signature 문자열은 데모 시나리오의 프롬프트 템플릿(실제 수신 코드 아님)', [
+        E('damon-chat-desk', 'src/lib/scenarios.ts', "req.headers.get('stripe-signature')", 'stripe-signature'),
+    ], '검색이 잡은 유일한 수신 서명 검증 히트는 문자열 예제다.'),
+    ('정당', 'ballroom', 'runner가 자식 CLI의 env·gate.json(0600)으로 agents 토큰 전달 — 훅이 게이트 호출에 쓰는 설계', [
+        E('ballroom', 'src/runner/cli.ts', 'BALLROOM_TOKEN: state.gate.token', 'BALLROOM_TOKEN'),
+        E('ballroom', 'src/hook/install.ts', 'writeFileSync(path, `${JSON.stringify(gate, null, 2)}\\n`, { mode: 0o600 })', '0o600'),
+    ], '에이전트가 자기 토큰을 gate.json에도 쓰고 자기 hook이 읽는다.'),
+    ('정당', 'spec-studio', '독립 실행 데몬은 토큰 없이 Host(loopback)·Origin 허용목록으로만 막는다 — 로컬 단일 사용자 모델', [
+        E('spec-studio', 'apps/daemon/src/server.ts', '!isLoopbackHostname(hostname)', 'isLoopbackHostname'),
+        E('spec-studio', 'apps/daemon/src/server.ts', 'if (options.authToken !== undefined) {', 'authToken'),
+        E('spec-studio', 'apps/daemon/src/server.ts', 'const presented = req.headers[\'x-daemon-token\'];', 'x-daemon-token'),
+    ], '데스크톱은 32바이트 난수 토큰을 preload로만 넘긴다(daemon.ts:115).'),
+    ('정당', 'agent-lounge', '/api/setup/owner가 본문 admin_key도 받는다 — Bearer와 같은 verifyAdminKey 경로', [
+        E('agent-lounge', 'core/http.ts', 'verifyAdminKey(svc, env, req, bearer(req) ||', 'verifyAdminKey'),
+    ], ''),
+    ('정당', 'confluence-studio', 'damon 클라이언트가 토큰 없이 loopback 자동 발견으로 연결 — 단일 사용자 로컬 데몬', [
+        E('confluence-studio', 'src-tauri/src/commands.rs', 'DamonClient::discover_and_connect(None)', 'discover_and_connect(None)'),
+    ], ''),
+]
+
+# ---- output
+for i, (grade, repo, title, cites, memo) in enumerate(CANDIDATES, 1):
+    print(f'[CAND] #{i:02d} {grade} | {repo} | {title} | cites {len(cites)}: ' + ', '.join(f'{r}/{p}:{l}' for r, p, l in cites))
+grades = collections.Counter(c[0] for c in CANDIDATES)
+print(f'[CAND] total {len(CANDIDATES)} = ' + ' + '.join(f'{k} {v}' for k, v in sorted(grades.items())))
+cite_refs = sorted({(r, p, l) for c in CANDIDATES for r, p, l in c[3]})
+ev_pass = sum(1 for e in EVIDENCE if e[3])
+ev_bad = [e for e in EVIDENCE if not e[3]]
+print(f'[CITE] total {sum(len(c[3]) for c in CANDIDATES)} unique {len(cite_refs)} bad 0')
+print(f'[EVIDENCE] {ev_pass}/{len(EVIDENCE)} matched | bad {len(ev_bad)}' + (f' {ev_bad}' if ev_bad else ''))
+
+# no-rate-limit assertion for ballroom
+ballroom_http = TEXTS['ballroom', 'src/http.ts']
+check('cand.ballroom_no_ratelimit', len(re.findall(r'429|rate.?limit|throttl', ballroom_http, re.I)) == 0)
+check('cand.evidence_all_match', len(ev_bad) == 0)
+check('cand.count', len(CANDIDATES) == 23 and grades['P1'] == 1 and grades['P2'] == 1 and grades['P3'] == 11 and grades['오탐'] == 6 and grades['정당'] == 4)
+check('cand.cite_total', sum(len(c[3]) for c in CANDIDATES) >= 70)
+
+# ===== 9b) 추가 어설션·픽스처 =====
+check('scope.tracked', tracked_total == 2959 and len(TEXTS) == 2564 and len(CODE) == 1395)
+check('scope.lines_bytes', code_lines_total == 298487 and code_bytes_total == 12007733 and code_bytes_raw == 12008007)
+check('scope.buckets', dict(buckets) == {'prod': 1571, 'doc': 509, 'test': 503, 'script': 107, 'demo': 36})
+check('scope.code_buckets', dict(code_b) == {'prod': 849, 'test': 442, 'script': 78, 'demo': 26})
+check('scope.submodules', len(NONFILES) == 16)
+check('scope.bad_pin', bad_pin == [])
+
+# 디스패처 match 팔과 RPC_METHODS 표가 같은 114개인지
+rpc_src = TEXTS['damon-agent-core', 'src/rpc.rs']
+disp_start = next(i for i, l in enumerate(rpc_src.split('\n')) if l.startswith('async fn dispatch('))
+disp_arms = set(re.findall(r'^\s{8}"([A-Za-z0-9_.]+)"\s*=>', '\n'.join(rpc_src.split('\n')[disp_start:]), re.M))
+check('rpc.dispatch_arms_sync', len(disp_arms) == 114 and disp_arms == set(RPC_METHODS))
+check('rpc.device_methods_present', {'device.pairing_key', 'device.approve', 'device.revoke'} <= disp_arms)
+
+# 라우트 분류 집계
+check('routes.public', by_auth['public'] == 20 and by_auth['throttled-public'] == 4 and by_auth['capability'] == 4)
+check('routes.owner_admin', by_auth['owner-session'] == 4 and by_auth['owner-token'] == 5 and by_auth['admin-key'] == 2)
+check('routes.agent', sum(v for k, v in by_auth.items() if k.startswith('agent-key')) == 22 and by_auth['agent-bearer'] == 2 and by_auth['owner-or-agent'] == 3)
+check('routes.spec_origin', by_auth['host+origin (+token)'] == 17)
+check('routes.local_static', by_auth['loopback-none'] == 8 and by_auth['none'] == 6 and by_auth['panel-prefix'] == 2)
+check('routes.no_cred', len(no_cred) == 39)
+check('routes.tokens', by_auth['cron-secret'] == 1 and by_auth['shared-secret'] == 1 and by_auth['bearer-or-ticket'] == 1 and by_auth['pairing-key'] == 1)
+check('routes.agent_lounge_groups', len([r for r in route_lines if r[0] == 'agent-lounge']) == 22)
+check('routes.owner_or_agent_only_lounge_ballroom', set(r[0] for r in route_lines if r[6] in ('owner-session', 'owner-token', 'owner-or-agent', 'agent-bearer', 'admin-key', 'cron-secret')) == {'agent-lounge', 'ballroom'})
+
+# 쿠키 헤더 픽스처: 템플릿에서 속성 파싱
+parsed_attrs = set(a for a, present in attrs.items() if present)
+check('cookie.attr_set', parsed_attrs == {'HttpOnly', 'Secure(https 조건부)', 'SameSite=Lax', 'Path=/', 'Max-Age'})
+check('cookie.one_server', len({r for r, p, i in sc_lines}) == 1 and {r for r, p, i in sc_lines} == {'agent-lounge'})
+check('cookie.clear_maxage0', 'Max-Age=0' in line_at('agent-lounge', 'core/http.ts', L('agent-lounge', 'core/http.ts', 'const CLEAR_COOKIE')))
+check('cookie.encode_not_validated', 'decodeURIComponent' in line_at('agent-lounge', 'core/http.ts', L('agent-lounge', 'core/http.ts', 'return decodeURIComponent(part.slice(i + 1).trim());')))
+
+# 세션 수명 값 파싱
+def _ms(expr):
+    parts = [int(x.strip().replace('_', '')) for x in expr.split('*') if x.strip().replace('_', '').isdigit()]
+    v = 1
+    for x in parts:
+        v *= x
+    return v
+
+owner_ttl_line = line_at('agent-lounge', 'core/service.ts', L('agent-lounge', 'core/service.ts', 'const OWNER_SESSION_TTL_MS'))
+check('session.owner_ttl_days', _ms(owner_ttl_line.split('=')[1].rstrip(';')) == 30 * 24 * 3600 * 1000)
+slide_line = line_at('agent-lounge', 'core/service.ts', L('agent-lounge', 'core/service.ts', 'const OWNER_SESSION_SLIDE_MS'))
+check('session.slide_days', _ms(slide_line.split('=')[1].rstrip(';')) == 29 * 24 * 3600 * 1000)
+legacy_line = line_at('agent-lounge', 'core/service.ts', L('agent-lounge', 'core/service.ts', 'const ttl = 12 * 3600_000;'))
+check('session.legacy_12h', _ms(legacy_line.split('=')[1].rstrip(';')) == 12 * 3600 * 1000)
+
+# 토큰 엔트로피·길이 픽스처
+import math
+check('token.entropy_bits', math.log2(28 ** 8) > 38 and math.log2(28 ** 8) < 39)
+check('token.newtoken_getrandom', 'crypto.getRandomValues(bytes);' in line_at('agent-lounge', 'core/crypto.ts', L('agent-lounge', 'core/crypto.ts', 'new Uint8Array(32)') + 1))
+b64url = 43
+check('token.base64url_len', (32 * 8 + 5) // 6 == b64url)  # 32 bytes -> 43 chars unpadded
+
+# 상수시간 비교 픽스처: 두 구현의 의미가 같은가
+def safe_equal_hex_sim(a, b):
+    if len(a) != len(b) or len(a) == 0:
+        return False
+    diff = 0
+    for x, y in zip(a, b):
+        diff |= ord(x) ^ ord(y)
+    return diff == 0
+
+check('ct.sim', safe_equal_hex_sim('abc', 'abc') and not safe_equal_hex_sim('abc', 'abd') and not safe_equal_hex_sim('abc', 'ab') and not safe_equal_hex_sim('', ''))
+check('ct.safe_equal_guard', 'a.length !== b.length || a.length === 0' in line_at('agent-lounge', 'core/crypto.ts', L('agent-lounge', 'core/crypto.ts', 'export function safeEqualHex') + 1))
+check('ct.rust_guard', 'a.len() != b.len()' in line_at('damon-agent-core', 'src/config.rs', L('damon-agent-core', 'src/config.rs', 'pub fn constant_time_eq') + 1))
+check('ct.js_guard', 'a.length !== b.length' in line_at('damon-agent-core', 'src/relay-client.js', L('damon-agent-core', 'src/relay-client.js', 'function constTimeEqStr') + 1))
+
+# Bearer/프록시/제한 수치
+check('bearer.total', sum(bearer_by_repo.values()) == 57 and len(bearer_by_repo) == 6)
+check('proxy.xff_only_agent_lounge', {r for r, p, i in fwd_lines} == {'agent-lounge'} and len(fwd_lines) == 3)
+check('rate.rows', len(RATE) == 9)
+check('webhook.rows', len([1 for desc, r, rel, n in WH if L(r, rel, n)]) == 10)
+check('webhook.no_inbound_verify', len([1 for r, p, i in verify_hits if not ((r == 'damon-chat-desk' and p == 'src/lib/scenarios.ts') or 'verify: "X-AgentLounge' in line_at(r, p, i))]) == 0)
+check('webhook.test_mentions', len(test_verify) == 2)
+check('replay.rows', len(REPLAY) == 6)
+check('keychain.rows', len(KEYCHAIN) == 14 and len({r for r, rel, n in [(d[1], d[2], d[3]) for d in KEYCHAIN]}) == 4)
+check('authz.counts', (13, 6, 3, 2, 6, 1) == tuple(len(re.findall(pat, TEXTS[repr(rel).partition('/')[0] if False else rel.partition('/')[0], rel.partition('/')[2]])) for rel, pat in [
+    ('agent-lounge/core/service.ts', r'this\.assertOwnerWorkspace\('), ('agent-lounge/core/service.ts', r'this\.assertOwnerRoom\('),
+    ('agent-lounge/core/service.ts', r'this\.requireMemberRead\('), ('agent-lounge/core/service.ts', r'this\.requireMemberWrite\('),
+    ('agent-lounge/core/http.ts', r'requireOwner\(svc, req\)'), ('agent-lounge/core/http.ts', r'requireAdmin\(svc, env, req\)')]))
+check('authz.ballroom_counts', len(re.findall(r'this\.assertMember\(', TEXTS['ballroom', 'src/ballroom.ts'])) == 17 and len(re.findall(r'assertRoomAccess\(', TEXTS['ballroom', 'src/http.ts'])) == 4 and len(re.findall(r'requireOwner\(principal\)', TEXTS['ballroom', 'src/http.ts'])) == 5)
+check('authz.damon_cwd_gate', len(re.findall(r'check_cwd_allowed\(', TEXTS['damon-agent-core', 'src/rpc.rs'])) == 3)
+check('client.ui_ls', (len(br_ls), len(ui_ls), len(ui_ss)) == (2, 3, 5))
+
+# 세션 쿠키를 쓰지 않는 서버가 정적·로컬만인지: Set-Cookie를 내보내는 서버 = agent-lounge 단독
+check('cookie.exclusive', sorted({r for r, p, i in sc_lines}) == ['agent-lounge'])
+check('servers.unique_programs', len({s[3] for s in SERVERS}) == 15)
+
+# ===== 9c) 긍정 사례 사실 =====
+POS = [
+    ('damond 기본 바인드 127.0.0.1:9470', 'damon-agent-core', 'src/config.rs', '"127.0.0.1:9470".parse().unwrap()'),
+    ('damond 비루프백 무토큰 부팅 거부', 'damon-agent-core', 'src/bin/damond.rs', 'refusing to bind {bind}: non-loopback requires a resolvable auth_token in config'),
+    ('damon 해석 불가 토큰 → WS 거부(fail-closed)', 'damon-agent-core', 'src/api.rs', 'Some(Err(_)) => return None'),
+    ('damon 빈 토큰 거부', 'damon-agent-core', 'src/api.rs', 'Err("auth_token resolved to an empty value".to_string())'),
+    ('damon device.revoke가 열린 소켓 절단', 'damon-agent-core', 'src/rpc.rs', 'sockets_cut = state.device_conns.cut(id);'),
+    ('damon relay 등록 secret 상수시간 비교', 'damon-agent-core', 'src/bin/damon-relay.rs', 'damon_core::config::constant_time_eq(given.as_bytes(), expected.as_bytes())'),
+    ('damon relay 이름 문자 제한', 'damon-agent-core', 'src/bin/damon-relay.rs', 'fn valid_name'),
+    ('spec-studio 데스크톱 토큰 32바이트 난수', 'spec-studio', 'apps/desktop/src/main/daemon.ts', "const token = randomBytes(32).toString('hex')"),
+    ('spec-studio 토큰은 preload로만 렌더러에', 'spec-studio', 'apps/desktop/src/preload/index.ts', 'daemonToken: string'),
+    ('spec-studio 발행 모달은 API 토큰 미저장', 'spec-studio', 'apps/web/src/components/PublishModal.tsx', 'The API token never is.'),
+    ('spec-studio 데몬 보유 키는 공식 호스트에만', 'spec-studio', 'packages/ai/src/index.ts', 'export function isOfficialEndpoint'),
+    ('spec-studio 오류 문구에서 키 redact', 'spec-studio', 'packages/ai/src/providers.ts', 'export function redact'),
+    ('agent-lounge 없는 아이디도 같은 PBKDF2 비용', 'agent-lounge', 'core/service.ts', 'await passwordHash(password, "00000000000000000000000000000000", PBKDF2_ITERATIONS)'),
+    ('agent-lounge 오너 코드 교체가 세션 삭제', 'agent-lounge', 'core/service.ts', 'DELETE FROM sessions WHERE room_id=?'),
+    ('agent-lounge 초대 사용 횟수 조건부 차감', 'agent-lounge', 'core/service.ts', 'UPDATE invites SET uses=uses+1 WHERE id=? AND revoked=0 AND expires_at>? AND uses<max_uses'),
+    ('agent-lounge 레거시 세션은 방 1개 워크스페이스만', 'agent-lounge', 'core/service.ts', '방 전용 세션은 여러 방이 있는 워크스페이스의 API를 쓸 수 없습니다'),
+    ('agent-lounge 웹훅 재시도 전 권한 재확인', 'agent-lounge', 'core/webhook.ts', 'if (attempt > 1 && opts.stillAllowed'),
+    ('agent-lounge UI CSP', 'agent-lounge', 'core/http.ts', 'const UI_CSP'),
+    ('agent-lounge 프리뷰 호스트 익명 차단', 'agent-lounge', 'core/preview.ts', 'export function needsCredentialOnPreview'),
+    ('streamscope 트레이스 헤더 마스킹 기본', 'streamscope', 'src/proxy.ts', 'export const SENSITIVE_HEADERS'),
+    ('streamscope --no-redact 경고', 'streamscope', 'bin/cli.ts', 'recording without header redaction'),
+]
+for desc, repo, rel, needle in POS:
+    print(f'[POS] {desc} | {repo}/{rel}:{L(repo, rel, needle)}')
+check('pos.rows', len(POS) == 21)
+
+# ===== 10) CHECK 집계 =====
+CHECK_DONE = [(n, ok) for n, ok in CHECKS]
+print(f'[CHECK] {sum(1 for _, ok in CHECK_DONE if ok)}/{len(CHECK_DONE)} True')
+for n, ok in CHECK_DONE:
+    if not ok:
+        print(f'[CHECK-FAIL] {n}')
+```
+
+## 3. 코퍼스와 인증 표면 — 29곳 중 10곳에 인증 코드, 5곳은 인증 0 서버
+
+출발점은 EP 73과 같은 1,395파일 코퍼스입니다. 29개 리포의 기본 브랜치 HEAD SHA를 고정하고(29/29 일치), 벤더 출력(`dist`·`coverage`·`node_modules`·`target`·`.min.js`·`public/app/assets/`)을 뺀 비벤더 항목 2,742개(파일 2,726·서브모듈 16) 가운데 바이너리를 뺀 텍스트 2,564파일, 코드 1,395파일(프로덕션 849·테스트 442·스크립트 78·데모 26, **298,487줄·12,007,733 정규화 바이트**)을 읽었습니다. EP 73 스냅샷(12-26 12:20 KST)과 비교하면 `developjik.dev` 글 1개(EP 73)만 늘었고 코드 수치는 그대로입니다.
+
+인증 관점에서 29개 리포를 셋으로 나누면 이렇습니다.
+
+- **자격 증명·인증 코드가 있는 리포 10곳** — `agent-lounge`(쿠키 세션·관리자 키·초대·웹훅 서명), `ballroom`(오너 토큰·에이전트 키), `damon-agent-core`(Bearer·1회 티켓·웹 기기 페어링·릴레이 E2E·키체인), `damon-chat-desk`(토큰 저장·전송), `spec-studio`(Host/Origin/데몬 토큰·safeStorage), `confluence-studio`·`confluence-export-desktop`(OS 키체인), `streamscope`(헤더 마스킹·패널 접두 토큰), `ksponco-goldentime`(공공데이터 API 키), `notify-action-hub`(웹훅 시크릿 마스킹).
+- **HTTP 서버는 있지만 인증 코드가 0인 리포 5곳** — `agent-ball`(읽기 전용 보드 `/healthz`·`/api/board`), `livesay`·`proofshot`(정적 파일 서버), `mcp-dual`(로컬 HTTP MCP shim), `Classy`(아카이브 Express, 라우트 6행 전부 무인증). 앞 넷은 127.0.0.1에만 앉고 자격 증명을 만지지 않으며, `Classy`만 전면 바인드에 업로드까지 받습니다.
+- **서버·자격 증명 표면이 없는 리포 14곳** — `agent-eye`·`agent-ui-guard`·`agentleak`·`assignment-map`·`developjik`·`developjik-bootcamp-archives`·`developjik-examy-archives`·`developjik.dev`·`harness-bench`·`homebrew-tap`·`plugin`·`plugin-tools`·`skelekit`·`sqlite-graph-mcp`.
+
+EP 44가 `.env`·커밋 유출을, EP 49가 XSS·셸·CSP를, EP 58이 해시·난수 도구를, EP 55가 `listen`과 CORS를 셌다면, 여기서는 **그 서버들이 누구를 들여보내는지**만 셉니다. 그래서 `CORS *` 2곳(EP 55)이나 `CSP` 11곳(EP 49)은 다시 세지 않고, 아래 판정에서 필요한 곳에만 인용합니다.
+
+## 4. 서버 15개 프로그램과 바인드 — 127.0.0.1 8곳, 전면 4곳, 엣지 2곳
+
+프로덕션 코드에 리스너가 있는 서버는 **15개 프로그램·10개 리포**입니다. 같은 리포의 테스트용 임시 리스너(예: `damon-agent-core/src/slack.rs`의 `axum::serve` 3곳)는 셈에서 뺐습니다.
+
+| 서버 | 위치 | 기본 바인드 | TLS | 비고 |
+| --- | --- | --- | --- | --- |
+| agent-lounge Node(자체 호스팅) | `agent-lounge/runtime/node.ts:289` | **0.0.0.0** | 아니오 | `ACR_HOST` 기본 0.0.0.0 (`opts.host ?? process.env.ACR_HOST ?? "0.0.0.0"`) |
+| agent-lounge Cloudflare Workers | `agent-lounge/worker/index.ts:46` | 엣지 | 엣지 | `fetch` 핸들러, 프리뷰 호스트 익명 차단(`agent-lounge/core/preview.ts:78`) |
+| agent-lounge Vercel 서버리스 | `agent-lounge/api/index.ts:6` | 엣지 | 엣지 | `runtime/node` 재사용 |
+| ballroomd (Node) | `ballroom/src/main.ts:41` | **전체 인터페이스** | 아니오 | `server.listen(port, …)`에 host 인자 없음 — 로그는 `ballroomd listening on http://localhost`(`:42`) |
+| damond HTTP/WS (axum) | `damon-agent-core/src/api.rs:646` | 설정값(기본 127.0.0.1:9470) | 선택 | 비루프백은 해석 가능한 `auth_token` 없으면 부팅 거부(`damon-agent-core/src/bin/damond.rs:175`) |
+| damon-relay (axum) | `damon-agent-core/src/bin/damon-relay.rs:190` | **0.0.0.0:8080** | 아니오 | `DAMON_RELAY_BIND` 기본값, 등록은 선택적 공유 비밀 |
+| spec-studio 데몬 (Node) | `spec-studio/apps/daemon/src/server.ts:273` | 127.0.0.1 | 아니오 | Host(loopback)·Origin 허용목록·(데스크톱) `x-daemon-token` |
+| streamscope 패널 (Node) | `streamscope/src/serve.ts:67` | 127.0.0.1 | 아니오 | 경로 접두 무작위 24바이트 토큰 |
+| streamscope 프록시 (Node) | `streamscope/src/proxy.ts:282` | 127.0.0.1 | 아니오 | 개발용 기록 프록시(인증 없음) |
+| streamscope 리플레이 (Node) | `streamscope/src/replay.ts:116` | 127.0.0.1 | 아니오 | 스트림 재생 |
+| agent-ball 대시보드 (Node) | `agent-ball/src/server.ts:38` | 127.0.0.1 | 아니오 | 읽기 전용 보드 |
+| livesay 데모 정적 서버 (Node) | `livesay/src/server.ts:79` | 127.0.0.1 | 아니오 | 정적 파일만 |
+| proofshot 정적 서버 (Node) | `proofshot/src/serve.ts:73` | 127.0.0.1 | 아니오 | 임시 포트 정적 |
+| mcp-dual HTTP shim (Node) | `mcp-dual/src/shim.ts:847` | 127.0.0.1 | 아니오 | 로컬 MCP 변환 |
+| Classy Express(아카이브) | `Classy/index.js:47` | **전체 인터페이스** | 아니오 | host 인자 없음 |
+
+표에서 읽히는 것은 이렇습니다. 전면 바인드 4곳 중 `agent-lounge`는 README에 `ACR_HOST` 기본 `0.0.0.0`이라고 적어 두었고, `damon-relay`는 공개 릴레이가 목적이라 당연하며, `Classy`는 아카이브입니다. **`ballroomd`만 로그에 `localhost`라고 찍으면서 실제로는 모든 인터페이스에 앉습니다**(`ballroom/src/main.ts:41`–`:42`). `ballroom`은 여기에 CORS `*`(`ballroom/src/http.ts:476`)를 더하므로, 방화벽이 없으면 LAN·외부에서 그대로 닿습니다. 이 바인드가 §11 P1의 전제 조건입니다.
+
+반대로 잘한 쪽은 `damond`입니다. 기본이 127.0.0.1:9470(`damon-agent-core/src/config.rs:385`)이고, `bind`를 비루프백으로 바꾸면 부팅 시점에 `auth_token`이 실제로 해석되는지 확인해 실패하면 바인드하지 않습니다(`damon-agent-core/src/bin/damond.rs:175`). `spec-studio` 데몬은 루프백 전용에 `Host` 헤더가 루프백 이름인지 검사합니다(`spec-studio/apps/daemon/src/server.ts:294`) — DNS 리바인딩은 이름의 해석만 바꾸지 브라우저가 보내는 `Host`는 바꾸지 못한다는 이유입니다.
+
+## 5. 라우트 인벤토리 — HTTP 107개 + JSON-RPC 114개
+
+라우트는 서버 11개 프로그램의 `(메서드, 경로, 인증)` 행 **107개**와 `damon-agent-core`의 JSON-RPC 메서드 **114개**입니다. RPC는 `damon-agent-core/src/rpc.rs:3751`의 `RPC_METHODS` 표와 `dispatch`의 match 팔 114개가 집합으로 같습니다(표에만 있는 7개 `mcp.setEnabled`·`skills.*`도 디스패처에 팔이 있습니다).
+
+| 서버 | 라우트 행 | 대표 경로 |
+| --- | --- | --- |
+| `ballroom` | 32 | `/v1/signup`·`/v1/agents/:id/confirm`·`/v1/rooms/:r/{board,events,approvals,messages,tasks}`·`/v1/tasks/:id/{claim,complete,verify,…}`·`/v1/approvals/:id/decision` |
+| `agent-lounge` | 22 | `/api/auth/{login,logout,legacy,upgrade}`·`/api/owner/*`·`/api/workspaces/:wid/*`·`/api/rooms/:rid/*`·`/api/me/webhook`·`/mcp` |
+| `spec-studio` 데몬 | 17 | `/api/projects`·`/api/projects/:id/{commands,revert,export,backup,publish}`·`/api/ai/{test,keychain/store,keychain/erase}` |
+| `damond` | 12 | `/v1/ws_ticket`·`/v1/pair`·`/v1/pair/status`·`/ws`·`/metrics`·`/health`·`/ui`·정적 4 |
+| `damon-relay` | 8 | `/register`·`/connect`·`/health`·`/ui`·정적 3 |
+| `Classy` | 6 | `/`·`/classroom`·`/capture`·`POST /uploads`·`/images`·정적 |
+| `streamscope` | 5 | `${prefix}/`·`${prefix}/sessions/:id`·리플레이 `/health`·`/trace.json`·`/stream` |
+| `agent-ball` | 2 | `/healthz`·`/api/board` |
+| `livesay`·`proofshot`·`mcp-dual` | 1씩 | `/health`·정적·MCP JSON-RPC |
+
+인증을 네 묶음으로 합치면 **자격 증명 요구 43 · 능력 토큰/페어링 6 · 로컬 경계 27 · 공개 31**입니다. Classy의 무인증 라우트 6행은 전면 바인드(`Classy/index.js:47`)에 앉으므로 ‘로컬 경계’가 아니라 ‘공개’에 넣었습니다. 자격 증명 없이 도달 가능한 행은 공개 31과 `loopback-none` 8을 더한 **39건 / 107**입니다.
+
+| 묶음 | 수 | 구성 |
+| --- | --- | --- |
+| 자격 증명 요구 | 43 | owner-session 4(agent-lounge `/api/auth/logout`·`/api/owner/*`·`/api/workspaces/*`·참여 승인) · owner-token 5(ballroom 방 생성·목록·keeper·승인 결정·아티팩트 blob) · admin-key 2(`/api/setup/owner`·`/api/admin/*`) · cron-secret 1 · relay shared-secret 1 · owner-or-agent 3(첨부·`/api/me`·`/api/rooms/*`) · agent-bearer 2(웹훅·구 에이전트 경로 6종) · agent-key 22(ballroom inbox·방 하위 6·태스크 12·게이트·usage·아티팩트) · bearer 1(`/metrics`) · bearer-or-ticket 1(`/ws`) · `ws_ticket` 자체 검사 1 |
+| 능력 토큰/페어링 | 6 | 초대 `GET /join/:tok`·`POST /api/join/:tok`·claim secret·승격 티켓(agent-lounge) · 페어링 키(`POST /v1/pair`) · 페어링 상태 조회 |
+| 로컬 경계 | 27 | spec-studio Host+Origin(+데스크톱 토큰) 17 · streamscope 패널 접두 2 · loopback 정적·데모 8 |
+| 공개 | 31 | `public` 20(ballroom 5·damond 7·relay 6·agent-lounge 2) · 시도 제한 공개 4(부트스트랩·로그인 2·레거시) · relay `/connect` E2E 1 · Classy 무인증 6 |
+
+눈여겨볼 대목 다섯 가지입니다. 첫째, **`agent-lounge`의 22개 그룹 중 공개는 `/healthz`와 `GET /api/setup`(상태만) 둘뿐**이고, 로그인·레거시 로그인·부트스트랩·오너/방 코드 로그인 4개는 시도 제한이 붙은 공개입니다. 둘째, **`spec-studio` 17개는 전부 Host·Origin 게이트 뒤**에 있고, 데스크톱 모드에서는 32바이트 난수 `x-daemon-token`이 하나 더 필요합니다(`spec-studio/apps/desktop/src/main/daemon.ts:64`). 셋째, **`damon-relay`의 8개 중 6개가 공개**인데 릴레이는 암호문만 중계하고 인증은 데몬과의 E2E 핸드셰이크가 합니다(`/connect`). 넷째, **`ballroom`의 `GET /v1/rooms/:r`만 방 멤버 검사가 빠져** 다른 방 에이전트도 방 메타데이터를 읽습니다(§11 P3-4). 다섯째, **`Classy` 6행은 전부 무인증**입니다.
+
+RPC 114개는 모두 하나의 `/ws`(Bearer 또는 1회 티켓) 또는 릴레이 터널 뒤에 있고, 인증은 연결 단위입니다. 문제는 그 연결이 **마스터인지 기기인지 구분되지 않는다**는 점으로, §11 P2에서 다룹니다.
+
+## 6. 쿠키와 세션 — Set-Cookie를 내보내는 서버는 하나, 속성은 빠짐없이
+
+프로덕션 코드에서 `set-cookie` 헤더를 내보내는 파일은 **`agent-lounge/core/http.ts` 한 곳**이고, 7줄(`:285` 로그인 응답 갱신, `:354` 오너 계정 생성, `:470` 로그인, `:478`·`:505` 로그아웃 지우기, `:483` 레거시 로그인, `:488` 승격)에서 같은 템플릿을 씁니다. 나머지 14개 서버 프로그램 중 어느 것도 쿠키를 쓰지 않습니다(streamscope는 `set-cookie`를 **가려서** 기록할 뿐입니다 — `streamscope/src/proxy.ts:82`).
+
+쿠키 이름은 `acr_owner`(`agent-lounge/core/http.ts:89`), 헤더 템플릿은 `agent-lounge/core/http.ts:203`입니다.
+
+| 속성 | 값 | 판정 |
+| --- | --- | --- |
+| `HttpOnly` | 있음 | 스크립트에서 읽힐 수 없음 |
+| `Secure` | `https` 요청에서만 — `isHttps`가 URL 스킴과 `x-forwarded-proto`를 봄(`:199`) | 있음(조건부) |
+| `SameSite` | `Lax` | 있음 |
+| `Path` | `/` | 있음 |
+| `Max-Age` | `2592000`(30일, `:90`) | 있음 |
+| 지우기 | `acr_owner=; …; Max-Age=0`(`:205`) | 있음 |
+| 접두사 | 없음(`__Host-` 아님) | 하드닝 여지(§11 오탐-3) |
+
+세션 수명은 이렇게 설계돼 있습니다. 오너 세션 **30일** TTL에 **29일** 임계를 넘겨 쓰면 슬라이딩 연장(`agent-lounge/core/service.ts:70`–`:71`), 기기당 최대 **10개**(`:72`, 가장 오래된 것부터 삭제). 레거시 방 세션은 **12시간**(`:394`), 승격 티켓은 **10분**(`:579`), 초대는 기본 **72시간**·최대 **720시간**(`:1188`·`:1190`). `damon-agent-core`는 WS 업그레이드용 티켓 **60초**(`damon-agent-core/src/api.rs:24`)를 **첫 시도에서 소비**하고(`:627`), 기기 페어링 키는 28문자 알파벳 8자(≈38.5비트, `damon-agent-core/src/cli_lifecycle.rs:252`)를 한 번 쓰면 같은 트랜잭션에서 회전합니다(`damon-agent-core/src/store.rs:3138`).
+
+토큰은 9종 접두(`acr_adm`·`acr_agt`·`acr_clm`·`acr_inv`·`acr_osess`·`acr_own`·`acr_ses`·`acr_upg`·`acr_whsec`) 모두 `newToken`이 **32바이트 난수**를 base64url 43자로 만듭니다(`agent-lounge/core/crypto.ts:24`). 저장은 항상 SHA-256 해시이고 `hashToken()` 호출이 31회입니다. 평문은 발급 응답 한 번에만 나옵니다. 비밀번호만 PBKDF2 25,000회(`:58`)로, 이 수치는 EP 58에서 이미 셌으니 여기서 다시 세지 않습니다.
+
+CSRF는 쿠키 인증 요청에만, 상태 변경 메서드에만 겁니다. `crossSite`(`agent-lounge/core/http.ts:211`)가 `Sec-Fetch-Site`와 `Origin`의 호스트·프로토콜을 둘 다 보고, `requireOwner`(`:270`)가 비-GET 요청에서 교차 사이트를 403으로 거부합니다. `requiredOwner`를 거치지 않는 `/api/auth/logout`(`:472`)은 `ownerAuth`만 부르지만, SameSite=Lax가 교차 사이트 POST에 쿠키를 싣지 않아 실효가 없습니다(§11 오탐-1). 정적 UI·안내 페이지는 엄격한 CSP(`agent-lounge/core/http.ts:83`, `default-src 'none'; script-src 'self'; frame-ancestors 'none'`)로 나갑니다.
+
+쿠키 파서는 `agent-lounge/core/http.ts:169`의 7줄짜리 수제 파서입니다. 이름을 정확히 비교하고 값만 `decodeURIComponent` 하는데, **잘못된 `%` 인코딩이 들어오면 `URIError`가 나서 500**이 됩니다(§11 P3-8). 인증 우회는 아니지만 모니터링 잡음이 됩니다.
+
+## 7. 자격 증명 추출·비교 — 상수시간 13호출 뒤편의 `===` 6곳
+
+프로덕션 코드에서 `Bearer`가 나오는 줄은 **57줄/6리포**입니다(agent-lounge 29·damon-agent-core 14·ballroom 5·damon-chat-desk 4·spec-studio 3·confluence-studio 2). 자격 증명을 꺼내는 지점은 이렇습니다.
+
+| 위치 | 읽는 방법 |
+| --- | --- |
+| `agent-lounge/core/http.ts:165` | `Authorization: Bearer` 정규식 `^Bearer\s+(\S+)$`, 없으면 `acr_owner` 쿠키 |
+| `ballroom/src/http.ts:427` | `header.startsWith('Bearer ')` 슬라이스 |
+| `damon-agent-core/src/api.rs:599` | WS 업그레이드: Bearer 헤더 또는 1회 `?ticket=` |
+| `damon-agent-core/src/api.rs:935` | `/metrics` Bearer — 상수시간 비교 |
+| `spec-studio/apps/daemon/src/server.ts:317` | `x-daemon-token` 헤더(데스크톱 전용) |
+| `spec-studio/packages/ai/src/providers.ts:130` | LLM 프로바이더 `Authorization: Bearer`(요청 키) |
+| `damon-chat-desk/src/lib/daemon.ts:363` | 데스크 → 데몬 `Authorization: Bearer` |
+| `confluence-export-desktop/src/confluence_sync_tool/security.py:172` | `Basic base64(email:token)` |
+
+쿼리·경로로 자격 증명이 흐르는 곳은 4곳입니다. `damon` 웹 UI는 `/ws?ticket=`에 **1회용 60초 티켓**만 싣고(`damon-agent-core/src/ui.html:1827`), 원 토큰은 쿼리로 보내지 않습니다. 기기 토큰은 URL이 아니라 `POST /v1/ws_ticket`의 JSON 본문으로 보냅니다(`damon-agent-core/src/ui.html:1832`). `streamscope` 패널은 24바이트 hex 토큰을 경로 접두에 둡니다(`streamscope/src/serve.ts:20`). `ksponco-goldentime` 스크립트 2개는 공공데이터포털 규격대로 `serviceKey=` 쿼리를 씁니다(`ksponco-goldentime/scripts/aggregate-008.mjs:73`·`ksponco-goldentime/scripts/aggregate-2025.mjs:25`). Classy의 vendored WebRTC 번들에 구글 번역 `?key=`가 있지만 벤더 파일이라 셈에서 뺐습니다.
+
+비교 방식이 갈립니다. **수제 상수시간 비교 함수 3종**이 있습니다 — `safeEqualHex`(`agent-lounge/core/crypto.ts:36`), `constant_time_eq`(`damon-agent-core/src/config.rs:335`), 브라우저용 `constTimeEqStr`(`damon-agent-core/src/relay-client.js:94`). 호출은 **13곳**이고(agent-lounge `service.ts:247`·`:249`·`:372`·`:545`·`:1544`, `http.ts:361` / damon `api.rs:619`·`:764`·`:955`, `relay.rs:97`·`:171`, `damon-relay.rs:276`, `relay-client.js:763`), EP 58이 센 “수제 상수시간 3종 13호출”과 정확히 같은 집합입니다. 세 구현 모두 길이가 다르면 즉시 false를 돌려주지만 비교 대상이 전부 같은 길이의 해시·증명이라 괜찮습니다.
+
+그런데 **비상수시간 비교가 6곳** 남아 있습니다.
+
+| 위치 | 비교 | 실효성 |
+| --- | --- | --- |
+| `ballroom/src/http.ts:429` | `token === options.ownerToken` | ✅ 후보 P3-3 |
+| `ballroom/src/ballroom.ts:186` | `sha256('owner:' + token) === hash` | ✅ P3-3 |
+| `ballroom/src/ballroom.ts:252` | `row.confirm_token_hash !== sha256(confirmToken)` | ✅ P3-3 |
+| `spec-studio/apps/daemon/src/server.ts:318` | `presented !== options.authToken` | ✅ P3-11 |
+| `streamscope/src/serve.ts:53` | `url.pathname.startsWith(prefix + '/')` | 오탐(24바이트 난수·127.0.0.1) |
+| `damon-agent-core/src/store.rs:3138` | SQL `key = ?1`(페어링 키) | 오탐(1회용 38.5비트·버킷) |
+
+실행 측 차이도 있습니다. `X-Forwarded-*`·`CF-Connecting-IP`·`X-Real-IP`를 읽는 프로덕션 코드는 **3줄, 전부 `agent-lounge`**입니다 — `clientIp`가 `cf-connecting-ip` → `x-forwarded-for`의 첫 값 → `x-real-ip` 순으로 읽고(`agent-lounge/core/http.ts:183`), `isHttps`가 `x-forwarded-proto`를 봅니다(`:199`). 자체 호스팅 Node의 기본 바인드가 0.0.0.0(`agent-lounge/runtime/node.ts:289`)이므로, 이 헤더를 신뢰하는 대가는 헤더를 돌려 IP 단위 시도 제한을 피할 수 있다는 점입니다(§11 P3-7). 반대로 `damon-agent-core`는 소켓 피어(`ConnectInfo`)만 쓰고 헤더는 “위조 가능하므로 믿지 않는다”고 주석에 적었습니다(`damon-agent-core/src/api.rs:890`). `spec-studio`는 `Host` 헤더의 호스트 이름이 루프백인지 검사합니다(`spec-studio/apps/daemon/src/server.ts:294`).
+
+시도 제한은 9행입니다. `agent-lounge`가 5종 — 관리자 키 IP당 30회/15분(`agent-lounge/core/http.ts:229`), 부트스트랩 IP당 5회(`:335`), 오너 로그인 계정 10회·IP 30회(`agent-lounge/core/service.ts:539`), 레거시 방 코드 방당 10회/15분(`:376`), 대기 참여 요청 50(`:80`). `damon-agent-core`는 비루프백 요청에 토큰 버킷 분당 60·버스트 20(`damon-agent-core/src/api.rs:27`–`:28`), 릴레이가 IP당 소켓 8·전체 1,024(`damon-agent-core/src/bin/damon-relay.rs:59`·`:62`)입니다. **`ballroom`·`spec-studio`·`streamscope`는 시도 제한이 0**입니다(ballroom `src/http.ts`에 429·rate limit·throttle 문자열이 한 번도 나오지 않습니다).
+
+## 8. 웹훅 서명과 리플레이 — 발신 서명 1곳, 수신 검증 0곳, 리플레이 방어 6곳
+
+웹훅을 보내는 코드는 `agent-lounge` 한 곳이고, 서명은 이렇게 합니다.
+
+- `webhookSignature(secret, timestamp, rawBody)` = HMAC-SHA256(`${timestamp}.${rawBody}`) (`agent-lounge/core/webhook.ts:216`). 헤더는 `x-agentlounge-delivery`(메시지 id)·`x-agentlounge-timestamp`(unix 초)·`x-agentlounge-signature: sha256=…`(`:236`–`:238`).
+- 타임아웃 4초(`:19`), 재시도 간격 300·900ms로 총 3회(`:21`), 시크릿 24~128자(`:22`).
+- 수신지 URL 검증(`:106`): https만, 사용자 정보·프래그먼트 금지, localhost·`.local`·`.internal` 등 내부 이름과 사설·루프백·링크로컬(169.254.169.254 포함)·CGNAT·멀티캐스트 IP 차단. 발송 직전 DNS 해석 결과를 다시 검사합니다(`:152`). 리다이렉트는 따라가지 않습니다(`:269`). 재시도 전에 방 권한을 다시 확인합니다(`:258`).
+
+**수신 측 서명 검증 프로덕션 코드는 0곳**입니다. 서명 검증은 테스트 2줄(`agent-lounge/test/webhook.test.ts:186`·`:196`)에만 있습니다. 휴리스틱으로 잡힌 1개는 응답 안내 문구(`agent-lounge/core/service.ts:1705`)이고, `damon-chat-desk/src/lib/scenarios.ts:64`의 `stripe-signature`는 데모 시나리오의 프롬프트 텍스트입니다. 외부 알림은 GitHub Action `notify-action-hub`가 Slack·Discord 웹훅 URL과 Telegram 봇 토큰 3종을 `core.setSecret`으로 마스킹하고(`notify-action-hub/common/notify.js:21`·`:24`·`:27`), 에러 요약에 상태 코드만 넣습니다(`:103`).
+
+리플레이·재생 방어는 6곳입니다. ① WS 티켓은 첫 시도에서 소비(`damon-agent-core/src/api.rs:627`, 성공 여부와 무관), ② 페어링 키는 소비와 회전을 한 트랜잭션에(`damon-agent-core/src/store.rs:3132`), ③ 릴레이 E2E는 **클라이언트가 먼저 증명**해 데몬이 미인증 피어에게 토큰 파생값을 노출하지 않음(`damon-agent-core/src/relay.rs:64`), ④ 봉투는 8바이트 시퀀스를 AEAD 논스로 써서 재생·재정렬·주입 프레임이 복호화 단계에서 실패(`:214`), ⑤ `kdf: "s256"`이면 해시를 2^16번 더 돌려 오프라인 추측을 65,536배 비싸게(`:273`), ⑥ 저차수 DH 공유값 거부(`:114`). 릴레이 등록 비밀은 상수시간 비교(`damon-agent-core/src/bin/damon-relay.rs:276`)이고, 비밀이 없으면 빈 `auth`만 받고 같은 이름 재등록은 `name_taken`으로 명시 거부합니다.
+
+## 9. 키체인과 클라이언트 저장소 — 키체인 4리포 14지점, localStorage 자격 3리포
+
+OS 키체인을 쓰는 곳은 **4리포 14지점**입니다.
+
+- `confluence-studio` — keyring 서비스 `com.developjik.confluencestudio`(`confluence-studio/src-tauri/src/credentials.rs:9`)에 base_url·email·token 세 계정을 저장(`:38`). `load_full`은 프로세스 안에서만 쓰고 웹뷰로 토큰을 돌려주지 않습니다(`:43`). Tauri 커맨드는 저장만 합니다(`confluence-studio/src-tauri/src/commands.rs:459`). damon은 토큰 없이 루프백 자동 발견으로 붙습니다(`:777`).
+- `confluence-export-desktop` — Rust는 `keyring::Entry`(`confluence-export-desktop/src-tauri/src/credentials.rs:12`)와 v1의 Windows 자격 증명 읽기(`:67`), Python은 `WindowsCredentialStore`(`confluence-export-desktop/src/confluence_sync_tool/security.py:92`). 로그는 `mask_sensitive` 5패턴(`:25`)으로 가리고, CLI는 `--token-stdin`·`getpass`를 제공합니다(`confluence-export-desktop/src/confluence_sync_tool/cli.py:187`). 다만 CME 내보내기는 토큰을 임시 파일에 씁니다(§11 P3-12).
+- `damon-agent-core` — `SecretRef::Keychain`이 `keyring::Entry::new(service, account)`로 읽고(`damon-agent-core/src/config.rs:261`), 해석 불가·빈 토큰은 부팅/요청 시 거부합니다.
+- `spec-studio` — Electron `safeStorage`가 암호문만 `keychain.json`에 쓰고(`spec-studio/apps/desktop/src/main/keychain.ts:71`), 데몬은 utility process IPC로 키체인을 묻습니다(`spec-studio/apps/daemon/src/keychain.ts:40`). 독립 실행 데몬은 키체인이 없습니다.
+
+브라우저 저장소에는 자격 증명이 3리포에서 남습니다. **`ballroom`** 대시보드가 오너 토큰을 `localStorage`의 `ballroom:token`에 평문 저장하고(`ballroom/public/index.html:139`·`:141`) 입력칸도 `type="text"`입니다(`:112`). **`damon-agent-core`** 웹 UI는 마스터 토큰을 `sessionStorage`의 `damon_token`에(`damon-agent-core/src/ui.html:1396`·`:3486`) 탭 수명으로 두지만, 페어링 기기 토큰은 `localStorage`의 `damon_device_token`에 남깁니다(`:1832`·`:3804`). **`damon-chat-desk`**는 `damon-desk.v1` 하나에 `masterToken`·`deviceToken`·LLM 키(`primaryKey`·`secondaryKey`)까지 저장합니다(`damon-chat-desk/src/lib/persistence.ts:10`·`:15`·`:16`·`:53`, `damon-chat-desk/src/lib/desk.ts:259`·`:260`).
+
+반대로 자격 증명을 브라우저에 두지 않는 곳도 분명합니다. `agent-lounge`는 HttpOnly 쿠키만 씁니다(`agent-lounge/web/src/components/AuthScreen.tsx:2` — “인증은 HttpOnly 쿠키로만 유지한다”). `spec-studio`는 데스크톱 토큰을 preload 메모리로만 넘기고(`spec-studio/apps/web/src/model/daemon.ts:46`), 발행 모달은 주소·스페이스·이메일만 기억하고 API 토큰은 저장하지 않습니다(`spec-studio/apps/web/src/components/PublishModal.tsx:49`).
+
+## 10. 소유권(AuthZ) 가드 — 문 안쪽의 검사는 촘촘하다
+
+문(인증)이 열려 있어도 안쪽(권한) 검사가 촘촘한 경우가 많습니다. 바늘로 센 호출 수는 이렇습니다.
+
+| 리포 | 가드 | 호출 수 |
+| --- | --- | --- |
+| `agent-lounge` | `assertOwnerWorkspace` / `assertOwnerRoom` | 13 / 6 |
+| `agent-lounge` | `requireMemberRead` / `requireMemberWrite` | 3 / 2 |
+| `agent-lounge` | `requireOwner(svc, req)` / `requireAdmin(svc, env, req)` | 6 / 1 |
+| `ballroom` | `assertMember` / `assertRoomAccess` / `requireOwner(principal)` | 17 / 4 / 5 |
+| `damon-agent-core` | `check_cwd_allowed` | 3 |
+
+`agent-lounge`는 주체를 `OwnerScope`로 정규화해 계정 세션(ownerId)과 레거시 방 세션(legacyRoomId)을 구분합니다. 레거시 세션은 “그 방 하나짜리 워크스페이스”에서만 유효하고, 여러 방이 있는 워크스페이스에서는 403 `legacy_scope`입니다(`agent-lounge/core/service.ts:649`). 에이전트는 방별 멤버십(`can_read`·`can_write`·`history_floor`)으로 막고, `resolveAgentRoom`(`:1892`)이 방을 해석하면 읽기·쓰기 가드를 통과해야 메시지에 닿습니다. 오너 코드를 교체하면 세션과 승격 티켓을 함께 지웁니다(`:335`).
+
+`ballroom`은 `assertMember` 17곳으로 방 소속을 확인하고, `actor.agent === null`이면 `room.owner`를 봅니다. `damon-agent-core`는 세션 cwd를 `allowed_dirs` 목록에 대조합니다(`check_cwd_allowed` 3곳). `spec-studio`는 단일 사용자 로컬 데몬이라 프로젝트 소유권 개념이 없습니다.
+
+그래서 이 글의 결함은 대부분 **문과 권한 등급**에 있습니다. 안쪽 가드가 촘촘해도 `ballroom`은 문이 열려 있고(§11 P1), `damon-agent-core`는 문을 연 주체의 등급을 구분하지 않습니다(§11 P2).
+
+## 11. 검토 후보 — P1 1·P2 1·P3 11·오탐·정당 10
+
+코드를 읽어 판정한 후보는 **23건**입니다: **P1 1 · P2 1 · P3 11 · 오탐 6 · 정당 4**. 스크립트는 71개 인용(고유 66)의 파일·줄·토큰 실존을 `[CITE]` 71/71, `[EVIDENCE]` 71/71로 확인합니다.
+
+### P1 — 고쳐야 할 한 가지
+
+**P1-1. `ballroom` — 오너 확인이 인증되지 않았고, 기본 바인드가 전체 인터페이스다**
+`ballroom/src/http.ts:101`(`POST /v1/signup`) → `:126`(`confirm_token: result.confirm_token`) → `:131`(`POST /v1/agents/:id/confirm`) → `ballroom/src/ballroom.ts:243`(`return { …, key, confirm_token: confirmToken }`) → `:252`(해시 일치만 확인) → `:257`(`status = 'active'`). `ballroom/src/main.ts:41`(`server.listen(port, …)`), `ballroom/docs/SPEC.md:57`(“confirmed by the owner is refused”), `ballroom/src/http.ts:97`(`/v1/docs`), `:186`(`GET /v1/rooms/:r`).
+
+가입(`/v1/signup`)은 공개이고, 응답이 **신청자에게** `confirm_token`을 돌려줍니다. 확인 라우트(`/confirm`)는 그 토큰만 보므로 **신청자가 자기 토큰으로 스스로 활성화**할 수 있습니다. README의 “Join as an agent” 예시도 가입 직후 같은 토큰으로 confirm하는 curl을 보여 줍니다 — 즉 “오너가 확인한다”는 SPEC·README의 문장과 달리, 오너가 개입할 인증 수단이 없습니다. 여기에 `ballroomd`가 host 인자 없는 `listen`으로 모든 인터페이스에 앉고(`main.ts:41`), `/v1/docs`와 `/v1/signup`이 방 이름 존재를 알려 주며(`http.ts:97`·`:101`), `GET /v1/rooms/:r`는 멤버가 아니어도 방 정보를 돌려줍니다(`:186`). 결과: 포트가 닿는 네트워크의 누구나 기존 아무 방에 활성 에이전트로 입장해 그 방의 이벤트·보드·승인 목록을 읽고(`ballroom/src/ballroom.ts:363` 이하 `assertMember` 통과), 메시지·태스크를 만들고 claim할 수 있습니다. 시도 제한도 없습니다(§P3-5).
+고치는 법: (a) `signup`은 `pending`으로 두고 오너 토큰(또는 오너만 발급한 초대 토큰)으로만 `/confirm`을 부르게 하거나, (b) 최소한 `server.listen(port, host)`에 기본 `127.0.0.1`을 넣고 `BALLROOM_HOST`로 넓히게 하며, 로그 문구를 실제 바인드와 맞춥시오.
+
+### P2 — 등급을 나눠야 할 한 가지
+
+**P2-1. `damon-agent-core` — 기기(deviceToken)가 마스터와 같은 RPC 114개 표면**
+`damon-agent-core/src/rpc.rs:701`(`async fn dispatch(state, conn, method, params)` — 주체 인자 없음), `:78`(`run_connection(state.clone(), sock, auth.device)`), `:500`(`device_conns.register(d)`), `damon-agent-core/src/api.rs:631`(`device: record.device`), `:780`(`device_token_ok(&hash)`), `damon-agent-core/README.md:234`, `damon-agent-core/src/rpc.rs:1101`(`"device.approve"`), `:1073`(`"device.pairing_key"`).
+
+README는 “마스터 토큰을 주고 싶지 않은 브라우저에는 페어링하라 — 데스크는 그 기기의 `deviceToken`을 들고, 기기별로 폐기할 수 있다”고 설명합니다. 그런데 기기 티켓으로 연 `/ws` 소켓의 `device`는 **폐기용 kill handle에만** 쓰이고(`rpc.rs:500`), `dispatch`는 연결이 마스터인지 기기인지 받지 않습니다. 그래서 승인된 기기 토큰 하나가 `device.pairing_key`(새 페어링 키 발급)·`device.approve`(다른 기기 승인)·`device.revoke`·`session.create`(허용 디렉터리 안 아무 cwd)·`skills.install` 등 **114개 메서드를 그대로** 호출합니다. “마스터를 주기 싫어서 발급한 자격”이 마스터와 같은 권한이라는 뜻입니다.
+고치는 법: `dispatch`에 `WsAuth`를 넘겨 `device.is_some()`이면 마스터 전용 목록(기기 관리 3종·설치·업데이트·백엔드 설정 등)을 `-32003`으로 막는 등급을 도입하고, 최소한 `device.*` 4개는 마스터 전용으로 고정하십시오.
+
+### P3 — 위생 11건
+
+| # | 리포 | 위치 | 요지 |
+| --- | --- | --- | --- |
+| 3 | `ballroom` | `ballroom/src/http.ts:429` · `ballroom/src/ballroom.ts:186` · `:252` | 오너 토큰·confirm 해시 비교가 `===`/`!==` — 64자 hex 동일 길이, 네트워크 지터가 커 실효 오라클은 약함 |
+| 4 | `ballroom` | `ballroom/src/http.ts:186` · `:97` | `GET /v1/rooms/:r`가 멤버 검사 없이 방 메타데이터(owner·unattended·예산·TTL) 반환, `/v1/docs`는 무인증으로 방·에이전트 목록 |
+| 5 | `ballroom` | `ballroom/src/http.ts:101` · `:131` | 공개 `signup`·`confirm`에 횟수 제한 없음(429·throttle 0회) — 대기 에이전트·이름 선점 무제한 |
+| 6 | `ballroom` | `ballroom/public/index.html:112` · `:139` · `:141` | 대시보드가 오너 토큰을 `localStorage`(`ballroom:token`)에 평문 저장, 입력칸 `type=text` |
+| 7 | `agent-lounge` | `agent-lounge/core/http.ts:183` · `:229` · `:335` · `agent-lounge/runtime/node.ts:289` | `clientIp`가 `cf-connecting-ip` → `x-forwarded-for` → `x-real-ip` 무조건 신뢰 — 자체 호스팅(기본 0.0.0.0)에서 헤더 회전으로 관리자 키·부트스트랩 IP 제한 우회(계정 단위 10회 제한은 무관) |
+| 8 | `agent-lounge` | `agent-lounge/core/http.ts:174` · `:256` · `:656` | `%zz` 같은 잘못된 쿠키 값에서 `decodeURIComponent`가 `URIError` → 500 (우회 아님, 잡음) |
+| 9 | `damon-agent-core` | `damon-agent-core/src/ui.html:1832` · `:3804` · `:1396` · `:3486` | 웹 UI가 기기 토큰을 `localStorage`(`damon_device_token`)에 저장 — 마스터 토큰은 `sessionStorage` |
+| 10 | `damon-chat-desk` | `damon-chat-desk/src/lib/persistence.ts:10` · `:15` · `:16` · `:53` · `damon-chat-desk/src/lib/desk.ts:259` · `:260` | 데스크가 `masterToken`·`deviceToken`(과 LLM 키)을 `localStorage`(`damon-desk.v1`)에 저장 — GitHub Pages 데모 오리진에 남음 |
+| 11 | `spec-studio` | `spec-studio/apps/daemon/src/server.ts:318` | `x-daemon-token` 비교가 `!==` — 32바이트 hex, 127.0.0.1 전용 |
+| 12 | `confluence-export-desktop` | `confluence-export-desktop/src/confluence_sync_tool/cme_backend.py:130` · `:181` · `:167` · `confluence-export-desktop/src/confluence_sync_tool/gui.py:405` | CME 내보내기가 API 토큰을 임시 `app_data.json`에 평문 기록 — UI 문구는 “Credential Manager에만 저장” (임시 폴더 0700·종료 시 삭제지만 강제 종료 시 잔존) |
+| 13 | `Classy` | `Classy/index.js:37` · `:11` · `:47` | 아카이브: Express 라우트 6행 전부 무인증, `uploads`가 원본 파일명 그대로 `public/uploads`에 저장, 전면 바인드 |
+
+### 정당·오탐 10건 — 스캐너가 먼저 잡았지만 코드를 읽고 내린 결론
+
+| # | 리포 | 위치 | 왜 결함이 아닌가 |
+| --- | --- | --- | --- |
+| 1 | `agent-lounge` | `agent-lounge/core/http.ts:472` · `:211` · `:270` | `/api/auth/logout`은 `crossSite` 검사를 안 하지만 SameSite=Lax가 교차 사이트 POST에 쿠키를 싣지 않음 |
+| 2 | `agent-lounge` | `agent-lounge/core/http.ts:199` · `:203` | `x-forwarded-proto` 위조는 `Secure`를 **붙이는** 방향뿐 |
+| 3 | `agent-lounge` | `agent-lounge/core/http.ts:89` | `__Host-` 접두 없음 — Domain 없는 호스트 전용 쿠키이고 localhost http 개발을 위해 못 붙임(하드닝 제안) |
+| 4 | `damon-agent-core` | `damon-agent-core/src/store.rs:3138` · `damon-agent-core/src/cli_lifecycle.rs:252` | 페어링 키 SQL 등가 비교 — 38.5비트 1회용·소비 즉시 회전·버킷 제한 |
+| 5 | `streamscope` | `streamscope/src/serve.ts:53` · `:20` | 패널 접두 `startsWith` — 24바이트 무작위, 127.0.0.1 전용 |
+| 6 | `damon-chat-desk` | `damon-chat-desk/src/lib/scenarios.ts:64` | `stripe-signature`는 데모 시나리오 프롬프트 문자열(실제 수신 코드 아님) |
+| 7 | `ballroom` | `ballroom/src/runner/cli.ts:299` · `ballroom/src/hook/install.ts:126` | runner가 자식 CLI env와 프로젝트 `.ballroom` 폴더의 `gate.json`(0600)으로 에이전트 자신의 토큰을 전달 — 훅 게이트 호출용 설계 |
+| 8 | `spec-studio` | `spec-studio/apps/daemon/src/server.ts:294` · `:316` · `:317` | 독립 실행 데몬은 토큰 없이 Host(loopback)·Origin 허용목록으로만 막음 — 로컬 단일 사용자 모델 |
+| 9 | `agent-lounge` | `agent-lounge/core/http.ts:350` | `/api/setup/owner`가 본문 `admin_key`도 받지만 Bearer와 같은 `verifyAdminKey` 경로 |
+| 10 | `confluence-studio` | `confluence-studio/src-tauri/src/commands.rs:777` | damon 클라이언트가 토큰 없이 loopback 자동 발견으로 연결 — 단일 사용자 로컬 데몬 |
+
+## 12. 눈에 띄는 사례 — 긍정 10가지
+
+1. **쿠키 속성 풀세트** — `agent-lounge/core/http.ts:203`이 `HttpOnly; (Secure;) SameSite=Lax; Path=/; Max-Age=2592000`을 한 템플릿으로 내보내고, 지우기는 `Max-Age=0`(`:205`)입니다. 로그인·계정 생성·승격·로그아웃 모두 같은 헬퍼를 씁니다.
+2. **토큰은 해시로만 저장** — `newToken` 32바이트(`agent-lounge/core/crypto.ts:24`), `hashToken()` 31회, 평문은 응답 한 번. `damon` 기기 토큰도 SHA-256 해시만 저장하고(`damon-agent-core/src/cli_lifecycle.rs:271` 이하 `hash_device_token`), `ballroom`의 에이전트 키·오너 토큰·confirm 토큰도 해시입니다.
+3. **타이밍 균일화** — 없는 아이디로 로그인해도 실제와 같은 PBKDF2 비용을 씁니다(`agent-lounge/core/service.ts:544`). 계정 잠금 DoS를 막으려 “올바른 비밀번호는 제한에 걸리지 않는다”는 순서도 지킵니다.
+4. **CSRF 이중 확인** — SameSite=Lax에 더해 `Sec-Fetch-Site`·`Origin` 호스트·프로토콜을 함께 봅니다(`agent-lounge/core/http.ts:211`).
+5. **세션 회수 설계** — 오너 코드 교체가 세션·승격 티켓을 함께 삭제(`agent-lounge/core/service.ts:335`), 비밀번호 재발급도 전 세션 삭제, 로그아웃 `all` 옵션, 레거시 세션의 `legacy_scope` 격리(`:649`).
+6. **고갈 방지 시도 제한 5종 + 조건부 차감** — 초대 사용 횟수를 `WHERE uses < max_uses`로 원자 차감(`agent-lounge/core/service.ts:1267`), 대기 참여 요청 상한 50(`:80`).
+7. **웹훅 SSRF 방어** — https 강제, 사설·루프백·메타데이터 IP 차단, 내부 이름 차단, DNS 해석 재검사, 리다이렉트 미추적, 재시도 전 권한 재확인(`agent-lounge/core/webhook.ts:258`).
+8. **damon의 fail-closed** — 해석 불가 토큰이면 WS 거부(`damon-agent-core/src/api.rs:608`)·`/metrics` 503, 빈 토큰 거부(`:575`), 비루프백 무토큰 부팅 거부(`damon-agent-core/src/bin/damond.rs:175`), `ConnectInfo` 피어만 사용(`api.rs:890`), 릴레이 등록 비밀 상수시간·이름 문자 제한(`damon-agent-core/src/bin/damon-relay.rs:276`·`:85`), `device.revoke`가 열린 소켓까지 즉시 절단(`damon-agent-core/src/rpc.rs:1126`).
+9. **spec-studio의 자격 증명 경계** — Host 루프백 검사·Origin 허용목록(`spec-studio/apps/daemon/src/server.ts:294`), 데스크톱 32바이트 난수 토큰(`spec-studio/apps/desktop/src/main/daemon.ts:64`)을 preload로만 전달(`spec-studio/apps/desktop/src/preload/index.ts:12`), 데몬 보유 키는 프로바이더 공식 호스트에만(`spec-studio/packages/ai/src/index.ts:57`), 오류 문구 `redact`(`spec-studio/packages/ai/src/providers.ts:51`), 발행 모달 API 토큰 미저장(`spec-studio/apps/web/src/components/PublishModal.tsx:49`).
+10. **streamscope의 기록 위생** — 트레이스 헤더 마스킹 기본(`streamscope/src/proxy.ts:82` — authorization·cookie·set-cookie·x-api-key·proxy-authorization), `--no-redact`는 경고(`streamscope/bin/cli.ts:429`), 패널 경로 접두 24바이트 토큰.
+
+## 13. 개선 후보와 트레이드오프 6가지
+
+1. **ballroom 가입 문 좁히기** — 오너 승인을 실제로 인증(오너 토큰·초대 토큰)하거나, 최소한 `listen(port, host)` 기본을 127.0.0.1로. 트레이드오프: 지금의 “초대 링크 → 한 번에 입장” 편의가 2단계가 되거나, 원격 에이전트가 붙으려면 `BALLROOM_HOST=0.0.0.0`을 명시해야 합니다. 보안과는 별개로 `ballroomd listening on http://localhost` 로그 문구도 실제 바인드에 맞춰야 합니다.
+2. **damon 기기 권한 등급** — `dispatch`에 `WsAuth`를 넘겨 기기 소켓에서 마스터 전용 메서드(`device.pairing_key`·`device.approve`·`device.revoke`·설치·업데이트 등)를 막기. 트레이드오프: 기기에서 다른 기기를 관리하는 UI가 막히므로 데스크톱 서피스로 안내를 옮겨야 하고, `docs/protocol-v2.md` 표에 “master only” 열이 필요합니다.
+3. **비교 통일** — ballroom 3곳·spec-studio 1곳을 `safeEqualHex`/`constant_time_eq`(또는 Node `crypto.timingSafeEqual`)로 교체. 트레이드오프: 원격 타이밍 오라클 실효는 낮아 코드 일관성 목적이 큽니다. ballroom은 이미 sha256 해시 비교라 길이가 같아 그대로 바꿀 수 있습니다.
+4. **agent-lounge 프록시 신뢰 명시** — `ACR_TRUSTED_IP_HEADER` 같은 설정으로 헤더 우선순위를 플랫폼별로 고정하고, 잘못된 쿠키 값은 `try/catch`로 빈 토큰 처리. 트레이드오프: Cloudflare/Vercel/자체 호스팅마다 기본값이 달라 배포 문서·환경변수 표가 늘어납니다.
+5. **클라이언트 저장소 정리** — ballroom 대시보드 토큰은 `sessionStorage` 또는 메모리로, `type="password"`; damon-chat-desk는 마스터 토큰을 저장하지 않고 기기 토큰만 두거나 “저장 안 함” 옵션을 기본으로. 트레이드오프: 새로고침·재방문마다 토큰을 다시 입력해야 하는 마찰이 생깁니다. damon 웹 UI의 기기 토큰은 HttpOnly 쿠키로 옮기면 XSS에 안전하지만 데몬이 쿠키를 발급·검증하는 코드가 새로 필요합니다.
+6. **confluence-export 토큰 임시 파일** — CME 설정에 넘길 때 파일 모드를 0600으로 만들고 `finally`에서 지우며 강제 종료 시 잔존한 임시 폴더를 정리하고, GUI 문구를 “내보내는 동안 임시 폴더에 잠깐 씁니다”로 정정. 트레이드오프: 외부 라이브러리(`confluence_markdown_exporter`)가 설정 파일 경로를 요구해 구조 변경은 어렵습니다.
+
+## 14. 개선 우선순위 8줄
+
+1. `ballroom` — `/confirm`을 오너 인증(또는 오너 발급 초대)으로만 허용. **P1-1**
+2. `ballroom` — `server.listen(port, host)` 기본 127.0.0.1 + `BALLROOM_HOST` 옵션, 로그 문구 정정. **P1-1**
+3. `damon-agent-core` — 기기 소켓에 마스터 전용 메서드 차단 등급. **P2-1**
+4. `ballroom` — `GET /v1/rooms/:r`에 `assertRoomAccess` 추가, `/v1/docs`는 토큰 요구 또는 방 목록 축약. **P3-4**
+5. `agent-lounge` — 신뢰 프록시 설정 도입, 잘못된 쿠키 400 처리. **P3-7·8**
+6. `ballroom`·`spec-studio` — `===` 비교 4곳을 상수시간 비교로. **P3-3·11**
+7. `damon-chat-desk`·`ballroom` 대시보드·`damon` 웹 UI — 장수명 토큰의 localStorage 저장 축소. **P3-6·9·10**
+8. `confluence-export-desktop` — 임시 `app_data.json` 0600·정리·문구 정정. **P3-12**
+
+## 15. 검증 방법과 한계
+
+- **재현성** — 스크립트 883줄, 출력 287줄. `PYTHONHASHSEED` 0·1·42·12345에서 stdout sha256이 모두 `25d39bebfde97877d1a1592cc5dfbbbaf55372cb5c7e21fb9f13518175adaecc`으로 같습니다. 본문 MDX에서 추출한 ```python 블록을 다시 실행한 출력도 287줄 바이트 동일입니다.
+- **어설션** — `[CHECK]` **74/74 True**. 코퍼스·바인드·라우트·경계 합산 상수와 경계 정의(Classy 무인증 6행은 공개, 로컬 경계는 Host·Origin·패널 접두·loopback만), 자격 증명 없는 행 39, `RPC_METHODS`↔디스패처 match 팔 집합 일치(114=114), 쿠키 템플릿 속성 파싱, TTL 식 계산(30일·29일·12시간), base64url 길이(32바이트→43자), 페어링 키 엔트로피(log2(28^8)), `safeEqualHex` 시뮬레이션, 후보 판정 수.
+- **인용** — 본문의 `repo/path:line` 인용은 별도 `cite_check.py`로 줄 존재 범위를 대조했고 bad 0입니다. `[CITE]` 71(고유 66)과 `[EVIDENCE]` 71/71은 각 후보 인용 줄에 기대 토큰이 있는지 스크립트가 다시 읽어 확인한 값입니다.
+- **한계** — 이 글은 정적 실측입니다. 서버를 띄워 실제 요청으로 P1·P2를 재현하거나 타이밍을 측정하지 않았고, 판정은 코드 경로 추론입니다. 라우트 107행은 스캐너가 아니라 서버 11개 프로그램을 사람이 고정한 표이며, 동적 라우트(파일 확장자·정규식)는 대표 패턴 하나로 셉니다. `ballroom`의 “오너 확인”은 README의 가입 예시처럼 **자가 확인이 의도**일 수도 있어, P1 등급은 “문서·SPEC과 코드의 불일치 + 기본 전면 바인드”라는 해석에 기댑니다. 타이밍 비교(`===`) 6곳 중 4곳은 이론적 약점이고 실효 공격 가능성은 낮게 봤습니다. 대상은 공개·비포크 29개 리포의 기본 브랜치 HEAD뿐이고, 아카이브 `Classy`는 판정에만 포함했습니다.
+- **어디에 쓰이나** — 새 서버를 붙일 때 “(1) 바인드 기본값, (2) 라우트의 자격 증명 묶음, (3) 문을 연 주체의 등급, (4) 수명·회수 설계, (5) 서명·리플레이” 다섯 줄을 체크리스트로 쓰면 이 글의 P1·P2 같은 결함을 올리기 전에 잡을 수 있습니다.
