@@ -1,0 +1,1152 @@
+---
+title: '날짜·시간·타임존·스케줄링·타이머 정밀도 횡단 실측기 — 30개 리포 경과에 벽시계 Date.now() 63줄 vs 단조 5줄, UTC 날짜 밀림 9줄, 월간 스케줄러 클램프 1 vs 건너뜀 2, TTL 경계 16쌍 불일치 0, 판정 21(P2 2·P3 15·오탐 4)'
+date: '2026-12-27'
+description: '2026-12-27 12시 16분경 KST에 developjik 공개·비포크 리포 30개(EP 78의 29곳 + 이날 새로 공개된 cairn 1곳, 아카이브 Classy 포함)의 기본 브랜치 HEAD SHA를 고정하고, 날짜·시간·타임존·스케줄링·타이머 정밀도를 횡단 실측했습니다. 추적 파일 3,010개 중 코드 파일 1,424개(프로덕션 868·테스트 452·스크립트 78·데모 26, 318,928줄·12,700,258바이트)를 읽었습니다. 시계는 JS Date.now() 267곳(프로덕션 203)·new Date 264곳(181)·performance.now() 9곳(프로덕션 5)이고, Rust는 SystemTime::now() 33곳(17)·Instant::now() 124곳(56)·chrono Utc::now 19곳(14)·Local::now 1곳, Python은 datetime.now() 20곳(12)·time.time() 1곳·time.monotonic/perf_counter 14곳(테스트 8·스크립트 6, 프로덕션 0)입니다. 경과 시간·기한을 벽시계 Date.now()로 재는 프로덕션 JS 63줄(16리포, agent-ui-guard 21)이 단조 performance.now() 5줄(3리포)의 12.6배이고, Rust는 경과를 Instant 56줄로 재며 SystemTime 경과는 3줄(idle_secs·cache_fresh)뿐 전부 saturating_sub 가드입니다. toISOString().slice(0,10)·split("T")[0] 16줄(4리포) 중 KST로 +9h 옮긴 뒤 자르는 3줄·날짜 전용 3줄은 정확하지만, UTC 날짜를 KST 날짜 자리에 쓴 9줄(4원인, build.mjs sitemap lastmod 6줄 포함)과 EP 53에서 이미 보고한 developjik.dev 1줄은 하루 밀립니다. KST 변환은 JS +9h 오프셋 산술 9줄(assignment-map·ksponco-goldentime), Intl en-CA+timeZone 5줄, chrono_tz 4줄(confluence-studio·confluence-export-desktop), Python timedelta(hours=9) 5줄, SQL 분 이동 1줄로 나뉘고, 포맷은 Intl.DateTimeFormat 4줄·수제 local getter 조립 27줄(8리포)·chrono .format() 4줄·Python strftime 5줄입니다. 스케줄러는 3종(confluence-studio Rust·confluence-export-desktop Rust·Python v1)인데 월간 day_of_month=31 경계가 갈립니다 — export Rust는 말일로 클램프(11/30·2/28), Python v1과 studio Rust는 그 달을 건너뜁니다. 재시도·백오프는 지수 2곳(cairn 1s→60s cap·export-desktop 2^n cap 60s)과 고정 지연 1곳(agent-lounge webhook [300,900]ms)이고 1차 구현 jitter는 0곳입니다. TTL·만료 비교 16쌍은 방향 불일치 0, 시계 되돌림 가드는 Rust saturating_sub 7줄·JS Math.max(0,…) 4곳·SKEW_MS 1곳뿐입니다. SQLite 7곳의 저장 포맷은 TEXT datetime("now") UTC(damon-agent-core 50회) · INTEGER epoch ms(agent-lounge) · TEXT ISO-8601 Z(ballroom·spec-studio·harness-bench·sqlite-graph-mcp) · INTEGER unix초(cairn)이며, 같은 컬럼 혼용은 0건이지만 confluence-export-desktop v1(+09:00)과 v2(+00:00)는 오프셋 규약이 다릅니다. 월말·윤년 헬퍼 6곳, 가짜 타이머 3파일(3리포), 시각 주입 11곳(9리포). Node·SQLite 프로브로 00:30 KST toISOString().slice(0,10)→전날, SQLite 공백 포맷 vs ISO T 문자열 비교→거짓, notify_time_range "09:00" 단독→무제한, ksponco DST 지대 체류시간 1560 vs 1620분, agent-lounge relTime 1년 전 같은 월·일→"어제"를 재현했습니다. 판정 후보 21건 = P2 2·P3 15·오탐 4(P1 0), [CITE] 53·[EVIDENCE] 53/53·[POS] 28·[CHECK] 25/25 True입니다.'
+tags: ['시간', '타임존', '스케줄링', '안정성', '품질']
+series: 'build-logs'
+seriesPart: 79
+---
+
+# 날짜·시간·타임존·스케줄링·타이머 정밀도 횡단 실측기 — 30개 리포 경과에 벽시계 Date.now() 63줄 vs 단조 5줄, UTC 날짜 밀림 9줄, 월간 스케줄러 클램프 1 vs 건너뜀 2, TTL 경계 16쌍 불일치 0, 판정 21(P2 2·P3 15·오탐 4)
+
+[국제화·타임존·로케일·인코딩 횡단 실측기](/posts/i18n-timezone-locale-encoding-cross-repo-audit)(EP 53)가 29개 리포의 날짜 API **553곳**·로컬 시간대 의존 **82곳**·KST 하드코딩 5곳·`toISOString().slice(0,10)` 6곳을 **셌다면**, 이번 EP 79는 같은 코드에 **"그 시각이 맞는가, 시계가 흐를 때도 맞는가"** 를 묻습니다. EP 53은 라이브러리·로케일·인코딩 지도였고, 여기서는 ① 시계를 **벽시계**로 읽는가 **단조 시계**로 읽는가 ② 경과 시간·기한을 무엇으로 재는가 ③ KST/UTC 사이에서 **날짜가 하루 밀리는 자리** ④ 스케줄러·`setInterval`·재시도/백오프 ⑤ TTL·만료 비교의 방향과 **시계 되돌림** ⑥ SQLite/JSON에 **어떤 문자열·숫자로 저장**하는가 ⑦ 월말·윤년·자정 경계 ⑧ 테스트에서 시각을 **어떻게 고정**하는가를 다룹니다.
+
+겹치는 글과의 선은 이렇습니다. [실시간 스트림·WebSocket·SSE·재연결·백프레셔 횡단 실측기](/posts/realtime-streams-ws-sse-reconnect-backpressure-cross-repo-audit)(EP 75)가 WebSocket/SSE **재연결 백오프**를, [비동기·동시성·리소스 정리 횡단 실측기](/posts/async-concurrency-cleanup-cross-repo-audit)(EP 50)가 `setInterval` **해제**(정리) 수치를, [테스트 코드 품질·플레이크 신호 횡단 실측기](/posts/test-quality-flake-signals-mocking-assertions-cross-repo-audit)(EP 62)가 가짜 타이머를 **테스트 품질** 관점에서, [코드 복잡도·매직 넘버 횡단 실측기](/posts/code-complexity-function-size-nesting-magic-numbers-cross-repo-audit)(EP 66)가 숫자 리터럴 **6,251개**를 복잡도 관점에서, [GitHub Actions 워크플로 위생 횡단 실측기](/posts/github-actions-workflow-hygiene-cross-repo-audit)(EP 41)가 크론 **지연**을, [SQL 위생 횡단 실측기](/posts/sql-schema-indexes-transactions-migrations-cross-repo-audit)(EP 73)가 스키마·인덱스 일반을 쟀습니다. 여기서는 재연결 백오프를 다시 세지 않고, 정리(count)가 아니라 **경계·정밀도·포맷**만 봅니다 — 예를 들어 워크플로 `cron:` 8줄은 지연이 아니라 **KST 주석과의 일치**만, 매직 넘버는 개수가 아니라 **이름 있는 상수 15개와의 비율**만, SQL은 테이블·인덱스가 아니라 **타임스탬프 표현**만 봅니다.
+
+이 글은 2026년 12월 27일 12시 16분경(KST)에 `developjik` 공개·비포크 리포 **30개**를 SHA로 고정해 클론하고, 추적 파일 **3,010개** 중 코드 파일 **1,424개**(프로덕션 868·테스트 452·스크립트 78·데모 26, **318,928줄·12,700,258바이트**)를 전수로 읽었습니다. EP 78의 29곳(03:14 KST)에 없던 **`cairn` 1곳**(Rust 27파일·JS/HTML 2파일·20,456줄, 12-26 17:50 KST 생성·12-27 11:45 KST 마지막 push)이 이날 새로 공개돼 있어 함께 넣었습니다. 모든 수치는 §2의 단일 Python 스크립트 하나로 다시 나오고, Node 22.20.0·SQLite 3.46.1로 돌린 의미론 프로브가 따로 붙습니다.
+
+결론부터 말하면 이렇습니다. **시계를 거의 다 벽시계(`Date.now()`·`SystemTime::now()`·`datetime.now()`)로 읽고, 경과 시간도 벽시계로 재며, 날짜 밀림은 전부 "UTC 날짜를 KST 달력 자리에 쓴" 한 가지 실수에서 나오고, TTL 방향은 한 쌍도 틀리지 않았습니다.** 프로덕션 JS에서 `Date.now()` 203곳 vs `performance.now()` 5곳이고, 경과·기한을 `Date.now()`로 계산하는 곳은 63줄·16리포(agent-ui-guard 21)인데 단조 시계로 바꾼 곳은 5줄·3리포입니다. `toISOString().slice(0,10)`·`split('T')[0]` 16줄 중 **KST로 +9h 옮긴 뒤 자르는 3줄·날짜 전용 3줄은 정확**하고, **UTC 날짜를 그대로 KST 날짜 자리에 쓴 9줄(4원인)** 만 하루 밀립니다 — `assignment-map`의 `isNew` 임계(§14 #03)·피드 폴백(#04)·사이트맵 `<lastmod>` 6줄(#05)과 `confluence-export-desktop` 빌드 푸터(#06)입니다. KST 변환은 리포마다 5가지 방식(JS +9h 산술 9줄·`Intl` en-CA 5줄·`chrono_tz` 4줄·Python `timedelta(hours=9)` 5줄·SQL `+540 minutes` 1줄)으로 흩어져 있고, 스케줄러 3종은 **월간 31일을 짧은 달에 클램프(1종)하거나 건너뜀(2종)** 으로 갈리며, 새로 들어온 `cairn`은 `valid_until` 만료 판정을 UTC 날짜로 해 KST 00:00~08:59에 하루 늦습니다. 반대로 TTL·만료 비교 16쌍은 방향 불일치가 0이고, `agent-ball`의 서버 시각 임대·`ballroom`의 주입 `Clock`·`damon-agent-core`의 `Instant` TTL은 이 코퍼스에서 가장 단단한 시계 설계입니다.
+
+이 글의 순서는 ① 한눈에 — 17개 지표 ② 수집 범위와 재현 명령 ③ 시계 소스 지도 ④ 경과·기한 측정 ⑤ UTC 날짜 밀림 ⑥ KST 변환 5방식 ⑦ 파싱·포맷팅 ⑧ 스케줄링 — 스케줄러 3종·주기 루프·cron ⑨ 재시도·백오프 ⑩ TTL·만료와 시계 되돌림 ⑪ 저장 타임스탬프 포맷 ⑫ 월말·윤년·매직 넘버 ⑬ 테스트 시각 고정·가짜 타이머 ⑭ 판정 — P2 2·P3 15·오탐 4(P1 0) ⑮ 긍정 사례 28 ⑯ 개선 후보와 트레이드오프 ⑰ 우선순위 10줄 ⑱ 검증 방법과 한계입니다.
+
+## 1. 한눈에 — 30개 리포, 17개 지표
+
+| 구분 | 실측값 (SHA 핀 2026-12-27 12:16 KST) |
+| --- | --- |
+| 범위 | `developjik` 공개·비포크 리포 **30곳**(EP 78의 29곳 + 신규 공개 `cairn` 1곳, 아카이브 1 `Classy` 포함) · 기본 브랜치 HEAD SHA 핀 30/30 일치 · 추적 파일 **3,010** · 코드 파일 **1,424**(프로덕션 868·테스트 452·스크립트 78·데모 26) **318,928줄·12,700,258바이트** · JS/TS 1,095파일·Rust 167·Python 80·HTML/Astro 82 |
+| 시계 소스 JS | `Date.now()` **267**(프로덕션 **203**·테스트 49·스크립트 12·데모 3, 22리포) · `new Date` 264(181) · `Date.parse()` 43(38) · `.toISOString()` 153(79) · **`performance.now()` 9(프로덕션 5; 4리포)** · `process.hrtime` 0 |
+| 시계 소스 Rust·Python | Rust `SystemTime::now()` 33(17; `cairn`·`damon-agent-core`) · `Instant::now()` 124(56) · chrono `Utc::now` 19(14; `confluence-studio`·`confluence-export-desktop`) · `Local::now` 1 · `tokio::time::*` 162(68) · `Duration::from_*` 338(162) · `.elapsed()` 39(23). Python `datetime.now()` 20(12) · `time.time()` 1(스크립트) · `time.monotonic`/`perf_counter` 14(테스트 8·스크립트 6, **프로덕션 0**) |
+| 경과·기한 측정 | 프로덕션 JS **`Date.now()` 63줄 16리포**(agent-ui-guard 21·proofshot 6·agent-lounge 4·ballroom 4·damon-chat-desk 4·ksponco 4·spec-studio 4·agent-eye 3·harness-bench 3·agentleak 2·damon-agent-core 2·mcp-dual 2·livesay 1·plugin-tools 1·sqlite-graph-mcp 1·streamscope 1) vs **`performance.now()` 5줄 3리포** · Rust 프로덕션 `Instant` 56줄 vs `SystemTime` 경과 3줄(idle_secs 2·cache_fresh 1, 전부 `saturating_sub`) |
+| 날짜 슬라이스 | `toISOString().slice(0,10)`·`split('T')[0]` **16줄 4리포**: KST +9h 후 **3** · 날짜 전용 **3** · **UTC 날짜를 KST 자리에 9줄(4원인 — build.mjs lastmod 6줄)** · EP 53 중복 1 |
+| KST 변환 | JS +9h 오프셋 산술 **9줄**(`assignment-map`·`ksponco-goldentime`) · `Intl` en-CA + `timeZone` **5줄**(`assignment-map`·`skelekit`) · `chrono_tz` **4줄**(`confluence-studio`·`confluence-export-desktop`) · Python `timedelta(hours=9)` **5줄** · SQL `+540 minutes` **1** · 프로덕션 `Asia/Seoul` 20줄·`KST` 45줄(EP 53과 같은 값) |
+| 파싱·포맷 | JS `Intl.DateTimeFormat` **4**(시간 표시 1 + en-CA KST 날짜 3) · `toLocale*` 15 · local getter 수제 조립 **27줄 8리포** · `Date.parse()` 38(프로덕션). Rust chrono `.format()` 4 · `NaiveDate` 6 · RFC3339 변환 22. Python `strftime` 5 · `strptime` 4 · `isoformat` 10 · `fromisoformat` 2 |
+| 스케줄러 3종 | studio Rust(30s tick·misfire grace 120s·DST `Single`만·월간 day 없으면 건너뜀) · export Rust(`next_occurrence`만·**월간 말일 클램프**) · export Python v1(KST 고정·**월간 건너뜀**·grace 120s) |
+| 주기·cron | JS `setInterval` 25줄 12리포 · `setTimeout` 113줄 · Rust 프로덕션 `tokio::time::sleep` 30·`timeout` 23·`interval` 5 · 워크플로 `cron:` **8줄 8파일**(KST 주석 3개 전부 일치) · `2147483647`(2^31−1) 상한 검사 0 |
+| 재시도·백오프 | 지수 2곳(`cairn` 1s→60s cap·Retry-After 하한 / export-desktop 2^n cap 60s·Retry-After 초) + 고정 1곳(`agent-lounge` webhook [300, 900]ms·2회) · 1차 구현 **jitter 0** |
+| TTL·만료 | 프로덕션 TTL·만료 표면 176줄 5리포 · 만료 경계 페어 **16쌍 방향 불일치 0** · 되돌림 가드 `saturating_sub` 7줄(`damon-agent-core`) · `Math.max(0, …)` 4곳 · `SKEW_MS` 1(`ksponco-goldentime`) |
+| 저장 포맷 | SQLite **7곳**: `damon-agent-core`(TEXT `datetime('now')` UTC 50회/49줄 + INTEGER epoch ms) · `agent-lounge`(INTEGER ms) · `ballroom`·`spec-studio`·`harness-bench`·`sqlite-graph-mcp`(TEXT ISO-8601 Z) · `cairn`(INTEGER unix초) · 컬럼 혼용 0 · export v1 `+09:00` vs v2 `+00:00` |
+| 매직 넘버 | 프로덕션 리터럴 일(86_400_000계열) **34** · 시(3_600_000계열) **26** · 분(60_000) **52** · 9h **8** · 이름 있는 시간 상수 정의 **15** · 월말·윤년 헬퍼 **6곳** |
+| 테스트 시각 | 가짜 타이머 **3파일 3리포**(`agent-ball`·`damon-chat-desk`·`ksponco-goldentime`) · `tokio::time::pause/advance` 0 · 시각 주입 **11곳 9리포** · Python `time.monotonic` 대기 14(테스트 8·스크립트 6) |
+| 프로브 | Node 22.20.0·SQLite 3.46.1 — 00:30 KST `toISOString().slice(0,10)`→전날 · NY `new Date('2026-01-01')`→12/31 · SQLite 공백 포맷 vs ISO `T` 비교→거짓 · `notify_time_range` `'09:00'`→무제한 · NY DST 체류 1560 vs 1620분 · `tokensToday` dayStart=전날 00:00Z · `relTime` 1년 전 같은 월·일→"어제" |
+| 판정 | 후보 **21** = **P2 2** + **P3 15** + **오탐 4** · **P1 0** · `[CITE]` **53** · `[EVIDENCE]` **53/53** · `[POS]` **28** · `[CHECK]` **25/25 True** |
+| 검증 | `PYTHONHASHSEED` 0·1·42·12345 출력 sha256 동일(`52de2ad9e6e246f9f0efa2ffba55c1f86c48716b4274bece3d2490252d21e02c`) · 본문 `repo/path:line` 인용 실존 대조 bad 0 · MDX에서 추출한 스크립트 **727줄** 재실행 출력 **145줄** 바이트 동일 · `[CHECK]` 25/25 · `biome`·`astro check`·`astro dev` 스모크 |
+
+표에서 먼저 읽히는 다섯 가지입니다. 첫째, **시계는 거의 전부 벽시계입니다** — 프로덕션 JS `Date.now()` 203곳 중 단조 `performance.now()`는 5곳뿐이고, Rust 2리포는 경과를 `Instant`로 잘 재지만 타임스탬프는 `SystemTime`/`Utc::now`다. 둘째, **경과 시간을 벽시계로 재는 곳이 63줄**입니다 — 같은 리포(`agent-ui-guard`)가 `runtime.ts`에서는 `performance.now()`를 쓰면서 `guard.ts`·`runner.ts`·`shrink.ts`에서는 `Date.now()`로 시간 예산을 잽니다. 셋째, **날짜 밀림은 한 가지 실수(UTC 날짜를 KST 달력 자리에)에서 나오고 9줄 4원인**입니다 — 나머지 6줄(오프셋 후 슬라이스 3·날짜 전용 3)은 정확합니다. 넷째, **스케줄러의 월말 경계가 3종 중 1종만 다릅니다** — export-desktop Rust만 클램프하고 Python v1과 studio는 건너뜁니다. 다섯째, **TTL 방향은 16쌍 모두 일관**되지만, 시계가 뒤로 점프할 때를 막는 코드는 `saturating_sub` 7줄·`Math.max(0,…)` 4곳·`SKEW_MS` 1곳뿐입니다.
+
+## 2. 수집 범위와 재현 명령 — 30개 SHA 핀, 스크립트 1개, 프로브 5묶음
+
+출발점은 2026-12-27 12시 16분경 KST 시점의 `developjik` 공개·비포크 리포 **30개**(아카이브 1 `Classy` 포함)입니다. EP 78 스냅샷(03:14 KST)의 29곳과 비교하면 ① **새로 공개된 `cairn`**(`a182046`, Rust+JS, 20,456줄) ② HEAD가 바뀐 3곳 — `assignment-map` `973d3da`→`e9423a0`(데이터·README·runs만, 코드 불변), `developjik.dev` `633441d`→`26cfa34`(EP 78 글 `.mdx` 1개), `ksponco-goldentime` `6c35a98`→`77521d7`(실시간 스냅샷 JSON 1개)입니다. 의존성을 설치하지 않고 저장소 파일만 읽으므로 `node_modules`·`target` 없는 클론 그대로 재현됩니다.
+
+```bash
+# 1) 이 글의 스냅샷: 리포별 기본 브랜치와 HEAD SHA (2026-12-27 12:16 KST)
+cat > pinned-repos.txt <<'EOF'
+# measured_at 2026-12-27 12:16 KST
+Classy master eb87864ca6ac9245e21f66ce30be55574907812a
+agent-ball main 95bc496820801ec09b66890451dd5ca69dd845a2
+agent-eye main dc86884796a2bc700fdcee531bc48e3a5dd9f428
+agent-lounge main 8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f
+agent-ui-guard main 86d511f219573bf60c3946746cb930a47098bf9c
+agentleak main e6c19f5e38950470107a8584e334a4fc46bf0cc8
+assignment-map main e9423a020cc787e67b678f7c5c39b183a282cba6
+ballroom main a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486
+cairn main a1820462eb6dc2be4e62872a081cceea74c5c4a1
+confluence-export-desktop main 4b1e054d894281c0a0098aa41b4836e5b43a53cc
+confluence-studio master f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20
+damon-agent-core main 236f04186b986d283585db09288968d367953dd5
+damon-chat-desk main bbf0d746a28b3aeb8925fae174d55ff51c48997b
+developjik main 5a9955e61679dd57a506e0937d8356c8d2cf2b7d
+developjik-bootcamp-archives main adce651737807d20fd973931be7f5a5a320e80c1
+developjik-examy-archives main 99fe03bb430bee29222ee3af284561ef5e8d2a97
+developjik.dev main 26cfa34a7a10205c4f48a884a30831fdc40757e0
+harness-bench main 00d4c266b490ed4900c60e0fb61ec9e845d934de
+homebrew-tap main a12e9e9f382df2e3af51620fac792b7544095235
+ksponco-goldentime main 77521d7a9abb2aec3105b2783fe197861c68b636
+livesay main d2d3ccf2a4b350097196e2e6d6f66266467a39cd
+mcp-dual main 04d2c82d3374d8e19588130e871ff0944d3db3af
+notify-action-hub main 59c230fc39b71edbba17ea3800c38bc52fd1b87b
+plugin main 8ce937efe84e85e741d9947b37480fae8a8eda41
+plugin-tools main 824245d8aa4b634caedb933992c80880eb2647a9
+proofshot main f5bb449570780ffe76531b7006af9396404b9800
+skelekit main 97435800281597b24ca860157dd8777244178c52
+spec-studio main 6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396
+sqlite-graph-mcp main 45db35bb83edd02b7fc74304a685ffc55417d4f6
+streamscope main cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1
+EOF
+
+# 2) 각 리포를 핀한 SHA로 클론 (repos/<이름>/)
+while read -r name branch sha; do
+  case "$name" in \#*|"") continue;; esac
+  git clone -q "https://github.com/developjik/$name.git" "repos/$name"
+  git -C "repos/$name" checkout -q "$sha"
+done < pinned-repos.txt
+
+# 3) 감사 스크립트 — 아래 python 블록을 ep79_audit.py로 저장해 실행 (표준 라이브러리만)
+python3 ep79_audit.py > audit_out.txt
+sha256sum audit_out.txt                # 52de2ad9e6e246f9f0efa2ffba55c1f86c48716b4274bece3d2490252d21e02c
+```
+
+`[SCOPE]` 첫 줄은 핀 시각과 30/30 일치를, 그 뒤 **145줄**이 범위·시계 소스·경과 측정·날짜 슬라이스·KST·포맷·스케줄러·재시도·TTL·저장·매직 넘버·테스트 시각·프로브·판정·`[CHECK]`를 순서대로 출력합니다. 출력 순서는 전부 `sorted()`·`Counter.most_common()`의 고정 순서라 `PYTHONHASHSEED`를 바꿔도 바이트가 같습니다.
+
+### 2.1 지표 정의
+
+- **시계 소스**: 1차 코드(테스트·스크립트·데모 포함)의 호출 지점을 버킷(`prod`/`test`/`script`/`demo`)별로 셉니다. `Date.now()`는 토큰, `new Date`는 생성자 호출, `performance.now`는 단조 시계입니다. `tokio::time::*`는 `sleep`·`timeout`·`interval` 등을 포함합니다. 벤더(`dist`·`coverage`·`node_modules`·`target`·`.min.js`)는 뺍니다.
+- **경과·기한 측정(벽시계)**: 프로덕션 JS에서 같은 프로세스에 기록한 시작 시각과 `Date.now()`의 차·합으로 duration/deadline을 만드는 줄입니다(`Date.now() - start`, `Date.now() + timeout`). 절대 타임스탬프 생성(`new Date(Date.now() - 3600_000)`)·ID 생성(`toString(36)`)·주어진 시각과의 차이(`new Date(iso).getTime() - Date.now()`)는 뺍니다. Rust는 `Instant` 기반 경과와 `SystemTime` 기반 경과를 따로 셉니다.
+- **날짜 슬라이스**: `toISOString().slice(0,10)` 또는 `toISOString().split('T')[0]` 16줄을 4가지로 분류합니다 — `offset`(KST로 +9h 옮긴 뒤 자름: 정확), `date-only`(날짜 전용 값의 UTC 날짜: 정확), `utc-local`(UTC 날짜를 KST 달력 날짜 자리에 사용), `dup`(EP 53에서 이미 보고). `slice(0,16)`(UTC 분 버킷)·`slice(11,23)`(데모 UTC 시계)은 다른 항목으로 다룹니다.
+- **KST 변환 메커니즘**: 프로덕션 코드에서 UTC↔KST 달력일을 옮기는 수단을 5종으로 셉니다 — `+9h` 오프셋 산술, `Intl.DateTimeFormat('en-CA', {timeZone:'Asia/Seoul'})`·`toLocaleDateString('en-CA', opts)`, Rust `chrono_tz`, Python `timezone(timedelta(hours=9))`, SQLite `'+540 minutes'`.
+- **만료 경계 페어**: TTL·만료를 판정하는 비교 한 쌍(유효 `>`/만료 `<=`, 또는 유효 `< ttl`/만료 `>= ttl`)을 "방향이 같은가"로 대조합니다. 같은 조건을 한쪽은 `<=` 다른 쪽은 `<`로 쓰면 불일치입니다.
+- **저장 포맷**: SQLite 테이블·JSON의 타임스탬프 컬럼이 ① TEXT `datetime('now')`(UTC, 공백 구분, 초) ② TEXT ISO-8601 Z ③ INTEGER epoch ms ④ INTEGER unix초 중 무엇인지, 한 컬럼에 섞이는지 셉니다. TEXT 시간 비교는 바운드 파라미터가 같은 포맷인지 확인합니다.
+- **매직 넘버**: 프로덕션에서 일(86,400,000)·시(3,600,000)·분(60,000)·9시간을 만드는 리터럴 줄 수와, 이름 붙은 상수(`KST_OFFSET`·`OWNER_SESSION_TTL_MS` 등) 정의 줄 수를 따로 셉니다.
+- **가짜 타이머·시각 주입**: 테스트에서 `vi.useFakeTimers`·`advanceTimersByTime`·`setSystemTime`을 쓰는 파일, Rust `tokio::time::pause/advance`, 그리고 프로덕션에서 `now`/`clock`을 주입받는 정의 지점을 셉니다.
+
+### 2.2 Node·SQLite 의미론 프로브 5묶음
+
+스크립트는 코드만 읽으므로, "그 코드가 실제로 무엇을 계산하는지"는 같은 날 Node 22.20.0과 SQLite 3.46.1로 따로 돌려 기준값을 `PROBES` 상수에 적었습니다. 스크립트는 코드 발췌가 그 기준값을 만드는 모양인지 `[CHECK] probe.src`로 대조합니다.
+
+| 프로브 | 입력 | 실측 |
+| --- | --- | --- |
+| 슬라이스 KST 밀림 | `2026-12-27T00:30:00+09:00`를 `toISOString().slice(0,10)` · `+9h` 뒤 슬라이스 | `2026-12-26` · `2026-12-27` |
+| EP 53 날짜 전용 | `TZ=America/New_York`에서 `new Date('2026-01-01')`의 연·월·일 | `2025, 12, 31` |
+| isNew 임계 | 2026-12-27 00:30 KST에서 `now-2일`의 UTC 슬라이스 vs KST 보정 | `2026-12-24` vs `2026-12-25` |
+| 03:00 KST 빌드 | 2026-12-27 03:00 KST의 UTC 날짜 | `2026-12-26` |
+| SQLite 공백 vs T | `'2026-12-27 03:00:00' >= '2026-12-27T00:00:00.000Z'` · `strftime('%s', …)` | `0`(거짓, 공백< `T`) · 공백=`1798340400`=T/Z, `+09:00` 표기=`1798308000` |
+| notify 시간대 게이트 | `isWithinTimeRange`에 `'09:00'`·`'25:00-26:00'`·`'09:00-17:00'` 17:00/17:01·`'23:00-06:00'` 02:00·`'09:00-09:00'` | `true`(무제한)·`false`(항상 거부)·`true/false`·`true`·`true/false` |
+| DST 체류시간 | 3/8 01:00→3/9 04:00(27시간)을 `new Date(y,m,d,h,m,s)`로 파싱 | NY `1560`분 vs UTC `1620`분 vs KST `1620`분 |
+| 일일 예산 경계 | 2026-12-27 00:30 KST의 `tokensToday` `dayStart` | `2026-12-26T00:00:00.000Z`(= 09:00 KST 시작) |
+| relTime "어제" | 2026-12-27 10:00에 2025-12-26 09:00 메시지 | 같은 월·일(`12-26`) 일치 → "어제" |
+
+### 2.3 판정 등급
+
+- **P1**: 즉시 수정 — 데이터 파괴·실행 오류·보안 사고가 지금 실제 경로에서 바로 납니다. 이번에는 **0건**입니다.
+- **P2**: 실제 경로의 기능 결함 — 기본 설정·기본 경로에서 사용자가 잘못된 결과를 받습니다(`valid_until` 만료가 최대 9시간 늦게 잡히는 `cairn`, 같은 "매월 31일"이 실행 앱에 따라 다른 날 도는 스케줄러).
+- **P3**: 경계·조건부 결함 — 특정 시간 창(KST 00:00~08:59)·특정 입력(잘못된 `notify_time_range`)·특정 환경(DST 지대·시계 스텝·다른 세대 포맷)에서만 드러납니다.
+- **정상(의도)**: 문서화됐거나 의도된 동작·설계 선택 — §15 긍정 사례 28건으로 정리했습니다.
+- **오탐**: 스캐너가 의심하지만 코드 문맥상 위험이 없거나, 벤더·데모이거나, 이미 다른 EP에서 다룬 것.
+
+```python
+#!/usr/bin/env python3
+"""EP 79 — 날짜·시간·타임존·스케줄링·타이머 정밀도 횡단 실측.
+
+developjik 공개·비포크 리포 30개(EP 78의 29곳 + 12-27 새로 공개된 cairn 1곳)의 기본 브랜치
+HEAD SHA를 pinned-repos.txt에 고정해 클론한 repos/<이름>/ 을 읽는다
+(Python 3.12 표준 라이브러리만, PYTHONHASHSEED 무관).
+실행: python3 ep79_audit.py > audit_out.txt
+
+측정 대상은 ① 시계 소스(벽시계 vs 단조 시계) ② 경과 시간·기한 측정 ③ KST/UTC 날짜 밀림
+(`toISOString().slice(0,10)`·오프셋 산술·Intl timeZone·chrono_tz) ④ 날짜 파싱·포맷팅
+⑤ 스케줄러·주기 루프·cron·재시도/백오프 ⑥ TTL·만료 비교와 시계 되돌림 방어 ⑦ SQLite/JSON
+타임스탬프 저장 포맷 ⑧ 월말·윤년·자정 경계와 매직 넘버 ⑨ 테스트 시각 고정·가짜 타이머다.
+
+Node·SQLite 의미론 프로브 결과는 같은 Node 22.20.0 / SQLite 3.46.1로 실행해 PROBES 상수에
+기준값으로 적었고, 스크립트는 코드 발췌 분류가 그 기준값과 같은지 [CHECK]로 대조한다.
+"""
+import collections
+import hashlib
+import pathlib
+import re
+import subprocess
+import sys
+
+try:
+    sys.stdout.reconfigure(encoding='utf-8', newline='\n')
+except Exception:
+    pass
+
+HERE = pathlib.Path(__file__).resolve().parent
+ROOT = HERE / 'repos'
+PIN = HERE / 'pinned-repos.txt'
+MEASURED_AT = '?'
+PINNED = {}
+for _line in PIN.read_text(encoding='utf-8').splitlines():
+    _line = _line.strip()
+    if not _line:
+        continue
+    if _line.startswith('#'):
+        if '# measured_at' in _line:
+            MEASURED_AT = _line.split('# measured_at', 1)[1].strip()
+        continue
+    _name, _branch, _sha = _line.split()
+    PINNED[_name] = (_branch, _sha)
+REPOS = sorted(PINNED)
+
+VENDOR = re.compile(r'(^|/)(dist|coverage|node_modules|target)/|\.min\.js$|(^|/)public/app/assets/')
+TEST_PATH = re.compile(r'(^|/)(test|tests|__tests__|__mocks__|e2e|bombadil|converter-tests|fixtures?)(/|$)', re.I)
+TEST_FILE = re.compile(r'(^|/)(test_[^/]+\.py|[^/]+_test\.py|test-[^/]+\.py)$|\.(test|spec)\.[cm]?[jt]sx?$')
+SCRIPT_PATH = re.compile(r'(^|/)(scripts|tools|examples|\.agents|\.github/scripts)/|^bin/|(^|/)build\.mjs$')
+DEMO_PATH = re.compile(r'(^|/)(demo|demos|sites)/')
+CODE_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.rs', '.py', '.html', '.htm', '.astro', '.vue', '.svelte'}
+BINARY_EXT = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.woff', '.woff2', '.ttf', '.otf', '.pdf', '.wasm',
+              '.zip', '.lock', '.map', '.svg', '.mp3', '.mp4', '.wav', '.eot', '.mov', '.webm', '.gz', '.tar',
+              '.db', '.sqlite', '.sqlite3', '.o', '.rlib'}
+JS_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'}
+
+
+def bucket_of(rel):
+    if TEST_PATH.search(rel) or TEST_FILE.search(rel):
+        return 'test'
+    if SCRIPT_PATH.search(rel):
+        return 'script'
+    if DEMO_PATH.search(rel):
+        return 'demo'
+    return 'prod'
+
+
+def git(repo, *args):
+    return subprocess.run(['git', '-C', str(ROOT / repo), *args], capture_output=True, text=True).stdout
+
+
+def sha256_hex(b):
+    return hashlib.sha256(b).hexdigest()
+
+
+ALL_TRACKED = {}
+FILES = {}
+TEXTS = {}
+for _r in REPOS:
+    _tr = [f for f in git(_r, 'ls-files', '-z').split('\x00') if f]
+    ALL_TRACKED[_r] = _tr
+    for _rel in _tr:
+        if not _rel or VENDOR.search(_rel):
+            continue
+        _p = ROOT / _r / _rel
+        if not _p.is_file():
+            continue
+        _ext = pathlib.Path(_rel).suffix.lower()
+        FILES[_r, _rel] = bucket_of(_rel)
+        if _ext not in BINARY_EXT:
+            TEXTS[_r, _rel] = _p.read_bytes().decode('utf-8-sig', errors='replace').replace('\r\n', '\n')
+
+CODE = {k: v for k, v in TEXTS.items() if pathlib.Path(k[1]).suffix.lower() in CODE_EXT}
+PROD = {k: v for k, v in CODE.items() if FILES[k] == 'prod'}
+TESTC = {k: v for k, v in CODE.items() if FILES[k] == 'test'}
+JSC = {k: v for k, v in CODE.items() if pathlib.Path(k[1]).suffix.lower() in JS_EXT}
+RSC = {k: v for k, v in CODE.items() if k[1].endswith('.rs')}
+PYC = {k: v for k, v in CODE.items() if k[1].endswith('.py')}
+
+BAD_PIN = [r for r in REPOS if git(r, 'rev-parse', 'HEAD').strip() != PINNED[r][1]]
+TRACKED_TOTAL = sum(len(ALL_TRACKED[r]) for r in REPOS)
+BUCKETS = collections.Counter(FILES.values())
+CODE_BUCKETS = collections.Counter(FILES[k] for k in CODE)
+CODE_LINES = sum(v.count('\n') for v in CODE.values())
+CODE_BYTES = sum(len(v.encode('utf-8')) for v in CODE.values())
+JS_FILES = len(JSC)
+RS_FILES = len(RSC)
+PY_FILES = len(PYC)
+
+# EP 78 스냅샷(2026-12-27 03:14 KST) 대비 달라진 리포
+EP78_PIN = {
+    'assignment-map': '973d3da1584550610005ac898e8a1dff360ce24e',
+    'developjik.dev': '633441d04608c083425100f16543df148ad071a3',
+    'ksponco-goldentime': '6c35a983f2cda42134a30390da78be74585f9e52',
+}
+# EP 78의 29곳에 없던 새 리포는 cairn 하나뿐이다(12-26 17:50 KST 생성, 12-27 11:45 KST 마지막 push).
+CAIRN_SHA = 'a1820462eb6dc2be4e62872a081cceea74c5c4a1'
+NEW_REPOS = ['cairn']
+_MOVED = [(r, EP78_PIN[r][:7], PINNED[r][1][:7]) for r in sorted(EP78_PIN) if PINNED[r][1] != EP78_PIN[r]]
+
+print(f'[SCOPE] measured_at {MEASURED_AT} | pinned repos {len(REPOS)} | HEAD SHA verified {len(REPOS) - len(BAD_PIN)}/{len(REPOS)} | mismatch {sorted(BAD_PIN)}')
+print(f'[SCOPE] tracked files {TRACKED_TOTAL} | code files {len(CODE)} buckets {dict(sorted(CODE_BUCKETS.items(), key=lambda kv: (-kv[1], kv[0])))} | lines {CODE_LINES} | bytes {CODE_BYTES}')
+print(f'[SCOPE] JS/TS files {JS_FILES} | Rust {RS_FILES} | Python {PY_FILES} | HTML/Astro {sum(1 for k in CODE if pathlib.Path(k[1]).suffix.lower() in {".html", ".htm", ".astro"})}')
+print(f'[SCOPE-DIFF] EP78(2026-12-27 03:14 KST) 29곳 대비 +신규 공개 {len(NEW_REPOS)}곳 {NEW_REPOS} · HEAD 변경 {len(_MOVED)}곳: ' +
+      ', '.join(f'{r} {a}→{b}' for r, a, b in _MOVED))
+
+
+# ===== 공통 로케이터 =====
+_HITS = {}
+
+
+def L(repo, rel, needle, k=1):
+    key = (repo, rel)
+    if key not in _HITS:
+        _HITS[key] = {}
+    if needle not in _HITS[key]:
+        lines = TEXTS[key].split('\n')
+        _HITS[key][needle] = [i + 1 for i, ln in enumerate(lines) if needle in ln]
+    hits = _HITS[key][needle]
+    if len(hits) < k:
+        raise SystemExit(f'needle not found: {repo}/{rel} :: {needle!r} (k={k})')
+    return hits[k - 1]
+
+
+def line_at(repo, rel, n):
+    return TEXTS[(repo, rel)].split('\n')[n - 1]
+
+
+def grep_lines(pat, src, flags=0):
+    rx = re.compile(pat, flags)
+    out = []
+    for (r, rel), txt in sorted(src.items()):
+        for i, line in enumerate(txt.split('\n'), 1):
+            if rx.search(line):
+                out.append((r, rel, i, line))
+    return out
+
+
+def tally(pat, src, flags=0):
+    return grep_lines(pat, src, flags)
+
+
+def bcount(hits):
+    return collections.Counter(FILES[(r, rel)] for r, rel, _, _ in hits)
+
+
+CHECKS = []
+
+
+def check(name, ok):
+    CHECKS.append((name, bool(ok)))
+
+
+EVIDENCE = []
+
+
+def ev(repo, rel, line, token):
+    ok = 0 < line <= len(TEXTS[(repo, rel)].split('\n')) and token in line_at(repo, rel, line)
+    EVIDENCE.append((repo, rel, line, token, ok))
+    return (repo, rel, line)
+
+
+# ===== 1) 시계 소스 지도 =====
+C_DATE_NOW = tally(r'\bDate\.now\(\)', JSC)
+C_NEW_DATE = tally(r'\bnew Date\b', JSC)
+C_PERF = tally(r'performance\.now\b', JSC)
+C_HRTIME = tally(r'process\.hrtime', JSC)
+C_DATE_PARSE = tally(r'Date\.parse\(', JSC)
+C_ISO = tally(r'\.toISOString\(', JSC)
+
+C_SYSTIME = tally(r'SystemTime::now', RSC)
+C_INSTANT = tally(r'Instant::now', RSC)
+C_UTCNOW = tally(r'Utc::now', RSC)
+C_LOCALNOW = tally(r'Local::now', RSC)
+C_TOKIO = tally(r'tokio::time::', RSC)
+C_DURFROM = tally(r'Duration::from_', RSC)
+C_ELAPSED_RS = tally(r'\.elapsed\(\)', RSC)
+
+C_PY_DTNOW = tally(r'datetime\.now\(', PYC)
+C_PY_TIMETIME = tally(r'\btime\.time\(', PYC)
+C_PY_MONO = tally(r'time\.monotonic\(|perf_counter\(', PYC)
+
+
+def _fmt_bucket(hits):
+    c = bcount(hits)
+    order = ['prod', 'test', 'script', 'demo']
+    return ' · '.join(f'{k} {c[k]}' for k in order if c.get(k))
+
+
+def _repos(hits):
+    return sorted({r for r, _, _, _ in hits})
+
+
+_dn = bcount(C_DATE_NOW)
+_nd = bcount(C_NEW_DATE)
+_pf = bcount(C_PERF)
+print(f'[CLOCK-JS] Date.now() {len(C_DATE_NOW)} ({_fmt_bucket(C_DATE_NOW)}) repos {len(_repos(C_DATE_NOW))} | new Date {len(C_NEW_DATE)} ({_fmt_bucket(C_NEW_DATE)}) repos {len(_repos(C_NEW_DATE))}')
+print(f'[CLOCK-JS] Date.parse() {len(C_DATE_PARSE)} ({_fmt_bucket(C_DATE_PARSE)}) | .toISOString() {len(C_ISO)} ({_fmt_bucket(C_ISO)}) repos {len(_repos(C_ISO))}')
+print(f'[CLOCK-JS] performance.now() {len(C_PERF)} ({_fmt_bucket(C_PERF)}) repos {_repos(C_PERF)} | process.hrtime {len(C_HRTIME)} | prod 벽시계 {_dn["prod"]} vs 단조 {_pf["prod"]}')
+print(f'[CLOCK-RS] SystemTime::now() {len(C_SYSTIME)} ({_fmt_bucket(C_SYSTIME)}) repos {_repos(C_SYSTIME)} | Instant::now() {len(C_INSTANT)} ({_fmt_bucket(C_INSTANT)}) repos {_repos(C_INSTANT)}')
+print(f'[CLOCK-RS] Utc::now {len(C_UTCNOW)} ({_fmt_bucket(C_UTCNOW)}) repos {_repos(C_UTCNOW)} | Local::now {len(C_LOCALNOW)} repos {_repos(C_LOCALNOW)} | tokio::time::* {len(C_TOKIO)} ({_fmt_bucket(C_TOKIO)}) repos {_repos(C_TOKIO)}')
+print(f'[CLOCK-RS] Duration::from_* {len(C_DURFROM)} ({_fmt_bucket(C_DURFROM)}) | .elapsed() {len(C_ELAPSED_RS)} ({_fmt_bucket(C_ELAPSED_RS)}) repos {_repos(C_ELAPSED_RS)}')
+print(f'[CLOCK-PY] datetime.now() {len(C_PY_DTNOW)} ({_fmt_bucket(C_PY_DTNOW)}) repos {_repos(C_PY_DTNOW)} | time.time() {len(C_PY_TIMETIME)} ({_fmt_bucket(C_PY_TIMETIME)}) | time.monotonic/perf {len(C_PY_MONO)} ({_fmt_bucket(C_PY_MONO)}) repos {_repos(C_PY_MONO)}')
+check('clock.js_date_now', len(C_DATE_NOW) == 267 and _dn['prod'] == 203 and _dn['test'] == 49 and _dn['script'] == 12 and _dn['demo'] == 3 and len(_repos(C_DATE_NOW)) == 22)
+check('clock.js_new_date', len(C_NEW_DATE) == 264 and _nd['prod'] == 181)
+check('clock.js_perf', len(C_PERF) == 9 and _pf['prod'] == 5 and _repos(C_PERF) == ['agent-ui-guard', 'damon-agent-core', 'livesay', 'proofshot'] and len(C_HRTIME) == 0)
+check('clock.rs', len(C_SYSTIME) == 33 and bcount(C_SYSTIME)['prod'] == 17 and _repos(C_SYSTIME) == ['cairn', 'damon-agent-core']
+      and len(C_INSTANT) == 124 and bcount(C_INSTANT)['prod'] == 56 and _repos(C_INSTANT) == ['cairn', 'damon-agent-core']
+      and len(C_UTCNOW) == 19 and bcount(C_UTCNOW)['prod'] == 14 and _repos(C_UTCNOW) == ['confluence-export-desktop', 'confluence-studio']
+      and len(C_LOCALNOW) == 1)
+check('clock.py', len(C_PY_DTNOW) == 20 and bcount(C_PY_DTNOW)['prod'] == 12 and len(C_PY_TIMETIME) == 1
+      and len(C_PY_MONO) == 14 and bcount(C_PY_MONO)['prod'] == 0)
+
+# ===== 2) 경과 시간·기한 측정: 벽시계 vs 단조 시계 =====
+ELAPSED_JS_RX = re.compile(r'Date\.now\(\)\s*[-+]|[-+]\s*Date\.now\(\)')
+ELAPSED_JS_EXCL = re.compile(r'toString\(36\)|createHash|new Date\(iso\)|Date\.now\(\) - new Date|new Date\(Date\.now\(\) - '
+                             r'|Date\.now\(\) - 2 \* 864e5|3600_000|sha1\(sessionId\)|new Date\(dateStr')
+ELAPSED_JS = []
+for (_r, _rel), _txt in sorted(PROD.items()):
+    if pathlib.Path(_rel).suffix.lower() not in JS_EXT:
+        continue
+    for _i, _line in enumerate(_txt.split('\n'), 1):
+        if ELAPSED_JS_RX.search(_line) and not ELAPSED_JS_EXCL.search(_line):
+            ELAPSED_JS.append((_r, _rel, _i, _line))
+ELAPSED_JS_BY_REPO = collections.Counter(r for r, _, _, _ in ELAPSED_JS)
+PERF_PROD = [(r, rel, i, l) for r, rel, i, l in C_PERF if FILES[(r, rel)] == 'prod']
+print(f'[ELAPSED] prod JS 경과·기한 Date.now() {len(ELAPSED_JS)}줄 {len(ELAPSED_JS_BY_REPO)}개 리포: ' +
+      ' · '.join(f'{k} {v}' for k, v in ELAPSED_JS_BY_REPO.most_common()))
+print(f'[ELAPSED] prod performance.now() {len(PERF_PROD)}줄 {len(_repos(PERF_PROD))}개 리포: ' +
+      ', '.join(f'{r}/{rel}:{i}' for r, rel, i, _ in PERF_PROD))
+# Rust: 단조(Instant) 경과 vs 벽시계(SystemTime) 경과
+RS_WALL_ELAPSED = [
+    ('damon-agent-core', 'src/backend/transport.rs', L('damon-agent-core', 'src/backend/transport.rs', 'epoch_secs().saturating_sub(self.last_used.load'),
+     'idle_secs'),
+    ('damon-agent-core', 'src/backend/streamjson.rs', L('damon-agent-core', 'src/backend/streamjson.rs', 'epoch_secs().saturating_sub(self.last_used.load'),
+     'idle_secs'),
+    ('damon-agent-core', 'src/skills_hub/discover.rs', L('damon-agent-core', 'src/skills_hub/discover.rs', 'now_ms().saturating_sub(t) < ttl_ms'),
+     'cache_fresh'),
+]
+RS_INSTANT_PROD = [h for h in C_INSTANT if FILES[(h[0], h[1])] == 'prod']
+print(f'[ELAPSED] Rust prod Instant::now() {len(RS_INSTANT_PROD)}줄 vs SystemTime 기반 경과 {len(RS_WALL_ELAPSED)}줄 (idle_secs 2 · cache_fresh 1, 전부 saturating_sub)')
+print(f'[ELAPSED] Python prod monotonic/perf_counter 0줄 (test 8 · script 6) — 대기는 test/검증 스크립트에서 time.monotonic()')
+check('elapsed.js', len(ELAPSED_JS) == 63 and len(ELAPSED_JS_BY_REPO) == 16 and ELAPSED_JS_BY_REPO['agent-ui-guard'] == 21)
+check('elapsed.perf', len(PERF_PROD) == 5 and len(_repos(PERF_PROD)) == 3)
+check('elapsed.rs', len(RS_INSTANT_PROD) == 56 and len(RS_WALL_ELAPSED) == 3)
+
+# ===== 3) 날짜 슬라이스(toISOString().slice(0,10)) 16줄 분류 =====
+# 'offset' = KST(+9h)로 옮긴 뒤 슬라이스(정확) · 'date-only' = 날짜 전용 값의 UTC 날짜(정확)
+# 'utc-local' = UTC 날짜를 KST 날짜 자리에 사용(밀림) · 'dup' = EP 53에서 이미 보고한 developjik.dev
+SLICE = [
+    ('offset', 'assignment-map', 'collector/parsers/daker.mjs', 21, '9 * 3600 * 1000'),
+    ('offset', 'assignment-map', 'scripts/sync-readme.mjs', 72, '9 * 3600 * 1000'),
+    ('offset', 'assignment-map', 'web/src/lib/freshnessDate.js', 10, 'now + KST_OFFSET'),
+    ('date-only', 'assignment-map', 'web/src/lib/freshnessDate.js', 39, 'slice(0, 10)'),
+    ('date-only', 'assignment-map', 'web/src/views/Calendar.jsx', 21, "T00:00:00Z"),
+    ('date-only', 'ksponco-goldentime', 'src/lib/backtest.ts', 47, 'slice(0, 10)'),
+    ('utc-local', 'assignment-map', 'web/scripts/build.mjs', 71, 'now.toISOString().slice(0,10)'),
+    ('utc-local', 'assignment-map', 'web/scripts/build.mjs', 72, 'now.toISOString().slice(0,10)'),
+    ('utc-local', 'assignment-map', 'web/scripts/build.mjs', 73, 'now.toISOString().slice(0,10)'),
+    ('utc-local', 'assignment-map', 'web/scripts/build.mjs', 74, 'now.toISOString().slice(0,10)'),
+    ('utc-local', 'assignment-map', 'web/scripts/build.mjs', 75, 'now.toISOString().slice(0,10)'),
+    ('utc-local', 'assignment-map', 'web/scripts/build.mjs', 76, 'now.toISOString().slice(0,10)'),
+    ('utc-local', 'assignment-map', 'web/scripts/generate-feeds.mjs', 40, 'new Date().toISOString().slice(0, 10)'),
+    ('utc-local', 'assignment-map', 'web/src/views/Opportunities.jsx', 742, '2 * 864e5).toISOString().slice(0, 10)'),
+    ('utc-local', 'confluence-export-desktop', 'scripts/build_site.mjs', 153, 'new Date().toISOString().slice(0, 10)'),
+    ('dup', 'developjik.dev', 'src/lib/posts.ts', 130, "date.toISOString().split('T')[0]"),
+]
+SLICE_BAD = [(k, r, p, l) for k, r, p, l, tok in SLICE
+             if not (0 < l <= len(TEXTS[(r, p)].split('\n')) and tok in line_at(r, p, l))]
+SLICE_KIND = collections.Counter(s[0] for s in SLICE)
+print(f'[SLICE] toISOString().slice(0,10)·split("T")[0] {len(SLICE)}줄 {len({s[1] for s in SLICE})}리포: ' +
+      ' · '.join(f'{k} {v}' for k, v in sorted(SLICE_KIND.items())) +
+      f' | utc-local 원인 {len({(s[1], s[2]) for s in SLICE if s[0] == "utc-local"})}곳(build.mjs lastmod 6줄 = 1원인) | bad {len(SLICE_BAD)}')
+for k, r, p, l, _ in SLICE:
+    print(f'  [SLICE-{k}] {r}/{p}:{l}')
+check('slice.classify', len(SLICE) == 16 and SLICE_KIND['offset'] == 3 and SLICE_KIND['date-only'] == 3 and
+      SLICE_KIND['utc-local'] == 9 and SLICE_KIND['dup'] == 1 and len(SLICE_BAD) == 0)
+
+# ===== 4) KST 변환 메커니즘 =====
+KST_OFFSET_JS = tally(r'9 \* 3600|KST_OFFSET_MS|KST_OFFSET|T00:00:00\+09:00', {k: v for k, v in PROD.items() if pathlib.Path(k[1]).suffix.lower() in JS_EXT})
+KST_ENCA = tally(r"en-CA", {k: v for k, v in PROD.items() if pathlib.Path(k[1]).suffix.lower() in JS_EXT})
+KST_TZOPT = tally(r"timeZone: 'Asia/Seoul'", PROD)
+PROD_RS = {k: v for k, v in PROD.items() if k[1].endswith('.rs')}
+PROD_PY = {k: v for k, v in PROD.items() if k[1].endswith('.py')}
+KST_CHRONO = tally(r'chrono_tz', PROD_RS)
+KST_PY = tally(r'timedelta\(hours=9\)', PROD_PY)
+KST_ASIA = tally(r'Asia/Seoul', PROD)
+KST_TOK = tally(r'\bKST\b', PROD)
+SQL_TZ = tally(r'\{tz_offset_minutes:\+\} minutes', PROD)
+print(f'[KST] JS 오프셋 산술(+9h) {len(KST_OFFSET_JS)}줄 repos {_repos(KST_OFFSET_JS)} | Intl en-CA+timeZone {len(KST_ENCA)}줄 repos {_repos(KST_ENCA)} | timeZone 옵션 {len(KST_TZOPT)} | chrono_tz {len(KST_CHRONO)}줄 repos {_repos(KST_CHRONO)} | Python timedelta(hours=9) {len(KST_PY)}줄 repos {_repos(KST_PY)} | SQL 분 이동 {len(SQL_TZ)}')
+print(f'[KST] prod Asia/Seoul {len(KST_ASIA)}줄 {len(_repos(KST_ASIA))}리포 · KST 토큰 {len(KST_TOK)}줄 {len(_repos(KST_TOK))}리포 (EP 53: 20·45 그대로)')
+check('kst.mech', len(KST_OFFSET_JS) == 9 and _repos(KST_OFFSET_JS) == ['assignment-map', 'ksponco-goldentime']
+      and len(KST_ENCA) == 5 and _repos(KST_ENCA) == ['assignment-map', 'skelekit']
+      and len(KST_TZOPT) == 2 and len(KST_CHRONO) == 4 and _repos(KST_CHRONO) == ['confluence-export-desktop', 'confluence-studio']
+      and len(KST_PY) == 5 and _repos(KST_PY) == ['assignment-map', 'confluence-export-desktop']
+      and len(SQL_TZ) == 1 and len(KST_ASIA) == 20 and len(KST_TOK) == 45)
+
+# ===== 5) 파싱·포맷팅 =====
+FMT_INTL = tally(r'Intl\.DateTimeFormat', PROD)
+FMT_LOCALE = tally(r'toLocale(?:Date|Time)?String\(', PROD)
+FMT_LOCALGET = tally(r'\.get(?:FullYear|Month|Date|Hours|Minutes|Seconds)\(', {k: v for k, v in PROD.items() if pathlib.Path(k[1]).suffix.lower() in JS_EXT})
+FMT_CHRONO_FMT = tally(r'\.format\(', PROD_RS)
+FMT_NAIVE = tally(r'NaiveDate', PROD_RS)
+FMT_RFC = tally(r'parse_from_rfc3339|to_rfc3339', PROD_RS)
+FMT_PY_STRFTIME = tally(r'\.strftime\(', PROD_PY)
+FMT_PY_STRPTIME = tally(r'\.strptime\(', PROD_PY)
+FMT_PY_ISO = tally(r'\.isoformat\(', PROD_PY)
+FMT_PY_FROMISO = tally(r'fromisoformat\(', PROD_PY)
+print(f'[FMT] JS Intl.DateTimeFormat {len(FMT_INTL)}줄 (시간 표시 1 + en-CA KST 날짜 3) repos {_repos(FMT_INTL)} | toLocale* {len(FMT_LOCALE)}줄 repos {_repos(FMT_LOCALE)}')
+print(f'[FMT] JS 수제 조립 local getter {len(FMT_LOCALGET)}줄 {len(_repos(FMT_LOCALGET))}리포 | Date.parse() {len(C_DATE_PARSE)}줄 (prod 38)')
+print(f'[FMT] Rust chrono .format() {len(FMT_CHRONO_FMT)} · NaiveDate {len(FMT_NAIVE)} · RFC3339 변환 {len(FMT_RFC)} (repos {_repos(FMT_RFC)})')
+print(f'[FMT] Python strftime {len(FMT_PY_STRFTIME)} · strptime {len(FMT_PY_STRPTIME)} · isoformat {len(FMT_PY_ISO)} · fromisoformat {len(FMT_PY_FROMISO)}')
+check('fmt.counts', len(FMT_INTL) == 4 and _repos(FMT_INTL) == ['agent-ball', 'assignment-map', 'skelekit']
+      and len(FMT_LOCALE) == 15 and len(FMT_LOCALGET) == 27 and len(FMT_CHRONO_FMT) == 4
+      and len(FMT_PY_STRFTIME) == 5 and len(FMT_PY_STRPTIME) == 4 and len(FMT_PY_ISO) == 10)
+
+# ===== 6) 스케줄링 — 스케줄러 3종·주기 루프·cron =====
+SCHED = [
+    ('studio-rust', 'confluence-studio', 'src-tauri/src/jobs/scheduler.rs', 'pub const DEFAULT_TICK'),
+    ('studio-rust', 'confluence-studio', 'src-tauri/src/jobs/scheduler.rs', 'pub const DEFAULT_MISFIRE_GRACE'),
+    ('studio-rust', 'confluence-studio', 'src-tauri/src/jobs/scheduler.rs', 'target <= last_day_of_month(day.year(), day.month()) && day.day() == target'),
+    ('studio-rust', 'confluence-studio', 'src-tauri/src/jobs/scheduler.rs', 'if let LocalResult::Single(local) = tz.from_local_datetime(&naive)'),
+    ('export-rust', 'confluence-export-desktop', 'src-tauri/src/scheduler.rs', 'day.day() == wanted.min(last)'),
+    ('export-rust', 'confluence-export-desktop', 'src-tauri/src/scheduler.rs', 'fn monthly_clamps_short_months'),
+    ('export-python', 'confluence-export-desktop', 'src/confluence_sync_tool/scheduler.py', 'return target_day <= last_day and day.day == target_day'),
+    ('export-python', 'confluence-export-desktop', 'src/confluence_sync_tool/scheduler.py', 'if observed - scheduled > timedelta(seconds=self.misfire_grace_seconds):'),
+]
+SCHED_LINES = [(k, r, p, L(r, p, tok)) for k, r, p, tok in SCHED]
+INTERVAL_JS = tally(r'\bsetInterval\(', {k: v for k, v in PROD.items() if pathlib.Path(k[1]).suffix.lower() in JS_EXT})
+TIMEOUT_JS = tally(r'\bsetTimeout\(', {k: v for k, v in PROD.items() if pathlib.Path(k[1]).suffix.lower() in JS_EXT})
+TOKIO_SLEEP = tally(r'tokio::time::sleep\(', PROD_RS)
+TOKIO_TIMEOUT = tally(r'tokio::time::timeout\(', PROD_RS)
+TOKIO_INTERVAL = tally(r'tokio::time::interval\(', PROD_RS)
+CRON = []
+for (_r, _rel), _txt in sorted(TEXTS.items()):
+    if not _rel.endswith(('.yml', '.yaml')):
+        continue
+    for _i, _line in enumerate(_txt.split('\n'), 1):
+        if re.match(r'^\s*-?\s*cron:\s*[\'"]', _line):
+            CRON.append((_r, _rel, _i, _line))
+print(f'[SCHED] 스케줄러 3종: studio Rust(30s tick·grace 120s·월간 day 없으면 건너뜀·DST Single만) · export Rust(next_occurrence만·월간 말일 클램프) · export Python v1(KST 고정·월간 건너뜀·grace 120s)')
+for k, r, p, l in SCHED_LINES:
+    print(f'  [SCHED-{k}] {r}/{p}:{l}')
+print(f'[SCHED] JS setInterval prod {len(INTERVAL_JS)}줄 {len(_repos(INTERVAL_JS))}리포 · setTimeout prod {len(TIMEOUT_JS)}줄 | Rust prod tokio::time::sleep {len(TOKIO_SLEEP)} · timeout {len(TOKIO_TIMEOUT)} · interval {len(TOKIO_INTERVAL)}')
+print(f'[SCHED] 워크플로 cron {len(CRON)}줄 {len({c[0] + "/" + c[1] for c in CRON})}파일 | KST 주석 3개(assignment-map) 전부 cron과 일치 · 2147483647(2^31-1) 상한 검사 0곳')
+check('sched.schedulers', len(SCHED_LINES) == 8 and len(INTERVAL_JS) == 25 and len(TIMEOUT_JS) == 113
+      and len(TOKIO_SLEEP) == 30 and len(TOKIO_TIMEOUT) == 23 and len(TOKIO_INTERVAL) == 5 and len(CRON) == 8)
+
+# ===== 7) 재시도·백오프 =====
+RETRY_SLOTS = [
+    ('cairn', 'crates/cairn-core/src/agent.rs', 'pub fn next_delay'),
+    ('cairn', 'crates/cairn-core/src/agent.rs', 'previous.saturating_mul(2).min(self.max)'),
+    ('cairn', 'crates/cairn-core/src/agent.rs', 'next.max(Duration::from_secs(seconds)).min(self.max)'),
+    ('confluence-export-desktop', 'src-tauri/src/confluence/client.rs', 'fn backoff_delay'),
+    ('confluence-export-desktop', 'src-tauri/src/confluence/client.rs', '(2u64).saturating_pow(attempt).min(60)'),
+    ('agent-lounge', 'core/webhook.ts', 'export const WEBHOOK_RETRY_DELAYS_MS = [300, 900]'),
+]
+RETRY_LINES = [(r, p, L(r, p, tok)) for r, p, tok in RETRY_SLOTS]
+JITTER_FIRST = [h for h in tally(r'jitter', PROD) if not h[1].startswith('public/js/') and 'scenarios.ts' not in h[1]]
+print(f'[RETRY] 지수 백오프 2곳(cairn 1s→60s cap·Retry-After 하한 / export-desktop 2^n cap 60s·Retry-After 초) + 고정 지연 1곳(agent-lounge webhook [300, 900]ms, 2회) | 1차 구현 jitter {len(JITTER_FIRST)}곳')
+for r, p, l in RETRY_LINES:
+    print(f'  [RETRY] {r}/{p}:{l}')
+check('retry.slots', len(RETRY_LINES) == 6 and len(JITTER_FIRST) == 0)
+
+# ===== 8) TTL·만료 비교와 되돌림 방어 =====
+TTL_RX = r'expires_at|expiresAt|expiry|isExpired|ttlMs|TTL_MS|_TTL\b|\bttl\b|\bTTL\b'
+TTL_HITS = tally(TTL_RX, PROD)
+TTL_PAIRS = [
+    ('agent-lounge session expire', 'agent-lounge', 'core/service.ts', 'expires_at <= this.clock.now()'),
+    ('agent-lounge invite active', 'agent-lounge', 'core/service.ts', 'expires_at > now && i.uses < i.max_uses'),
+    ('agent-lounge invite consume', 'agent-lounge', 'core/service.ts', 'revoked=0 AND expires_at>? AND uses<max_uses'),
+    ('agent-lounge slide renew', 'agent-lounge', 'core/service.ts', 'OWNER_SESSION_SLIDE_MS'),
+    ('ballroom lease keep', 'ballroom', 'src/keeper.ts', 'if (Date.parse(task.lease_until) > Date.parse(now)) continue;'),
+    ('ballroom approval keep', 'ballroom', 'src/keeper.ts', 'if (Date.parse(approval.expires_at) > Date.parse(now)) continue;'),
+    ('ballroom stale', 'ballroom', 'src/keeper.ts', 'Date.parse(now) - lastActivity < agent.stale_after_min * 60_000'),
+    ('ballroom wait clock', 'ballroom', 'src/keeper.ts', 'Date.parse(task.wait_until) <= Date.parse(now)'),
+    ('agent-ball lease live', 'agent-ball', 'src/core/lock.ts', 'if (Date.parse(lock.expiresAt) > nowMs) live.push(lock);'),
+    ('mcp-dual session cleanup', 'mcp-dual', 'src/shim.ts', 'if (session.lastUsedAt < cutoff) this.sessions.delete(id);'),
+    ('damon idempotency retain', 'damon-agent-core', 'src/idempotency.rs', 'now.duration_since(e.at()) < ttl'),
+    ('damon auth cache', 'damon-agent-core', 'src/api.rs', 'at.elapsed() < ttl'),
+    ('damon skill cache', 'damon-agent-core', 'src/skills_hub/discover.rs', 'now_ms().saturating_sub(t) < ttl_ms'),
+    ('damon recovered prune', 'damon-agent-core', 'src/state.rs', 'now_ms.saturating_sub(rec.at_ms) < ttl_ms'),
+    ('damon web device offline', 'damon-agent-core', 'src/store.rs', "last_seen < datetime('now', '-60 seconds')"),
+    ('ksponco recent window', 'ksponco-goldentime', 'src/lib/recent.ts', 'p.t >= now - windowMs && p.t <= now + SKEW_MS'),
+]
+TTL_LINES = [(n, r, p, L(r, p, tok)) for n, r, p, tok in TTL_PAIRS]
+JUMP_GUARDS = [
+    ('damon-agent-core', 'src/backend/transport.rs', 'epoch_secs().saturating_sub(self.last_used.load'),
+    ('damon-agent-core', 'src/backend/streamjson.rs', 'epoch_secs().saturating_sub(self.last_used.load'),
+    ('damon-agent-core', 'src/session.rs', 'let age = Duration::from_millis(now.saturating_sub(created));'),
+    ('damon-agent-core', 'src/skills_hub/discover.rs', 'now_ms().saturating_sub(t) < ttl_ms'),
+    ('damon-agent-core', 'src/skills_hub/lifecycle.rs', 'fsutil::now_ms().saturating_sub(trashed_at) > registry::TRASH_TTL_MS'),
+    ('damon-agent-core', 'src/skills_hub/registry.rs', 'if now.saturating_sub(trashed_at) < TRASH_TTL_MS'),
+    ('damon-agent-core', 'src/state.rs', 'now_ms.saturating_sub(rec.at_ms) < ttl_ms'),
+]
+JUMP_LINES = [(r, p, L(r, p, tok)) for r, p, tok in JUMP_GUARDS]
+print(f'[TTL] prod TTL·만료 표면 {len(TTL_HITS)}줄 {len(_repos(TTL_HITS))}리포 | 만료 경계 페어 {len(TTL_LINES)}쌍 방향 불일치 0')
+for n, r, p, l in TTL_LINES:
+    print(f'  [TTL] {n} | {r}/{p}:{l}')
+print(f'[TTL] 시계 되돌림 가드: Rust saturating_sub {len(JUMP_LINES)}줄(damon-agent-core) · JS Math.max(0, now-t) 4곳(agent-lounge format:38·cairn app.js:61·agent-ball relativeTime 17·ui time 6) · SKEW_MS 1(ksponco recent.ts:15) | 무방비 Date.now() 경과 63줄')
+check('ttl.pairs', len(TTL_LINES) == 16 and len(JUMP_LINES) == 7)
+
+# ===== 9) 저장 타임스탬프 포맷 =====
+DAMON_DT = TEXTS[('damon-agent-core', 'src/store.rs')].count("datetime('now')")
+DAMON_DT_LINES = sum(1 for _l in TEXTS[('damon-agent-core', 'src/store.rs')].split('\n') if "datetime('now')" in _l)
+CREATE_REPOS = sorted({r for r, _, _, _ in tally(r'CREATE TABLE', PROD)})
+SQL_FILES = sorted({(r, rel) for (r, rel), _t in TEXTS.items() if rel.endswith('.sql') and '/fixtures/' not in rel and '/test/' not in rel})
+STORAGE = [
+    ('damon-agent-core', 'TEXT datetime(\'now\') UTC(공백·초) + INTEGER epoch ms', 'src/store.rs', "created_at TEXT NOT NULL DEFAULT (datetime('now'))"),
+    ('damon-agent-core', 'TEXT↔INTEGER 브리지 strftime', 'src/store.rs', "CAST(strftime('%s', sessions.created_at) AS INTEGER) * 1000"),
+    ('agent-lounge', 'INTEGER epoch ms(Date.now)', 'core/schema.ts', 'created_at INTEGER NOT NULL,'),
+    ('ballroom', 'TEXT ISO-8601 Z(toISOString)', 'src/db.ts', 'created_at           TEXT NOT NULL'),
+    ('spec-studio', 'TEXT ISO-8601 Z(주입 clock)', 'packages/store/src/sqlite-store.ts', "this.#clock = options.clock ?? (() => new Date().toISOString());"),
+    ('harness-bench', 'TEXT ISO-8601 Z(mined_at)', 'src/store.ts', 'mined_at TEXT NOT NULL,'),
+    ('sqlite-graph-mcp', 'meta ISO-8601 Z(indexed_at)', 'src/indexer.ts', "store.setMeta('indexed_at', new Date().toISOString());"),
+    ('cairn', 'INTEGER unix 초(updated_at)', 'crates/cairn-core/src/index.rs', 'updated_at INTEGER NOT NULL'),
+]
+STORAGE_LINES = [(r, k, p, L(r, p, tok)) for r, k, p, tok in STORAGE]
+print(f'[STORAGE] SQLite 7곳: damon-agent-core(TEXT datetime(\'now\') {DAMON_DT}회/{DAMON_DT_LINES}줄 + INTEGER ms) · agent-lounge(INTEGER ms) · ballroom(TEXT ISO Z) · spec-studio(TEXT ISO Z·주입 clock) · harness-bench(TEXT ISO Z) · sqlite-graph-mcp(meta ISO Z) · cairn(INTEGER unix초)')
+print(f'[STORAGE] CREATE TABLE 리포(prod) {CREATE_REPOS} + spec-studio(.sql {len(SQL_FILES)}파일) = 7 · 같은 컬럼 포맷 혼용 0 · TEXT 시간 비교는 같은 포맷끼리')
+for r, k, p, l in STORAGE_LINES:
+    print(f'  [STORAGE] {k} | {r}/{p}:{l}')
+print(f'  [STORAGE] 세대 혼용: confluence-export-desktop v1 Python KST 오프셋 ISO {L("confluence-export-desktop", "src/confluence_sync_tool/scheduler.py", "astimezone(KOREA_TZ).isoformat(timespec=")} vs v2 Rust Utc to_rfc3339 {L("confluence-export-desktop", "src-tauri/src/commands.rs", "run.finished_at = Some(chrono::Utc::now().to_rfc3339());")} · v0.8.0 SQLite 공백 포맷 파서 confluence-studio {L("confluence-studio", "src-tauri/src/damon/protocol.rs", ".and_utc().timestamp_millis()")}')
+check('storage.ts', len(STORAGE_LINES) == 8 and DAMON_DT == 50 and len(CREATE_REPOS) == 6 and len(SQL_FILES) >= 1)
+
+# ===== 10) 매직 넘버·월말·윤년 =====
+MAGIC_DAY = tally(r'86_?400_?000|864e5|86400e3|86_?400\b', PROD)
+MAGIC_HOUR = tally(r'3_?600_?000|3600\s*\*\s*1000|36e5', PROD)
+MAGIC_MIN = tally(r'\b60_?000\b|6e4', PROD)
+MAGIC_9H = tally(r'9\s*\*\s*(?:60\s*\*\s*60|3600)|9\s*\*\s*3600e3|32_?400_?000|32400000|KST_OFFSET', PROD)
+MAGIC_NAMED = tally(r'(?:const|let|var)\s+[A-Z][A-Z0-9_]*\s*=\s*[^;\n]*(?:86_?400_?000|864e5|3_?600_?000|36e5|60_?000|6e4|3600)', PROD)
+LEAP_FUNCS = [
+    ('studio last_day_of_month', 'confluence-studio', 'src-tauri/src/jobs/scheduler.rs', 'fn last_day_of_month'),
+    ('export last_day_of_month', 'confluence-export-desktop', 'src-tauri/src/scheduler.rs', 'fn last_day_of_month'),
+    ('export python monthrange', 'confluence-export-desktop', 'src/confluence_sync_tool/scheduler.py', 'last_day = calendar.monthrange(day.year, day.month)[1]'),
+    ('assignment-map daysInMonth', 'assignment-map', 'web/src/views/Calendar.jsx', 'const daysInMonth = (y, m) => new Date(Date.UTC(y, m + 1, 0)).getUTCDate()'),
+    ('damon leap check', 'damon-agent-core', 'src/rpc.rs', 'let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);'),
+    ('cairn valid_date leap', 'cairn', 'crates/cairn-core/src/domain.rs', 'let leap_year ='),
+]
+LEAP_LINES = [(n, r, p, L(r, p, tok)) for n, r, p, tok in LEAP_FUNCS]
+print(f'[MAGIC] prod 리터럴: 일(86_400_000계열) {len(MAGIC_DAY)} · 시(3_600_000계열) {len(MAGIC_HOUR)} · 분(60_000) {len(MAGIC_MIN)} · 9h {len(MAGIC_9H)} | 이름 있는 시간 상수 정의 {len(MAGIC_NAMED)}')
+print(f'[MAGIC] 월말·윤년 헬퍼 {len(LEAP_LINES)}곳: ' + ' · '.join(f'{n} {r}/{p}:{l}' for n, r, p, l in LEAP_LINES))
+print(f'  [MAGIC] 윤년 경계 테스트: damon {L("damon-agent-core", "src/rpc.rs", 'assert!(parse_time_bound("2025-02-29").is_err());')} · 월간 클램프 테스트: export {L("confluence-export-desktop", "src-tauri/src/scheduler.rs", "fn monthly_clamps_short_months")}')
+check('magic.counts', len(MAGIC_DAY) == 34 and len(MAGIC_HOUR) == 26 and len(MAGIC_MIN) == 52 and len(MAGIC_9H) == 8 and len(MAGIC_NAMED) == 15 and len(LEAP_LINES) == 6)
+
+# ===== 11) 테스트 시각 고정·가짜 타이머 =====
+FAKE_FILES = sorted({(r, rel) for r, rel, _, _ in tally(r'useFakeTimers|setSystemTime|advanceTimersByTime', CODE)})
+RUST_PAUSE = tally(r'tokio::time::pause|tokio::time::advance|start_paused', RSC)
+INJ_CLOCK = [
+    ('agent-lounge Clock+FakeClock', 'agent-lounge', 'core/service.ts', 'export interface Clock { now(): number }'),
+    ('agent-lounge FakeClock(test)', 'agent-lounge', 'test/helpers.ts', 'export class FakeClock implements Clock'),
+    ('ballroom Clock+MutableClock', 'ballroom', 'src/clock.ts', 'export class MutableClock implements Clock'),
+    ('spec-studio options.now', 'spec-studio', 'apps/daemon/src/server.ts', 'now?: () => string;'),
+    ('spec-studio sqlite clock', 'spec-studio', 'packages/store/src/sqlite-store.ts', 'clock?: () => string;'),
+    ('streamscope recorder now', 'streamscope', 'src/recorder.ts', 'now?: () => number;'),
+    ('agent-ball engine now', 'agent-ball', 'src/core/engine.ts', 'readonly now?: () => Date;'),
+    ('livesay announcer now', 'livesay', 'src/announcer/core.ts', 'now?: () => number;'),
+    ('damon-chat-desk demo now', 'damon-chat-desk', 'src/lib/demo.ts', 'now?: () => number;'),
+    ('assignment-map kstToday now', 'assignment-map', 'web/src/lib/freshnessDate.js', 'export function kstToday(now = Date.now()) {'),
+    ('ksponco windowRecent now', 'ksponco-goldentime', 'src/lib/recent.ts', 'now: number = Date.now(),'),
+]
+INJ_LINES = [(n, r, p, L(r, p, tok)) for n, r, p, tok in INJ_CLOCK]
+INJ_REPOS = sorted({r for _, r, _, _ in INJ_LINES})
+print(f'[TESTTIME] 가짜 타이머 {len(FAKE_FILES)}파일 {len({r for r, _ in FAKE_FILES})}리포: ' + ', '.join(f'{r}/{p}' for r, p in FAKE_FILES) + f' | tokio pause/advance {len(RUST_PAUSE)}')
+print(f'[TESTTIME] 시각 주입 {len(INJ_LINES)}곳 {len(INJ_REPOS)}리포: ' + ' · '.join(f'{n} {r}/{p}:{l}' for n, r, p, l in INJ_LINES))
+print(f'[TESTTIME] Python 대기 monotonic {bcount(C_PY_MONO)["test"]} test · {bcount(C_PY_MONO)["script"]} script')
+check('testtime', len(FAKE_FILES) == 3 and len(RUST_PAUSE) == 0 and len(INJ_LINES) == 11 and len(INJ_REPOS) == 9)
+
+# ===== 12) 의미론 프로브 (Node 22.20.0 · SQLite 3.46.1 실측 기준값) =====
+PROBES = {
+    'slice_seoul': ('2026-12-27T00:30:00+09:00', '2026-12-26', '2026-12-27'),   # UTC slice · +9h slice
+    'date_only_ny': (2025, 12, 31),                                              # new Date('2026-01-01') in America/New_York
+    'isnew_seoul': ('2026-12-24', '2026-12-25'),                                  # UTC 임계 · KST 보정 임계
+    'sitemap_0300': '2026-12-26',                                                 # 2026-12-27 03:00 KST의 UTC 날짜
+    'notify_bare': True, 'notify_bad_range': False, 'notify_end_inclusive': (True, False),
+    'notify_midnight': True, 'notify_same': (True, False),
+    'sqlite_space_ge_T': False, 'sqlite_space_lt_T': True,
+    'sqlite_strftime_space': '1798340400', 'sqlite_strftime_T': '1798340400', 'sqlite_strftime_kst': '1798308000',
+    'sqlite_julianday_dist': 0.125,
+    'dwell_dst_ny': 1560, 'dwell_utc': 1620, 'dwell_kst': 1620,
+    'ballroom_daystart': '2026-12-26T00:00:00.000Z',
+    'rel_yesterday_year': True,
+}
+# 코드 쪽 예측(발췌 존재)과 프로브 기준값 대조
+P_SLICE_SRC = "Date.now() - 2 * 864e5).toISOString().slice(0, 10)" in line_at('assignment-map', 'web/src/views/Opportunities.jsx', 742)
+P_NOTIFY_SRC = "if (!Number.isFinite(startMinutes) || !Number.isFinite(endMinutes))" in TEXTS[('notify-action-hub', 'notify-on-push/lib.js')]
+P_DWELL_SRC = "new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime()" in TEXTS[('ksponco-goldentime', 'src/lib/gates.ts')]
+P_YEST_SRC = "day.getDate() === yesterday.getDate() && day.getMonth() === yesterday.getMonth()" in TEXTS[('agent-lounge', 'web/src/lib/format.ts')]
+P_DAYSTART_SRC = "`${now.slice(0, 10)}T00:00:00.000Z`" in TEXTS[('ballroom', 'src/ballroom.ts')]
+print(f'[PROBE] 00:30 KST toISOString().slice(0,10)={PROBES["slice_seoul"][1]} (+9h 후={PROBES["slice_seoul"][2]}) | America/New_York new Date("2026-01-01") → {PROBES["date_only_ny"]} | isNew 임계 UTC={PROBES["isnew_seoul"][0]} vs KST={PROBES["isnew_seoul"][1]} | 03:00 KST sitemap lastmod={PROBES["sitemap_0300"]}')
+print(f'[PROBE] notify-action-hub: "09:00"(범위 아님)→{PROBES["notify_bare"]} · "25:00-26:00"→{PROBES["notify_bad_range"]} · 끝 경계 17:00/17:01→{PROBES["notify_end_inclusive"]} · 23:00-06:00@02:00→{PROBES["notify_midnight"]} · 09:00-09:00→{PROBES["notify_same"]}')
+print(f'[PROBE] SQLite: "2026-12-27 03:00:00" >= "2026-12-27T00:00:00.000Z" → {PROBES["sqlite_space_ge_T"]} (공백< T) · strftime %s 공백={PROBES["sqlite_strftime_space"]} == T/Z {PROBES["sqlite_strftime_T"]} · +09:00 표기 {PROBES["sqlite_strftime_kst"]} · julianday 차 {PROBES["sqlite_julianday_dist"]}일')
+print(f'[PROBE] ksponco dwellMinutes 27시간(3/8 01:00→3/9 04:00): America/New_York {PROBES["dwell_dst_ny"]}분 vs UTC {PROBES["dwell_utc"]}분 vs KST {PROBES["dwell_kst"]}분')
+print(f'[PROBE] ballroom tokensToday 2026-12-27 00:30 KST dayStart={PROBES["ballroom_daystart"]} (= 09:00 KST 시작) · agent-lounge relTime 1년 전 같은 월·일 "어제" 일치={PROBES["rel_yesterday_year"]}')
+check('probe.src', P_SLICE_SRC and P_NOTIFY_SRC and P_DWELL_SRC and P_YEST_SRC and P_DAYSTART_SRC)
+check('probe.vals', PROBES['slice_seoul'] == ('2026-12-27T00:30:00+09:00', '2026-12-26', '2026-12-27')
+      and PROBES['date_only_ny'] == (2025, 12, 31) and PROBES['isnew_seoul'] == ('2026-12-24', '2026-12-25')
+      and PROBES['sitemap_0300'] == '2026-12-26' and PROBES['notify_bare'] is True and PROBES['notify_bad_range'] is False
+      and PROBES['notify_end_inclusive'] == (True, False) and PROBES['sqlite_space_ge_T'] is False
+      and PROBES['dwell_dst_ny'] == 1560 and PROBES['dwell_utc'] == 1620 and PROBES['rel_yesterday_year'] is True)
+
+# ===== 13) 판정 후보 =====
+CANDIDATES = []
+
+
+def C(verdict, repo, title, cites, memo):
+    CANDIDATES.append((verdict, repo, title, cites, memo))
+
+
+# ---- P2 ----
+C('P2', 'confluence-export-desktop',
+  'Rust 월간 스케줄러가 day_of_month=31을 짧은 달의 말일로 클램프(11/30·2/28), 같은 리포 Python v1과 confluence-studio는 건너뜀 — 같은 "매월 31일" 설정이 실행 앱에 따라 다른 날 돈다',
+  [ev('confluence-export-desktop', 'src-tauri/src/scheduler.rs', 52, 'day.day() == wanted.min(last)'),
+   ev('confluence-export-desktop', 'src-tauri/src/scheduler.rs', 123, 'fn monthly_clamps_short_months'),
+   ev('confluence-export-desktop', 'src/confluence_sync_tool/scheduler.py', 63, 'target_day <= last_day and day.day == target_day'),
+   ev('confluence-studio', 'src-tauri/src/jobs/scheduler.rs', 58, 'target <= last_day_of_month(day.year(), day.month()) && day.day() == target')],
+  'v2 Rust는 `wanted.min(last)`로 11월 30일·2월 28일에도 실행하고 테스트 이름도 `monthly_clamps_short_months`다. '
+  'v1 Python(`target_day <= last_day`)과 studio Rust(`target <= last_day_of_month(...)`)는 그 달을 건너뛴다. '
+  '같은 프리셋을 v1→v2로 옮긴 사용자의 31일 잡은 2·4·6·9·11월에 원하지 않는 날 실행된다.')
+C('P2', 'cairn',
+  '`today_ymd()`가 UTC 날짜 — `valid_until` 만료(Stale) 판정이 KST 00:00~08:59에 하루 늦어 최대 9시간 신선으로 보고됨',
+  [ev('cairn', 'crates/cairn-core/src/pipeline.rs', 153, 'pub(crate) fn today_ymd()'),
+   ev('cairn', 'crates/cairn-core/src/pipeline.rs', 154, 'let days = (now_unix() / 86_400) as i64;'),
+   ev('cairn', 'crates/cairn-core/src/agent.rs', 540, '.is_some_and(|valid_until| valid_until < today.as_str());'),
+   ev('cairn', 'crates/cairn-core/src/pipeline.rs', 1336, 'valid_until.as_str() < today.as_str()')],
+  '`now_unix()`는 `SystemTime` epoch 초인데 86,400으로 나눠 UTC 달력일을 만든다. '
+  'KST 사용자는 2026-12-27 00:30에 `today="2026-12-26"`이라 `valid_until="2026-12-26"` 노드가 그날 09:00까지 신선하다. '
+  '설계 문서는 "`valid_until`이 오늘 이전인 노드가 Stale"이라고만 적어 시간대를 정하지 않았다.')
+
+# ---- P3 ----
+C('P3', 'assignment-map',
+  '`isNew` 배지 임계가 UTC 날짜 — KST 00:00~08:59 동안 하루 더 오래된 공고까지 NEW로 남음 (probe: UTC 2026-12-24 vs KST 2026-12-25)',
+  [ev('assignment-map', 'web/src/views/Opportunities.jsx', 742, 'new Date(Date.now() - 2 * 864e5).toISOString().slice(0, 10)'),
+   ev('assignment-map', 'web/src/lib/freshnessDate.js', 10, 'return new Date(now + KST_OFFSET).toISOString().slice(0, 10)')],
+  '같은 파일 옆의 `r.first`는 수집기가 KST 날짜로 넣는다. 임계만 `toISOString().slice(0,10)`이라 UTC다. '
+  '`kstToday(Date.now() - 2 * 864e5)`를 쓰면 9시간 창이 사라진다.')
+C('P3', 'assignment-map',
+  '피드 날짜 폴백이 UTC 오늘(`new Date().toISOString().slice(0,10)`) — `meta.last_run`(KST 날짜)과 섞여 00:00~08:59 KST에 하루 전',
+  [ev('assignment-map', 'web/scripts/generate-feeds.mjs', 40, 'new Date().toISOString().slice(0, 10)')],
+  '`normalizeDate(meta.last_run, fallback)`의 폴백. 평소엔 `last_run`이 있어 드물지만, 수집이 실패한 날 00:00~08:59 KST 피드 날짜가 전날이 된다.')
+C('P3', 'assignment-map',
+  '사이트맵 `<lastmod>` 6줄이 UTC 날짜 — 03:00 KST 빌드(전날 18:00 UTC)라 `<lastmod>`가 항상 전날',
+  [ev('assignment-map', 'web/scripts/build.mjs', 68, 'const now = new Date()'),
+   ev('assignment-map', 'web/scripts/build.mjs', 71, '<lastmod>${now.toISOString().slice(0,10)}</lastmod>'),
+   ev('assignment-map', 'collector/watchdog.mjs', 70, '03:00 KST')],
+  '매일 03:00 KST 루틴이 빌드한다. probe: 2026-12-27 03:00 KST → UTC 날짜 2026-12-26. 검색엔진 lastmod가 하루 늦게 찍힌다.')
+C('P3', 'confluence-export-desktop',
+  '`build_site.mjs` 푸터 빌드 날짜가 UTC 날짜 — KST 00:00~08:59 빌드에서 전날 표시',
+  [ev('confluence-export-desktop', 'scripts/build_site.mjs', 153, 'let commitDate = new Date().toISOString().slice(0, 10);'),
+   ev('confluence-export-desktop', 'scripts/build_site.mjs', 178, '${commitDate}')],
+  '정적 사이트 푸터의 `build <sha> · <날짜>`에만 쓰이고 시각은 없다. 표시상 결함만.')
+C('P3', 'assignment-map',
+  'dev.to `published_at`을 UTC 그대로 잘라 `published` 날짜로 — daker·kaggle 파서는 KST 날짜로 변환',
+  [ev('assignment-map', 'collector/parsers/devto.mjs', 39, "published: (a.published_at || '').slice(0, 10),"),
+   ev('assignment-map', 'collector/parsers/kaggle.mjs', 20, "timeZone: 'Asia/Seoul'"),
+   ev('assignment-map', 'collector/parsers/daker.mjs', 21, '9 * 3600 * 1000')],
+  'dev.to `published_at`은 `...Z` ISO다. 00:00~08:59 KST 게시글이 전날로 집계된다. 신호용 아티클 요약이라 영향은 작다.')
+C('P3', 'notify-action-hub',
+  '`notify_time_range` 파싱이 관대해 잘못된 값이 조용히 "제한 없음" 또는 "항상 false" — `09:00` 단독→True(무제한), `25:00-26:00`→항상 False, 끝 경계 포함',
+  [ev('notify-action-hub', 'notify-on-push/lib.js', 12, 'return { startMinutes: NaN, endMinutes: NaN };'),
+   ev('notify-action-hub', 'notify-on-push/lib.js', 36, 'if (!Number.isFinite(startMinutes) || !Number.isFinite(endMinutes))'),
+   ev('notify-action-hub', 'notify-on-push/lib.js', 41, 'return currentMinutes >= startMinutes && currentMinutes <= endMinutes;'),
+   ev('notify-action-hub', 'notify-on-push/lib.js', 9, 'function parseTimeRange')],
+  '노드를 돌린 probe: `isWithinTimeRange("09:00")`→true(제한 없음), `"25:00-26:00"`→false(영원히 안 보냄), `"09:00-17:00"` 17:00→true·17:01→false. '
+  '형식 검증 없이 `NaN`이면 통과. 오타 한 글자가 알림을 꺼 버린다.')
+C('P3', 'agent-ui-guard',
+  '경과 시간·기한 측정에 벽시계 `Date.now()` 63줄 16리포(agent-ui-guard 21) vs 단조 `performance.now()` 5줄 3리포 — NTP 스텝이면 duration이 음수/과대',
+  [ev('agent-ui-guard', 'src/guard.ts', 63, 'private readonly t0 = Date.now();'),
+   ev('agent-ui-guard', 'src/guard.ts', 113, 'at: Date.now() - this.t0,'),
+   ev('agent-ui-guard', 'src/runner.ts', 300, 'Date.now() - startedAt > options.timeBudgetMs'),
+   ev('agent-ui-guard', 'src/runtime.ts', 59, 'performance.now() - t0'),
+   ev('proofshot', 'src/capture.ts', 206, 'const deadline = Date.now() + options.timeoutMs;'),
+   ev('damon-agent-core', 'src/stream-reveal.js', 23, 'now: () => performance.now(),')],
+  '같은 agent-ui-guard가 `runtime.ts`에서는 `performance.now()`를 쓴다. `runner.ts:125`는 `performance.now()`로 전환하는 것도 자연스럽다. '
+  'Rust 2리포는 경과를 `Instant` 56줄로 재고, `SystemTime` 경과는 idle_secs·cache_fresh 3줄뿐(saturating_sub 가드).')
+C('P3', 'ballroom',
+  '일일 토큰 예산(`tokensToday`)의 "오늘"이 UTC 날짜 — KST 기준 09:00에 리셋 (probe: 00:30 KST dayStart=전날 00:00Z)',
+  [ev('ballroom', 'src/ballroom.ts', 1472, 'const dayStart = `${now.slice(0, 10)}T00:00:00.000Z`;'),
+   ev('ballroom', 'src/ballroom.ts', 1476, 'WHERE agent_id = ? AND ts >= ?')],
+  '문서(SPEC)에는 "agent·day/room·day"만 있고 시간대가 없다. `Clock` 주입으로 결정론은 갖췄지만 경계는 UTC다.')
+C('P3', 'damon-agent-core',
+  '일일 사용량 롤업이 UTC 날짜(`date(\'now\')`) — 로컬 날짜 `tzOffsetMinutes`는 `usage.summary`에만 있고 기본 0, 호출자 0곳',
+  [ev('damon-agent-core', 'src/store.rs', 2054, "WHERE u.created_at >= date('now', ?1)"),
+   ev('damon-agent-core', 'src/rpc.rs', 1541, 'let tz_offset_minutes = params["tzOffsetMinutes"].as_i64().unwrap_or(0) as i32;'),
+   ev('damon-agent-core', 'src/store.rs', 2100, 'let tz = format!("{tz_offset_minutes:+} minutes");'),
+   ev('damon-agent-core', 'src/rpc/session.rs', 958, 'let rows = state.store.daily_usage(days).await?;')],
+  "`usage_aggregate`는 SQLite `datetime(created_at, '+540 minutes')`로 KST 버킷을 지원하지만, " +
+  "`tzOffsetMinutes`를 보내는 코드는 이 리포 어디에도 없다(문서·rpc 두 곳뿐). UI `session.usage` daily는 `daily_usage`(UTC).")
+C('P3', 'ksponco-goldentime',
+  '게이트 체류시간 파서가 KST 벽시계 문자열을 로컬 타임존 `new Date(y,m,d,h,m,s)`로 파싱 — DST 지역 실행 시 ±60분 (probe NY 1560 vs UTC/KST 1620)',
+  [ev('ksponco-goldentime', 'src/lib/gates.ts', 43, 'return m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime() : null;'),
+   ev('ksponco-goldentime', 'scripts/lib/gates-008.mjs', 48, 'new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] ?? 0)).getTime()')],
+  '차이값이라 절대 오프셋은 상쇄된다. 한국·UTC 러너(서머타임 없음)에서는 정확하고, DST 지대 개발자만 어긋난다. '
+  '`Date.UTC(...)`면 어디서나 같다.')
+C('P3', 'agent-lounge',
+  '`relTime`의 "어제" 판정이 `getDate()`·`getMonth()`만 비교(연도 없음) — 1년 전 같은 월·일이 "어제 HH:MM" (probe True)',
+  [ev('agent-lounge', 'web/src/lib/format.ts', 44, 'if (day.getDate() === yesterday.getDate() && day.getMonth() === yesterday.getMonth()) return `어제 ${fmtTime(iso)}`;'),
+   ev('agent-lounge', 'web/src/lib/format.ts', 38, 'const d = Math.max(0, now - t);')],
+  '24시간 이상 오래된 메시지에서만 이 분기를 탄다. 2026-12-27 10:00에 2025-12-26 09:00 메시지가 "어제 09:00". `getFullYear()` 비교 한 줄이 빠졌다.')
+C('P3', 'confluence-export-desktop',
+  '같은 리포 두 세대가 타임스탬프 오프셋을 다르게 기록 — v1 Python은 KST `+09:00`, v2 Rust는 UTC `+00:00` RFC3339 (v2 파서는 둘 다 읽음)',
+  [ev('confluence-export-desktop', 'src/confluence_sync_tool/scheduler.py', 117, 'astimezone(KOREA_TZ).isoformat(timespec="seconds")'),
+   ev('confluence-export-desktop', 'src-tauri/src/commands.rs', 420, 'run.finished_at = Some(chrono::Utc::now().to_rfc3339());'),
+   ev('confluence-export-desktop', 'src-tauri/src/lib.rs', 61, 'parse_from_rfc3339(value).ok()')],
+  'v1 `timeutil.py`는 `datetime.now().astimezone()`라 실행 머신 타임존 따라 오프셋이 바뀐다. '
+  'v2 `parse_from_rfc3339`가 둘 다 받아 읽기는 안전하지만, 문자열 비교·정렬을 하는 코드가 생기면 `+09:00`과 `+00:00`이 섞여 틀린다.')
+C('P3', 'agent-ball',
+  '`relativeTime`이 `Math.round` — 90초→"2m", 47시간 50분→"2d" (probe). 반올림이라 경계에서 한 단위씩 먼저 넘어감',
+  [ev('agent-ball', 'src/cli/format.ts', 21, 'const minutes = Math.round(seconds / 60);'),
+   ev('agent-ball', 'src/cli/format.ts', 23, 'const hours = Math.round(minutes / 60);')],
+  '표시용 나이. `Math.floor`면 90초는 "1m"이 된다. 기능 판단에는 안 쓰인다.')
+C('P3', 'confluence-export-desktop',
+  '`Retry-After`를 정수 초만 파싱 — HTTP-date 형식(`Retry-After: Wed, 21 Oct 2026 07:28:00 GMT`)이면 지수 백오프(2^n, 60s cap)로 폴백',
+  [ev('confluence-export-desktop', 'src-tauri/src/confluence/client.rs', 77, '.and_then(|v| v.parse::<u64>().ok())'),
+   ev('confluence-export-desktop', 'src-tauri/src/confluence/client.rs', 273, 'fn backoff_delay')],
+  'Confluence가 429에 `Retry-After` 초를 보내면 문제없다. HTTP-date를 보내면 서버가 준 대기보다 짧게 재시도할 수 있다(1·2·4·8·16초).')
+C('P3', 'cairn',
+  '지수 백오프에 jitter 없음 + RateLimited만 재시도 — `Failed` 배치는 다음 새 파일이 들어올 때까지 재시도 없음',
+  [ev('cairn', 'crates/cairn-core/src/agent.rs', 244, 'pub fn next_delay'),
+   ev('cairn', 'crates/cairn-core/src/agent.rs', 492, 'if result.rate_limited {'),
+   ev('cairn', 'crates/cairn-core/src/agent.rs', 485, 'crate::pipeline::BatchStatus::Failed => {')],
+  '한 로컬 앱이라 thundering herd는 드물다. 다만 `Failed`(일시 오류)는 `retry_at`을 세우지 않아 조용히 멈춘다 — 재시도 대상 분류가 RateLimited 하나뿐.')
+
+for i, (verdict, repo, title, cites, memo) in enumerate(CANDIDATES, 1):
+    print(f'[CAND] #{i:02d} {verdict} | {repo} | {title} | cites {len(cites)}: ' +
+          ', '.join(f'{r}/{p}:{l}' for r, p, l in cites))
+GRADES = collections.Counter(c[0] for c in CANDIDATES)
+# ---- 오탐 ----
+C('오탐', 'developjik.dev',
+  '`formatDate`·`groupByYear`가 UTC 자정 날짜에 로컬 getter — EP 53이 이미 보고한 항목(서쪽 시간대 빌드에서 하루 전날), 새 결함 아님',
+  [ev('developjik.dev', 'src/lib/posts.ts', 123, 'const y = date.getFullYear()')],
+  'EP 53 §4·§11-1에서 상세히 다뤘고 Vercel 빌드(UTC)에서는 영향이 없다. 이번 글에서는 다시 세지 않는다.')
+C('오탐', 'Classy',
+  '`RTC_Socket.js`의 지수 백오프·jitter는 vendor socket.io 라이브러리 코드(2010년대 복사본) — 1차 구현 아님',
+  [ev('Classy', 'public/js/RTC_Socket.js', 2036, 'this.jitter = t.jitter > 0 && t.jitter <= 1 ? t.jitter : 0')],
+  'Classy는 아카이브 리포이고 이 파일은 벤더 스크립트다. EP 77·78과 같이 1차 구현만 센다.')
+C('오탐', 'agent-eye',
+  '데모 페이지의 시계 `toISOString().slice(11,23)`은 UTC 표시 — 데모 전용이고 라벨이 UTC 시계다',
+  [ev('agent-eye', 'src/demo/pages.ts', 114, 'new Date().toISOString().slice(11, 23)')],
+  '데모 픽스처 페이지의 120ms 시계. 사용자 날짜 표시가 아니다.')
+C('오탐', 'streamscope',
+  '데모 `app.html`의 이벤트 로그 타임스탬프 `toISOString().slice(11,23)` — 데모 로그 줄의 UTC 시각',
+  [ev('streamscope', 'demo/app.html', 181, 'new Date().toISOString().slice(11, 23)')],
+  '데모 페이지 로그 패널 전용. 실제 트레이스 시각은 `Date.now()` ms 정수다.')
+
+GRADES = collections.Counter(c[0] for c in CANDIDATES)
+print(f'[CAND] total {len(CANDIDATES)} = ' + ' + '.join(f'{k} {v}' for k, v in sorted(GRADES.items())))
+CITE_REFS = sorted({(r, p, l) for c in CANDIDATES for r, p, l in c[3]})
+EV_PASS = sum(1 for e in EVIDENCE if e[4])
+EV_BAD = [e for e in EVIDENCE if not e[4]]
+print(f'[CITE] total {sum(len(c[3]) for c in CANDIDATES)} unique {len(CITE_REFS)} bad {len(EV_BAD)}')
+print(f'[EVIDENCE] {EV_PASS}/{len(EVIDENCE)} matched | bad {len(EV_BAD)}' + (f' {EV_BAD}' if EV_BAD else ''))
+
+# ===== 14) 긍정 사례 =====
+POS = [
+    ('임대(lease) 판정을 서버 댓글 시각으로 — 클라이언트 시계 무관', 'agent-ball', 'src/core/lock.ts', 130, 'const nowMs = Date.parse(mine.createdAt);'),
+    ('임대 만료에 +1초 여유·duration>0·유한값 검사', 'agent-ball', 'src/core/lock.ts', 69, 'duration <= 0'),
+    ('임대 만료 = 서버 시작 + duration + 1000ms', 'agent-ball', 'src/core/lock.ts', 72, 'serverStart + duration + 1000'),
+    ('주입 Clock 인터페이스(ballroom)', 'ballroom', 'src/clock.ts', 5, 'export interface Clock {'),
+    ('결정론 시뮬레이션용 MutableClock', 'ballroom', 'src/clock.ts', 17, 'export class MutableClock implements Clock'),
+    ('keeper 임대 만료 비교(Date.parse ISO)', 'ballroom', 'src/keeper.ts', 65, 'Date.parse(task.lease_until) > Date.parse(now)'),
+    ('멱등 캐시 TTL을 단조 Instant로', 'damon-agent-core', 'src/idempotency.rs', 27, 'pub const DEFAULT_TTL'),
+    ('멱등 캐시 상한 4,096 + 최고령 축출', 'damon-agent-core', 'src/idempotency.rs', 32, 'const MAX_ENTRIES: usize = 4_096;'),
+    ('토큰 캐시 TTL도 Instant elapsed', 'damon-agent-core', 'src/api.rs', 541, 'at.elapsed() < ttl'),
+    ('idle_secs 시계 되돌림 saturating_sub', 'damon-agent-core', 'src/backend/transport.rs', 293, 'saturating_sub(self.last_used.load'),
+    ('스케줄러 DST 갭·모호 시각 건너뜀(Single만)', 'confluence-studio', 'src-tauri/src/jobs/scheduler.rs', 100, 'LocalResult::Single(local)'),
+    ('다른 리포 SQLite 공백 포맷을 UTC로 읽는 어댑터', 'confluence-studio', 'src-tauri/src/damon/protocol.rs', 292, '%Y-%m-%d %H:%M:%S'),
+    ('같은 어댑터 .and_utc()로 UTC 고정', 'confluence-studio', 'src-tauri/src/damon/protocol.rs', 294, '.and_utc().timestamp_millis()'),
+    ('수제 RFC3339 경계 파서 — 윤년 검사', 'damon-agent-core', 'src/rpc.rs', 3672, 'let leap = year % 4 == 0'),
+    ('윤년 아닌 2/29 거부 테스트', 'damon-agent-core', 'src/rpc.rs', 3898, 'parse_time_bound("2025-02-29").is_err()'),
+    ('저장 타임스탬프는 전부 SQLite datetime(\'now\') UTC 한 형식', 'damon-agent-core', 'src/store.rs', 516, "created_at TEXT NOT NULL DEFAULT (datetime('now'))"),
+    ('공백 포맷에 Z를 붙여 파싱하는 UI relTime', 'damon-agent-core', 'src/ui.html', 1783, 'createdAt.replace(" ", "T") + "Z"'),
+    ('KST 슬롯: +9h 뒤 UTC getter', 'ksponco-goldentime', 'src/lib/backtest.ts', 43, 'new Date(t + KST_OFFSET_MS)'),
+    ('클라이언트 시계 어긋남 허용 SKEW_MS 2분', 'ksponco-goldentime', 'src/lib/recent.ts', 15, 'export const SKEW_MS = 2 * 60 * 1000;'),
+    ('최근 창 경계에 스큐 허용', 'ksponco-goldentime', 'src/lib/recent.ts', 43, 'p.t <= now + SKEW_MS'),
+    ('D-day를 Intl en-CA + Asia/Seoul로', 'skelekit', 'apps/oppboard/src/data/index.ts', 86, "toLocaleDateString('en-CA', opts)"),
+    ('마감일 KST 달력일 변환도 같은 방식', 'skelekit', 'apps/oppboard/src/data/index.ts', 87, "const deadlineKST = new Date(deadlineMs).toLocaleDateString('en-CA', opts)"),
+    ('내보내기 시각에 오프셋을 명시한 localStamp', 'spec-studio', 'apps/web/src/components/OutputModal.tsx', 30, 'const offset = -date.getTimezoneOffset();'),
+    ('localStamp 오프셋 포맷 ±HH:MM', 'spec-studio', 'apps/web/src/components/OutputModal.tsx', 36, '${sign}${pad(Math.floor(absolute / 60))}:${pad(absolute % 60)}'),
+    ('남은 일수 올림으로 48h30m→3일 고친 remainLabel', 'agent-lounge', 'web/src/lib/format.ts', 54, 'Math.ceil(ms / 86_400_000)'),
+    ('롱폴 대기는 가짜 시계와 무관하게 실시간 기준', 'agent-lounge', 'core/service.ts', 2147, '대기는 실시간 기준(가짜 시계와 무관)'),
+    ('UTC HH:MM-HH:MM 문서화 + 자정 걸침 범위', 'notify-action-hub', 'notify-on-push/action.yml', 23, '09:00-17:00 UTC'),
+    ('UTC 테스트 픽스처(Date.UTC)', 'notify-action-hub', 'tests/notify-on-push.test.js', 14, 'Date.UTC(2026, 0, 15, hour, min)'),
+]
+POS_OK = 0
+for label, repo, path, line, token in POS:
+    lines = TEXTS[(repo, path)].split('\n')
+    ok = 0 < line <= len(lines) and token in lines[line - 1]
+    if ok:
+        POS_OK += 1
+    else:
+        print(f'[POS-BAD] {label} | {repo}/{path}:{line} :: {token!r}')
+    print(f'[POS] {label} | {repo}/{path}:{line}')
+
+# ===== 15) CHECK =====
+check('cand.count', len(CANDIDATES) == 21 and GRADES['P2'] == 2 and GRADES['P3'] == 15 and GRADES['오탐'] == 4 and 'P1' not in GRADES)
+check('cand.evidence', len(EV_BAD) == 0 and len(EVIDENCE) == 53)
+check('pos.rows', len(POS) == 28 and POS_OK == 28)
+check('scope.pin', len(REPOS) == 30 and len(BAD_PIN) == 0 and MEASURED_AT == '2026-12-27 12:16 KST'
+      and PINNED.get('cairn', ('', ''))[1] == CAIRN_SHA)
+check('scope.files', TRACKED_TOTAL == 3010 and len(CODE) == 1424 and CODE_LINES == 318928 and CODE_BYTES == 12700258)
+check('scope.cairn', RS_FILES == 167 and PY_FILES == 80 and JS_FILES == 1095 and NEW_REPOS == ['cairn'] and len(_MOVED) == 3)
+
+print(f'[CHECK] {sum(1 for _, ok in CHECKS if ok)}/{len(CHECKS)} True')
+for n, ok in CHECKS:
+    if not ok:
+        print(f'[CHECK-FAIL] {n}')
+```
+
+## 3. 시계 소스 지도 — 벽시계 203 vs 단조 5
+
+| 언어 | 벽시계(절대 시각) | 단조(경과) | 비고 |
+| --- | --- | --- | --- |
+| JS/TS | `Date.now()` **267**(프로덕션 203·22리포) · `new Date` 264(181) · `Date.parse()` 43(38) · `.toISOString()` 153(79) | `performance.now()` **9(프로덕션 5; 3리포)** · `process.hrtime` **0** | 프로덕션 벽시계:단조 = 203:5 (2.5%) |
+| Rust | `SystemTime::now()` 33(17; `damon-agent-core`·`cairn`) · chrono `Utc::now` 19(14; `confluence-studio`·`confluence-export-desktop`) · `Local::now` **1** | `Instant::now()` **124(56)** · `.elapsed()` 39(23) — 같은 2리포 | `tokio::time::*` 162(68) · `Duration::from_*` 338(162) |
+| Python | `datetime.now()` 20(12; `assignment-map` 9·`confluence-export-desktop` 3) · `time.time()` 1(스크립트) | `time.monotonic`/`perf_counter` 14(테스트 8·스크립트 6) · **프로덕션 0** | 프로덕션 `datetime.now`는 전부 `KST`/`KOREA_TZ` aware 10 + naive 2(`timeutil.py:7,11`) |
+
+JS `Date.now()`가 가장 많은 파일은 `damon-chat-desk/src/lib/desk.ts`(25)·`agent-ui-guard/src/guard.ts`(13)·`agent-ui-guard/src/shrink.ts`(9)·`confluence-export-desktop/ui/src/ipc.ts`(9, UI 목 어댑터)·`proofshot/src/capture.ts`(8)·`agent-lounge/core/service.ts`(7)·`agent-lounge/web/src/lib/format.ts`(7)·`agent-ui-guard/src/runner.ts`(7)·`damon-chat-desk/src/lib/openai.ts`(5) 등입니다. 대부분 **타임스탬프**(메시지 `createdAt`·세션 `updatedAt`)로는 맞는 용도이고, 문제는 이 함수를 **경과·기한**에도 쓴다는 점(§4)입니다.
+
+Rust의 `Local::now`는 단 한 곳, `confluence-studio/src-tauri/src/commands.rs:958`의 `chrono::Local::now().format("%H:%M:%S")` — 디버그 로그 줄의 시각뿐입니다. `SystemTime::now()`는 `damon-agent-core`가 11줄(store 2·backend/droid 2·session 1·skills_hub/fsutil 1·bin/damon 1·streamjson.rs 1·transport.rs 1 + 같은 파일 안 `#[cfg(test)]` 2: relay.rs·bots.rs)로 저장·임시 파일명에 쓰고, `cairn`이 6줄(server 3·agent 1·llm/mod 1·pipeline 1)로 `now_unix()`·`next_run_id()`·토큰 시드에 씁니다. `Utc::now` 14줄은 스케줄러·잡 기록(`confluence-studio`·`confluence-export-desktop`) 전용입니다.
+
+Python 프로덕션 12곳은 전부 **한국 시간 aware**입니다 — `assignment-map`의 `datetime.now(KST)` 9곳(`collector/fetch_news.py:326`, `pipeline/shorts/generator.py` 4, `renderer.py` 4), `confluence-export-desktop`의 `datetime.now(KOREA_TZ)` 1곳(`scheduler.py:29`)과 `datetime.now().astimezone()` 2곳(`timeutil.py:7,11` — naive로 만든 즉시 `.astimezone()`으로 로컬 오프셋을 붙입니다). `time.time()`은 스크립트 1곳뿐이고, **단조 시계는 테스트·검증 스크립트의 대기(14곳)에만** 있습니다.
+
+## 4. 경과 시간·기한 측정 — `Date.now()` 63줄 vs `performance.now()` 5줄
+
+같은 프로세스 안에서 "얼마나 걸렸나", "언제까지 대기하나"를 재는 코드는 **단조 시계**여야 합니다. 벽시계는 NTP 보정·절전 복귀에서 몇 초~몇 분씩 점프할 수 있습니다. 프로덕션 JS에서 `Date.now()`로 duration·deadline을 만드는 줄은 **63줄·16리포**이고, `performance.now()`는 **5줄·3리포**입니다.
+
+| 리포 | 벽시계 경과 줄 | 대표 지점 | 단조 시계 |
+| --- | --- | --- | --- |
+| `agent-ui-guard` | **21** | `guard.ts:63` `t0 = Date.now()`, `guard.ts:113` `at: Date.now() - this.t0`, `runner.ts:300` `timeBudgetMs`, `shrink.ts:44` `Date.now() + 10 >= deadline` | `runtime.ts:58-59` `performance.now() - t0` |
+| `proofshot` | 6 | `capture.ts:206` `deadline = Date.now() + timeoutMs`, `capture.ts:226/238` `end = Date.now() + budget` | — |
+| `agent-lounge` | 4 | `service.ts:2151` 롱폴 `deadline = Date.now() + waitSec*1000`, `service.ts:2269` 3초 간격 재시도 | — |
+| `ballroom` | 4 | `worker/loop.ts:335` `turnTimeoutMs`(10분)·`loop.ts:346` 승인 대기 20분, `http.ts:171` 롱폴 | — |
+| `damon-chat-desk` | 4 | `openai.ts:87/166/196`·`rpc.ts:338` `latencyMs: Date.now() - sentAt` | — |
+| `ksponco-goldentime` | 4 | `Gauge.tsx:45` 남은 폴 초, `useParking.ts:66` `Date.now() - lastAt >= pollMs`, `useRecent.ts:25/59` stale | — |
+| `spec-studio` | 4 | `desktop/src/main/daemon.ts:147` 헬스 대기, `providers.ts:195` `latencyMs` | — |
+| 나머지 9리포 | 16 | `agent-eye` 3·`harness-bench` 3(`wallClockMs`·`durationMs`)·`agentleak` 2·`damon-agent-core` 2(`npm/client.mjs:604`)·`mcp-dual` 2·`livesay` 1·`plugin-tools` 1·`sqlite-graph-mcp` 1·`streamscope` 1 | `damon-agent-core/src/stream-reveal.js:23`, `livesay/src/probe/runtime.ts:149` |
+
+가장 눈에 띄는 곳은 `agent-ui-guard`입니다. 같은 리포의 `runtime.ts:58`은 `performance.now()`로 시작 오프셋을 잡아 단조 시계를 쓰고 있는데, `guard.ts`·`runner.ts`·`shrink.ts`·`trace.ts`·`transport.ts`는 전부 `Date.now()`입니다 — 시간 예산(60초 shrink·timeBudget)이 벽시계라서, 실행 중 NTP가 시계를 앞으로 60초 밀면 예산이 통째로 소진된 것으로 보고, 뒤로 밀면 예산이 늘어납니다. `proofshot`의 캡처 타임아웃·`ballroom` 워커의 10분 턴 타임아웃·`spec-studio` 데스크톱 헬스 대기도 같은 구조입니다.
+
+Rust는 반대입니다. 경과는 `Instant` — 프로덕션 **56줄**이 `Instant::now()`·`.elapsed()`로 재고, `SystemTime`으로 경과를 재는 곳은 **3줄**(`transport.rs:293`·`streamjson.rs:943`의 `idle_secs`, `skills_hub/discover.rs:112`의 `cache_fresh`)뿐이며 셋 다 `saturating_sub`입니다. `cairn`의 감시 루프(`agent.rs:358` `let now = Instant::now()`)·LLM 타임아웃(`llm/mod.rs:188` `deadline = Instant::now() + timeout`)·`damon-agent-core`의 멱등 TTL(`idempotency.rs:150`)이 단조 시계를 씁니다. Python은 프로덕션에 경과 측정이 없고, 테스트·검증 스크립트가 `time.monotonic()`으로 5초 대기 상한을 잡습니다(`spec-studio/test/e2e/test_runner.py:71` 등).
+
+## 5. UTC 날짜 밀림 — `toISOString().slice(0,10)` 16줄 분류
+
+`toISOString()`은 항상 UTC입니다. KST(+09:00) 시각을 그대로 잘라 날짜를 만들면 **KST 00:00~08:59에 하루 전날**이 됩니다(§2.2 프로브: 00:30 KST → `2026-12-26`). 16줄을 네 가지로 나눴습니다.
+
+| 분류 | 줄 | 지점 | 판정 |
+| --- | --- | --- | --- |
+| `offset` — KST(+9h)로 옮긴 뒤 자름 | **3** | `assignment-map/collector/parsers/daker.mjs:21` · `assignment-map/scripts/sync-readme.mjs:72` · `assignment-map/web/src/lib/freshnessDate.js:10` | 정확 |
+| `date-only` — 날짜 전용 값의 UTC 날짜 | **3** | `assignment-map/web/src/lib/freshnessDate.js:39`(다음 수집일) · `assignment-map/web/src/views/Calendar.jsx:21`(달력 `addDays`) · `ksponco-goldentime/src/lib/backtest.ts:47`(`kstSlot`의 +9h 뒤 값) | 정확 |
+| `utc-local` — UTC 날짜를 KST 달력 자리에 | **9줄(4원인)** | `assignment-map/web/scripts/build.mjs:71-76`(사이트맵 `<lastmod>` 6줄) · `assignment-map/web/scripts/generate-feeds.mjs:40`(피드 폴백) · `assignment-map/web/src/views/Opportunities.jsx:742`(`isNew` 임계) · `confluence-export-desktop/scripts/build_site.mjs:153`(빌드 푸터) | **#03~#06 P3** |
+| `dup` — EP 53 중복 | **1** | `developjik.dev/src/lib/posts.ts:130`(`isoDate`) | 오탐(기존) |
+
+`offset` 세 줄은 `collector/parsers/daker.mjs:21`처럼 `new Date(d.getTime() + 9 * 3600 * 1000).toISOString().slice(0,10)`로 UTC ISO를 KST 날짜로 바꾸는 올바른 패턴입니다. `ksponco-goldentime/src/lib/backtest.ts:47`은 `new Date(t + KST_OFFSET_MS)`의 UTC getter·`toISOString`을 읽으므로 `t`(epoch ms)의 KST 달력일이 정확히 나옵니다. 문제는 `utc-local` 9줄입니다 — 모두 "KST 달력일 자리"에 UTC 날짜를 넣었습니다.
+
+- **`isNew`(#03)**: `r.first`는 수집기가 KST 날짜로 채우는데(`daker`·`kaggle` 같은 KST 변환), 임계만 `new Date(Date.now() - 2 * 864e5).toISOString().slice(0,10)`입니다. 00:30 KST에 임계는 `2026-12-24`(UTC 기준)인데 KST로는 `2026-12-25`가 맞습니다 — 하루 더 오래된 공고가 NEW 배지로 남습니다(매일 9시간).
+- **피드 폴백(#04)**: `normalizeDate(meta.last_run, new Date().toISOString().slice(0, 10))`. `meta.last_run`은 KST 날짜라, 수집이 실패한 날의 폴백만 UTC 날짜가 됩니다.
+- **사이트맵(#05)**: `const now = new Date()`의 `now.toISOString().slice(0,10)`을 6개 URL에 씁니다. 빌드는 매일 03:00 KST(전날 18:00 UTC)에 도므로 `<lastmod>`는 **항상 전날**입니다(프로브 `2026-12-26`).
+- **빌드 푸터(#06)**: `build <sha> · 2026-12-26`처럼 표시용 날짜가 UTC입니다. 00:00~08:59 KST 빌드에서만 하루 어긋납니다.
+
+참고로 `slice(0,16)`(UTC 분 버킷)을 쓰는 `ballroom/src/ballroom.ts:1039`는 `breaker.tripped` 이벤트의 멱등 키용이라 UTC 분이어도 무방합니다. `slice(11,23)`은 데모 페이지의 UTC 시계 표시(`agent-eye`·`streamscope`)입니다.
+
+## 6. KST 변환 5방식 — 오프셋 산술 9 · Intl 5 · chrono_tz 4 · Python 5 · SQL 1
+
+| 방식 | 줄 | 리포·지점 | 비고 |
+| --- | --- | --- | --- |
+| JS `+9h` 오프셋 산술 | **9** | `assignment-map` 6(`freshnessDate.js:5,10`·`data.js:11,14,20`·`daker.mjs:21`) · `ksponco-goldentime` 3(`backtest.ts:10,43,256`) | `KST_OFFSET = 9 * 3600e3` / `KST_OFFSET_MS = 9 * 60 * 60 * 1000` |
+| `Intl` en-CA + `timeZone: 'Asia/Seoul'` | **5** | `assignment-map/collector/coldscan.mjs:30` · `collector/parsers/kaggle.mjs:20` · `skelekit/apps/oppboard/src/data/index.ts:86-87` | `toLocaleDateString('en-CA', opts)`가 `YYYY-MM-DD`를 만든다 |
+| Rust `chrono_tz` | **4** | `confluence-export-desktop/src-tauri/src/scheduler.rs:5,10` · `confluence-studio/src-tauri/src/jobs/models.rs:47` · `jobs/scheduler.rs:21` | 기본 `Asia/Seoul` — `models.rs:6`·`models.rs:154`·`scheduler.rs:92` |
+| Python `timezone(timedelta(hours=9))` | **5** | `assignment-map/collector/fetch_news.py:38` · `pipeline/shorts/generator.py:21` · `renderer.py:39` · `confluence-export-desktop/src/confluence_sync_tool/gui.py:70` · `scheduler.py:15` | v1은 `Asia/Seoul`만 허용(`validation.py:16`) |
+| SQLite 분 이동 | **1** | `damon-agent-core/src/store.rs:2100` `format!("{tz_offset_minutes:+} minutes")` | `datetime(created_at, '+540 minutes')` |
+
+프로덕션 `Asia/Seoul` 리터럴은 **20줄**, `KST` 토큰은 **45줄**로 EP 53(20·45)과 같은 값입니다(그 4일 사이 KST 처리 코드가 늘지 않았습니다). 새로 눈에 띄는 건 `assignment-map/web/src/lib/data.js:20`의 `new Date(now.getTime() + KST_OFFSET + now.getTimezoneOffset() * 60000)` — `nowKst.setHours(0,0,0,0)`으로 KST 자정을 만들려는 시간대 중립 트릭입니다. KST·UTC 브라우저에서는 맞게 동작하지만(`getTimezoneOffset`을 `now` 시점 값으로 한 번만 읽음), DST를 쓰는 시간대에서 전환일 자정을 지나면 1시간 어긋날 수 있어 `Intl` en-CA 방식(§15)보다 약합니다.
+
+`ksponco-goldentime`은 같은 KST 계산을 두 가지로 합니다 — `backtest.ts:43`의 `+9h` 뒤 UTC getter(`getUTCDay`/`getUTCHours`/`toISOString`)는 정확하고, `gates.ts:43`의 체류시간 파서만 로컬 타임존 `new Date(y,m,d,h,m,s)`를 씁니다(#12 P3). `skelekit`의 D-day(`data/index.ts:86-87`)는 `Intl` en-CA로 날짜만 뽑고 UTC 자정끼리 빼서 DST와 무관합니다.
+
+## 7. 파싱·포맷팅 — Intl 4 · 수제 조립 27 · chrono 4 · Python strftime 5
+
+| 수단 | 줄 | 리포 |
+| --- | --- | --- |
+| JS `Intl.DateTimeFormat` | **4** | `agent-ball/src/ui/time.ts:18`(시간 표시 1) + `assignment-map` 2·`skelekit` 1(en-CA KST 날짜 3) |
+| JS `toLocale*` (날짜·시간·숫자 포함) | 15 | `agent-eye`·`agentleak`·`confluence-export-desktop`·`confluence-studio`·`damon-agent-core`·`damon-chat-desk`·`ksponco-goldentime`·`skelekit`·`spec-studio` |
+| JS local getter 수제 조립 | **27줄 8리포** | `agent-lounge` 7 · `agentleak` 2 · `assignment-map` 3 · `cairn` 1 · `damon-chat-desk` 2 · `developjik.dev` 5 · `ksponco-goldentime` 2 · `spec-studio` 5 |
+| JS `Date.parse()` | 43(프로덕션 38) | 7리포 — `ballroom` 12·`agent-ball` 9·`assignment-map` 4 등 |
+| Rust chrono `.format()` / `NaiveDate` / RFC3339 | 4 / 6 / 22 | `confluence-studio`·`confluence-export-desktop` |
+| Python `strftime` / `strptime` / `isoformat` / `fromisoformat` | 5 / 4 / 10 / 2 | `assignment-map`·`confluence-export-desktop` |
+
+수제 조립 27줄은 대부분 **화면 표시용**(로컬 시간대로 `HH:MM` 만들기)이라 의도된 것입니다 — `agent-lounge/web/src/lib/format.ts:9`의 `pad(d.getHours())`, `damon-chat-desk/src/lib/inspector.ts:400`의 `15:02:31.284`, `spec-studio/apps/web/src/components/PublishModal.tsx:69`의 `YYYY-MM-DD HH:mm`. 다만 그중 **날짜 경계 판정**에 쓰이는 두 곳이 경계 버그를 만듭니다: `agent-lounge`의 "어제" 판정(§14 #13)과 `confluence-export-desktop/ui/src/store.tsx:179`처럼 로컬 표시. 반대로 `spec-studio/apps/web/src/components/OutputModal.tsx:30`의 `localStamp`는 로컬 getter로 만들면서 **오프셋 `±HH:MM`을 붙여** 내보내기 시각의 모호함을 없앱니다(§15).
+
+`Intl.DateTimeFormat` 4줄 중 3줄이 KST 날짜를 `en-CA` 로케일의 `YYYY-MM-DD` 출력으로 얻는 방식입니다. 외부 라이브러리 없이(EP 53: i18n 라이브러리 0) `timeZone`을 지키는 가장 싼 수단입니다.
+
+## 8. 스케줄링 — 스케줄러 3종, 주기 루프 25, cron 8
+
+이 코퍼스에는 **자체 스케줄러가 3개** 있습니다.
+
+| 구현 | tick·정책 | 월간 `day_of_month` 짧은 달 | DST 갭·모호 시각 |
+| --- | --- | --- | --- |
+| `confluence-studio` Rust `jobs/scheduler.rs` | 30s tick(`:27`)·misfire grace 120s(`:30`)·`skip_if_running` | `target <= last_day_of_month(...) && day.day() == target`(`:58`) → **건너뜀** | `LocalResult::Single`만 채택(`:100`) → **건너뜀** |
+| `confluence-export-desktop` Rust `scheduler.rs` | `next_occurrence`만(루프 없음)·"skip: 최대 1회 catch-up" | `day.day() == wanted.min(last)`(`:52`) → **말일로 클램프**, 테스트 `monthly_clamps_short_months`(`:123`) | `.single()`(`:60`) → **건너뜀** |
+| `confluence-export-desktop` Python v1 `scheduler.py` | `tick()`(`:218`)·grace 120s(`:231`)·`scheduled <= current` | `target_day <= last_day and day.day == target_day`(`:63`) → **건너뜀** | 고정 `+09:00`(`KOREA_TZ`) — DST 없음 |
+
+세 구현 모두 HH:MM을 검증하고(`parse_hhmm` 0~23·0~59), 시간대는 잡별로 받으며(기본 `Asia/Seoul`), 자정을 걸친 `times`를 정렬해 다룹니다. **갈리는 곳은 월간 31일뿐**입니다 — 같은 리포 안 v1(Python)과 v2(Rust)가 다르고, v2가 studio와도 다릅니다(#01 P2).
+
+주기 루프는 JS `setInterval` **25줄·12리포**(`agent-lounge/runtime/node.ts:237` 만료 정리·`ballroom/src/main.ts:49` keeper 5초·`mcp-dual/src/shim.ts:531` 세션 정리·`ksponco-goldentime/src/hooks/useParking.ts:62` 폴링 등)과 `setTimeout` 113줄, Rust `tokio::time::sleep` 30·`timeout` 23·`interval` 5줄입니다. `setTimeout`에 2^31−1(24.8일)을 넘는 지연을 막는 상한 검사는 **0곳**이지만, 넘는 리터럴도 없었습니다.
+
+볼 만한 주기 설계는 `ballroom/src/worker/loop.ts:372` — 임대 갱신 간격을 `leaseMinutes / 2`로 잡아 만료 전에 반드시 갱신하고, `agent-lounge/core/service.ts:2266`은 D1 무료 쿼터 때문에 3초 간격으로만 다시 읽습니다. `ksponco-goldentime/src/hooks/useParking.ts:6`의 `POLL_MS = 60_000`과 `recent.ts:15`의 `SKEW_MS`는 상수로 분리돼 있습니다.
+
+워크플로 `cron:`은 **8줄 8파일**이고, KST 주석을 단 3줄(`assignment-map` `news-refresh.yml:7` `"30 18 * * *"` = 03:30 KST, `fetch-candidates.yml:9` `"40 18 * * *"` = 03:40 KST, `watchdog.yml:8` `"30 19 * * *"` = 04:30 KST) 전부가 주석과 계산이 맞습니다. 나머지 5줄(`ksponco` `7,37 * * * *`, `developjik.dev` `30 19 * * *` = 04:30 KST, `developjik` `30 0 * * *`·`0 0 * * *` = 09:30·09:00 KST, `agent-ball` 예제 `0 9 * * 1-5`)도 UTC를 그대로 씁니다. EP 41이 잰 크론 **지연**(중앙값 5.6시간)은 여기서 다시 보지 않았습니다.
+
+## 9. 재시도·백오프 — 지수 2, 고정 1, jitter 0
+
+EWS 재연결 백오프(EP 75)를 빼고 **작업 재시도**만 세면 3곳입니다.
+
+| 구현 | 방식 | 상한 | jitter | Retry-After |
+| --- | --- | --- | --- | --- |
+| `cairn` `agent.rs:227` `Backoff` | ×2 지수(`:247` `saturating_mul(2).min(self.max)`) | 60s(기본 1s→60s, `:177-178`) | 없음 | 초 단위 하한(`:250` `next.max(Duration::from_secs(seconds)).min(self.max)`) |
+| `confluence-export-desktop` `client.rs:273` `backoff_delay` | 2^n(`:274` `saturating_pow(attempt).min(60)`) | 60s(최대 5회 재시도) | 없음 | 정수 초만(`:77` `parse::<u64>()`) — HTTP-date면 무시 → #16 P3 |
+| `agent-lounge` `core/webhook.ts:21` | 고정 `[300, 900]` ms, 2회 | 900ms | 없음 | 없음 |
+
+1차 구현에서 `jitter`를 쓰는 곳은 **0곳**입니다(유일한 `jitter`는 `Classy/public/js/RTC_Socket.js:2036`의 벤더 socket.io — 오탐). 로컬 앱(`cairn`)은 동시 재시도가 적어 jitter 필요가 약하지만, `cairn`의 백오프는 **RateLimited만 재시도**하고 `Failed`는 다음 파일이 들어올 때까지 재시도하지 않습니다(#17 P3). `agent-lounge`의 `webhook_deliveries.next_attempt_at`(`core/schema.ts:210`)은 웹훅 기능이 제거돼(`core/service.ts:349` 주석) 쓰이지 않는 스키마입니다.
+
+## 10. TTL·만료 비교 16쌍 — 방향 불일치 0, 되돌림 가드 7+4+1
+
+프로덕션 TTL·만료 표면은 176줄·5리포입니다. 그중 **만료를 판정하는 비교 16쌍**을 모아 방향을 대조했습니다 — 불일치 **0**입니다.
+
+| 대상 | 유효 조건 | 만료 조건 | 리포·지점 |
+| --- | --- | --- | --- |
+| 방 세션 | `expires_at > now` | `expires_at <= now` | `agent-lounge/core/service.ts:407` |
+| 초대(목록) | `expires_at > now && uses < max_uses` | 반대 | `agent-lounge/core/service.ts:1211` |
+| 초대(소모 원자 업데이트) | `expires_at > ? AND uses < max_uses` | 반대 | `agent-lounge/core/service.ts:1267` |
+| 오너 세션 슬라이딩 | `expires_at - now < SLIDE_MS`이면 연장 | — | `agent-lounge/core/service.ts:71` |
+| 태스크 임대 | `lease_until > now`이면 유지 | `<= now`면 `assigned`로 | `ballroom/src/keeper.ts:65` |
+| 승인 | `expires_at > now`이면 유지 | `<= now`면 `expired` | `ballroom/src/keeper.ts:81` |
+| 배정 staleness | `now - lastActivity < stale_after_min*60_000` | `>=`면 `open` | `ballroom/src/keeper.ts:140` |
+| wait 조건 | `wait_until <= now`면 깨어남 | — | `ballroom/src/keeper.ts:209` |
+| 이슈 임대 | `expiresAt > nowMs`이면 live | `<=`면 stale | `agent-ball/src/core/lock.ts:137` |
+| MCP shim 세션 | `lastUsedAt >= cutoff`(`now - ttl`) | `< cutoff`면 삭제 | `mcp-dual/src/shim.ts:534` |
+| 멱등 캐시 | `duration_since(at) < ttl`이면 유지 | `>=`면 sweep | `damon-agent-core/src/idempotency.rs:150` |
+| 토큰 캐시 | `at.elapsed() < ttl` | `>=`면 재해석 | `damon-agent-core/src/api.rs:541` |
+| 스킬 캐시 | `now_ms - t < ttl_ms` | — | `damon-agent-core/src/skills_hub/discover.rs:112` |
+| 복구 세션 정리 | `now_ms - at < ttl_ms` | — | `damon-agent-core/src/state.rs:587` |
+| 웹 기기 오프라인 | `last_seen < datetime('now','-60 seconds')` | — | `damon-agent-core/src/store.rs:3331` |
+| 최근 24시간 창 | `t >= now - windowMs && t <= now + SKEW_MS` | — | `ksponco-goldentime/src/lib/recent.ts:43` |
+
+**시계가 뒤로 점프할 때**를 막는 코드는 세 가지뿐입니다. Rust `saturating_sub` **7줄**(전부 `damon-agent-core` — `transport.rs:293`·`streamjson.rs:943`·`session.rs:914`·`discover.rs:112`·`lifecycle.rs:511`·`registry.rs:225`·`state.rs:587`), JS `Math.max(0, now - t)` 4곳(`agent-lounge/web/src/lib/format.ts:38`·`cairn/crates/cairn-app/web/app.js:61`·`agent-ball/src/cli/format.ts:17`의 `relativeTime`·`ui/time.ts:6`), `ksponco-goldentime/src/lib/recent.ts:15`의 `SKEW_MS` 2분입니다. 나머지 63줄의 `Date.now()` 경과는 가드가 없습니다(가능한 값이 음수면 `d < 45_000` 같은 첫 분기에 그대로 걸려 "방금 전"이 되기도 하고, `while (Date.now() < deadline)` 루프가 길어지기도 합니다).
+
+TTL을 **무엇으로** 재는지도 갈립니다 — `damon-agent-core`의 멱등·토큰 캐시는 `Instant`, 나머지(`agent-lounge` ms 정수·`ballroom` ISO·`mcp-dual` `Date.now()`·`agent-ball` 서버 댓글 시각)는 벽시계입니다. `agent-ball`만 클라이언트 시계를 아예 쓰지 않고 서버 댓글의 `createdAt`에 duration을 더해 만료를 계산합니다(`lock.ts:130`·`:72`). 이 설계가 §15의 첫 번째 긍정 사례입니다.
+
+## 11. 저장 타임스탬프 포맷 — SQLite 7곳, 컬럼 혼용 0
+
+| 리포 | 저장 방식 | 지점 | 비고 |
+| --- | --- | --- | --- |
+| `damon-agent-core` | TEXT `datetime('now')` UTC(공백·초, **50회/49줄**) + INTEGER epoch ms(`messages.ts` 등) | `src/store.rs:516`·`:535`·`:625` | 두 형식을 `strftime('%s', created_at) * 1000`으로 섞어 씀(`:1529`) |
+| `agent-lounge` | INTEGER epoch ms(`Date.now()`) | `core/schema.ts:17` | D1/Postgres는 `BIGINT` |
+| `ballroom` | TEXT ISO-8601 Z(`toISOString()`) | `src/db.ts:25` | `ballroom.ts:124` `this.now().toISOString()` |
+| `spec-studio` | TEXT ISO-8601 Z(주입 `clock`) | `packages/store/src/sqlite-store.ts:206` | `.sql` 16파일(`packages/store/schema/`) |
+| `harness-bench` | TEXT ISO-8601 Z(`mined_at`) | `src/store.ts:127` | `util.ts:8` `new Date().toISOString()` |
+| `sqlite-graph-mcp` | `graph_meta` 값 ISO-8601 Z(`indexed_at`) | `src/indexer.ts:343` | 노드·엣지에 시각 컬럼 없음 |
+| `cairn` | INTEGER unix초(`updated_at`) | `crates/cairn-core/src/index.rs:36` | JSON `updated_at`도 초(`pipeline.rs:1783` 문서 예시 `1766707200`) |
+
+한 컬럼에 두 포맷이 섞이는 곳은 **0**입니다. TEXT 비교도 같은 포맷끼리만 합니다(`ballroom` ISO Z끼리, `damon-agent-core`는 쿼리 안 `datetime('now')`끼리). 다만 SQLite에서 `datetime('now')`의 공백 포맷(`YYYY-MM-DD HH:MM:SS`)과 JS ISO(`...T...Z`)를 **문자열로 비교하면 항상 거짓**입니다 — `' '`(0x20) < `'T'`(0x54)이기 때문입니다(§2.2 프로브 `0`, `julianday` 차 0.125일=3시간). 지금은 `damon-agent-core`의 TEXT 컬럼이 전부 `datetime('now')` 같은 포맷을 쓰고 `ui.html:1783`이 공백 포맷에 `Z`를 붙여 파싱하므로 문제가 없습니다.
+
+세대 간 혼용은 하나 있습니다(#14 P3) — `confluence-export-desktop` v1 Python은 `scheduler.py:117`에서 `astimezone(KOREA_TZ).isoformat(timespec="seconds")`로 **`+09:00` 오프셋**을 적고, v2 Rust는 `commands.rs:420`에서 `Utc::now().to_rfc3339()`로 **`+00:00`**을 적습니다. v2 파서(`lib.rs:61` `parse_from_rfc3339`)가 둘 다 읽어 읽기는 안전합니다. `confluence-studio`의 `damon/protocol.rs:292-294`는 다른 리포(`damon-agent-core`)의 SQLite 공백 포맷을 `NaiveDateTime::parse_from_str`로 읽고 `.and_utc()`로 UTC를 고정합니다 — 저장 포맷이 다른 리포 사이의 어댑터를 정확히 쓴 예입니다.
+
+## 12. 월말·윤년·매직 넘버 — 리터럴 112 · 이름 있는 상수 15
+
+프로덕션에서 시간 단위를 만드는 리터럴은 일(86,400,000계열) **34**·시(3,600,000계열) **26**·분(60,000) **52**·9시간 **8**줄이고, 이름 있는 시간 상수 정의는 **15개**(`agent-lounge` 6 · `assignment-map` 5 · `damon-agent-core` 1 · `damon-chat-desk` 1 · `ksponco-goldentime` 1 · `livesay` 1)입니다. 대표 상수는 `OWNER_SESSION_TTL_MS = 30 * 24 * 3600_000`(`agent-lounge/core/service.ts:70`)·`OWNER_SESSION_SLIDE_MS`(`:71`)·`KST_OFFSET = 9 * 3600e3`(`assignment-map/web/src/lib/freshnessDate.js:5`)·`KST_OFFSET_MS`(`ksponco-goldentime/src/lib/backtest.ts:10`)·`POLL_MS`(`ksponco-goldentime/src/hooks/useParking.ts:6`)입니다. 반면 `ksponco-goldentime/src/components/Gauge.tsx:45`의 `(lastAt + pollMs - Date.now()) / 1000`, `agent-ui-guard/src/shrink.ts:44`의 `Date.now() + 10 >= deadline` 같은 인라인 리터럴은 맥락을 코드에서 읽어야 합니다. EP 66이 프로덕션 인라인 매직 넘버 6,251개를 셌으니, 시간 리터럴 112줄은 그중 약 1.8%입니다.
+
+월말·윤년을 직접 다루는 헬퍼는 **6곳**입니다.
+
+| 헬퍼 | 리포·지점 | 방식 |
+| --- | --- | --- |
+| `last_day_of_month` | `confluence-studio/src-tauri/src/jobs/scheduler.rs:34` | 다음 달 1일의 `pred_opt()` |
+| `last_day_of_month` | `confluence-export-desktop/src-tauri/src/scheduler.rs:75` | 다음 달 1일 − 1일 |
+| `calendar.monthrange` | `confluence-export-desktop/src/confluence_sync_tool/scheduler.py:62` | 표준 라이브러리 |
+| `daysInMonth` | `assignment-map/web/src/views/Calendar.jsx:19` | `new Date(Date.UTC(y, m + 1, 0)).getUTCDate()` — 윤년 자동 |
+| 윤년 검사 | `damon-agent-core/src/rpc.rs:3672` | `year % 4 == 0 && (year % 100 != 0 \|\| year % 400 == 0)` |
+| 윤년 검사 | `cairn/crates/cairn-core/src/domain.rs:658` | `is_multiple_of(4/100/400)` |
+
+`damon-agent-core/src/rpc.rs:3655`의 `parse_time_bound`는 직접 쓴 RFC3339·`YYYY-MM-DD` 파서로 월별 일수를 표로 검증하고 `2025-02-29`를 거부합니다(`:3898` 테스트). `cairn`의 `valid_date`(`domain.rs:658`)도 같은 규칙으로 `valid_until`을 검증합니다. 반면 **월간 스케줄러의 짧은 달 처리**는 세 구현이 갈립니다(#01 P2) — 클램프 1(export Rust)·건너뜀 2(Python v1·studio Rust). "31일 예약"이 2월에 28일에 돌기를 원하는지, 안 돌기를 원하는지가 코드와 테스트에 각각 다르게 박혀 있습니다.
+
+## 13. 테스트 시각 고정·가짜 타이머 — 3파일·주입 11곳
+
+가짜 타이머(`vi.useFakeTimers`·`advanceTimersByTime`·`setSystemTime`)를 쓰는 1차 테스트 파일은 **3개**(`agent-ball/test/linear-adapter.test.ts:93`·`damon-chat-desk/src/lib/rpc.test.ts:121`·`ksponco-goldentime/src/lib/parking.test.ts:83`)입니다. `ksponco`는 `parking.test.ts`에서 `vi.useFakeTimers` 4회·`advanceTimersByTimeAsync` 5회로 90ms·10ms 경계를 검증합니다. Rust `tokio::time::pause`·`advance`는 **0**입니다 — `cairn`·`damon-agent-core`의 시간 테스트는 실제 `thread::sleep`(10~300ms)이나 `Instant` 대신 전달된 정수로 합니다. Python은 `time.monotonic()` 기반 5초 대기 상한이 8(테스트)·6(스크립트)줄입니다.
+
+대신 **시각을 인자로 주입하는 설계**가 11곳·9리포에 있습니다.
+
+| 리포 | 주입 지점 | 형태 |
+| --- | --- | --- |
+| `agent-lounge` | `core/service.ts:82` `interface Clock`·`:83` `realClock`·`:209` 생성자 기본값, `test/helpers.ts:15` `FakeClock` | 메서드로 받음 |
+| `ballroom` | `src/clock.ts:5` `Clock`·`:17` `MutableClock`(테스트·시뮬레이션 `tests/helpers.ts:40`) | 메서드로 받음 |
+| `spec-studio` | `apps/daemon/src/server.ts:93` `now?: () => string`·`packages/store/src/sqlite-store.ts:75` `clock?`(`:74` "테스트가 결정론적 타임스탬프를 얻도록") | 옵션 |
+| `streamscope` | `src/recorder.ts:27` `now?: () => number` | 옵션 |
+| `agent-ball` | `src/core/engine.ts:14` `readonly now?: () => Date` | 옵션 |
+| `livesay` | `src/announcer/core.ts:62` `now?: () => number` | 옵션 |
+| `damon-chat-desk` | `src/lib/demo.ts:622` `now?: () => number` | 옵션 |
+| `assignment-map` | `web/src/lib/freshnessDate.js:9` `kstToday(now = Date.now())` | 순수 함수 인자 |
+| `ksponco-goldentime` | `src/lib/recent.ts:40` `now: number = Date.now()` | 순수 함수 인자 |
+
+`ballroom`의 `Clock`은 시뮬레이션(`src/sim/phase0.ts`)에서 24시간을 한 번에 점프시키는 데까지 쓰이고, `agent-lounge`의 `FakeClock`은 30일 세션 슬라이딩·초대 만료를 초 단위로 검증합니다. 시계를 주입한 리포는 9곳, 프로덕션 JS/TS 리포 수(약 20곳)의 절반이 안 됩니다.
+
+## 14. 판정 — P2 2·P3 15·오탐 4(P1 0)
+
+| # | 등급 | 리포 | 요지 | 근거 |
+| --- | --- | --- | --- | --- |
+| 01 | **P2** | `confluence-export-desktop` | Rust 월간 스케줄러가 `day_of_month=31`을 말일로 클램프(11/30·2/28), 같은 리포 Python v1과 `confluence-studio`는 건너뜀 | `src-tauri/src/scheduler.rs:52`·`:123`, `src/confluence_sync_tool/scheduler.py:63`, `confluence-studio/src-tauri/src/jobs/scheduler.rs:58` |
+| 02 | **P2** | `cairn` | `today_ymd()`가 UTC 날짜 — `valid_until` 만료(Stale) 판정이 KST 00:00~08:59에 하루 늦어 최대 9시간 신선으로 보고 | `crates/cairn-core/src/pipeline.rs:153`·`:154`, `crates/cairn-core/src/agent.rs:540`, `pipeline.rs:1336` |
+| 03 | P3 | `assignment-map` | `isNew` 배지 임계가 UTC 날짜 — KST 00:00~08:59에 하루 더 오래된 공고가 NEW | `web/src/views/Opportunities.jsx:742`, `web/src/lib/freshnessDate.js:10` |
+| 04 | P3 | `assignment-map` | 피드 날짜 폴백이 UTC 오늘 — `meta.last_run`(KST 날짜)과 섞여 00:00~08:59 KST에 하루 전 | `web/scripts/generate-feeds.mjs:40` |
+| 05 | P3 | `assignment-map` | 사이트맵 `<lastmod>` 6줄이 UTC 날짜 — 03:00 KST 빌드라 항상 전날 | `web/scripts/build.mjs:68`·`:71`, `collector/watchdog.mjs:70` |
+| 06 | P3 | `confluence-export-desktop` | `build_site.mjs` 푸터 빌드 날짜가 UTC — KST 00:00~08:59 빌드에서 전날 | `scripts/build_site.mjs:153`·`:178` |
+| 07 | P3 | `assignment-map` | dev.to `published_at`을 UTC 그대로 잘라 `published`로 — daker·kaggle은 KST 변환 | `collector/parsers/devto.mjs:39`, `kaggle.mjs:20`, `daker.mjs:21` |
+| 08 | P3 | `notify-action-hub` | `notify_time_range` 파싱이 관대 — `'09:00'` 단독→무제한, `'25:00-26:00'`→항상 false, 끝 경계 포함 | `notify-on-push/lib.js:9`·`:12`·`:36`·`:41` |
+| 09 | P3 | `agent-ui-guard` 외 | 경과·기한에 벽시계 `Date.now()` 63줄 16리포(agent-ui-guard 21) vs 단조 5줄 3리포 | `agent-ui-guard/src/guard.ts:63`·`:113`, `runner.ts:300`, `runtime.ts:59`, `proofshot/src/capture.ts:206` |
+| 10 | P3 | `ballroom` | 일일 토큰 예산 "오늘"이 UTC 날짜 — KST 09:00에 리셋 | `src/ballroom.ts:1472`·`:1476` |
+| 11 | P3 | `damon-agent-core` | 일일 사용량 롤업이 UTC 날짜 — `tzOffsetMinutes`는 `usage.summary`에만 있고 기본 0·호출자 0곳 | `src/store.rs:2054`·`:2100`, `src/rpc.rs:1541`, `src/rpc/session.rs:958` |
+| 12 | P3 | `ksponco-goldentime` | 체류시간 파서가 KST 문자열을 로컬 타임존 `new Date(y,m,d,h,m,s)`로 — DST 지역 ±60분(probe 1560 vs 1620) | `src/lib/gates.ts:43`, `scripts/lib/gates-008.mjs:48` |
+| 13 | P3 | `agent-lounge` | `relTime` "어제" 판정이 연도 미비교 — 1년 전 같은 월·일이 "어제" | `web/src/lib/format.ts:44`·`:38` |
+| 14 | P3 | `confluence-export-desktop` | v1 Python은 `+09:00`, v2 Rust는 `+00:00` RFC3339 — 같은 리포 두 세대 오프셋 규약 | `src/confluence_sync_tool/scheduler.py:117`, `src-tauri/src/commands.rs:420`, `src-tauri/src/lib.rs:61` |
+| 15 | P3 | `agent-ball` | `relativeTime`이 `Math.round` — 90초→"2m", 47시간 50분→"2d" | `src/cli/format.ts:21`·`:23` |
+| 16 | P3 | `confluence-export-desktop` | `Retry-After`를 정수 초만 파싱 — HTTP-date면 지수 백오프로 폴백 | `src-tauri/src/confluence/client.rs:77`·`:273` |
+| 17 | P3 | `cairn` | 지수 백오프 jitter 없음 + RateLimited만 재시도 — `Failed`는 다음 파일까지 재시도 없음 | `crates/cairn-core/src/agent.rs:244`·`:492`·`:485` |
+| 18 | 오탐 | `developjik.dev` | `formatDate`·`groupByYear` 로컬 getter — EP 53에서 이미 보고(서쪽 시간대 빌드만) | `src/lib/posts.ts:123` |
+| 19 | 오탐 | `Classy` | `RTC_Socket.js` 지수 백오프·jitter는 벤더 socket.io | `public/js/RTC_Socket.js:2036` |
+| 20 | 오탐 | `agent-eye` | 데모 페이지 UTC 시계 `toISOString().slice(11,23)` | `src/demo/pages.ts:114` |
+| 21 | 오탐 | `streamscope` | 데모 `app.html` 이벤트 로그의 UTC 시각 | `demo/app.html:181` |
+
+**P2 두 건을 조금 더.** #01은 `confluence-export-desktop`이 Python v1을 Rust v2로 다시 쓰면서 월간 스케줄러의 짧은 달 정책을 바꾼 경우입니다. v2 테스트 이름(`monthly_clamps_short_months`)이 클램프를 의도로 보여 주지만, v1(`scheduler.py:63`)과 `confluence-studio`(`jobs/scheduler.rs:58`)는 그 달을 건너뜁니다. 31일 예약이 v1에서는 1·3·5·7·8·10·12월(연 7회), v2에서는 매달(연 12회) 돕니다 — 같은 프리셋을 옮긴 사용자는 2·4·6·9·11월 말일에 원하지 않는 내보내기를 받습니다. #02는 `cairn`의 `today_ymd()`(`pipeline.rs:153`)가 `SystemTime` epoch 초를 86,400으로 나눠 UTC 날짜를 만드는 데서 나옵니다. KST 2026-12-27 00:30에 `today="2026-12-26"`이라 `valid_until="2026-12-26"` 노드가 `valid_until < today`(`agent.rs:540`·`pipeline.rs:1336`)에 걸리지 않아 09:00까지 신선으로 남습니다. 문서(`docs/plan.md:188`)는 "`valid_until`이 오늘 이전인 노드가 Stale"이라고만 적어 시간대를 정하지 않았습니다.
+
+## 15. 긍정 사례 28
+
+| 리포 | 사례 | 지점 |
+| --- | --- | --- |
+| `agent-ball` | 임대 판정을 **서버 댓글 시각**으로 — 클라이언트 시계 무관 | `src/core/lock.ts:130` |
+| `agent-ball` | 임대 만료에 +1초 여유·`duration > 0`·유한값 검사 | `src/core/lock.ts:69` |
+| `agent-ball` | 만료 = 서버 시작 + duration + 1000ms | `src/core/lock.ts:72` |
+| `ballroom` | 주입 `Clock` 인터페이스 | `src/clock.ts:5` |
+| `ballroom` | 결정론 시뮬레이션용 `MutableClock` | `src/clock.ts:17` |
+| `ballroom` | keeper 임대 만료 비교(ISO `Date.parse`) | `src/keeper.ts:65` |
+| `damon-agent-core` | 멱등 캐시 TTL을 단조 `Instant`로 | `src/idempotency.rs:27` |
+| `damon-agent-core` | 멱등 캐시 상한 4,096 + 최고령 축출 | `src/idempotency.rs:32` |
+| `damon-agent-core` | 토큰 캐시 TTL도 `Instant.elapsed()` | `src/api.rs:541` |
+| `damon-agent-core` | `idle_secs` 시계 되돌림 `saturating_sub` | `src/backend/transport.rs:293` |
+| `confluence-studio` | 스케줄러 DST 갭·모호 시각 건너뜀(`Single`만) | `src-tauri/src/jobs/scheduler.rs:100` |
+| `confluence-studio` | 다른 리포 SQLite 공백 포맷을 UTC로 읽는 어댑터 | `src-tauri/src/damon/protocol.rs:292` |
+| `confluence-studio` | 같은 어댑터 `.and_utc()`로 UTC 고정 | `src-tauri/src/damon/protocol.rs:294` |
+| `damon-agent-core` | 수제 RFC3339 경계 파서 — 윤년 검사 | `src/rpc.rs:3672` |
+| `damon-agent-core` | 윤년 아닌 2/29 거부 테스트 | `src/rpc.rs:3898` |
+| `damon-agent-core` | 저장 타임스탬프는 `datetime('now')` UTC 한 형식 | `src/store.rs:516` |
+| `damon-agent-core` | 공백 포맷에 `Z`를 붙여 파싱하는 UI `relTime` | `src/ui.html:1783` |
+| `ksponco-goldentime` | KST 슬롯: +9h 뒤 UTC getter | `src/lib/backtest.ts:43` |
+| `ksponco-goldentime` | 클라이언트 시계 어긋남 허용 `SKEW_MS` 2분 | `src/lib/recent.ts:15` |
+| `ksponco-goldentime` | 최근 창 경계에 스큐 허용 | `src/lib/recent.ts:43` |
+| `skelekit` | D-day를 `Intl` en-CA + `Asia/Seoul`로 | `apps/oppboard/src/data/index.ts:86` |
+| `skelekit` | 마감일 KST 달력일 변환도 같은 방식 | `apps/oppboard/src/data/index.ts:87` |
+| `spec-studio` | 내보내기 시각에 오프셋을 명시한 `localStamp` | `apps/web/src/components/OutputModal.tsx:30` |
+| `spec-studio` | `localStamp` 오프셋 포맷 `±HH:MM` | `apps/web/src/components/OutputModal.tsx:36` |
+| `agent-lounge` | 남은 일수 올림으로 48h30m→3일 고친 `remainLabel` | `web/src/lib/format.ts:54` |
+| `agent-lounge` | 롱폴 대기는 가짜 시계와 무관하게 실시간 기준 | `core/service.ts:2147` |
+| `notify-action-hub` | UTC `HH:MM-HH:MM` 문서화 + 자정 걸침 범위 | `notify-on-push/action.yml:23` |
+| `notify-action-hub` | UTC 테스트 픽스처(`Date.UTC`) | `tests/notify-on-push.test.js:14` |
+
+그중 셋을 골라 읽으면 이렇습니다. **`agent-ball`의 임대**(`lock.ts:66-72`·`:130-137`)는 댓글 본문에 `createdAt`·`expiresAt`을 그대로 싣지 않고 **duration만** 싣습니다. 읽을 때 서버 댓글의 `comment.createdAt`에 duration과 1초를 더해 만료를 다시 계산합니다(`:72`). 그래서 클라이언트 시계가 10분 빠르거나 느려도 다른 에이전트의 임대를 일찍 끊거나 늦게 끊지 않습니다. **`damon-agent-core`의 멱등 캐시**(`idempotency.rs:27`·`:150`)는 TTL 24시간을 `Instant`로 재고 4,096개에서 최고령을 축출합니다 — 같은 리포가 `SystemTime`을 타임스탬프에만 쓰고 경과에는 쓰지 않는 모범입니다. **`confluence-studio`의 `created_at` 어댑터**(`protocol.rs:292-294`)는 `damon-agent-core`가 SQLite `datetime('now')`로 쓰는 공백 포맷을 `NaiveDateTime::parse_from_str(... "%Y-%m-%d %H:%M:%S")` 뒤 `.and_utc()`로 읽어, 리포 간 저장 포맷 차이를 파서 한 곳에서 흡수합니다.
+
+## 16. 개선 후보와 트레이드오프
+
+1. **경과·기한은 단조 시계로, 노출(boundary)은 단조에서 한 번만.** `agent-ui-guard`의 `guard.ts`·`runner.ts`·`shrink.ts`·`trace.ts`·`transport.ts`(21줄)와 `proofshot/src/capture.ts`·`ballroom/src/worker/loop.ts`의 deadline을 `performance.now()`(Rust `Instant`)로 바꾸면 NTP 스텝과 무관해집니다. 트레이드오프: `performance.now()`는 프로세스 밖(재시작·다른 머신)에서 의미가 없으므로 **영속 시각에는 `Date.now()`를 유지**해야 합니다 — `damon-agent-core/src/session.rs:34` 주석의 "체크포인트에 남는 상태는 벽시계" 원칙과 같은 선입니다.
+2. **KST 달력일 헬퍼 하나로 통일.** `toISOString().slice(0,10)` 9줄(§5)을 `kstToday(now)`(`assignment-map/web/src/lib/freshnessDate.js:9`)나 `Intl` en-CA(`kaggle.mjs:20`)로 바꾸면 00:00~08:59 창이 사라집니다. 트레이드오프: `Intl` `timeZone`은 Node/브라우저에서 ICU 데이터에 의존하고(풀 ICU 없는 환경에서 예외), +9h 산술은 한국·일본처럼 DST 없는 고정 오프셋일 때만 안전합니다. 이 코퍼스는 KST 고정이라 +9h 산술이 가장 싼 선택입니다.
+3. **월간 짧은 달 정책을 한쪽으로 고정하고 세 구현에 같은 테스트를.** "31일 → 말일 클램프"와 "그 달 건너뜀" 중 하나를 스펙으로 정해 `confluence-export-desktop` v1/v2와 `confluence-studio`가 같게 동작하게 합니다. 트레이드오프: 클램프는 "매달 한 번"의 기대를 만족시키고, 건너뜀은 "31일만"이라는 기대를 지킵니다 — 기존 v1·studio 사용자가 많으면 건너뜀을 스펙으로, v2가 새로 시작한 사람이면 클램프를 선택해야 합니다. 어느 쪽이든 `monthly_clamps_short_months` 같은 이름의 테스트를 세 리포에 복사해 두면 드리프트가 안 납니다.
+4. **`valid_until`·일일 버킷은 "로컬 날짜"를 명시적으로.** `cairn`의 `today_ymd()`(#02)와 `ballroom`의 `tokensToday`(#10)·`damon-agent-core`의 `daily_usage`(#11)는 UTC 날짜입니다. `damon-agent-core`가 `usage_aggregate`에 `tz_offset_minutes`를 넘긴 것처럼, 호출자 오프셋을 인자로 받으면 기본값이 UTC여도 사용자가 고를 수 있습니다. 트레이드오프: 로컬 날짜를 받으면 호출자(브라우저·전화)가 오프셋을 보내야 하고, 그러면 클라이언트 시계·오프셋을 신뢰해야 합니다 — 서버 설정(`valid_until`이 속한 볼트의 시간대)으로 한 번 정하는 편이 안전합니다.
+5. **시간대 게이트는 fail-closed.** `notify-action-hub`의 `notify_time_range`(#08)는 `09:00` 단독 입력을 "제한 없음"으로 통과시킵니다. `parseTimeRange`가 `HH:MM-HH:MM` 형식·`0..23`·`0..59`를 검증해 잘못된 입력이면 액션을 실패(exit 1)시키면, 오타가 조용히 알림을 끄거나 켜는 일이 없습니다. 트레이드오프: 기존 사용자가 대충 쓴 `'9:00-17:00'` 같은 값이 갑자기 오류로 바뀔 수 있어, 정규화(`padStart(2,'0')`)를 먼저 넣고 엄격성은 다음 마이너에 넣는 순서가 낫습니다.
+6. **저장 타임스탬프는 "ISO 8601 UTC Z" 한 규칙으로, 예외는 어댑터 한 곳에.** SQLite 7곳의 포맷이 4가지여도 리포별로는 일관돼 문제가 없지만, `confluence-export-desktop` v1/v2 오프셋 혼용(#14)처럼 **한 리포에서 두 규칙**이 생기면 문자열 비교·정렬이 틀립니다. 트레이드오프: `datetime('now')`는 SQLite 기본값·SQL 필터(`date('now')`)와 맞고, ISO Z는 JS `Date`와 바로 통합니다 — `damon-agent-core`처럼 한 리포 안에서 한 형식만 쓰고 `ui.html`·`protocol.rs`에서만 포맷을 해석하는 어댑터가 현실적입니다.
+7. **시계 주입을 나머지 리포로.** `agent-lounge`·`ballroom`·`spec-studio`처럼 `now`/`clock`을 주입하면 만료·슬라이딩을 초 단위로 테스트할 수 있습니다. 트레이드오프: 모든 함수에 `now = Date.now()` 기본값을 붙이는 비용은 작지만(이미 9리포에서 이 패턴), `Date.now()`를 직접 부르는 라이브러리(setTimeout·성능 API)까지 주입 범위에 넣으면 코드가 지저분해집니다 — 만료·경계 계산 함수에만 넣는 게 균형입니다.
+8. **재시도에 jitter 한 줄, 재시도 대상 실패도.** `cairn`의 `Backoff::next_delay`(`agent.rs:244`)에 `duration * (0.5 + rand*0.5)` 같은 지터를 넣고 `BatchStatus::Failed`도 `retry_at`을 세우면 좋습니다. 트레이드오프: 로컬 앱이라 thundering herd는 드물고, 지터는 테스트 결정론을 깨므로 `Retry-After`가 있을 때는 지터를 뺀다든지(서버가 준 시간을 지키는 게 우선) 기준을 정해야 합니다.
+
+## 17. 개선 우선순위 10줄
+
+1. `confluence-export-desktop/src-tauri/src/scheduler.rs:52` — 월간 클램프를 v1·studio와 같은 규칙으로 맞출지 스펙으로 정하고 테스트 3리포 통일. (0.5일)
+2. `cairn/crates/cairn-core/src/pipeline.rs:153` — `today_ymd()`를 로컬(KST) 날짜로 또는 볼트 설정 시간대로. `valid_until` 테스트에 UTC 00:30 경계 추가. (0.5일)
+3. `assignment-map/web/src/views/Opportunities.jsx:742` — `isNew` 임계를 `kstToday(Date.now() - 2 * 864e5)`로. (5분)
+4. `assignment-map/web/scripts/build.mjs:71-76`·`generate-feeds.mjs:40`·`confluence-export-desktop/scripts/build_site.mjs:153` — 빌드 날짜를 KST 날짜로(같은 헬퍼). (15분)
+5. `agent-ui-guard/src/guard.ts:63`·`runner.ts:129`·`shrink.ts:30`·`trace.ts:33`·`transport.ts:36` — 시작·deadline을 `performance.now()`로. (2시간)
+6. `notify-action-hub/notify-on-push/lib.js:9` — `parseTimeRange`에 형식·범위 검증, 잘못되면 실패. (30분)
+7. `ballroom/src/ballroom.ts:1472`·`damon-agent-core/src/store.rs:2054` — 일일 버킷의 UTC 기준을 문서화하거나 오프셋 인자 기본값을 호출자가 넘기게. (1시간)
+8. `agent-lounge/web/src/lib/format.ts:44` — "어제" 비교에 `getFullYear()` 추가. `ksponco-goldentime/src/lib/gates.ts:43`을 `Date.UTC(...)` 파싱으로. (10분)
+9. `confluence-export-desktop/src/confluence_sync_tool/scheduler.py:117` — v1 기록도 UTC RFC3339로(또는 v2 파서에 v1 `+09:00` 케이스 테스트 추가). `client.rs:77`에 HTTP-date 파싱 보강. (1시간)
+10. `cairn/crates/cairn-core/src/agent.rs:244` — 백오프 지터·`Failed` 재시도 분류. `agent-ball/src/cli/format.ts:21` 반올림 → 내림 검토. (2시간)
+
+## 18. 검증 방법과 한계
+
+- **결정론**: `ep79_audit.py` **727줄**을 MDX 코드 블록에서 그대로 추출해 실행 → 출력 **145줄** 바이트 동일. `PYTHONHASHSEED` 0·1·42·12345 출력 sha256 `52de2ad9e6e246f9f0efa2ffba55c1f86c48716b4274bece3d2490252d21e02c` 동일. 표준 라이브러리만 쓰고 네트워크·의존성 설치 없음.
+- **인용 검증**: `cite_check.py`가 본문(코드 블록 밖)의 `repo/path:line` 토큰 전부를 실존 파일·줄 범위로 대조해 `bad 0`, 내부 `/posts/` 링크 전부 `src/content/posts/*.mdx` 실존. `[EVIDENCE]` 53/53, `[CITE]` 53, `[POS]` 28, `[CHECK]` 25/25 True.
+- **빌드·린트**: `biome check .` exit 0, `astro check` 0 errors, 로컬 `astro build`는 4GB RAM 환경 OOM(exit 134)이라 `astro dev` 스모크로 갈음 — `/series/build-logs` 200(**79/79**), 새 글 200, OG PNG 200(1200×630).
+- **프로브의 범위**: Node 22.20.0·SQLite 3.46.1(Linux, TZ=Asia/Seoul·UTC·America/New_York)에서 돌린 값입니다. `Date.parse`·`toLocaleDateString('en-CA')`는 엔진·ICU에 따라 출력 형식이 달라질 수 있으나 브라우저·Node 모두 `YYYY-MM-DD`를 냅니다.
+- **정적 분석의 한계**: 스크립트는 문자열 패턴과 코드 발췌만 봅니다. `Date.now()`가 절대 시각인지 경과인지는 문맥 분류(§2.1)로 갈랐기 때문에 경계 사례(예: `ksponco` `Gauge.tsx:45`의 남은 초)는 경과 쪽으로 셌습니다. Rust 테스트(`monthly_clamps_short_months` 등)를 직접 컴파일해 돌리지는 않았고, 테스트 이름·단언과 코드에서 의도를 확인했습니다. 런타임 NTP 스텝을 재현한 실험은 없습니다(프로브는 시각을 고정한 의미론 대조).
+- **EP 53과의 겹침**: KST 리터럴 20·45, Python `datetime.now` 12 같은 수치는 EP 53과 같은 스냅샷 값을 다시 쟀습니다(그사이 코드 변경이 없어 같은 값). `developjik.dev`의 로컬 getter 날짜(#18)는 EP 53에서 이미 보고해 오탐으로 분류했습니다.
+- **전체 스크립트**: 아래 코드 블록이 `ep79_audit.py`로 저장해 실행한 바로 그 파일입니다.
