@@ -1,0 +1,371 @@
+---
+title: 'cairn 구축기 — 임베딩·DB 설치 없이 Rust 바이너리 둘로 만든 출처 검증 로컬 지식 보관함, 28시간 56커밋·7릴리스·CI 41/41 실패'
+date: '2026-12-28'
+description: '2026-12-26 17:50 KST에 공개된 developjik/cairn은 임베딩과 외부 DB 없이 내 폴더(그리고 Git)에 지식을 쌓고 출처와 함께 답하는 로컬 지식 보관함입니다. 첫 커밋 12-26 18:12부터 v0.6.1 12-27 22:08까지 28시간 동안 커밋 56(12-26 3·12-27 53)·머지 PR 3·태그 7(v0.1.0→v0.6.1)을 쌓았고, HEAD 78e3f57 기준 추적 65파일로 텍스트 31,509줄 1,141,764 B와 스크린샷 PNG 4장 2,446,457 B입니다. Rust 32파일 24,867줄(소스 16,682 + 테스트 8,185)이 워크스페이스 3크레이트(cairn-core·cairn-cli·cairn-server)와 바이너리 2개(cairn·cairnd)를 이루고 잠금 패키지는 195개(외부 192), 테스트는 127개(#[test] 119·#[tokio::test] 8)입니다. 설계의 중심은 Git 네이티브 평문 Vault(sources의 SHA-256 디렉터리·nodes의 ULID.md·maps/·conflicts/)에 폐기 가능한 SQLite FTS5 인덱스 3표(unicode61 remove_diacritics 2 + trigram 2)를 얹은 vectorless 검색, 출처 실존·발췌 해시·참조 무결성·비파괴 대체·맵 예산 3,000/2,500토큰·원자적 쓰기를 강제하는 결정적 커밋 게이트 6규칙, 2단계 로컬 탐색 뒤 선택적 라우팅 1회와 답변 1회를 부르는 3단계 Ask(후보 12→읽기 8→문장별 인용 검증, 의미 검증은 최대 12문장을 3스레드씩)입니다. 컴파일 배치(3원본·24,000자, 시도 3회), LLM 어댑터(Pi >=1.11.0 RPC·claude/codex/gemini CLI·OpenAI 호환/Ollama think:false), 127.0.0.1 HTTP/SSE 24라우트(세션 토큰 16바이트→32hex·HttpOnly SameSite=Strict 쿠키·CSP·SSRF 차단), MCP 8도구, 정원사 루프(250ms 폴링·300ms 디바운스·백오프 1s→60s), 한국어 조사 52개 제거+compact_text+점수 가중치(1.0/0.7/0.5/0.5)를 코드에서 확인했습니다. 평가 파일럿은 한국어 위키 60문서·57질의에서 Recall@8을 0.8421에서 1.0000으로 올렸고(MRR 0.9596, bge-m3 외부 기준선 0.9912), 50문서 AI 보조 감사에서 답변 인용 정확도 0.9153을 기록했습니다(사람 감사 아님). 반면 GitHub Actions 실행 44회(CI 41·릴리스 3)는 전부 실패했습니다 — CI 41회 중 31회가 1,000노드 벤치의 50ms 패치 예산(CI debug 중앙값 61.7~80.5ms), 8회가 stale lock 테스트의 kill -0 판정, 2회가 취소 테스트 3초 대기였고, 릴리스 3회는 모두 macOS 러너 미배정으로 취소됐습니다(linux·windows는 성공). EP 79가 지적한 valid_until의 UTC 날짜 판정은 HEAD에 그대로 남아 있습니다(pipeline.rs:271-272·1993, agent.rs:637).'
+tags: ['Rust', '에이전트', '메모리', '검색', '아키텍처']
+series: 'build-logs'
+seriesPart: 83
+---
+
+# cairn 구축기 — 임베딩·DB 설치 없이 Rust 바이너리 둘로 만든 출처 검증 로컬 지식 보관함, 28시간 56커밋·7릴리스·CI 41/41 실패
+
+하루 전만 해도 이 리포에는 가상의 서점인 파도책방의 예약·재고 데스크톱 프로토타입이 들어 있었습니다(`95ae726`, 2026-12-26 18:12 KST). 그날 밤 아키텍처 문서와 워크스페이스 골격이 들어왔고, 다음 날 01시부터 22시까지 53커밋이 쌓이며 **cairn**(`developjik/cairn`, MIT)은 "내 문서와 메모를 AI가 읽기 쉬운 지식으로 정리하고, 질문하면 출처와 함께 답하는 로컬 지식 보관함"이 됐습니다. 이름은 길을 가며 돌을 쌓아 만든 표지 돌, cairn입니다.
+
+핵심 선택은 다섯 가지로 좁혀집니다. ① **임베딩과 외부 DB가 없다** — 검색은 SQLite FTS5 3표와 1-hop 그래프 확장이고, `.cairn/`을 지우면 언제든 평문 파일에서 다시 만듭니다. ② **AI는 파일을 직접 쓰지 않는다** — 모델은 `VaultPatch` JSON만 내고, 결정적 커밋 게이트가 출처 실존·발췌 해시·참조 무결성·비파괴 대체를 검증한 뒤에만 디스크를 바꿉니다. ③ **바이너리는 두 개다** — `cairn`(CLI·MCP·정원사)과 `cairnd`(127.0.0.1 HTTP/SSE UI 서버)가 `cairn-core` 하나를 공유하고, Vault를 직접 여는 프로세스는 `cairnd`뿐입니다. ④ **답변 뒤에 문장별 검증이 붙는다** — 인용 배지(`[N:<id>]`), 어휘 겹침, 발췌 해시, 같은 provider의 의미 검증(`supported`/`contradicted`/`unclear`)을 문장마다 보여 줍니다. ⑤ **구독 요금제를 1급 어댑터로 둔다** — Pi RPC와 이미 로그인한 `claude`·`codex`·`gemini` CLI가 기본이고, OpenAI 호환 API와 Ollama가 보조입니다.
+
+이 글은 기능 목록이 아니라, **28시간 안에 이 구조에 닿기까지 코드가 실제로 무엇을 확인·거부·기록하는지**를 2026-12-27 22:08 KST의 `main` HEAD `78e3f573c6330723c73515c749b48ce56fdf8821`(v0.6.1)을 클론해 직접 읽고 정리한 기록입니다. 리포는 읽기 전용으로만 봤습니다. 순서는 ① 한눈에 ② 무슨 문제인가 ③ 28시간 타임라인 ④ 설계 결정 두 개 ⑤ 3크레이트 경계 ⑥ Vault 레이아웃 ⑦ 원자적 쓰기와 락 ⑧ 커밋 게이트 6규칙 ⑨ FTS5와 한국어 검색 ⑩ 3단계 Ask와 인용 검증 ⑪ 컴파일 큐와 LLM 어댑터 ⑫ HTTP/SSE 서버와 보안 경계 ⑬ MCP·멀티 Vault·정원사 ⑭ 벤치마크와 평가 ⑮ 테스트 127개·CI 41/41 실패·릴리스 7개 ⑯ 어긋남과 한계 ⑰ 재현입니다.
+
+## 1. 한눈에 — 2026-12-27 22:08 KST `78e3f57` 실측
+
+| 항목 | 값 |
+| --- | --- |
+| 스택 | Rust 1.99.1(`rust-toolchain.toml`) · edition 2024 · 워크스페이스 3크레이트(`cairn-core`·`cairn-cli`·`cairn-server`) · 잠금 패키지 **195**개(워크스페이스 3 + 외부 192) |
+| 소스 | 추적 **65파일** = 텍스트 31,509줄·1,141,764 B + 스크린샷 PNG 4장 2,446,457 B(합 3,588,221 B) · Rust **32파일 24,867줄**(src 16,682 + tests 8,185) · 웹 UI 3파일 2,386줄 112,001 B(+`favicon.svg` 10줄) · 문서 7 MD 1,181줄 · 스크립트 7개 |
+| 바이너리 | `cairn`(CLI·MCP·`agent watch`) + `cairnd`(127.0.0.1 HTTP/SSE UI 서버) — 같은 코어, 서로의 의존 0 |
+| 표면 | 핵심 연산 **8개**를 세 표면으로 노출 — CLI 명령 트리 14 · MCP 도구 8(`kb_*`) · HTTP 라우트 **24**(정적 4 + `/api/*` 20) |
+| 테스트 | **127개** = `#[test]` 119 + `#[tokio::test]` 8 — core 단위 10 · core 통합 101(파일 7개: pr02 22·pr03 10·pr04 7·pr05 15·pr06 34·pr08 2·pr09 11) · CLI 7 · 서버 9 |
+| 저장 | Git Vault 평문(`sources/<sha256>/`·`nodes/<ulid>.md`·`maps/*.md`·`conflicts/<ulid>.json`) + `.cairn/`(폐기 가능: `index.sqlite`·`queue.json`·`vault.lock`·`runs/`) |
+| 검색 | SQLite FTS5 3표(`unicode61 remove_diacritics 2` 1 + `trigram` 2) · `bm25()` 2곳 · 점수 가중치 4상수(1.0/0.7/0.5/0.5) · 한국어 조사 52개 제거 + `compact_text` |
+| 배포 | GitHub 릴리스 **7개**(v0.1.0→v0.6.1, v0.5.0만 prerelease) · v0.6.1 자산 4개(macOS universal zip 8.07MB·tar.gz 11.76MB, Linux 6.38MB, Windows 7.13MB) |
+| 이력 | 12-26 18:12 첫 커밋 → 12-27 22:08까지 **28시간** · 커밋 **56**(12-26 3 · 12-27 53) · 머지 PR **3**(#1·#2·#3) · 태그 7 |
+| CI | GitHub Actions 실행 **44**(CI 41 · 릴리스 3) **전부 실패** — CI 41 중 벤치 31 · stale lock 8 · 취소 대기 2, 릴리스 3은 macOS 러너 미배정 |
+| 평가 | E2: 위키 60문서·57질의 Recall@8 0.8421→**1.0000**, MRR 0.9596, 지연 중앙값 126.7ms · 50문서 AI 보조 감사 답변 인용 0.8326→**0.9153**(사람 감사 아님) |
+
+표에서 먼저 읽히는 네 가지입니다. 첫째, **정말 하루 이틀에 만들어진 리포**입니다 — 커밋 56개 중 53개가 12-27 하루, 태그 7개가 모두 12-27, 머지 PR 3개도 12-27 11:45–14:44 KST 3시간 안에 끝났습니다. 둘째, **코드의 절반 이상이 테스트와 큰 모듈에 쏠려 있습니다** — Rust 24,867줄 중 tests(8,185줄)가 33%, 소스 16,682줄 중 `pipeline.rs` 하나가 4,850줄(29%)입니다. 셋째, **검색은 FTS5로 진지하게 만들어졌다** — EP 80이 센 30개 리포 중 FTS5를 제품에서 쓰는 3곳(`cairn`·`damon-agent-core`·`sqlite-graph-mcp`) 중 하나이고, 한국어를 조사 52개 제거와 trigram 이중 색인으로 맞섭니다. 넷째, **CI와 릴리스 워크플로는 첫날부터 끝까지 빨간불**입니다 — 그런데도 릴리스 7개가 나온 이유는 워크플로가 릴리스 자산을 만들지 않고 macOS 앱·아카이브를 로컬에서 만들어 수동으로 올렸기 때문입니다(§15).
+
+## 2. 무슨 문제인가 — "기억"을 파일로 두고, 근거를 결정적으로 검증하기
+
+README가 첫 문단에서 약속하는 것은 세 가지입니다.
+
+1. **원본 문서는 `sources/`에 그대로 보존됩니다.** Markdown·TXT·HTML·JSON·코드를 기본 지원하고, PDF·Word·PowerPoint·Excel은 `vault.toml`의 `[ingest] doc_converter`(예: MarkItDown)를 지정해야 변환된 Markdown으로 저장됩니다.
+2. **AI가 정리한 노드는 출처 원문의 앵커와 해시를 검증한 뒤에만 저장됩니다.** 다만 인용이 주장을 의미적으로 뒷받침하는지는 컴파일 단계에서 자동 검증하지 않습니다.
+3. **답변은 검색된 노드 근거로 생성되고 인용 배지를 표시합니다.** 답변 뒤에는 문장별 인용 노드·어휘 겹침·발췌 해시 일치·같은 provider의 의미 검증 결과가 붙고, 저장소에 근거가 없는 항목은 모델이 `gaps`로 보고합니다.
+
+README의 "검증 범위와 현재 한계" 절은 같은 문서에서 곧바로 자기 한계를 적습니다 — 단일 사용자 로컬 도구로 사용자 인증·권한 관리가 없고, 폴더 감시는 OS 이벤트가 아니라 주기 폴링이며, 문서와 노드를 untrusted data로 취급하라는 지침을 프롬프트에 넣었지만 프롬프트 인젝션을 완전히 막지는 못하고, 선택한 어댑터에 따라 문서가 외부 LLM이나 로컬 모델로 전송된다는 점입니다.
+
+그래서 이 리포의 중심 질문은 "LLM으로 요약 잘하기"가 아니라 **"LLM이 무엇을 말하든 저장소가 거짓말하지 않게 하는 법"** 입니다. 그 답이 §8의 커밋 게이트, §10의 문장별 검증, §9의 vectorless 검색입니다.
+
+## 3. 28시간의 타임라인 — 12-26 18:12 → 12-27 22:08 KST
+
+| 시각(KST) | 커밋·태그·이벤트 | 내용 |
+| --- | --- | --- |
+| 12-26 17:50 | 리포 공개(`created_at` 08:50:26Z) | public, MIT, Rust |
+| 12-26 18:12 | `95ae726` | 파도책방 서점 프로토타입(Rune) 첫 커밋 |
+| 12-26 18:41 | `75a8fb4`·`cf848b5` | `docs/architecture.md`·`docs/plan.md` 추가, 서점 프로토타입을 2크레이트 워크스페이스 골격으로 교체 |
+| 12-27 01:14–03:07 | `a1a663e`→`3ad0211` 9커밋 | `plan.md`의 PR-02–PR-09를 순서대로 구현 — 도메인·Vault·게이트(01:14), FTS5(01:24), git 동기화(01:33), LLM 어댑터(01:47), 파이프라인·CLI(02:09), HTTP/SSE·UI(02:36), MCP·레지스트리(02:48), 정원사 루프(03:05), 문서·기준선(03:07) |
+| 12-27 10:52–11:11 | `15d5969`·`a627dc6`·`24f4400` | 실제 Pi 사용자 프로필 지원, 모델 출력 정규화, README·실행 스크립트 |
+| 12-27 11:15 | **v0.1.0** `ad55057` | macOS universal 앱 번들과 릴리스 패키징(이 릴리스의 자산 이름은 아직 `Knowledge-Studio-0.1.0-…`) |
+| 12-27 11:23 | **v0.2.0** `a4524a8` | Knowledge Studio → **Cairn** 이름 변경 |
+| 12-27 11:45 | PR **#1** `a182046` 머지 | 입수·읽기 전용 경로 강화 |
+| 12-27 13:13 | PR **#2** `8953161` 머지 | CLI와 UI 서버 분리(`cairn`·`cairnd`), `.github/workflows/ci.yml` 추가 — **첫 CI 실행** |
+| 12-27 14:44 | PR **#3** `547e1d2` 머지 | 파이프라인 잠금 해제·검색 강화 |
+| 12-27 16:55 | **v0.3.0** `7263dbf` | MIT 라이선스·한계·스크린샷 |
+| 12-27 18:57 | **v0.4.0** `3582d3e` | 의미 검증(`eacc7ad`), 검색 토큰 fallback, 언어 강제, Ollama `think:false` |
+| 12-27 19:13 | **v0.5.0** `94d023c` (prerelease) | 무료 로컬 E1 재평가 기록 |
+| 12-27 19:18 | `d7e3873` | `.github/workflows/release.yml` 추가(macOS·Linux·Windows) — 첫 릴리스 워크플로 실행 |
+| 12-27 20:34 | **v0.6.0** `a90b5a4` | 사람 인용 감사 준비 스크립트, 답변 배지 재시도 |
+| 12-27 22:08 | **v0.6.1** `78e3f57` | 전이 문장 제거·배지 보완, 50문서 AI 감사 기록 |
+
+날짜별 커밋은 12-26 3개, 12-27 53개입니다. 태그 7개가 모두 12-27에 찍혔고, PR은 3개뿐입니다 — PR #2·#3 이후는 main에 직접 푸시했습니다. 공개 리포 통계는 스타 0·포크 0·열린 이슈 0, 기본 브랜치는 `main`, `pushed_at`은 2026-12-27 22:09 KST(`13:09:34Z`)입니다.
+
+## 4. 설계 결정 두 개 — 안 A vs 안 B, Rune UI vs 내장 웹 UI
+
+`docs/architecture.md`는 두 구조를 비교한 뒤 하나를 고릅니다.
+
+- **안 A (채택) — Git 네이티브 컴파일 위키 + 폐기 가능한 로컬 인덱스**(`docs/architecture.md:24`). 원본(`sources/`), 원자적 지식 노드(`nodes/`), 라우팅 목차(`maps/`), 열린 모순(`conflicts/`)을 항목당 1파일 평문으로 Git에 저장하고, 검색과 역링크 그래프(`.cairn/index.sqlite`)는 `.gitignore`에 두고 평문에서 언제든 재생성합니다.
+- **안 B (기각) — 이벤트 소싱 JSONL 로그 + 로컬 투영**(`docs/architecture.md:25`). 행위자별 JSONL 이벤트만 Git에 저장하고 SQLite로 투영하면, 전용 투영기 없이는 GitHub나 외부 에이전트가 저장소 내용을 직접 읽지 못하고 이벤트 스키마 진화 비용이 커집니다.
+
+채택한 안 A는 안 B에서 **비파괴적 대체(`Superseded`)와 충돌 기록 분리** 패턴만 가져옵니다. 그래서 노드는 지우지 않고 상태를 바꾸며, 모순은 `conflicts/<ulid>.json`에 남습니다.
+
+UI도 결정이 하나 있습니다(`docs/architecture.md:29`). 기존 macOS 전용 Rune UI 대신 **Rust 바이너리에 내장된 로컬 웹 UI(`axum` + 임베드된 정적 자산)** 를 골랐습니다. 근거는 ① macOS·Windows·Linux에서 같은 UI ② 줌·패닝 지식 지도, 탐색 경로 하이라이트, 드래그앤드롭, 원문 인용 하이라이트를 별도 GUI 프레임워크 없이 제공 ③ UI가 호출하는 로컬 HTTP/SSE API가 Phase 3 지식 에이전트 API와 1:1로 일치 ④ 나중에 네이티브 창이 필요하면 같은 정적 UI와 `cairn-core`를 Tauri로 감싸면 된다는 것입니다. 실제 `crates/cairn-server/web/`은 `index.html` 321줄·`app.js` 1,662줄·`styles.css` 403줄(+`favicon.svg` 10줄)의 3파일 112,001 B이고, 빌드 시 `rust-embed`로 `cairnd` 바이너리에 들어갑니다. 네 화면은 지식 지도(Map)·투입과 컴파일(Ingest)·근거 질문(Ask)·검토와 상태(Review & Health)이고, README에 실제 로컬 보관함을 연 스크린샷 4장이 있습니다(`docs/screenshots/` 2.45MB).
+
+## 5. 워크스페이스 3크레이트와 경계 규칙 6개
+
+루트 `Cargo.toml`은 워크스페이스 멤버로 `crates/cairn-core`, `crates/cairn-cli`, `crates/cairn-server`를 두고(edition 2024, release profile은 `strip = "symbols"`), `rust-toolchain.toml`은 Rust 1.99.1에 clippy·rustfmt를 고정합니다. 세 크레이트 버전은 모두 0.6.1입니다.
+
+| 크레이트 | 바이너리 | 의존 | 규모 |
+| --- | --- | --- | --- |
+| `cairn-core` | (라이브러리) | `rusqlite` 0.43(bundled)·`sha2`·`ulid`·`serde_yaml_ng`·`toml`·`url`·`ureq` 2.12(tls)·`hex` + 선택 `kiwi-rs` | src 14파일 12,854줄 + tests 7파일 5,621줄 + 단위 10개(일부 소스 안) |
+| `cairn-cli` | `cairn` | `cairn-core`·`clap` 4.6·`tokio`·`ureq` | src 4파일 2,141줄 + tests 3파일 1,015줄 |
+| `cairn-server` | `cairnd` | `cairn-core`·`axum` 0.8.9(multipart)·`tokio`·`rust-embed` 8.14·`futures-util`·`toml` | src 3파일 1,687줄 + tests 1파일 1,549줄 + web 4파일 |
+
+크레이트 규모는 `wc -l`로 센 값입니다 — core src는 `agent.rs` 685·`domain.rs` 668·`gate.rs` 694·`git.rs` 929·`index.rs` 1,175·`llm/` 4파일 2,019·`map_gen.rs` 382·`pipeline.rs` 4,850·`registry.rs` 318·`vault.rs` 1,084·`lib.rs` 50입니다. 서버 src의 `server.rs` 하나가 1,610줄입니다.
+
+경계 규칙은 문서에 여섯 개로 못 박혀 있습니다(`docs/architecture.md:79`).
+
+1. `cairn-core`는 웹 프레임워크(`axum`), 터미널 UI, MCP 전송 계층에 의존하지 않습니다.
+2. `cairn-cli`는 웹 서버와 정적 UI 자산에 의존하지 않고, `cairn-server`는 CLI 파서와 MCP 전송 계층에 의존하지 않습니다.
+3. **Vault를 직접 여는 프로세스는 `cairn-server`(`cairnd`) 하나**입니다. `cairn` CLI, `cairn mcp`, `cairn agent watch`는 짧거나 긴 수명의 `cairnd` 자식을 띄우고 로컬 HTTP API로만 작업합니다. `crates/cairn-cli/src/client.rs:3`의 주석이 그대로 "Every CLI command that touches a Vault starts a short-lived `cairnd` child"이고, `Command::new(&binary)`는 `client.rs:41`입니다. `CAIRN_SERVER_BIN`으로 다른 경로의 서버를 지정할 수 있습니다.
+4. `cairnd`가 `cairn-core::pipeline::VaultService`의 공개 메서드를 부르고, CLI와 MCP는 같은 연산을 HTTP 응답 타입으로 받습니다.
+5. 같은 Vault를 여러 `cairnd`가 동시에 열 수 있으므로 **변경 연산은 `.cairn/vault.lock` 파일 잠금으로 직렬화**하고 읽기는 잠금 없이 돕니다.
+6. 외부 데이터(파일·JSON·LLM 응답·HTTP 본문·CLI 인자)는 경계에서 도메인 타입으로 파싱하고, 내부 함수는 검증된 도메인 타입만 받습니다.
+
+이 설계의 대가는 분명합니다. `cairn search` 한 번이 `cairnd` 자식을 띄워 HTTP 왕복을 타므로 시작 비용이 붙습니다. 대신 그 비용을 `docs/perf-baseline.md`가 따로 재서 **500노드 Vault CLI 콜드 검색 중앙값 18.27ms·P95 19.94ms(예산 250ms)** 로 기록하고, UI·CLI·MCP가 같은 라우트를 타는 덕에 연산 계약이 한곳(`VaultService`)에만 존재합니다.
+
+## 6. Vault 레이아웃 — 평문 파일 + 폐기 가능 인덱스
+
+Vault 하나는 독립 디렉터리이자 표준 Git 저장소입니다(`docs/architecture.md:87`).
+
+```text
+<vault-root>/
+├── .gitignore                 # .cairn/ 무시 규칙 자동 생성 (vault.rs:723)
+├── vault.toml                 # schema_version, vault_id, default_language, [budgets] [git] [llm] [ingest]
+├── sources/<sha256-hex>/
+│   ├── raw.<ext>              # 원본 불변 보관
+│   ├── extracted.txt          # 텍스트 추출(HTML 태그 제거, 그 외 줄바꿈 정규화)
+│   └── meta.json              # SourceRecord
+├── nodes/<ulid>.md            # YAML frontmatter + 마크다운 (노드당 1파일)
+├── maps/MAP.md, maps/<topic-slug>.md
+├── conflicts/<ulid>.json
+└── .cairn/                    # .gitignore 대상, 로컬 전용
+    ├── index.sqlite           # FTS5 + 노드/엣지 + 파일 해시 캐시
+    ├── queue.json             # 미완료 컴파일 대기열
+    ├── vault.lock             # 프로세스 간 쓰기 직렬화(OS advisory lock)
+    └── runs/<run-id>.json     # 실행 로그
+```
+
+입수(`vault.rs:527`)는 원본 바이트의 SHA-256을 `SourceId`로 삼아 `sources/<id>/`에 넣습니다. 같은 내용을 두 번 넣으면 `meta.json`이 이미 있다는 것을 보고 같은 레코드를 돌려줍니다(중복 디렉터리 없음, `vault.rs:530`). HTML은 태그를 벗겨 텍스트를 뽑고(`vault.rs:570`), `.pdf`·`.doc`·`.docx`·`.pptx`·`.xlsx`는 `[ingest] doc_converter`가 없으면 명확한 오류로 거절합니다(`vault.rs:543-552`). 노드는 `serde_yaml_ng`로 frontmatter를 직렬화·파싱합니다(`vault.rs:1060`·`:1075`). 기본 예산은 `root_map_max_tokens` 3,000·`topic_map_max_tokens` 2,500·`compile_context_max_nodes` 15·`ask_max_read_nodes` 8이고(`vault.rs:255-258`), `default_language` 기본값은 `ko`(`vault.rs:234`), `pi_profile` 기본값은 `isolated`(`vault.rs:300`)입니다.
+
+노드 본문 앞의 frontmatter는 `id`(ULID)·`kind`(fact/concept/decision/procedure/entity)·`title`(1–120자)·`summary`(1–400자)·`status`·`confidence`·`valid_until`·`topics`·`entities`·`citations`(source_id·anchor·excerpt_hash)·`links`(rel·target)·`updated_at`(unix초)입니다. `updated_at`이 **INTEGER unix초**인 것은 EP 79가 7곳의 SQLite 저장 포맷을 비교하며 확인한 그대로입니다.
+
+## 7. 원자적 쓰기와 파일 잠금 — 반쯤 쓴 파일을 만들지 않기
+
+디스크를 건드리는 모든 경로는 `vault.rs`의 세 가지를 지납니다.
+
+- **단건 원자적 쓰기**(`vault.rs:89`). 같은 디렉터리의 `.tmp-<pid>-<seq>` 파일을 `create_new(true)`로 열어(`vault.rs:95-102`) `write_all` → `sync_all`(`vault.rs:110`) → `fs::rename`(`vault.rs:118`)으로 교체합니다. 실패하면 임시 파일을 지우고 패치를 중단합니다.
+- **배치 원자성**(`vault.rs:125`). 커밋 게이트는 바뀐 파일 전체를 `atomic_write_batch(&plan.files)`(`gate.rs:75`)로 쓰고, 바이트가 같은 파일은 건드리지 않아 맵의 멱등성(`map_writes_are_incremental_when_content_is_unchanged`)을 지킵니다.
+- **Vault 전체 쓰기 잠금**(`vault.rs:377`). `.cairn/vault.lock`을 열고 `file.lock()`(`vault.rs:388`, OS advisory lock)을 걸어 다른 `cairnd`·UI 서버와 변경 연산을 직렬화합니다. 테스트 `vault_write_lock_blocks_another_handle_until_release`(`tests/pr02.rs:496`)가 다른 핸들이 막히는지 단언하고, `atomic_write_leaves_no_temp_files`(`tests/pr02.rs:516`)가 `.tmp-*` 잔여 0을 확인합니다.
+
+같은 락과 별개로 정원사는 `.cairn/agent.lock`을 `create_new`로 잡습니다(`agent.rs:129`). 이미 파일이 있으면 `pid=` 줄을 읽어 `kill -0`으로 살아 있는지 확인하고 죽은 PID면 회수합니다(`agent.rs:167-180`). 바로 이 회수 테스트가 CI에서 8번 실패하는 원인입니다(§15).
+
+## 8. 결정적 커밋 게이트 — 모델은 JSON만 내고, 게이트가 6가지를 확인한다
+
+AI 큐레이터는 파일을 직접 수정하지 않고 `VaultPatch` JSON만 출력합니다. `gate::validate_and_apply`(`gate.rs:73`)가 `plan_apply`(`gate.rs:140`)로 계획을 세운 뒤 아래를 통과한 패치만 반영합니다.
+
+1. **출처 실존 검증.** 생성·수정 노드의 `citations`는 1건 이상이어야 하고, 각 `source_id`는 `sources/<id>/extracted.txt`로 실존해야 합니다(`validate_citation`, `gate.rs:466` → `MissingSource`, `gate.rs:472`). `anchor`는 `L1-L12` 줄 범위나 섹션 경로로 풀리고(`extract_anchor`, `gate.rs:105`), 발췌를 정규화한 문자열의 SHA-256이 `excerpt_hash`와 같아야 합니다(`gate.rs:491-493`, 불일치면 `ExcerptHashMismatch`). 발췌가 비면 `InvalidAnchor`입니다(`gate.rs:486`).
+2. **비파괴 수정 원칙.** 패치 연산에 `DeleteNode` 자체가 없습니다. 기존 `Active` 노드의 결론을 뒤집으려면 `SupersedeNode`(기존 노드를 `Superseded { by }`로 남김, `gate.rs:265`)나 `CreateConflict`를 씁니다.
+3. **참조 무결성.** 모든 `links[].target`, `SupersedeNode.old_id`, `CreateConflict.claim_a`·`claim_b`는 기존 Vault 또는 같은 패치에서 만드는 `NodeId`여야 합니다(`validate_node_references`, `gate.rs:504`; `UnknownLinkTarget`, `gate.rs:513`). 스스로를 대체하는 패치는 `SelfSupersede`로 막습니다(`gate.rs:228`).
+4. **원본 불변성.** 패치 적용은 `sources/` 안의 파일을 수정·삭제하지 않습니다.
+5. **맵 예산.** 패치 뒤 `map_gen`이 `maps/MAP.md`와 주제 맵을 결정적으로 다시 만들고(`gate.rs:387`), 루트 맵이 3,000토큰(UTF-8 문자 수 근사, `map_gen.rs:79` `approx_tokens` = `chars().count()`)을 넘으면 하위 주제로 쪼갭니다. 테스트 `root_map_splits_when_it_exceeds_3000_token_budget`(`tests/pr02.rs:235`)·`generated_maps_are_deterministic`(`tests/pr02.rs:608`)·`validate_maps_detects_tampering`이 이 예산을 단언합니다.
+6. **원자적 쓰기.** §7의 임시 파일·`sync_all`·`rename`을 배치로 적용합니다.
+
+게이트의 가장 아픈 실패는 `tests/pr02.rs:572`의 1,000노드 벤치입니다. 이 테스트는 노드 1,000개 Vault를 만든 뒤 `rebuild_maps` + 3회 `validate_and_apply` 중앙값이 **500ms(맵)·50ms(패치)** 안에 들어오는지 단언합니다(`tests/pr02.rs:531`·`:568-574`). `docs/perf-baseline.md:20-21`의 macOS arm64 측정은 맵 95.07ms·패치 39.78ms로 통과했지만, GitHub ubuntu 러너의 debug 빌드에서는 패치 중앙값이 61.7–80.5ms로 50ms를 넘겼습니다(§15).
+
+## 9. Vectorless 검색 — FTS5 3표, `bm25`, 한국어 조사 52개
+
+`rusqlite`의 `bundled` 기능으로 SQLite와 FTS5를 바이너리에 넣어 외부 DB 설치가 필요 없습니다(`crates/cairn-core/Cargo.toml`). 인덱스 스키마(`index.rs:20-68`)는 평범한 테이블 4개와 가상 테이블 3개입니다.
+
+```sql
+CREATE TABLE files (rel_path TEXT PRIMARY KEY, sha256 TEXT NOT NULL, kind TEXT NOT NULL);
+CREATE TABLE nodes (
+  id TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL, summary TEXT NOT NULL,
+  status TEXT NOT NULL, superseded_by TEXT, confidence TEXT NOT NULL, valid_until TEXT,
+  topics_json TEXT NOT NULL, entities_json TEXT NOT NULL, updated_at INTEGER NOT NULL
+);
+CREATE TABLE edges (from_id TEXT NOT NULL, rel TEXT NOT NULL, to_id TEXT NOT NULL,
+  PRIMARY KEY (from_id, rel, to_id));
+CREATE VIRTUAL TABLE nodes_fts_word USING fts5(
+  node_id UNINDEXED, title, summary, entities, body,
+  tokenize = 'unicode61 remove_diacritics 2');
+CREATE VIRTUAL TABLE nodes_fts_trigram USING fts5(
+  node_id UNINDEXED, title, summary, entities, body, tokenize = 'trigram');
+CREATE TABLE sections (node_id TEXT NOT NULL, ord INTEGER NOT NULL, heading TEXT NOT NULL,
+  body TEXT NOT NULL, PRIMARY KEY (node_id, ord));
+CREATE VIRTUAL TABLE sections_fts USING fts5(
+  node_id UNINDEXED, heading, body, tokenize = 'trigram');
+```
+
+- **증분 동기화.** `index::sync`는 디스크 파일 해시와 `files` 테이블을 비교해 바뀐 파일만 다시 파싱하고, `.cairn/index.sqlite`가 없거나 손상됐거나 구버전 스키마면 지우고 전체 재구축합니다(테스트 `legacy_index_without_section_tables_is_rebuilt_on_open`).
+- **질의 길이에 따른 두 갈래**(`index.rs:503-533`). 공백을 뺀 질의가 3자 이상이면 `nodes_fts_word`(가중치 `WORD_WEIGHT = 1.0`)와 `nodes_fts_trigram`(가중치 `TRIGRAM_WEIGHT = 0.7`)를 합산하고, 2자 이하면 word + `LIKE` 부분 매칭(`LIKE_WEIGHT = 0.5`)을 씁니다(`index.rs:12-15`). 3자 미만에서 trigram이 못 잡는 것을 LIKE가 받고, 3자 이상에서 unicode61이 띄어쓰기·조사 변형을 놓치는 것을 trigram이 받는 구조입니다.
+- **`bm25` 열 가중치.** 노드는 `bm25(nodes_fts_word, 0.0, 4.0, 2.0, 2.0, 1.0)`(제목 4·요약 2·엔티티 2·본문 1, `index.rs:766`), 섹션은 `bm25(sections_fts, 0.0, 3.0, 2.0)`(제목 3·본문 2, `index.rs:417`)입니다. 동점은 `node_id` 오름차순으로 끊습니다(`index.rs:619-624`).
+- **한국어 대응.** `JOSA` 조사 52개(`index.rs:71`)를 `strip_josa`(`index.rs:867`)로 떼어 원형과 함께 `(원형 OR 조사제거)` FTS 식을 만들고(`token_expression`, `index.rs:883`), trigram 색인·질의 양쪽에서 `compact_text`로 공백을 지웁니다(`index.rs:930`·`:936`, 색인은 `:1115-1118`·`:1131`). 이 사실은 EP 80이 센 그대로이고 HEAD에서도 상수·함수가 그대로입니다(52개·`WORD 1.0/TRI.0.7/LIKE 0.5/GRAPH 0.5`·DIRECT_SEEDS 12).
+- **1-hop 그래프 확장**(`index.rs:562-591`). 상위 `DIRECT_SEEDS = 12`개(`index.rs:17`)를 시드로 `edges`의 `depends_on`·`contradicts` 이웃을 0.5배 점수(`GRAPH_EXPANSION_FACTOR = 0.5`, `index.rs:15`·`:581`)로 후보에 더합니다. 이웃에 단 노드는 `expanded = true`로 표시되고, 상위 후보가 전부 확장 노드면 `vault_ask`가 "정보가 적다"고 보고 라우팅 AI를 부릅니다(`pipeline.rs:1524`).
+- **LIKE 이스케이프.** 2자 이하 질의의 `LIKE`는 `escape_like`(`index.rs:801`)로 `!`를 이스케이프 문자로 써서 `ESCAPE '!'`를 붙입니다(`index.rs:790-793`·`:450-451`). 사용자 문자열이 `LIKE` 패턴 메타문자로 새지 않습니다.
+- **토큰 점수 합산.** `vault_search`(`pipeline.rs:1468-1473`)와 읽기 전용 검색(`pipeline.rs:4338-4346`)은 초기 결과가 비어 있지 않아도 질의 토큰마다 한 번 더 검색해 최고 점수를 합칩니다(`merge_token_search`, `pipeline.rs:3740`). 반면 `vault_ask`의 `search_question`(`pipeline.rs:3699`)은 초기 결과가 **비었을 때만** 토큰 재검색을 합니다 — 이 차이가 §14 평가에서 `/api/search`의 Recall을 0.8421에서 1.0000으로 올린 수정의 대상이었습니다.
+- **상한 클램프.** HTTP `/api/search`는 `limit`을 1–200으로 `clamp(1, 200)`(`server.rs:1353`), MCP `kb_search`는 1–200 범위를 검증하고 기본 10을 씁니다(`mcp.rs:522-534`).
+
+## 10. 3단계 Ask와 문장 단위 인용 검증
+
+`vault_ask`(`pipeline.rs:1479`)는 세 단계로 답합니다. 첫 두 단계는 로컬이고 AI 호출은 0–1회, 세 번째가 답변 1회입니다.
+
+1. **로컬 사전 탐색(토큰 0).** `maps/MAP.md`를 읽어 주제를 파싱하고(`pipeline.rs:1491-1497`), `search_question`으로 상위 **12**건(`ASK_CANDIDATE_LIMIT`, `pipeline.rs:37`), 섹션 검색(`index.search_sections(question, 5)`, `pipeline.rs:1503`)으로 상위 5개 절을 모읍니다. 결과가 없거나 3건 미만이거나 전부 확장 노드면 `low_info`(`LOW_INFO_HIT_COUNT = 3`, `pipeline.rs:159`·`:1524`)입니다.
+2. **경로 선택 및 확장(선택적 AI 1회).** `low_info`이고 `MAP.md` 주제나 후보가 있으면 루트 맵과 후보 요약만 AI에 보내 읽을 하위 주제 맵 **최대 3개**(`ROUTE_MAP_LIMIT`, `pipeline.rs:38`·`:1544`)와 추가 검색어 **최대 4개**(`ROUTE_QUERY_LIMIT`, `pipeline.rs:39`·`:1570`)를 받습니다. 그다음 로컬에서 노드 본문을 최대 `ask_max_read_nodes = 8`건(`pipeline.rs:1597`) 읽습니다. `trace`에는 읽은 맵·검색어·후보·읽은 노드가 그대로 남습니다(`RetrieveTrace`, `pipeline.rs:519-540`).
+3. **근거 답변 생성과 원본 대조(1회 AI 호출 + 검증).** 선택한 노드 본문과 `sources/` 발췌를 프롬프트에 넣고, 응답은 `answer_markdown`(인용 배지 `[N:<id>]`)·`used_nodes`·`gaps`·`trace`를 가진 JSON입니다. 답변 뒤 `pipeline.rs:1657`부터가 이 프로젝트의 핵심 후처리입니다.
+
+```text
+answer (1회 LLM)
+  └─ ① default_language 검사        ko면 한글(\uAC00–\uD7A3)이 없을 때 거절 → evidence_fallback (pipeline.rs:84-90·:1642)
+  └─ ② strip_non_claim_sentences   "…는 다음과 같습니다" 전이 문장·라벨만 있는 불릿 제거 (pipeline.rs:3271)
+  └─ ③ verify_answer_claims        문장별 인용 노드·어휘 겹침·인용 발췌 해시 일치 (pipeline.rs:3364)
+  └─ ④ missing_citation_count > 0 ?
+         ├─ 예: 교정 요청 1회 추가 LLM (pipeline.rs:1663-1688) → 누락 수가 "줄었을 때만" 채택
+         └─ 그래도 남으면 attach_missing_citations: 이미 인용한 노드 배지로 보완 (pipeline.rs:3331·:1696)
+  └─ ⑤ verify_answer_semantics     같은 provider로 문장별 supported/contradicted/unclear (pipeline.rs:3556)
+         최대 12문장 (pipeline.rs:3465), 3스레드씩 병렬 (pipeline.rs:3572)
+         → ClaimCheck.semantic_verified / semantic_reason (pipeline.rs:552-561)
+```
+
+- 문장 분리 결과는 `ClaimCheck` 목록(`sentence`·`cited_nodes`·`verified`·`reason`·`semantic_verified`·`semantic_reason`)으로 화면에 나가고, 검증에 실패한 문장은 "인용 근거가 약한 문장" 배너, `gaps`는 "저장소에서 확인되지 않은 내용" 배너로 분리 표시됩니다(`docs/architecture.md:398-402`).
+- 모델 호출이 실패하거나 JSON이 깨지거나 언어 검사에 걸리면 `evidence_fallback`으로 읽은 노드의 발췌만 보여 주고 오류를 붙입니다.
+- 멀티 Vault 질의는 `vault_ask_multi`(`pipeline.rs:3959`)가 `thread::scope`(`pipeline.rs:3975`)로 Vault마다 읽기 전용 탐색을 병렬 실행하고, 인용마다 `vault_id`를 보존합니다.
+- 의미 검증은 **프롬프트로도** 같은 provider에 묻습니다 — "Use no outside knowledge. Return only JSON: verdict(supported/contradicted/unclear)"(`pipeline.rs:3509`)이고 응답을 받은 문장만 `semantic_verified`가 채워집니다. README가 말하듯 검증 자체도 모델 판단이므로 절대적 사실 증명은 아닙니다.
+
+## 11. 컴파일 큐와 구독 우선 LLM 어댑터
+
+상수는 `pipeline.rs:34-42`에 모여 있습니다.
+
+| 상수 | 값 | 뜻 |
+| --- | --- | --- |
+| `MAX_BATCH_SOURCES` | 3 | 한 번의 LLM 호출에 묶는 원본 최대 수 |
+| `MAX_BATCH_CHARS` | 24,000 | 배치 합산 문자 상한(`pipeline.rs:2176-2184`) |
+| `MAX_COMPILE_ATTEMPTS` | 3 | 같은 원본의 컴파일 시도 상한(`pipeline.rs:36`·`:2132-2137`) |
+| `LLM_TIMEOUT` | 180s | 요청 1회 제한(`pipeline.rs:41`). `CAIRN_LLM_TIMEOUT_SECS`로 조정 |
+| `FALLBACK_HTTP_TIMEOUT` | 20s | URL 수집·HTTP 타임아웃(`pipeline.rs:40`) |
+| `MAX_URL_BYTES` | 2,000,000 | URL 수집 응답 상한(`pipeline.rs:158`·`:4635`) |
+| `UNTRUSTED_DATA_GUARD` | 1줄 | 원문·노드·발췌·파일명을 untrusted data로 취급하라는 보안 지침(`pipeline.rs:42`) |
+
+**큐.** `vault_ingest`는 `sources/<sha256>/`에 먼저 불변 저장하고 `.cairn/queue.json`에 `Pending`을 기록합니다. `vault_compile`(`pipeline.rs:990`)은 대기 항목을 배치(3원본 또는 24,000자)로 묶어 1회 호출하고, `Pending`/`Failed` 상태와 `attempts`를 관리합니다(`pipeline.rs:477-486`). 한도 초과(`RateLimited`)나 중단이 나면 완료된 배치만 커밋으로 남기고 나머지는 `Pending`으로 두어 재실행 시 이미 컴파일된 `source_id`를 건너뜁니다. 모델이 낸 해시가 64자 hex가 아니면 `repair_llm_citation_hashes`(`pipeline.rs:2554`)가 앵커 검증 뒤 결정적으로 다시 계산하고, 줄 앵커가 원문 밖이면 `clamped_line_anchor`(`pipeline.rs:2532`)로 보정합니다. 배치 원본이 하나라도 인용되지 않으면 `VaultPatch does not cite every batch source`(`pipeline.rs:149`)로 거절합니다. `default_language = ko`에서는 노드 요약·본문에 한글이 없으면 패치를 거절합니다(`validate_patch_language`, `pipeline.rs:92`).
+
+**어댑터.** `LlmProvider` trait(`llm/mod.rs:80`)는 `id`·`probe`·`complete(model, LlmRequest, CancelFlag)` 세 메서드이고, 오류는 `LlmError`(`llm/mod.rs:48`)의 `NotInstalled`·`AuthRequired`·`RateLimited`·`Timeout`·`InvalidOutput`·`ProcessFailed`로 표준화됩니다. 응답 JSON은 `extract_json`(`llm/mod.rs:399`)이 코드 펜스·앞뒤 산문이 섞여도 뽑습니다(테스트 5개). 시간 제한은 `Instant::now() + timeout` 단조 시계(`llm/mod.rs:246`)로 잽니다.
+
+| 어댑터 | 구현 | 격리·호출 |
+| --- | --- | --- |
+| Pi RPC (1급 기본) | `llm/pi.rs` | `MIN_PI_VERSION = "1.11.0"`(`:17`), `pi --version` 검사(`:162`) + `get_available_models` RPC 핸드셰이크(`:219`). `--agent-dir` 앱 전용 프로필과 `--mode rpc`·`--no-session`·`--no-tools`·`--no-extensions`·`--no-mcp`·`--no-skills`·`--no-prompt-templates`·`--no-context-files`·`--no-approve`·`--no-themes`·`--offline`(`:444-457`). 기본 `pi_profile = "isolated"`, `"user"`면 기존 로그인 재사용 |
+| 공식 구독 CLI (1급 기본) | `llm/cli.rs` | 이미 로그인한 `claude`(`--print --output-format … --tools … --no-session-persistence`)·`codex`(`--json --skip-git-repo-check --sandbox …`)·`gemini`(`--prompt --output-format … --approval-mode …`)를 비대화형 JSON 단일 응답으로 호출(`:91-128`). 앱이 자격 증명 파일을 읽거나 복사하지 않음 |
+| HTTP 보조 | `llm/http.rs` | OpenAI 호환 `/v1/chat/completions`와 로컬 Ollama `/api/chat`(`:247`). Ollama는 `think: false`(`:240`). `CAIRN_HTTP_BASE_URL`·`CAIRN_HTTP_API_KEY` |
+| Fallback | `llm/mod.rs:91` | 1차가 취소 외의 사유로 실패하면 `FallbackProvider`가 2차 어댑터를 한 번 더 호출(`:133`) |
+
+429·한도 오류는 `Retry-After`를 뽑아 `LlmError::RateLimited`로 매핑합니다(`llm/mod.rs:547` 테스트). 정원사(`§13`)는 이 `RateLimited`만 보고 `Backoff`로 다시 시도합니다.
+
+## 12. 로컬 HTTP/SSE 서버와 보안 경계
+
+`cairnd`는 `Ipv4Addr::LOCALHOST`(127.0.0.1)에만 바인딩합니다(`server.rs:1508`). 라우트는 24개 — 정적 4개(`/`·`/styles.css`·`/app.js`·`/favicon.svg`)와 `/api/*` 20개(`/api/session`·`setup`·`map`·`ingest`·`compile`·`compile/cancel`·`queue/retry`·`queue/discard`·`search`·`ask`·`sources/{id}/slice`·`conflicts`·`conflicts/{id}/resolve`·`sync`·`status`·`lint`·`health`·`revert`·`recover`·`events`, `server.rs:439-463`)입니다.
+
+- **세션 토큰.** 실행할 때마다 `/dev/urandom`의 16바이트를 32자 hex로 만들어(`generate_token`, `server.rs:355-380`) 실행 URL의 fragment로 넘깁니다 — `http://127.0.0.1:<port>/#token=<token>`(`server.rs:1515`). 쿼리 문자열은 인증에 쓰지 않습니다. 브라우저 UI는 fragment의 토큰을 `POST /api/session`(`server.rs:502`)으로 보내 `cairn_session=…; HttpOnly; SameSite=Strict; Path=/` 쿠키(`server.rs:505`)와 교환하고 fragment를 즉시 지웁니다. CLI는 `X-Cairn-Token` 헤더를 씁니다. `/api/*` 요청은 헤더나 쿠키 중 하나가 토큰과 같아야 통과합니다(`require_token`, `server.rs:407-435`, 불일치 401).
+- **응답 헤더.** 모든 응답에 CSP(`default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'`)·`X-Content-Type-Options: nosniff`·`X-Frame-Options: DENY`·`Referrer-Policy: no-referrer`를 붙입니다(`security_headers`, `server.rs:383-405`). 본문 상한은 16MiB(`MAX_BODY_BYTES`, `server.rs:43`·`:464`).
+- **URL 수집 SSRF 차단.** HTTP `POST /api/ingest`는 텍스트·멀티파트 파일·공개 `http(s)` URL만 받고, 로컬 경로 입수 API는 두지 않습니다. URL은 `validate_public_url`에서 호스트를 DNS 해석해 `is_blocked_ip`(`pipeline.rs:4563`)로 거릅니다 — IPv4는 루프백·사설·링크로컬·브로드캐스트·문서용·미지정·멀티캐스트·0.0.0.0/8·CGNAT 100.64/10·198.18/15(`pipeline.rs:4571-4586`), IPv6는 루프백·미지정·멀티캐스트·fc00::/7·fe80::/10·2001:db8::/32·IPv4-mapped(`pipeline.rs:4587-4599`)입니다. 리다이렉트는 `redirects(0)`로 자동 추적을 끄고(`pipeline.rs:4602`) 최대 6회 수동으로 따라가며 `validate_public_url(next)`를 다시 통과시킵니다(`pipeline.rs:4605-4618`). 응답은 2,000,000바이트에서 자릅니다(`pipeline.rs:4635`). 리다이렉트로 사설망에 닿는 우회도 매 홉에서 막는 구조입니다.
+- **읽기 전용 경계.** 레지스트리에 `read_only`로 등록된 Vault는 MCP 도구뿐 아니라 `VaultService`의 모든 변경 연산과 정원사 루프에서 거부됩니다(`docs/architecture.md:383`).
+- **UI SSE.** `POST /api/compile`은 `GET /api/events` 스트림으로 4단계(원본 해시 저장 → AI 패치 생성 → 커밋 게이트 검증 → Git 커밋)를 실시간으로 보내고, `post_ingest`의 1단계 이벤트는 `server.rs:929-945`에서 "원본 해시 저장"으로 즉시 나갑니다.
+
+## 13. MCP 8도구·멀티 Vault 레지스트리·정원사 루프
+
+**MCP.** `cairn mcp --vault <id> [--read-only]`는 stdio JSON-RPC 2.0 서버입니다(`crates/cairn-cli/src/mcp.rs`). 프로토콜 버전은 `2024-11-05`(`mcp.rs:16`), 전송은 줄 구분 JSON과 `Content-Length` 프레이밍을 둘 다 받습니다(`mcp.rs:3`·`:635`·`:676`). 도구는 8개 — `kb_map`, `kb_ingest`, `kb_compile`, `kb_search`, `kb_ask`, `kb_source_slice`, `kb_conflicts`, `kb_sync`(`mcp.rs:18-26`)이고 쓰기 도구 4개(`kb_ingest`·`kb_compile`·`kb_conflicts`·`kb_sync`, `mcp.rs:27`)는 `--read-only`에서 목록에서 빠지고 호출 시 거절됩니다(`mcp.rs:256`). 읽기 전용에서도 `kb_conflicts`는 `list`만 허용합니다(`mcp.rs:355`). 테스트 `mcp_read_only_filters_tools_and_rejects_writes_and_bad_args`(`crates/cairn-cli/tests/pr08.rs:371`)가 이 경계를 단언합니다.
+
+**멀티 Vault.** 레지스트리는 `~/.config/cairn/registry.toml`(macOS는 `~/Library/Application Support/Cairn/registry.toml`)에 Vault 경로와 읽기·쓰기 권한을 등록합니다(`registry.rs:1`). CLI는 `cairn vaults list|register|remove`로 다루고, `cairn ask --vaults personal,project "질문"`은 Vault별 읽기 전용 탐색을 병렬로 돌려 출처 Vault ID를 붙여 합칩니다(`pipeline.rs:3959`). 3-Vault 병렬 검색 P95는 17.37ms(단일 13.10ms의 1.33배, 예산 2배)입니다(`docs/perf-baseline.md:35`).
+
+**정원사 루프.** `cairn agent watch`는 지정 폴더(`inbox/` 기본)를 주기 폴링합니다(`agent.rs`). 기본값은 `interval_ms = 250`·`debounce_ms = 300`·`backoff_base_ms = 1_000`·`backoff_max_ms = 60_000`·`health_interval_ms = 30_000`(`agent.rs:232-239`). 조용해진 뒤 한 배치로 입수·컴파일하고, 30초마다 `valid_until`이 지난 노드(`Stale`)와 맵 상태를 점검합니다. `Backoff::next_delay`(`agent.rs:302`)는 전 회차의 2배를 60초 상한으로 자르고(`saturating_mul(2).min(self.max)`, `agent.rs:305`), `Retry-After`가 있으면 그 초를 하한으로 둡니다(`agent.rs:309`). 테스트에서 유휴 CPU 평균 0.040%·최대 RSS 4.1MB(예산 1%·50MB)입니다(`docs/perf-baseline.md:33-34`). 다만 **재시도는 `RateLimited`일 때만**이고 `Failed` 배치는 다음 파일이 들어올 때까지 다시 시도하지 않습니다(`agent.rs:588-595`). EP 79가 P3로 적은 그 동작은 HEAD에도 그대로입니다.
+
+## 14. 벤치마크 기준선과 평가 파일럿
+
+`docs/perf-baseline.md`는 PR-01–PR-09와 P0 후속의 실측을 한 표에 쌓아 둡니다. macOS arm64(M4, 10 CPU, 17GB)·Rust 1.99.1 실측입니다.
+
+| 항목 | 측정값 | 실패 기준 |
+| --- | ---: | ---: |
+| PR-01 골격 릴리스 바이너리 | 360,048 B(352K) | 20MB |
+| PR-02 1,000노드 맵 재빌드 | 95.07ms | 500ms |
+| PR-02 패치 검증/적용 | 39.78ms | 50ms |
+| PR-03 1,000노드 전체 재색인 | 558.21ms | 2,000ms |
+| PR-03 복합 검색 P95 | 18.96ms | 50ms |
+| PR-04 구조화 커밋 / 로컬 bare sync | 91.16ms / 222.41ms | 300ms / 1,000ms |
+| PR-05 취소 후 자식 종료 | 11.20ms | 500ms |
+| PR-06 CLI 콜드 검색 중앙값(500노드) | 18.27ms | 250ms |
+| PR-07 릴리스 바이너리 | 7.83MB | 45MB |
+| PR-07 `GET /api/map` P95(1,000노드) | 33.06ms | 150ms |
+| PR-08 MCP 기동 후 initialize+tools/list | 2.97ms | 300ms |
+| PR-09 정원사 유휴 CPU / 최대 RSS | 0.040% / 4.1MB | 1% / 50MB |
+| P0 후속 1,000노드 컴파일 문맥 선택(debug) | 94.41ms(15개 선택) | 500ms |
+| P0 후속 1,000노드 주제 라우팅(합성 20질의, debug) | recall@12 1.00·top1 1.00·P95 1.84ms | 0.90 / 50ms |
+
+평가는 "임베딩 없이도 한국어 검색이 되는가"를 외부 기준선과 겨룹니다(`docs/eval-pilot.md`). 한국어 위키백과 60문서(평균 6,054자·합계 약 924KB)를 노드 60개로 만든 Vault에 `qwen3:8b`가 만든 질의 57개를 던졌습니다.
+
+| 방법 | Recall@8 | MRR@8 | 지연 중앙값 |
+| --- | ---: | ---: | ---: |
+| Cairn FTS5 수정 전(`/api/search`) | 0.8421 (48/57) | 0.7822 | 108.5ms |
+| Cairn FTS5 토큰 fallback(결과 부족 시) | 0.9123 (52/57) | 0.8567 | 108.8ms |
+| Cairn FTS5 토큰 점수 합산(항상 적용) | **1.0000 (57/57)** | **0.9596** | 126.7ms |
+| `bge-m3` 임베딩(외부 비교 기준선) | 1.0000 (57/57) | 0.9912 | 20.1ms(질의 임베딩만) |
+
+`bge-m3`(1.2GB)는 Cairn 런타임·의존성·인덱스에 들어가지 않고 별도 Ollama에서 비교용으로만 돌렸습니다. 수정 전 9개 질의는 "오픈 소스"·"한국 요리" 같은 긴 자연어 질문에서 결과가 0건이었고, 토큰 점수 합산을 항상 적용하자 57개 모두 상위 8건에 정답이 들어갔습니다(지연 +18ms). 다만 MRR은 0.9596으로 낮고, 60건 코퍼스·모델 생성 질의·3,000자 절단·Kiwi 미사용·단일 실행이라 일반화할 수 없다고 문서가 먼저 적습니다.
+
+실문서 컴파일(E1)은 더 험했습니다. 첫 3문서 E1은 `qwen3:8b`의 기본 thinking 모드 120초 타임아웃 2회, 64자 hex가 아닌 `excerpt_hash`, 모델이 만든 중복 ULID로 3건 중 2건만 커밋됐고(성공 노드도 영어 제목), 5문서 재평가(v0.5.0)는 앵커 범위 초과·필수 필드 누락·180초 타임아웃으로 2/5만 커밋됐습니다. `think: false`·해시 정규화·중복 ID 재발급·앵커 보정·필수 필드 기본값·배치 소스 인용 검증을 넣고 다시 돌린 결과 **2/5 → 4/5**(남은 1건은 180초 타임아웃), Pi `deepseek-v4.1-flash-santa`로는 **5/5 커밋(40–84초)** 에 한국어 노드가 만들어졌습니다. 이어 50문서 AI 보조 감사(사람 감사 아님)에서 답변 인용 정확도가 초기 0.8326(233문장) → 1차 수정 0.8898(254문장) → 최종 0.9153(177문장)으로 올랐고, 2차 블라인드 지지 일치율 0.9783·Cohen kappa 0.8482를 기록했습니다(`docs/eval-pilot.md:152-176`). 이 개선의 코드가 §10의 `strip_non_claim_sentences`·`attach_missing_citations`·답변 배지 교정 재시도입니다(회귀 테스트 `ask_attaches_citations_to_remaining_unbadged_sentences` `tests/pr06.rs:1257`, `ask_removes_transition_and_bare_label_sentences` `tests/pr06.rs:1322`). 사람 인용 감사 50문서는 아직 미실행이고, 감사 도구(`scripts/eval-human-audit-prepare.py` 255줄·`eval-audit-summary.py` 153줄·`eval-audit-bundle.py` 302줄·`eval-audit-second-review.py` 71줄)와 합격 기준(컴파일 수용률 85%·주장 지지율 90%·인용 정확도 90%·gaps precision 85%·한국어 95%·kappa 0.7)만 준비돼 있습니다(`docs/eval-human-audit.md:79-86`).
+
+## 15. 테스트 127개 · CI 41/41 실패 · 릴리스 7개
+
+테스트 127개는 `#[test]` 119 + `#[tokio::test]` 8이고, 파일 이름이 `docs/plan.md`의 PR-02–PR-09 단계와 맞춰져 있습니다. `pr06.rs` 하나에 34개, `pr09.rs`에 11개, 서버 `pr07.rs`에 9개가 있습니다.
+
+| 그룹 | 수 | 대표 테스트 |
+| --- | ---: | --- |
+| `cairn-core` 단위 | 10 | `extract_json_accepts_plain_and_fenced_output`·`fallback_provider_retries_after_primary_failure`·`bench_compile_context_1000_nodes`·`compile_context_matches_korean_particles`·`legacy_index_without_section_tables_is_rebuilt_on_open` |
+| `cairn-core/tests` pr02(게이트·Vault·맵) | 22 | `excerpt_hash_mismatch_is_rejected_without_changing_disk`·`atomic_write_leaves_no_temp_files`·`vault_write_lock_blocks_another_handle_until_release`·`root_map_splits_when_it_exceeds_3000_token_budget`·`bench_gate_and_map_1000_nodes` |
+| pr03(FTS5)·pr04(Git) | 10 · 7 | 한국어 조사 변형 검색·손상 인덱스 재구축 / 맵 충돌 자동 재생성 |
+| pr05(LLM 어댑터) | 15 | Pi 버전 게이트·429 매핑·취소 시 자식 종료(`cli_cancel_kills_child_without_zombie`, `pr05.rs:480`) |
+| pr06(파이프라인) · pr08(core) · pr09(정원사) | 34 · 2 · 11 | `ask_attaches_citations_to_remaining_unbadged_sentences`·`agent_lock_recovers_stale_lock_file` |
+| `cairn-cli/tests` | 7 | MCP initialize/list/call·`--read-only` 거절(`pr08.rs:371`) |
+| `cairn-server/tests` pr07 | 9 | HTTP/SSE·토큰 401·모순 해소 |
+
+**CI는 41번 모두 실패했습니다.** `ci.yml`(19줄)은 PR #2 커밋 `8953161`(12-27 13:13 KST)에서 추가돼 첫 실행(PR #2 머지 커밋 `212235d`의 `pull_request`·`push` 두 건, 13:13:14 KST)이 곧바로 실패했고, 마지막 실행 `52113381843`(v0.6.1 커밋 `78e3f57`, 22:10:55 KST 완료)도 실패했습니다. 워크플로는 잡 하나 `verify`(ubuntu-latest)에서 `cargo fmt --all --check` → `cargo clippy --workspace --all-targets -- -D warnings` → `cargo test --workspace` → `cargo build --release -p cairn-cli -p cairn-server`를 돌립니다. 41회의 실패 지점은 셋뿐입니다.
+
+| 실패한 테스트 | 횟수 | 원인 |
+| --- | ---: | --- |
+| `bench_gate_and_map_1000_nodes` (`tests/pr02.rs:572` 17회 + 구버전 단일 측정 `tests/pr02.rs:561` 14회) | 31/41 | 1,000노드 패치 검증/적용이 50ms를 넘음 — CI 실측 61.66·71.95·79.25·80.49ms(중앙값 또는 단일 값) |
+| `agent_lock_recovers_stale_lock_file` (`tests/pr09.rs:697`) | 8/41 | `pid=4294967295`를 쓴 stale lock을 회수하지 못하고 `Locked` 오류 — 우분투에서 `kill -0 4294967295`가 성공(exit 0)으로 돌아와 살아 있는 PID로 판정(`agent.rs:183`). 리눅스 syscall에서 2^32-1이 pid_t `-1`로 잘려 "모든 프로세스" 대상이 되는 동작으로 보입니다(추정). macOS 로컬에서는 통과한 기록이 있습니다(`docs/perf-baseline.md`의 PR-09 통과) |
+| `cli_cancel_kills_child_without_zombie` (`tests/pr05.rs:137`) | 2/41 | 스텁이 쓴 pid 파일을 3초 안에 못 읽음(`wait_for_file(&pidfile, Duration::from_secs(3))`, `pr05.rs:322`) — CI 부하에서 스텁 기동이 늦어짐 |
+
+`cargo fmt`·`cargo clippy`·release 빌드는 이 41회에서 실패한 적이 없습니다. 같은 커밋에 CI가 두 번 돈 경우가 7쌍 있었는데, PR 머지 커밋 2개(`212235d`·`2ca7bd4` — `push`와 `pull_request` 이벤트)와 릴리스 태그가 붙은 커밋 5개(`7263dbf`·`3582d3e`·`94d023c`·`a90b5a4`·`78e3f57` — 브랜치 푸시와 태그 푸시)입니다. `ci.yml`의 `on: push:`에 브랜치 필터가 없어 태그 푸시도 CI를 한 번 더 깨웠습니다.
+
+**릴리스 워크플로도 3번 모두 실패했습니다.** `release.yml`(61줄)은 `workflow_dispatch`와 `v*` 태그에서 macOS·Linux·Windows 3잡을 돕니다. 3번의 실행 — 수동 `52093875025`(`d7e3873`, 19:18 KST)·`52102543728`(v0.6.0 `a90b5a4`, 20:35 KST)·`52113381942`(v0.6.1 `78e3f57`, 22:09 KST) — 에서 모두 **linux·windows 잡은 성공, macos 잡은 15분 만에 `cancelled`** 됐습니다. 주석은 `The job was not acquired by Runner of type hosted even after multiple attempts`(hosted macOS 러너 배정 실패 + macOS arm64 대기 안내)입니다. 로컬 `scripts/package-release.sh`(114줄)가 aarch64/x86_64를 각각 빌드해 `lipo -create`로 universal로 합치고(`:30-35`), `codesign`(Developer ID가 없으면 `codesign --sign -` ad-hoc, `:85-87`)과 선택 `notarytool`(`:100`)을 돌리기 때문에 CI의 macOS 잡은 부하 표본일 뿐입니다.
+
+그런데도 GitHub 릴리스는 **7개 모두 게시돼 있고 자산이 붙어 있습니다.** 워크플로는 `upload-artifact`로 Actions 아티팩트만 올리고 릴리스 자산은 만들지 않습니다(`release.yml:19`·`:39`·`:58`). 릴리스 자산은 업로더 `developjik`, v0.6.1은 macOS zip 8,066,334 B·tar.gz 11,758,482 B·Linux 6,382,432 B·Windows 7,130,718 B이고, 자산 업로드 시각(13:09:31Z·13:13:03Z)이 워크플로 종료(13:24:38Z)보다 앞섭니다 — 로컬에서 만든 아카이브를 별도로 올린 것입니다. 초기 버전은 자산이 macOS 2개뿐이었고(v0.1.0 자산 이름은 `Knowledge-Studio-0.1.0-macos-universal.zip`·`ks-0.1.0-macos-universal.tar.gz`), v0.5.0부터 4종(Linux·Windows 추가)이 붙으며 v0.5.0만 prerelease입니다. v0.1.0–v0.6.1의 GitHub 릴리스는 모두 태그 푸시 직후(수십 초에서 1분 안)에 게시됐습니다.
+
+## 16. 직접 확인한 어긋남과 남은 한계
+
+**어긋남**
+
+- **`archive/bookstore-prototype` 태그가 원격에 없습니다.** `README.md:229`는 "초기 파도책방 데스크톱 프로토타입은 `archive/bookstore-prototype` 태그에 보존되어 있습니다"라고 쓰지만, `developjik/cairn` 원격 태그는 `v0.1.0`–`v0.6.1` 7개뿐입니다(`gh api …/git/matching-refs/tags`). `docs/plan.md:10`도 "커밋 `95ae726`을 태그로 보존하고"라고 적습니다. 로컬 태그가 푸시되지 않았거나 만들지 않았습니다 — 그 커밋 `95ae726` 자체는 공개 히스토리에 루트 커밋으로 있습니다.
+- **`docs/plan.md`는 분리 전 계획 그대로입니다.** 상단 메모(`plan.md:5`)가 "구현 워크스페이스는 `cairn-core`, `cairn-cli`, `cairn-server` 세 크레이트이고 이 문서의 `cairn-app` 경로는 분리 전 계획 기준"이라 밝히지만, 표와 체크리스트의 `crates/cairn-app/**` 경로(41–61행)는 그대로 남아 있습니다. 구현·검증 체크박스는 전부 `[x]`지만 운영자 리뷰 게이트 4개(PR-06–09)는 `[ ]`로 열려 있습니다.
+- **EP 79가 지적한 `valid_until` UTC 판정이 HEAD에도 그대로입니다.** `today_ymd()`는 `now_unix() / 86_400`(`pipeline.rs:271-272`)이라 UTC 날짜를 돌려주고, 만료 비교는 `valid_until.as_str() < today.as_str()`(`pipeline.rs:1993`, `agent.rs:637`)입니다. EP 79 발표 당시 줄 번호(`pipeline.rs:153`·`agent.rs:540`)는 코드가 자라 각각 271·637·1993으로 밀렸지만 로직은 바뀌지 않았습니다 — KST 00:00–08:59 사이에는 만료일이 하루 늦게 잡힙니다. 이번 글은 `cairn` 리포를 읽기 전용으로만 다뤄 고치지 않았습니다.
+- **EP 80·EP 82의 `cairn` 수치도 HEAD와 일치합니다.** FTS5 3표·조사 52개·`compact_text` 양쪽·`bm25` 가중치(0/3/2·0/4/2/2/1)·점수 가중치 4상수·`DIRECT_SEEDS 12`는 그대로이고, 웹 UI 3파일 112,001 B도 그대로입니다(`wc -l` 2,386줄 — EP 82가 적은 2,389줄과의 3줄 차이는 줄 끝 개행을 별도 줄로 세는지의 차이로 보입니다).
+- **CI의 50ms 벤치 예산은 러너 잡음보다 좁습니다.** `docs/perf-baseline.md:21`의 macOS 실측 39.78ms(통과)와 우분투 debug CI의 61.7–80.5ms(실패)가 같은 테스트입니다. 1,000노드 Vault를 만들어 debug 빌드로 3회 재는 테스트라 `--release`나 `#[ignore]` 분리 없이 머지 게이트에 두는 것이 원인입니다.
+
+**의도적으로 남긴 한계**
+
+- **단일 사용자 로컬 도구입니다.** 세션 토큰은 로컬 서버 보호용이고 다중 사용자 인증·권한 모델은 없습니다(README). `read_only` 레지스트리 플래그가 유일한 권한 경계입니다.
+- **프롬프트 인젝션은 완전히 막지 못합니다.** `UNTRUSTED_DATA_GUARD`(`pipeline.rs:42`)를 컴파일·답변·의미 검증 프롬프트에 넣고(`:2627`·`:2935`·`:4391`) 회귀 테스트가 있지만, 문서 안 지시를 데이터로만 다루게 하는 것은 모델 판단에 달려 있습니다.
+- **의미 검증은 LLM 판단입니다.** 50문서 감사는 AI 보조 감사이고 사람 감사 50문서는 미실행입니다. Pi 외 Claude·Codex·Gemini·OpenAI CLI/API 실호출도 미검증입니다(`docs/eval-pilot.md`).
+- **폴더 감시는 폴링입니다.** OS 이벤트가 아니라 250ms 폴링·300ms 디바운스이고, `Failed` 배치는 다음 파일 입수 전까지 재시도하지 않습니다(`agent.rs:588-595`).
+- **바이너리 문서는 외부 변환기가 필요합니다.** `doc_converter`가 없으면 `.pdf`·`.docx` 등은 명확한 오류로 거절됩니다(`vault.rs:543-552`).
+- **배포 서명.** Developer ID가 없으면 macOS 앱은 ad-hoc 서명이고 Linux·Windows 아카이브는 공증되지 않은 개발용입니다(README).
+- **CI 44/44 실패.** 머지 게이트가 빨간 상태인 채 7개 릴리스가 나왔고, 위 세 실패(벤치 예산·`kill -0` PID 오버플로·3초 대기)는 모두 테스트 쪽 문제지만 코드에서 고쳐지지 않았습니다.
+
+## 17. 재현 명령과 함께 보기
+
+```bash
+# 78e3f57 (v0.6.1) 고정 클론
+git clone https://github.com/developjik/cairn.git && cd cairn
+git rev-parse HEAD   # 78e3f573c6330723c73515c749b48ce56fdf8821
+
+# 규모·테스트·상수 재확인 (Rust를 설치하지 않아도 됩니다)
+git ls-files | wc -l                                    # 65
+git ls-files | grep -v '\.png$' | xargs wc -l | tail -1  # 31509 (텍스트만; PNG 4장 별도)
+grep -rn '#\[test\]' crates | wc -l                     # 119
+grep -rn '#\[tokio::test' crates | wc -l                # 8
+grep -n 'CREATE VIRTUAL TABLE' crates/cairn-core/src/index.rs   # 3
+
+# 직접 빌드·검증 (Rust 1.99.1, edition 2024)
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace          # 127개 — bench_gate_and_map_1000_nodes·stale lock은 CI처럼 실패할 수 있음
+cargo build --release -p cairn-cli -p cairn-server
+
+# 실행: 보관함 만들고 넣고 묻기 (cairn과 cairnd를 같은 폴더 또는 CAIRN_SERVER_BIN으로)
+./target/release/cairn init ~/knowledge-vault
+./target/release/cairn --vault ~/knowledge-vault add ./notes/policy.md
+./target/release/cairn --vault ~/knowledge-vault compile
+./target/release/cairn --vault ~/knowledge-vault ask "질문"
+./target/release/cairnd --vault ~/knowledge-vault   # 127.0.0.1 HTTP/SSE UI
+```
+
+이 리포를 가로지르면 그림이 이렇습니다. 28시간에 3크레이트·8연산·3표면(CLI·MCP·HTTP)·테스트 127개·릴리스 7개를 세웠고, 그 중심에는 **평문 파일을 진실로 두고, 인덱스는 버리고 다시 만들 수 있게 하고, 모델이 바꾸려는 모든 것을 결정적 게이트가 다시 검증하는** 구조가 있습니다. 한국어 검색은 임베딩 없이 FTS5 이중 색인과 조사 52개로 Recall@8 1.0000까지 갔고, 답변은 문장마다 인용 배지와 의미 검증으로 내려갑니다. 반대로 CI 44회는 전부 빨갛고, 그 실패 세 가지(50ms 벤치·`kill -0` PID 오버플로·3초 대기)와 `valid_until` UTC 판정, `archive/bookstore-prototype` 태그 누락은 다음 커밋이 풀어야 할 목록으로 남아 있습니다.
+
+- 코드: [github.com/developjik/cairn](https://github.com/developjik/cairn) (MIT) · [아키텍처 문서](https://github.com/developjik/cairn/blob/main/docs/architecture.md) · [구현 계획](https://github.com/developjik/cairn/blob/main/docs/plan.md) · [평가 파일럿](https://github.com/developjik/cairn/blob/main/docs/eval-pilot.md) · [성능 기준선](https://github.com/developjik/cairn/blob/main/docs/perf-baseline.md) · [사람 인용 감사 가이드](https://github.com/developjik/cairn/blob/main/docs/eval-human-audit.md)
+- 함께 보기: [왜 임베딩 대신 결정적 검색인가](/posts/why-not-embeddings) · [로컬 우선 AI 엔지니어링](/posts/local-first-ai-engineering) · [날짜·시간·타임존·스케줄링·타이머 정밀도 횡단 실측기](/posts/datetime-timezone-scheduling-timers-cross-repo-audit) · [검색·필터·정렬·페이지네이션·랭킹 정밀도 횡단 실측기](/posts/search-filter-ranking-pagination-cross-repo-audit) · [접근성(a11y) 정밀 구조 감사](/posts/accessibility-a11y-aria-keyboard-focus-cross-repo-audit) · [damon-agent-core 구축기](/posts/damon-agent-core-build-log) · [spec-studio 구축기](/posts/spec-studio-build-log)
