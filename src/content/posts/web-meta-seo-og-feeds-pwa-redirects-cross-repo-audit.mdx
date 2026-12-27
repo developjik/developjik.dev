@@ -1,0 +1,1549 @@
+---
+title: '웹 메타·SEO·OG·피드·리다이렉트·PWA 횡단 실측기 — 30개 리포 HTML 50문서, description 27/50·OG 5/50·canonical 0, 매니페스트 4·서비스워커 1, 리다이렉트 187개 중 활성 태그 3개를 301로 가림'
+date: '2026-12-28'
+description: '2026-12-28 03시 14분경 KST에 developjik 공개·비포크 리포 30개(EP 82와 같은 30곳)의 기본 브랜치 HEAD SHA를 고정해, 웹 표면 22개 리포의 발견 가능성·공유 미리보기·설치 가능성·라우팅 정합성을 실측했습니다. 정적 HTML 문서 50개(18개 리포, 552,702 B·11,739줄)와 Astro 템플릿 1곳(developjik.dev), 코드가 찍는 생성기 HTML 템플릿 29개(16파일)를 전수로 읽었습니다. html lang 50/50(ko 22·en 28)·charset 50/50·viewport 48/50·title 50/50인데 description은 27/50, canonical은 정적 0(+Astro 1), link rel=icon은 16/50(파일 9·data URI 7), apple-touch-icon은 5문서/3리포입니다. OG 메타는 5/50 문서(+Astro 템플릿)이고 Twitter 카드는 2/50이며, og:image 3개 중 절대 URL은 2개, 나머지 1개(ksponco의 /og-image.png)는 경로 상대입니다. 크롤링은 robots.txt 3곳(오리진 루트에서 유효한 곳 1곳)·sitemap 2곳·피드 2곳·JSON-LD 1리포·llms.txt 0곳입니다. PWA 매니페스트는 4곳(정적 3 + Rust 인라인 1)이고 아이콘 8개 참조가 전부 실존하며 PNG 192/512+maskable 조합은 agent-lounge·damon-chat-desk 2곳, 서비스워커는 damon-chat-desk 1곳뿐입니다. developjik.dev의 리다이렉트 187개(태그 163·글 24)는 astro.config.mjs와 187/187 일치하고 체인·루프·중복·깨진 목적지가 0이지만, 활성 태그 3개(/tags/Playwright·/tags/GitHub·/tags/Tauri)를 301 소스로 덮어 글 5편의 태그 링크를 다른 태그로 튕깁니다. 로컬 자산 참조 67건은 정상 59·빌드 산출 8·깨짐 0이고, 공개 랜딩 5곳 중 ksponco의 공유 카드가 반쪽입니다. 판정은 P2 2·P3 8·오탐 9이고, [EVIDENCE] 181/181·[POS] 83/83·[CAND] 19/19·[CHECK] 28/28 True입니다.'
+tags: ['웹 플랫폼', 'SEO', 'PWA', '아키텍처', '품질']
+series: 'build-logs'
+seriesPart: 84
+---
+
+# 웹 메타·SEO·OG·피드·리다이렉트·PWA 횡단 실측기 — 30개 리포 HTML 50문서, description 27/50·OG 5/50·canonical 0, 매니페스트 4·서비스워커 1, 리다이렉트 187개 중 활성 태그 3개를 301로 가림
+
+[웹 성능·번들·코드 스플리팅·에셋 로딩 횡단 실측기](/posts/web-perf-bundle-splitting-assets-loading-cross-repo-audit)(EP 61)가 로딩을, [캐싱·상태·메모이제이션·무효화 횡단 실측기](/posts/caching-state-memoization-invalidation-cross-repo-audit)(EP 56)가 `Cache-Control`·`ETag`·`localStorage`를, [접근성(a11y) 정밀 구조 감사](/posts/accessibility-a11y-aria-keyboard-focus-cross-repo-audit)(EP 82)가 폼 라벨·역할-키보드 짝을, [문서·마크업·설정 포맷 파싱·왕복 안전성 횡단 실측기](/posts/markup-document-format-parsing-roundtrip-cross-repo-audit)(EP 78)이 문서 파싱을 가로질렀습니다. [damon-chat-desk 후속 운영기](/posts/damon-chat-desk-operations-build-log)(EP 31)는 한 리포의 모바일 PWA와 셸만 캐시하는 서비스워커를 깊게 다뤘고, [cairn 구축기](/posts/cairn-build-log)(EP 83)는 새로 공개된 Rust 지식 보관함의 28시간을 적었습니다.
+
+이번 EP 84는 같은 30개 리포를 다시 재되, **사람과 크롤러가 이 웹 표면을 어떻게 찾고·미리 보고·설치하고·이동하는가**를 묻습니다. ① 모든 HTML 문서가 `html lang` 속성·`charset`·`viewport`·`title`·`description`·`canonical`을 갖췄는가 ② 소셜 공유 메타(`og:*`·`twitter:*`)가 있는가, `og:image`는 절대 URL이고 파일이 실존하며 1200×630인가 ③ 파비콘·apple-touch-icon·매니페스트 아이콘이 실존 파일을 가리키는가 ④ robots.txt·sitemap·RSS/JSON 피드·JSON-LD·llms.txt로 발견되는가 ⑤ PWA 매니페스트의 필드와 아이콘이 설치 기준을 채우는가, 서비스워커는 어디에 있고 어떻게 갱신되는가 ⑥ 리다이렉트가 체인·루프·깨진 목적지 없이 실제 라우트와 정합하는가, 404 폴백은 안전한가 ⑦ 코드가 문자열로 찍는 생성기 HTML 템플릿에도 같은 기본 메타가 있는가.
+
+겹치는 글과의 선은 이렇습니다. EP 61의 번들·이미지 용량·`loading="lazy"`·`preload`, EP 56의 `Cache-Control`·`ETag`·`localStorage` 예외 처리, EP 82의 접근성(a11y) — `<head>` 안 기본 메타를 "있는지"만 확인하는 이번 측정은 그 셋과 측정 대상이 겹치지 않습니다. EP 31이 깊게 다룬 `damon-chat-desk` 서비스워커의 설계는 **1개소의 기준선**으로만 인용하고, 이 글은 서비스워커가 30개 리포 중 어디에 있고 무엇을 캐시하는지를 정적으로 대조합니다. [Progressive Web App (PWA) 이해하기](/posts/understanding-progressive-web-app) 같은 개념 글과 달리, 여기서는 실제 코드·파일·치수만 셉니다.
+
+이 글은 2026년 12월 28일 03시 14분경(KST)에 `developjik` 공개·비포크 리포 **30개**를 SHA로 고정해 클론하고, 그중 웹 표면이 있는 **22개 리포**의 정적 HTML 문서 **50개**(**552,702바이트·11,739줄** — 버킷 문서 사이트 16 · 앱 셸 11 · 데모 11 · 랜딩 3 · 아카이브 3 · 앱 템플릿 3 · 앱 셸 소스 1 · 문서 1 · 404 1)와 `developjik.dev` Astro 템플릿 1곳, 코드가 문자열로 찍는 **생성기 HTML 템플릿 29개(16파일)**, 호스팅 설정 16파일을 전수로 읽었습니다. EP 82 스냅샷(12-27 21:16 KST)에서 SHA가 움직인 리포는 3곳(`cairn` `dec5fb8`→`78e3f57`, `developjik.dev` `c13f124`→`03477f7`, `ksponco-goldentime` `31c5fb0`→`d374c8f`)입니다. 모든 수치는 §2의 단일 Python 스크립트 하나로 다시 나옵니다.
+
+결론부터 말하면 이렇습니다. **발견 가능성·공유 미리보기의 장치는 균일하지 않습니다 — 기본 `<head>`(lang·charset·title)는 50/50이지만, description은 27/50이고 OG 메타는 5/50이며 canonical은 정적 0개입니다.** 잘 갖춘 곳은 `developjik.dev`(Astro 템플릿 1개가 모든 글에 OG·Twitter·canonical·JSON-LD·동적 OG 이미지 205장을 공급)와 `assignment-map`(절대 URL OG·1200×630·alt·width/height·RSS+JSON 피드·sitemap·실제 지표로 그린 OG 생성기) 두 곳이고, 공개 랜딩 5곳 중 `ksponco-goldentime`은 `og:image`가 절대 URL이 아닌 `/og-image.png`에 `og:url`·`twitter:*`가 없습니다. 설치 쪽은 **PWA 매니페스트 4곳**(정적 3 + Rust 인라인 1)과 **서비스워커 1곳**(`damon-chat-desk`)뿐이고, 그 매니페스트 아이콘 8개는 전부 실존 파일을 가리킵니다. 라우팅 쪽에서 가장 날카로운 구멍은 **`developjik.dev`의 활성 태그 3개**(`/tags/Playwright`·`/tags/GitHub`·`/tags/Tauri`)가 `vercel.json` 301의 source와 겹쳐 **글 5편의 태그 링크가 다른 태그로 301**되는 것이고, 반대로 187개 리다이렉트의 체인·루프·중복·깨진 목적지는 모두 0입니다. 헤드 로컬 자산 참조 67건은 정상 59·빌드 산출 8·깨짐 0입니다 — 아카이브 `Classy`의 13건도 Express 라우트 기준으로는 정상입니다.
+
+이 글의 순서는 ① 한눈에 — 16개 지표 ② 수집 범위와 재현 명령 ③ 웹 표면 22개 리포 — 리포별 스코어카드 ④ `<head>` 기초 — description 27/50, canonical 0 ⑤ 소셜 공유 미리보기 — OG 5/50·이미지 3+205장 ⑥ 파비콘·아이콘 — 참조 26/26 실존, 로컬 자산 깨짐 0 ⑦ 크롤링·피드·구조화 데이터 — robots 3·sitemap 2·피드 2·JSON-LD 1·llms 0 ⑧ PWA — 매니페스트 4·필드 충족·서비스워커 1 ⑨ 리다이렉트·404·호스팅 — 187개 검증과 활성 태그 3개 가림 ⑩ 생성기 HTML 템플릿 29개 ⑪ 판정 — P2 2·P3 8·오탐 9 ⑫ 긍정 사례 83 ⑬ 재발 방지 10줄 ⑭ 검증 방법과 한계입니다.
+
+## 1. 한눈에 — 30개 리포 웹 표면, 16개 지표
+
+| 구분 | 실측값 (SHA 핀 2026-12-28 03:14 KST) |
+| --- | --- |
+| 범위 | `developjik` 공개·비포크 리포 **30곳** · `git rev-parse HEAD` = 핀 SHA **30/30** · `git status --porcelain` 깨끗한 트리 **30/30**(`status_fail 0`·`dirty 0`) · 웹 표면 보유 **22곳** · 웹 없음 8곳(`agentleak`·`developjik`·`developjik-bootcamp-archives`·`developjik-examy-archives`·`homebrew-tap`·`mcp-dual`·`plugin`·`sqlite-graph-mcp`) |
+| 웹 표면 | 정적 HTML 문서 **50개**(18개 리포 · **552,702 B · 11,739줄**) · Astro 사이트 **1곳**(`developjik.dev`) · 생성기 HTML 템플릿 **29개/16파일** · 호스팅 설정 **16파일** · GitHub Pages **11리포** · Vercel **2리포**(`developjik.dev`·`agent-lounge`) · Cloudflare Workers **1리포**(`agent-lounge`) |
+| 문서 버킷 | 문서 사이트 16(`notify-action-hub`) · 앱 셸 11 · 데모 11 · 랜딩 3 · 아카이브 3(`Classy`) · 앱 템플릿 3(`skelekit`) · 앱 셸 소스 1(`agent-lounge/web`) · 문서 1(`damon-agent-core/docs`) · 404 1(`ksponco`) |
+| `<head>` 기초 | `<html lang>` **50/50**(ko 22·en 28) · `charset` **50/50**(head 시작 최대 35 B) · `viewport` **48/50**(누락 2: `ksponco 404.html`·`livesay probe-fixture`) · 확대 차단(`user-scalable=no`) **1**(`skelekit grave-dash`) · `<title>` **50/50**(중복 4: `Classy` 3·`Agent Lounge` 3·`Acme Studio` 2쌍) · `<meta name="description">` **27/50**(누락 23·중복 3) · `<link rel="canonical">` 정적 **0** + Astro 템플릿 **1** · robots meta/noindex **0** |
+| 테마·앱 메타 | `theme-color` **6문서/4리포**(+Astro 2개 `media` 변형 + `damon` ui JS 주입) · `color-scheme` 6 · `apple-mobile-web-app-capable` **4문서/2리포** · `author`/`generator` 정적 0(Astro 템플릿만) |
+| 소셜 공유 | `og:*` **5/50 문서**(+Astro 템플릿 1) · `twitter:*` **2/50**(+Astro) · `og:image` 정적 **3**(+Astro 동적 **205장**) · 절대 URL **2** · 상대 1(`ksponco /og-image.png`) · 치수 1200×630 **2**·512×512 **1** · `og:image:width/height`·`alt` 정적 1(`assignment-map`) · `og:url` 정적 3(+Astro canonical) |
+| 파비콘·아이콘 | `link rel=icon` **16/50**(파일 9 · data URI 7) · `apple-touch-icon` **5문서/3리포**(전부 180×180 PNG: `agent-lounge`·`damon-chat-desk`·`ksponco`; Astro는 `/favicon.ico`) · `link rel=manifest` **5문서/3리포**(+`damon` ui 동적 주입 = **4리포**) · 참조 26건 실존 **26/26** · 아이콘 링크 없는 문서 **34/50** |
+| 로컬 자산 참조 | 헤드 참조 **67건** = 정상 **59** · 빌드 산출 **8** · **깨짐 0**(`Classy` 13건은 Express가 `public`을 정적 루트로 서빙하는 라우트 기준으로 정상) |
+| 크롤링·피드 | `robots.txt` **3곳**(오리진 루트에서 유효 1 `developjik.dev`; 하위 경로 2 `ksponco`·`assignment-map` 생성 1) · `sitemap` **2**(`developjik.dev` `sitemap-index.xml`·`assignment-map` `sitemap.xml` 6 URL) · 피드 **2**(`developjik.dev` RSS 2.0 풀피드·`assignment-map` RSS 2.0 + JSON Feed 1.1) · JSON-LD **1리포**(2 템플릿·7 타입) · `llms.txt` **0/30** · `hreflang` 헤드 **0**(본문 앵커 16, `notify-action-hub`) |
+| PWA 매니페스트 | **4곳**(정적 JSON 3 + Rust 인라인 1) · 필드 충족: `id` **2/4** · `name` 4/4 · `short_name` 3/4 · `description` 4/4 · `lang` **2/4** · `start_url` 4/4 · `scope` 4/4 · `display` 4/4 · `orientation` **2/4** · `theme_color` 4/4 · `background_color` 4/4 · `icons` 4/4 · 아이콘 참조 **8/8 실존** · PNG 192+512 `agent-lounge`·`damon-chat-desk` **2곳** · maskable 2곳 · SVG `any` 하나만 2곳(`ksponco`·`damon`) |
+| 서비스워커 | 구현 **1리포**(`damon-chat-desk` — `src/sw.ts`·`src/lib/sw.ts`) · `import.meta.env.PROD`에서만 등록(`main.tsx:16`) · 30분 `setInterval` + `visibilitychange` 업데이트 확인 · 데몬 5경로 `NEVER_CACHE` 우회 · 버전 캐시·stale 삭제·`SKIP_WAITING` · HTML 문서에서 직접 `serviceWorker.register` **0** · 미사용 2곳은 이유를 코드에 남김(`agent-lounge` 테스트·`damon` 주석) |
+| 리다이렉트·404 | `developjik.dev` Vercel **187** = 태그 163 + 글 24 · 전부 301 · 중복 0 · 자기루프 0 · 체인 0 · 깨진 목적지 **0** · `astro.config.mjs`와 **187/187 일치** · 활성 태그 106·글 204 · **활성 태그 3개를 301로 가림(영향 5편)** · `agent-lounge` rewrite 9(전부 `/api/index`) · 404 **2리포**(`developjik.dev` `404.astro`·`ksponco` `404.html` SPA 폴백) |
+| 생성기 템플릿 | **16파일 29템플릿** · `lang` 27/29 · `charset` 29/29 · `viewport` **16/29** · `title` 29/29 · `description` 1/29 |
+| 판정 | 후보 **19** = **P2 2** · **P3 8** · **오탐 9** · P1 0 · `[EVIDENCE]` 181/181 · `[POS]` 83/83 · `[CAND]` 19/19 · `[CHECK]` **28/28 True** |
+| 검증 | `PYTHONHASHSEED` 0·1·42·12345 출력 sha256 동일 `1df755ff433d80e3b69e5c255bd4d9b4f2e2212a2e2251920b2b8636da89771a` · 출력 **383줄** · 스크립트 **1197줄** · 본문 `repo/path:line` 인용 158토큰(고유 129) bad 0 · `/posts` 링크 17(고유 11) 실존 · MDX에서 추출한 스크립트 재실행 바이트 동일 · `biome`·`astro check`·`astro dev` 스모크 |
+
+표에서 먼저 읽히는 다섯 가지입니다. 첫째, **기본 `<head>`는 거의 다 갖췄지만 "있어야 할 것"은 절반만 있습니다** — `lang`·`charset`·`title`은 50/50이고 `viewport`는 48/50인데, 검색·공유에 쓰이는 `description`은 27/50, `canonical`은 정적 0개입니다. 둘째, **소셜 공유 메타는 공개 랜딩 5곳 중에서도 반쪽씩**입니다 — `og:image`가 3곳에 있고 절대 URL은 2곳뿐이며, `og:image:width/height`·`alt`는 `assignment-map` 한 곳에만 있습니다. 셋째, **표준은 `developjik.dev`가 압도적으로 잘 지키고 그 이유는 템플릿**입니다 — `BaseHead.astro` 1개가 canonical·OG 10종·Twitter 5종·해 2개 미디어 `theme-color`·RSS/sitemap 링크·JSON-LD를 모든 페이지에 공급하고, `satori`로 글마다 1200×630 OG 이미지를 205장 만듭니다. 넷째, **PWA는 두 리포가 모범이고 두 리포가 반쪽**입니다 — `agent-lounge`·`damon-chat-desk`는 매니페스트 13필드·PNG 192/512/maskable·아이콘 실존·테스트 고정까지 있고, `ksponco`·`damon`은 SVG `any` 아이콘 하나, `id`·`lang` 없이 설치 기준을 절반만 채웁니다. 다섯째, **라우팅의 실제 사고는 활성 태그 3개 301 가림**입니다 — 자동으로 생성되는 태그 페이지를 `vercel.json`의 301이 덮어써서, 태그를 누르면 다른 태그 글이 나옵니다.
+
+## 2. 수집 범위와 재현 명령 — 30개 SHA 핀, 스크립트 1개
+
+출발점은 2026-12-28 03시 14분경 KST 시점의 `developjik` 공개·비포크 리포 **30개**(아카이브 1 `Classy` 포함)입니다. EP 82 스냅샷(12-27 21:16 KST, 30곳)과 비교하면 SHA가 바뀐 리포는 3곳(`cairn` `dec5fb8`→`78e3f57` EP 83 구축기, `developjik.dev` `c13f124`→`03477f7` EP 83 글 머지, `ksponco-goldentime` `31c5fb0`→`d374c8f`)이고 나머지 27곳은 그대로입니다.
+
+```bash
+# 1) 이 글의 스냅샷: 리포별 기본 브랜치와 HEAD SHA (2026-12-28 03:14 KST)
+cat > pinned-repos.txt <<'EOF'
+# measured_at 2026-12-28 03:14 KST
+Classy master eb87864ca6ac9245e21f66ce30be55574907812a
+agent-ball main 95bc496820801ec09b66890451dd5ca69dd845a2
+agent-eye main dc86884796a2bc700fdcee531bc48e3a5dd9f428
+agent-lounge main 8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f
+agent-ui-guard main 86d511f219573bf60c3946746cb930a47098bf9c
+agentleak main e6c19f5e38950470107a8584e334a4fc46bf0cc8
+assignment-map main e9423a020cc787e67b678f7c5c39b183a282cba6
+ballroom main a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486
+cairn main 78e3f573c6330723c73515c749b48ce56fdf8821
+confluence-export-desktop main 4b1e054d894281c0a0098aa41b4836e5b43a53cc
+confluence-studio master f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20
+damon-agent-core main 236f04186b986d283585db09288968d367953dd5
+damon-chat-desk main bbf0d746a28b3aeb8925fae174d55ff51c48997b
+developjik main 2eb501f671c6e56a4747ef5b1ac352783a9dfc04
+developjik-bootcamp-archives main adce651737807d20fd973931be7f5a5a320e80c1
+developjik-examy-archives main 99fe03bb430bee29222ee3af284561ef5e8d2a97
+developjik.dev main 03477f7a610b1bc4c972174af4aeb78b44d70837
+harness-bench main 00d4c266b490ed4900c60e0fb61ec9e845d934de
+homebrew-tap main a12e9e9f382df2e3af51620fac792b7544095235
+ksponco-goldentime main d374c8f4b5ec0448fbdaf8c57d14e5537223cc04
+livesay main d2d3ccf2a4b350097196e2e6d6f66266467a39cd
+mcp-dual main 04d2c82d3374d8e19588130e871ff0944d3db3af
+notify-action-hub main 59c230fc39b71edbba17ea3800c38bc52fd1b87b
+plugin main 8ce937efe84e85e741d9947b37480fae8a8eda41
+plugin-tools main 824245d8aa4b634caedb933992c80880eb2647a9
+proofshot main f5bb449570780ffe76531b7006af9396404b9800
+skelekit main 97435800281597b24ca860157dd8777244178c52
+spec-studio main 6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396
+sqlite-graph-mcp main 45db35bb83edd02b7fc74304a685ffc55417d4f6
+streamscope main cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1
+EOF
+
+# 2) 30개 리포를 고정 SHA로 얕게 클론 → repos/<이름>/ (약 150MB)
+mkdir -p repos
+while read -r repo branch sha; do
+  case "$repo" in ''|'#'*) continue;; esac
+  if [ ! -d "repos/$repo/.git" ]; then
+    git clone -q --depth 1 --branch "$branch" "https://github.com/developjik/$repo.git" "repos/$repo" </dev/null
+  fi
+  git -C "repos/$repo" fetch -q --depth 1 origin "$sha" && git -C "repos/$repo" checkout -q "$sha"
+done < pinned-repos.txt
+
+# 3) 아래 Python 블록을 ep84_audit.py 로 저장해 실행 (Python 3.12 표준 라이브러리만)
+#    python3 ep84_audit.py > audit_out.txt
+```
+
+```python
+#!/usr/bin/env python3
+"""EP 84 — 웹 메타·SEO·OG·피드·리다이렉트·PWA 매니페스트·서비스워커·파비콘 횡단 실측기.
+
+developjik 공개·비포크 리포 30개의 기본 브랜치 HEAD SHA를 pinned-repos.txt에 고정해
+클론한 repos/<이름>/ 을 읽는다 (Python 3.12 표준 라이브러리만, PYTHONHASHSEED 무관).
+실행: python3 ep84_audit.py > audit_out.txt
+
+EP 61(웹 성능·번들·에셋)·EP 56(캐시·저장소)·EP 82(접근성)·EP 4/운영기(damon-chat-desk PWA)가
+다룬 축은 기준선으로만 인용하고, 이 스크립트는 발견 가능성·공유 미리보기·설치 가능성·
+라우팅 정합성 — <head> 메타, OG/Twitter, 파비콘·아이콘, robots/sitemap/피드/JSON-LD,
+PWA 매니페스트·서비스워커, 리다이렉트·404·호스팅 설정 — 을 전수로 잰다.
+"""
+import collections
+import json
+import pathlib
+import re
+import struct
+import subprocess
+import sys
+
+try:
+    sys.stdout.reconfigure(encoding='utf-8', newline='\n')
+except Exception:
+    pass
+
+HERE = pathlib.Path(__file__).resolve().parent
+ROOT = HERE / 'repos'
+PIN = HERE / 'pinned-repos.txt'
+MEASURED_AT = '?'
+PINNED = {}
+for _line in PIN.read_text(encoding='utf-8').splitlines():
+    _line = _line.strip()
+    if not _line:
+        continue
+    if _line.startswith('#'):
+        if '# measured_at' in _line:
+            MEASURED_AT = _line.split('# measured_at', 1)[1].strip()
+        continue
+    _name, _branch, _sha = _line.split()
+    PINNED[_name] = (_branch, _sha)
+REPOS = sorted(PINNED)
+
+
+# ===== 0) 클론 검증: HEAD=핀 SHA, 작업 트리 청결(git 실패는 None으로 구분) =====
+def _git(repo, *args):
+    try:
+        p = subprocess.run(['git', '-C', str(ROOT / repo), *args], capture_output=True, text=True, timeout=20)
+    except Exception:
+        return None
+    return p.stdout.strip() if p.returncode == 0 else None
+
+
+HEAD_BAD = [r for r in REPOS if _git(r, 'rev-parse', 'HEAD') != PINNED[r][1]]
+STATUS_FAIL = []
+DIRTY = []
+for _r in REPOS:
+    _st = _git(_r, 'status', '--porcelain', '--untracked-files=all')
+    if _st is None:
+        STATUS_FAIL.append(_r)
+    elif _st != '':
+        DIRTY.append(_r)
+
+SKIP_DIRS = {'.git', 'node_modules', 'dist', 'coverage', 'target', '.next', 'out', 'build'}
+FIXTURE_RE = re.compile(r'(^|/)(collector/tests/fixtures|examples/livesay-pack|tests/fixtures|test/fixtures)/')
+
+
+def read_text(path):
+    try:
+        return path.read_text(encoding='utf-8', errors='replace').replace('\r\n', '\n')
+    except Exception:
+        return ''
+
+
+
+# ===== 1) 파일 우주 — 정적 HTML 문서·Astro 템플릿·생성기·호스팅 설정 =====
+HTML_DOCS = []  # dict(repo, rel, text, lines, size, bucket)
+for _repo in REPOS:
+    _d = ROOT / _repo
+    for _p in sorted(_d.rglob('*')):
+        if not _p.is_file():
+            continue
+        _rel = _p.relative_to(_d).as_posix()
+        if any(part in SKIP_DIRS for part in _p.relative_to(_d).parts):
+            continue
+        if _p.suffix.lower() not in ('.html', '.htm'):
+            continue
+        if FIXTURE_RE.search(_rel):
+            continue
+        _t = read_text(_p)
+        HTML_DOCS.append({'repo': _repo, 'rel': _rel, 'text': _t, 'lines': _t.split('\n'),
+                          'size': _p.stat().st_size})
+HTML_DOCS.sort(key=lambda d: (d['repo'], d['rel']))
+DOC_TEXT = {(d['repo'], d['rel']): d['text'] for d in HTML_DOCS}
+DOC_LINES = {(d['repo'], d['rel']): d['lines'] for d in HTML_DOCS}
+
+REPO_BUCKET = {
+    'Classy': '아카이브', 'agent-ball': '앱 셸', 'agent-lounge': '앱 셸', 'agent-ui-guard': '데모',
+    'assignment-map': '랜딩', 'ballroom': '앱 셸', 'cairn': '앱 셸', 'confluence-export-desktop': '앱 셸',
+    'confluence-studio': '랜딩', 'damon-agent-core': '랜딩', 'damon-chat-desk': '앱 셸',
+    'ksponco-goldentime': '앱 셸', 'livesay': '데모', 'notify-action-hub': '문서 사이트',
+    'proofshot': '데모', 'skelekit': '앱 템플릿', 'spec-studio': '앱 셸', 'streamscope': '데모',
+}
+for _d in HTML_DOCS:
+    b = REPO_BUCKET.get(_d['repo'], '기타')
+    if _d['repo'] == 'confluence-studio' and _d['rel'] == 'index.html':
+        b = '앱 셸'
+    if _d['repo'] == 'damon-agent-core' and _d['rel'] == 'docs/features.ko.html':
+        b = '문서'
+    if _d['repo'] == 'ksponco-goldentime' and _d['rel'] == 'public/404.html':
+        b = '404'
+    if _d['repo'] == 'agent-lounge' and _d['rel'].startswith('web/'):
+        b = '앱 셸(소스)'
+    if _d['repo'] == 'damon-agent-core' and _d['rel'] == 'src/ui.html':
+        b = '앱 셸'
+    if _d['repo'] == 'damon-agent-core' and _d['rel'] == 'sites/index.html':
+        b = '랜딩'
+    _d['bucket'] = b
+
+DOCS_BY_REPO = collections.defaultdict(list)
+for _d in HTML_DOCS:
+    DOCS_BY_REPO[_d['repo']].append(_d)
+DOC_REPOS = sorted(DOCS_BY_REPO)
+
+# 태그·속성 파서 (따옴표 안 '>'는 태그 끝으로 보지 않음)
+ATTR_RE = re.compile(r'''([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))''')
+
+
+def parse_tag_attrs(tag):
+    out = {}
+    for m in ATTR_RE.finditer(tag):
+        name = m.group(1).lower()
+        val = m.group(2) if m.group(2) is not None else (m.group(3) if m.group(3) is not None else (m.group(4) or ''))
+        if name not in out:
+            out[name] = val
+    return out
+
+
+def iter_tags(text, names):
+    """이름이 names(집합)인 여는 태그를 따옴표 인식 스캐너로 돌려준다 — data URI 안 '>'에 안 끊긴다."""
+    out = []
+    i = 0
+    n = len(text)
+    low = text.lower()
+    while True:
+        j = text.find('<', i)
+        if j < 0:
+            break
+        if text.startswith('<!--', j):
+            k = text.find('-->', j + 4)
+            i = k + 3 if k >= 0 else n
+            continue
+        m = re.match(r'[a-zA-Z][a-zA-Z0-9-]*', text[j + 1:j + 31])
+        if not m:
+            i = j + 1
+            continue
+        name = m.group(0).lower()
+        q = None
+        pos = j + 1 + m.end()
+        while pos < n:
+            ch = text[pos]
+            if q:
+                if ch == q:
+                    q = None
+            else:
+                if ch in '"\'':
+                    q = ch
+                elif ch == '>':
+                    break
+            pos += 1
+        raw = text[j:pos + 1]
+        if name in names:
+            out.append((name, raw))
+        i = pos + 1
+    return out
+
+
+def parse_doc(d):
+    t = d['text']
+    info = {'repo': d['repo'], 'rel': d['rel'], 'bytes': d['size'], 'lines': len(d['lines']), 'bucket': d.get('bucket', '')}
+    html_tag = re.search(r'<html\b[^>]*>', t, re.I)
+    info['lang'] = parse_tag_attrs(html_tag.group(0)).get('lang', '') if html_tag else ''
+    hm = re.search(r'<head\b[^>]*>(.*?)</head>', t, re.S | re.I)
+    head = hm.group(1) if hm else ''
+    info['has_head'] = bool(hm)
+    info['head_start'] = t.lower().find('<head') if hm else -1
+    metas = []
+    for _name, _raw in iter_tags(head, {'meta'}):
+        a = parse_tag_attrs(_raw)
+        metas.append(a)
+    info['metas'] = metas
+    info['charset'] = next((m.get('charset') for m in metas if m.get('charset')), '')
+    info['viewports'] = [m.get('content', '') for m in metas if m.get('name', '').lower() == 'viewport']
+    info['description'] = next((m.get('content', '') for m in metas if m.get('name', '').lower() == 'description'), '')
+    info['has_description'] = any(m.get('name', '').lower() == 'description' for m in metas)
+    info['theme_colors'] = [m.get('content', '') for m in metas if m.get('name', '').lower() == 'theme-color']
+    info['color_scheme'] = next((m.get('content', '') for m in metas if m.get('name', '').lower() == 'color-scheme'), '')
+    info['apple_capable'] = any(m.get('name', '').lower() == 'apple-mobile-web-app-capable' for m in metas)
+    info['app_name'] = next((m.get('content', '') for m in metas if m.get('name', '').lower() in ('application-name', 'apple-mobile-web-app-title')), '')
+    og = {}
+    tw = {}
+    for m in metas:
+        key = (m.get('property') or m.get('name') or '').lower()
+        if key.startswith('og:'):
+            og.setdefault(key, m.get('content', ''))
+        elif key.startswith('twitter:'):
+            tw.setdefault(key, m.get('content', ''))
+    info['og'] = og
+    info['tw'] = tw
+    info['robots_meta'] = next((m.get('content', '') for m in metas if m.get('name', '').lower() == 'robots'), '')
+    info['author'] = next((m.get('content', '') for m in metas if m.get('name', '').lower() == 'author'), '')
+    info['generator'] = next((m.get('content', '') for m in metas if m.get('name', '').lower() == 'generator'), '')
+    tm = re.search(r'<title\b[^>]*>(.*?)</title>', head, re.S | re.I)
+    info['title'] = re.sub(r'\s+', ' ', tm.group(1)).strip() if tm else ''
+    links = []
+    for _name, _raw in iter_tags(head, {'link'}):
+        links.append(parse_tag_attrs(_raw))
+    info['links'] = links
+    info['icons'] = [(l.get('href', ''), l.get('type', ''), l.get('sizes', ''), ) for l in links if 'icon' == (l.get('rel', '').lower()) or 'shortcut icon' in l.get('rel', '').lower()]
+    info['apple_icons'] = [(l.get('href', ''), l.get('sizes', '')) for l in links if 'apple-touch-icon' in l.get('rel', '').lower()]
+    info['manifests'] = [l.get('href', '') for l in links if 'manifest' in l.get('rel', '').lower()]
+    info['canonicals'] = [l.get('href', '') for l in links if l.get('rel', '').lower() == 'canonical']
+    info['alternates'] = [(l.get('type', ''), l.get('href', ''), l.get('hreflang', '')) for l in links if l.get('rel', '').lower() == 'alternate']
+    info['sitemap_links'] = [l.get('href', '') for l in links if l.get('rel', '').lower() == 'sitemap']
+    info['ldjson'] = len(re.findall(r'application/ld\+json', head, re.I)) + len(re.findall(r'application/ld\+json', t, re.I)) - len(re.findall(r'application/ld\+json', head, re.I))
+    info['ldjson_all'] = len(re.findall(r'application/ld\+json', t, re.I))
+    info['sw_register'] = len(re.findall(r'serviceWorker\s*\.\s*register|navigator\.serviceWorker\.register', t))
+    info['has_hreflang_link'] = any(l.get('hreflang') and l.get('rel', '').lower() == 'alternate' for l in links)
+    info['noindex'] = any('noindex' in (m.get('content', '').lower()) for m in metas if m.get('name', '').lower() == 'robots')
+    return info
+
+
+DOCS = [parse_doc(d) for d in HTML_DOCS]
+DOC_BY_KEY = {(x['repo'], x['rel']): x for x in DOCS}
+
+# ===== 2) Astro 사이트 템플릿(developjik.dev) — HTML 문서 1종으로 별도 계정 =====
+ASTRO = {}
+_astro_repo = ROOT / 'developjik.dev'
+_basehead_path = _astro_repo / 'src/components/BaseHead.astro'
+_basehead = read_text(_basehead_path)
+_basehead_lines = _basehead.split('\n')
+ASTRO['basehead_lines'] = _basehead_lines
+ASTRO['basehead_metas'] = len(re.findall(r'<meta\b', _basehead))
+ASTRO['basehead_og'] = sorted(set(re.findall(r'property="(og:[^"]+)"', _basehead)))
+ASTRO['basehead_tw'] = sorted(set(re.findall(r'name="(twitter:[^"]+)"', _basehead)))
+ASTRO['basehead_links'] = sorted(set(re.findall(r'rel="([^"]+)"', _basehead)))
+ASTRO['has_canonical'] = 'rel="canonical"' in _basehead
+ASTRO['has_jsonld'] = 'application/ld+json' in _basehead
+ASTRO['has_theme_media'] = 'media="(prefers-color-scheme: dark)"' in _basehead
+ASTRO['site_url'] = re.search(r"site:\s*'([^']+)'", read_text(_astro_repo / 'astro.config.mjs')).group(1)
+
+# ===== 3) 호스팅 설정 파일 인벤토리 =====
+HOST_FILES = []
+for _repo in REPOS:
+    _d = ROOT / _repo
+    for _rel in ('vercel.json', 'netlify.toml', 'wrangler.toml', 'wrangler.jsonc', '_redirects',
+                 'astro.config.mjs', 'astro.config.ts', 'next.config.mjs', 'next.config.js', 'next.config.ts'):
+        _p = _d / _rel
+        if _p.exists():
+            HOST_FILES.append((_repo, _rel))
+    for _p in sorted(_d.glob('public/_headers')):
+        HOST_FILES.append((_repo, _p.relative_to(_d).as_posix()))
+    for _p in sorted(_d.glob('.github/workflows/*.yml')):
+        _t = read_text(_p)
+        if 'actions/upload-pages-artifact' in _t or 'deploy-pages' in _t:
+            HOST_FILES.append((_repo, _p.relative_to(_d).as_posix()))
+HOST_FILES.sort()
+PAGES_REPOS = sorted({r for r, rel in HOST_FILES if rel.startswith('.github/workflows/')})
+
+
+# ===== 4) PNG/ICO 치수 판독 =====
+def png_dim(path):
+    try:
+        b = path.read_bytes()[:32]
+    except Exception:
+        return None
+    if b[:8] != b'\x89PNG\r\n\x1a\n':
+        return None
+    w, h = struct.unpack('>II', b[16:24])
+    return (w, h)
+
+
+def ico_dims(path):
+    try:
+        b = path.read_bytes()
+    except Exception:
+        return []
+    if len(b) < 6:
+        return []
+    n = struct.unpack('<HHH', b[:6])[2]
+    out = []
+    for i in range(min(n, 32)):
+        off = 6 + i * 16
+        if off + 16 > len(b):
+            break
+        w, h = b[off], b[off + 1]
+        out.append((w or 256, h or 256))
+    return out
+
+
+def svg_size_hint(path):
+    try:
+        t = path.read_text(errors='replace')[:600]
+    except Exception:
+        return ''
+    m = re.search(r'viewBox="([^"]+)"', t)
+    return m.group(1) if m else ''
+
+
+# 사이트 루트 매핑(정적 HTML이 배포되는 루트) — 아이콘·OG·매니페스트 실존 증명용
+SITE_ROOT = {
+    ('agent-lounge', 'public/index.html'): 'agent-lounge/public',
+    ('agent-lounge', 'public/app/index.html'): 'agent-lounge/public',
+    ('agent-lounge', 'web/index.html'): 'agent-lounge/public',
+    ('agent-ui-guard', 'demo/public/index.html'): 'agent-ui-guard/demo/public',
+    ('assignment-map', 'web/index.html'): 'assignment-map/web',
+    ('cairn', 'crates/cairn-server/web/index.html'): 'cairn/crates/cairn-server/web',
+    ('confluence-studio', 'docs/index.html'): 'confluence-studio/docs',
+    ('confluence-studio', 'index.html'): 'confluence-studio/public',
+    ('damon-agent-core', 'sites/index.html'): 'damon-agent-core/sites',
+    ('damon-chat-desk', 'index.html'): 'damon-chat-desk/public',
+    ('ksponco-goldentime', 'index.html'): 'ksponco-goldentime/public',
+    ('skelekit', 'apps/grave-dash/index.html'): 'skelekit/apps/grave-dash',
+    ('skelekit', 'apps/oppboard/index.html'): 'skelekit/apps/oppboard',
+    ('skelekit', 'template/index.html'): 'skelekit/template',
+}
+
+# ===== 5) OG·아이콘 실존/치수 실측 =====
+OG_ROWS = []  # (repo, rel, key, value, kind, file_exists, dims, note)
+for d in DOCS:
+    for k in sorted(d['og']):
+        if k not in ('og:image', 'og:url', 'og:title', 'og:description', 'og:type', 'og:image:width', 'og:image:height', 'og:image:alt', 'og:image:type'):
+            continue
+        v = d['og'][k]
+        if k == 'og:image':
+            absolute = bool(re.match(r'^https?://', v))
+            fpath = None
+            exists = False
+            dims = None
+            base_rel = SITE_ROOT.get((d['repo'], d['rel']))
+            if absolute:
+                pathpart = re.sub(r'^https?://[^/]+', '', v)
+                cand = []
+                if d['repo'] == 'assignment-map' and pathpart.startswith('/assignment-map/'):
+                    cand.append(ROOT / 'assignment-map/web' / pathpart[len('/assignment-map/'):])
+                if d['repo'] == 'confluence-studio' and pathpart.startswith('/confluence-studio/landing/'):
+                    cand.append(ROOT / 'confluence-studio/docs' / pathpart[len('/confluence-studio/landing/'):])
+                for c in cand:
+                    if c.exists():
+                        exists = True
+                        fpath = c
+                        dims = png_dim(c)
+            elif base_rel:
+                relp = v.lstrip('./') if v.startswith('./') else v.lstrip('/')
+                cand = ROOT / base_rel / relp
+                if cand.exists():
+                    exists = True
+                    fpath = cand
+                    dims = png_dim(cand)
+            OG_ROWS.append({'repo': d['repo'], 'rel': d['rel'], 'key': k, 'value': v, 'absolute': absolute,
+                            'exists': exists, 'dims': dims,
+                            'file': fpath.relative_to(ROOT).as_posix() if fpath else ''})
+
+# 아이콘·매니페스트 참조 실존
+ICON_ROWS = []
+for d in DOCS:
+    base_rel = SITE_ROOT.get((d['repo'], d['rel']))
+    for (_href, _type, _sizes) in d['icons'] + [(h, 'apple-touch-icon', s) for h, s in d['apple_icons']] + [(h, 'manifest', '') for h in d['manifests']]:
+        if _href.startswith('data:'):
+            ICON_ROWS.append({'repo': d['repo'], 'rel': d['rel'], 'href': _href[:40], 'kind': 'data-uri', 'exists': True, 'dims': None, 'file': ''})
+            continue
+        exists = False
+        fpath = None
+        if _href.startswith('data:'):
+            pass
+        else:
+            cands = []
+            if _href.startswith('./'):
+                cands.append(ROOT / base_rel / _href[2:]) if base_rel else None
+            elif _href.startswith('/'):
+                cands.append(ROOT / base_rel / _href[1:]) if base_rel else None
+            else:
+                cands.append((ROOT / d['repo'] / d['rel']).parent / _href)
+                if base_rel:
+                    cands.append(ROOT / base_rel / _href)
+            for cand in cands:
+                if cand.exists():
+                    exists = True
+                    fpath = cand
+                    break
+        # developjik.dev 템플릿은 별도
+        dims = None
+        if fpath and fpath.suffix.lower() in ('.png',):
+            dims = png_dim(fpath)
+        ICON_ROWS.append({'repo': d['repo'], 'rel': d['rel'], 'href': _href, 'kind': _type or 'link', 'exists': exists,
+                          'dims': dims, 'file': fpath.relative_to(ROOT).as_posix() if fpath else ''})
+
+# ===== 6) 로컬 자산 참조 깨짐(헤드의 link/script/img/meta og:image) =====
+BUILD_GENERATED = {
+    ('assignment-map', 'web/index.html'): {'./styles.css', '/assignment-map/feed.xml', '/assignment-map/feed.json'},
+    ('livesay', 'demo/bad.html'): {'/dist/probe/runtime.bundle.js'},
+    ('livesay', 'demo/good.html'): {'/dist/probe/runtime.bundle.js', '/dist/browser/livesay.js'},
+    ('livesay', 'demo/index.html'): {'/dist/browser/livesay.js'},
+    ('livesay', 'demo/probe-fixture.html'): {'/dist/probe/runtime.bundle.js'},
+}
+ASSET_ROWS = []  # repo, rel, val, status(ok|generated|broken)
+for d in HTML_DOCS:
+    txt = d['text']
+    hm = re.search(r'<head\b[^>]*>(.*?)</head>', txt, re.S | re.I)
+    head = hm.group(1) if hm else ''
+    refs = []
+    docdir = (ROOT / d['repo'] / d['rel']).parent
+    for name, raw in iter_tags(head, {'link', 'script', 'img'}):
+        attrs = parse_tag_attrs(raw)
+        for a in ('href', 'src'):
+            if a in attrs and attrs[a]:
+                refs.append(attrs[a])
+    for name, raw in iter_tags(head, {'meta'}):
+        attrs = parse_tag_attrs(raw)
+        prop = (attrs.get('property') or attrs.get('name') or '').lower()
+        if prop in ('og:image', 'twitter:image') and attrs.get('content'):
+            refs.append(attrs['content'])
+    for v in refs:
+        if v.startswith(('http', 'data:', 'mailto:', '#', '//')):
+            continue
+        clean = v.split('#')[0].split('?')[0]
+        if not clean:
+            continue
+        key = (d['repo'], d['rel'])
+        if key in BUILD_GENERATED and v in BUILD_GENERATED[key]:
+            ASSET_ROWS.append((d['repo'], d['rel'], v, 'generated'))
+            continue
+        ok = False
+        if v.startswith('/'):
+            repop = d['repo']
+            cands = [docdir / v.lstrip('/'), ROOT / repop / v.lstrip('/'), ROOT / repop / 'public' / v.lstrip('/'),
+                     ROOT / repop / 'docs' / v.lstrip('/'), ROOT / repop / 'web' / v.lstrip('/'),
+                     ROOT / repop / 'crates/cairn-server/web' / v.lstrip('/')]
+            ok = any(c.exists() for c in cands)
+        else:
+            cands = [docdir / clean]
+            if key in SITE_ROOT:
+                cands.append(ROOT / SITE_ROOT[key] / clean)
+            if d['repo'] == 'Classy':
+                # Classy/index.js:11 express.static(public) + :26/:30/:34 sendFile at / · /classroom · /capture —
+                # 브라우저는 라우트 기준으로 상대 URL을 풀므로 public/ 루트가 정적 루트다.
+                cands.append(ROOT / 'Classy/public' / clean)
+            ok = any(c.exists() for c in cands)
+        ASSET_ROWS.append((d['repo'], d['rel'], v, 'ok' if ok else 'broken'))
+
+BROKEN_ASSETS = [r for r in ASSET_ROWS if r[3] == 'broken']
+GEN_ASSETS = [r for r in ASSET_ROWS if r[3] == 'generated']
+OK_ASSETS = [r for r in ASSET_ROWS if r[3] == 'ok']
+
+
+# ===== 7) PWA 매니페스트 (정적 JSON 3 + damon Rust 인라인 1) =====
+MANIFESTS = []  # dict(repo, rel, fields, icons, raw)
+for _repo, _rel, _site in (
+    ('agent-lounge', 'public/manifest.webmanifest', 'agent-lounge/public'),
+    ('damon-chat-desk', 'public/manifest.webmanifest', 'damon-chat-desk/public'),
+    ('ksponco-goldentime', 'public/manifest.webmanifest', 'ksponco-goldentime/public'),
+):
+    _p = ROOT / _repo / _rel
+    _txt = read_text(_p)
+    _data = json.loads(_txt)
+    _icons = []
+    for ic in _data.get('icons', []):
+        _src = ic.get('src', '')
+        _relp = _src[2:] if _src.startswith('./') else _src.lstrip('/')
+        if _src.startswith('/ksponco-goldentime/'):
+            _relp = _src[len('/ksponco-goldentime/'):]
+        _cand = ROOT / _site / _relp
+        _dims = None
+        if _cand.exists() and _cand.suffix.lower() == '.png':
+            _dims = png_dim(_cand)
+        _icons.append({'src': _src, 'sizes': ic.get('sizes', ''), 'type': ic.get('type', ''), 'purpose': ic.get('purpose', ''),
+                       'exists': _cand.exists(), 'dims': _dims, 'file': _cand.relative_to(ROOT).as_posix() if _cand.exists() else ''})
+    MANIFESTS.append({'repo': _repo, 'rel': _rel, 'data': _data, 'icons': _icons, 'bytes': _p.stat().st_size})
+
+# damon-agent-core Rust 인라인 매니페스트 (src/ui.rs)
+_damon_ui_rs = read_text(ROOT / 'damon-agent-core/src/ui.rs')
+_mblock = re.search(r'pub async fn manifest\(.*?r##"(.*?)"##', _damon_ui_rs, re.S)
+_damon_manifest = json.loads(_mblock.group(1)) if _mblock else {}
+MANIFESTS.append({
+    'repo': 'damon-agent-core', 'rel': 'src/ui.rs (Rust 인라인)', 'data': _damon_manifest,
+    'icons': [{'src': ic.get('src', ''), 'sizes': ic.get('sizes', ''), 'type': ic.get('type', ''), 'purpose': ic.get('purpose', ''),
+               'exists': True, 'dims': None, 'file': 'src/ui.rs (include_str 응답)'} for ic in _damon_manifest.get('icons', [])],
+    'bytes': 0,
+})
+M_FIELDS = ['id', 'name', 'short_name', 'description', 'lang', 'start_url', 'scope', 'display', 'orientation',
+            'theme_color', 'background_color', 'icons']
+M_FIELD_COUNTS = {f: sum(1 for m in MANIFESTS if f in m['data']) for f in M_FIELDS}
+
+# ===== 8) developjik.dev 리다이렉트 그래프 검증 =====
+_dev = ROOT / 'developjik.dev'
+_vercel = json.loads(read_text(_dev / 'vercel.json'))
+VERCEL_REDS = _vercel.get('redirects', [])
+VERCEL_REWRITES = _vercel.get('rewrites', [])
+_astro_cfg = read_text(_dev / 'astro.config.mjs')
+_am = re.search(r'redirects:\s*\{(.*?)\n  \},\n  integrations', _astro_cfg, re.S)
+ASTRO_REDS = re.findall(r"'([^']+)':\s*'([^']+)'", _am.group(1)) if _am else []
+
+_posts_dir = _dev / 'src/content/posts'
+POST_TAGS = {}
+for _p in sorted(_posts_dir.glob('*.mdx')):
+    _t = read_text(_p)
+    _m = re.search(r'^tags:\s*\[(.*?)\]', _t, re.M)
+    _tags = []
+    if _m:
+        for _a, _b in re.findall(r"'([^']+)'|\"([^\"]+)\"", _m.group(1)):
+            _tags.append(_a or _b)
+    POST_TAGS[_p.stem] = _tags
+
+
+def tag_slug(tag):
+    return re.sub(r'[^A-Za-z0-9가-힣._-]+', '-', tag)
+
+
+ACTIVE_TAGS = sorted({t for ts in POST_TAGS.values() for t in ts})
+ACTIVE_TSLUG = {tag_slug(t): t for t in ACTIVE_TAGS}
+ACTIVE_SLUGS = set(POST_TAGS)
+V_SRC = [r['source'] for r in VERCEL_REDS]
+V_DST = [r['destination'] for r in VERCEL_REDS]
+V_SRC_SET = set(V_SRC)
+RED = {
+    'total': len(VERCEL_REDS),
+    'tags': sum(1 for s in V_SRC if s.startswith('/tags/')),
+    'posts': sum(1 for s in V_SRC if s.startswith('/posts/')),
+    'other': sum(1 for s in V_SRC if not s.startswith('/tags/') and not s.startswith('/posts/')),
+    'all_301': all(r.get('statusCode') == 301 for r in VERCEL_REDS),
+    'dup_src': [s for s, c in collections.Counter(V_SRC).items() if c > 1],
+    'self_loop': [r for r in VERCEL_REDS if r['source'] == r['destination']],
+    'chains': [(r['source'], r['destination']) for r in VERCEL_REDS if r['destination'] in V_SRC_SET],
+    'bad_dest': [],
+    'shadow_tags': [],
+    'shadow_posts': [],
+}
+for r in VERCEL_REDS:
+    d = r['destination']
+    if d.startswith('/tags/'):
+        if d[6:] not in ACTIVE_TSLUG:
+            RED['bad_dest'].append((r['source'], d))
+        if r['source'].startswith('/tags/') and r['source'][6:] in ACTIVE_TSLUG:
+            RED['shadow_tags'].append((r['source'], d, ACTIVE_TSLUG[r['source'][6:]], sum(1 for ts in POST_TAGS.values() if ACTIVE_TSLUG[r['source'][6:]] in ts)))
+    elif d.startswith('/posts/'):
+        if d[7:] not in ACTIVE_SLUGS:
+            RED['bad_dest'].append((r['source'], d))
+        if r['source'].startswith('/posts/') and r['source'][7:] in ACTIVE_SLUGS:
+            RED['shadow_posts'].append((r['source'], d))
+    else:
+        RED['bad_dest'].append((r['source'], d))
+ASTRO_PAIRS = [(k, v) for k, v in ASTRO_REDS]
+VERCEL_PAIRS = [(r['source'], r['destination']) for r in VERCEL_REDS]
+RED['astro_total'] = len(ASTRO_PAIRS)
+RED['astro_equal'] = set(ASTRO_PAIRS) == set(VERCEL_PAIRS)
+RED['tag_slugs'] = len(ACTIVE_TSLUG)
+RED['active_tags'] = len(ACTIVE_TAGS)
+RED['post_slugs'] = len(ACTIVE_SLUGS)
+
+# ===== 9) 생성기 HTML 템플릿 (코드가 문자열로 찍는 HTML 문서 29개) =====
+GEN_TEMPLATE_FILES = [
+    'agent-ball/src/server.ts', 'agent-eye/src/audit.ts', 'agent-eye/src/crawl.ts', 'agent-eye/src/demo/pages.ts',
+    'agent-eye/src/report/html.ts', 'agent-lounge/core/instructions.ts', 'agent-ui-guard/demo/websocket.ts',
+    'agent-ui-guard/examples/streamscope-chaos/adapter.mjs', 'confluence-export-desktop/scripts/build_site.mjs',
+    'harness-bench/src/report.ts', 'livesay/src/report.ts', 'plugin-tools/plugins/plugin-eval/src/renderers/html.js',
+    'spec-studio/packages/core/src/outputs/html.ts', 'streamscope/src/diff.ts', 'streamscope/src/serve.ts',
+    'streamscope/src/ui/panel.ts',
+]
+GEN_TEMPLATES = []
+for _f in GEN_TEMPLATE_FILES:
+    _repo = _f.split('/')[0]
+    _t = read_text(ROOT / _f)
+    _idx = [m.start() for m in re.finditer(r'<!doctype html', _t, re.I)]
+    for _i, _s in enumerate(_idx):
+        _e = _idx[_i + 1] if _i + 1 < len(_idx) else len(_t)
+        _chunk = _t[_s:_e]
+        _hl = _chunk.lower().find('</head>')
+        _head = _chunk[:_hl + 7] if _hl >= 0 else _chunk[:2000]
+        GEN_TEMPLATES.append({
+            'repo': _repo, 'file': _f,
+            'lang': bool(re.search(r'<html[^>]*lang=', _chunk[:400], re.I)),
+            'charset': bool(re.search(r'charset', _head, re.I)),
+            'viewport': bool(re.search(r'name=["\']viewport["\']', _head, re.I)),
+            'title': bool(re.search(r'<title', _head, re.I)),
+            'description': bool(re.search(r'name=["\']description["\']', _head, re.I)),
+        })
+GEN = {
+    'files': len(GEN_TEMPLATE_FILES),
+    'templates': len(GEN_TEMPLATES),
+    'lang': sum(1 for g in GEN_TEMPLATES if g['lang']),
+    'charset': sum(1 for g in GEN_TEMPLATES if g['charset']),
+    'viewport': sum(1 for g in GEN_TEMPLATES if g['viewport']),
+    'title': sum(1 for g in GEN_TEMPLATES if g['title']),
+    'description': sum(1 for g in GEN_TEMPLATES if g['description']),
+    'no_lang_files': sorted({g['file'] for g in GEN_TEMPLATES if not g['lang']}),
+    'no_viewport_files': sorted({g['file'] for g in GEN_TEMPLATES if not g['viewport']}),
+}
+
+
+# ===== 10) 파생 집계 =====
+DOCS_N = len(DOCS)
+DOC_REPOS_N = len(DOC_REPOS)
+DOC_BYTES = sum(d['bytes'] for d in DOCS)
+DOC_LINES = sum(d['lines'] for d in DOCS)
+LANG_COUNTS = collections.Counter(d['lang'] for d in DOCS)
+NO_VIEWPORT = [(d['repo'], d['rel']) for d in DOCS if not d['viewports']]
+ZOOM_BLOCK = [(d['repo'], d['rel']) for d in DOCS if any('user-scalable=no' in v or ('maximum-scale=' in v and 'maximum-scale=1' in v) for v in d['viewports'])]
+DESC_DOCS = [d for d in DOCS if d['description'].strip()]
+NO_DESC_DOCS = [d for d in DOCS if not d['description'].strip()]
+DUP_TITLES = {t: c for t, c in collections.Counter(d['title'] for d in DOCS if d['title']).items() if c > 1}
+DUP_DESC = {t: c for t, c in collections.Counter(d['description'] for d in DOCS if d['description']).items() if c > 1}
+OG_DOCS = [d for d in DOCS if d['og']]
+TW_DOCS = [d for d in DOCS if d['tw']]
+CANONICAL_DOCS = [d for d in DOCS if d['canonicals']]
+ICON_DOCS = [d for d in DOCS if d['icons']]
+ICON_DATA_DOCS = [d for d in DOCS if d['icons'] and all(h.startswith('data:') for h, _, _ in d['icons'])]
+ICON_FILE_DOCS = [d for d in DOCS if d['icons'] and not all(h.startswith('data:') for h, _, _ in d['icons'])]
+APPLE_DOCS = [d for d in DOCS if d['apple_icons']]
+MANIFEST_LINK_DOCS = [d for d in DOCS if d['manifests']]
+THEME_DOCS = [d for d in DOCS if d['theme_colors']]
+APPLE_CAPABLE_DOCS = [d for d in DOCS if d['apple_capable']]
+NO_ICON_DOCS = [d for d in DOCS if not d['icons']]
+BUCKET_COUNTS = collections.Counter(d['bucket'] for d in DOCS)
+DOC_REPOS_BY_NAME = sorted({d['repo'] for d in DOCS})
+GEN_REPOS = sorted({g['repo'] for g in GEN_TEMPLATES})
+ASTRO_DEV = 'developjik.dev'
+WEB_SURFACE_REPOS = sorted(set(DOC_REPOS_BY_NAME) | set(GEN_REPOS) | {ASTRO_DEV})
+NO_WEB_REPOS = sorted(set(REPOS) - set(WEB_SURFACE_REPOS))
+VERCEL_REPOS = sorted({r for r, rel in HOST_FILES if rel == 'vercel.json'})
+WORKERS_REPOS = sorted({r for r, rel in HOST_FILES if rel == 'wrangler.toml'})
+
+
+# ===== 11) 크롤링·피드·구조화 데이터 실측 변수 =====
+ROBOTS_FILES = []
+for _repo in REPOS:
+    for _rel in ('robots.txt', 'public/robots.txt', 'site/robots.txt', 'docs/robots.txt'):
+        _p = ROOT / _repo / _rel
+        if _p.exists():
+            _t = read_text(_p)
+            ROBOTS_FILES.append({'repo': _repo, 'rel': _rel, 'sitemap_line': 'Sitemap:' in _t,
+                                 'lines': len(_t.split('\n')), 'allow': 'Allow: /' in _t})
+ROBOTS_GENERATED = []
+if 'dist/robots.txt' in read_text(ROOT / 'assignment-map/web/scripts/build.mjs'):
+    ROBOTS_GENERATED.append('assignment-map/web/scripts/build.mjs')
+SITEMAPS = []
+if 'sitemap()' in read_text(ROOT / 'developjik.dev/astro.config.mjs'):
+    SITEMAPS.append(('developjik.dev', 'astro.config.mjs', '@astrojs/sitemap', 'sitemap-index.xml + sitemap-0.xml'))
+if "dist/sitemap.xml" in read_text(ROOT / 'assignment-map/web/scripts/build.mjs'):
+    SITEMAPS.append(('assignment-map', 'web/scripts/build.mjs', '자체 생성', 'sitemap.xml (6 URL)'))
+FEEDS = []
+_rss_src = read_text(ROOT / 'developjik.dev/src/pages/rss.xml.ts')
+if 'marked.parse' in _rss_src:
+    FEEDS.append(('developjik.dev', 'src/pages/rss.xml.ts', 'RSS 2.0 풀피드(content:encoded)', 'rss.xml'))
+_gf = read_text(ROOT / 'assignment-map/web/scripts/generate-feeds.mjs')
+if 'feed.xml' in _gf and 'feed.json' in _gf:
+    FEEDS.append(('assignment-map', 'web/scripts/generate-feeds.mjs', 'RSS 2.0 + JSON Feed 1.1', 'feed.xml + feed.json'))
+LDJSON_TEMPLATES = []
+if 'application/ld+json' in _basehead:
+    LDJSON_TEMPLATES.append('developjik.dev/src/components/BaseHead.astro')
+LDJSON_TYPES = sorted(set(re.findall(r"'@type':\s*'([A-Za-z]+)'", read_text(ROOT / 'developjik.dev/src/pages/index.astro')))
+                      | set(re.findall(r"'@type':\s*'([A-Za-z]+)'", read_text(ROOT / 'developjik.dev/src/pages/posts/[...slug].astro'))))
+LLMS_FILES = []
+for _repo in REPOS:
+    for _p in sorted((ROOT / _repo).rglob('llms*.txt')):
+        if '.git' in _p.parts or 'node_modules' in _p.parts:
+            continue
+        LLMS_FILES.append(_p.relative_to(ROOT).as_posix())
+HREFLANG_ANCHORS = 0
+for _d in HTML_DOCS:
+    HREFLANG_ANCHORS += len(re.findall(r'<a\b[^>]*hreflang=', _d['text'], re.I))
+HREFLANG_HEAD = sum(1 for d in DOCS if d['has_hreflang_link'])
+
+# PWA/SW 실측 변수
+SW_IMPL = []
+for _repo in REPOS:
+    _p = ROOT / _repo
+    _hits = []
+    for _cand in ('src/lib/sw.ts', 'src/sw.ts', 'public/sw.js', 'sw.js', 'src/service-worker.ts', 'src/sw.js'):
+        if (_p / _cand).exists():
+            _hits.append(_cand)
+    if _hits:
+        SW_IMPL.append((_repo, _hits))
+SW_NO_BY_DESIGN = []
+for _r in ('agent-lounge', 'damon-agent-core'):
+    _p = ROOT / _r
+    if _r == 'agent-lounge' and 'serviceWorker' in read_text(_p / 'test/pwa.test.ts'):
+        SW_NO_BY_DESIGN.append((_r, 'test/pwa.test.ts'))
+    if _r == 'damon-agent-core' and 'No service worker' in read_text(_p / 'src/ui.rs'):
+        SW_NO_BY_DESIGN.append((_r, 'src/ui.rs'))
+SW_REGISTER_DOCS = sum(1 for d in DOCS if d['sw_register'])
+MANIFEST_ICON_EXISTS = sum(1 for m in MANIFESTS for i in m['icons'] if i['exists'])
+MANIFEST_ICON_TOTAL = sum(len(m['icons']) for m in MANIFESTS)
+PNG_ICON_MANIFESTS = [m['repo'] for m in MANIFESTS if any(i['type'] == 'image/png' and i['sizes'] in ('192x192', '512x512') for i in m['icons'])]
+MASKABLE_MANIFESTS = [m['repo'] for m in MANIFESTS if any('maskable' in i['purpose'] for i in m['icons'])]
+
+
+# ===== 12) 출력 =====
+print('=' * 78)
+print('EP 84 — 웹 메타·SEO·OG·피드·리다이렉트·PWA 매니페스트·서비스워커·파비콘 횡단 실측기')
+print('=' * 78)
+print(f'[SNAPSHOT] measured_at={MEASURED_AT} | repos={len(REPOS)} | head_ok={len(REPOS)-len(HEAD_BAD)}/{len(REPOS)} | status_fail={len(STATUS_FAIL)} | dirty={len(DIRTY)}')
+print(f'[SCOPE] web_surface_repos={len(WEB_SURFACE_REPOS)} | html_docs={DOCS_N} | doc_repos={DOC_REPOS_N} | doc_bytes={DOC_BYTES} | doc_lines={DOC_LINES}')
+print(f'[SCOPE] astro_site=1(developjik.dev) | gen_files={GEN["files"]} | gen_templates={GEN["templates"]} | host_files={len(HOST_FILES)}')
+print(f'[SCOPE] pages_repos={len(PAGES_REPOS)} {",".join(PAGES_REPOS)}')
+print(f'[SCOPE] vercel_repos={len(VERCEL_REPOS)} {",".join(VERCEL_REPOS)} | workers_repos={len(WORKERS_REPOS)} {",".join(WORKERS_REPOS)}')
+print(f'[SCOPE] non_web_repos={len(NO_WEB_REPOS)} {",".join(NO_WEB_REPOS)}')
+print('[SCOPE] buckets ' + ' · '.join(f'{k} {v}' for k, v in sorted(BUCKET_COUNTS.items(), key=lambda x: (-x[1], x[0]))))
+print()
+
+print('[DOC] repo | docs | bytes | lang ko/en | desc | og | tw | icon | apple | manifest | theme')
+for _repo in DOC_REPOS:
+    _ds = DOCS_BY_REPO[_repo]
+    _infos = [DOC_BY_KEY[(_repo, x['rel'])] for x in _ds]
+    print(f'[DOC] {_repo} | {len(_ds)} | {sum(x["size"] for x in _ds)} | '
+          f'{sum(1 for i in _infos if i["lang"] == "ko")}/{sum(1 for i in _infos if i["lang"] == "en")} | '
+          f'{sum(1 for i in _infos if i["description"])} | {sum(1 for i in _infos if i["og"])} | {sum(1 for i in _infos if i["tw"])} | '
+          f'{sum(1 for i in _infos if i["icons"])} | {sum(1 for i in _infos if i["apple_icons"])} | '
+          f'{sum(1 for i in _infos if i["manifests"])} | {sum(1 for i in _infos if i["theme_colors"])}')
+print()
+
+print(f'[HEAD] lang missing={sum(1 for d in DOCS if not d["lang"])} | ko={LANG_COUNTS["ko"]} | en={LANG_COUNTS["en"]} | values={sorted(LANG_COUNTS)}')
+print(f'[HEAD] charset missing={sum(1 for d in DOCS if not d["charset"])} | head_start_max={max(d["head_start"] for d in DOCS)}')
+print(f'[HEAD] viewport missing={len(NO_VIEWPORT)} {NO_VIEWPORT} | zoom_block={len(ZOOM_BLOCK)} {ZOOM_BLOCK}')
+print(f'[HEAD] title missing={sum(1 for d in DOCS if not d["title"])} | dup_titles={len(DUP_TITLES)} ' + '; '.join(f'{k}={v}' for k, v in sorted(DUP_TITLES.items())))
+print(f'[HEAD] description={len(DESC_DOCS)}/{DOCS_N} | missing={len(NO_DESC_DOCS)} | dup={len(DUP_DESC)}')
+print(f'[HEAD] missing_desc_repos ' + ' · '.join(f'{r} {sum(1 for x in DOCS_BY_REPO[r] if not DOC_BY_KEY[(r, x["rel"])]["description"])}/{len(DOCS_BY_REPO[r])}' for r in DOC_REPOS if any(not DOC_BY_KEY[(r, x['rel'])]['description'] for x in DOCS_BY_REPO[r])))
+print(f'[HEAD] canonical static={len(CANONICAL_DOCS)} | astro={int(ASTRO["has_canonical"])} | author/generator static={sum(1 for d in DOCS if d["author"] or d["generator"])}')
+print(f'[HEAD] theme-color docs={len(THEME_DOCS)} repos={len(set(d["repo"] for d in THEME_DOCS))} | astro_media={int(ASTRO["has_theme_media"])} | color-scheme docs={sum(1 for d in DOCS if d["color_scheme"])}')
+print(f'[HEAD] apple-mobile-web-app-capable docs={len(APPLE_CAPABLE_DOCS)} repos={len(set(d["repo"] for d in APPLE_CAPABLE_DOCS))} | robots meta={sum(1 for d in DOCS if d["robots_meta"])} | noindex={sum(1 for d in DOCS if d["noindex"])}')
+print()
+
+print(f'[OG] docs_with_og={len(OG_DOCS)}/50 | docs_with_twitter={len(TW_DOCS)}/50 | astro_template=1 | og:image static={len(OG_ROWS)} | dynamic=1(astro satori 1200x630, 205 routes)')
+for d in OG_DOCS:
+    og = d['og']
+    tw = d['tw']
+    print(f'[OG] {d["repo"]}/{d["rel"]} | og[{len(og)}]={" ".join(sorted(og))} | tw[{len(tw)}]={" ".join(sorted(tw))}')
+for r in OG_ROWS:
+    print(f'[OG-IMAGE] {r["repo"]}/{r["rel"]} | value={r["value"]} | absolute={r["absolute"]} | exists={r["exists"]} | dims={r["dims"]} | file={r["file"]}')
+print(f'[OG] og:image width/height 태그 static={sum(1 for d in DOCS if "og:image:width" in d["og"])} | og:image:alt static={sum(1 for d in DOCS if "og:image:alt" in d["og"])}')
+print(f'[OG] og:url static={sum(1 for d in DOCS if "og:url" in d["og"])} | missing og:url among OG docs={[d["repo"] + "/" + d["rel"] for d in OG_DOCS if "og:url" not in d["og"]][:8]}')
+print()
+
+print(f'[ICON] link rel=icon docs={len(ICON_DOCS)}/50 (file {len(ICON_FILE_DOCS)} · data-uri {len(ICON_DATA_DOCS)}) | apple-touch-icon docs={len(APPLE_DOCS)} repos={len(set(d["repo"] for d in APPLE_DOCS))} | manifest link docs={len(MANIFEST_LINK_DOCS)} repos={len(set(d["repo"] for d in MANIFEST_LINK_DOCS))} | no icon docs={len(NO_ICON_DOCS)}')
+print(f'[ICON] ref rows={len(ICON_ROWS)} | exists={sum(1 for r in ICON_ROWS if r["exists"])}/{len(ICON_ROWS)} | data-uri rows={sum(1 for r in ICON_ROWS if r["href"].startswith("data:"))}')
+print(f'[ASSET] local refs checked={len(ASSET_ROWS)} | ok={len(OK_ASSETS)} | build-generated={len(GEN_ASSETS)} | broken={len(BROKEN_ASSETS)}')
+_broken_by = collections.Counter((r[0], r[1]) for r in BROKEN_ASSETS)
+for (repo, rel), n in sorted(_broken_by.items()):
+    print(f'[ASSET-BROKEN] {repo}/{rel} x{n}')
+print()
+
+for r in ROBOTS_FILES:
+    print(f'[CRAWL-ROBOTS] {r["repo"]}/{r["rel"]} | allow={r["allow"]} | sitemap_line={r["sitemap_line"]} | lines={r["lines"]}')
+print(f'[CRAWL-ROBOTS] generated={ROBOTS_GENERATED}')
+for s in SITEMAPS:
+    print(f'[CRAWL-SITEMAP] {s[0]} | {s[1]} | {s[2]} | {s[3]}')
+for f in FEEDS:
+    print(f'[CRAWL-FEED] {f[0]} | {f[1]} | {f[2]} | {f[3]}')
+print(f'[CRAWL-JSONLD] templates={LDJSON_TEMPLATES} | types={LDJSON_TYPES} | docs_ldjson={sum(1 for d in DOCS if d["ldjson_all"])}')
+print(f'[CRAWL-LLMS] files={len(LLMS_FILES)}')
+print(f'[CRAWL-HREFLANG] anchors={HREFLANG_ANCHORS} | head_links={HREFLANG_HEAD}')
+print()
+
+for m in MANIFESTS:
+    _d = m['data']
+    print(f'[PWA-MANIFEST] {m["repo"]} | {m["rel"]} | fields={len(_d)} | id={_d.get("id", "-")} | name={_d.get("name", "-")} | short={_d.get("short_name", "-")} | start={_d.get("start_url", "-")} | scope={_d.get("scope", "-")} | display={_d.get("display", "-")} | icons={len(m["icons"])} | theme={_d.get("theme_color", "-")} | bg={_d.get("background_color", "-")}')
+    for i in m['icons']:
+        print(f'[PWA-ICON] {m["repo"]} | {i["src"]} | sizes={i["sizes"]} | type={i["type"]} | purpose={i["purpose"]} | exists={i["exists"]} | dims={i["dims"]}')
+print('[PWA-FIELDS] ' + ' · '.join(f'{k} {M_FIELD_COUNTS[k]}/4' for k in M_FIELDS))
+print(f'[PWA-ICONS] exists={MANIFEST_ICON_EXISTS}/{MANIFEST_ICON_TOTAL} | png192_512={PNG_ICON_MANIFESTS} | maskable={MASKABLE_MANIFESTS}')
+print(f'[PWA-SW] implementation={SW_IMPL} | no_by_design={SW_NO_BY_DESIGN} | docs_register={SW_REGISTER_DOCS}')
+print()
+
+print(f'[REDIR] vercel total={RED["total"]} | tags={RED["tags"]} | posts={RED["posts"]} | other={RED["other"]} | all_301={RED["all_301"]} | dup={len(RED["dup_src"])} | self={len(RED["self_loop"])} | chains={len(RED["chains"])} | bad_dest={len(RED["bad_dest"])} | shadow_tags={len(RED["shadow_tags"])} | shadow_posts={len(RED["shadow_posts"])}')
+for s in RED['shadow_tags']:
+    print(f'[REDIR-SHADOW] {s[0]} -> {s[1]} | active_tag={s[2]} | posts={s[3]}')
+print(f'[REDIR] astro total={RED["astro_total"]} | equals_vercel={RED["astro_equal"]} | active_tags={RED["active_tags"]} | tag_slugs={RED["tag_slugs"]} | posts={RED["post_slugs"]}')
+_al_vercel = json.loads(read_text(ROOT / "agent-lounge/vercel.json"))
+print(f'[REDIR-AL] agent-lounge rewrites={len(_al_vercel.get("rewrites", []))} | redirects={len(_al_vercel.get("redirects", []))} | headers={len(_al_vercel.get("headers", []))} | crons={len(_al_vercel.get("crons", []))}')
+print(f'[404] developjik.dev/src/pages/404.astro={int((ROOT / "developjik.dev/src/pages/404.astro").exists())} | ksponco-goldentime/public/404.html={int((ROOT / "ksponco-goldentime/public/404.html").exists())}')
+print()
+
+print(f'[GEN] files={GEN["files"]} templates={GEN["templates"]} | lang={GEN["lang"]} | charset={GEN["charset"]} | viewport={GEN["viewport"]} | title={GEN["title"]} | description={GEN["description"]}')
+print(f'[GEN] no_lang_files={GEN["no_lang_files"]}')
+print(f'[GEN] no_viewport_files={GEN["no_viewport_files"]}')
+
+
+# ===== 13) 인용 검증 하네스 =====
+_LINE_CACHE = {}
+
+
+def get_lines(repo, rel):
+    key = (repo, rel)
+    if key not in _LINE_CACHE:
+        p = ROOT / repo / rel
+        _LINE_CACHE[key] = read_text(p).split('\n') if p.is_file() else None
+    return _LINE_CACHE[key]
+
+
+EV = [
+    ('BaseHead canonical', 'developjik.dev/src/components/BaseHead.astro', 38, 'rel="canonical"'),
+    ('BaseHead favicon svg', 'developjik.dev/src/components/BaseHead.astro', 41, 'rel="icon" type="image/svg+xml"'),
+    ('BaseHead favicon ico 48x48', 'developjik.dev/src/components/BaseHead.astro', 42, 'sizes="48x48"'),
+    ('BaseHead apple-touch-icon=favicon.ico', 'developjik.dev/src/components/BaseHead.astro', 43, 'rel="apple-touch-icon" href="/favicon.ico"'),
+    ('BaseHead theme-color dark', 'developjik.dev/src/components/BaseHead.astro', 67, 'prefers-color-scheme: dark'),
+    ('BaseHead theme-color light', 'developjik.dev/src/components/BaseHead.astro', 68, 'prefers-color-scheme: light'),
+    ('BaseHead og:site_name', 'developjik.dev/src/components/BaseHead.astro', 72, 'og:site_name'),
+    ('BaseHead og:locale', 'developjik.dev/src/components/BaseHead.astro', 73, 'og:locale'),
+    ('BaseHead og:title', 'developjik.dev/src/components/BaseHead.astro', 74, 'og:title'),
+    ('BaseHead og:url', 'developjik.dev/src/components/BaseHead.astro', 76, 'og:url'),
+    ('BaseHead og:image', 'developjik.dev/src/components/BaseHead.astro', 77, 'og:image'),
+    ('BaseHead og:image:width', 'developjik.dev/src/components/BaseHead.astro', 78, '"1200"'),
+    ('BaseHead og:image:height', 'developjik.dev/src/components/BaseHead.astro', 79, '"630"'),
+    ('BaseHead og:image:alt', 'developjik.dev/src/components/BaseHead.astro', 80, 'og:image:alt'),
+    ('BaseHead twitter:card', 'developjik.dev/src/components/BaseHead.astro', 84, 'summary_large_image'),
+    ('BaseHead twitter:creator', 'developjik.dev/src/components/BaseHead.astro', 88, 'twitter:creator'),
+    ('BaseHead RSS alternate', 'developjik.dev/src/components/BaseHead.astro', 91, 'application/rss+xml'),
+    ('BaseHead sitemap link', 'developjik.dev/src/components/BaseHead.astro', 92, 'rel="sitemap"'),
+    ('BaseHead ld+json', 'developjik.dev/src/components/BaseHead.astro', 106, 'application/ld+json'),
+    ('post JSON-LD BlogPosting', 'developjik.dev/src/pages/posts/[...slug].astro', 48, "'@type': 'BlogPosting'"),
+    ('post wordCount body.length', 'developjik.dev/src/pages/posts/[...slug].astro', 61, "wordCount: (post.body ?? '').length"),
+    ('post og image path', 'developjik.dev/src/pages/posts/[...slug].astro', 69, "image={'/og/' + post.id + '.png'}"),
+    ('index JSON-LD', 'developjik.dev/src/pages/index.astro', 30, 'const jsonLd'),
+    ('index WebSite node', 'developjik.dev/src/pages/index.astro', 41, "'@type': 'WebSite'"),
+    ('og route W=1200', 'developjik.dev/src/pages/og/[slug].png.ts', 9, 'const W = 1200'),
+    ('og route H=630', 'developjik.dev/src/pages/og/[slug].png.ts', 10, 'const H = 630'),
+    ('og route index slug', 'developjik.dev/src/pages/og/[slug].png.ts', 22, "slug: 'index'"),
+    ('og route post slugs', 'developjik.dev/src/pages/og/[slug].png.ts', 23, 'posts.map((p) => ({ params: { slug: p.id } }))'),
+    ('astro site', 'developjik.dev/astro.config.mjs', 9, 'site:'),
+    ('astro trailingSlash never', 'developjik.dev/astro.config.mjs', 10, "trailingSlash: 'never'"),
+    ('astro redirects', 'developjik.dev/astro.config.mjs', 13, 'redirects: {'),
+    ('astro Playwright redirect', 'developjik.dev/astro.config.mjs', 51, "'/tags/Playwright': '/tags/테스트'"),
+    ('astro GitHub redirect', 'developjik.dev/astro.config.mjs', 94, "'/tags/GitHub': '/tags/Git'"),
+    ('astro Tauri redirect', 'developjik.dev/astro.config.mjs', 116, "'/tags/Tauri': '/tags/Rust'"),
+    ('astro Service-Worker→PWA', 'developjik.dev/astro.config.mjs', 166, "'/tags/Service-Worker': '/tags/PWA'"),
+    ('astro sitemap integration', 'developjik.dev/astro.config.mjs', 205, 'sitemap()'),
+    ('vercel trailingSlash false', 'developjik.dev/vercel.json', 10, '"trailingSlash": false'),
+    ('vercel cleanUrls true', 'developjik.dev/vercel.json', 11, '"cleanUrls": true'),
+    ('vercel redirects', 'developjik.dev/vercel.json', 12, '"redirects"'),
+    ('vercel Playwright shadow', 'developjik.dev/vercel.json', 194, '"/tags/Playwright"'),
+    ('vercel GitHub shadow', 'developjik.dev/vercel.json', 409, '"/tags/GitHub"'),
+    ('vercel Tauri shadow', 'developjik.dev/vercel.json', 519, '"/tags/Tauri"'),
+    ('robots.txt Sitemap', 'developjik.dev/public/robots.txt', 4, 'Sitemap:'),
+    ('rss marked.parse', 'developjik.dev/src/pages/rss.xml.ts', 18, 'marked.parse'),
+    ('rss content field', 'developjik.dev/src/pages/rss.xml.ts', 28, 'content:'),
+    ('rss language', 'developjik.dev/src/pages/rss.xml.ts', 31, 'customData:'),
+    ('404 page', 'developjik.dev/src/pages/404.astro', 5, '404 — 페이지를 찾을 수 없습니다'),
+    ('consts site url', 'developjik.dev/src/consts.ts', 8, "url: 'https://developjik-nextra-blog.vercel.app'"),
+    ('consts author', 'developjik.dev/src/consts.ts', 9, "author: 'developjik'"),
+    ('post agent-eye Playwright tag', 'developjik.dev/src/content/posts/agent-eye-build-log.mdx', 5, "'Playwright'"),
+    ('post agentleak Playwright tag', 'developjik.dev/src/content/posts/agentleak-build-log.mdx', 5, "'Playwright'"),
+    ('post proofshot Playwright tag', 'developjik.dev/src/content/posts/proofshot-build-log.mdx', 5, "'Playwright'"),
+    ('post agent-ball GitHub tag', 'developjik.dev/src/content/posts/agent-ball-build-log.mdx', 5, "'GitHub'"),
+    ('post confluence-studio Tauri tag', 'developjik.dev/src/content/posts/confluence-studio-build-log.mdx', 5, "'Tauri'"),
+    ('ksponco viewport', 'ksponco-goldentime/index.html', 5, 'viewport-fit=cover'),
+    ('ksponco og:type', 'ksponco-goldentime/index.html', 11, 'og:type'),
+    ('ksponco og:image 상대', 'ksponco-goldentime/index.html', 17, 'content="/og-image.png"'),
+    ('ksponco apple-touch', 'ksponco-goldentime/index.html', 18, '/apple-touch-icon.png'),
+    ('ksponco icon', 'ksponco-goldentime/index.html', 24, '/favicon.svg'),
+    ('ksponco manifest link', 'ksponco-goldentime/index.html', 25, 'rel="manifest"'),
+    ('ksponco manifest start_url', 'ksponco-goldentime/public/manifest.webmanifest', 5, '/ksponco-goldentime/'),
+    ('ksponco manifest icon svg', 'ksponco-goldentime/public/manifest.webmanifest', 12, 'favicon.svg'),
+    ('ksponco manifest sizes any', 'ksponco-goldentime/public/manifest.webmanifest', 13, '"any"'),
+    ('ksponco vite base', 'ksponco-goldentime/vite.config.ts', 6, "base: '/ksponco-goldentime/'"),
+    ('ksponco 404 ?r= guard', 'ksponco-goldentime/public/404.html', 15, "?r="),
+    ('ksponco 404 base path', 'ksponco-goldentime/public/404.html', 18, 'slice(0, 2)'),
+    ('ksponco 404 head', 'ksponco-goldentime/public/404.html', 3, '<head>'),
+    ('ksponco robots Allow', 'ksponco-goldentime/public/robots.txt', 2, 'Allow: /'),
+    ('ksponco readme url', 'ksponco-goldentime/README.md', 6, 'developjik.github.io/ksponco-goldentime'),
+    ('ksponco vite 8', 'ksponco-goldentime/package.json', 27, '^8.4.1'),
+    ('am og:url', 'assignment-map/web/index.html', 11, 'og:url'),
+    ('am og:image 절대', 'assignment-map/web/index.html', 12, 'https://developjik.github.io/assignment-map/og-image.png'),
+    ('am og:image:width', 'assignment-map/web/index.html', 14, '1200'),
+    ('am og:image:alt', 'assignment-map/web/index.html', 16, 'og:image:alt'),
+    ('am twitter:card', 'assignment-map/web/index.html', 17, 'summary_large_image'),
+    ('am alternate rss', 'assignment-map/web/index.html', 22, 'application/rss+xml'),
+    ('am alternate json feed', 'assignment-map/web/index.html', 23, 'application/feed+json'),
+    ('am build sitemap', 'assignment-map/web/scripts/build.mjs', 69, 'const sitemap'),
+    ('am build sitemap write', 'assignment-map/web/scripts/build.mjs', 78, 'dist/sitemap.xml'),
+    ('am build robots', 'assignment-map/web/scripts/build.mjs', 81, 'dist/robots.txt'),
+    ('am build styles copy', 'assignment-map/web/scripts/build.mjs', 52, 'src/styles.css'),
+    ('am feeds SITE', 'assignment-map/web/scripts/generate-feeds.mjs', 10, "SITE = 'https://developjik.github.io/assignment-map'"),
+    ('am feeds self', 'assignment-map/web/scripts/generate-feeds.mjs', 91, 'atom:link'),
+    ('am feeds write xml', 'assignment-map/web/scripts/generate-feeds.mjs', 131, 'feed.xml'),
+    ('am og python docstring', 'assignment-map/web/scripts/generate-og.py', 2, '1200x630'),
+    ('am og W,H', 'assignment-map/web/scripts/generate-og.py', 134, 'W, H = 1200, 630'),
+    ('am deploy path', 'assignment-map/.github/workflows/deploy.yml', 70, 'path: web/dist'),
+    ('damon sites description', 'damon-agent-core/sites/index.html', 7, 'name="description"'),
+    ('damon sites theme-color', 'damon-agent-core/sites/index.html', 8, 'theme-color'),
+    ('damon sites og:title en', 'damon-agent-core/sites/index.html', 10, 'One daemon. Every coding agent.'),
+    ('damon sites og:url', 'damon-agent-core/sites/index.html', 13, 'og:url'),
+    ('damon sites icon', 'damon-agent-core/sites/index.html', 14, './favicon.svg'),
+    ('damon pages path sites', 'damon-agent-core/.github/workflows/pages.yml', 28, 'path: sites'),
+    ('damon ui.rs manifest fn', 'damon-agent-core/src/ui.rs', 69, 'pub async fn manifest'),
+    ('damon ui.rs manifest name', 'damon-agent-core/src/ui.rs', 76, '"name": "Damon"'),
+    ('damon ui.rs start_url', 'damon-agent-core/src/ui.rs', 78, '"start_url": "/ui"'),
+    ('damon ui.rs manifest icon', 'damon-agent-core/src/ui.rs', 84, '/icon.svg'),
+    ('damon ui.rs no SW comment', 'damon-agent-core/src/ui.rs', 65, 'No service worker'),
+    ('damon ui.rs icon fn', 'damon-agent-core/src/ui.rs', 93, 'pub async fn icon'),
+    ('damon ui.html manifest rel', 'damon-agent-core/src/ui.html', 5818, 'man.rel = "manifest"'),
+    ('damon ui.html manifest href', 'damon-agent-core/src/ui.html', 5819, '/manifest.webmanifest'),
+    ('damon ui.html icon href', 'damon-agent-core/src/ui.html', 5824, '/icon.svg'),
+    ('damon ui.html theme-color inject', 'damon-agent-core/src/ui.html', 5827, 'meta.name = "theme-color"'),
+    ('cs docs description', 'confluence-studio/docs/index.html', 7, 'name="description"'),
+    ('cs docs og:url', 'confluence-studio/docs/index.html', 11, '/confluence-studio/landing/'),
+    ('cs docs og:image', 'confluence-studio/docs/index.html', 12, 'icon.png'),
+    ('cs docs twitter:card', 'confluence-studio/docs/index.html', 13, 'summary'),
+    ('cs docs icon', 'confluence-studio/docs/index.html', 14, 'rel="icon"'),
+    ('cs demo og:title', 'confluence-studio/index.html', 12, '웹 데모'),
+    ('cs demo og:type', 'confluence-studio/index.html', 17, 'og:type'),
+    ('cs demo icon', 'confluence-studio/index.html', 5, '/icon.png'),
+    ('cs deploy landing html copy', 'confluence-studio/.github/workflows/deploy-demo.yml', 58, 'docs/index.html dist/landing'),
+    ('cs deploy landing icon copy', 'confluence-studio/.github/workflows/deploy-demo.yml', 59, 'docs/icon.png'),
+    ('cs vite base env', 'confluence-studio/vite.config.ts', 10, 'VITE_BASE_PATH'),
+    ('dcd theme-color', 'damon-chat-desk/index.html', 7, 'theme-color'),
+    ('dcd description', 'damon-chat-desk/index.html', 10, 'name="description"'),
+    ('dcd manifest link', 'damon-chat-desk/index.html', 14, './manifest.webmanifest'),
+    ('dcd apple-touch', 'damon-chat-desk/index.html', 20, './icons/apple-touch-icon.png'),
+    ('dcd manifest id', 'damon-chat-desk/public/manifest.webmanifest', 2, '"id": "./"'),
+    ('dcd manifest start_url', 'damon-chat-desk/public/manifest.webmanifest', 7, '"start_url": "./"'),
+    ('dcd manifest icon192', 'damon-chat-desk/public/manifest.webmanifest', 15, 'icons/icon-192.png'),
+    ('dcd manifest maskable', 'damon-chat-desk/public/manifest.webmanifest', 17, 'maskable'),
+    ('dcd pwa UPDATE_CHECK_MS', 'damon-chat-desk/src/lib/pwa.ts', 121, 'UPDATE_CHECK_MS = 30 * 60 * 1000'),
+    ('dcd registerShell', 'damon-chat-desk/src/lib/pwa.ts', 123, 'export function registerShell'),
+    ('dcd sw register', 'damon-chat-desk/src/lib/pwa.ts', 128, '.register(`${base}sw.js`'),
+    ('dcd sw setInterval', 'damon-chat-desk/src/lib/pwa.ts', 132, 'setInterval(check, UPDATE_CHECK_MS)'),
+    ('dcd visibilitychange', 'damon-chat-desk/src/lib/pwa.ts', 133, 'visibilitychange'),
+    ('dcd main PROD only register', 'damon-chat-desk/src/main.tsx', 16, 'import.meta.env.PROD'),
+    ('dcd sw NEVER_CACHE', 'damon-chat-desk/src/lib/sw.ts', 23, 'NEVER_CACHE = new Set'),
+    ('dcd sw install', 'damon-chat-desk/src/lib/sw.ts', 113, "addEventListener('install'"),
+    ('dcd sw addAll reload', 'damon-chat-desk/src/lib/sw.ts', 118, "cache: 'reload'"),
+    ('dcd sw activate', 'damon-chat-desk/src/lib/sw.ts', 123, "addEventListener('activate'"),
+    ('dcd sw stale delete', 'damon-chat-desk/src/lib/sw.ts', 127, 'staleShellCaches'),
+    ('dcd sw message', 'damon-chat-desk/src/lib/sw.ts', 132, "addEventListener('message'"),
+    ('dcd sw fetch', 'damon-chat-desk/src/lib/sw.ts', 137, "addEventListener('fetch'"),
+    ('dcd sw respondWith', 'damon-chat-desk/src/lib/sw.ts', 144, 'hit ?? sw.fetch'),
+    ('dcd pwa-build emitFile', 'damon-chat-desk/src/lib/pwa-build.ts', 88, 'emitFile'),
+    ('dcd pwa-build placeholder', 'damon-chat-desk/src/lib/pwa-build.ts', 12, 'SW_PLACEHOLDER'),
+    ('al manifest id', 'agent-lounge/public/manifest.webmanifest', 2, '"id": "/"'),
+    ('al manifest start_url', 'agent-lounge/public/manifest.webmanifest', 8, '"start_url": "/"'),
+    ('al manifest display', 'agent-lounge/public/manifest.webmanifest', 10, '"display": "standalone"'),
+    ('al manifest icon192', 'agent-lounge/public/manifest.webmanifest', 16, '/icons/icon-192.png'),
+    ('al manifest icon512 any', 'agent-lounge/public/manifest.webmanifest', 22, '/icons/icon-512.png'),
+    ('al manifest maskable', 'agent-lounge/public/manifest.webmanifest', 31, '"maskable"'),
+    ('al pwa.test standalone', 'agent-lounge/test/pwa.test.ts', 29, 'standalone'),
+    ('al pwa.test maskable', 'agent-lounge/test/pwa.test.ts', 37, 'maskable'),
+    ('al pwa.test no SW html', 'agent-lounge/test/pwa.test.ts', 101, 'serviceWorker'),
+    ('al pwa.test no SW js', 'agent-lounge/test/pwa.test.ts', 106, 'serviceWorker'),
+    ('al pwa.test manifest content-type', 'agent-lounge/test/pwa.test.ts', 117, r'application\/manifest'),
+    ('al vercel rewrite manifest', 'agent-lounge/vercel.json', 12, '/manifest.webmanifest'),
+    ('al vercel rewrite icons', 'agent-lounge/vercel.json', 13, '/icons/(.*)'),
+    ('al _headers manifest block', 'agent-lounge/public/_headers', 23, '/manifest.webmanifest'),
+    ('al _headers CSP manifest-src', 'agent-lounge/public/_headers', 2, "manifest-src 'self'"),
+    ('al core http manifest map', 'agent-lounge/core/http.ts', 72, '/manifest.webmanifest'),
+    ('al public shell manifest link', 'agent-lounge/public/index.html', 10, 'rel="manifest"'),
+    ('al public shell no-SW comment', 'agent-lounge/public/index.html', 9, '서비스 워커는 쓰지 않는다'),
+    ('al web index manifest link', 'agent-lounge/web/index.html', 10, 'rel="manifest"'),
+    ('skelekit grave-dash zoom block', 'skelekit/apps/grave-dash/index.html', 5, 'user-scalable=no'),
+    ('Classy index css ref (route / → public/css)', 'Classy/public/html/index.html', 8, 'css/index.css'),
+    ('Classy classroom js ref (route /classroom)', 'Classy/public/html/classroom.html', 12, 'js/face-api.min.js'),
+    ('Classy express.static public', 'Classy/index.js', 11, 'express.static(__dirname + "/public")'),
+    ('Classy / route', 'Classy/index.js', 26, '/public/html/index.html'),
+    ('Classy /classroom route', 'Classy/index.js', 30, '/public/html/classroom.html'),
+    ('Classy /capture route', 'Classy/index.js', 34, '/public/html/capture.html'),
+    ('notify lang-switch anchor ko', 'notify-action-hub/site/index.html', 17, 'hreflang="en"'),
+    ('notify lang-switch anchor en', 'notify-action-hub/site/en/index.html', 17, 'hreflang="ko"'),
+    ('cairn favicon', 'cairn/crates/cairn-server/web/index.html', 7, '/favicon.svg'),
+    ('agent-eye report html', 'agent-eye/src/report/html.ts', 90, '<html lang="en"><head><meta charset="utf-8">'),
+    ('harness-bench report', 'harness-bench/src/report.ts', 254, '<meta charset="utf-8">'),
+    ('livesay report head', 'livesay/src/report.ts', 316, '<head>'),
+    ('spec-studio output html head', 'spec-studio/packages/core/src/outputs/html.ts', 198, '<head>'),
+    ('streamscope panel head', 'streamscope/src/ui/panel.ts', 141, '<head>'),
+    ('confluence-export build_site head', 'confluence-export-desktop/scripts/build_site.mjs', 105, '<head>'),
+    ('plugin-tools html renderer head', 'plugin-tools/plugins/plugin-eval/src/renderers/html.js', 154, '<head>'),
+    ('agent-ball server board doctype', 'agent-ball/src/server.ts', 162, '<!doctype html>'),
+    ('agent-ball server 404 mini doctype', 'agent-ball/src/server.ts', 101, '<!doctype html>'),
+    ('livesay probe-fixture head', 'livesay/demo/probe-fixture.html', 3, '<head>'),
+    ('proofshot before title', 'proofshot/demo/before/index.html', 6, 'Acme Studio — design systems'),
+    ('proofshot after title', 'proofshot/demo/after/index.html', 6, 'Acme Studio — design systems'),
+    ('livesay demo dist script', 'livesay/demo/index.html', 9, '/dist/browser/livesay.js'),
+    ('BaseLayout BaseHead render', 'developjik.dev/src/layouts/BaseLayout.astro', 37, '<BaseHead'),
+]
+EV_BAD = []
+for label, spec, ln, needle in EV:
+    repo, _, rel = spec.partition('/')
+    lines = get_lines(repo, rel)
+    ok = lines is not None and 0 < ln <= len(lines) and needle in lines[ln - 1]
+    if not ok:
+        EV_BAD.append((label, spec, ln, needle))
+    print(f'[EVIDENCE] {label} | {spec}:{ln}' + ('' if ok else '  <-- BAD'))
+print(f'[EVIDENCE] {len(EV)-len(EV_BAD)}/{len(EV)} matched | bad {len(EV_BAD)}')
+for b in EV_BAD:
+    print('  [EVIDENCE-BAD]', b)
+
+
+POS = [
+    ('developjik og:type', 'developjik.dev/src/components/BaseHead.astro', 71, 'og:type'),
+    ('developjik canonical', 'developjik.dev/src/components/BaseHead.astro', 38, 'rel="canonical"'),
+    ('developjik og:image 1200x630', 'developjik.dev/src/components/BaseHead.astro', 78, '"1200"'),
+    ('developjik twitter full', 'developjik.dev/src/components/BaseHead.astro', 86, 'twitter:description'),
+    ('developjik RSS link', 'developjik.dev/src/components/BaseHead.astro', 91, 'rss.xml'),
+    ('developjik sitemap link', 'developjik.dev/src/components/BaseHead.astro', 92, 'sitemap-index.xml'),
+    ('developjik ld+json render', 'developjik.dev/src/components/BaseHead.astro', 106, 'ld+json'),
+    ('developjik theme-color 2 media', 'developjik.dev/src/components/BaseHead.astro', 67, 'prefers-color-scheme: dark'),
+    ('developjik dynamic OG 1200x630', 'developjik.dev/src/pages/og/[slug].png.ts', 9, 'const W = 1200'),
+    ('developjik OG index+posts routes', 'developjik.dev/src/pages/og/[slug].png.ts', 22, "slug: 'index'"),
+    ('developjik BlogPosting JSON-LD', 'developjik.dev/src/pages/posts/[...slug].astro', 48, "'@type': 'BlogPosting'"),
+    ('developjik BlogPosting breadcrumb', 'developjik.dev/src/pages/posts/[...slug].astro', 62, 'BreadcrumbList'),
+    ('developjik RSS full feed', 'developjik.dev/src/pages/rss.xml.ts', 18, 'marked.parse'),
+    ('developjik robots Sitemap', 'developjik.dev/public/robots.txt', 4, 'sitemap-index.xml'),
+    ('developjik 404 page', 'developjik.dev/src/pages/404.astro', 5, 'BaseLayout'),
+    ('developjik astro redirects', 'developjik.dev/astro.config.mjs', 13, 'redirects: {'),
+    ('developjik Service-Worker→PWA', 'developjik.dev/astro.config.mjs', 166, "'/tags/Service-Worker': '/tags/PWA'"),
+    ('developjik sitemap integration', 'developjik.dev/astro.config.mjs', 205, 'sitemap()'),
+    ('developjik cleanUrls', 'developjik.dev/vercel.json', 11, 'cleanUrls'),
+    ('assignment-map og:image 절대', 'assignment-map/web/index.html', 12, 'https://developjik.github.io/assignment-map/og-image.png'),
+    ('assignment-map og:image:width', 'assignment-map/web/index.html', 14, 'og:image:width'),
+    ('assignment-map og:image:alt', 'assignment-map/web/index.html', 16, 'og:image:alt'),
+    ('assignment-map twitter full', 'assignment-map/web/index.html', 17, 'summary_large_image'),
+    ('assignment-map twitter:image', 'assignment-map/web/index.html', 18, 'twitter:image'),
+    ('assignment-map RSS alternate', 'assignment-map/web/index.html', 22, 'application/rss+xml'),
+    ('assignment-map JSON feed alternate', 'assignment-map/web/index.html', 23, 'application/feed+json'),
+    ('assignment-map sitemap 6 URL', 'assignment-map/web/scripts/build.mjs', 70, 'urlset'),
+    ('assignment-map robots Sitemap', 'assignment-map/web/scripts/build.mjs', 81, 'Sitemap:'),
+    ('assignment-map OG 실제 지표', 'assignment-map/web/scripts/generate-og.py', 2, '1200x630'),
+    ('assignment-map OG dims', 'assignment-map/web/scripts/generate-og.py', 134, 'W, H = 1200, 630'),
+    ('assignment-map feed self', 'assignment-map/web/scripts/generate-feeds.mjs', 91, 'atom:link'),
+    ('ksponco 404 SPA loop guard', 'ksponco-goldentime/public/404.html', 15, '?r='),
+    ('ksponco 404 base path', 'ksponco-goldentime/public/404.html', 18, 'slice(0, 2)'),
+    ('ksponco vite subpath base', 'ksponco-goldentime/vite.config.ts', 6, '/ksponco-goldentime/'),
+    ('ksponco manifest subpath', 'ksponco-goldentime/public/manifest.webmanifest', 5, '/ksponco-goldentime/'),
+    ('ksponco manifest standalone', 'ksponco-goldentime/public/manifest.webmanifest', 7, 'standalone'),
+    ('ksponco apple-touch 180', 'ksponco-goldentime/index.html', 18, '/apple-touch-icon.png'),
+    ('confluence-studio landing og:url', 'confluence-studio/docs/index.html', 11, '/confluence-studio/landing/'),
+    ('confluence-studio landing og:image', 'confluence-studio/docs/index.html', 12, 'landing/icon.png'),
+    ('confluence-studio twitter summary', 'confluence-studio/docs/index.html', 13, 'summary'),
+    ('confluence-studio deploy landing', 'confluence-studio/.github/workflows/deploy-demo.yml', 58, 'dist/landing/index.html'),
+    ('confluence-studio deploy icon', 'confluence-studio/.github/workflows/deploy-demo.yml', 59, 'docs/icon.png'),
+    ('damon Rust manifest handler', 'damon-agent-core/src/ui.rs', 69, 'pub async fn manifest'),
+    ('damon Rust manifest content-type', 'damon-agent-core/src/ui.rs', 72, 'application/manifest+json'),
+    ('damon Rust icon handler', 'damon-agent-core/src/ui.rs', 93, 'pub async fn icon'),
+    ('damon ui inject only http', 'damon-agent-core/src/ui.html', 5816, 'location.protocol === "http:"'),
+    ('damon ui no SW by design', 'damon-agent-core/src/ui.rs', 65, 'No service worker'),
+    ('damon-chat-desk manifest id', 'damon-chat-desk/public/manifest.webmanifest', 2, '"id": "./"'),
+    ('damon-chat-desk manifest 192', 'damon-chat-desk/public/manifest.webmanifest', 15, '192x192'),
+    ('damon-chat-desk manifest maskable', 'damon-chat-desk/public/manifest.webmanifest', 17, 'maskable'),
+    ('damon-chat-desk apple-touch', 'damon-chat-desk/index.html', 20, 'apple-touch-icon.png'),
+    ('damon-chat-desk apple capable', 'damon-chat-desk/index.html', 17, 'apple-mobile-web-app-capable'),
+    ('damon-chat-desk sw never cache', 'damon-chat-desk/src/lib/sw.ts', 23, "NEVER_CACHE = new Set(['dm', 'ws', 'health', 'v1', 'api'])"),
+    ('damon-chat-desk sw install reload', 'damon-chat-desk/src/lib/sw.ts', 118, "cache: 'reload'"),
+    ('damon-chat-desk sw stale caches', 'damon-chat-desk/src/lib/sw.ts', 38, 'staleShellCaches'),
+    ('damon-chat-desk sw skip waiting', 'damon-chat-desk/src/lib/sw.ts', 20, "SKIP_WAITING = 'SKIP_WAITING'"),
+    ('damon-chat-desk PROD register only', 'damon-chat-desk/src/main.tsx', 16, 'import.meta.env.PROD'),
+    ('damon-chat-desk update check 30m', 'damon-chat-desk/src/lib/pwa.ts', 121, 'UPDATE_CHECK_MS'),
+    ('damon-chat-desk visibility recheck', 'damon-chat-desk/src/lib/pwa.ts', 133, 'visibilitychange'),
+    ('damon-chat-desk shell manifest emit', 'damon-chat-desk/src/lib/pwa-build.ts', 88, 'emitFile'),
+    ('agent-lounge manifest id', 'agent-lounge/public/manifest.webmanifest', 2, '"id": "/"'),
+    ('agent-lounge manifest standalone', 'agent-lounge/public/manifest.webmanifest', 10, '"display": "standalone"'),
+    ('agent-lounge manifest maskable', 'agent-lounge/public/manifest.webmanifest', 31, '"maskable"'),
+    ('agent-lounge pwa test no SW', 'agent-lounge/test/pwa.test.ts', 101, 'serviceWorker'),
+    ('agent-lounge pwa test content-type', 'agent-lounge/test/pwa.test.ts', 117, 'application'),
+    ('agent-lounge CSP manifest-src', 'agent-lounge/public/_headers', 2, "manifest-src 'self'"),
+    ('agent-lounge API manifest route', 'agent-lounge/core/http.ts', 72, '/manifest.webmanifest'),
+    ('agent-lounge manifest cache header', 'agent-lounge/public/_headers', 23, '/manifest.webmanifest'),
+    ('agent-lounge shell no-SW comment', 'agent-lounge/public/index.html', 9, '서비스 워커는 쓰지 않는다'),
+    ('agent-lounge theme-color JS sync', 'agent-lounge/web/src/hooks/useTheme.ts', 24, 'theme-color'),
+    ('agent-lounge apple-touch 180', 'agent-lounge/public/index.html', 12, 'sizes="180x180"'),
+    ('notify-action-hub ko description', 'notify-action-hub/site/index.html', 7, 'name="description"'),
+    ('notify-action-hub en description', 'notify-action-hub/site/en/index.html', 7, 'name="description"'),
+    ('notify-action-hub lang switch', 'notify-action-hub/site/index.html', 17, 'hreflang="en"'),
+    ('cairn favicon svg', 'cairn/crates/cairn-server/web/index.html', 7, '/favicon.svg'),
+    ('skelekit inline svg favicon', 'skelekit/apps/grave-dash/index.html', 7, 'data:image/svg+xml'),
+    ('agent-eye report lang', 'agent-eye/src/report/html.ts', 90, '<html lang="en">'),
+    ('harness-bench report viewport', 'harness-bench/src/report.ts', 255, 'viewport'),
+    ('livesay report lang', 'livesay/src/report.ts', 315, '<html lang="en">'),
+    ('spec-studio output title', 'spec-studio/packages/core/src/outputs/html.ts', 201, '<title>'),
+    ('streamscope panel viewport', 'streamscope/src/ui/panel.ts', 143, 'viewport'),
+    ('confluence-export build_site lang', 'confluence-export-desktop/scripts/build_site.mjs', 104, '<html lang="ko">'),
+    ('plugin-tools html renderer lang', 'plugin-tools/plugins/plugin-eval/src/renderers/html.js', 153, '<html lang="en">'),
+]
+POS_BAD = []
+for label, spec, ln, needle in POS:
+    repo, _, rel = spec.partition('/')
+    lines = get_lines(repo, rel)
+    ok = lines is not None and 0 < ln <= len(lines) and needle in lines[ln - 1]
+    if not ok:
+        POS_BAD.append((label, spec, ln, needle))
+    print(f'[POS] {label} | {spec}:{ln}' + ('' if ok else '  <-- BAD'))
+print(f'[POS] {len(POS)-len(POS_BAD)}/{len(POS)} matched | bad {len(POS_BAD)}')
+for b in POS_BAD:
+    print('  [POS-BAD]', b)
+
+CHECKS = []
+CANDS = [
+    ('P2', 'developjik.dev', '활성 태그 3개(/tags/Playwright·GitHub·Tauri)가 vercel.json 301 소스와 겹쳐 글 5편의 태그 링크가 다른 태그로 튕김 — Playwright 3편→테스트, GitHub 1편→Git, Tauri 1편→Rust',
+     ['developjik.dev/vercel.json:194', 'developjik.dev/vercel.json:195', 'developjik.dev/vercel.json:409', 'developjik.dev/vercel.json:410',
+      'developjik.dev/vercel.json:519', 'developjik.dev/vercel.json:520', 'developjik.dev/astro.config.mjs:51', 'developjik.dev/astro.config.mjs:94',
+      'developjik.dev/astro.config.mjs:116', 'developjik.dev/src/content/posts/agent-eye-build-log.mdx:5', 'developjik.dev/src/content/posts/agentleak-build-log.mdx:5',
+      'developjik.dev/src/content/posts/proofshot-build-log.mdx:5', 'developjik.dev/src/content/posts/agent-ball-build-log.mdx:5',
+      'developjik.dev/src/content/posts/confluence-studio-build-log.mdx:5']),
+    ('P2', 'ksponco-goldentime', '공개 랜딩 공유 카드 반쪽 — og:image가 절대 URL이 아닌 /og-image.png(1200×630 파일은 실존), og:url·twitter:* 없음. GitHub Pages 하위 경로(/ksponco-goldentime/) 배포',
+     ['ksponco-goldentime/index.html:11', 'ksponco-goldentime/index.html:17', 'ksponco-goldentime/index.html:25', 'ksponco-goldentime/vite.config.ts:6', 'ksponco-goldentime/README.md:6']),
+    ('P3', 'developjik.dev', 'JSON-LD BlogPosting wordCount가 본문 문자열 길이(문자 수) — schema.org 단어 수가 아님',
+     ['developjik.dev/src/pages/posts/[...slug].astro:61', 'developjik.dev/src/pages/posts/[...slug].astro:48', 'developjik.dev/src/pages/posts/[...slug].astro:60']),
+    ('P3', 'developjik.dev', 'apple-touch-icon이 /favicon.ico(16·32·48·256 ICO)를 가리킴 — iOS 홈 화면용 180×180 PNG 없음',
+     ['developjik.dev/src/components/BaseHead.astro:43', 'developjik.dev/src/components/BaseHead.astro:42']),
+    ('P3', 'developjik.dev', 'twitter:creator 값이 "developjik"(@ 없음) — Twitter 카드의 creator는 @handle 형식',
+     ['developjik.dev/src/components/BaseHead.astro:88', 'developjik.dev/src/consts.ts:9']),
+    ('P3', 'assignment-map', 'robots.txt·sitemap.xml을 dist에 만들지만 GitHub Pages 하위 경로(/assignment-map/) 아래라 오리진 루트 robots.txt로 읽히지 않음 — link rel=icon·apple-touch-icon 없음',
+     ['assignment-map/web/scripts/build.mjs:81', 'assignment-map/web/scripts/build.mjs:78', 'assignment-map/web/index.html:22', 'assignment-map/.github/workflows/deploy.yml:70']),
+    ('P3', 'ksponco-goldentime', 'robots.txt도 하위 경로에 Sitemap 줄 없음 · 매니페스트에 id·lang 없음·아이콘 SVG 1개(192/512 PNG 없음) · 404.html viewport 없음',
+     ['ksponco-goldentime/public/robots.txt:2', 'ksponco-goldentime/public/manifest.webmanifest:5', 'ksponco-goldentime/public/manifest.webmanifest:12',
+      'ksponco-goldentime/public/manifest.webmanifest:13', 'ksponco-goldentime/public/404.html:3', 'ksponco-goldentime/index.html:18']),
+    ('P3', 'confluence-studio', '웹 데모(index.html)에 og:url·og:image·twitter:card 없음 — 랜딩 docs/index.html은 절대 URL·twitter:card 완비',
+     ['confluence-studio/index.html:12', 'confluence-studio/index.html:17', 'confluence-studio/docs/index.html:11', 'confluence-studio/docs/index.html:12']),
+    ('P3', 'damon-agent-core', 'sites 랜딩의 og:title/og:description이 영어, 페이지 title·description·html lang=ko는 한국어 — og:image·twitter:card 없음',
+     ['damon-agent-core/sites/index.html:10', 'damon-agent-core/sites/index.html:11', 'damon-agent-core/sites/index.html:6', 'damon-agent-core/sites/index.html:2', 'damon-agent-core/sites/index.html:13']),
+    ('P3', 'notify-action-hub', '문서 16개(ko/en 8쌍)에 canonical 0 · 헤드 link hreflang 0(본문 언어 전환 앵커 16개만) · OG·파비콘 0',
+     ['notify-action-hub/site/index.html:17', 'notify-action-hub/site/en/index.html:17', 'notify-action-hub/site/index.html:7']),
+    ('오탐', 'Classy', '아카이브 HTML 3개가 css/·js/를 상대 참조해 파일 기준(public/html/)으로는 없는 것처럼 보이지만, Express가 /·/classroom·/capture 라우트로 서빙하고 express.static(public)이 정적 루트 — public/css·public/js로 정상 해석(깨짐 0)',
+     ['Classy/index.js:11', 'Classy/index.js:26', 'Classy/index.js:30', 'Classy/index.js:34', 'Classy/public/html/classroom.html:8']),
+    ('오탐', '다리포', '앱 셸·데모·문서 45/50의 OG 없음 — 색인 대상이 아닌 로컬 도구·데모',
+     ['agent-lounge/public/index.html:2', 'damon-agent-core/src/ui.html:2', 'livesay/demo/index.html:1', 'cairn/crates/cairn-server/web/index.html:7']),
+    ('오탐', 'developjik.dev', 'BaseLayout.astro에는 title·description 메타가 없음 — BaseHead 컴포넌트가 렌더',
+     ['developjik.dev/src/layouts/BaseLayout.astro:37', 'developjik.dev/src/components/BaseHead.astro:34']),
+    ('오탐', 'assignment-map', './styles.css·/assignment-map/feed.xml·feed.json 링크가 소스에 없음 — build.mjs가 dist에 생성',
+     ['assignment-map/web/scripts/build.mjs:52', 'assignment-map/web/scripts/build.mjs:78', 'assignment-map/web/index.html:22']),
+    ('오탐', 'livesay', '/dist/*.js가 소스에 없음 — 빌드 산출',
+     ['livesay/demo/index.html:9', 'livesay/demo/probe-fixture.html:6']),
+    ('오탐', 'damon-chat-desk', './icon.svg·manifest·apple-touch가 repo 루트에 없음 — Vite public/이 배포 루트(빌드가 dist 루트로 복사)',
+     ['damon-chat-desk/index.html:14', 'damon-chat-desk/index.html:20', 'damon-chat-desk/public/manifest.webmanifest:15']),
+    ('오탐', 'damon-agent-core', 'ui.html의 /manifest.webmanifest·/icon.svg가 파일이 아님 — Rust ui::manifest·ui::icon 핸들러가 응답',
+     ['damon-agent-core/src/ui.html:5819', 'damon-agent-core/src/ui.rs:69', 'damon-agent-core/src/ui.rs:93']),
+    ('오탐', 'proofshot', 'demo before/after 제목이 2쌍 동일 — A/B 비교 데모 의도',
+     ['proofshot/demo/before/index.html:6', 'proofshot/demo/after/index.html:6', 'proofshot/demo/before/pricing/index.html:6']),
+    ('오탐', '다리포(4)', 'data URI 파비콘 7문서(의도) · 테스트 픽스처 HTML 9개 제외(assignment-map collector 8·proofshot livesay-pack 1) · livesay probe-fixture viewport 누락(fixture)',
+     ['skelekit/apps/grave-dash/index.html:7', 'livesay/demo/probe-fixture.html:3', 'agent-ui-guard/demo/public/index.html:7']),
+]
+CAND_BAD = []
+GRADES = collections.Counter(c[0] for c in CANDS)
+for i, (grade, repo, title, cites) in enumerate(CANDS, 1):
+    okc = []
+    for cs in cites:
+        r, _, rest = cs.partition('/')
+        path, _, ln = rest.rpartition(':')
+        lines = get_lines(r, path)
+        ok = lines is not None and ln.isdigit() and 0 < int(ln) <= len(lines)
+        if not ok:
+            CAND_BAD.append(cs)
+        okc.append(cs + ('' if ok else ' <-- BAD'))
+    print(f'[CAND] #{i:02d} {grade} | {repo} | {title} | cites {len(cites)}: ' + ', '.join(okc))
+print(f'[CAND] total {len(CANDS)} = P2 {GRADES["P2"]} · P3 {GRADES["P3"]} · 오탐 {GRADES["오탐"]} | bad {len(CAND_BAD)}')
+
+
+def check(name, ok):
+    CHECKS.append((name, bool(ok)))
+
+
+check('scope.pin', len(PINNED) == 30 and not HEAD_BAD and not STATUS_FAIL and not DIRTY and MEASURED_AT == '2026-12-28 03:14 KST')
+check('scope.surface', DOCS_N == 50 and DOC_REPOS_N == 18 and DOC_BYTES == 552702 and DOC_LINES == 11739 and len(WEB_SURFACE_REPOS) == 22 and len(NO_WEB_REPOS) == 8)
+check('scope.host', len(HOST_FILES) == 16 and len(PAGES_REPOS) == 11 and len(VERCEL_REPOS) == 2 and len(WORKERS_REPOS) == 1)
+check('head.lang', all(d['lang'] for d in DOCS) and LANG_COUNTS['ko'] == 22 and LANG_COUNTS['en'] == 28)
+check('head.charset', all(d['charset'] for d in DOCS) and max(d['head_start'] for d in DOCS) <= 1024)
+check('head.viewport', len(NO_VIEWPORT) == 2 and len(ZOOM_BLOCK) == 1 and ZOOM_BLOCK[0][0] == 'skelekit')
+check('head.title', all(d['title'] for d in DOCS) and len(DUP_TITLES) == 4)
+check('head.desc', len(DESC_DOCS) == 27 and len(NO_DESC_DOCS) == 23 and len(DUP_DESC) == 1)
+check('head.canonical', len(CANONICAL_DOCS) == 0 and ASTRO['has_canonical'])
+check('head.theme', len(THEME_DOCS) == 6 and len(set(d['repo'] for d in THEME_DOCS)) == 4 and ASTRO['has_theme_media'] and len(APPLE_CAPABLE_DOCS) == 4)
+check('og.docs', len(OG_DOCS) == 5 and len(TW_DOCS) == 2 and len(OG_ROWS) == 3 and ASTRO['basehead_og'].__len__() == 10 and len(ASTRO['basehead_tw']) == 5)
+check('og.images', [r['absolute'] for r in OG_ROWS].count(True) == 2 and all(r['exists'] for r in OG_ROWS)
+      and [r['dims'] for r in OG_ROWS] == [(1200, 630), (512, 512), (1200, 630)])
+check('icon', len(ICON_DOCS) == 16 and len(ICON_DATA_DOCS) == 7 and len(ICON_FILE_DOCS) == 9 and len(APPLE_DOCS) == 5
+      and len(MANIFEST_LINK_DOCS) == 5 and len(NO_ICON_DOCS) == 34 and len(ICON_ROWS) == 26 and all(r['exists'] for r in ICON_ROWS))
+check('asset', len(ASSET_ROWS) == 67 and len(OK_ASSETS) == 59 and len(GEN_ASSETS) == 8 and len(BROKEN_ASSETS) == 0)
+check('crawl.robots', len(ROBOTS_FILES) == 2 and sum(1 for r in ROBOTS_FILES if r['sitemap_line']) == 1 and len(ROBOTS_GENERATED) == 1)
+check('crawl.sitemap', len(SITEMAPS) == 2 and SITEMAPS[0][0] == 'developjik.dev' and SITEMAPS[1][0] == 'assignment-map')
+check('crawl.feeds', len(FEEDS) == 2 and 'RSS 2.0' in FEEDS[0][2] and 'JSON Feed 1.1' in FEEDS[1][2])
+check('crawl.jsonld', len(LDJSON_TEMPLATES) == 1 and len(LDJSON_TYPES) == 7 and sum(1 for d in DOCS if d['ldjson_all']) == 0)
+check('crawl.llms', len(LLMS_FILES) == 0)
+check('crawl.hreflang', HREFLANG_ANCHORS == 16 and HREFLANG_HEAD == 0)
+check('pwa.manifests', len(MANIFESTS) == 4 and M_FIELD_COUNTS == {'id': 2, 'name': 4, 'short_name': 3, 'description': 4, 'lang': 2,
+      'start_url': 4, 'scope': 4, 'display': 4, 'orientation': 2, 'theme_color': 4, 'background_color': 4, 'icons': 4})
+check('pwa.icons', MANIFEST_ICON_EXISTS == 8 and MANIFEST_ICON_TOTAL == 8 and PNG_ICON_MANIFESTS == ['agent-lounge', 'damon-chat-desk']
+      and MASKABLE_MANIFESTS == ['agent-lounge', 'damon-chat-desk'])
+check('pwa.sw', len(SW_IMPL) == 1 and SW_IMPL[0][0] == 'damon-chat-desk' and len(SW_NO_BY_DESIGN) == 2 and SW_REGISTER_DOCS == 0)
+check('redirects', RED['total'] == 187 and RED['tags'] == 163 and RED['posts'] == 24 and RED['other'] == 0 and RED['all_301']
+      and not RED['dup_src'] and not RED['self_loop'] and not RED['chains'] and not RED['bad_dest']
+      and len(RED['shadow_tags']) == 3 and not RED['shadow_posts'] and RED['astro_total'] == 187 and RED['astro_equal']
+      and RED['active_tags'] == 106 and RED['post_slugs'] == 204)
+check('gen', GEN['files'] == 16 and GEN['templates'] == 29 and GEN['lang'] == 27 and GEN['charset'] == 29 and GEN['viewport'] == 16
+      and GEN['title'] == 29 and GEN['description'] == 1)
+check('evidence', len(EV_BAD) == 0 and len(EV) == 181)
+check('pos', len(POS_BAD) == 0 and len(POS) == 83)
+check('cands', len(CAND_BAD) == 0 and len(CANDS) == 19 and GRADES['P2'] == 2 and GRADES['P3'] == 8 and GRADES['오탐'] == 9)
+print()
+print(f'[CHECK] {sum(1 for _, ok in CHECKS if ok)}/{len(CHECKS)} True')
+for n, ok in CHECKS:
+    if not ok:
+        print(f'[CHECK-FAIL] {n}')
+```
+
+측정 기준을 여덟 줄로 못 박습니다.
+
+1. **리포**는 `users/developjik/repos`에서 `fork == false`·`private == false`인 30개(아카이브 `Classy` 포함)이고, 시점은 2026-12-28 03시 14분경 KST의 기본 브랜치 `HEAD`(pinned-repos.txt의 SHA)입니다. 스크립트는 먼저 30개 클론 각각에서 `git rev-parse HEAD`가 핀 SHA와 같은지(**head_ok 30/30**)와 `git status --porcelain --untracked-files=all`이 깨끗한지(**dirty 0**)를 확인하고, `git` 실행이 실패하면 빈 문자열과 구분해 `status_fail`로 따로 셉니다.
+2. **정적 HTML 문서**는 `.html`/`.htm` 전부에서 생성물(`dist/`·`coverage/`·`node_modules/`·`target/` 등)과 테스트 픽스처(`collector/tests/fixtures` 8개·`examples/livesay-pack` 1개)를 뺀 50개입니다. 태그는 따옴표 인식 스캐너(`iter_tags`)로 읽어 `data:` URI 안의 `>`에 잘리지 않게 했고, 속성은 `parse_tag_attrs`로 분리합니다.
+3. **`<head>` 메타**는 `<head>` 안의 `<meta>`·`<link>`·`<title>`만 셉니다. `og:*`는 `property`(또는 `name`)가 `og:`로 시작하는 것, `twitter:*`는 `twitter:`로 시작하는 것, `description`은 `name="description"`, `viewport`는 `name="viewport"`, `canonical`은 `rel="canonical"`인 `<link>`입니다. `<html lang>`은 `<html>` 여는 태그의 `lang` 속성입니다.
+4. **`og:image` 실존·치수**는 값이 `http(s)://`로 시작하면 절대 URL, 아니면 상대 경로로 분류하고, `SITE_ROOT` 매핑(문서가 배포되는 루트)으로 파일을 찾아 PNG IHDR에서 가로·세로를 읽습니다. 동적 OG(`developjik.dev` `/og/<slug>.png`)는 라우트 소스 `W = 1200`·`H = 630`과 `getStaticPaths`(index + 글 204편 = 205장)로 셉니다. ICO는 디렉터리 엔트리에서 해상도 목록을 읽습니다.
+5. **아이콘·매니페스트 참조**는 `link rel`에 `icon`·`apple-touch-icon`·`manifest`가 붙은 `<link>`의 `href`를 사이트 루트 기준으로 해석해 파일 실존을 확인하고, `data:`로 시작하면 인라인으로 따로 셉니다. 헤드 **로컬 자산 참조**는 `<link>`/`<script>`/`<img>`의 `href`/`src`와 `og:image`·`twitter:image`의 `content` 중 `http`·`data:`·`#`를 뺀 67건이며, 빌드 산출물로 생성되는 8건(스크립트가 `dist`에 쓰는 것)은 정상으로 분류합니다.
+6. **크롤링·피드·구조화 데이터**는 `robots.txt` 파일/생성 스크립트, `sitemap` 파일/플러그인, `rss.xml`·`feed.xml`·`feed.json` 생성 소스, `application/ld+json` 스크립트(정적 문서와 Astro 템플릿), `llms*.txt` 파일, `hreflang`(헤드 `<link>`와 본문 앵커), `noindex` 메타를 각각 원문 매칭으로 셉니다.
+7. **PWA 매니페스트**는 `public/manifest.webmanifest` 3개(JSON 파싱)와 `damon-agent-core/src/ui.rs`의 Rust 인라인 문자열(`r##"…"##` 파싱) 1개를 합쳐 4개로 셉니다. 필드 충족은 12개 핵심 필드(`id`·`name`·`short_name`·`description`·`lang`·`start_url`·`scope`·`display`·`orientation`·`theme_color`·`background_color`·`icons`)의 존재 여부이고, 아이콘은 `src`를 사이트 루트(ksponco는 base 접두 제거)로 해석해 파일 실존·치수를 봅니다. 서비스워커는 `sw.ts`/`sw.js`/`service-worker.ts` 파일과 HTML 문서 안 `serviceWorker.register`를 셉니다.
+8. **리다이렉트**는 `developjik.dev/vercel.json`의 `redirects` 배열 187개와 `astro.config.mjs`의 `redirects` 객체 187쌍을 비교해, 중복 source·자기루프·체인(destination이 다시 source)·깨진 목적지(활성 태그 `tagSlug` 106집합·글 slug 204집합에 없음)·활성 태그를 덮는 source를 판정합니다. 생성기 HTML 템플릿은 지정한 16파일에서 `<!doctype html` 다음부터 `</head>`까지를 템플릿별로 잘라 `lang`·`charset`·`viewport`·`title`·`description` 존재를 셉니다.
+
+## 3. 웹 표면 22개 리포 — HTML 문서 50·생성기 템플릿 29·호스팅 지도
+
+| 리포 | 버킷 | 문서 | B | ko/en | description | OG | Twitter | icon | apple | manifest | theme |
+| --- | --- | ---: | ---: | :---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `Classy` | 아카이브 | 3 | 4,001 | 0/3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `agent-ball` | 앱 셸 | 1 | 490 | 0/1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `agent-lounge` | 앱 셸(+소스) | 3 | 4,373 | 3/0 | 3 | 0 | 0 | 3 | 3 | 3 | 3 |
+| `agent-ui-guard` | 데모 | 1 | 2,793 | 0/1 | 0 | 0 | 0 | 1† | 0 | 0 | 0 |
+| `assignment-map` | 랜딩 | 1 | 1,986 | 1/0 | 1 | 1 | 1 | 0 | 0 | 0 | 0 |
+| `ballroom` | 앱 셸 | 1 | 13,565 | 0/1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `cairn` | 앱 셸 | 1 | 17,549 | 1/0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 |
+| `confluence-export-desktop` | 앱 셸 | 1 | 800 | 1/0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `confluence-studio` | 랜딩+데모 | 2 | 28,569 | 2/0 | 2 | 2 | 1 | 2 | 0 | 0 | 0 |
+| `damon-agent-core` | 랜딩+셸+문서 | 3 | 324,543 | 2/1 | 1 | 1 | 0 | 1 | 0 | 0 | 1 |
+| `damon-chat-desk` | 앱 셸 | 1 | 1,217 | 1/0 | 1 | 0 | 0 | 1 | 1 | 1 | 1 |
+| `ksponco-goldentime` | 앱 셸+404 | 2 | 2,502 | 2/0 | 1 | 1 | 0 | 1 | 1 | 1 | 1 |
+| `livesay` | 데모 | 4 | 9,937 | 0/4 | 0 | 0 | 0 | 3† | 0 | 0 | 0 |
+| `notify-action-hub` | 문서 사이트 | 16 | 106,081 | 8/8 | 16 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `proofshot` | 데모 | 5 | 21,068 | 0/5 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `skelekit` | 앱 템플릿 | 3 | 1,414 | 0/3 | 0 | 0 | 0 | 3† | 0 | 0 | 0 |
+| `spec-studio` | 앱 셸 | 1 | 533 | 1/0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `streamscope` | 데모 | 1 | 11,281 | 0/1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| **합계** | **18곳** | **50** | **552,702** | **22/28** | **27** | **5** | **2** | **16** | **5** | **5** | **6** |
+
+† `data:` URI 파비콘(파일이 아닌 인라인 아이콘).
+
+표 밖의 분포도 정리합니다.
+
+- **웹 표면 보유 22개 리포** = HTML 문서가 있는 18곳 + Astro 사이트 `developjik.dev` 1곳 + 코드가 HTML을 찍는 생성기만 있는 3곳(`agent-eye`·`harness-bench`·`plugin-tools`)입니다. 웹 표면이 없는 8곳은 `agentleak`(크롤·분석 CLI, 테스트 픽스처 HTML만)·`developjik`(프로필 README·SVG)·`developjik-bootcamp-archives`·`developjik-examy-archives`(아카이브 README)·`homebrew-tap`(Ruby formula)·`mcp-dual`(MCP 키트 TS)·`plugin`(Markdown 플러그인)·`sqlite-graph-mcp`(MCP 서버 TS)입니다.
+- **문서 수는 빌드 사본을 포함합니다** — `agent-lounge`의 3문서는 같은 셸의 사본 3벌(`public/index.html`·`public/app/index.html`·`web/index.html`)로 헤드가 동일해, 이 리포의 값 3은 사실상 1벌입니다. `ksponco` 2문서는 `index.html` + `public/404.html`, `confluence-studio` 2문서는 랜딩 `docs/index.html` + 데모 `index.html`, `damon-agent-core` 3문서는 랜딩 `sites/index.html` + 데몬 UI `src/ui.html` + 기능 안내서 `docs/features.ko.html`입니다.
+- **호스팅 지도**: GitHub Actions Pages 배포 **11리포**(`assignment-map`·`confluence-export-desktop`·`confluence-studio`·`damon-agent-core`·`damon-chat-desk`·`ksponco-goldentime`·`livesay`·`notify-action-hub`·`proofshot`·`skelekit`·`spec-studio`), Vercel **2리포**(`developjik.dev`·`agent-lounge`), Cloudflare Workers **1리포**(`agent-lounge` — Vercel과 이중), 나머지 웹 UI는 데몬·로컬 서버·Tauri(`cairn`·`damon-agent-core src/ui.html`·`confluence-export-desktop`·`spec-studio`·`ballroom`·`agent-ball`·`streamscope`)입니다. `netlify.toml`·`_redirects`는 30개 리포 어디에도 없습니다.
+- **호스팅 설정 16파일** = `agent-lounge` `vercel.json`·`wrangler.toml`·`public/_headers`·배포 워크플로, `developjik.dev` `astro.config.mjs`·`vercel.json`, Pages 워크플로 10곳(위 11리포 중 `damon-chat-desk`는 자체 deploy.yml 포함). 이 글은 Pages 워크플로도 호스팅 설정으로 셉니다.
+
+## 4. `<head>` 기초 — lang 50/50·charset 50/50·title 50/50, 그러나 description 27/50·canonical 0
+
+HTML 문서 50개 전부 `<head>`와 `<title>`이 있고 `<html lang>`도 빠짐없이 붙어 있습니다. 다만 그 다음 층은 들쭉날쭉합니다.
+
+| 항목 | 결과 | 비고 |
+| --- | --- | --- |
+| `<html lang>` | **50/50** | ko 22 · en 28 (`en`은 `notify-action-hub` 8·`proofshot` 5·`livesay` 4·`Classy` 3·`skelekit` 3·`agent-ball` 1·`agent-ui-guard` 1·`ballroom` 1·`damon-agent-core src/ui.html` 1·`streamscope` 1) |
+| `<meta charset>` | **50/50** | 전부 `<head>` 시작 35바이트 이내(`head_start_max=35`) — 1,024B 규칙 안 |
+| `<meta name="viewport">` | **48/50** | 누락 2 = `ksponco-goldentime/public/404.html`(먹통 폴백 문서)·`livesay/demo/probe-fixture.html`(테스트 픽스처) · 확대 차단 `user-scalable=no` **1** = `skelekit/apps/grave-dash/index.html:5`(EP 82가 이미 P3로 기록) |
+| `<title>` | **50/50** | 중복 4건: `Classy` 3문서 모두 "Classy", `agent-lounge` 사본 3벌 모두 "Agent Lounge", `proofshot` A/B 데모의 "Acme Studio — design systems that ship" 2줄·"Acme Studio — pricing" 2줄 |
+| `<meta name="description">` | **27/50 (54%)** | 누락 23: `livesay` 4/4·`proofshot` 5/5·`Classy` 3/3·`skelekit` 3/3·`damon-agent-core` 2/3·`agent-ui-guard` 1/1·`ballroom` 1/1·`cairn` 1/1·`confluence-export-desktop` 1/1·`ksponco` 1/2(404)·`streamscope` 1/1 · 중복 3(`agent-lounge` 사본 3벌이 같은 문장) |
+| `<link rel="canonical">` | 정적 **0** · Astro **1** | `developjik.dev/src/components/BaseHead.astro:26`이 `new URL(path, SITE.url).href`로 만들고 `:38`에서 출력, `path`는 `Astro.url.pathname`(`BaseLayout.astro:43`) |
+| `<meta name="robots">`/noindex | **0** | 색인 차단 메타를 쓴 문서는 0 |
+| `author`·`generator` | 정적 0 · Astro 1 | `developjik.dev` `BaseHead.astro:36`–`:37`만 |
+
+**공개 랜딩 5문서는 모두 description이 있지만, canonical은 0개입니다.** `assignment-map/web/index.html:7`, `confluence-studio/docs/index.html:7`, `confluence-studio/index.html:9`–`:10`, `damon-agent-core/sites/index.html:7`, `ksponco-goldentime/index.html:6`–`:8`이 설명을 갖췄고, 그중 canonical을 단 문서는 없습니다(정적 문서 전체 0). 정적 문서는 전부 오리진 하나에 한 호스팅 경로로만 서빙되므로 치명상은 아니지만, `github.io/<repo>/` 하위 경로 사이트가 도메인을 옮길 때 중복 색인을 막을 장치가 없다는 뜻입니다. `developjik.dev`만 템플릿에서 canonical을 만들어 `og:url`과 같은 값(`BaseHead.astro:76`)으로 내보냅니다.
+
+**theme-color·color-scheme·앱 메타.** `theme-color`는 6문서/4리포(`agent-lounge` 3·`damon-agent-core sites` 1·`damon-chat-desk` 1·`ksponco` 1)이고, `developjik.dev`는 `media="(prefers-color-scheme: dark)"`·`light` 두 개(`BaseHead.astro:67`–`:68`)로 테마에 맞춰 바뀝니다. `damon-agent-core/src/ui.html`은 JS가 http/https일 때만 `<meta name="theme-color">`를 주입합니다(`:5827`–`:5828`). `color-scheme`은 6문서, `apple-mobile-web-app-capable`은 4문서/2리포(`agent-lounge` 3·`damon-chat-desk` 1)입니다.
+
+## 5. 소셜 공유 미리보기 — OG 5/50·Twitter 2/50, 이미지 정적 3 + 동적 205장
+
+`og:*` 메타가 있는 정적 문서는 **5/50**이고 `twitter:*` 카드가 있는 문서는 **2/50**입니다. 다섯 문서의 구성을 나란히 놓으면 이렇습니다.
+
+| 문서 | `og:*` | `twitter:*` | `og:url` | `og:image` | 빠진 것 |
+| --- | ---: | ---: | --- | --- | --- |
+| `assignment-map/web/index.html` | **9** | **5** | 절대 `https://developjik.github.io/assignment-map/` (`:11`) | 절대 URL · **1200×630** · `:type/:width/:height/:alt` (`:12`–`:16`) | 없음 — `summary_large_image`에 `twitter:image`·`alt`·`title`·`description`까지 (`:17`–`:21`) |
+| `confluence-studio/docs/index.html` | 5 | 1 | 절대 `…/confluence-studio/landing/` (`:11`) | 절대 `…/landing/icon.png` · **512×512** (`:12`) | `width/height/alt` 없음 · `twitter:card`만 `summary` (`:13`) |
+| `confluence-studio/index.html`(데모) | 3 | 0 | 없음 | 없음 | `og:url`·`og:image`·`twitter:*` |
+| `damon-agent-core/sites/index.html` | 4 | 0 | 절대 `…/damon-agent-core/` (`:13`) | 없음 | `og:image`·`twitter:*` · `og:title/description`이 영어(`:10`–`:11`)인데 페이지는 한국어(`:6`) |
+| `ksponco-goldentime/index.html` | 4 | 0 | 없음 | **상대** `/og-image.png` (`:17`) · 1200×630 | `og:url`·`twitter:*` · 절대 URL 아님 |
+| `developjik.dev` 템플릿(`BaseHead.astro`) | **10** | **5** | canonical과 동일 (`:76`) | 동적 `/og/<slug>.png` 1200×630 (`:77`–`:80`) | `og:site_name`·`og:locale`·`article:published_time`까지 (`:72`–`:73`, `:81`) |
+
+**`og:image` 실존과 치수**를 파일에서 직접 쟀습니다.
+
+| 문서 | `og:image` 값 | 절대 URL | 파일 실존 | 치수 | 생성 방식 |
+| --- | --- | :---: | :---: | --- | --- |
+| `assignment-map` | `https://developjik.github.io/assignment-map/og-image.png` | ✓ | ✓ `web/og-image.png` 56,610 B | 1200×630 | `scripts/generate-og.py`가 `data/*.json`의 실제 지표로 그림(Pillow, `W, H = 1200, 630` `:134`; Pillow/폰트 없으면 저장 스냅샷 폴백) |
+| `confluence-studio` docs | `https://developjik.github.io/confluence-studio/landing/icon.png` | ✓ | ✓ `docs/icon.png` 5,664 B | 512×512 | 앱 아이콘을 그대로 씀(`summary` 카드라 정사각은 맞음) |
+| `ksponco-goldentime` | `/og-image.png` | ✗ (경로 상대) | ✓ `public/og-image.png` 20,979 B | 1200×630 | 정적 파일(생성기 없음) |
+| `developjik.dev` 전 글 | `/og/<slug>.png` → `new URL(image, SITE.url)` 절대 | ✓ | ✓ 정적 라우트 | 1200×630 | **`satori` + `sharp` 동적 생성** — `index` + 글 204편 = **205장** (`src/pages/og/[slug].png.ts:9`–`:10`, `:19`–`:25`) |
+
+`og:image:width/height`·`og:image:alt`를 정적 문서 중 적은 곳은 `assignment-map` 하나(`:14`–`:16`)이고, `developjik.dev`는 템플릿에서 모든 페이지에 1200×630·alt를 붙입니다(`BaseHead.astro:78`–`:80`). 정적 `og:image` 3개 중 절대 URL은 2개, 나머지 1개 `ksponco` `/og-image.png`는 **상대 경로**입니다. 파일은 1200×630으로 제대로 있고 GitHub Pages 하위 경로(`/ksponco-goldentime/`)에서 Vite가 `og:image` 메타의 `content`까지 base로 재작성하지만(로컬 Vite 6.4.5 `ALLOWED_META_PROPERTY` 확인), 값 자체가 경로 상대라 OG 스펙이 요구하는 절대 URL이 아닙니다 — `og:url`·`twitter:card`도 없어 공유 카드가 반쪽입니다(P2 #2).
+
+`og:url`을 가진 정적 문서는 3곳(`assignment-map`, `confluence-studio docs`, `damon-agent-core sites`)뿐이고, 모두 실제 배포 경로와 일치합니다. `developjik.dev`는 `og:type`을 글에서 `article`로, 나머지는 `website`로 쓰고 `SITE.url`은 `https://developjik-nextra-blog.vercel.app`(`src/consts.ts:8` — 도메인 미구매 결정 주석도 같은 파일)입니다.
+
+## 6. 파비콘·아이콘 — 참조 26건 전부 실존, 로컬 자산 67건도 깨짐 0
+
+| 아이콘 참조 | 문서/건수 | 파일 실존·치수 |
+| --- | --- | --- |
+| `<link rel="icon">` | **16/50** — 파일 9 · data URI 7 | 파일 9: `agent-lounge` `/icons/icon-192.png` 192×192(3문서), `cairn` `/favicon.svg`(SVG), `confluence-studio` `icon.png` 512×512·`/icon.png` 512×512, `damon-agent-core/sites` `./favicon.svg`, `damon-chat-desk` `./icon.svg`, `ksponco` `/favicon.svg` — 전부 실존 |
+| data URI 아이콘 | 7문서 | `skelekit` 3문서 인라인 SVG(`data:image/svg+xml,…👻` 등), `agent-ui-guard`·`livesay` 4문서 `data:,`(의도된 빈 아이콘) |
+| `<link rel="apple-touch-icon">` | **5문서/3리포** | `agent-lounge` 3문서 `/icons/apple-touch-icon.png` **180×180**, `damon-chat-desk` `./icons/apple-touch-icon.png` **180×180**, `ksponco` `/apple-touch-icon.png` **180×180** |
+| `<link rel="manifest">` | **5문서/3리포** | `agent-lounge` 3, `damon-chat-desk` 1, `ksponco` 1 + `damon ui.html:5818`–`:5819` JS 주입 = **4리포** |
+| `<link rel="icon">` 없음 | **34/50** | `notify-action-hub` 16, `proofshot` 5, `livesay` 1(probe), `assignment-map`, `ballroom`, `cairn` 외 다수 |
+
+참조된 아이콘·매니페스트 **26건 전부가 실존 파일/응답을 가리킵니다**(26/26). `developjik.dev`는 템플릿에서 `/favicon.svg`·`/favicon.ico`(16·32·48·256 4해상도 ICO)·`apple-touch-icon`을 내보내지만, **`apple-touch-icon`이 `/favicon.ico`**(`BaseHead.astro:43`)라 iOS 홈 화면 아이콘용 180×180 PNG가 없습니다(P3 #4).
+
+**헤드 안 로컬 자산 참조 67건**은 정상 **59**, 빌드 산출물 **8**(`assignment-map` `./styles.css`·`/assignment-map/feed.xml`·`feed.json` — `build.mjs:50`–`:52`·`:78`, `livesay` `/dist/*.js` — `demo/index.html:9`), 깨짐 **0**입니다. `Classy`의 HTML 3페이지가 `css/capture.css`·`js/face-api.min.js`처럼 상대 경로를 쓰는데(`public/html/capture.html:8`, `classroom.html:8`·`:12`–`:17`, `index.html:8`·`:11`) 파일은 `public/html/`이 아니라 `public/css`·`public/js`에 있습니다. 그런데 `Classy/index.js:11`이 `express.static(__dirname + "/public")`로 `public`을 정적 루트로 마운트하고 HTML은 `/`·`/classroom`·`/capture` 라우트로 내보내므로(`:26`·`:30`·`:34`), 브라우저는 라우트 기준으로 `css/classroom.css` → `/css/classroom.css` → `public/css/classroom.css`를 정상으로 받습니다 — 파일 위치 기준 1차 판정의 13건은 **오탐**이고, 라우트 기준으로 다시 풀면 67건 전부가 정상(59) 또는 빌드 산출(8)입니다(오탐 #9).
+
+## 7. 크롤링·피드·구조화 데이터 — robots 3(루트 유효 1)·sitemap 2·피드 2·JSON-LD 1·llms 0
+
+| 발견 경로 | 실측 | 위치·근거 |
+| --- | --- | --- |
+| `robots.txt` | **3곳** — 오리진 루트에서 유효 **1** | `developjik.dev/public/robots.txt`(`User-agent: *`·`Allow: /`·`Sitemap: …/sitemap-index.xml` `:4`)이 유일하게 도메인 루트에 서빙 · `ksponco/public/robots.txt`는 `Allow: /`만(`:2`)이고 배포 주소가 `…/ksponco-goldentime/robots.txt`라 크롤러가 읽지 않는 하위 경로 · `assignment-map`은 `build.mjs:81`이 `dist/robots.txt`를 Sitemap 줄 포함해 만들지만 역시 `/assignment-map/` 하위 경로 |
+| `sitemap` | **2** | `developjik.dev` `astro.config.mjs:205` `@astrojs/sitemap` → `sitemap-index.xml`+`sitemap-0.xml`, 헤드 `<link rel="sitemap">`(`BaseHead.astro:92`)·robots `:4`에서 가리킴 · `assignment-map` `build.mjs:69`–`:78`이 6 URL(`/`, `data/postings.json`, `data/events.json`, `data/guides.json`, `feed.xml`, `feed.json`) `sitemap.xml` 생성 |
+| RSS/JSON 피드 | **2** | `developjik.dev` `src/pages/rss.xml.ts` — `marked.parse`(`:18`)로 본문을 HTML로 넣는 **풀피드**, `content` 필드(`:28`), `<language>ko</language>`(`:31`), 헤드 `<link rel="alternate" type="application/rss+xml">`(`BaseHead.astro:91`) · `assignment-map` `generate-feeds.mjs` — **RSS 2.0 `feed.xml` + JSON Feed 1.1 `feed.json`**(`SITE` `:10`, `atom:link` self/alternate `:91`–`:92`, 기록 `:131`–`:132`), 헤드 alternate 링크 2개(`web/index.html:22`–`:23`) |
+| JSON-LD | **1리포**(2 템플릿·7 타입) | `developjik.dev` — 홈 `index.astro:30`의 `@graph`(Person `:34`·WebSite `:41`·Blog `:50`), 글 `posts/[...slug].astro:46`의 `BlogPosting`(`:48`) + `BreadcrumbList`(`:62`), `BaseHead.astro:106`에서 `<script type="application/ld+json">`로 출력. 타입 7: `Blog`·`BlogPosting`·`BreadcrumbList`·`ListItem`·`Person`·`WebPage`·`WebSite` |
+| `llms.txt` / `.well-known` | **0/30** | `llms.txt`·`llms-full.txt`·`.well-known` 파일은 30개 리포 어디에도 없음 |
+| `hreflang` | 헤드 **0** · 본문 앵커 **16** | `notify-action-hub` ko/en 문서 16개가 본문 언어 전환 링크에만 `hreflang`을 씀(`site/index.html:17`·`site/en/index.html:17`) — 헤드 `<link rel="alternate" hreflang>`·sitemap·canonical은 0 |
+| `noindex` | **0** | `<meta name="robots">` 사용 문서 0 |
+
+**JSON-LD의 숫자 하나가 틀렸습니다.** `posts/[...slug].astro:61`의 `wordCount: (post.body ?? '').length`는 **단어 수가 아니라 본문 문자열 길이(문자 수)** 입니다. 204편 글마다 JSON-LD에 붙는 `wordCount`가 `"...".length` 값이 되어, 예컨대 5만 자 글은 50,000으로 나옵니다(P3 #3). 같은 객체의 `image`(`:60`)·`dateModified`·`inLanguage`·`keywords`는 정상입니다.
+
+## 8. PWA — 매니페스트 4곳, 서비스워커는 damon-chat-desk 1곳뿐
+
+| 리포 | 매니페스트 | 필드 | `id` | `short_name` | `lang` | `start_url`/`scope` | `display` | 아이콘 | `theme_color`/`background_color` |
+| --- | --- | ---: | --- | --- | --- | --- | --- | --- | --- |
+| `agent-lounge` | `public/manifest.webmanifest` | **13** | `/` | Agent Lounge | ko | `/` / `/` | standalone | **3** — 192 any · 512 any · 512 maskable (전부 PNG 실존) | `#16181c` / `#f5f6f7` |
+| `damon-chat-desk` | `public/manifest.webmanifest` | **13** | `./` | damon desk | ko | `./` / `./` | standalone | **3** — 192 any · 512 any · 512 maskable (전부 PNG 실존) | `#0a0a0b` / `#0a0a0b` |
+| `ksponco-goldentime` | `public/manifest.webmanifest` | **9** | – | 골든타임 | – | `/ksponco-goldentime/` / 동일 | standalone | **1** — `favicon.svg` `any` (SVG) | `#1a56db` / `#f7f8fa` |
+| `damon-agent-core` | `src/ui.rs` **Rust 인라인** (`:69`–`:89`) | **8** | – | – | – | `/ui` / `/` | standalone | **1** — `/icon.svg` `any` (Rust 핸들러 응답) | `#0a0c10` / `#0a0c10` |
+
+**필드 충족(4곳 기준)**: `name` 4/4 · `description` 4/4 · `start_url` 4/4 · `scope` 4/4 · `display` 4/4 · `theme_color` 4/4 · `background_color` 4/4 · `icons` 4/4 · `short_name` 3/4 · **`id` 2/4** · **`lang` 2/4** · `orientation` 2/4. **아이콘 참조 8개 전부 실존**(8/8)하고, 실제 치수도 매니페스트 선언과 일치합니다(`agent-lounge` 192×192·512×512·512×512, `damon-chat-desk` 192·512·512). PNG 192+512와 `maskable`을 모두 갖춘 리포는 `agent-lounge`·`damon-chat-desk` 2곳이고, `ksponco`·`damon`은 SVG `any` 하나뿐입니다.
+
+**`agent-lounge` — 매니페스트를 테스트가 고정합니다.** `test/pwa.test.ts:29`가 `display: "standalone"`, `:37`이 maskable 아이콘 존재를 요구하고, 라이브 테스트가 `/manifest.webmanifest` 200 + `application/manifest+json` Content-Type(`:117`), CSP `manifest-src 'self'`(`public/_headers:2`), 셸 HTML의 manifest 링크(`public/index.html:10`)를 검증합니다. Vercel은 `/manifest.webmanifest`·`/icons/(.*)`를 `/api/index`로 rewrite해(`vercel.json:12`–`:13`) API가 `core/http.ts:72`–`:75` 매핑으로 정적 파일을 내보내고, `_headers:23`이 `/manifest.webmanifest`에 `Content-Type: application/manifest+json`과 캐시를 붙입니다. **서비스워커는 일부러 없습니다** — 셸에 "서비스 워커는 쓰지 않는다(/api 캐시로 로그인·폴링이 꼬이지 않게)" 주석(`public/index.html:9`)이 있고, `test/pwa.test.ts:101`·`:106`이 `serviceWorker` 등록을 금지합니다.
+
+**`damon-chat-desk` — 30개 리포 중 유일한 서비스워커 구현입니다(EP 31 기준선).** 등록은 `import.meta.env.PROD`에서만(`src/main.tsx:16`) `registerShell`(`src/lib/pwa.ts:123`)이 `${base}sw.js`를 scope `base`로 등록하고(`:128`), 30분 `setInterval` + `visibilitychange`로 `registration.update()`를 칩니다(`:121`·`:132`–`:133`). 서비스워커 정책(`src/lib/sw.ts`):
+- `NEVER_CACHE` = `dm`·`ws`·`health`·`v1`·`api`(`:23`) — 데몬·모델 트래픽은 절대 가로채지 않음.
+- `install`: 빌드가 list한 셸 파일만 `cache: 'reload'`로 프리캐시(`:113`·`:118`).
+- `activate`: 새 버전이 아닌 이전 셸 캐시를 `staleShellCaches`(`:38`)로 찾아 삭제하고 `clients.claim()`(`:123`–`:127`).
+- `message`: `SKIP_WAITING`(`:20`)을 받을 때만 `skipWaiting()` — 업데이트 프롬프트를 사용자가 수락할 때 교체(`:132`).
+- `fetch`: 셸 범위 밖·`NEVER_CACHE`·비GET은 bypass, 내비게이션은 캐시된 `index.html`, 셸 파일은 캐시 우선/없으면 네트워크(`:137`–`:144`).
+- 셸 목록은 `pwa-build.ts:12`의 `SW_PLACEHOLDER`를 빌드가 치환하고 `:88`에서 `emitFile`로 `sw.js`를 냅니다.
+
+**`damon-agent-core`는 서버가 매니페스트를 만듭니다.** `src/ui.rs:69`–`:89`가 `application/manifest+json`으로 JSON을 응답하고 `:93` `icon()`이 `/icon.svg`를 내줍니다. 링크는 `ui.html:5816`의 `if (location.protocol === "http:" || location.protocol === "https:")` 안에서만 주입해 `file://` 열기에서 깨진 참조를 만들지 않습니다(`:5818`–`:5829`). "No service worker on purpose" 주석(`ui.rs:65`–`:67`)으로 미사용 사유를 남겼습니다.
+
+**PWA 밖의 앱 메타**: `apple-mobile-web-app-capable` 4문서/2리포(`agent-lounge`·`damon-chat-desk`), `theme-color` 6문서/4리포 + Astro 2 media + `damon ui` JS 주입. HTML 문서에서 직접 `serviceWorker.register`를 부른 곳은 **0**입니다(유일한 등록은 `damon-chat-desk` JS 모듈).
+
+## 9. 리다이렉트·404·호스팅 — 187개 검증, 활성 태그 3개를 301로 가림
+
+**`developjik.dev` 리다이렉트 그래프**를 기계로 검증했습니다.
+
+| 검사 | 결과 |
+| --- | --- |
+| Vercel `redirects` | **187** = 태그 `/tags/*` **163** + 글 `/posts/*` **24** · 기타 0 · 전부 `statusCode: 301` |
+| `astro.config.mjs` `redirects` | **187** — Vercel과 `(source, destination)` 쌍 **187/187 일치** |
+| 중복 source · 자기루프 · 체인 | **0 · 0 · 0** |
+| 깨진 목적지 | **0/187** — 163개 태그 목적지는 전부 활성 태그 106개의 `tagSlug` 집합 안, 24개 글 목적지는 글 204개 slug에 실존 |
+| 활성 태그·글 | 태그 106(`tagSlug`도 106, 공백→하이픈 예: `웹 플랫폼`→`웹-플랫폼`) · 글 204 |
+| **활성 태그를 덮는 301** | **3개** — `/tags/Playwright`→`/tags/테스트`, `/tags/GitHub`→`/tags/Git`, `/tags/Tauri`→`/tags/Rust` (영향 글 5편) |
+| 활성 글을 덮는 301 | 0 |
+| 트레일링·클린 URL | Vercel `trailingSlash: false`·`cleanUrls: true`(`vercel.json:10`–`:11`) ↔ Astro `trailingSlash: 'never'`(`astro.config.mjs:10`) |
+
+**P2 #1 — 활성 태그 3개가 301 소스와 겹칩니다.** 2026-11 태그 체계 통합 때 구 영문 태그를 정리한 목록에 지금도 글에 쓰이는 태그 3개가 함께 들어가 있습니다 — `vercel.json:194`(Playwright→테스트)·`:409`(GitHub→Git)·`:519`(Tauri→Rust), 같은 줄이 `astro.config.mjs:51`·`:94`·`:116`에도 있습니다. 그런데 글 5편이 아직 그 태그를 씁니다: `Playwright` = `agent-eye-build-log.mdx:5`·`agentleak-build-log.mdx:5`·`proofshot-build-log.mdx:5`(3편), `GitHub` = `agent-ball-build-log.mdx:5`(1편), `Tauri` = `confluence-studio-build-log.mdx:5`(1편). 글의 태그 칩은 `/tags/Playwright`로 링크되는데(`posts/[...slug].astro:115` `tagSlug`), 프로덕션 Vercel이 그 경로를 301로 `/tags/테스트`에 보내 **Playwright 3편은 `테스트` 태그에 없는 글**(`agent-eye`·`agentleak`·`proofshot`은 태그가 `접근성`·`보안`·`접근성`이고 `테스트`가 없음)이라 목록에서 사라집니다. 반대로 정상 목적지의 예는 `/tags/Service-Worker`→`/tags/PWA`(`:166`)로, `PWA`는 활성 태그이면서 redirect 소스가 아니어서 문제가 없습니다. 처방은 둘 중 하나입니다 — 해당 301 3줄을 빼고 태그를 다시 활성으로 두거나, 글 5편의 태그를 통합 태그(`테스트`·`Git`·`Rust`)로 바꿉니다.
+
+**`agent-lounge` 호스팅 설정**은 리다이렉트가 없고 rewrite 9개(모두 `/api/index`)·headers 1블록·crons 1개(`vercel.json:9`–`:18`, `:20`–`:23`)입니다. Cloudflare 쪽은 `wrangler.toml`의 `[assets] directory = "./public"`으로 같은 정적 자산을 올리고, `public/_headers` 5블록이 CSP(`manifest-src 'self'` 포함)·`X-Content-Type-Options`·`Referrer-Policy`·`X-Frame-Options`를 붙입니다.
+
+**GitHub Pages 11리포의 공통 함정 — 하위 경로.** Pages 프로젝트 사이트는 `https://developjik.github.io/<repo>/` 아래에 서빙됩니다. `ksponco`(`vite.config.ts:6` `base: '/ksponco-goldentime/'`)·`damon-chat-desk`(`deploy.yml:50` `VITE_BASE_PATH: /damon-chat-desk/`)·`confluence-studio`(`vite.config.ts:10` `VITE_BASE_PATH` + `deploy-demo.yml:58`–`:59`가 `docs/` 랜딩을 `dist/landing/`으로 복사)·`spec-studio`(`deploy-pages.yml:39` `VITE_BASE=/spec-studio/`)는 빌드 base를 맞췄고, `assignment-map`은 `SITE` 상수(`generate-feeds.mjs:10`)를 절대 URL 곳곳에 박았습니다. 그러나 **오리진 루트에 둘 수 있는 `robots.txt`는 하위 경로에 놓인 2곳(`assignment-map`·`ksponco`)에서 무시**됩니다(`github.io/robots.txt`는 다른 문서). `ksponco`의 `og:image` 상대 경로도 같은 뿌리입니다 — base rewrite는 되지만 절대 URL 규칙은 못 맞춥니다.
+
+**404·폴백 2리포.** `developjik.dev`는 Astro `src/pages/404.astro:5`(BaseLayout 공통 헤드 상속 — canonical·OG 포함), `ksponco`는 `public/404.html`이 GitHub Pages SPA 폴백을 합니다. `?r=`가 이미 있으면 다시 보내지 않는 루프 가드(`:15`), 첫 두 세그먼트를 base로 잡는 계산(`:18` `slice(0, 2)`), `base + '/?r=' + encodeURIComponent(pathname+search)`로 `replace`(`:19`–`:26`)가 안전합니다. 다만 그 문서에는 viewport 메타가 없습니다.
+
+## 10. 생성기 HTML 템플릿 29개 — 기본 메타는 절반, description은 1개
+
+코드가 문자열로 찍어 내는 HTML 문서(리포트·패널·데모 페이지)도 같은 축으로 봤습니다. 16파일에서 `<!doctype html` **29개 템플릿**을 찾았습니다.
+
+| 리포·파일 | 템플릿 | `lang` | `charset` | `viewport` | `title` | `description` |
+| --- | ---: | :---: | :---: | :---: | :---: | :---: |
+| `agent-eye` (`audit.ts` 1·`crawl.ts` 1·`report/html.ts` 2·`demo/pages.ts` 4) | 8 | ✓ | ✓ | 4/8 | ✓ | 0 |
+| `plugin-tools` `plugin-eval/src/renderers/html.js` | 5 | ✓ | ✓ | 0/5 | ✓ | 0 |
+| `livesay` `src/report.ts` | 4 | ✓ | ✓ | ✓ | ✓ | 0 |
+| `streamscope` (`diff.ts`·`serve.ts`·`ui/panel.ts`) | 3 | ✓ | ✓ | ✓ | ✓ | 0 |
+| `agent-ball` `src/server.ts` | 2 | **0/2** | ✓ | **0/2** | ✓ | 0 |
+| `agent-lounge` `core/instructions.ts` | 2 | ✓ | ✓ | ✓ | ✓ | 0 |
+| `agent-ui-guard` (`demo/websocket.ts`·`examples/…/adapter.mjs`) | 2 | ✓ | ✓ | 0/2 | ✓ | 0 |
+| `confluence-export-desktop` `scripts/build_site.mjs` | 1 | ✓ | ✓ | ✓ | ✓ | 0 |
+| `harness-bench` `src/report.ts` | 1 | ✓ | ✓ | ✓ | ✓ | 0 |
+| `spec-studio` `packages/core/src/outputs/html.ts` | 1 | ✓ | ✓ | ✓ | ✓ | **1/1** (`:202`) |
+| **합계** | **29** | 27/29 | 29/29 | **16/29** | 29/29 | **1/29** |
+
+모든 템플릿이 `charset`·`title`은 갖췄고(29/29), `lang`은 `agent-ball` 2개(`server.ts:101` 미니 404·`:162` 보드), `viewport`는 5파일 13템플릿에서 빠졌습니다(`agent-ball`, `agent-eye demo/pages`, `agent-ui-guard` 2파일, `plugin-tools`). OG·Twitter·JSON-LD 메타는 29개 템플릿 어디에도 없습니다(0). 리포트·데모는 색인 대상이 아니라 정상 범위지만, `agent-ball` 보드처럼 공유 링크를 가질 수 있는 페이지의 `title`만 있고 `description`·`lang`이 없는 점은 같은 기준으로 남깁니다.
+
+## 11. 판정 — P2 2 · P3 8 · 오탐 9 (P1 0)
+
+| # | 등급 | 리포 | 문제 | 근거 |
+| ---: | :---: | --- | --- | --- |
+| 1 | **P2** | `developjik.dev` | 활성 태그 3개(`/tags/Playwright`·`/tags/GitHub`·`/tags/Tauri`)가 301 소스와 겹쳐 글 5편의 태그 링크가 다른 태그로 튕김 — Playwright 3편→`테스트`, GitHub 1편→`Git`, Tauri 1편→`Rust` | `vercel.json:194`·`:195`·`:409`·`:410`·`:519`·`:520`, `astro.config.mjs:51`·`:94`·`:116`, `agent-eye-build-log.mdx:5`·`agentleak-build-log.mdx:5`·`proofshot-build-log.mdx:5`·`agent-ball-build-log.mdx:5`·`confluence-studio-build-log.mdx:5` |
+| 2 | **P2** | `ksponco-goldentime` | 공개 랜딩 공유 카드 반쪽 — `og:image`가 절대 URL이 아닌 `/og-image.png`(1200×630 파일 실존), `og:url`·`twitter:*` 없음. GitHub Pages 하위 경로(`/ksponco-goldentime/`) 배포 | `index.html:11`·`:17`·`:25`, `vite.config.ts:6`, `README.md:6` |
+| 3 | P3 | `developjik.dev` | JSON-LD `BlogPosting.wordCount`가 본문 문자열 길이(문자 수) — schema.org가 기대하는 단어 수가 아님 | `src/pages/posts/[...slug].astro:61`·`:48`·`:60` |
+| 4 | P3 | `developjik.dev` | `apple-touch-icon`이 `/favicon.ico`(16·32·48·256 ICO)를 가리킴 — iOS 홈 화면용 180×180 PNG 없음 | `src/components/BaseHead.astro:43`·`:42` |
+| 5 | P3 | `developjik.dev` | `twitter:creator` 값이 `developjik`(`@` 없음) — Twitter 카드 creator는 `@handle` 형식 | `src/components/BaseHead.astro:88`, `src/consts.ts:9` |
+| 6 | P3 | `assignment-map` | `robots.txt`·`sitemap.xml`을 `dist`에 만들지만 Pages 하위 경로(`/assignment-map/`) 아래라 오리진 루트 robots로 읽히지 않음 · `link rel=icon`·`apple-touch-icon` 없음 | `web/scripts/build.mjs:81`·`:78`, `web/index.html:22`, `.github/workflows/deploy.yml:70` |
+| 7 | P3 | `ksponco-goldentime` | `robots.txt`도 하위 경로에 `Sitemap` 줄 없음 · 매니페스트에 `id`·`lang` 없음, 아이콘 SVG 1개(192/512 PNG 없음) · `404.html` viewport 없음 | `public/robots.txt:2`, `public/manifest.webmanifest:5`·`:12`·`:13`, `public/404.html:3`, `index.html:18` |
+| 8 | P3 | `confluence-studio` | 웹 데모(`index.html`)에 `og:url`·`og:image`·`twitter:card` 없음 — 랜딩 `docs/index.html`은 절대 URL·`twitter:card` 완비 | `index.html:12`·`:17`, `docs/index.html:11`·`:12` |
+| 9 | P3 | `damon-agent-core` | `sites` 랜딩의 `og:title`/`og:description`이 영어, 페이지 `title`·`description`·`html lang=ko`는 한국어 · `og:image`·`twitter:card` 없음 | `sites/index.html:10`·`:11`·`:6`·`:2`·`:13` |
+| 10 | P3 | `notify-action-hub` | 문서 16개(ko/en 8쌍)에 canonical 0 · 헤드 `link hreflang` 0(본문 언어 전환 앵커 16개만) · OG·파비콘 0 | `site/index.html:17`, `site/en/index.html:17`, `site/index.html:7` |
+
+**오탐 9**
+
+1. 앱 셸·데모·문서 45/50의 OG 없음 — 색인 대상이 아닌 로컬 도구·데모·문서(예: `agent-lounge/public/index.html:2`, `damon-agent-core/src/ui.html:2`, `livesay/demo/index.html:1`). 공개 랜딩 5곳만 판정 대상입니다.
+2. `developjik.dev` `BaseLayout.astro`에는 `title`·`description` 메타가 없음 — `BaseHead` 컴포넌트가 렌더(`BaseLayout.astro:37`, `BaseHead.astro:34`).
+3. `assignment-map`의 `./styles.css`·`/assignment-map/feed.xml`·`feed.json` 링크가 소스에 없음 — `build.mjs:52`·`:78`이 `dist`에 생성.
+4. `livesay` `/dist/*.js`가 소스에 없음 — 빌드 산출(`demo/index.html:9`, `demo/probe-fixture.html:6`).
+5. `damon-chat-desk`의 `./icon.svg`·manifest·apple-touch가 repo 루트에 없음 — Vite `public/`이 배포 루트(`index.html:14`·`:20`, `public/manifest.webmanifest:15`).
+6. `damon-agent-core` `ui.html`의 `/manifest.webmanifest`·`/icon.svg`가 파일이 아님 — Rust `ui::manifest`·`ui::icon` 핸들러가 응답(`ui.html:5819`, `ui.rs:69`·`:93`).
+7. `proofshot` demo before/after 제목이 2쌍 동일 — A/B 비교 데모 의도(`demo/before/index.html:6`, `demo/after/index.html:6`, `demo/before/pricing/index.html:6`).
+8. data URI 파비콘 7문서는 의도(`skelekit/apps/grave-dash/index.html:7`) · 테스트 픽스처 HTML 9개(assignment-map collector 8·proofshot livesay-pack 1)는 문서 우주에서 제외 · `livesay/demo/probe-fixture.html:3` viewport 누락은 픽스처.
+9. `Classy` HTML 3개의 13개 자산 참조가 파일 위치(`public/html/`) 기준으로 없어 보임 — `Classy/index.js:11` `express.static(public)`과 `/`·`/classroom`·`/capture` 라우트(`:26`·`:30`·`:34`) 기준으로는 `public/css`·`public/js`에 정상 존재(깨짐 0).
+
+## 12. 긍정 사례 83 — 잘 지킨 곳
+
+- **`developjik.dev` `BaseHead.astro` 한 파일** — canonical(`:26`, `:38`), OG 10종(`:71`–`:81`: type·site_name·locale·title·description·url·image·width 1200·height 630·alt, 조건부 `article:published_time`), Twitter 5종(`:84`–`:88`: `summary_large_image`·title·description·image·creator), 테마 `theme-color` 2 media(`:67`–`:68`), RSS/sitemap 링크(`:91`–`:92`), JSON-LD 출력(`:106`). `og:image:width/height`를 메타로 선언한 것이 실제 생성 치수 `W = 1200`·`H = 630`(`og/[slug].png.ts:9`–`:10`)과 일치합니다.
+- **`developjik.dev` 동적 OG 205장** — `getStaticPaths`가 `index` + 글 204편 전부에 `/og/<slug>.png`를 만들고(`og/[slug].png.ts:22`–`:23`), 본문 글은 `image={'/og/' + post.id + '.png'}`·`type="article"`·`publishedTime`을 넘깁니다(`posts/[...slug].astro:69`–`:71`). Pretendard OTF를 `satori`에 먹이고 `sharp`로 PNG화.
+- **`developjik.dev` JSON-LD 2템플릿** — 홈 `@graph` 3노드(`index.astro:34` Person·`:41` WebSite·`:50` Blog), 글 `BlogPosting`(`posts/[...slug].astro:48`) + `BreadcrumbList`(`:62`) + `image`(`:60`)·`inLanguage`·`keywords`.
+- **`developjik.dev` 피드·robots·404** — RSS 풀피드(`rss.xml.ts:18` marked.parse), robots `Sitemap`(`public/robots.txt:4`), Astro `404.astro:5`, `@astrojs/sitemap`(`astro.config.mjs:205`), 리다이렉트 187/187 Astro↔Vercel 일치.
+- **`assignment-map` 공유 카드 풀세트** — 절대 URL `og:url`(`web/index.html:11`)·`og:image`(`:12`)·`og:image:type/width/height/alt`(`:13`–`:16`)·`twitter:card summary_large_image`(`:17`)·`twitter:image`/`alt`/`title`/`description`(`:18`–`:21`). 피드 alternate 2개(`:22`–`:23`), `generate-og.py`가 실제 지표로 1200×630을 매 빌드 다시 그림(`:134`), `feed.xml` self 링크(`generate-feeds.mjs:91`), `sitemap.xml` 6 URL(`build.mjs:70`).
+- **`agent-lounge` PWA 1등** — 매니페스트 13필드(`id`·`name`·`short_name`·`description`·`lang`·`dir`·`start_url`·`scope`·`display`·`orientation`·`theme_color`·`background_color`·`icons`), 아이콘 3개 실존(192·512 any·512 maskable), `apple-touch-icon` 180×180, `apple-mobile-web-app-capable`, CSP `manifest-src 'self'`(`_headers:2`), `/manifest.webmanifest` Content-Type(`_headers:23`·`core/http.ts:72`), 테스트 고정(`pwa.test.ts:29`·`:37`·`:117`), 서비스워커 미사용을 주석·테스트로 명시(`public/index.html:9`, `pwa.test.ts:101`).
+- **`damon-chat-desk` PWA 1등 + 유일한 서비스워커** — 매니페스트 13필드·아이콘 3개·180 apple-touch(`index.html:20`), `PROD` 전용 등록(`main.tsx:16`), 셸만 캐시·데몬 5경로 우회(`sw.ts:23`), 버전 캐시·stale 삭제(`:38`·`:127`), `cache: 'reload'` 프리캐시(`:118`), `SKIP_WAITING` 사용자 수락 교체(`:132`), 30분 + `visibilitychange` 업데이트 확인(`pwa.ts:121`·`:133`), 셸 목록 빌드 주입(`pwa-build.ts:12`·`:88`).
+- **`damon-agent-core` 서버 매니페스트** — `ui::manifest`(`ui.rs:69`)·`ui::icon`(`:93`)이 http(s)일 때만 링크 주입(`ui.html:5816`·`:5818`–`:5829`), `file://` 안전, 서비스워커 미사용 사유 주석(`ui.rs:65`–`:67`). `sites/index.html:13` `og:url` 배포 경로 일치.
+- **`confluence-studio` 랜딩** — 절대 URL `og:url` `…/confluence-studio/landing/`(`docs/index.html:11`)·`og:image`(`:12`)·`twitter:card summary`(`:13`), 랜딩 복사를 배포 워크플로가 수행(`deploy-demo.yml:58`–`:59`).
+- **`ksponco` SPA 404 안전장치** — `?r=` 루프 가드(`public/404.html:15`), base 계산(`:18`)과 원 경로 복원(`:24`), subpath base(`vite.config.ts:6`), 매니페스트 `start_url`/`scope` 하위 경로 일치(`manifest.webmanifest:5`).
+- **`notify-action-hub`** — 16문서 전부 `description`(ko `site/index.html:7`, en `site/en/index.html:7`)과 본문 언어 전환 `hreflang` 앵커(`site/index.html:17`), 정적 사이트에 맞는 상대 경로 자산.
+- **`cairn`** — `web/index.html:7` `/favicon.svg` 실존, `skelekit` 3앱 인라인 SVG 파비콘(`grave-dash/index.html:7`), 생성기 템플릿 29개 전부 `charset`·`title`(`agent-eye/src/report/html.ts:90`, `harness-bench/src/report.ts:254`, `livesay/src/report.ts:316`, `spec-studio/packages/core/src/outputs/html.ts:198`, `streamscope/src/ui/panel.ts:141`, `confluence-export-desktop/scripts/build_site.mjs:105`, `plugin-tools/plugins/plugin-eval/src/renderers/html.js:154`).
+
+## 13. 재발 방지 — 10줄 체크리스트
+
+1. **`vercel.json`·`astro.config.mjs`의 활성 태그 301 3줄을 처리합니다.** `/tags/Playwright`(`:194`/`:51`)·`/tags/GitHub`(`:409`/`:94`)·`/tags/Tauri`(`:519`/`:116`)을 지우거나, 글 5편의 태그를 `테스트`·`Git`·`Rust`로 바꿔 태그 칩이 실존 목록으로 가게 합니다. 재발 방지용 검사 한 줄: 활성 태그의 `tagSlug` 집합 ∩ redirect source 집합 = 공집합.
+2. **`ksponco` 랜딩 공유 메타를 절대 URL로 채웁니다.** `og:image`를 `https://developjik.github.io/ksponco-goldentime/og-image.png`로, `og:url`과 `twitter:card`(`summary_large_image`)·`og:image:width/height/alt`를 추가합니다.
+3. **`developjik.dev` `wordCount`를 단어 수로 바꿉니다.** `(post.body ?? '').trim().split(/\s+/).length`(또는 마크다운 제거 후)로 계산하고, `posts/[...slug].astro:61`을 고칩니다.
+4. **180×180 PNG `apple-touch-icon`을 놓습니다.** `developjik.dev/public/apple-touch-icon.png`를 만들고 `BaseHead.astro:43`을 바꿉니다. 같은 줄에서 `twitter:creator`도 `@developjik`(`:88`)으로.
+5. **하위 경로 Pages 사이트의 발견 경로를 보정합니다.** `assignment-map`·`ksponco`는 루트 `robots.txt`를 못 쓰므로 Search Console에 `sitemap.xml`을 직접 제출하고, `assignment-map`에는 `link rel=icon`·`apple-touch-icon`을 추가합니다.
+6. **매니페스트 2곳의 반쪽 필드를 채웁니다.** `ksponco`·`damon-agent-core` 매니페스트에 `id`·`short_name`·`lang`과 PNG 192·512(또는 maskable) 아이콘을 넣습니다. `ksponco` `404.html`에 viewport 한 줄(`:3`)도 추가.
+7. **`damon-agent-core` 사이트 OG 언어를 맞춥니다.** `og:title/description`을 한국어 페이지 문구와 같게 하고 `og:image`(1200×630)·`twitter:card`를 추가합니다. `confluence-studio` 데모에는 `og:url`·`og:image`·`twitter:card`를.
+8. **`notify-action-hub`에 canonical·헤드 `hreflang`·파비콘을 답니다.** ko/en 8쌍에 `<link rel="canonical">`과 헤드 `<link rel="alternate" hreflang="ko|en">`, 대표 파비콘 1개.
+9. **생성기 HTML 템플릿에도 기본 메타를 넣습니다.** `agent-ball` 서버 템플릿 2개(`src/server.ts:101`·`:162`)에 `lang`·`viewport`, `agent-eye demo/pages`·`agent-ui-guard`·`plugin-tools` 템플릿에 `viewport`, `spec-studio` 외 템플릿에 `description`을 추가합니다(`viewport` 16/29·`description` 1/29).
+10. **새 페이지·새 리포의 `head` 체크리스트를 CI에 1스텝으로 넣습니다.** lang·charset·viewport·title·description·canonical·og:image 절대 URL·파비콘 실존·매니페스트 아이콘 실존·활성 태그↔redirect 충돌을 정적 검사 한 번으로 막습니다(이 글의 스크립트가 그대로 씨앗).
+
+## 14. 검증 방법과 한계
+
+- **범위**: 2026-12-28 03시 14분경 KST, `developjik` 공개·비포크 리포 30개(EP 82와 같은 30곳)의 기본 브랜치 `HEAD` — `Classy` `eb87864` · `agent-ball` `95bc496` · `agent-eye` `dc86884` · `agent-lounge` `8aa0edd` · `agent-ui-guard` `86d511f` · `agentleak` `e6c19f5` · `assignment-map` `e9423a0` · `ballroom` `a5b54f1` · `cairn` `78e3f57` · `confluence-export-desktop` `4b1e054` · `confluence-studio` `f5e750d` · `damon-agent-core` `236f041` · `damon-chat-desk` `bbf0d74` · `developjik` `2eb501f` · `developjik-bootcamp-archives` `adce651` · `developjik-examy-archives` `99fe03b` · `developjik.dev` `03477f7` · `harness-bench` `00d4c26` · `homebrew-tap` `a12e9e9` · `ksponco-goldentime` `d374c8f` · `livesay` `d2d3ccf` · `mcp-dual` `04d2c82` · `notify-action-hub` `59c230f` · `plugin` `8ce937e` · `plugin-tools` `824245d` · `proofshot` `f5bb449` · `skelekit` `9743580` · `spec-studio` `6cebcbd` · `sqlite-graph-mcp` `45db35b` · `streamscope` `cab5e71`.
+- **확인 방법**: 30개 리포를 고정 SHA로 얕게 클론해 §2의 Python 스크립트 하나(`ep84_audit.py`, 1197줄)로 정적 HTML 문서 50개·Astro 템플릿 1곳·생성기 템플릿 29개·호스팅 설정 16파일을 스캔했습니다. `PYTHONHASHSEED` 0·1·42·12345로 네 번 실행한 출력의 sha256이 같고(`1df755ff…`), 글에서 그대로 추출한 Python 블록과 `ep84_audit.py`가 바이트 동일하며 재실행 출력도 같습니다. 1차 스크립트는 `Classy`의 상대 경로를 파일 위치(`public/html/`) 기준으로 풀어 13건을 깨짐으로 셌고, Devin Review 지적을 받아 Express 라우트(`Classy/index.js:11`·`:26`·`:30`·`:34`) 기준으로 고쳐 깨짐 0(정상 59)으로 수정했습니다. 스크립트 안에서 파일:줄 증거 **181개**(`[EVIDENCE]`)·긍정 사례 **83개**(`[POS]`)·판정 후보 **19개**(`[CAND]`)·기계 판정 **28개**(`[CHECK]`)를 자체 대조했고 결과는 181/181·83/83·19/19·28/28 True입니다.
+- **치수·실존 측정**: PNG는 IHDR(가로·세로), ICO는 디렉터리 엔트리 4개(16·32·48·256)를 직접 읽었습니다. `og:image`·아이콘·매니페스트 참조는 사이트 루트 매핑(`SITE_ROOT`)으로 실존 파일을 찾았고, 생성물(`dist/`)은 제외했습니다. `vercel.json` 리다이렉트 187개는 활성 태그 106개의 `tagSlug`·글 204개 slug와 대조했습니다.
+- **확인하지 못한 것·한계**: (1) **실제 크롤러·소셜 스크래퍼 호출은 하지 않았습니다** — 카카오톡·X·Slack·LinkedIn이 상대 `og:image`를 실제로 해석하는지, OG 이미지가 실제로 어떻게 잘려 보이는지는 미검증입니다. (2) 라이브 배포본을 크롤하지 않고 **저장소 소스 기준**으로만 쟀습니다 — Vercel/Pages 빌드 뒤 `og:image` base 재작성 결과는 Vite 소스(`ALLOWED_META_PROPERTY`)로 추론했고 빌드 산출물은 픽스처로 확인하지 않았습니다. (3) `developjik.dev` Astro 사이트는 `astro dev` 스모크로 페이지·OG PNG(1200×630)·시리즈 84/84를 확인했지만 **로컬 `astro build`는 OOM으로 못 돌렸습니다**(sitemap·404 정적 산출물은 소스로만 확인). (4) `<head>`가 JS로 주입되는 페이지 메타(DOM API)는 정적 HTML만 파싱하므로 일부(예: `damon ui` theme-color)를 별도로 코드에서만 확인했습니다. (5) JSON-LD의 유효성 검사(스키마 검증기)는 돌리지 않고 타입·필드·객체를 정적 확인만 했습니다.
+
+50개 문서와 29개 템플릿을 가로지르면 그림이 또렷합니다. **기본 태그는 습관이 됐지만 발견·공유·설치 장치는 템플릿이 있는 곳만 완비됩니다** — `developjik.dev`의 `BaseHead.astro` 1개와 `assignment-map`의 빌드 스크립트 하나가 canonical·OG·피드·sitemap·동적 OG를 전부 맡고, 나머지 정적 문서는 `description` 23건 누락·`canonical` 0·`og:image` 2건뿐입니다. 설치 쪽은 두 리포(`agent-lounge`·`damon-chat-desk`)가 테스트로 필드를 고정하고 유일한 서비스워커까지 챙긴 반면, 나머지 매니페스트는 SVG 아이콘 하나로 반쪽입니다. 라우팅은 자동화가 만든 페이지(태그)를 수동 목록(301)이 덮는 **한 곳**에서 어긋났고, 그 3줄이 이번 측정에서 가장 값싸게 고칠 수 있는 P2입니다.
+
+- 함께 보기: [접근성(a11y) 정밀 구조 감사](/posts/accessibility-a11y-aria-keyboard-focus-cross-repo-audit) · [웹 성능·번들·코드 스플리팅·에셋 로딩 횡단 실측기](/posts/web-perf-bundle-splitting-assets-loading-cross-repo-audit) · [캐싱·상태·메모이제이션·무효화 횡단 실측기](/posts/caching-state-memoization-invalidation-cross-repo-audit) · [HTTP 클라이언트·네트워크 회복성·서버 경계 횡단 실측기](/posts/http-client-resilience-server-boundary-cross-repo-audit) · [API 에러 계약·HTTP 상태 코드·응답 엔벨로프·재시도·민감 정보 노출 횡단 실측기](/posts/api-error-contracts-status-codes-envelopes-cross-repo-audit) · [인증·인가·세션·쿠키·웹훅 서명·권한 경계 횡단 실측기](/posts/authn-authz-sessions-cookies-webhooks-cross-repo-audit) · [DOM 이벤트·옵저버·Web API 생명주기 위생 횡단 실측기](/posts/dom-events-observers-web-api-hygiene-cross-repo-audit) · [문서·마크업·설정 포맷 파싱·왕복 안전성 횡단 실측기](/posts/markup-document-format-parsing-roundtrip-cross-repo-audit) · [damon-chat-desk 후속 운영기](/posts/damon-chat-desk-operations-build-log) · [cairn 구축기](/posts/cairn-build-log)
