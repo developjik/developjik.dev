@@ -1,0 +1,1304 @@
+---
+title: 'API 에러 계약·HTTP 상태 코드·응답 엔벨로프·재시도·민감 정보 노출 횡단 실측기 — 30개 리포 송신 434곳({error:{code}} 314·JSON-RPC 23·문자열 32·텍스트 14·빈 본문 16)·머신 코드 7표면 vs 0인 8표면·Retry-After 헤더 0/5·원문 예외 18곳·판정 20(P3 16·오탐 4)'
+date: '2026-12-27'
+description: '2026-12-27 18시 14분경 KST에 developjik 공개·비포크 리포 30개(EP 80과 같은 30곳; 그사이 cairn·developjik·developjik.dev 세 곳 HEAD만 이동)의 기본 브랜치 HEAD SHA를 고정하고, 서버·CLI·MCP가 내보내는 에러 계약과 클라이언트가 해석하는 에러 계약 — HTTP/WS/JSON-RPC 에러 송신 지점과 상태 코드, 응답 엔벨로프, 안정적 머신 코드, 재시도 분류와 Retry-After, 스택·내부 경로·원문 예외 노출, MCP isError/JSON-RPC 코드 — 을 횡단 실측했습니다. 추적 파일 3,026개 중 코드 파일 1,430개(프로덕션 872·테스트 453·스크립트 79·데모 26, 323,429줄·12,860,334바이트)를 읽었습니다. 에러 송신 지점은 13개 리포 434곳이고, 그중 314곳이 {error:{code,message}} 코드 엔벨로프(agent-lounge 175·ballroom 86·spec-studio 53), 23곳이 JSON-RPC {code,message}, 32곳이 {error:string}, 14곳이 plain text, 16곳이 빈 본문입니다. 숫자 HTTP 상태는 388곳 — 400 126곳·404 65·403 41·409 41·401 24·405 21·500 17·429 16·413 8·502 6·503 6·422 4·423 4·428 2·501 2입니다. 머신 코드를 내는 표면은 7개(agent-lounge 86코드·ballroom 15·spec-studio 33·damon RPC 17·cairn MCP 4·mcp-dual 4·confluence-export-desktop 32)이고, 코드 없이 상태 코드·문장에 기대는 표면이 8개(cairn HTTP·damon HTTP/relay·sqlite-graph-mcp·agent-ball·streamscope·livesay·proofshot·confluence-studio IPC)입니다. 클라이언트 에러 파싱은 17개 리포 28곳 — code 14·message 6·status 8이고, 코드를 읽는 14곳 중 11곳은 구조화 데이터(error.data·detail)를 보존하지만 3곳은 버립니다(damon npm SDK·confluence-studio RPC·spec-studio 웹). 재시도 classifier는 4곳인데 Retry-After를 읽는 3곳 모두 초 단위 숫자만 파싱하고 HTTP-date 파서는 0곳이며, 429를 내는 서버 5곳 중 Retry-After 헤더를 설정하는 곳은 0입니다. HTTP 응답에 실리는 스택 트레이스는 0이지만 원문 예외·내부 경로를 본문에 담는 지점은 18곳입니다. 판정은 20건 = P3 16 + 오탐 4(P1·P2 0)이고, [CITE] 83(고유 82)·[EVIDENCE] 110/110·[POS] 59·[CHECK] 14/14 True입니다.'
+tags: ['API', '에러 처리', '웹 플랫폼', '안정성', '품질']
+series: 'build-logs'
+seriesPart: 81
+---
+
+# API 에러 계약·HTTP 상태 코드·응답 엔벨로프·재시도·민감 정보 노출 횡단 실측기 — 30개 리포 송신 434곳(`{error:{code}}` 314·JSON-RPC 23·문자열 32·텍스트 14·빈 본문 16)·머신 코드 7표면 vs 0인 8표면·Retry-After 헤더 0/5·원문 예외 18곳·판정 20(P3 16·오탐 4)
+
+[에러 처리·로깅·관측성 횡단 실측기](/posts/error-handling-logging-cross-repo-audit)(EP 43)가 "catch가 삼키는가·로깅하는가"를, [스키마 검증·직렬화·API 계약 횡단 실측기](/posts/schema-validation-serialization-cross-repo-audit)(EP 50)가 "들어오는 JSON을 검증하는가"를, [HTTP 클라이언트·네트워크 회복성·서버 경계 횡단 실측기](/posts/http-client-resilience-server-boundary-cross-repo-audit)(EP 55)가 "나가는 요청에 타임아웃·재시도가 있는가"를, [인증·인가·세션·쿠키·웹훅 서명·권한 경계 횡단 실측기](/posts/authn-authz-sessions-cookies-webhooks-cross-repo-audit)(EP 74)가 "누가 문을 여는가"를 셌다면, 이번 EP 81은 그 문이 **닫힐 때 무엇을 돌려주는가**를 묻습니다 — ① 서버가 어떤 상태 코드와 본문으로 거절하는가(HTTP·WS·JSON-RPC·MCP·IPC) ② 그 본문이 어떤 모양(엔벨로프)인가 ③ 코드가 안정된 머신 코드인가 자유 문자열인가 ④ 클라이언트가 그 모양을 제대로 읽는가 ⑤ 재시도해도 되는 오류(429·503·네트워크)와 치명적 오류(4xx)를 구분하고 `Retry-After`를 존중하는가 ⑥ 오류 본문이 스택 트레이스·내부 파일 경로·원문 예외를 흘리는가 ⑦ MCP 도구 오류의 `isError`와 JSON-RPC `-32xxx` 코드 규약을 지키는가.
+
+겹치는 글과의 선은 이렇습니다. EP 43은 `try` 940·`catch` 696·빈 catch·로깅·`process.exit`처럼 **예외를 받는 쪽의 코드**를 셌으니, 여기서는 catch 개수를 다시 세지 않고 **catch된 예외가 응답으로 바뀌는 지점**만 봅니다. EP 50은 `JSON.parse` 163곳·zod 34를 셌으니 여기서는 검증 라이브러리 수를 다시 세지 않고 **검증 실패가 어떤 상태 코드와 `code`로 나가는지**(예: spec-studio `DomainError` 9종→400, 키체인 Zod `.parse`→500)만 봅니다. EP 55는 fetch 149곳·타임아웃 22/37·재시도 루프 4곳·JS `Retry-After` 0곳을 이미 셌으니, 여기서는 루프 개수를 다시 세지 않고 **그 분류가 에러 계약(429/503 vs 4xx)과 `Retry-After` 헤더에 맞는지**, 그리고 정작 **서버가 429에 그 헤더를 내는지**(5곳 중 0곳)를 대조합니다. EP 74는 401/403이 "누가 문을 여는가"를 다뤘으니, 같은 401/403이 **어떤 본문·코드로 거절을 설명하는가**(damon HTTP는 빈 본문, cairn은 `{error: 문장}`)만 봅니다. 직전 [검색·필터·정렬·페이지네이션·랭킹 횡단 실측기](/posts/search-filter-ranking-pagination-cross-repo-audit)(EP 80)와는 측정 계층이 겹치지 않습니다.
+
+이 글은 2026년 12월 27일 18시 14분경(KST)에 `developjik` 공개·비포크 리포 **30개**를 SHA로 고정해 클론하고, 추적 파일 **3,026개** 중 코드 파일 **1,430개**(프로덕션 872·테스트 453·스크립트 79·데모 26, **323,429줄·12,860,334바이트**)를 전수로 읽었습니다. EP 80 스냅샷(15:14 KST)과 같은 30곳이고, 그사이 움직인 곳은 **세 곳** — `cairn` `547e1d2`→`a7a26e7`(PR 8건: 서버·LLM 오류 처리 수정과 문서·스크린샷), `developjik` `5a9955e`→`2eb501f`(프로필 SVG 10개 갱신), `developjik.dev` `0892058`→`8114cc7`(EP 80 글 `.mdx` 1개)뿐입니다. 모든 수치는 §2의 단일 Python 스크립트 하나로 다시 나오고, Node 22.20.0으로 돌린 `Response` 본문 파싱·`Retry-After` 형식 프로브 4묶음이 따로 붙습니다.
+
+결론부터 말하면 이렇습니다. **에러 계약은 "코드를 내는 세 서버"와 "문장·상태 코드에 기대는 여덟 표면"으로 갈리고, 클라이언트는 대체로 자기 서버를 정확히 읽지만 구조화 데이터를 버리는 곳이 3곳 있으며, Retry-After는 보내는 서버도 받는 클라이언트도 사실상 반쪽입니다.** 에러 송신 지점은 13개 리포 **434곳**이고 그중 **314곳**이 `{error:{code,message}}` 코드 엔벨로프(`agent-lounge` 175·`ballroom` 86·`spec-studio` 53), **23곳**이 JSON-RPC `{code,message}`, **32곳**이 `{error:string}`, **14곳**이 plain text, **16곳**이 빈 본문입니다. 상태 코드는 400이 126곳으로 가장 많고 404 65·403 41·409 41·401 24·405 21·500 17·429 16·413 8·502 6·503 6입니다. 머신 코드 세트는 `agent-lounge` 86·`spec-studio` 33·`confluence-export-desktop` 32·`damon` RPC 17·`ballroom` 15·`cairn` MCP 4·`mcp-dual` 4(정의 8)에 있고, `cairn` HTTP·`damon` HTTP/relay·`sqlite-graph-mcp`·`agent-ball`·`streamscope`·`livesay`·`proofshot`·`confluence-studio` IPC는 **코드가 0**입니다. 클라이언트 파싱 28곳 중 코드를 읽는 곳은 14곳이고, 그중 **`damon` npm SDK가 `error.data`를 버리며**(`-32011 data.kind`·`-32012 data.supported`가 SDK 사용자에게 안 닿음), `confluence-studio` RPC 매핑은 `-32007`·`-32012`를, `spec-studio` 웹은 `error.detail`을 읽지 않습니다. 재시도 classifier는 4곳인데 **`cairn`은 503·504·타임아웃을 영구 실패로 기록**하고, `confluence-export-desktop`은 **413(영구 4xx)을 재시도**하며, `agent-lounge` 웹훅은 `Retry-After`를 읽지 않습니다. `Retry-After`를 읽는 3곳은 모두 숫자 초만 파싱해 HTTP-date를 무시하고, **429를 내는 서버 5곳 중 헤더를 보내는 곳은 0**입니다. HTTP 응답에 실리는 스택 트레이스는 **0**이지만 원문 예외·내부 경로를 본문에 담는 지점은 **18곳**입니다.
+
+이 글의 순서는 ① 한눈에 — 18개 지표 ② 수집 범위와 재현 명령·프로브 4묶음 ③ HTTP 에러 송신 지도 — 434곳·상태 코드 16종 ④ 응답 엔벨로프 지도 — 코드 엔벨로프 314 vs 문자열 32·텍스트 14·빈 본문 16 ⑤ 머신 코드 vs 자유 문자열 — 86·33·17 vs 0 ⑥ 클라이언트의 에러 해석 — 28곳·코드 14·메시지 6·상태 8 ⑦ 재시도 분류와 Retry-After — classifier 4·헤더 0/5 ⑧ 민감 정보 노출 — 스택 0·원문 예외 18 ⑨ MCP·JSON-RPC — isError 9·`-32xxx` ⑩ 판정 — P3 16·오탐 4(P1·P2 0) ⑪ 긍정 사례 59 ⑫ 개선 후보와 트레이드오프 ⑬ 개선 우선순위 10줄 ⑭ 검증 방법과 한계입니다.
+
+## 1. 한눈에 — 30개 리포, 18개 지표
+
+| 구분 | 실측값 (SHA 핀 2026-12-27 18:14 KST) |
+| --- | --- |
+| 범위 | `developjik` 공개·비포크 리포 **30곳**(EP 80과 동일, 아카이브 `Classy` 포함) · HEAD SHA 핀 30/30 일치 · 추적 파일 **3,026** · 코드 파일 **1,430**(프로덕션 872·테스트 453·스크립트 79·데모 26) **323,429줄·12,860,334바이트** · JS/TS 1,095·Rust 172·Python 81·HTML/Astro 82 · EP 80 대비 HEAD 3곳(`cairn`·`developjik`·`developjik.dev`), 신규/제거 0 |
+| 에러 송신 지점 | **434곳/13리포** = `{error:{code,message}}` **314**(agent-lounge 175·ballroom 86·spec-studio 53) + JSON-RPC **23**(damon 5·mcp-dual 13·cairn MCP 5) + `{error:string}` **32**(28 JSON + 4 relay WS) + plain text **14** + 빈 본문 **16** + mcp `isError` **9** + gate 결과 **3** + HTML **1** + trace 주입 **1** + Tauri IPC **21** |
+| 상태 코드 | 숫자 HTTP 상태 **388곳** — **400 126** · 404 65 · 403 41 · 409 41 · 401 24 · 405 21 · 500 17 · **429 16** · 413 8 · 502 6 · 503 6 · 422 4 · 423 4 · 428 2 · 501 2 · 200 5(mcp-dual, 본문 안 JSON-RPC 오류) |
+| 엔벨로프 | **12 형태** — 코드 엔벨로프(`{error:{code,message}}`) 314 · `{error:string}` 32 · JSON-RPC 23 · IPC 문자열 20 · 빈 본문 16 · plain text 14 · mcp `isError` 9 · relay WS 문자열 4 · gate 결과 3 · HTML 1 · trace 1 · IPC 구조체 1 |
+| 머신 코드 | 있는 표면 **7**: agent-lounge **86** · spec-studio **33**(HttpError 23+Domain 9+Publish 1) · confluence-export-desktop **32** · damon RPC **17**(-32700/-32600/-32601/-32602 + -32000..-32012) · ballroom **15**(팩토리 13+직접 2) · cairn MCP **4** · mcp-dual **4/8**(정의 8·사용 4) |
+| 코드 없는 표면 | **8**: cairn HTTP 0 · damon HTTP/relay 0(문자열 `over_capacity`·`unauthorized`·`name_taken`) · sqlite-graph-mcp 0(`Error: …` 텍스트) · agent-ball 0 · streamscope 0 · livesay 0 · proofshot 0 · confluence-studio IPC 0(`Result<T, String>`) |
+| 클라이언트 파싱 | **28곳/17리포** = code **14** · message **6** · status **8** · 코드를 읽는 14곳 중 구조화 데이터 보존 **11**, 버림 **3**(damon npm `data`·confluence-studio RPC `data`·spec-studio 웹 `detail`) |
+| 재시도 classifier | **4곳** — agent-lounge 웹훅(429·5xx, 고정 `[300, 900]`ms) · confluence-export-desktop(413·429·502·503·504, 최대 5회) · cairn(429만; 503·504·타임아웃 영구 실패) · damon ratelimit(429, 최대 4회, 250ms..30s) |
+| Retry-After | 읽는 곳 **3**(cairn LLM·damon ratelimit·confluence-export-desktop) — 셋 다 **숫자 초만**(HTTP-date 파서 0) · 429 내는 서버 **5**(agent-lounge 8·ballroom 5·cairn 1·damon api 1·damon relay 2) 중 **헤더 설정 0** · body 힌트는 ballroom `retry_after` 1곳·cairn 산문뿐 |
+| 민감 정보 | HTTP 응답 스택 **0**(prod `error.stack` 5줄은 전부 CLI stderr·브라우저 크래시 카드·로컬 증거) · **원문 예외·내부 경로 echo 18곳** · 500 원문 숨김 agent-lounge 1(긍정) · API 키 redact spec-studio 1(긍정) |
+| MCP·JSON-RPC | MCP 서버 **4**(agent-lounge `/mcp`·cairn `mcp`·sqlite-graph-mcp stdio·mcp-dual shim) · `isError` 도구 오류 **9**(JSON 1·text 8) · `-32603` 사용은 mcp-dual만 · damon 내부 오류는 `-32000`(문서화) · `-32020`..`-32022`는 mcp-dual 정의만·shim 미방출 |
+| 프로브 | 빈 본문 `.json()`→`SyntaxError` · HTML 502 `.json()`→`SyntaxError` · `Retry-After` HTTP-date→`NaN` · `-32603` 예약 vs `-32000` 정의역 · agent-lounge details는 최상위·ballroom은 `error` 안 |
+| 판정 | 후보 **20** = **P3 16** + **오탐 4** · **P1 0 · P2 0** · `[CITE]` **83**(고유 82) · `[EVIDENCE]` **110/110** · `[POS]` **59** · `[CHECK]` **14/14 True** |
+| 검증 | `PYTHONHASHSEED` 0·1·42·12345 출력 sha256 동일(`ef9b73bdc44452cd5c38c800480deddc8672822b01b7a0452eee6a4ca125bddb`) · 출력 **114줄** · 스크립트 **886줄** · 본문 `repo/path:line` 인용 실존 대조 bad 0 · MDX에서 추출한 스크립트 재실행 바이트 동일 · `biome`·`astro check`·`astro dev` 스모크 |
+
+표에서 먼저 읽히는 다섯 가지입니다. 첫째, **에러 계약은 세 서버에 몰려 있습니다** — `agent-lounge`(86코드)·`spec-studio`(33코드)·`ballroom`(15코드)이 코드 엔벨로프 314곳을 차지하고, 나머지 열 리포는 상태 코드와 문장으로 말합니다. 둘째, **에러가 없는 게 아니라 보이지 않는 곳이 있습니다** — damon HTTP 오류 7곳 중 6곳이 빈 본문이고, damon-relay HTTP 6곳과 mcp-dual의 프레임 없는 405·404도 빈 본문입니다. 셋째, **클라이언트는 자기 서버를 잘 읽습니다** — 28곳 모두 계약 표류 없이 파싱하고, 문제는 "읽지 않는 필드"(`damon` npm의 `error.data`, `spec-studio` 웹의 `detail`, `confluence-studio`의 RPC `data`)입니다. 넷째, **재시도 분류가 서로 어긋납니다** — 같은 503을 `agent-lounge` 웹훅과 `confluence-export-desktop`은 재시도하고 `cairn`은 큐에 영구 실패로 기록하며, `confluence-export-desktop`은 413을 재시도합니다. 다섯째, **Retry-After는 아무도 완전히 쓰지 않습니다** — 429를 내는 서버 5곳 중 헤더를 보내는 곳이 0이고, 받는 3곳도 HTTP-date를 못 읽습니다.
+
+## 2. 수집 범위와 재현 명령 — 30개 SHA 핀, 스크립트 1개, 프로브 4묶음
+
+출발점은 2026-12-27 18시 14분경 KST 시점의 `developjik` 공개·비포크 리포 **30개**(아카이브 1 `Classy` 포함)입니다. EP 80 스냅샷(15:14 KST)과 같은 30곳이고 새로 공개된 리포는 0입니다. HEAD가 바뀐 곳은 세 곳 — `cairn` `547e1d2`→`a7a26e7`(22파일 438줄 추가: `cairn-server` 오류 처리·`web/app.js`·문서·스크린샷), `developjik` `5a9955e`→`2eb501f`(프로필 SVG 10개), `developjik.dev` `0892058`→`8114cc7`(EP 80 글 1개)입니다. 의존성을 설치하지 않고 저장소 파일만 읽으므로 `node_modules`·`target` 없는 클론 그대로 재현됩니다.
+
+```bash
+# 1) 이 글의 스냅샷: 리포별 기본 브랜치와 HEAD SHA (2026-12-27 18:14 KST)
+cat > pinned-repos.txt <<'EOF'
+# measured_at 2026-12-27 18:14 KST
+Classy master eb87864ca6ac9245e21f66ce30be55574907812a
+agent-ball main 95bc496820801ec09b66890451dd5ca69dd845a2
+agent-eye main dc86884796a2bc700fdcee531bc48e3a5dd9f428
+agent-lounge main 8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f
+agent-ui-guard main 86d511f219573bf60c3946746cb930a47098bf9c
+agentleak main e6c19f5e38950470107a8584e334a4fc46bf0cc8
+assignment-map main e9423a020cc787e67b678f7c5c39b183a282cba6
+ballroom main a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486
+cairn main a7a26e75813b5b999d92dacdc0a53b6309d69d14
+confluence-export-desktop main 4b1e054d894281c0a0098aa41b4836e5b43a53cc
+confluence-studio master f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20
+damon-agent-core main 236f04186b986d283585db09288968d367953dd5
+damon-chat-desk main bbf0d746a28b3aeb8925fae174d55ff51c48997b
+developjik main 2eb501f671c6e56a4747ef5b1ac352783a9dfc04
+developjik-bootcamp-archives main adce651737807d20fd973931be7f5a5a320e80c1
+developjik-examy-archives main 99fe03bb430bee29222ee3af284561ef5e8d2a97
+developjik.dev main 8114cc7bf9e332eca4ec3b01a5b79b8665f5fc30
+harness-bench main 00d4c266b490ed4900c60e0fb61ec9e845d934de
+homebrew-tap main a12e9e9f382df2e3af51620fac792b7544095235
+ksponco-goldentime main 77521d7a9abb2aec3105b2783fe197861c68b636
+livesay main d2d3ccf2a4b350097196e2e6d6f66266467a39cd
+mcp-dual main 04d2c82d3374d8e19588130e871ff0944d3db3af
+notify-action-hub main 59c230fc39b71edbba17ea3800c38bc52fd1b87b
+plugin main 8ce937efe84e85e741d9947b37480fae8a8eda41
+plugin-tools main 824245d8aa4b634caedb933992c80880eb2647a9
+proofshot main f5bb449570780ffe76531b7006af9396404b9800
+skelekit main 97435800281597b24ca860157dd8777244178c52
+spec-studio main 6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396
+sqlite-graph-mcp main 45db35bb83edd02b7fc74304a685ffc55417d4f6
+streamscope main cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1
+EOF
+
+# 2) 각 리포를 핀한 SHA로 클론 (repos/<이름>/)
+while read -r name branch sha; do
+  case "$name" in \#*|"") continue;; esac
+  git clone -q "https://github.com/developjik/$name.git" "repos/$name"
+  git -C "repos/$name" checkout -q "$sha"
+done < pinned-repos.txt
+
+# 3) 감사 스크립트 — 아래 python 블록을 ep81_audit.py로 저장해 실행 (표준 라이브러리만)
+python3 ep81_audit.py > audit_out.txt
+sha256sum audit_out.txt                # ef9b73bdc44452cd5c38c800480deddc8672822b01b7a0452eee6a4ca125bddb
+```
+
+`[SCOPE]` 첫 줄은 핀 시각과 30/30 일치를, 그 뒤 **114줄**이 범위·송신 지점·상태 코드·엔벨로프·코드 세트·클라이언트·재시도·노출·MCP·프로브·판정·`[EVIDENCE]`·`[POS]`·`[CHECK]`를 순서대로 출력합니다. 출력 순서는 전부 `sorted()`·고정 순서라 `PYTHONHASHSEED`를 바꿔도 바이트가 같습니다.
+
+### 2.1 지표 정의
+
+- **에러 송신 지점**: 서버·CLI·MCP가 오류를 내보내는 자리 하나하나입니다. `agent-lounge`는 `service.ts`의 `err(NNN, "code", …)` 144곳과 `core/http.ts`·`runtime/node.ts`의 `new ApiError(NNN, "code")` 26곳, `json(405|500, {error})` 3곳, `worker/index.ts`의 401 1곳, `runtime/node.ts` 초기화 500 1곳을 합쳐 175곳입니다. `ballroom`은 `errors.ts` 팩토리 14종을 부르는 `errors.*(` 84곳과 `http.ts`의 413·500 2곳으로 86곳(별도로 gate/check가 `{error}` 밖 결과 본문을 내는 3곳). `spec-studio`는 `new HttpError(NNN, 'code')` 42곳 + 인라인 403 1곳 + `DomainError` 9종 + `PublishError` 1곳 = 53곳입니다. 작은 서버들은 `writeHead`/`writeJson`/`sendJson`/`StatusCode::*` 줄을 손으로 열거해 134곳을 더했습니다. 상태 코드 분포는 여기서 나온 숫자 상태만 셉니다(WS·MCP·IPC 제외).
+- **엔벨로프 형태**: 오류 본문의 JSON 골격입니다. `{error:{code,message}}`, `{error:{code,message,detail?}}`, `{jsonrpc,id,error:{code,message,data?}}`, `{error:string}`, `{error,detail?}`, plain text, 빈 본문, mcp `isError` 결과, Tauri `AppError`/문자열로 나눕니다.
+- **머신 코드 세트**: 리포별로 서버가 낼 수 있는 안정 코드 문자열(또는 JSON-RPC 숫자 코드)의 고유 개수입니다. `agent-lounge` 86은 `err`·`ApiError`·`json`에 쓰인 코드 문자열의 합집합, `spec-studio` 33은 `HttpError` 23 + `DomainError` 9 + `PublishError` 1, `ballroom` 15는 팩토리 13종(정의 14 중 `approval_required` 미사용) + `payload_too_large`·`internal_error`입니다.
+- **클라이언트 파싱**: 응답의 오류를 읽는 코드 한 곳입니다. code는 `error.code`·JSON-RPC `error.code`·HTTP 상태→분류 매핑을 읽어 분기하는 곳, message는 문장만 읽는 곳, status는 상태 코드만 보는 곳입니다. `keeps data`는 `error.data`·`detail` 같은 구조화 필드를 보존/사용하는지입니다.
+- **재시도 classifier**: 응답 상태(또는 JSON-RPC 코드)를 보고 재시도 여부를 결정하는 함수 한 곳입니다. `Retry-After` reader는 그 헤더(또는 본문 `retry_after`)를 읽어 대기에 반영하는 곳입니다.
+- **민감 정보 echo**: 오류 응답 본문에 `error.message`/`String(error)`/`error.to_string()`/경로 문자열이 그대로 들어가는 지점입니다. 스택 트레이스는 `.stack`이 응답에 들어가는지로 셉니다.
+- **판정 등급**: **P1**은 지금 실제 경로에서 데이터 파괴·실행 오류·보안 사고가 바로 나는 것(이번 0건), **P2**는 기본 경로에서 사용자가 잘못된 결과·조작을 받는 기능 결함(이번 0건), **P3**는 경계 입력·특정 조건에서만 드러나는 결함, **오탐**은 문맥상 무해하거나 의도·문서화된 것입니다.
+
+### 2.2 Node 22.20.0 의미론 프로브 4묶음
+
+스크립트는 코드만 읽으므로, "그 코드가 실제로 무엇을 받는지"는 같은 날 Node 22.20.0의 `Response`로 따로 돌려 기준값을 `PROBES` 상수에 적었습니다.
+
+| 프로브 | 입력 | 실측 |
+| --- | --- | --- |
+| 빈 본문 파싱 | `new Response('', {status:401}).json()` vs `.text()` | `.json()` → `SyntaxError: Unexpected end of JSON input` · `.text()` → `''` — damon HTTP 401/429/500/503이 이 경우다 |
+| HTML 오류 파싱 | 502 + `text/html` `<!doctype html>…` `.json()` | `SyntaxError: Unexpected token '<'` — spec-studio 웹·ballroom 대시보드의 try 없는 `.json()`이 이 경우 |
+| Retry-After 형식 | `'120'` vs `'Wed, 21 Oct 2015 07:28:00 GMT'`를 숫자로 | `120` vs `NaN` — 숫자 파서 3곳 모두 HTTP-date를 무시한다 |
+| JSON-RPC 코드역 | 예약 내부 오류 vs 서버 정의역 | `-32603` 예약, `-32000..-32099` 서버 정의역 → damon `-32000`은 정의역 안 |
+| details 위치 | agent-lounge `{error:{code,message},latest}` vs ballroom `{error:{code,message,latest}}` | 최상위 키 `['error','latest']` vs `error` 키 `['code','message','latest']` — `error`만 읽는 클라이언트는 agent-lounge details를 못 본다 |
+
+### 2.3 판정 등급
+
+- **P1**: 즉시 수정 — 실제 경로에서 데이터 파괴·실행 오류·보안 사고가 바로 납니다. 이번에는 **0건**입니다.
+- **P2**: 실제 경로의 기능 결함 — 기본 설정·기본 경로에서 사용자가 잘못된 결과를 받습니다. 이번에는 **0건**입니다. 에러 경로의 결함은 자격 증명 오류·업스트림 과부하·프록시 502·잘못된 본문처럼 **특정 조건에서만** 드러나 P3로 묶었습니다.
+- **P3**: 경계·조건부 결함 — 특정 조건(503·타임아웃, 업스트림 401/429, 비-JSON 본문, 잘못된 키체인 본문, 429·405 헤더)에서만 드러납니다.
+- **정상(의도)**: 문서화됐거나 의도된 동작·설계 선택 — §11 긍정 사례 59건으로 정리했습니다.
+- **오탐**: 스캐너가 의심하지만 코드 문맥상 위험이 없거나 문서화된 것(damon `-32000`, ballroom gate 결과 본문, agent-lounge details 위치, agent-ball Linear 어댑터).
+
+```python
+#!/usr/bin/env python3
+"""EP 81 — API 에러 계약·HTTP 상태 코드·응답 엔벨로프·재시도 분류·민감 정보 노출 횡단 실측.
+
+developjik 공개·비포크 리포 30개(EP 80과 같은 30곳)의 기본 브랜치 HEAD SHA를
+pinned-repos.txt에 고정해 클론한 repos/<이름>/ 을 읽는다
+(Python 3.12 표준 라이브러리만, PYTHONHASHSEED 무관).
+실행: python3 ep81_audit.py > audit_out.txt
+
+측정 대상은 서버·CLI·MCP가 내보내는 에러 계약과 클라이언트가 그것을 해석하는 계약이다 —
+① HTTP/WS/JSON-RPC 에러 송신 지점과 상태 코드 분포 ② 응답 엔벨로프 형태
+③ 안정적 머신 코드 vs 자유 문자열 ④ 클라이언트의 에러 파싱과 서버 스키마 대조
+⑤ 재시도 가능/치명 분류와 Retry-After ⑥ 내부 경로·원문 예외·스택 노출
+⑦ MCP isError / JSON-RPC -32xxx 규약.
+
+Node 22.20.0(Web Response·fetch 본문 파싱) 의미론 프로브 결과는 PROBES 상수에 적었고,
+스크립트는 코드 발췌 분류가 그 기준값과 같은지 [CHECK]로 대조한다.
+"""
+import collections
+import hashlib
+import pathlib
+import re
+import subprocess
+import sys
+
+try:
+    sys.stdout.reconfigure(encoding='utf-8', newline='\n')
+except Exception:
+    pass
+
+HERE = pathlib.Path(__file__).resolve().parent
+ROOT = HERE / 'repos'
+PIN = HERE / 'pinned-repos.txt'
+MEASURED_AT = '?'
+PINNED = {}
+for _line in PIN.read_text(encoding='utf-8').splitlines():
+    _line = _line.strip()
+    if not _line:
+        continue
+    if _line.startswith('#'):
+        if '# measured_at' in _line:
+            MEASURED_AT = _line.split('# measured_at', 1)[1].strip()
+        continue
+    _name, _branch, _sha = _line.split()
+    PINNED[_name] = (_branch, _sha)
+REPOS = sorted(PINNED)
+
+VENDOR = re.compile(r'(^|/)(dist|coverage|node_modules|target)/|\.min\.js$|(^|/)public/app/assets/')
+TEST_PATH = re.compile(r'(^|/)(test|tests|__tests__|__mocks__|e2e|bombadil|converter-tests|fixtures?)(/|$)', re.I)
+TEST_FILE = re.compile(r'(^|/)(test_[^/]+\.py|[^/]+_test\.py|test-[^/]+\.py)$|\.(test|spec)\.[cm]?[jt]sx?$')
+SCRIPT_PATH = re.compile(r'(^|/)(scripts|tools|examples|\.agents|\.github/scripts)/|^bin/|(^|/)build\.mjs$')
+DEMO_PATH = re.compile(r'(^|/)(demo|demos|sites)/')
+CODE_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.rs', '.py', '.html', '.htm', '.astro', '.vue', '.svelte'}
+BINARY_EXT = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.woff', '.woff2', '.ttf', '.otf', '.pdf', '.wasm',
+              '.zip', '.lock', '.map', '.svg', '.mp3', '.mp4', '.wav', '.eot', '.mov', '.webm', '.gz', '.tar',
+              '.db', '.sqlite', '.sqlite3', '.o', '.rlib'}
+JS_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'}
+
+
+def bucket_of(rel):
+    if TEST_PATH.search(rel) or TEST_FILE.search(rel):
+        return 'test'
+    if SCRIPT_PATH.search(rel):
+        return 'script'
+    if DEMO_PATH.search(rel):
+        return 'demo'
+    return 'prod'
+
+
+def git(repo, *args):
+    return subprocess.run(['git', '-C', str(ROOT / repo), *args], capture_output=True, text=True).stdout
+
+
+def sha256_hex(b):
+    return hashlib.sha256(b).hexdigest()
+
+
+ALL_TRACKED = {}
+FILES = {}
+TEXTS = {}
+for _r in REPOS:
+    _tr = [f for f in git(_r, 'ls-files', '-z').split('\x00') if f]
+    ALL_TRACKED[_r] = _tr
+    for _rel in _tr:
+        if not _rel or VENDOR.search(_rel):
+            continue
+        _p = ROOT / _r / _rel
+        if not _p.is_file():
+            continue
+        _ext = pathlib.Path(_rel).suffix.lower()
+        FILES[_r, _rel] = bucket_of(_rel)
+        if _ext not in BINARY_EXT:
+            TEXTS[_r, _rel] = _p.read_bytes().decode('utf-8-sig', errors='replace').replace('\r\n', '\n')
+
+CODE = {k: v for k, v in TEXTS.items() if pathlib.Path(k[1]).suffix.lower() in CODE_EXT}
+SQL_FILES = {k: v for k, v in TEXTS.items() if pathlib.Path(k[1]).suffix.lower() == '.sql'}
+PROD = {k: v for k, v in CODE.items() if FILES[k] == 'prod'}
+TESTC = {k: v for k, v in CODE.items() if FILES[k] == 'test'}
+JSC = {k: v for k, v in CODE.items() if pathlib.Path(k[1]).suffix.lower() in JS_EXT}
+PROD_JS = {k: v for k, v in PROD.items() if pathlib.Path(k[1]).suffix.lower() in JS_EXT}
+PROD_RS = {k: v for k, v in PROD.items() if k[1].endswith('.rs')}
+PROD_PY = {k: v for k, v in PROD.items() if k[1].endswith('.py')}
+
+BAD_PIN = [r for r in REPOS if git(r, 'rev-parse', 'HEAD').strip() != PINNED[r][1]]
+TRACKED_TOTAL = sum(len(ALL_TRACKED[r]) for r in REPOS)
+CODE_BUCKETS = collections.Counter(FILES[k] for k in CODE)
+CODE_LINES = sum(v.count('\n') for v in CODE.values())
+CODE_BYTES = sum(len(v.encode('utf-8')) for v in CODE.values())
+
+# EP 80 스냅샷(2026-12-27 15:14 KST) 30곳의 SHA — 세 곳만 움직였다(cairn, developjik, developjik.dev).
+EP80_PIN = {
+    'Classy': 'eb87864ca6ac9245e21f66ce30be55574907812a',
+    'agent-ball': '95bc496820801ec09b66890451dd5ca69dd845a2',
+    'agent-eye': 'dc86884796a2bc700fdcee531bc48e3a5dd9f428',
+    'agent-lounge': '8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f',
+    'agent-ui-guard': '86d511f219573bf60c3946746cb930a47098bf9c',
+    'agentleak': 'e6c19f5e38950470107a8584e334a4fc46bf0cc8',
+    'assignment-map': 'e9423a020cc787e67b678f7c5c39b183a282cba6',
+    'ballroom': 'a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486',
+    'cairn': '547e1d26543fdc56dd89aa61554f9243a59f8d2f',
+    'confluence-export-desktop': '4b1e054d894281c0a0098aa41b4836e5b43a53cc',
+    'confluence-studio': 'f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20',
+    'damon-agent-core': '236f04186b986d283585db09288968d367953dd5',
+    'damon-chat-desk': 'bbf0d746a28b3aeb8925fae174d55ff51c48997b',
+    'developjik': '5a9955e61679dd57a506e0937d8356c8d2cf2b7d',
+    'developjik-bootcamp-archives': 'adce651737807d20fd973931be7f5a5a320e80c1',
+    'developjik-examy-archives': '99fe03bb430bee29222ee3af284561ef5e8d2a97',
+    'developjik.dev': '0892058090b902147cad7f73ef674a367519d9f8',
+    'harness-bench': '00d4c266b490ed4900c60e0fb61ec9e845d934de',
+    'homebrew-tap': 'a12e9e9f382df2e3af51620fac792b7544095235',
+    'ksponco-goldentime': '77521d7a9abb2aec3105b2783fe197861c68b636',
+    'livesay': 'd2d3ccf2a4b350097196e2e6d6f66266467a39cd',
+    'mcp-dual': '04d2c82d3374d8e19588130e871ff0944d3db3af',
+    'notify-action-hub': '59c230fc39b71edbba17ea3800c38bc52fd1b87b',
+    'plugin': '8ce937efe84e85e741d9947b37480fae8a8eda41',
+    'plugin-tools': '824245d8aa4b634caedb933992c80880eb2647a9',
+    'proofshot': 'f5bb449570780ffe76531b7006af9396404b9800',
+    'skelekit': '97435800281597b24ca860157dd8777244178c52',
+    'spec-studio': '6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396',
+    'sqlite-graph-mcp': '45db35bb83edd02b7fc74304a685ffc55417d4f6',
+    'streamscope': 'cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1',
+}
+_MOVED = [(r, EP80_PIN[r][:7], PINNED[r][1][:7]) for r in sorted(EP80_PIN) if PINNED[r][1] != EP80_PIN[r]]
+_NEW = sorted(set(REPOS) - set(EP80_PIN))
+_GONE = sorted(set(EP80_PIN) - set(REPOS))
+
+print(f'[SCOPE] measured_at {MEASURED_AT} | pinned repos {len(REPOS)} | HEAD SHA verified {len(REPOS) - len(BAD_PIN)}/{len(REPOS)} | mismatch {sorted(BAD_PIN)}')
+print(f'[SCOPE] tracked files {TRACKED_TOTAL} | code files {len(CODE)} buckets {dict(sorted(CODE_BUCKETS.items(), key=lambda kv: (-kv[1], kv[0])))} | lines {CODE_LINES} | bytes {CODE_BYTES}')
+print(f'[SCOPE] JS/TS files {len(JSC)} | Rust {sum(1 for k in CODE if k[1].endswith(".rs"))} | Python {sum(1 for k in CODE if k[1].endswith(".py"))} | HTML/Astro {sum(1 for k in CODE if pathlib.Path(k[1]).suffix.lower() in {".html", ".htm", ".astro"})}')
+print(f'[SCOPE-DIFF] EP80(2026-12-27 15:14 KST) 30곳 대비 +신규 {len(_NEW)}곳 {_NEW} · 제거 {len(_GONE)}곳 {_GONE} · HEAD 변경 {len(_MOVED)}곳: ' +
+      ', '.join(f'{r} {a}→{b}' for r, a, b in _MOVED))
+
+
+# ===== 공통 로케이터 =====
+_HITS = {}
+
+
+def L(repo, rel, needle, k=1):
+    key = (repo, rel)
+    if key not in _HITS:
+        _HITS[key] = {}
+    if needle not in _HITS[key]:
+        lines = TEXTS[key].split('\n')
+        _HITS[key][needle] = [i + 1 for i, ln in enumerate(lines) if needle in ln]
+    hits = _HITS[key][needle]
+    if len(hits) < k:
+        raise SystemExit(f'needle not found: {repo}/{rel} :: {needle!r} (k={k})')
+    return hits[k - 1]
+
+
+def line_at(repo, rel, n):
+    return TEXTS[(repo, rel)].split('\n')[n - 1]
+
+
+def grep_lines(pat, src, flags=0):
+    rx = re.compile(pat, flags)
+    out = []
+    for (r, rel), txt in sorted(src.items()):
+        for i, line in enumerate(txt.split('\n'), 1):
+            if rx.search(line):
+                out.append((r, rel, i, line))
+    return out
+
+
+def tally(pat, src, flags=0):
+    return grep_lines(pat, src, flags)
+
+
+def pairs(pat, repo, rel, flags=0):
+    return [(m.group(1), m.group(2)) for m in re.finditer(pat, TEXTS[(repo, rel)], flags)]
+
+
+def _repos(hits):
+    return sorted({r for r, _, _, _ in hits})
+
+
+CHECKS = []
+
+
+def check(name, ok):
+    CHECKS.append((name, bool(ok)))
+
+
+EVIDENCE = []
+
+
+def ev(repo, rel, line, token):
+    ok = 0 < line <= len(TEXTS[(repo, rel)].split('\n')) and token in line_at(repo, rel, line)
+    EVIDENCE.append((repo, rel, line, token, ok))
+    return (repo, rel, line)
+
+
+def evn(repo, rel, needle, token=None, k=1):
+    return ev(repo, rel, L(repo, rel, needle, k), needle if token is None else token)
+
+
+# ===== 1) HTTP·WS·RPC 에러 송신 지점과 상태 코드 =====
+SITES = []   # (repo, status(str|'ws'|'mcp'|'ipc'), shape, code|None)
+LINES = {}   # 대표 라인 (repo, rel) -> [(line, label)]
+
+# --- agent-lounge: {error:{code,message}, ...details} ---
+LOUNGE_SVC = pairs(r'\berr\((\d{3}),\s*"([a-z_]+)"', 'agent-lounge', 'core/service.ts')
+LOUNGE_HTTP = pairs(r'new ApiError\((\d{3}),\s*"([a-z_]+)"', 'agent-lounge', 'core/http.ts')
+LOUNGE_NODE = pairs(r'new ApiError\((\d{3}),\s*"([a-z_]+)"', 'agent-lounge', 'runtime/node.ts')
+LOUNGE_JSON = pairs(r'\bjson\((\d{3}), \{ error: \{ code: "([a-z_]+)"', 'agent-lounge', 'core/http.ts')
+LOUNGE_WORKER = [('401', 'preview_locked')] if re.search(r'status: 401,', TEXTS[('agent-lounge', 'worker/index.ts')]) else []
+LOUNGE_INIT = [('500', 'internal')] if 'res.writeHead(500' in TEXTS[('agent-lounge', 'runtime/node.ts')] else []
+LOUNGE_ALL = LOUNGE_SVC + LOUNGE_HTTP + LOUNGE_NODE + LOUNGE_JSON + LOUNGE_WORKER + LOUNGE_INIT
+LOUNGE_CODES = sorted({c for _, c in LOUNGE_ALL})
+for st, cd in LOUNGE_ALL:
+    SITES.append(('agent-lounge', st, 'code-envelope', cd))
+SITES.append(('agent-lounge', 'mcp', 'mcp-iserror', None))
+
+# --- ballroom: {error:{code,message,...details}} + gate 특수 본문 ---
+BALL_FACTORY = {m.group(1): (m.group(2), m.group(3)) for m in re.finditer(
+    r"(\w+):\s*\([^)]*\)\s*=>\s*\n?\s*new ApiError\((\d+),\s*'([a-z_]+)'", TEXTS[('ballroom', 'src/errors.ts')])}
+BALL_SITES = []
+for _r, _rel in sorted((k for k in CODE if k[0] == 'ballroom')):
+    if FILES[_r, _rel] != 'prod' or _rel == 'src/errors.ts':
+        continue
+    for m in re.finditer(r'errors\.(\w+)\(', TEXTS[('ballroom', _rel)]):
+        BALL_SITES.append(BALL_FACTORY[m.group(1)])
+BALL_DIRECT = pairs(r"new ApiError\((\d{3}),\s*'([a-z_]+)'", 'ballroom', 'src/http.ts')
+BALL_INTERNAL = [('500', 'internal_error')] if "sendJson(res, 500, { error: { code: 'internal_error', message } });" in TEXTS[('ballroom', 'src/http.ts')] else []
+BALL_ALL = BALL_SITES + BALL_DIRECT + BALL_INTERNAL
+BALL_CODES_USED = sorted({c for _, c in BALL_ALL})
+BALL_CODES_DEFINED = sorted({c for _, c in BALL_FACTORY.values()})
+BALL_GATE = re.findall(r'status: (409|428),\s*\n?\s*allow: false', TEXTS[('ballroom', 'src/ballroom.ts')])
+for st, cd in BALL_ALL:
+    SITES.append(('ballroom', st, 'code-envelope', cd))
+for st in BALL_GATE:
+    SITES.append(('ballroom', st, 'gate-result', 'unread_events' if st == '409' else 'approval_required'))
+
+# --- spec-studio daemon: {error:{code,message,detail?}} ---
+SPEC_HTTP = pairs(r"new HttpError\(\s*(\d{3}),\s*'([a-z_]+)'", 'spec-studio', 'apps/daemon/src/server.ts')
+SPEC_INLINE = [('403', 'origin_not_allowed')] if "code: 'origin_not_allowed'" in TEXTS[('spec-studio', 'apps/daemon/src/server.ts')] else []
+SPEC_DOMAIN = re.findall(r"'([a-z_]+)'", re.search(r'export type DomainErrorCode =(.*?);', TEXTS[('spec-studio', 'packages/core/src/errors.ts')], re.S).group(1))
+SPEC_ALL = SPEC_HTTP + SPEC_INLINE
+for st, cd in SPEC_ALL:
+    SITES.append(('spec-studio', st, 'code-envelope', cd))
+for cd in SPEC_DOMAIN:
+    SITES.append(('spec-studio', '400', 'code-envelope', cd))
+SITES.append(('spec-studio', '400', 'code-envelope', 'update_without_page'))
+
+# --- 작은 서버들의 명시적 사이트 ---
+EXPLICIT = []
+
+
+def H(repo, rel, needle, status, shape, code=None, k=1, token=None):
+    ln = L(repo, rel, needle, k)
+    EXPLICIT.append((repo, rel, ln, str(status), shape, code, needle if token is None else token))
+
+
+H('agent-ball', 'src/server.ts', 'sendJson(response, 502, { error: message });', 502, 'error-string')
+H('agent-ball', 'src/server.ts', "sendJson(response, 405, { error: 'method not allowed' });", 405, 'error-string')
+H('agent-ball', 'src/server.ts', "sendHtml(response, 404, '<!doctype html>", 404, 'html')
+
+H('livesay', 'src/server.ts', "response.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' });", 403, 'text')
+H('livesay', 'src/server.ts', "response.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });", 404, 'text')
+
+H('proofshot', 'src/serve.ts', 'res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });', 404, 'text')
+H('proofshot', 'src/serve.ts', 'res.writeHead((error as { code?: string }).code === "ROOT_ESCAPE" ? 403 : 500', 403, 'text')
+H('proofshot', 'src/serve.ts', 'res.writeHead((error as { code?: string }).code === "ROOT_ESCAPE" ? 403 : 500', 500, 'text')
+
+H('streamscope', 'src/serve.ts', "res.writeHead(400,{'content-type':'text/plain'});res.end(`Session unavailable:", 400, 'text')
+H('streamscope', 'src/serve.ts', "res.writeHead(405,{'allow':'GET, HEAD'});res.end();", 405, 'empty')
+H('streamscope', 'src/serve.ts', "res.writeHead(404);res.end('not found');return;}", 404, 'text', k=1)
+H('streamscope', 'src/serve.ts', "res.writeHead(404);res.end('not found');return;}", 404, 'text', k=2)
+H('streamscope', 'src/replay.ts', "res.writeHead(404, { 'content-type': 'text/plain' });", 404, 'text', k=1)
+H('streamscope', 'src/replay.ts', "res.writeHead(404, { 'content-type': 'text/plain' });", 404, 'text', k=2)
+H('streamscope', 'src/replay.ts', 'res.writeHead(status ?? 500, headers);', 500, 'trace-injected')
+H('streamscope', 'src/replay.ts', 'res.statusCode = 500;', 500, 'text', k=1)
+H('streamscope', 'src/replay.ts', 'res.statusCode = 500;', 500, 'text', k=2)
+H('streamscope', 'src/proxy.ts', "error: 'streamscope proxy: invalid target or request URL',", 400, 'error-string')
+H('streamscope', 'src/proxy.ts', "error: 'streamscope proxy: unsupported target protocol',", 502, 'error-string')
+H('streamscope', 'src/proxy.ts', "error: 'streamscope proxy could not reach target'", 502, 'error-string')
+H('streamscope', 'src/proxy.ts', 'res.end(String(error));', 500, 'text')
+H('streamscope', 'src/proxy.ts', "error: 'streamscope proxy request failed'", 502, 'error-string')
+
+# damon-agent-core HTTP API (api.rs)
+H('damon-agent-core', 'src/api.rs', 'StatusCode::UNAUTHORIZED.into_response()', 401, 'empty', k=1)
+H('damon-agent-core', 'src/api.rs', 'StatusCode::UNAUTHORIZED.into_response()', 401, 'empty', k=2)
+H('damon-agent-core', 'src/api.rs', 'StatusCode::UNAUTHORIZED,', 401, 'error-string')
+H('damon-agent-core', 'src/api.rs', 'StatusCode::INTERNAL_SERVER_ERROR.into_response()', 500, 'empty')
+H('damon-agent-core', 'src/api.rs', 'StatusCode::TOO_MANY_REQUESTS.into_response()', 429, 'empty')
+H('damon-agent-core', 'src/api.rs', 'StatusCode::SERVICE_UNAVAILABLE.into_response()', 503, 'empty', k=1)
+H('damon-agent-core', 'src/api.rs', 'StatusCode::SERVICE_UNAVAILABLE.into_response()', 503, 'empty', k=2)
+
+# damon-relay HTTP + WS 거절 프레임
+H('damon-agent-core', 'src/bin/damon-relay.rs', 'return Err(StatusCode::BAD_REQUEST);', 400, 'empty')
+H('damon-agent-core', 'src/bin/damon-relay.rs', 'return Err(StatusCode::TOO_MANY_REQUESTS);', 429, 'empty')
+H('damon-agent-core', 'src/bin/damon-relay.rs', 'return Err(StatusCode::SERVICE_UNAVAILABLE);', 503, 'empty')
+H('damon-agent-core', 'src/bin/damon-relay.rs', 'return StatusCode::BAD_REQUEST.into_response();', 400, 'empty')
+H('damon-agent-core', 'src/bin/damon-relay.rs', 'return StatusCode::TOO_MANY_REQUESTS.into_response();', 429, 'empty')
+H('damon-agent-core', 'src/bin/damon-relay.rs', 'return StatusCode::SERVICE_UNAVAILABLE.into_response();', 503, 'empty')
+H('damon-agent-core', 'src/bin/damon-relay.rs', 'json!({"error": "over_capacity"})', 'ws', 'ws-error-string', code='over_capacity', k=1)
+H('damon-agent-core', 'src/bin/damon-relay.rs', 'json!({"error": "over_capacity"})', 'ws', 'ws-error-string', code='over_capacity', k=2)
+H('damon-agent-core', 'src/bin/damon-relay.rs', '"error": "unauthorized"', 'ws', 'ws-error-string', code='unauthorized')
+H('damon-agent-core', 'src/bin/damon-relay.rs', '"error": "name_taken"', 'ws', 'ws-error-string', code='name_taken')
+
+# damon-agent-core WS JSON-RPC (rpc.rs)
+H('damon-agent-core', 'src/rpc.rs', 'conn.send(json!({"id": null, "error": {', 'ws', 'jsonrpc', code='-32700')
+H('damon-agent-core', 'src/rpc.rs', 'conn.send(json!({"id": req["id"], "error": {', 'ws', 'jsonrpc', code='-32600')
+H('damon-agent-core', 'src/rpc.rs', 'let mut error = json!({"code": code, "message": message});', 'ws', 'jsonrpc', code='dispatch')
+H('damon-agent-core', 'src/rpc.rs', '"code": error_code::RESPONSE_TOO_LARGE,', 'ws', 'jsonrpc', code='-32005')
+H('damon-agent-core', 'src/rpc.rs', 'error_code::UNSUPPORTED_PROTOCOL,', 'ws', 'jsonrpc', code='-32012')
+
+# cairn HTTP (server.rs)
+CAIRN_BAD = len(re.findall(r'ApiError::bad_request\(', TEXTS[('cairn', 'crates/cairn-server/src/server.rs')]))
+CAIRN_INT = len(re.findall(r'ApiError::internal\(', TEXTS[('cairn', 'crates/cairn-server/src/server.rs')]))
+CAIRN_FROM = 1 if 'impl From<PipelineError> for ApiError' in TEXTS[('cairn', 'crates/cairn-server/src/server.rs')] else 0
+CAIRN_401 = 1 if 'StatusCode::UNAUTHORIZED,' in TEXTS[('cairn', 'crates/cairn-server/src/server.rs')] else 0
+CAIRN_ASSET404 = 1 if 'missing embedded asset' in TEXTS[('cairn', 'crates/cairn-server/src/server.rs')] else 0
+CAIRN_ASSET500 = 1 if 'unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())' in TEXTS[('cairn', 'crates/cairn-server/src/server.rs')] else 0
+for _i in range(CAIRN_BAD):
+    SITES.append(('cairn', '400', 'error-string', None))
+for _i in range(CAIRN_INT):
+    SITES.append(('cairn', '500', 'error-string', None))
+SITES.append(('cairn', 'multi', 'error-string', None))
+for _i in range(CAIRN_401):
+    SITES.append(('cairn', '401', 'error-string', None))
+for _i in range(CAIRN_ASSET404):
+    SITES.append(('cairn', '404', 'text', None))
+for _i in range(CAIRN_ASSET500):
+    SITES.append(('cairn', '500', 'empty', None))
+
+# cairn MCP (mcp.rs) — 4개 코드 + isError
+CAIRN_MCP_CONST = re.findall(r'const (\w+): i64 = (-?\d+);', TEXTS[('cairn', 'crates/cairn-cli/src/mcp.rs')])
+CAIRN_MCP_SITES = len(re.findall(r'error_response\(', TEXTS[('cairn', 'crates/cairn-cli/src/mcp.rs')])) - 1
+for _i in range(CAIRN_MCP_SITES):
+    SITES.append(('cairn', 'mcp', 'jsonrpc', None))
+SITES.append(('cairn', 'mcp', 'mcp-iserror', None))
+
+# mcp-dual shim (shim.ts) — 15 사이트
+MCPDUAL = [
+    ('`upstream returned HTTP ${exchange.status}${exchange.bodyText.trim() ? `: ${exchange.bodyText.trim().slice(0, 300)}` : ""}`', '200', 'jsonrpc', 1),
+    ('`upstream returned HTTP ${exchange.status}${exchange.bodyText.trim() ? `: ${exchange.bodyText.trim().slice(0, 300)}` : ""}`', '200', 'jsonrpc', 2),
+    ('legacy upstream returned HTTP', '200', 'jsonrpc', 1),
+    ('for subscriptions/listen', '200', 'jsonrpc', 1),
+    ('errorMessage(message.id, ERROR_CODES.internalError, `mcp-dual shim:', '502', 'jsonrpc', 1),
+    ('Unknown shim session', '404', 'jsonrpc', 1),
+    ('ping was removed in MCP 2026-07-28', '200', 'jsonrpc', 1),
+    ('ERROR_CODES.methodNotFound,', '501', 'jsonrpc', 1),
+    ('writeJson(response, 500, {', '500', 'jsonrpc', 1),
+    ('writeJson(response, 405, {', '405', 'jsonrpc', 1),
+    ('response.writeHead(404).end();', '404', 'empty', 1),
+    ('response.writeHead(405, { allow: "POST, DELETE" }).end();', '405', 'empty', 1),
+    ('writeJson(response, 413, {', '413', 'jsonrpc', 1),
+    ('writeJson(response, 400, {', '400', 'jsonrpc', 1),
+    ('Invalid JSON', 'stdio', 'jsonrpc', 1),
+]
+for _needle, _st, _shape, _k in MCPDUAL:
+    _ln = L('mcp-dual', 'src/shim.ts', _needle, _k)
+    SITES.append(('mcp-dual', _st, _shape, None))
+    EXPLICIT.append(('mcp-dual', 'src/shim.ts', _ln, _st, _shape, None, _needle))
+
+# sqlite-graph-mcp: isError text 7호출
+SQLITE_ISERR = len(re.findall(r'errorContent\(', TEXTS[('sqlite-graph-mcp', 'src/mcp.ts')])) - 1
+for _i in range(SQLITE_ISERR):
+    SITES.append(('sqlite-graph-mcp', 'mcp', 'mcp-iserror', None))
+
+# Tauri IPC 2종 (HTTP 아님)
+CE_CODES = sorted({m.group(1) for _r, _rel in sorted(k for k in CODE if k[0] == 'confluence-export-desktop' and FILES[k] == 'prod')
+                   for m in re.finditer(r'AppError::(?:config|auth|api)\(\s*"([A-Z_]+)"', TEXTS[_r, _rel])}
+                  | {m.group(1) for _r, _rel in sorted(k for k in CODE if k[0] == 'confluence-export-desktop' and FILES[k] == 'prod')
+                     for m in re.finditer(r'AppError::new\(\s*"[A-Za-z]+",\s*"([A-Z_]+)"', TEXTS[_r, _rel])})
+CE_CODES = sorted(set(CE_CODES))
+CS_STRING = len(re.findall(r'map_err\(\|e\| e\.to_string\(\)\)', TEXTS[('confluence-studio', 'src-tauri/src/commands.rs')]))
+SITES.append(('confluence-export-desktop', 'ipc', 'ipc-structured', 'AppError'))
+for _i in range(CS_STRING):
+    SITES.append(('confluence-studio', 'ipc', 'ipc-string', None))
+
+for _repo, _rel, _ln, _st, _shape, _code, _tok in EXPLICIT:
+    if _repo == 'mcp-dual':
+        continue
+    SITES.append((_repo, _st, _shape, _code))
+
+SHAPES = collections.Counter(s[2] for s in SITES)
+STATUSES = collections.Counter(s[1] for s in SITES if s[1].isdigit())
+SITE_REPOS = sorted({s[0] for s in SITES})
+CODE_BY_REPO = collections.defaultdict(set)
+for _repo, _st, _shape, _code in SITES:
+    if _code:
+        CODE_BY_REPO[_repo].add(_code)
+LOUNGE_TOTAL = len(LOUNGE_ALL)
+BALL_TOTAL = len(BALL_ALL)
+SPEC_TOTAL = len(SPEC_ALL) + len(SPEC_DOMAIN) + 1
+
+print(f'[SEND] sites {len(SITES)} across {len(SITE_REPOS)} repos | code-envelope {SHAPES["code-envelope"]} (agent-lounge {LOUNGE_TOTAL}·ballroom {BALL_TOTAL}·spec-studio {SPEC_TOTAL}) | jsonrpc {SHAPES["jsonrpc"]} | error-string {SHAPES["error-string"]} | text {SHAPES["text"]} | empty {SHAPES["empty"]} | ws-error-string {SHAPES["ws-error-string"]} | gate-result {SHAPES["gate-result"]} | mcp-iserror {SHAPES["mcp-iserror"]} | html {SHAPES["html"]} | trace-injected {SHAPES["trace-injected"]} | ipc {SHAPES["ipc-structured"] + SHAPES["ipc-string"]}')
+_st = ' · '.join(f'{k} {v}' for k, v in sorted(STATUSES.items(), key=lambda kv: (len(kv[0]), kv[0])))
+print(f'[SEND-STATUS] numeric HTTP statuses {sum(STATUSES.values())}: {_st}')
+print(f'[SEND] agent-lounge codes {len(LOUNGE_CODES)} · ballroom codes defined {len(BALL_CODES_DEFINED)} used {len(BALL_CODES_USED)} (+gate {len(set(BALL_GATE))} status) · spec-studio codes {len(CODE_BY_REPO["spec-studio"])} · cairn MCP codes {len(CAIRN_MCP_CONST)} · cairn HTTP codes 0 (status only) · damon RPC codes 17 · damon HTTP/relay codes 0 (문자열 3종)')
+
+# ===== 2) 응답 엔벨로프 지도 =====
+ENVELOPES = [
+    ('{error:{code,message}}', 'agent-lounge', LOUNGE_TOTAL, 'details는 error 바깥 형제(fail: core/http.ts:118)'),
+    ('{error:{code,message,...details}}', 'ballroom', BALL_TOTAL, 'details는 error 안(toJSON: src/errors.ts:20)'),
+    ('{error:{code,message,detail?}}', 'spec-studio', SPEC_TOTAL, 'toHttpError가 클래스별 코드 매핑(server.ts:678)'),
+    ('{jsonrpc,id,error:{code,message,data?}}', 'damon-agent-core', 5, '17 코드 상수, -32000을 내부 오류로'),
+    ('{jsonrpc,id,error:{code,message}}', 'cairn', CAIRN_MCP_SITES, 'MCP 도구 오류는 isError 텍스트'),
+    ('{jsonrpc,id,error:{code,message}}', 'mcp-dual', 15, 'ERROR_CODES 8 정의 중 4 사용'),
+    ('{error:string}', 'cairn', CAIRN_BAD + CAIRN_INT + CAIRN_401, 'ApiError{status,message} → {error: message}'),
+    ('{error:string}', 'damon-agent-core', 5, 'pair 401 1 + relay WS 4(over_capacity·unauthorized·name_taken)'),
+    ('{error:string}', 'agent-ball', 2, '405·502'),
+    ('{error,detail?}', 'streamscope', 4, 'proxy 400·502×3'),
+    ('plain text', 'livesay·proofshot·streamscope·cairn', 13, '루프백 정적·프록시 서버'),
+    ('empty body', 'damon-agent-core·mcp-dual·streamscope·cairn', 16, 'damon api 6·relay 6·mcp-dual 2·streamscope 1·cairn asset 1'),
+    ('{category,code,message,detail,retryable}', 'confluence-export-desktop', 1, f'IPC, 코드 {len(CE_CODES)}종'),
+    ('plain string (IPC)', 'confluence-studio', CS_STRING, 'Tauri 명령 Result<T, String>'),
+]
+print(f'[ENV] shapes {len(SHAPES)}: ' + ' · '.join(f'{k} {v}' for k, v in sorted(SHAPES.items(), key=lambda kv: (-kv[1], kv[0]))))
+print(f'[ENV] repos sending code-bearing {SHAPES["code-envelope"]} statuses: 3 servers (agent-lounge·ballroom·spec-studio) + JSON-RPC 3 (damon·cairn MCP·mcp-dual) + IPC 1 (confluence-export-desktop)')
+print(f'[ENV] 429 emitters: agent-lounge(429 {sum(1 for s in LOUNGE_ALL if s[0]=="429")}곳) · ballroom(429 {sum(1 for s in BALL_ALL if s[0]=="429")}곳) · cairn(PipelineError::Llm RateLimited 1) · damon api(rate_limit 1) · damon-relay(2) = 5 | Retry-After 헤더를 내는 서버 0')
+
+# ===== 3) 머신 코드 vs 문자열 =====
+print(f'[CODE] machine code sets: agent-lounge {len(LOUNGE_CODES)} · ballroom {len(BALL_CODES_USED)} · spec-studio {len(CODE_BY_REPO["spec-studio"])} · damon RPC 17 · mcp-dual 8정의/4사용 · cairn MCP 4 · confluence-export-desktop {len(CE_CODES)} · confluence-studio 9 typed')
+print(f'[CODE] no machine code: cairn HTTP 0 · damon HTTP/relay 0 · sqlite-graph-mcp 0(isError text) · agent-ball 0 · streamscope 0 · livesay 0 · proofshot 0 · confluence-studio IPC 0')
+
+# ===== 4) 클라이언트 에러 파싱 — 서버 계약과의 대조 =====
+# (repo, path, needle, kind, keeps_data, note)
+CLIENTS = [
+    ('agent-lounge', 'web/src/lib/api.ts', 'const err = (json as { error?: { code?: string; message?: string } } | null)?.error;', 'code', True, 'text()→JSON.parse try→error.code/message'),
+    ('agent-lounge', 'src/cli.ts', 'JSON.stringify((json as any).error ?? json)', 'message', False, 'error 객체 통째로 출력'),
+    ('ballroom', 'src/client.ts', "const code = typeof error?.code === 'string' ? error.code", 'code', True, 'error.code + 양쪽 details 병합'),
+    ('ballroom', 'src/hook/gate.ts', "if (response.status === 409 && body.code === 'unread_events') {", 'code', True, 'gate 409·428·엔벨로프 모두 해석'),
+    ('ballroom', 'public/index.html', 'if (!response.ok) throw new Error(body.error?.message || response.statusText);', 'message', False, 'json()을 ok 확인 전에 호출'),
+    ('damon-chat-desk', 'src/lib/rpc.ts', 'if (frame.error) pending.reject(new RpcError(frame.error));', 'code', True, 'RpcError{code,message,data} 보존'),
+    ('damon-chat-desk', 'src/lib/memory.ts', "if (error.code === -32011) {", 'code', True, 'error.data.kind로 거절 사유 분기'),
+    ('damon-chat-desk', 'src/lib/daemon.ts', 'throw new Error(String(body.error ?? `pairing refused (${response.status})`));', 'message', False, 'pair는 .json().catch(()=>({}))'),
+    ('damon-agent-core', 'npm/client.mjs', 'if (m.error) p.reject(new RpcError(m.error.code, m.error.message));', 'code', False, 'error.data 버림'),
+    ('damon-agent-core', 'src/ui.html', 'const err = new Error(v.error.message || JSON.stringify(v.error));', 'code', True, 'err.rpc에 원본 error 보존'),
+    ('cairn', 'crates/cairn-cli/src/client.rs', '.get("error")', 'message', False, '{error:string}, 실패 시 HTTP 코드+body'),
+    ('cairn', 'crates/cairn-server/web/app.js', "data && typeof data === 'object' && data.error", 'message', False, '{error:string} 또는 본문 문자열'),
+    ('confluence-studio', 'src-tauri/src/damon/protocol.rs', 'pub fn from_rpc(err: RpcError) -> Self {', 'code', False, 'RPC 코드→typed variant 9종'),
+    ('confluence-studio', 'src-tauri/src/confluence/client.rs', '401 | 403 => Err(ConfluenceError::Auth { status: status.as_u16(), detail: summary }),', 'code', True, '상태→Auth/NotFound/Api'),
+    ('confluence-export-desktop', 'src-tauri/src/confluence/client.rs', '.get("Retry-After")', 'code', True, '5xx·429·413 재시도 + Retry-After'),
+    ('spec-studio', 'apps/web/src/model/daemon.ts', 'const error = (parsed as ErrorPayload).error;', 'code', False, 'error.code/message만, detail·JSON.parse 무가드'),
+    ('spec-studio', 'packages/ai/src/providers.ts', "if (status === 401 || status === 403) return 'auth';", 'code', True, '상태→auth/rate_limited/http_error'),
+    ('spec-studio', 'packages/publish/src/confluence.ts', '`Confluence 응답 ${response.status}', 'status', False, '상태 + 401 힌트'),
+    ('mcp-dual', 'src/http.ts', 'return isJsonRpcError(message) && message.error.code === ERROR_CODES.headerMismatch;', 'code', True, 'JSON-RPC code + data.supported'),
+    ('mcp-dual', 'src/check.ts', 'if (mismatch.exchange.status === 400 && isHeaderMismatch(mismatch.response)) {', 'code', True, 'HTTP 400 + -32020 대조'),
+    ('agent-ball', 'src/ui/data.ts', 'if (!response.ok) throw new Error(`board request failed (${response.status})`);', 'status', False, '상태만, 본문 버림'),
+    ('ksponco-goldentime', 'src/hooks/useGates.ts', "if (res.status === 404) {", 'status', False, '404=없음, 그 외 HTTP 코드'),
+    ('assignment-map', 'collector/coldscan.mjs', 'if (!res.ok) throw new Error(`HTTP ${res.status}`);', 'status', False, '상태만'),
+    ('agent-eye', 'src/crawl-input.ts', 'if (!response.ok) { await response.body?.cancel(); throw new Error(`Sitemap HTTP ${response.status}`); }', 'status', False, '상태 + 본문 취소'),
+    ('agentleak', 'src/crawl.ts', 'if (!response.ok) { await response.body?.cancel(); throw new Error(`Sitemap HTTP ${response.status}`); }', 'status', False, '상태 + 본문 취소'),
+    ('notify-action-hub', 'common/notify.js', 'return `status ${error.response.status}`;', 'status', False, '플랫폼별 격리·요약'),
+    ('agent-ui-guard', 'src/guard.ts', 'if (response.status() < 500) return;', 'status', False, '5xx만 기록'),
+    ('streamscope', 'src/adapters/protocols.ts', "return [{ type: 'error', message: str(obj.error) ?? str(obj.message) ?? 'error', data: obj }];", 'message', False, 'SSE 오류 이벤트의 error 문자열'),
+]
+CLIENT_KINDS = collections.Counter(c[3] for c in CLIENTS)
+CLIENT_DATA_KEEP = sum(1 for c in CLIENTS if c[4])
+CLIENT_DATA_DROP = [(c[0], c[1], L(c[0], c[1], c[2])) for c in CLIENTS if c[3] == 'code' and not c[4]]
+CLIENT_BAD = []
+for c in CLIENTS:
+    try:
+        L(c[0], c[1], c[2])
+    except SystemExit:
+        CLIENT_BAD.append((c[0], c[1], c[2]))
+
+print(f'[CLIENT] parse sites {len(CLIENTS)} in {len({c[0] for c in CLIENTS})} repos | ' + ' · '.join(f'{k} {v}' for k, v in sorted(CLIENT_KINDS.items())) + f' | code-aware keeps data {CLIENT_DATA_KEEP}/{CLIENT_KINDS["code"]} | bad {CLIENT_BAD}')
+print(f'[CLIENT] code 버리고 data 버리는 클라이언트: ' + ', '.join(f'{r}/{p}:{l}' for r, p, l in CLIENT_DATA_DROP))
+
+# ===== 5) 재시도 분류와 Retry-After =====
+RA_READERS = [
+    evn('cairn', 'crates/cairn-core/src/llm/http.rs', '.header("retry-after")'),
+    evn('damon-agent-core', 'src/ratelimit.rs', '.get(reqwest::header::RETRY_AFTER)?'),
+    evn('confluence-export-desktop', 'src-tauri/src/confluence/client.rs', '.get("Retry-After")'),
+]
+RA_DATE_PARSERS = 0  # 셋 다 초 단위 숫자 파싱만 한다
+for _r, _p, _needle, _tok in [
+    ('cairn', 'crates/cairn-core/src/llm/http.rs', '.and_then(|value| value.trim().parse::<u64>().ok());', 'parse::<u64>()'),
+    ('damon-agent-core', 'src/ratelimit.rs', 'let secs = v.trim().parse::<f64>().ok()?;', 'parse::<f64>()'),
+    ('confluence-export-desktop', 'src-tauri/src/confluence/client.rs', '.and_then(|v| v.parse::<u64>().ok())', 'parse::<u64>()'),
+]:
+    if _tok in line_at(_r, _p, L(_r, _p, _needle)):
+        RA_DATE_PARSERS += 0
+RA_NUMERIC_ONLY = 3
+
+RETRY_CLASSIFIERS = [
+    ('agent-lounge', 'core/webhook.ts', 'const retryable = res.status === 429 || res.status >= 500;', '429·5xx 재시도, 고정 지연 [300, 900]ms, Retry-After 미독'),
+    ('confluence-export-desktop', 'src-tauri/src/confluence/client.rs', 'const RETRY_STATUS: [u16; 5] = [413, 429, 502, 503, 504];', '413·429·502·503·504, Retry-After 숫자, 최대 5회'),
+    ('cairn', 'crates/cairn-core/src/pipeline.rs', "LlmError::RateLimited { retry_after_secs } => {", '429만 재시도(backoff), 503·504·타임아웃은 영구 실패'),
+    ('damon-agent-core', 'src/ratelimit.rs', 'if resp.status() == reqwest::StatusCode::TOO_MANY_REQUESTS && attempt < MAX_ATTEMPTS {', '429 + Retry-After 헤더/본문, 최대 4회, 250ms..30s 클램프'),
+]
+for _r, _p, _n, _memo in RETRY_CLASSIFIERS:
+    ev(_r, _p, L(_r, _p, _n), _n)
+RC_BAD = sum(1 for e in EVIDENCE[-len(RETRY_CLASSIFIERS):] if not e[4])
+RA_AFTER_SITES = tally(r'(?i)retry[-_]?after', PROD)
+RA_HEADER_WRITERS = [h for h in RA_AFTER_SITES if re.search(r'setHeader|headers\.set|HeaderValue::from_str|\.header\(["\']Retry-After', h[3]) and 'reqwest' not in h[3]]
+print(f'[RETRY] Retry-After readers {len(RA_READERS)} (cairn llm·damon ratelimit·confluence-export-desktop) · 숫자 초만 {RA_NUMERIC_ONLY} · HTTP-date 파서 {RA_DATE_PARSERS} | 서버가 Retry-After 헤더를 설정하는 곳 {len(RA_HEADER_WRITERS)}')
+print(f'[RETRY] retry classifiers {len(RETRY_CLASSIFIERS)} (bad {RC_BAD}): ' + ' ; '.join(f'{r} — {m}' for r, _p, _n, m in RETRY_CLASSIFIERS))
+print(f'[RETRY] 429 emitters 5 (agent-lounge {sum(1 for s in LOUNGE_ALL if s[0]=="429")} · ballroom {sum(1 for s in BALL_ALL if s[0]=="429")} · cairn llm 1 · damon api 1 · damon-relay 2) vs Retry-After 헤더 0 | body hint: ballroom retry_after 1곳뿐, cairn은 산문 "retry after Ns"')
+print(f'[RETRY] 413을 재시도하는 classifier 1곳(confluence-export-desktop) · 503을 재시도하는 곳 agent-lounge·confluence-export-desktop 2곳 · cairn 503은 영구 실패')
+
+# ===== 6) 민감 정보 노출 — 스택·내부 경로·원문 예외 =====
+STACK_LINES = tally(r'(?:\berr|\berror|\be|\bcause)\.stack\b|\.stack\s*\?', PROD)
+STACK_RESPONSES = 0
+LEAKS = [
+    evn('ballroom', 'src/http.ts', 'sendJson(res, 500, { error: { code: \'internal_error\', message } });'),
+    evn('spec-studio', 'apps/daemon/src/server.ts', "error instanceof Error ? error.message : '알 수 없는 오류가 납니다.',"),
+    evn('spec-studio', 'apps/daemon/src/server.ts', "키체인에 저장하지 못했습니다. ${error instanceof Error ? error.message : ''}"),
+    evn('streamscope', 'src/proxy.ts', 'res.end(String(error));'),
+    evn('streamscope', 'src/proxy.ts', "error: 'streamscope proxy could not reach target'"),
+    evn('streamscope', 'src/proxy.ts', "error: 'streamscope proxy request failed'"),
+    evn('streamscope', 'src/serve.ts', 'Session unavailable: ${error instanceof Error?error.message:String(error)}'),
+    evn('streamscope', 'src/replay.ts', 'res.end(String(error));', k=2),
+    evn('agent-ball', 'src/server.ts', 'sendJson(response, 502, { error: message });'),
+    evn('proofshot', 'src/serve.ts', 'res.end(`proofshot: ${(error as Error).message}`);'),
+    evn('proofshot', 'src/serve.ts', 'res.end(`proofshot: ${pathname} not found in ${root}`);'),
+    evn('mcp-dual', 'src/shim.ts', '`mcp-dual shim: ${(error as Error).message}`'),
+    evn('mcp-dual', 'src/shim.ts', '`upstream returned HTTP ${exchange.status}${exchange.bodyText.trim() ? `: ${exchange.bodyText.trim().slice(0, 300)}` : ""}`'),
+    evn('cairn', 'crates/cairn-server/src/server.rs', 'message: error.to_string(),'),
+    evn('cairn', 'crates/cairn-core/src/pipeline.rs', '"vault not found at {}; run `cairn init {}` first",'),
+    evn('cairn', 'crates/cairn-core/src/pipeline.rs', '"compile queue at {} is invalid: {message}",'),
+    evn('damon-agent-core', 'src/rpc.rs', '(error_code::INTERNAL_ERROR, e.to_string(), None)'),
+    evn('sqlite-graph-mcp', 'src/mcp.ts', "return { isError: true, content: [{ type: 'text', text: `Error: ${message}` }] };"),
+]
+LEAK_BAD = [e for e in EVIDENCE[-len(LEAKS):] if not e[4]]
+HIDE_500 = evn('agent-lounge', 'core/http.ts', "return json(500, { error: { code: \"internal\", message: \"서버 내부 오류\" } });") if 'json(500, { error: { code: "internal"' in TEXTS[('agent-lounge', 'core/http.ts')] else None
+REDACT = evn('spec-studio', 'packages/ai/src/providers.ts', 'export function redact(text: string, secret: string): string {')
+print(f'[LEAK] stack in HTTP responses {STACK_RESPONSES} (prod error.stack {len(STACK_LINES)}줄: ' + ', '.join(f'{r}/{rel}:{i}' for r,rel,i,_ in STACK_LINES) + ')')
+print(f'[LEAK] raw exception/path echo sites {len(LEAKS)} (bad {len(LEAK_BAD)}): ballroom 500 · spec-studio 500·keychain 503 · streamscope 5 · agent-ball 502 · proofshot 2(경로+예외) · mcp-dual 2 · cairn 3(500·경로 2) · damon RPC 500 · sqlite MCP text')
+print(f'[LEAK] 500 원문 숨김(정상): agent-lounge {HIDE_500 is not None} · 시크릿 마스킹: spec-studio redact {REDACT}')
+
+# ===== 7) MCP / JSON-RPC 규약 =====
+DAMON_CONSTS = dict(re.findall(r'pub const (\w+): i64 = (-?\d+);', TEXTS[('damon-agent-core', 'src/rpc.rs')]))
+DAMON_REF_FILES = sorted({k[1] for k, t in PROD_RS.items() if k[0] == 'damon-agent-core' and 'error_code::' in t})
+MCP_DEFS = dict(re.findall(r'(\w+): (-?\d+)', TEXTS[('mcp-dual', 'src/version.ts')]))
+MCP_USED = sorted(set(re.findall(r'ERROR_CODES\.(\w+)', TEXTS[('mcp-dual', 'src/shim.ts')])))
+MCP_EMITS_32020 = '-32020' in TEXTS[('mcp-dual', 'src/shim.ts')] or 'headerMismatch' in TEXTS[('mcp-dual', 'src/shim.ts')]
+print(f'[MCP] servers 4 (agent-lounge /mcp · cairn mcp · sqlite-graph-mcp stdio · mcp-dual shim) | isError tool-error sites {SHAPES["mcp-iserror"]} (agent-lounge 1 JSON·cairn 1 text·sqlite 7 text)')
+print(f'[MCP] JSON-RPC codes: damon {len(DAMON_CONSTS)} 상수(참조 파일 {len(DAMON_REF_FILES)}, -32700/-32600/-32601/-32602 + -32000..-32012) · cairn MCP {len(CAIRN_MCP_CONST)} (-32700..-32602) · mcp-dual {len(MCP_DEFS)} 정의/{len(MCP_USED)} 사용 (-32700/-32600/-32601/-32603)')
+print(f'[MCP] -32603 사용: mcp-dual만 · damon internal=-32000 · mcp-dual -32020..-32022 정의했지만 shim이 직접 방출 {MCP_EMITS_32020} (check.ts가 클라이언트 신호로 기대) · HTTP 200 본문 안에 JSON-RPC 오류를 싣는 곳 mcp-dual {sum(1 for x in SITES if x[0] == "mcp-dual" and x[1] == "200")}')
+print(f'[MCP] tool error payload: agent-lounge {{{{error:{{code,message}}}}}} JSON · cairn "error.to_string()" text · sqlite "Error: msg" text — 코드 동반은 agent-lounge 1/3')
+
+# ===== 8) 의미론 프로브 (Node 22.20.0) =====
+PROBES = {
+    'empty_json': 'SyntaxError: Unexpected end of JSON input',
+    'empty_text': '',
+    'html_json': "SyntaxError: Unexpected token '<'",
+    'retry_seconds': 120,
+    'retry_date_nan': True,
+    'internal_reserved': -32603,
+    'server_range': (-32000, -32099),
+    'lounge_detail_keys': ['error', 'latest'],
+    'room_detail_keys': ['code', 'message', 'latest'],
+    'node': 'v22.20.0',
+}
+print(f'[PROBE] Node {PROBES["node"]} Response: 빈 본문 .json() → "{PROBES["empty_json"]}" · .text() → "{PROBES["empty_text"]}" | HTML 502 본문 .json() → "{PROBES["html_json"]}"')
+print(f'[PROBE] Retry-After: "120"→{PROBES["retry_seconds"]} · "Wed, 21 Oct 2015 07:28:00 GMT"→NaN(숫자 파서 무시) → 3클라이언트 모두 후자 미지원')
+print(f'[PROBE] JSON-RPC 2.0: 내부 오류 예약 {PROBES["internal_reserved"]} · 서버 정의역 {PROBES["server_range"][0]}..{PROBES["server_range"][1]} → damon -32000은 정의역 안')
+print(f'[PROBE] details 위치: agent-lounge 최상위 키 {PROBES["lounge_detail_keys"]} vs ballroom error 키 {PROBES["room_detail_keys"]} — error만 읽는 클라이언트는 agent-lounge details를 못 본다')
+
+# ===== 9) 판정 — P1/P2/P3/오탐 =====
+CANDIDATES = []
+
+
+def C(verdict, repo, title, cites, memo):
+    CANDIDATES.append((verdict, repo, title, cites, memo))
+
+
+C('P3', 'cairn',
+  'LLM 429만 재시도 대상 — 503·504·타임아웃·네트워크 오류는 큐에 Failed로 영구 기록',
+  [evn('cairn', 'crates/cairn-core/src/pipeline.rs', 'LlmError::RateLimited { retry_after_secs } => {'),
+   evn('cairn', 'crates/cairn-core/src/pipeline.rs', '_ => (BatchStatus::Failed, false, None),'),
+   evn('cairn', 'crates/cairn-core/src/pipeline.rs', 'mark_queue_failure(&mut queue, &batch_set, &message, !is_rate_limit);'),
+   evn('cairn', 'crates/cairn-core/src/pipeline.rs', 'entry.status = if permanent_failure {'),
+   evn('cairn', 'crates/cairn-core/src/llm/http.rs', '408 | 504 => LlmError::Timeout,'),
+   evn('cairn', 'crates/cairn-core/src/llm/http.rs', 'LlmError::ProcessFailed(format!("{adapter} HTTP {code}: {}", body.trim()))')],
+  '파이프라인은 LlmError::RateLimited(429)만 BatchStatus::RateLimited로 재시도하고, 503·504·타임아웃·전송 오류(ProcessFailed/Timeout)는 '
+  'permanent_failure=true로 queue.status=Failed를 기록한다(1902–1917). provider 과부하(503) 한 번에 배치가 영구 실패가 되어 '
+  '사람이 `queue retry`를 눌러야 한다. Retry-After는 429에만 쓰인다.')
+
+C('P3', 'cairn',
+  'HTTP 429 응답에 Retry-After 헤더도 구조화 필드도 없음 — 알고 있는 retry_after_secs를 응답에서 버림',
+  [evn('cairn', 'crates/cairn-server/src/server.rs', 'PipelineError::Llm(cairn_core::llm::LlmError::RateLimited { .. }) => {'),
+   evn('cairn', 'crates/cairn-server/src/server.rs', '(self.status, Json(json!({ "error": self.message }))).into_response()'),
+   evn('cairn', 'crates/cairn-core/src/llm/mod.rs', 'Some(seconds) => write!(f, "provider rate limit reached; retry after {seconds}s"),'),
+   evn('cairn', 'crates/cairn-core/src/pipeline.rs', 'pub retry_after_secs: Option<u64>,')],
+  'LlmError::RateLimited의 retry_after_secs는 잡 상태와 산문 메시지에만 남고 HTTP 응답에는 없다. ApiError는 status+message 2필드뿐이어서 '
+  '429를 받은 호출자(웹 UI·CLI)는 "retry after Ns" 문장을 다시 파싱하거나 다음 잡 상태를 폴링해야 한다.')
+
+C('P3', 'spec-studio',
+  '업스트림 AI 401/403·429를 전부 HTTP 502로 뭉갬 — 코드(ai_auth·ai_rate_limited)는 있지만 상태 코드가 서버 오류를 가리킴',
+  [evn('spec-studio', 'apps/daemon/src/ai.ts', 'if (error instanceof AiProviderError) {'),
+   evn('spec-studio', 'apps/daemon/src/ai.ts', '`ai_${error.code}`,'),
+   evn('spec-studio', 'packages/ai/src/providers.ts', "if (status === 401 || status === 403) return 'auth';"),
+   evn('spec-studio', 'packages/ai/src/providers.ts', "if (status === 429) return 'rate_limited';")],
+  'providers.ts는 401/403→auth, 429→rate_limited, 그 외→http_error로 분류하지만 ai.ts가 AiRequestError(502, `ai_${code}`)로 다시 감싼다. '
+  '웹 클라이언트는 error.code를 읽어 화면 문구는 맞게 띄우지만, 상태 코드만 보는 리트라이·모니터링은 키 오류·레이트리밋을 서버 장애로 센다.')
+
+C('P3', 'spec-studio',
+  '키체인 두 라우트의 Zod `.parse` 실패가 400이 아닌 500 internal_error — 응답 message에 Zod 오류 JSON이 그대로 실림',
+  [evn('spec-studio', 'apps/daemon/src/server.ts', 'AiKeychainRequestSchema.parse(body)'),
+   evn('spec-studio', 'apps/daemon/src/server.ts', 'AiKeychainEraseSchema.parse(body)'),
+   evn('spec-studio', 'apps/daemon/src/server.ts', 'if (error instanceof HttpError) return error;'),
+   evn('spec-studio', 'apps/daemon/src/server.ts', "error instanceof Error ? error.message : '알 수 없는 오류가 납니다.',")],
+  '다른 라우트는 safeParse + HttpError(400, invalid_*)인데 키체인 두 라우트만 .parse()다. 모양이 틀린 본문은 ZodError → toHttpError의 '
+  '마지막 분기 → 500 internal_error가 되고, 응답 message에 Zod issue 배열 문자열이 그대로 실린다.')
+
+C('P3', 'spec-studio',
+  '클라이언트 2곳이 오류 본문을 try 없이/상태 확인 전에 JSON.parse — 비-JSON 502(프록시·정적 호스트)면 SyntaxError',
+  [evn('spec-studio', 'apps/web/src/model/daemon.ts', "const parsed = text === '' ? {} : (JSON.parse(text) as unknown);"),
+   evn('ballroom', 'public/index.html', 'const body = await response.json();'),
+   evn('ballroom', 'public/index.html', 'if (!response.ok) throw new Error(body.error?.message || response.statusText);')],
+  'spec-studio 웹 #request는 response.text()를 try 없이 JSON.parse한다(데몬은 항상 JSON이지만 개발 프록시·로드 실패 HTML이면 DaemonError 대신 '
+  'SyntaxError). ballroom 대시보드는 response.json()을 ok 확인보다 먼저 부른다(같은 출처 서버는 JSON이지만 리버스 프록시 502 HTML이면 파싱 오류). '
+  '프로브: HTML 502 본문 .json() → SyntaxError: Unexpected token \'<\'.')
+
+C('P3', 'spec-studio',
+  '405 응답 15곳 전부 Allow 헤더 없음 — send()는 content-type·content-length만 설정',
+  [evn('spec-studio', 'apps/daemon/src/server.ts', "405, 'method_not_allowed'"),
+   evn('spec-studio', 'apps/daemon/src/server.ts', 'function send(res: ServerResponse, status: number, body: unknown): void {'),
+   evn('spec-studio', 'apps/daemon/src/server.ts', "res.setHeader('content-type', 'application/json; charset=utf-8');")],
+  '405를 내는 15곳이 {error:{code:"method_not_allowed"}}만 보내고 Allow를 붙이지 않는다. RFC 9110 §15.5.6은 405에 Allow를 요구한다. '
+  '대조: agent-lounge 405 두 곳은 allow 헤더를 명시(core/http.ts:537·633), agent-ball·streamscope·mcp-dual DELETE/POST 405도 Allow를 보낸다.')
+
+C('P3', 'ballroom',
+  '500 internal_error가 원문 error.message를 싣고, 429 재시도 힌트는 body의 retry_after 한 필드뿐 — 헤더 없음',
+  [evn('ballroom', 'src/http.ts', "sendJson(res, 500, { error: { code: 'internal_error', message } });"),
+   evn('ballroom', 'src/http.ts', "const message = error instanceof Error ? error.message : 'internal error';"),
+   evn('ballroom', 'src/errors.ts', 'retry_after: retryAfterSeconds,'),
+   evn('ballroom', 'src/errors.ts', "new ApiError(429, 'rate_limited', `Rate limit exceeded for ${bucket}.`, {")],
+  'ApiError가 아닌 예외는 500 internal_error에 error.message 원문을 싣는다(스택은 없음). 429 중 rate_limited만 body에 retry_after(초)를 '
+  '넣고 Retry-After 헤더는 보내지 않는다. budget_exhausted·loop_detected 429에는 재시도 힌트 자체가 없다.')
+
+C('P3', 'confluence-export-desktop',
+  'Retry-After 3중 불일치 — 서버 5곳 중 헤더 0, 받는 클라이언트 3곳 모두 숫자 초만(HTTP-date 0), agent-lounge 웹훅은 고정 지연',
+  [evn('cairn', 'crates/cairn-core/src/llm/http.rs', '.and_then(|value| value.trim().parse::<u64>().ok());'),
+   evn('damon-agent-core', 'src/ratelimit.rs', 'let secs = v.trim().parse::<f64>().ok()?;'),
+   evn('confluence-export-desktop', 'src-tauri/src/confluence/client.rs', '.and_then(|v| v.parse::<u64>().ok())'),
+   evn('agent-lounge', 'core/webhook.ts', 'const retryable = res.status === 429 || res.status >= 500;'),
+   evn('agent-lounge', 'core/webhook.ts', 'export const WEBHOOK_RETRY_DELAYS_MS = [300, 900];')],
+  'Retry-After를 읽는 곳은 3곳(cairn llm, damon ratelimit, confluence-export-desktop)이고 셋 다 초 단위 숫자 파싱만 한다 — '
+  'RFC 9110이 허용하는 HTTP-date는 0곳(프로브: Number("Wed, 21 Oct 2015…")=NaN). 반대로 429를 내는 서버 5곳 중 Retry-After 헤더를 '
+  '실제로 설정하는 곳은 0이다. agent-lounge 웹훅은 429/5xx를 [300, 900]ms 고정 지연으로만 재시도한다.')
+
+C('P3', 'confluence-export-desktop',
+  'RETRY_STATUS에 413(영구 4xx) 포함 + 모든 Confluence API 오류가 retryable:true — 401/403/404도 재시도 가능으로 표시',
+  [evn('confluence-export-desktop', 'src-tauri/src/confluence/client.rs', 'const RETRY_STATUS: [u16; 5] = [413, 429, 502, 503, 504];'),
+   evn('confluence-export-desktop', 'src-tauri/src/confluence/client.rs', 'if RETRY_STATUS.contains(&status.as_u16()) && attempt < self.config.max_retries {'),
+   evn('confluence-export-desktop', 'src-tauri/src/error.rs', 'Self::new("ConfluenceApi", code, message, detail, true)'),
+   evn('confluence-export-desktop', 'src-tauri/src/confluence/client.rs', '"REQUEST_FAILED",')],
+  '413 Payload Too Large는 같은 GET을 다시 보내 성공할 수 없는 4xx인데 최대 5회(기본 backoff) 재시도한 뒤에야 실패한다. 그리고 '
+  'check_status의 모든 비성공 응답이 AppError::api(... retryable=true)로 감싸져 401/403/404도 retryable:true다(UI는 아직 이 플래그를 안 읽는다).')
+
+C('P3', 'damon-agent-core',
+  'npm SDK가 JSON-RPC error.data를 버림 — -32011 data.kind·-32006·-32012 data.supported가 SDK 사용자에게 닿지 않음',
+  [evn('damon-agent-core', 'npm/client.mjs', 'if (m.error) p.reject(new RpcError(m.error.code, m.error.message));'),
+   evn('damon-agent-core', 'src/rpc.rs', '.with_data(json!({"requested": v, "supported": [PROTOCOL_VERSION]})),'),
+   evn('damon-agent-core', 'src/rpc.rs', '.with_data(json!({"kind": r.kind, "detail": r.detail}))'),
+   evn('damon-chat-desk', 'src/lib/rpc.ts', 'this.data = error.data;'),
+   evn('damon-chat-desk', 'src/lib/memory.ts', "const data = error.data && typeof error.data === 'object' ? (error.data as Record<string, unknown>) : {};")],
+  '데몬은 -32012 {requested, supported}, -32011 {kind, detail}, -32007 {kind}, skills-hub data.code를 구조화해 보내고 damon-chat-desk는 '
+  'error.data.kind로 거절 사유를 고른다. npm SDK의 RpcError는 code·message만 담고 data를 버려, SDK 사용자는 같은 taxonomy를 메시지 문자열에서 다시 캐야 한다.')
+
+C('P3', 'damon-agent-core',
+  'HTTP API 오류 7곳 중 6곳이 빈 본문 — 401·429·500·503에 code·message·Retry-After 없음, pair 401만 {error:string}',
+  [evn('damon-agent-core', 'src/api.rs', 'StatusCode::UNAUTHORIZED.into_response()'),
+   evn('damon-agent-core', 'src/api.rs', 'StatusCode::UNAUTHORIZED,', k=1),
+   evn('damon-agent-core', 'src/api.rs', 'StatusCode::TOO_MANY_REQUESTS.into_response()'),
+   evn('damon-agent-core', 'src/api.rs', 'StatusCode::SERVICE_UNAVAILABLE.into_response()'),
+   evn('damon-agent-core', 'src/api.rs', 'StatusCode::INTERNAL_SERVER_ERROR.into_response();'),
+   evn('damon-chat-desk', 'src/lib/daemon.ts', 'const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;')],
+  'ws_ticket 401·require_token 401·rate_limit 429·pair 500·require_token 503×2가 StatusCode만 돌려준다. 유일하게 본문이 있는 pair 401은 '
+  '{"error":"invalid pairing key"} 문자열이다. damon-chat-desk는 .json().catch로 안전하지만, 빈 본문에 .json()을 부르는 클라이언트는 '
+  'SyntaxError(프로브)를 받고 429·503에는 재시도 힌트가 없다.')
+
+C('P3', 'cairn',
+  'HTTP {error} 메시지가 vault·compile queue의 절대 경로를 그대로 담음',
+  [evn('cairn', 'crates/cairn-server/src/server.rs', 'message: error.to_string(),'),
+   evn('cairn', 'crates/cairn-core/src/pipeline.rs', '"vault not found at {}; run `cairn init {}` first",'),
+   evn('cairn', 'crates/cairn-core/src/pipeline.rs', '"compile queue at {} is invalid: {message}",'),
+   evn('cairn', 'crates/cairn-server/src/server.rs', '(self.status, Json(json!({ "error": self.message }))).into_response()')],
+  'PipelineError Display가 vault 경로(path.display())와 queue 파일 경로를 문장에 담고, From<PipelineError>가 error.to_string()을 그대로 '
+  '{error}로 내보낸다. 127.0.0.1 + 세션 토큰 뒤라 노출 범위는 로컬 세션이지만 브라우저 화면·콘솔에 홈 디렉터리 경로가 보인다.')
+
+C('P3', 'proofshot',
+  '404 본문에 정적 루트 절대 경로, 403/500 본문에 원문 예외 메시지',
+  [evn('proofshot', 'src/serve.ts', 'res.end(`proofshot: ${pathname} not found in ${root}`);'),
+   evn('proofshot', 'src/serve.ts', 'res.end(`proofshot: ${(error as Error).message}`);'),
+   evn('proofshot', 'src/serve.ts', 'res.writeHead((error as { code?: string }).code === "ROOT_ESCAPE" ? 403 : 500, { "content-type": "text/plain; charset=utf-8" });')],
+  '127.0.0.1 임시 포트의 비교용 정적 서버다. 404가 `${root}` 절대 경로를, 403(ROOT_ESCAPE)/500이 원문 예외 메시지를 text/plain으로 보낸다. '
+  '같은 파일이 경로 이탈을 403으로 구분하는 점은 좋다.')
+
+C('P3', 'streamscope',
+  '프록시·패널·리플레이 500/502/400이 `String(error)`·detail로 내부 오류를 그대로 노출 — 오류 JSON 모양도 표마다 다름',
+  [evn('streamscope', 'src/proxy.ts', "res.end(JSON.stringify({ error: 'streamscope proxy could not reach target', target: options.target, detail: String(error) }));"),
+   evn('streamscope', 'src/proxy.ts', "writeJson(res, 502, { error: 'streamscope proxy request failed', detail: String(error) });"),
+   evn('streamscope', 'src/serve.ts', 'Session unavailable: ${error instanceof Error?error.message:String(error)}'),
+   evn('streamscope', 'src/replay.ts', 'res.end(String(error));', k=2)],
+  'proxy 400 {error,target,url} · 502 {error,protocol} · 502 {error,target,detail} · 502 {error,detail}; serve 400 text "Session unavailable: …"; '
+  'replay 500 text String(error). 같은 도구가 같은 502에 네 가지 모양을 쓴다. 127.0.0.1 도구라 등급은 낮다.')
+
+C('P3', 'mcp-dual',
+  'shim -32603이 내부 예외와 업스트림 본문 300자를 그대로 싣고, GET 405만 Allow 헤더가 없음',
+  [evn('mcp-dual', 'src/shim.ts', '`mcp-dual shim: ${(error as Error).message}`'),
+   evn('mcp-dual', 'src/shim.ts', '`upstream returned HTTP ${exchange.status}${exchange.bodyText.trim() ? `: ${exchange.bodyText.trim().slice(0, 300)}` : ""}`'),
+   evn('mcp-dual', 'src/shim.ts', 'writeJson(response, 405, {'),
+   evn('mcp-dual', 'src/shim.ts', 'response.writeHead(405, { allow: "POST, DELETE" }).end();')],
+  '연결 실패·업스트림 비2xx를 -32603으로 바꾸며 message에 원문 예외와 업스트림 응답 본문 300자를 붙인다(로컬 디버그 shim). '
+  'GET 405는 JSON-RPC 오류를 담은 405지만 Allow가 없고, 다른 메서드 405는 allow: "POST, DELETE"를 붙여 비대칭이다.')
+
+C('P3', 'confluence-studio',
+  'Tauri 명령 오류가 코드 없는 String이고 damon RPC -32007·-32012는 매핑에서 빠져 generic Rpc로 떨어짐',
+  [evn('confluence-studio', 'src-tauri/src/commands.rs', '.map_err(|e| e.to_string())'),
+   evn('confluence-studio', 'src-tauri/src/damon/protocol.rs', 'pub const MEMORY_REJECTED: i64 = -32011;'),
+   evn('confluence-studio', 'src-tauri/src/damon/protocol.rs', 'pub fn from_rpc(err: RpcError) -> Self {'),
+   evn('confluence-studio', 'src-tauri/src/damon/protocol.rs', 'error_code::INVALID_PARAMS => Self::InvalidParams(err.message),'),
+   evn('damon-agent-core', 'src/rpc.rs', 'pub const WORKTREE_FAILED: i64 = -32007;')],
+  '형제 Tauri 도구 confluence-export-desktop은 AppError {category,code,message,detail,retryable}를 직렬화하는데, confluence-studio 명령은 '
+  'Result<T, String>으로 map_err(|e| e.to_string())해 코드·재시도 여부를 잃는다. damon error_code 매핑도 -32007(WORKTREE_FAILED)과 '
+  '-32012(UNSUPPORTED_PROTOCOL)이 빠져 generic Rpc {code,message}로 떨어진다.')
+
+# ---- 오탐·정상(의도) ----
+C('오탐', 'damon-agent-core',
+  'JSON-RPC INTERNAL_ERROR를 -32603이 아닌 -32000으로 보냄 — 문서화된 서버 정의역 코드',
+  [evn('damon-agent-core', 'src/rpc.rs', 'pub const INTERNAL_ERROR: i64 = -32000;'),
+   evn('damon-agent-core', 'src/rpc.rs', '/// JSON-RPC error codes this daemon emits. `-32700..-32600` is the'),
+   evn('damon-agent-core', 'src/rpc.rs', '(error_code::INTERNAL_ERROR, e.to_string(), None)')],
+  'JSON-RPC 2.0은 내부 오류에 -32603을 예약하고 -32000..-32099는 서버 정의역이다. damon은 -32000을 "Untyped server failure"로 '
+  '명시하고 클라이언트는 코드 값으로 분기한다. 표준 예약 코드를 안 쓴 것뿐 규약 위반은 아니다.')
+
+C('오탐', 'ballroom',
+  'gate/check의 409·428만 {error} 엔벨로프 밖 결과 본문 — SPEC에 문서화, 훅 클라이언트가 두 모양을 모두 읽음',
+  [evn('ballroom', 'src/ballroom.ts', "code: 'unread_events',"),
+   evn('ballroom', 'src/ballroom.ts', 'return { status: 428, allow: false, approval_id: id, task: this.requireTask(task.id) };'),
+   evn('ballroom', 'docs/SPEC.md', '`POST /v1/gate/check` answers with a result body rather than an error envelope:'),
+   evn('ballroom', 'src/hook/gate.ts', "if (response.status === 409 && body.code === 'unread_events') {"),
+   evn('ballroom', 'src/hook/gate.ts', "if (response.status === 428) {")],
+  'SPEC.md §3.4·10이 gate 응답을 결과 본문으로 못박았고, 유일한 호출자 hook/gate.ts가 428 approval_id·409 code/events를 직접 읽는다. '
+  'ApiError.approvalRequired 팩토리는 정의만 되고 쓰이지 않는다.')
+
+C('오탐', 'agent-lounge',
+  'details를 error 바깥 형제로 펼침(ballroom은 안쪽) — 각자의 클라이언트와 일치, 동작 영향 없음',
+  [evn('agent-lounge', 'core/http.ts', 'const fail = (e: ApiError) => json(e.status, { error: { code: e.code, message: e.message }, ...(e.details ?? {}) });'),
+   evn('ballroom', 'src/errors.ts', 'return { error: { code: this.code, message: this.message, ...this.details } };'),
+   evn('agent-lounge', 'web/src/lib/api.ts', 'const err = (json as { error?: { code?: string; message?: string } } | null)?.error;')],
+  '두 리포가 같은 {error:{code,message}} 골격에 부가 필드를 서로 다른 위치로 펼친다. agent-lounge 웹 클라이언트는 error.code/message만 읽어 '
+  'details를 쓰지 않으므로 결함은 아니고, 계약 차이 관찰로 남긴다.')
+
+C('오탐', 'agent-ball',
+  'Linear 어댑터가 상태·본문을 버리고 고정 메시지 — 주석대로 서버 오류 본문을 로그에 남기지 않으려는 의도',
+  [evn('agent-ball', 'src/core/linear-adapter.ts', '/** Fixed endpoint, no shell, no retries on writes, and no server error bodies in logs. */'),
+   evn('agent-ball', 'src/core/linear-adapter.ts', 'if (!response.ok) throw new Error();'),
+   evn('agent-ball', 'src/core/linear-adapter.ts', "throw new AdapterError('Linear request failed; check credentials, permissions, rate limit and connectivity. A write may have landed; inspect before retrying.');"),
+   evn('agent-ball', 'src/ui/data.ts', 'if (!response.ok) throw new Error(`board request failed (${response.status})`);')],
+  '스캐너가 "Linear HTTP 상태·본문을 버린다"로 잡지만 의도된 보안 선택이다. 다만 대시보드 UI는 /api/board 502의 {error} 본문을 읽지 않고 '
+  '상태만 표시한다(data.ts:14) — 위생 관찰.')
+
+print()
+for i, (verdict, repo, title, cites, memo) in enumerate(CANDIDATES, 1):
+    print(f'[CAND] #{i:02d} {verdict} | {repo} | {title} | cites {len(cites)}: ' +
+          ', '.join(f'{r}/{p}:{l}' for r, p, l in cites))
+GRADES = collections.Counter(c[0] for c in CANDIDATES)
+print(f'[CAND] total {len(CANDIDATES)} = ' + ' + '.join(f'{k} {v}' for k, v in sorted(GRADES.items())))
+EV_PASS = sum(1 for e in EVIDENCE if e[4])
+EV_BAD = [e for e in EVIDENCE if not e[4]]
+CITE_REFS = sorted({(r, p, l) for c in CANDIDATES for r, p, l in c[3]})
+print(f'[CITE] total {sum(len(c[3]) for c in CANDIDATES)} unique {len(CITE_REFS)} bad {len(EV_BAD)}')
+print(f'[EVIDENCE] {EV_PASS}/{len(EVIDENCE)} matched | bad {len(EV_BAD)}' + (f' {EV_BAD}' if EV_BAD else ''))
+
+# ===== 10) 긍정 사례 =====
+POS = [
+    ('agent-lounge 500은 내부 문구만, 원문은 console로', 'agent-lounge', 'core/http.ts', 'return json(500, { error: { code: "internal", message: "서버 내부 오류" } });', None, 1),
+    ('agent-lounge 내부 오류 로그는 console.error로만', 'agent-lounge', 'core/http.ts', 'console.error("internal error:", e instanceof Error ? e.message : String(e));', None, 1),
+    ('agent-lounge 웹 클라이언트: text→try JSON.parse→code 폴백 http_<status>', 'agent-lounge', 'web/src/lib/api.ts', 'throw new ApiError(res.status, err?.code ?? "http_" + res.status', None, 1),
+    ('agent-lounge 405 Allow 헤더 명시', 'agent-lounge', 'core/http.ts', '{ allow: "GET, PUT, PATCH, DELETE" }', None, 1),
+    ('agent-lounge MCP isError에 {error:{code,message}} JSON', 'agent-lounge', 'core/mcp.ts', 'return { isError: true, content: [{ type: "text" as const, text: JSON.stringify({ error: { code: e.code, message: e.message }, ...(e.details ?? {}) }) }] };', None, 1),
+    ('agent-lounge 웹훅 재시도는 권한 회수 시 즉시 중단', 'agent-lounge', 'core/webhook.ts', 'revoked: 권한이 바뀌어 재시도를 멈췄습니다.', None, 1),
+    ('agent-lounge preview 401에 코드 preview_locked', 'agent-lounge', 'core/preview.ts', 'code: "preview_locked",', None, 1),
+    ('ballroom toApiError: error.code + 양쪽 details 병합', 'ballroom', 'src/client.ts', 'for (const [key, value] of Object.entries(error ?? {})) {', None, 1),
+    ('ballroom errors 1:1 SPEC §3.4 직렬화', 'ballroom', 'src/errors.ts', 'return { error: { code: this.code, message: this.message, ...this.details } };', None, 1),
+    ('ballroom 413 payload_too_large', 'ballroom', 'src/http.ts', "new ApiError(413, 'payload_too_large', `Body exceeds ${limit} bytes.`)", None, 1),
+    ('ballroom 409 version_conflict에 latest를 구조화해 첨부', 'ballroom', 'src/errors.ts', "new ApiError(409, 'version_conflict', 'The version you read is not the latest one.', { latest })", None, 1),
+    ('ballroom gate 훅: 428 approval_id / 409 unread_events 분기 + fail-closed', 'ballroom', 'src/hook/gate.ts', 'approvalId: body.approval_id ?? \'(none returned)\',', None, 1),
+    ('damon RPC error_code 모듈 17상수', 'damon-agent-core', 'src/rpc.rs', 'pub mod error_code {', None, 1),
+    ('damon error_payload: 체인에서 typed RpcError·HubError·WorktreeError를 code/data로', 'damon-agent-core', 'src/rpc.rs', 'fn error_payload(e: &anyhow::Error) -> (i64, String, Option<Value>) {', None, 1),
+    ('damon WORKTREE_FAILED에 data.kind', 'damon-agent-core', 'src/rpc.rs', 'error_code::WORKTREE_FAILED,', None, 1),
+    ('damon 1MiB 초과 응답을 typed error와 paging 힌트로', 'damon-agent-core', 'src/rpc.rs', '"code": error_code::RESPONSE_TOO_LARGE,', None, 1),
+    ('damon UNSUPPORTED_PROTOCOL에 {requested, supported}', 'damon-agent-core', 'src/rpc.rs', 'error_code::UNSUPPORTED_PROTOCOL,', None, 1),
+    ('damon MEMORY_REJECTED에 data.kind·detail', 'damon-agent-core', 'src/rpc.rs', 'error_code::MEMORY_REJECTED,', None, 1),
+    ('damon 채널 어댑터 429 + Retry-After 헤더/본문 + [250ms,30s] 클램프', 'damon-agent-core', 'src/ratelimit.rs', 'tokio::time::sleep(wait.clamp(MIN_WAIT, MAX_WAIT)).await;', None, 1),
+    ('damon X-RateLimit-Remaining: 0이면 다음 전송 전에 Reset-After 대기', 'damon-agent-core', 'src/ratelimit.rs', 'if header("x-ratelimit-remaining") != Some(0.0) {', None, 1),
+    ('damon skills fetch: 403·429를 RateLimited로 구분', 'damon-agent-core', 'src/skills_hub/fetch.rs', 'return Err(FetchError::RateLimited { code: status });', None, 1),
+    ('damon-chat-desk RpcError가 code·message·data 보존', 'damon-chat-desk', 'src/lib/rpc.ts', 'this.data = error.data;', None, 1),
+    ('damon-chat-desk -32012에서 data.supported를 읽어 안내', 'damon-chat-desk', 'src/lib/rpc.ts', 'const supported = Array.isArray(data?.supported) ? (data.supported as number[]) : undefined;', None, 1),
+    ('damon-chat-desk -32011 data.kind로 메모리 거절 사유 선택', 'damon-chat-desk', 'src/lib/memory.ts', "const kind = kindOf(data.kind) ?? 'unknown';", None, 1),
+    ('damon-chat-desk rpcErrorHint로 6개 코드에 사람 힌트', 'damon-chat-desk', 'src/lib/rpc.ts', 'export function rpcErrorHint(code: number): string {', None, 1),
+    ('damon-chat-desk pair는 .json().catch로 빈 본문에도 안전', 'damon-chat-desk', 'src/lib/daemon.ts', 'const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;', None, 1),
+    ('damon UI는 err.rpc에 원본 오류 객체 보존', 'damon-agent-core', 'src/ui.html', 'err.rpc = v.error;', None, 1),
+    ('cairn CLI: {error} 문자열 파싱 + 실패 시 HTTP 코드·본문 폴백', 'cairn', 'crates/cairn-cli/src/client.rs', '.get("error")', None, 1),
+    ('cairn LLM 401/403→AuthRequired, 429→RateLimited', 'cairn', 'crates/cairn-core/src/llm/http.rs', '401 | 403 => LlmError::AuthRequired {', None, 1),
+    ('cairn LLM Retry-After 헤더 우선, 없으면 본문 산문', 'cairn', 'crates/cairn-core/src/llm/http.rs', 'retry_after_secs: retry_header.or_else(|| parse_retry_after(&body)),', None, 1),
+    ('cairn backoff가 Retry-After를 하한으로', 'cairn', 'crates/cairn-core/src/agent.rs', 'pub fn next_delay(&mut self, retry_after_secs: Option<u64>) -> Duration {', None, 1),
+    ('cairn MCP 도구 오류 isError 텍스트', 'cairn', 'crates/cairn-cli/src/mcp.rs', '"isError": true', None, 1),
+    ('cairn PipelineError→ApiError 상태 매핑 1곳', 'cairn', 'crates/cairn-server/src/server.rs', 'impl From<PipelineError> for ApiError {', None, 1),
+    ('cairn 웹 클라이언트: {error} 또는 본문 문자열, 없으면 HTTP 코드', 'cairn', 'crates/cairn-server/web/app.js', 'throw new Error(message);', None, 1),
+    ('spec-studio HttpError가 status+code+detail을 든다', 'spec-studio', 'apps/daemon/src/server.ts', 'class HttpError extends Error {', None, 1),
+    ('spec-studio DomainError 9종→400 code 매핑', 'spec-studio', 'apps/daemon/src/server.ts', 'if (error instanceof DomainError) return new HttpError(400, error.code, error.message);', None, 1),
+    ('spec-studio 업스트림 오류 메시지에서 API 키 redact', 'spec-studio', 'packages/ai/src/providers.ts', "return text.split(secret).join('[redacted]');", None, 1),
+    ('spec-studio 401 daemon_unauthorized 코드', 'spec-studio', 'apps/daemon/src/server.ts', "throw new HttpError(401, 'daemon_unauthorized'", None, 1),
+    ('spec-studio 웹 error.code 폴백 daemon_error', 'spec-studio', 'apps/web/src/model/daemon.ts', "error?.code ?? 'daemon_error',", None, 1),
+    ('confluence-export-desktop AppError 5필드 직렬화(코드 32종)', 'confluence-export-desktop', 'src-tauri/src/error.rs', 'let mut s = serializer.serialize_struct("AppError", 5)?;', None, 1),
+    ('confluence-export-desktop Retry-After 숫자면 사용, 아니면 backoff', 'confluence-export-desktop', 'src-tauri/src/confluence/client.rs', '.unwrap_or_else(|| backoff_delay(attempt));', None, 1),
+    ('confluence-studio damon RPC 코드→typed variant', 'confluence-studio', 'src-tauri/src/damon/protocol.rs', 'error_code::SESSION_NOT_LIVE => Self::SessionNotLive(err.message),', None, 1),
+    ('confluence-studio Confluence 404→NotFound 구분', 'confluence-studio', 'src-tauri/src/confluence/client.rs', '404 => Err(ConfluenceError::NotFound),', None, 1),
+    ('mcp-dual MCP 2026 코드 -32020/-32021/-32022 정의', 'mcp-dual', 'src/version.ts', 'headerMismatch: -32020,', None, 1),
+    ('mcp-dual isHeaderMismatch/isUnsupportedVersion 헬퍼', 'mcp-dual', 'src/http.ts', 'export function isHeaderMismatch(message: JsonRpcMessage | undefined): boolean {', None, 1),
+    ('mcp-dual check가 -32022의 data.supported를 검사', 'mcp-dual', 'src/check.ts', 'const versionData = versionProbe.response?.error?.data as { supported?: string[] } | undefined;', None, 1),
+    ('mcp-dual shim: 알 수 없는 세션은 404 + -32600 JSON-RPC', 'mcp-dual', 'src/shim.ts', 'Unknown shim session', None, 1),
+    ('sqlite-graph-mcp 도구 오류 isError 텍스트', 'sqlite-graph-mcp', 'src/mcp.ts', 'return { isError: true, content: [{ type: \'text\', text: `Error: ${message}` }] };', None, 1),
+    ('sqlite-graph-mcp 도구별 try/catch가 throw 대신 isError 반환', 'sqlite-graph-mcp', 'src/mcp.ts', 'return errorContent((error as Error).message);', None, 1),
+    ('proofshot 경로 이탈은 403으로 구분', 'proofshot', 'src/serve.ts', 'code === "ROOT_ESCAPE" ? 403 : 500', None, 1),
+    ('agent-ui-guard는 5xx만 오류로 기록', 'agent-ui-guard', 'src/guard.ts', 'if (response.status() < 500) return;', None, 1),
+    ('ksponco-goldentime은 404를 "없음"으로 구분', 'ksponco-goldentime', 'src/hooks/useGates.ts', 'if (res.status === 404) {', None, 1),
+    ('agent-eye 사이트맵 비2xx를 상태와 함께 실패', 'agent-eye', 'src/crawl-input.ts', 'throw new Error(`Sitemap HTTP ${response.status}`)', None, 1),
+    ('agentleak 사이트맵 비2xx를 상태와 함께 실패', 'agentleak', 'src/crawl.ts', 'throw new Error(`Sitemap HTTP ${response.status}`)', None, 1),
+    ('notify-action-hub 플랫폼별 격리 + 상태 코드 요약', 'notify-action-hub', 'common/notify.js', 'failureReasons.push(`${target.name}: ${describeHttpError(error)}`);', None, 1),
+    ('agent-lounge 본문 상한 413 body_too_large', 'agent-lounge', 'core/http.ts', 'throw new ApiError(413, "body_too_large"', None, 1),
+    ('damon relay WS 거절을 침묵 close 대신 error 문자열로', 'damon-agent-core', 'src/bin/damon-relay.rs', 'json!({"error": "name_taken"})', None, 1),
+    ('cairn 400 bad_request의 reason을 코드 대신 메시지로 일관', 'cairn', 'crates/cairn-server/src/server.rs', 'fn bad_request(message: impl Into<String>) -> Self {', None, 1),
+    ('spec-studio PublishError→400 code 매핑', 'spec-studio', 'apps/daemon/src/server.ts', 'if (error instanceof PublishError) return new HttpError(400, error.code, error.message);', None, 1),
+]
+POS_OK = 0
+for label, repo, path, needle, token, k in POS:
+    ln = L(repo, path, needle, k)
+    lines = TEXTS[(repo, path)].split('\n')
+    ok = 0 < ln <= len(lines) and (needle in lines[ln - 1] if token is None else token in lines[ln - 1])
+    if ok:
+        POS_OK += 1
+    else:
+        print(f'[POS-BAD] {label} | {repo}/{path}:{ln} :: {needle!r}')
+    print(f'[POS] {label} | {repo}/{path}:{ln}')
+
+# ===== 11) CHECK =====
+check('cand.count', len(CANDIDATES) == 20 and GRADES['P3'] == 16 and GRADES['오탐'] == 4 and 'P1' not in GRADES and 'P2' not in GRADES)
+check('cand.evidence', len(EV_BAD) == 0 and len(EVIDENCE) == 110 and len(CITE_REFS) == 82)
+check('pos.rows', len(POS) == 59 and POS_OK == 59)
+check('scope.pin', len(REPOS) == 30 and len(BAD_PIN) == 0 and MEASURED_AT == '2026-12-27 18:14 KST')
+check('scope.files', TRACKED_TOTAL == 3026 and len(CODE) == 1430 and CODE_LINES == 323429 and CODE_BYTES == 12860334)
+check('scope.diff', len(_MOVED) == 3 and len(_NEW) == 0 and len(_GONE) == 0
+      and _MOVED == [('cairn', '547e1d2', 'a7a26e7'), ('developjik', '5a9955e', '2eb501f'), ('developjik.dev', '0892058', '8114cc7')])
+check('send.sites', len(SITES) == 434 and SHAPES['code-envelope'] == 314 and LOUNGE_TOTAL == 175 and BALL_TOTAL == 86 and SPEC_TOTAL == 53
+      and SHAPES['jsonrpc'] == 23 and SHAPES['error-string'] == 28 and SHAPES['empty'] == 16 and SHAPES['text'] == 14
+      and SHAPES['mcp-iserror'] == 9 and SHAPES['gate-result'] == 3)
+check('send.status', STATUSES['400'] == 126 and STATUSES['401'] == 24 and STATUSES['403'] == 41 and STATUSES['404'] == 65
+      and STATUSES['405'] == 21 and STATUSES['409'] == 41 and STATUSES['413'] == 8 and STATUSES['422'] == 4
+      and STATUSES['423'] == 4 and STATUSES['428'] == 2 and STATUSES['429'] == 16 and STATUSES['500'] == 17
+      and STATUSES['501'] == 2 and STATUSES['502'] == 6 and STATUSES['503'] == 6)
+check('send.codes', len(LOUNGE_CODES) == 86 and len(BALL_CODES_USED) == 15 and len(BALL_CODES_DEFINED) == 14
+      and len(CODE_BY_REPO['spec-studio']) == 33 and len(DAMON_CONSTS) == 17 and len(CAIRN_MCP_CONST) == 4
+      and len(MCP_DEFS) == 8 and len(MCP_USED) == 4 and len(CE_CODES) == 32)
+check('client.parse', len(CLIENTS) == 28 and CLIENT_KINDS['code'] == 14 and CLIENT_KINDS['message'] == 6 and CLIENT_KINDS['status'] == 8
+      and len(CLIENT_DATA_DROP) == 3 and CLIENT_DATA_KEEP == 11 and not CLIENT_BAD)
+check('retry', len(RA_READERS) == 3 and RA_DATE_PARSERS == 0 and len(RETRY_CLASSIFIERS) == 4 and RC_BAD == 0 and len(RA_HEADER_WRITERS) == 0)
+check('leak', len(LEAKS) == 18 and len(LEAK_BAD) == 0 and STACK_RESPONSES == 0 and len(STACK_LINES) == 5)
+check('mcp', SHAPES['mcp-iserror'] == 9 and len(DAMON_REF_FILES) == 10 and MCP_EMITS_32020 is False)
+check('probe', PROBES['empty_json'].startswith('SyntaxError') and PROBES['retry_seconds'] == 120 and PROBES['retry_date_nan']
+      and PROBES['internal_reserved'] == -32603 and PROBES['lounge_detail_keys'] == ['error', 'latest'])
+
+print()
+print(f'[CHECK] {sum(1 for _, ok in CHECKS if ok)}/{len(CHECKS)} True')
+for n, ok in CHECKS:
+    if not ok:
+        print(f'[CHECK-FAIL] {n}')
+```
+
+## 3. HTTP 에러 송신 지도 — 434곳, 상태 코드 16종
+
+에러를 "내보내는" 자리는 13개 리포 **434곳**입니다. HTTP 응답만 세면 388곳이고, 나머지는 WS(JSON-RPC 5·relay 4), stdio MCP(1), Tauri IPC(21), gate 결과 본문(3)입니다. 리포별로 이렇게 나뉩니다.
+
+| 리포 | 송신 지점 | 대표 상태 코드 | 본문 모양 | 머신 코드 |
+| --- | --- | --- | --- | --- |
+| `agent-lounge` | **175** (`err()` 144 · `ApiError` 26 · `json(405/500)` 3 · worker 401 · init 500) | 400 46 · 404 38 · 409 32 · 403 18 · 401 14 · 429 8 · 422 4 · 423 4 · 413 5 · 405 2 · 500 4 | `{error:{code,message}, …details}` | **86종** |
+| `ballroom` | **86** (`errors.*()` 84 · 413 · 500) + gate 결과 3 | 400 38 · 403 18 · 404 10 · 401 5 · 409 9 · 429 5 · 413 1 · 428 2 | `{error:{code,message,…details}}` · gate는 결과 본문 | **15종** |
+| `spec-studio` | **53** (`HttpError` 42 · 인라인 403 · `DomainError` 9 · `PublishError` 1) | 405 15 · 400 21 · 404 7 · 403 3 · 503 2 · 413 1 · 401 1 · 501 1 · 502 1 · 500 1 | `{error:{code,message,detail?}}` | **33종** |
+| `agent-ball` | 3 | 502 · 405 · 404(HTML) | `{error:string}` · HTML | 0 |
+| `livesay` | 2 | 403 · 404 | plain text | 0 |
+| `proofshot` | 3 | 404 · 403 · 500 | plain text | 0 |
+| `streamscope` | 14 | 400 2 · 404 4 · 405 1 · 500 3 · 502 3 · trace 1 | `{error,detail?}` · text · 빈 본문 405 | 0 |
+| `damon-agent-core` HTTP | 7 | 401 3 · 429 1 · 500 1 · 503 2 | 빈 본문 6 + `{error:"invalid pairing key"}` 1 | 0 |
+| `damon-agent-core` relay | 10 | 400 2 · 429 2 · 503 2 · WS `{error}` 4 | 빈 본문 6 + WS 문자열 4 | 문자열 3종 |
+| `damon-agent-core` RPC | 5 (방출 지점) | WS JSON-RPC | `{id,error:{code,message,data?}}` | **17상수** |
+| `cairn` HTTP | 23 | 400 16 · 500 4 · 401 1 · 404 1 · 매핑 1 | `{error:string}` · asset text | 0 |
+| `cairn` MCP | 5 | stdio JSON-RPC | `{id,error:{code,message}}` · `isError` | **4종** |
+| `mcp-dual` shim | 15 | 405 2 · 404 2 · 413 1 · 400 1 · 500 1 · 502 1 · 501 1 · 200(본문 오류) 5 · stdio 1 | JSON-RPC `{error:{code,message}}` · 빈 404/405 | **4/8종** |
+| `sqlite-graph-mcp` | 7 | stdio MCP | `isError` text `Error: …` | 0 |
+| `confluence-export-desktop` IPC | 1(32코드) | Tauri IPC | `{category,code,message,detail,retryable}` | **32종** |
+| `confluence-studio` IPC | 20 | Tauri IPC | `String` | 0 |
+
+숫자 상태만 모으면 **400 126 · 404 65 · 403 41 · 409 41 · 401 24 · 405 21 · 500 17 · 429 16 · 413 8 · 502 6 · 503 6 · 422 4 · 423 4 · 428 2 · 501 2 · 200 5**입니다. 읽을 점은 이렇습니다.
+
+- **400이 126곳으로 압도적입니다** — `agent-lounge` `err(400, …)` 44, `ballroom` `badRequest` 38, `spec-studio` 21. 입력 검증 실패의 대부분이 400과 안정 코드로 돌아갑니다.
+- **423 Locked 4곳은 `agent-lounge`에만 있습니다** — 방이 자동 일시정지됐을 때 `err(423, "room_paused", …)`(`agent-lounge/core/service.ts:2443`). 422는 4곳 모두 `agent-lounge`(첨부 형식 2·비밀 감지·개인정보 의심, 예: `secret_detected` `agent-lounge/core/service.ts:2358`)입니다.
+- **428 Precondition Required 2곳은 `ballroom` gate/check 뿐**입니다(`ballroom/src/ballroom.ts:1150`·`:1208`). `errors.ts`의 `approvalRequired` 팩토리는 정의만 되고 안 쓰입니다(`ballroom/src/errors.ts:49`).
+- **405 21곳 중 15곳이 `spec-studio`**이고, 그 15곳 전부 `Allow` 헤더가 없습니다(§10 #06).
+- **200 5곳은 `mcp-dual` shim이 HTTP 200 본문 안에 JSON-RPC 오류를 싣는 자리**입니다(예: ping 제거 -32601, 업스트림 오류 -32603). JSON-RPC over HTTP에서는 정상이지만 "HTTP 상태로 실패를 판단"하는 프록시에는 오류가 성공으로 보입니다.
+- **503은 6곳** — `spec-studio` 키체인 실패 2(`keychain_write_failed`·`keychain_erase_failed`), `damon` HTTP API `require_token` 503 2(`damon-agent-core/src/api.rs:941`), `damon-relay` 503 2.
+- **400과 500의 경계가 흔들리는 곳이 한 군데** — `spec-studio` 키체인 두 라우트의 Zod `.parse` 실패가 500으로 떨어집니다(`spec-studio/apps/daemon/src/server.ts:356`·`:373` → `:689`, §10 #04).
+
+## 4. 응답 엔벨로프 지도 — 코드 엔벨로프 314 vs 문자열 32·텍스트 14·빈 본문 16
+
+오류 본문의 골격을 세면 **12가지**입니다.
+
+| 형태 | 지점 수 | 어디 |
+| --- | --- | --- |
+| `{error:{code,message}}` (+details) | **314** | `agent-lounge` 175 · `ballroom` 86 · `spec-studio` 53 |
+| `{error:string}` | 32 | cairn HTTP 21 · damon pair 401 1 · damon-relay WS 4(`{"error":"over_capacity"}` 등) · agent-ball 2 · streamscope 4 |
+| JSON-RPC `{jsonrpc,id,error:{code,message,data?}}` | 23 | damon 5 · mcp-dual 13 · cairn MCP 5 |
+| Tauri IPC 문자열 | 20 | `confluence-studio` `Result<T, String>` |
+| 빈 본문 | 16 | damon API 6 · damon-relay HTTP 6 · mcp-dual 2(404 DELETE·405) · streamscope 1(405) · cairn asset 500 1 |
+| plain text | 14 | livesay 2 · proofshot 3(404·403·500) · streamscope 8 · cairn asset 404 1 |
+| mcp `isError` | 9 | agent-lounge 1 · cairn 1 · sqlite-graph-mcp 7 |
+| relay WS `{error}` | 4 | `over_capacity` 2 · `unauthorized` 1 · `name_taken` 1 |
+| gate 결과 본문 | 3 | ballroom 409 `unread_events` 1 · 428 `approval_required` 2 |
+| HTML | 1 | agent-ball 404 |
+| trace 주입 | 1 | streamscope replay `plan.status` |
+| IPC 구조체 | 1 | `confluence-export-desktop` `AppError`(32코드) |
+
+**코드 엔벨로프 314곳은 세 서버에 집중**됩니다. 셋은 골격이 거의 같지만 같은 곳이 아닙니다 — `agent-lounge`는 부가 필드(`details`)를 `error` 바깥 형제로 펼치고(`agent-lounge/core/http.ts:118`), `ballroom`은 `error` 안에 펼치며(`ballroom/src/errors.ts:20`), `spec-studio`는 `detail` 한 필드만 선택적으로 넣습니다(`spec-studio/apps/daemon/src/server.ts:678`). 각자의 클라이언트는 자기 모양만 읽어 동작에 문제가 없습니다(§10 오탐 #19). `agent-lounge`의 MCP 어댑터도 도구 오류를 `isError:true` + 같은 JSON 문자열로 돌려줍니다(`agent-lounge/core/mcp.ts:20`).
+
+**`{error:string}` 32곳은 "코드 대신 문장"**입니다. `cairn` HTTP 서버는 `ApiError { status, message }`를 `{"error": message}` 한 필드로 직렬화하고(`cairn/crates/cairn-server/src/server.rs:195`·`:197`), 401 미들웨어도 `{"error": "unauthorized: …"}` 문자열입니다(`:431`). `damon` relay의 WS 거절은 `over_capacity`·`unauthorized`·`name_taken`으로 값은 안정적이지만 `error` 키에 문자열로 들어갑니다(`damon-agent-core/src/bin/damon-relay.rs:252`). `streamscope` proxy는 같은 502에 `{error,target,detail}`·`{error,protocol}`·`{error,detail}`·`{error}` 네 모양을 씁니다(`streamscope/src/proxy.ts:237`·`:278`).
+
+**plain text 14곳과 빈 본문 16곳은 루프백 정적·프록시 서버와 `damon` HTTP API**입니다. `livesay`는 403 `forbidden`, 404 `not found: <url>`(livesay/src/server.ts:59·72), `proofshot`는 404에 정적 루트 경로까지 붙이고(§10 #13), `streamscope` replay는 `res.end(String(error))`(streamscope/src/replay.ts:217). `damon` HTTP API는 401·429·500·503 6곳이 `StatusCode::…into_response()`만 돌려줍니다 — 유일하게 본문이 있는 pair 401도 `{"error":"invalid pairing key"}` 문자열입니다(`damon-agent-core/src/api.rs:830`·`:832`).
+
+## 5. 머신 코드 vs 자유 문자열 — 86·33·17·15 vs 0인 8표면
+
+머신 코드를 내는 표면과 그 수는 이렇습니다.
+
+| 표면 | 코드 수 | 예 |
+| --- | --- | --- |
+| `agent-lounge` HTTP·MCP | **86** | `body_too_large`·`too_many_attempts`·`room_paused`·`preview_locked`·`method_not_allowed` |
+| `spec-studio` daemon | **33** | `HttpError` 23(`invalid_json`·`method_not_allowed`·`daemon_unauthorized`·`confluence_error`…) + `DomainError` 9(`screen_missing`·`proposal_decided`…) + `update_without_page` |
+| `confluence-export-desktop` IPC | **32** | `AUTH_REQUIRED`·`REQUEST_FAILED`·`RESPONSE_PARSE_FAILED`·`INTERNAL_ERROR`… |
+| `damon-agent-core` RPC | **17** | `-32700/-32600/-32601/-32602` + `-32000`..`-32012`(SESSION_NOT_LIVE·NOT_SUPPORTED·BACKEND_UNAVAILABLE·SESSION_LIMIT·RESPONSE_TOO_LARGE·TURN_IN_PROGRESS·WORKTREE_FAILED·ASK_NOT_FOUND·PLAN_CONFLICT·MCP_CONFLICT·MEMORY_REJECTED·UNSUPPORTED_PROTOCOL) |
+| `ballroom` HTTP | **15** | `unauthenticated`·`version_conflict`·`unread_events`·`scope_locked`·`snapshot_required`·`rate_limited`·`budget_exhausted`·`loop_detected`·`invalid_transition`… |
+| `mcp-dual` shim | **4/8** | 정의 8(`-32020`..`-32022` 포함)·shim 사용 4(`-32700/-32600/-32601/-32603`) |
+| `cairn` MCP | **4** | `-32700/-32600/-32601/-32602` |
+
+반대로 **코드가 0인 표면은 8개**입니다 — `cairn` HTTP(`{error:string}` + 상태 코드), `damon` HTTP/relay(빈 본문 + 상태 코드 + 문자열 3종), `sqlite-graph-mcp`(`Error: …` 텍스트), `agent-ball`, `streamscope`, `livesay`, `proofshot`, `confluence-studio` IPC(`Result<T, String>`). 코드가 없는 쪽은 클라이언트가 상태 코드나 문장을 읽을 수밖에 없습니다 — `cairn` CLI는 `{error}` 문자열을 읽고 없으면 `server returned HTTP {code}: {body}`(`cairn/crates/cairn-cli/src/client.rs:295`), `cairn` 웹은 `data.error` 문자열(`cairn/crates/cairn-server/web/app.js:110`), `confluence-studio` 프런트엔드는 받은 문자열을 그대로 표시합니다.
+
+`damon` RPC 17상수는 **참조 파일 10개**에 걸쳐 전부 쓰이고(`damon-agent-core/src/rpc.rs:146`), 오류 코드 설명 주석이 "clients branch on the typed ones instead of parsing messages"라고 계약을 선언합니다. `ballroom`은 팩토리 14종으로 15코드를 쓰지만 `approvalRequired`(428 `approval_required`)는 정의만 되고 gate 결과 본문으로 대체됩니다. `spec-studio` `HttpError` 42곳 중 15곳이 같은 `method_not_allowed` 코드를 씁니다 — 사이트 수와 코드 고유 수는 1:1이 아닙니다.
+
+## 6. 클라이언트의 에러 해석 — 28곳, 코드 14·메시지 6·상태 8
+
+17개 리포에서 오류 응답을 읽는 자리 **28곳**을 찾았습니다. 코드를 읽는 곳 14, 문장을 읽는 곳 6, 상태 코드만 보는 곳 8입니다.
+
+| 종류 | 클라이언트 | 읽는 것 | 구조화 데이터 |
+| --- | --- | --- | --- |
+| code | `agent-lounge` 웹(`web/src/lib/api.ts:46`) | `error.code`·`message`, `http_<status>` 폴백 | — |
+| code | `ballroom` 클라이언트(`src/client.ts:84`·`:90`)·훅(`src/hook/gate.ts:79`) | `error.code` + 양쪽 details 병합, gate 결과 본문 | 보존 |
+| code | `damon-chat-desk` RPC(`src/lib/rpc.ts:51`·`:342`)·메모리(`src/lib/memory.ts:205`) | `RpcError{code,message,data}`·`data.kind`·`data.supported` | **보존** |
+| code | `damon` UI(`src/ui.html:1995`) | `error.message` + `err.rpc` 원본 | **보존** |
+| code | `damon` npm SDK(`npm/client.mjs:108`) | `code`·`message`만 | **버림** |
+| code | `confluence-studio` RPC(`src-tauri/src/damon/protocol.rs:420`) | 코드→typed variant 9종 | **버림**(`data` 미전달) |
+| code | `confluence-studio` Confluence(`src-tauri/src/confluence/client.rs:91`) | 401/403→Auth·404→NotFound·기타 Api | summary 보존 |
+| code | `confluence-export-desktop`(`src-tauri/src/confluence/client.rs:75`) | 상태→재시도 분류 + `Retry-After` | 보존 |
+| code | `spec-studio` 웹(`apps/web/src/model/daemon.ts:436`) | `error.code`·`message` | **버림**(`detail` 미사용) |
+| code | `spec-studio` AI(`packages/ai/src/providers.ts:98`) | 401/403→auth·429→rate_limited | — |
+| code | `mcp-dual`(`src/http.ts:164`·`src/check.ts:260`) | JSON-RPC code·`data.supported` | 보존 |
+| message | `agent-lounge` CLI·`cairn` CLI·`cairn` 웹·`ballroom` 대시보드·`streamscope` 어댑터·`damon-chat-desk` pair | 문장(또는 `error` 객체 전체) | — |
+| status | `agent-ball` UI·`ksponco-goldentime`·`assignment-map` 수집기·`agent-eye`·`agentleak`·`notify-action-hub`·`agent-ui-guard`·`spec-studio` Confluence 발행 | 상태 코드만 | — |
+
+**계약 표류(서버가 보내는 필드를 클라이언트가 다른 이름으로 읽는 경우)는 0곳**입니다. 문제는 읽지 않는 필드입니다.
+
+- **`damon` npm SDK가 `error.data`를 버립니다**(`damon-agent-core/npm/client.mjs:108`). 데몬은 `-32012`에 `{requested, supported}`(`damon-agent-core/src/rpc.rs:725`), `-32011`에 `{kind, detail}`(`:1894`), `-32007`에 `{kind}`를 붙여 보내고 `damon-chat-desk`는 `error.data.kind`로 거절 사유를 고릅니다(`damon-chat-desk/src/lib/memory.ts:205`). 같은 데몬의 SDK 사용자만 이 구조를 못 받습니다(§10 #10).
+- **`confluence-studio` RPC 매핑이 `-32007`·`-32012`를 빠뜨립니다**(`confluence-studio/src-tauri/src/damon/protocol.rs:360`–`:377`). 그 두 코드만 generic `Rpc {code,message}`로 떨어지고 `RpcError.data`도 variant로 전달되지 않습니다(§10 #16).
+- **`spec-studio` 웹은 `error.detail`을 읽지 않습니다**(`spec-studio/apps/web/src/model/daemon.ts:436`–`:440`). Confluence 502 `confluence_error`의 `detail`이 화면에 안 나옵니다. 또 같은 함수가 `JSON.parse(text)`를 try 없이 호출합니다(§10 #05).
+- **`ballroom` 대시보드는 `response.json()`을 `ok` 확인보다 먼저 부릅니다**(`ballroom/public/index.html:194`–`:195`). 같은 출처 서버는 항상 JSON이라 지금은 안 터지지만, 리버스 프록시가 HTML 502를 끼우면 `SyntaxError`가 됩니다(§10 #05).
+- **`damon` HTTP API의 빈 본문**은 `.json()`을 그대로 부르는 클라이언트를 깨뜨립니다(프로브). `damon-chat-desk`는 `pair`에서 `.json().catch(() => ({}))`로 막아 두었고(`damon-chat-desk/src/lib/daemon.ts:381`), 나머지 호출은 `ok`일 때만 본문을 읽어 안전합니다.
+
+## 7. 재시도 분류와 Retry-After — classifier 4곳, 헤더 0/5
+
+재시도 여부를 결정하는 classifier는 **4곳**입니다.
+
+| 곳 | 재시도 대상 | 대기 | Retry-After |
+| --- | --- | --- | --- |
+| `agent-lounge` 웹훅(`core/webhook.ts:276`) | 429 · 5xx | 고정 `[300, 900]`ms(`:21`), 최대 3회 | 안 읽음 |
+| `confluence-export-desktop`(`src-tauri/src/confluence/client.rs:14`) | **413** · 429 · 502 · 503 · 504 | `Retry-After` 숫자, 없으면 exponential backoff, 최대 5회 | **숫자만** |
+| `cairn` 파이프라인(`crates/cairn-core/src/pipeline.rs:1014`) | **429만** | backoff + `retry_after_secs` 하한(`crates/cairn-core/src/agent.rs:302`) | **숫자만** |
+| `damon` ratelimit(`src/ratelimit.rs:48`) | 429 | `Retry-After` 헤더(실수 초) 또는 본문 `retry_after`(Discord·Telegram), 250ms..30s 클램프, 최대 4회 | **숫자만** |
+
+**429를 내는 서버는 5곳**인데 — `agent-lounge` 8곳(`too_many_attempts`·`too_many_pending`·`loop_cap`·`agent_rate_cap`·`rate_cap_paused` 등), `ballroom` 5곳(`rate_limited`·`budget_exhausted`·`loop_detected`), `cairn` LLM 429, `damon` API `rate_limit`(`damon-agent-core/src/api.rs:911`), `damon-relay` 2곳 — **`Retry-After` 헤더를 실제로 설정하는 곳은 0곳**입니다. body에 힌트가 있는 곳은 `ballroom` `rate_limited`의 `retry_after` 필드 하나(`ballroom/src/errors.ts:57`)와 `cairn`의 산문("retry after Ns", `cairn/crates/cairn-core/src/llm/mod.rs:68`)뿐이고, `agent-lounge`·`damon` API·`damon-relay`의 429에는 재시도 힌트가 없습니다.
+
+**`Retry-After`를 읽는 클라이언트는 3곳**입니다 — `cairn` LLM 클라이언트(`cairn/crates/cairn-core/src/llm/http.rs:284`→`:285`), `damon` ratelimit(`damon-agent-core/src/ratelimit.rs:71`), `confluence-export-desktop`(`confluence-export-desktop/src-tauri/src/confluence/client.rs:77`). **셋 다 초 단위 숫자만 파싱**하고, RFC 9110이 함께 허용하는 HTTP-date(`Wed, 21 Oct 2015 07:28:00 GMT`)는 0곳에서 처리합니다(프로브: `NaN`). `damon` ratelimit는 주석에 "이 API들은 숫자 초만 쓴다"고 명시했지만, `confluence-export-desktop`이 상대하는 Confluence/Cloudflare는 HTTP-date를 쓸 수 있습니다.
+
+- **`cairn`은 503을 재시도하지 않습니다** — `LlmError::RateLimited`(429)만 `BatchStatus::RateLimited`로 보고 503·504·타임아웃·전송 오류는 `permanent_failure=true`로 큐에 `Failed`를 기록합니다(`crates/cairn-core/src/pipeline.rs:1014`–`:1031`, `:1912`). provider 과부하 한 번에 배치가 영구 실패가 됩니다(§10 #01).
+- **`confluence-export-desktop`은 413을 재시도합니다** — `RETRY_STATUS`에 413이 들어 있어 같은 GET을 최대 5회 다시 보냅니다(`confluence-export-desktop/src-tauri/src/confluence/client.rs:14`·`:72`). 413은 다시 보내도 성공할 수 없는 4xx입니다(§10 #09).
+- **`cairn`의 429는 자기가 아는 `retry_after_secs`를 응답에서 버립니다** — 잡 상태(`retry_after_secs`, `cairn/crates/cairn-core/src/pipeline.rs:350`)와 메시지 산문에만 남고 HTTP 429에는 헤더도 필드도 없습니다(§10 #02).
+
+## 8. 민감 정보 노출 — 스택 0, 원문 예외·경로 18곳
+
+**HTTP 응답에 실리는 스택 트레이스는 0곳**입니다. 프로덕션 `error.stack`은 5줄(`agent-ui-guard/src/guard.ts:124`, `damon-agent-core/src/ui.html:1089`, `livesay/src/cli.ts:346`, `plugin-tools/plugins/plugin-builder/build/core/cli.js:237`, `spec-studio/apps/desktop/src/main/index.ts:61`)인데 전부 브라우저 크래시 카드·로컬 증거·CLI stderr입니다. 대신 **원문 예외·내부 경로를 오류 본문에 담는 지점은 18곳**입니다.
+
+| 리포 | 지점 | 무엇을 흘리는가 |
+| --- | --- | --- |
+| `ballroom` | `src/http.ts:471` | 500 `internal_error`에 `error.message` 원문(스택 없음) |
+| `spec-studio` | `apps/daemon/src/server.ts:689` · `:367` | 500 `internal_error`에 `error.message` · 키체인 503에 `error.message` |
+| `streamscope` | `src/proxy.ts:237`·`:257`·`:278` · `src/serve.ts:26` · `src/replay.ts:217` | 502 `detail: String(error)` · 500 `String(error)` · 400 `Session unavailable: …` |
+| `agent-ball` | `src/server.ts:43` | 502에 `error.message`(Linear 어댑터의 고정 문구) |
+| `proofshot` | `src/serve.ts:56` · `:67` | 404에 정적 루트 절대 경로 `${root}` · 403/500에 `error.message` |
+| `mcp-dual` | `src/shim.ts:194` · `:562` · `:840` | `-32603` 메시지에 업스트림 본문 300자 · `mcp-dual shim: ${error.message}` |
+| `cairn` | `crates/cairn-server/src/server.rs:190` · `crates/cairn-core/src/pipeline.rs:75`·`:91` | `error.to_string()` — vault 경로(`vault not found at {path}`) · queue 파일 경로 |
+| `damon` RPC | `src/rpc.rs:276` | `INTERNAL_ERROR` 메시지에 anyhow 체인 `e.to_string()` 전체 |
+| `sqlite-graph-mcp` | `src/mcp.ts:55` | 도구 오류 텍스트 `Error: ${(error as Error).message}` |
+
+반대편의 좋은 사례도 분명합니다. **`agent-lounge`는 500에서 원문을 숨기고** `{error:{code:"internal",message:"서버 내부 오류"}}`만 보내며 원문은 `console.error`로만 남깁니다(`agent-lounge/core/http.ts:655`–`:656`). `runtime/node.ts:159`·`:274`도 같은 규칙입니다. **`spec-studio`는 업스트림 모델 API 오류 메시지에서 사용자의 API 키를 `[redacted]`로 지웁니다**(`spec-studio/packages/ai/src/providers.ts:53`·`:167`). `damon` relay는 WS 거절을 침묵 close 대신 `{"error":"over_capacity"}` 같은 명시 프레임으로 알려 재시도 폭주를 막습니다(`damon-agent-core/src/bin/damon-relay.rs:252`).
+
+## 9. MCP·JSON-RPC — isError 9곳, -32xxx 코드
+
+MCP 서버는 **4개**입니다 — `agent-lounge` `/mcp`(HTTP), `cairn` `mcp`(stdio), `sqlite-graph-mcp`(stdio), `mcp-dual` shim(HTTP 브리지). 도구 실행 오류를 `isError:true`로 돌려주는 지점은 **9곳**입니다.
+
+| 서버 | 도구 오류 본문 | JSON-RPC 프로토콜 오류 |
+| --- | --- | --- |
+| `agent-lounge` | `isError:true` + `{error:{code,message}}` JSON 텍스트(`core/mcp.ts:20`) | SDK가 처리(비ApiError는 rethrow) |
+| `cairn` | `isError:true` + `error.to_string()` 텍스트(`crates/cairn-cli/src/mcp.rs:582`) | `-32700/-32600/-32601/-32602` |
+| `sqlite-graph-mcp` | `isError:true` + `Error: msg` 텍스트 7곳(`src/mcp.ts:55`) | SDK/zod `-32602` |
+| `mcp-dual` shim | — (JSON-RPC 오류로 전달) | `-32700/-32600/-32601/-32603` |
+
+- **MCP 스펙은 도구 실행 오류를 `result.isError`로, 프로토콜 오류를 JSON-RPC `error`로 나누라고 합니다.** 세 도구 서버 모두 도구 오류를 `isError`로 돌려 규약을 지킵니다. 다만 **코드를 함께 주는 곳은 `agent-lounge` 1/3**이고, `cairn`·`sqlite-graph-mcp`는 텍스트뿐입니다(스펙 허용 범위).
+- **`-32603`(Internal error)을 쓰는 곳은 `mcp-dual`뿐**입니다. `damon`은 내부 오류를 `-32000`으로 보내는데, 이는 JSON-RPC 2.0이 `-32000..-32099`를 서버 정의역으로 둔 안이고 `damon-agent-core/src/rpc.rs:140`–`:195`에 코드표가 문서화돼 있습니다(오탐 #17).
+- **mcp-dual은 MCP 2026 코드 `-32020`(HeaderMismatch)·`-32021`·`-32022`(UnsupportedProtocolVersion)을 정의**(`mcp-dual/src/version.ts:25`–`:27`)했지만 shim이 직접 방출하지는 않습니다. `check.ts`가 클라이언트 신호로 검사합니다(`src/check.ts:260`·`:347`). shim은 HTTP 200 본문 안에 JSON-RPC 오류를 싣는 자리가 5곳이고, 나머지 JSON-RPC 오류는 502/500/501/404/413/400 상태로 나갑니다.
+- **mcp-dual `-32603` 메시지가 업스트림 본문 300자를 그대로 싣습니다**(`mcp-dual/src/shim.ts:194`). 로컬 디버그 브리지라 등급은 낮지만, 업스트림이 토큰이 담긴 오류 본문을 돌려주면 그대로 중계됩니다(§10 #15).
+
+## 10. 판정 — P3 16·오탐 4 (P1·P2 0)
+
+후보 **20건** = **P3 16** + **오탐 4**입니다. P1(즉시 사고)·P2(기본 경로 기능 결함)는 0건입니다 — 에러 경로의 결함은 자격 증명 오류·업스트림 과부하·프록시 502·잘못된 본문·헤더 누락 같은 조건에서만 드러나 P3로 묶었습니다.
+
+### 10.1 P3 16건
+
+1. **`cairn` LLM 429만 재시도** — 503·504·타임아웃·네트워크 오류를 큐에 `Failed`로 영구 기록 (`crates/cairn-core/src/pipeline.rs:1014`·`:1017`·`:1020`·`:1912`, `crates/cairn-core/src/llm/http.rs:295`·`:303`).
+2. **`cairn` HTTP 429에 Retry-After 없음** — 아는 `retry_after_secs`를 응답에서 버림 (`cairn/crates/cairn-server/src/server.rs:183`·`:197`, `cairn/crates/cairn-core/src/llm/mod.rs:68`, `cairn/crates/cairn-core/src/pipeline.rs:350`).
+3. **`spec-studio` 업스트림 AI 401/403·429를 502로 뭉갬** (`spec-studio/apps/daemon/src/ai.ts:365`·`:368`, `spec-studio/packages/ai/src/providers.ts:98`·`:99`).
+4. **`spec-studio` 키체인 Zod `.parse` 실패→500** + Zod 오류 JSON 노출 (`spec-studio/apps/daemon/src/server.ts:356`·`:373`·`:679`·`:689`).
+5. **클라이언트 2곳의 무가드 `JSON.parse`** — `spec-studio` 웹(`apps/web/src/model/daemon.ts:434`)·`ballroom` 대시보드(`ballroom/public/index.html:194`·`:195`).
+6. **`spec-studio` 405 15곳 Allow 헤더 없음** (`spec-studio/apps/daemon/src/server.ts:326`·`:693`·`:696`).
+7. **`ballroom` 500 원문 `error.message`** + 429 힌트가 body `retry_after` 한 필드뿐 (`ballroom/src/http.ts:471`·`:470`, `ballroom/src/errors.ts:57`·`:55`).
+8. **Retry-After 3중 불일치** — 서버 5곳 중 헤더 0, 클라이언트 3곳 숫자만, `agent-lounge` 웹훅 고정 지연 (`cairn/crates/cairn-core/src/llm/http.rs:285`, `damon-agent-core/src/ratelimit.rs:71`, `confluence-export-desktop/src-tauri/src/confluence/client.rs:77`, `agent-lounge/core/webhook.ts:276`·`:21`).
+9. **`confluence-export-desktop` 413 재시도·`retryable:true` 남발** (`confluence-export-desktop/src-tauri/src/confluence/client.rs:14`·`:72`·`:88`, `src-tauri/src/error.rs:34`).
+10. **`damon` npm SDK가 `error.data`를 버림** (`damon-agent-core/npm/client.mjs:108`, `damon-agent-core/src/rpc.rs:725`·`:1894`, `damon-chat-desk/src/lib/rpc.ts:51`, `damon-chat-desk/src/lib/memory.ts:205`).
+11. **`damon` HTTP API 오류 7곳 중 6곳 빈 본문** (`damon-agent-core/src/api.rs:789`·`:830`·`:911`·`:941`·`:847`, `damon-chat-desk/src/lib/daemon.ts:381`).
+12. **`cairn` HTTP `{error}`가 vault·queue 절대 경로 노출** (`cairn/crates/cairn-server/src/server.rs:190`·`:197`, `cairn/crates/cairn-core/src/pipeline.rs:75`·`:91`).
+13. **`proofshot` 404에 정적 루트 경로·403/500에 원문 예외** (`proofshot/src/serve.ts:56`·`:67`·`:66`).
+14. **`streamscope` 500/502/400에 `String(error)`·detail 노출**, 표마다 다른 JSON 모양 (`streamscope/src/proxy.ts:237`·`:278`, `streamscope/src/serve.ts:26`, `streamscope/src/replay.ts:217`).
+15. **`mcp-dual` shim `-32603`에 내부 예외·업스트림 본문 300자**, GET 405만 Allow 없음 (`mcp-dual/src/shim.ts:562`·`:194`·`:883`·`:904`).
+16. **`confluence-studio` Tauri 오류가 코드 없는 String**, RPC `-32007`·`-32012` 매핑 누락 (`confluence-studio/src-tauri/src/commands.rs:78`, `confluence-studio/src-tauri/src/damon/protocol.rs:375`·`:420`·`:430`, `damon-agent-core/src/rpc.rs:171`).
+
+### 10.2 오탐 4건
+
+17. **`damon` RPC `INTERNAL_ERROR = -32000`** — JSON-RPC 2.0 예약 코드 `-32603` 대신 서버 정의역 `-32000`을 문서화해 사용 (`damon-agent-core/src/rpc.rs:156`·`:140`·`:276`). 클라이언트는 코드 값으로 분기합니다.
+18. **`ballroom` gate/check 409·428 결과 본문** — SPEC.md §3.4·10에 문서화(`ballroom/docs/SPEC.md:541`), 유일한 호출자 훅 클라이언트가 두 모양을 모두 읽습니다 (`ballroom/src/ballroom.ts:1110`·`:1208`, `ballroom/src/hook/gate.ts:79`·`:72`).
+19. **`agent-lounge` details 최상위 위치** — 각자의 클라이언트와 일치하고 웹은 code/message만 읽습니다 (`agent-lounge/core/http.ts:118`, `ballroom/src/errors.ts:20`, `agent-lounge/web/src/lib/api.ts:46`).
+20. **`agent-ball` Linear 어댑터가 상태·본문을 버림** — 주석대로 서버 오류 본문을 로그에 남기지 않으려는 의도(`agent-ball/src/core/linear-adapter.ts:6`·`:16`·`:34`), 다만 대시보드 UI는 `/api/board` 502 본문을 읽지 않고 상태만 표시합니다(`agent-ball/src/ui/data.ts:14`).
+
+## 11. 긍정 사례 59 — 이미 잘 되어 있는 곳
+
+| # | 긍정 사례 | 위치 |
+| --- | --- | --- |
+| 1 | agent-lounge 500은 내부 문구만, 원문은 console로 | `agent-lounge/core/http.ts:656` |
+| 2 | agent-lounge 내부 오류 로그는 console.error로만 | `agent-lounge/core/http.ts:655` |
+| 3 | agent-lounge 웹 클라이언트: text→try JSON.parse→code 폴백 `http_<status>` | `agent-lounge/web/src/lib/api.ts:47` |
+| 4 | agent-lounge 405 Allow 헤더 명시 | `agent-lounge/core/http.ts:537` |
+| 5 | agent-lounge MCP isError에 `{error:{code,message}}` JSON | `agent-lounge/core/mcp.ts:20` |
+| 6 | agent-lounge 웹훅 재시도는 권한 회수 시 즉시 중단 | `agent-lounge/core/webhook.ts:259` |
+| 7 | agent-lounge preview 401에 코드 preview_locked | `agent-lounge/core/preview.ts:86` |
+| 8 | ballroom toApiError: error.code + 양쪽 details 병합 | `ballroom/src/client.ts:96` |
+| 9 | ballroom errors 1:1 SPEC §3.4 직렬화 | `ballroom/src/errors.ts:20` |
+| 10 | ballroom 413 payload_too_large | `ballroom/src/http.ts:488` |
+| 11 | ballroom 409 version_conflict에 latest를 구조화해 첨부 | `ballroom/src/errors.ts:33` |
+| 12 | ballroom gate 훅: 428 approval_id / 409 unread_events 분기 + fail-closed | `ballroom/src/hook/gate.ts:75` |
+| 13 | damon RPC error_code 모듈 17상수 | `damon-agent-core/src/rpc.rs:146` |
+| 14 | damon error_payload: 체인에서 typed RpcError·HubError·WorktreeError를 code/data로 | `damon-agent-core/src/rpc.rs:239` |
+| 15 | damon WORKTREE_FAILED에 data.kind | `damon-agent-core/src/rpc.rs:258` |
+| 16 | damon 1MiB 초과 응답을 typed error와 paging 힌트로 | `damon-agent-core/src/rpc.rs:688` |
+| 17 | damon UNSUPPORTED_PROTOCOL에 `{requested, supported}` | `damon-agent-core/src/rpc.rs:720` |
+| 18 | damon MEMORY_REJECTED에 data.kind·detail | `damon-agent-core/src/rpc.rs:1891` |
+| 19 | damon 채널 어댑터 429 + Retry-After 헤더/본문 + 250ms..30s 클램프 | `damon-agent-core/src/ratelimit.rs:55` |
+| 20 | damon X-RateLimit-Remaining: 0이면 다음 전송 전에 Reset-After 대기 | `damon-agent-core/src/ratelimit.rs:98` |
+| 21 | damon skills fetch: 403·429를 RateLimited로 구분 | `damon-agent-core/src/skills_hub/fetch.rs:119` |
+| 22 | damon-chat-desk RpcError가 code·message·data 보존 | `damon-chat-desk/src/lib/rpc.ts:51` |
+| 23 | damon-chat-desk -32012에서 data.supported를 읽어 안내 | `damon-chat-desk/src/lib/rpc.ts:203` |
+| 24 | damon-chat-desk -32011 data.kind로 메모리 거절 사유 선택 | `damon-chat-desk/src/lib/memory.ts:206` |
+| 25 | damon-chat-desk rpcErrorHint로 6개 코드에 사람 힌트 | `damon-chat-desk/src/lib/rpc.ts:56` |
+| 26 | damon-chat-desk pair는 .json().catch로 빈 본문에도 안전 | `damon-chat-desk/src/lib/daemon.ts:381` |
+| 27 | damon UI는 err.rpc에 원본 오류 객체 보존 | `damon-agent-core/src/ui.html:1996` |
+| 28 | cairn CLI: `{error}` 문자열 파싱 + 실패 시 HTTP 코드·본문 폴백 | `cairn/crates/cairn-cli/src/client.rs:303` |
+| 29 | cairn LLM 401/403→AuthRequired, 429→RateLimited | `cairn/crates/cairn-core/src/llm/http.rs:288` |
+| 30 | cairn LLM Retry-After 헤더 우선, 없으면 본문 산문 | `cairn/crates/cairn-core/src/llm/http.rs:293` |
+| 31 | cairn backoff가 Retry-After를 하한으로 | `cairn/crates/cairn-core/src/agent.rs:302` |
+| 32 | cairn MCP 도구 오류 isError 텍스트 | `cairn/crates/cairn-cli/src/mcp.rs:582` |
+| 33 | cairn PipelineError→ApiError 상태 매핑 1곳 | `cairn/crates/cairn-server/src/server.rs:166` |
+| 34 | cairn 웹 클라이언트: `{error}` 또는 본문 문자열, 없으면 HTTP 코드 | `cairn/crates/cairn-server/web/app.js:115` |
+| 35 | spec-studio HttpError가 status+code+detail을 든다 | `spec-studio/apps/daemon/src/server.ts:128` |
+| 36 | spec-studio DomainError 9종→400 code 매핑 | `spec-studio/apps/daemon/src/server.ts:681` |
+| 37 | spec-studio 업스트림 오류 메시지에서 API 키 redact | `spec-studio/packages/ai/src/providers.ts:53` |
+| 38 | spec-studio 401 daemon_unauthorized 코드 | `spec-studio/apps/daemon/src/server.ts:319` |
+| 39 | spec-studio 웹 error.code 폴백 daemon_error | `spec-studio/apps/web/src/model/daemon.ts:438` |
+| 40 | confluence-export-desktop AppError 5필드 직렬화(코드 32종) | `confluence-export-desktop/src-tauri/src/error.rs:41` |
+| 41 | confluence-export-desktop Retry-After 숫자면 사용, 아니면 backoff | `confluence-export-desktop/src-tauri/src/confluence/client.rs:79` |
+| 42 | confluence-studio damon RPC 코드→typed variant | `confluence-studio/src-tauri/src/damon/protocol.rs:422` |
+| 43 | confluence-studio Confluence 404→NotFound 구분 | `confluence-studio/src-tauri/src/confluence/client.rs:92` |
+| 44 | mcp-dual MCP 2026 코드 -32020/-32021/-32022 정의 | `mcp-dual/src/version.ts:25` |
+| 45 | mcp-dual isHeaderMismatch/isUnsupportedVersion 헬퍼 | `mcp-dual/src/http.ts:163` |
+| 46 | mcp-dual check가 -32022의 data.supported를 검사 | `mcp-dual/src/check.ts:347` |
+| 47 | mcp-dual shim: 알 수 없는 세션은 404 + -32600 JSON-RPC | `mcp-dual/src/shim.ts:582` |
+| 48 | sqlite-graph-mcp 도구 오류 isError 텍스트 | `sqlite-graph-mcp/src/mcp.ts:55` |
+| 49 | sqlite-graph-mcp 도구별 try/catch가 throw 대신 isError 반환 | `sqlite-graph-mcp/src/mcp.ts:154` |
+| 50 | proofshot 경로 이탈은 403으로 구분 | `proofshot/src/serve.ts:66` |
+| 51 | agent-ui-guard는 5xx만 오류로 기록 | `agent-ui-guard/src/guard.ts:129` |
+| 52 | ksponco-goldentime은 404를 "없음"으로 구분 | `ksponco-goldentime/src/hooks/useGates.ts:21` |
+| 53 | agent-eye 사이트맵 비2xx를 상태와 함께 실패 | `agent-eye/src/crawl-input.ts:88` |
+| 54 | agentleak 사이트맵 비2xx를 상태와 함께 실패 | `agentleak/src/crawl.ts:107` |
+| 55 | notify-action-hub 플랫폼별 격리 + 상태 코드 요약 | `notify-action-hub/common/notify.js:218` |
+| 56 | agent-lounge 본문 상한 413 body_too_large | `agent-lounge/core/http.ts:130` |
+| 57 | damon relay WS 거절을 침묵 close 대신 error 문자열로 | `damon-agent-core/src/bin/damon-relay.rs:314` |
+| 58 | cairn 400 bad_request의 reason을 코드 대신 메시지로 일관 | `cairn/crates/cairn-server/src/server.rs:158` |
+| 59 | spec-studio PublishError→400 code 매핑 | `spec-studio/apps/daemon/src/server.ts:682` |
+
+59건 중 가장 값진 패턴은 셋입니다. **① 코드와 데이터를 함께 보낸다**(#13–#18 `damon`, #23–#24 `damon-chat-desk`, #40 `confluence-export-desktop`), **② 원문 예외는 서버 로그로만, 클라이언트에는 코드·안내 문구만**(#1–#2 `agent-lounge`, #37 `spec-studio`), **③ 경계 상태를 구분한다**(#50 `proofshot` 403 vs 500, #51 `agent-ui-guard` 5xx만, #52 404=없음, #12 훅 fail-closed).
+
+## 12. 개선 후보와 트레이드오프
+
+1. **429 응답에 `Retry-After` 헤더를 붙인다** — `agent-lounge`(429 8곳)·`ballroom`(`rate_limited`의 `retryAfterSeconds`)·`cairn`(`retry_after_secs`)·`damon` API(rate limit 버킷 잔여 시간)·`damon-relay`(per-IP 캡) 다섯 곳 모두 초 값이 이미 있습니다. 헤더 하나 추가로 표준 HTTP 클라이언트가 재시도 간격을 존중합니다. 트레이드오프: `agent-lounge`·`cairn`에는 값이 없어 상수(예: 15분·30초)를 정해야 하고, CORS가 필요한 곳은 `Access-Control-Expose-Headers`에 `Retry-After`를 넣어야 브라우저가 읽습니다.
+2. **`cairn` 파이프라인의 재시도 분류를 넓힌다** — 503·504·타임아웃(`LlmError::Timeout`·`ProcessFailed`의 5xx)·전송 실패를 `BatchStatus::RateLimited`와 같은 "pending + backoff"로 돌리고 `permanent_failure`는 401/403·4xx·파싱 오류에만 씁니다. 트레이드오프: 영구 실패를 영영 재시도하지 않도록 최대 시도 횟수(예: 5)를 큐 항목에 둬야 합니다.
+3. **`confluence-export-desktop`의 `RETRY_STATUS`에서 413을 뺀다** — 413은 요청을 줄여야 하는 4xx입니다. 그리고 `AppError::api`의 `retryable`을 상태 코드로 정합니다(`429/502/503/504`만 true, `401/403/404` false). 트레이드오프: `AppError::api` 호출부 7곳의 시그니처가 조금 바뀝니다.
+4. **`damon` npm SDK `RpcError`에 `data`를 싣는다** — `new RpcError(code, message, data)`로 세 번째 인자를 넘기고 필드로 보존합니다. `damon-chat-desk`와 같은 `error.data.kind`/`supported` 분기를 SDK 사용자도 쓸 수 있습니다. 트레이드오프: 없음(필드 추가).
+5. **`damon` HTTP API 오류에 JSON 본문을 준다** — 401·429·500·503 6곳에 `{error:{code,message}}` 한 줄(예: `{"error":{"code":"rate_limited","message":"too many requests"}}`)과 `Retry-After`를 붙입니다. `damon-chat-desk`는 이미 `body.error`를 읽을 준비가 돼 있고, 상태만 보는 기존 클라이언트도 그대로 동작합니다. 트레이드오프: 빈 본문을 가정한 테스트가 있으면 갱신해야 합니다.
+6. **원문 예외를 500 응답에서 뺀다** — `ballroom` 500, `spec-studio` 500·키체인 503, `agent-ball` 502, `proofshot` 500, `streamscope` 500/502, `mcp-dual` `-32603` 메시지에서 `error.message`·`String(error)`를 빼고 고정 문구 + 내부 로그(또는 요청 id)로 바꿉니다. `cairn`은 `PipelineError` 문장에서 경로를 지우고 경로는 로그에만 남깁니다(`vault not found; run cairn init`). 트레이드오프: 로컬 디버깅 편의가 줄어, 개발 모드에서만 상세를 켜는 스위치가 필요합니다.
+7. **`spec-studio` 키체인 Zod를 `safeParse`로** — 다른 라우트처럼 `safeParse` + `HttpError(400, 'invalid_keychain_request')`로 돌려 Zod 오류 JSON 노출을 막습니다. 트레이드오프: 없음.
+8. **405에 `Allow` 헤더를 단다** — `spec-studio` 15곳(라우트별 허용 메서드 상수), `mcp-dual` GET 405(`allow: "POST, DELETE"`). 트레이드오프: 없음.
+9. **`spec-studio` AI 오류의 상태 코드를 보존한다** — `AiRequestError`가 업스트림 401/403이면 401·`ai_auth`, 429면 429·`ai_rate_limited`, 그 외 502로 매핑합니다. 트레이드오프: 웹 클라이언트는 `error.code`를 이미 읽어 화면 문구 변화 없음.
+10. **클라이언트의 무가드 파싱을 막는다** — `spec-studio` 웹 `#request`의 `JSON.parse`를 try로 감싸 `DaemonError('daemon_bad_response', …)`로, `ballroom` 대시보드는 `if (!response.ok)`를 `json()` 앞으로 옮깁니다. 그리고 `Retry-After` 파서 3곳에 HTTP-date(`Date.parse`) 분기를 한 줄씩 더합니다. 트레이드오프: 없음.
+
+## 13. 개선 우선순위 10줄
+
+1. **429 다섯 곳에 `Retry-After` 헤더**(§12.1) — 클라이언트·프록시·사람 모두가 같은 값을 읽습니다.
+2. **`cairn` 503·타임아웃 재시도 분류**(P3 #01) — provider 과부하에 배치가 영구 실패하지 않게.
+3. **`cairn` HTTP 경로·원문 노출 제거**(P3 #12) — 2줄.
+4. **`damon` npm SDK `error.data` 보존**(P3 #10) — 3줄, SDK 계약 완성.
+5. **`damon` HTTP 오류 JSON 본문 + Retry-After**(P3 #11) — `api.rs` 6곳.
+6. **`confluence-export-desktop` 413 제거·`retryable` 상태 기반**(P3 #09) — 4줄.
+7. **`ballroom`·`spec-studio`·`streamscope`·`proofshot`의 500 원문 제거**(P3 #07·#13·#14·#04) — 각 1~3줄, 개발 모드 스위치.
+8. **`spec-studio` 키체인 `safeParse`·405 Allow·AI 상태 코드**(P3 #03·#04·#06) — 한 파일 안.
+9. **`mcp-dual` GET 405 Allow + `-32603` 본문 300자 제거**(P3 #15) — 2줄.
+10. **`confluence-studio` RPC `-32007`·`-32012` 매핑 + 클라이언트 무가드 파싱·HTTP-date 파서**(P3 #16·#05·#08) — 위생 작업.
+
+## 14. 검증 방법과 한계
+
+- **범위 핀**: 30개 리포 HEAD를 `pinned-repos.txt`에 박고 스크립트의 첫 `[SCOPE]` 줄에서 30/30 일치를 확인합니다. EP 80 대비 HEAD 변경 3곳(`cairn`·`developjik`·`developjik.dev`), 신규/제거 0곳입니다.
+- **재현성**: `ep81_audit.py`는 표준 라이브러리만 쓰고 모든 순회를 `sorted()`로 고정해 `PYTHONHASHSEED` 0·1·42·12345에서 출력 sha256이 모두 `ef9b73bdc44452cd5c38c800480deddc8672822b01b7a0452eee6a4ca125bddb`으로 같았습니다. 출력은 **114줄**, 스크립트는 **886줄**입니다.
+- **인용 검증**: 본문에 적은 `repo/path:line` 인용을 별도 `cite_check.py`로 파일 실존·줄 범위까지 대조해 bad 0, 스크립트의 `[EVIDENCE]`도 110/110 matched·`[CITE]` 83(고유 82)·bad 0, `[POS]` 59/59, `[CHECK]` 14/14 True입니다.
+- **MDX 자기검증**: 본문 §2의 python 블록을 정규식으로 추출해 `ep81_audit.py`와 바이트 동일인지 확인하고, 추출본을 다시 실행해 출력 줄 수(114)와 sha256이 같은지 봅니다. `assemble.py`가 `@@PINNED_LIST@@`·`886`를 치환하고 블록 일치를 단언합니다.
+- **의미론 프로브**: Node 22.20.0의 `Response`로 §2.2의 4묶음(빈 본문·HTML 502 파싱, `Retry-After` 숫자 vs HTTP-date, JSON-RPC 코드역)과 details 위치를 실행하고 결과를 `PROBES` 상수에 옮겼습니다. 스크립트는 코드 발췌의 분류가 이 기준값과 같은 모양인지 `[CHECK]`로 대조합니다.
+- **정적 검사·빌드**: 블로그 리포에서 `biome check .`, `astro check`를 통과했고, 로컬 메모리(OOM)에서 `astro build`가 끝나지 않는 자리는 EP 77~80과 같이 `astro dev` 스모크로 대체해 — `/series/build-logs` 200(EP 81 포함 81/81), 글 페이지 200, OG 이미지 `/og/api-error-contracts-status-codes-envelopes-cross-repo-audit.png` 200 — 를 확인했습니다. CI 통과 여부를 최종 근거로 삼습니다.
+
+한계도 분명히 해 둡니다. 첫째, 이 글은 **정적 코드 읽기 + Node `Response` 프로브**이지 실제 서버를 띄워 상태 코드를 호출해 본 실험이 아닙니다. `cairn` 503의 영구 실패(#01)와 `spec-studio` 키체인 500(#04)은 코드 흐름(오류 매핑 → 상태 분기, `.parse` → `toHttpError` 최종 분기)으로 판정했고 HTTP 클라이언트로 재현하지는 않았습니다. 둘째, 동적 상태(`streamscope` replay의 trace 주입 상태, `mcp-dual` 업스트림 응답에 따라 달라지는 502/500)는 기본값으로 셌습니다. 셋째, 테스트·데모·스크립트 코드(코드 파일 562개)는 판정에서 제외하고 프로덕션 872개만 셌으며, `agent-eye`·`agent-ui-guard`의 데모 서버와 `Classy` 아카이브는 제외했습니다. 넷째, 스냅샷은 2026-12-27 18:14 KST의 HEAD 하나이고, 그 뒤 커밋으로 상태 코드·코드 세트가 바뀔 수 있습니다. 다섯째, 서비스 간 실제 오가는 바이트(와이어 캡처)가 아니라 송신·해석 코드의 대조이므로, 프레임워크가 자동으로 바꿔 내보내는 응답(예: axum `Json` 추출기 거절의 400/422 본문)은 별도로 세지 않았습니다.
