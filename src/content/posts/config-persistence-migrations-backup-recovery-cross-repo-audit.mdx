@@ -1,0 +1,1104 @@
+---
+title: '로컬 상태 영속화·설정 파일·마이그레이션·백업/복원 횡단 실측기 — 30개 리포 상태 산출물 43·localStorage 17키·버전 필드 22·고정 temp 4·손상 무음 기본값 11, P2 2·P3 14'
+date: '2026-12-29'
+description: '2026-12-29 00:15 KST, developjik 공개·비포크 리포 30개(EP 88 대비 developjik.dev만 HEAD 이동)의 SHA를 고정해 로컬 상태 영속화·설정 파일·마이그레이션·백업/복원 생존성을 실측했습니다. 추적 3,041개 중 서브모듈 16·벤더 217·락 36을 뺀 2,772파일, 코드 1,479파일(프로덕션 1,023파일/25리포) 330,576줄·13,160,287바이트를 읽었고, 상태·설정 산출물은 17개 리포에 43개(JSON 20·localStorage 9·SQLite 7·TOML 3·lock 3·JSONL 1)입니다. 저장 뿌리는 XDG 10줄·dirs crate 17줄·homedir/HOME 26줄·APPDATA/Application Support 10줄이고, localStorage 직접 호출은 43사이트/24파일/10리포·키 17개, sessionStorage 15줄, indexedDB 3줄, OS 키체인은 4개 리포(safeStorage keychain.json 포함)입니다. 버전 필드를 가진 산출물은 22개/12리포 — SQLite user_version은 spec-studio 17(마이그레이션 6개, 전부 BEGIN IMMEDIATE..COMMIT)·damon 11(인라인 11단계)·agent-lounge meta 8·sqlite-graph-mcp 2이고, 다운그레이드 정책은 거부 6·신버전 무음 수용 1·상한 미검사 2·버전 없음 3·파생 rebuild 2입니다. 손상 처리 25곳은 격리 2·백업 1·거부 4·경고 6·파생 재생성 2·조용한 기본값 11이고, 원자적 쓰기 헬퍼 10개 중 고유 temp 6·고정 temp 4, fsync 11줄, 직접 쓰기 4곳(keychain.json·lockfile.json·gate.json·daemon.json), 락은 OS flock과 O_EXCL+PID stale 2리포·SQLite busy_timeout 6줄·WAL 5줄입니다. 테스트 449개 중 90개가 영속화 키워드를 다룹니다. 판정은 P1 0·P2 2(spec-studio keychain.json 비원자적 쓰기+손상 시 기존 키 소실, confluence-export-desktop v2 jobs.json 손상 후 덮어쓰기+고정 .tmp)·P3 14·정당 8·오탐 8이며 [EVIDENCE] 305/305·[POS] 24/24·[CAND] 32/32·[CHECK] 23/23 True입니다.'
+tags: ['아키텍처', '안정성', '데이터베이스', '품질', '백업']
+series: 'build-logs'
+seriesPart: 89
+---
+
+# 로컬 상태 영속화·설정 파일·마이그레이션·백업/복원 횡단 실측기 — 30개 리포 상태 산출물 43·localStorage 17키·버전 필드 22·고정 temp 4·손상 무음 기본값 11, P2 2·P3 14
+
+[배포 타깃·인프라 설정 횡단 실측기](/posts/deploy-targets-infra-configs-cross-repo-audit)(EP 88)가 44개 배포 채널을, [하드코딩 URL·호스트·포트·엔드포인트 횡단 실측기](/posts/hardcoded-urls-hosts-ports-endpoints-cross-repo-audit)(EP 87)가 URL 5,209건을, [크로스 플랫폼 이식성 횡단 실측기](/posts/cross-platform-portability-paths-eol-os-cross-repo-audit)(EP 86)가 OS 분기와 경로를, [SQL 쿼리·스키마·인덱스·트랜잭션·마이그레이션 위생 횡단 실측기](/posts/sql-schema-indexes-transactions-migrations-cross-repo-audit)(EP 73)이 SQL 마이그레이션을, [파일시스템·원자적 쓰기·권한·경로 이식성 횡단 실측기](/posts/filesystem-atomic-writes-temp-permissions-cross-repo-audit)(EP 54)가 rename·fsync를, [캐싱·상태·메모이제이션·무효화 횡단 실측기](/posts/caching-state-memoization-invalidation-cross-repo-audit)(EP 59)가 localStorage 67콜을, [CLI·설정·종료 코드 횡단 실측기](/posts/cli-config-exit-code-cross-repo-audit)(EP 48)가 설정 파일 4곳을 다뤘고, `cairn`의 vault·인덱스는 [cairn 구축기](/posts/cairn-build-log)(EP 83), SQLite 4종은 [SQLite 4종 횡단 비교기](/posts/sqlite-four-ways-cross-repo-audit)(EP 37), `spec-studio`의 `user_version = 17`은 [spec-studio 구축기](/posts/spec-studio-build-log)가 다뤘습니다.
+
+이번 EP 89는 같은 30개 리포를 다시 재되, **프로세스가 죽고, 파일이 깨지고, 버전이 올라가고, 기기가 바뀌어도 남는가**를 묻습니다 — ① 로컬 설정/상태 파일이 어디에 어떤 포맷으로 있는가 ② 스키마 버전과 마이그레이션 경로·다운그레이드 처리 ③ 손상/파싱 실패 시 격리·경고·폐기의 정책 ④ 쓰기 안전성(고유 temp·fsync·직접 쓰기·락·stale lock) ⑤ 내보내기/가져오기·백업/복원·초기화 표면과 테스트 커버리지. EP 54·73·59·86·88·48·37·83은 **기준선으로만 인용**하고, 새로 더하는 것은 43개 상태 산출물 인벤토리, 버전 필드 22개의 다운그레이드 정책 분류, 손상 처리 25곳의 정책 분포, 고정 temp 4개와 직접 쓰기 4곳, quarantine 두 곳(confluence-studio·plugin-builder), 그리고 백업/복원 표면 지도입니다.
+
+이 글은 2026-12-29 00:15 KST에 `developjik` 공개·비포크 리포 **30개**를 SHA로 고정해 클론하고, 추적 3,041개 중 서브모듈 16·벤더 217·락 36을 뺀 **2,772파일**을 읽었습니다. 그중 코드 확장자 12종 파일 **1,479개**(프로덕션 1,023개/25리포) **330,576줄·13,160,287바이트**를 실측했습니다. EP 88 스냅샷(2026-12-28 21:14 KST) 대비 SHA가 움직인 리포는 `developjik.dev` 1곳(`40e81ea`→`83113fc` + EP 88 글 1편)뿐입니다. 모든 수치는 §2의 Python 스크립트 하나(`ep89_audit.py`, 777줄)로 재현됩니다.
+
+결론부터 말하면, **버전을 붙인 곳은 절반이고, 다운그레이드를 막은 곳은 더 적습니다**(버전 산출물 22개 중 신버전을 명시적으로 거부 4 + null로 새로 시작 2, 무음 수용 1, 상한 미검사 2). 손상 파일을 **격리하거나 백업하는 곳은 2개 리포**(confluence-studio `jobs.json`→`.corrupt-<ts>`, plugin-builder `.bak`/`.bak.prev`)뿐이고, 나머지 11곳은 기본값으로 읽은 뒤 **다음 저장이 손상 파일을 그대로 덮어씁니다**. 쓰기는 고유 temp+fsync를 챙긴 헬퍼 6개(cairn·confluence-studio·confluence-export Python·plugin-builder·harness-bench·ballroom settings)와, 고정 `.tmp` 이름 4개(confluence-export Rust·damon 체크포인트·assignment-map ledger·ksponco 체크포인트), fsync 없는 직접 `writeFileSync`/`fs::write` 4곳(spec-studio `keychain.json`·`lockfile.rs`·`gate.json`·`daemon.json`)이 섞여 있습니다. 가장 급한 두 가지는 **spec-studio `keychain.json`(P2)** — 비원자적 직접 쓰기 + 손상 시 빈 `entries`로 읽고 다음 `store()`가 기존 키 전체를 덮어씀 — 과 **confluence-export-desktop Tauri v2 `jobs.json`(P2)** — 손상 시 경고 후 기본값, 다음 저장이 덮어씀 + 고정 `.tmp` — 입니다. 반대로 `damon`의 `sessions.state.json`(신버전 통째 거부·손상 경고·부팅 시 busy→idle 복구), confluence-studio `jobs.json` 격리, spec-studio `VACUUM INTO` 백업, assignment-map 백업(version 1·sanitize·merge/replace), plugin-builder `.bak` 롤백은 이 코퍼스에서 가장 성숙한 생존성 설계입니다.
+
+## 1. 한눈에 — 30개 리포 로컬 상태·영속화, 15개 지표
+
+| 구분 | 실측값 (SHA 핀 2026-12-29 00:15 KST) |
+| --- | --- |
+| 범위 | 공개·비포크 리포 **30곳** · HEAD = 핀 SHA **30/30** · `git status` 깨끗 **30/30** · 추적 3,041 → 서브모듈 16·벤더 217·락 36 제외 **2,772파일** · 코드 1,479파일(프로덕션 1,023/25리포) **330,576줄·13,160,287B** · EP 88(21:14) 대비 SHA 이동 1곳(`developjik.dev`) |
+| 상태 산출물 | **43개 / 17리포** · JSON 20 · localStorage 9 · SQLite 7 · TOML 3 · lock 3 · JSONL 1 · 범위: user-data 10·browser 9·derived 5·user-config 5·lock 3·project-config 2·단일 9종 |
+| 경로 뿌리 | `dirs::ProjectDirs`/`BaseDirs`/`dirs::config_dir` **17줄** · homedir/HOME **26줄** · APPDATA/Application Support **10줄** · XDG 4종 **10줄** · Electron `app.getPath('userData')` · Tauri `app_data_dir()` |
+| 브라우저 저장소 | localStorage 직접 호출 **43사이트/24파일/10리포** · 키 **17개**(`am-*` 8, `theme`·`acr_theme`·`ced-theme`·`damon-lang`, `damon-desk.v1`, `ballroom:token`, `spec-studio.*` 2, Classy `test` 프로브) · sessionStorage **15줄** · indexedDB **3줄** |
+| OS 키체인 | **4리포** — confluence-export-desktop·confluence-studio(`keyring::Entry`), spec-studio(Electron `safeStorage` → `keychain.json`), damon-agent-core(`env:`/`keychain:`/`!cmd` 참조 해석) |
+| 버전 필드 | **22개 / 12리포** · SQLite `user_version` spec-studio **17**·damon **11** · `meta.schema_version` agent-lounge **8** · `graph_meta` sqlite-graph-mcp **2** · TOML/JSON/체크포인트 1–2 다수 |
+| 마이그레이션 | spec-studio SQL **6개**(11→17, `BEGIN IMMEDIATE`·`COMMIT` **6/6**) · damon 인라인 **11단계**(v1..v11, `if v < N`) · agent-lounge worker SQL **8개** + v4→v5 백필 + 불변식 5종 검증 · sqlite-graph-mcp·cairn는 파생 rebuild |
+| 다운그레이드 | 거부 **6**(하드 오류 4 + null→새 시작 2) · 신버전 무음 수용 **1**(agent-lounge `version >= SCHEMA_VERSION`) · 상한 미검사 **2**(damon DB·export lockfile) · 버전 없음 **3**(confluence-studio jobs·ballroom·harness-bench) · rebuild **2** |
+| 손상 처리 | **25곳** — 조용한 기본값 **11** · 거부 4 · 경고 후 유지/무시/기본값 4 · 격리 **2**(`.corrupt-<ts>`·`.bak`) · 백업 1 · 파생 재생성 2 · degrade 1 · `.bak`/`.corrupt` 생산자 **2리포** |
+| 쓰기 안전성 | 원자적 헬퍼 **10개**(고유 temp **6**·고정 temp **4**) · fsync **11줄** · 디렉터리 fsync 1(plugin-builder) · 직접 쓰기 **4곳**(`keychain.json`·`confluence-export.lock.json`·`gate.json`·`daemon.json`) · `.bak` 롤백 1 |
+| 락·동시성 | OS flock 1(`cairn` vault.lock) · O_EXCL+PID stale 2(`cairn` agent.lock·`streamscope` serve lock) · SQLite `busy_timeout` **6줄** · WAL **5줄** · `BEGIN IMMEDIATE` 1 · 동시 ALTER 재검사 1(damon) |
+| 백업·복원 | damon `backup`(VACUUM INTO·덮어쓰기 거부)+`session.export/import` · spec-studio `backupTo`(VACUUM INTO)+bundle export/import+reset · assignment-map 백업 JSON v1(merge/replace) · confluence-studio `migration-backups` · export preflight(읽기 전용)+로그 3회전 · ksponco 체크포인트 · desk export(md/json) · skelekit `reset` · cairn git auto_commit |
+| 테스트 | 영속화 키워드 테스트 **90/449파일**, 20리포 — spec-studio 22/58 · damon-agent-core 11/24 · cairn 10/11 · confluence-export-desktop 6/14 · agent-lounge 5/25 · assignment-map 4/32 · ballroom 4/14 |
+| 판정·검증 | 후보 **32** = **P1 0**·**P2 2**·**P3 14**·정당 8·오탐 8 · `[EVIDENCE]` **305/305** · `[POS]` **24/24** · `[CAND]` 32/32(근거 원자 70개) · `[CHECK]` **23/23 True** · 출력 sha256 `bce9e8bbc9c86c1c75ecc32db12153f011f0c7757ec081619bc1f546f1d75715`(27줄) · 스크립트 777줄 sha256 `e4671a4eb6c1bf52e0cacbc9d63e3512ef441a588407b7f87f07238a69cf3ab4` |
+
+표에서 먼저 읽히는 다섯 가지입니다. ① **상태는 43곳에 흩어져 있고 절반은 브라우저·파생·힌트**입니다 — 진짜 사용자 데이터는 user-data 10곳입니다. ② **버전을 붙였어도 상한 검사는 드뭅니다** — 신버전 DB를 거부하는 곳 4, 무음 수용 1, 상한 미검사 2. ③ **손상 처리의 기본값은 "조용히 비우고 덮어쓰기"** 입니다 — 11곳이 그렇고 격리는 2곳뿐입니다. ④ **원자성은 절반** — 고유 temp 6 vs 고정 temp 4, 직접 쓰기 4. ⑤ **백업은 기능별로는 있는데 시스템별로는 빠집니다** — damon·spec-studio·assignment-map에는 있고, confluence-export-desktop `jobs.json`·harness-bench·ballroom에는 없습니다.
+
+## 2. 수집 범위와 재현 명령 — 30개 SHA 핀, 스크립트 1개
+
+출발점은 2026-12-29 00시 15분경 KST의 `developjik` 공개·비포크 리포 **30개**(아카이브 1 `Classy` 포함)입니다. EP 88 스냅샷(12-28 21:14 KST)과 비교하면 SHA가 바뀐 리포는 1곳(`developjik.dev` `40e81ea`→`83113fc`, PR #164·#165 머지)이고 나머지 29곳은 그대로입니다. 정적 실측은 이 Python 스크립트 하나(`ep89_audit.py`, 표준 라이브러리만)로 재현하고, 30개 리포는 기본 브랜치 HEAD SHA로 얕게 클론해 `repos/<이름>/`에 둡니다.
+
+```bash
+# 1) 이 글의 스냅샷: 리포별 기본 브랜치와 HEAD SHA (2026-12-29 00:15 KST)
+cat > pinned-repos.txt <<'EOF'
+# measured_at 2026-12-29 00:15 KST
+Classy master eb87864ca6ac9245e21f66ce30be55574907812a
+agent-ball main 95bc496820801ec09b66890451dd5ca69dd845a2
+agent-eye main dc86884796a2bc700fdcee531bc48e3a5dd9f428
+agent-lounge main 8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f
+agent-ui-guard main 86d511f219573bf60c3946746cb930a47098bf9c
+agentleak main e6c19f5e38950470107a8584e334a4fc46bf0cc8
+assignment-map main 1ac390c547b5711215c6c3aae4a16731752e8274
+ballroom main a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486
+cairn main 78e3f573c6330723c73515c749b48ce56fdf8821
+confluence-export-desktop main 4b1e054d894281c0a0098aa41b4836e5b43a53cc
+confluence-studio master f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20
+damon-agent-core main 236f04186b986d283585db09288968d367953dd5
+damon-chat-desk main bbf0d746a28b3aeb8925fae174d55ff51c48997b
+developjik main c48ca021cd693262f2966d21aa32f1cc08878c2a
+developjik-bootcamp-archives main adce651737807d20fd973931be7f5a5a320e80c1
+developjik-examy-archives main 99fe03bb430bee29222ee3af284561ef5e8d2a97
+developjik.dev main 83113fcbfab3a5d062f60c9e294e6792ae196810
+harness-bench main 00d4c266b490ed4900c60e0fb61ec9e845d934de
+homebrew-tap main a12e9e9f382df2e3af51620fac792b7544095235
+ksponco-goldentime main bcab76d308e815d6223ee48addb229ef4e9289e8
+livesay main d2d3ccf2a4b350097196e2e6d6f66266467a39cd
+mcp-dual main 04d2c82d3374d8e19588130e871ff0944d3db3af
+notify-action-hub main 59c230fc39b71edbba17ea3800c38bc52fd1b87b
+plugin main 8ce937efe84e85e741d9947b37480fae8a8eda41
+plugin-tools main 824245d8aa4b634caedb933992c80880eb2647a9
+proofshot main f5bb449570780ffe76531b7006af9396404b9800
+skelekit main 97435800281597b24ca860157dd8777244178c52
+spec-studio main 6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396
+sqlite-graph-mcp main 45db35bb83edd02b7fc74304a685ffc55417d4f6
+streamscope main cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1
+EOF
+
+# 2) 30개 리포를 고정 SHA로 얕게 클론 → repos/<이름>/ (약 150MB)
+mkdir -p repos
+if [ -n "$(ls -A repos 2>/dev/null)" ]; then
+  echo "repos/ is not empty — run this in a fresh directory"
+else
+  while read -r repo branch sha; do
+    case "$repo" in ''|'#'*) continue;; esac
+    git clone -q --depth 1 --branch "$branch" "https://github.com/developjik/$repo.git" "repos/$repo" </dev/null
+    git -C "repos/$repo" fetch -q --depth 1 origin "$sha" && git -C "repos/$repo" checkout -q "$sha"
+  done < pinned-repos.txt
+fi
+
+# 3) 아래 Python 블록을 ep89_audit.py 로 저장해 실행 (Python 3.12 표준 라이브러리만)
+python3 ep89_audit.py > audit_out.txt
+# 검증: PYTHONHASHSEED 0/1/42/12345 모두 같은 출력 sha256 (27줄, bce9e8bb…)
+
+# 4) 스크립트 밖의 사실(같은 시각, 읽기 전용)
+ls src/content/posts/*.mdx | wc -l        # developjik.dev 글 수 (EP 89 작성 전 209편)
+```
+
+```python
+#!/usr/bin/env python3
+"""EP 89 — 로컬 상태 영속화·설정 파일·마이그레이션·백업/복원 횡단 실측기.
+
+developjik 공개·비포크 리포 30개의 기본 브랜치 HEAD SHA를 pinned-repos.txt에 고정해
+클론한 repos/<이름>/ 을 읽는다 (Python 3.12 표준 라이브러리만, PYTHONHASHSEED 무관).
+실행: python3 ep89_audit.py > audit_out.txt
+
+EP 54(파일시스템 원자적 쓰기)·EP 73(SQL 스키마·마이그레이션)·EP 59(localStorage·캐시)·
+EP 86(경로 이식성)·EP 88(배포 설정)이 다룬 축은 기준선으로만 인용하고, 이 스크립트는
+**재시작·업그레이드·손상·이관 생존성** — ① 로컬 설정/상태 파일 저장 위치·포맷 인벤토리
+② 스키마 버전과 마이그레이션 경로·다운그레이드 처리 ③ 손상/파싱 실패 복구(격리·경고·조용한 덮어쓰기)
+④ 쓰기 안전성(원자적 교체·fsync·고정 temp·락·stale lock) ⑤ 내보내기/가져오기·백업/복원·초기화와
+테스트 커버리지 — 를 전수로 잰다.
+"""
+import collections
+import re
+import subprocess
+import sys
+
+try:
+    sys.stdout.reconfigure(encoding='utf-8', newline='\n')
+except Exception:
+    pass
+
+import pathlib
+
+HERE = pathlib.Path(__file__).resolve().parent
+ROOT = HERE / 'repos'
+PIN = HERE / 'pinned-repos.txt'
+MEASURED_AT = '?'
+PINNED = {}
+for _line in PIN.read_text(encoding='utf-8').splitlines():
+    _line = _line.strip()
+    if not _line:
+        continue
+    if _line.startswith('#'):
+        if '# measured_at' in _line:
+            MEASURED_AT = _line.split('# measured_at', 1)[1].strip()
+        continue
+    _name, _branch, _sha = _line.split()
+    PINNED[_name] = (_branch, _sha)
+REPOS = sorted(PINNED)
+
+
+# ===== 0) 클론 검증: HEAD=핀 SHA, 작업 트리 청결 =====
+def _git(repo, *args):
+    try:
+        p = subprocess.run(['git', '-C', str(ROOT / repo), *args],
+                           capture_output=True, encoding='utf-8', errors='surrogateescape', timeout=20)
+    except Exception:
+        return None
+    return p.stdout if p.returncode == 0 else None
+
+
+HEAD_BAD = [r for r in REPOS if (_git(r, 'rev-parse', 'HEAD') or '').strip() != PINNED[r][1]]
+STATUS_FAIL = []
+DIRTY = []
+for _r in REPOS:
+    _st = _git(_r, 'status', '--porcelain', '--untracked-files=all')
+    if _st is None:
+        STATUS_FAIL.append(_r)
+    elif _st.strip() != '':
+        DIRTY.append(_r)
+print(f'[SCOPE] repos {len(REPOS)} head_mismatch {len(HEAD_BAD)} status_fail {len(STATUS_FAIL)} dirty {len(DIRTY)} measured_at {MEASURED_AT}')
+
+_LS = {}
+
+
+def tracked_s(repo):
+    if repo not in _LS:
+        out = _git(repo, 'ls-files', '-s', '-z') or ''
+        ent = []
+        for e in out.split('\0'):
+            if not e:
+                continue
+            meta, _, path = e.partition('\t')
+            mode = meta.split()[0] if meta.split() else ''
+            ent.append((mode, path))
+        _LS[repo] = ent
+    return _LS[repo]
+
+
+VENDOR = re.compile(r'(^|/)(dist|coverage|node_modules|target)/|\.min\.js$|(^|/)public/app/assets/')
+LOCK = re.compile(r'(^|/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|Cargo\.lock|uv\.lock)$')
+CODE_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.rs', '.py', '.astro', '.sql', '.sh', '.ps1', '.html'}
+TEST_RX = re.compile(r'(^|/)(tests?|__tests__|spec|fixtures?)/|\.(test|spec)\.|(^|/)test_[^/]+\.py$|(^|/)tests?\.rs$')
+TRACKED_TOTAL = SUBMOD = VENDOR_N = LOCK_N = 0
+FILES = {}
+for _r in REPOS:
+    fl = []
+    for mode, path in tracked_s(_r):
+        TRACKED_TOTAL += 1
+        if mode == '160000':
+            SUBMOD += 1
+            continue
+        if VENDOR.search(path):
+            VENDOR_N += 1
+            continue
+        if LOCK.search(path):
+            LOCK_N += 1
+            continue
+        fl.append(path)
+    FILES[_r] = fl
+NONV_FILES = sum(len(v) for v in FILES.values())
+
+CODE_FILES = []
+PROD_CODE = []
+EXT_STAT = collections.defaultdict(lambda: [0, 0, 0])  # ext -> [files, lines, bytes]
+_cache = {}
+
+
+def lines_of(repo, rel):
+    key = (repo, rel)
+    if key not in _cache:
+        try:
+            _cache[key] = (ROOT / repo / rel).read_text(encoding='utf-8', errors='replace').splitlines()
+        except Exception:
+            _cache[key] = []
+    return _cache[key]
+
+
+for _r in REPOS:
+    for path in FILES[_r]:
+        ext = pathlib.Path(path).suffix.lower()
+        if ext not in CODE_EXT:
+            continue
+        full = ROOT / _r / path
+        try:
+            data = full.read_bytes()
+        except Exception:
+            continue
+        n = data.count(b'\n') + (1 if data and not data.endswith(b'\n') else 0)
+        CODE_FILES.append((_r, path))
+        is_test = bool(TEST_RX.search(path))
+        if not is_test:
+            PROD_CODE.append((_r, path))
+        EXT_STAT[ext][0] += 1
+        EXT_STAT[ext][1] += n
+        EXT_STAT[ext][2] += len(data)
+CODE_LINES = sum(v[1] for v in EXT_STAT.values())
+CODE_BYTES = sum(v[2] for v in EXT_STAT.values())
+PROD_REPOS = len({r for r, _ in PROD_CODE})
+print(f'[UNIVERSE] tracked {TRACKED_TOTAL} submodules {SUBMOD} vendor {VENDOR_N} lockfiles {LOCK_N} nonvendor_files {NONV_FILES}')
+print(f'[UNIVERSE] code_files {len(CODE_FILES)} (prod {len(PROD_CODE)} in {PROD_REPOS} repos) lines {CODE_LINES} bytes {CODE_BYTES}')
+print('[UNIVERSE] code_ext ' + ' · '.join(f'{k} {v[0]}' for k, v in sorted(EXT_STAT.items(), key=lambda x: (-x[1][0], x[0]))[:10]))
+
+# ===== EVIDENCE 검증기 =====
+EV = []
+EV_BAD = []
+
+
+def ev(repo, rel, line, needle, label=''):
+    """(repo, rel, line) 줄이 needle을 실제로 포함하는지 검증한다."""
+    L = lines_of(repo, rel)
+    ok = 1 <= line <= len(L) and needle in L[line - 1]
+    EV.append((repo, rel, line, needle, label, ok))
+    if not ok:
+        EV_BAD.append((repo, rel, line, needle, label))
+    return ok
+
+
+def grep_re(repo, rx, exts=CODE_EXT, include_tests=False, maxn=100000):
+    out = []
+    for path in FILES[repo]:
+        ext = pathlib.Path(path).suffix.lower()
+        if exts and ext not in exts:
+            continue
+        if not include_tests and TEST_RX.search(path):
+            continue
+        L = lines_of(repo, path)
+        for i, l in enumerate(L, 1):
+            if rx.search(l):
+                out.append((path, i, l))
+                if len(out) >= maxn:
+                    return out
+    return out
+
+
+def count_re(repo, rx, exts=CODE_EXT, include_tests=False):
+    return len(grep_re(repo, rx, exts=exts, include_tests=include_tests))
+
+
+# ===== 1) 저장 위치·포맷 인벤토리 =====
+PATH_ATOMS = [
+    ('damon-agent-core', 'src/config.rs', 394, 'ProjectDirs::from', 'dirs::ProjectDirs'),
+    ('damon-agent-core', 'src/config.rs', 395, '.join("config.toml")', 'config.toml'),
+    ('damon-agent-core', 'src/config.rs', 402, 'd.data_dir()', 'data_dir'),
+    ('damon-agent-core', 'src/mcp_inventory.rs', 237, 'XDG_CONFIG_HOME', 'XDG_CONFIG_HOME'),
+    ('damon-agent-core', 'src/skills_hub/targets.rs', 49, 'XDG_CONFIG_HOME', 'XDG'),
+    ('spec-studio', 'apps/desktop/src/main/paths.ts', 28, "app.getPath('userData')", 'Electron userData'),
+    ('confluence-export-desktop', 'src-tauri/src/paths.rs', 6, 'dirs::config_dir()', 'dirs::config_dir'),
+    ('confluence-export-desktop', 'src/confluence_sync_tool/paths.py', 12, 'APPDATA', 'APPDATA'),
+    ('confluence-export-desktop', 'src/confluence_sync_tool/paths.py', 15, '".config"', '~/.config/app'),
+    ('confluence-studio', 'src-tauri/src/state.rs', 45, 'app_data_dir()', 'Tauri app_data_dir'),
+    ('cairn', 'crates/cairn-core/src/registry.rs', 136, 'Application Support', 'macOS Application Support'),
+    ('cairn', 'crates/cairn-core/src/registry.rs', 143, '".config"', '~/.config/cairn'),
+    ('cairn', 'scripts/start-ui.sh', 21, 'Documents/Cairn Vault', 'Documents 임시 기본 경로'),
+    ('assignment-map', 'collector/kaggle_fetch.mjs', 14, "'.kaggle'", '~/.kaggle/kaggle.json'),
+    ('confluence-studio', 'src-tauri/src/damon/client.rs', 104, 'daemon.json', '~/.damon/daemon.json'),
+    ('plugin-tools', 'plugins/plugin-eval/src/core/baseline.js', 105, 'os.homedir()', 'os.homedir()'),
+    ('streamscope', 'src/serve.ts', 21, "'.streams'", './.streams'),
+    ('sqlite-graph-mcp', 'src/db.ts', 318, '.sqlite-graph/index.db', 'root/.sqlite-graph/index.db'),
+    ('agent-lounge', 'runtime/node.ts', 177, './data/room.db', './data/room.db'),
+    ('ballroom', 'src/main.ts', 7, './data/ballroom.sqlite', './data/ballroom.sqlite'),
+    ('spec-studio', 'apps/daemon/src/main.ts', 11, '.data/spec-studio.db', '.data/spec-studio.db'),
+]
+for repo, rel, ln, needle, label in PATH_ATOMS:
+    ev(repo, rel, ln, needle, f'path:{label}')
+
+XDG_HITS = sum(len(grep_re(r, re.compile(r'XDG_(CONFIG|DATA|STATE|CACHE)_HOME'))) for r in REPOS)
+DIRS_HITS = sum(len(grep_re(r, re.compile(r'dirs::|ProjectDirs|BaseDirs'))) for r in REPOS)
+APPDATA_HITS = sum(len(grep_re(r, re.compile(r'APPDATA|Application Support'))) for r in REPOS)
+HOMEDIR_HITS = sum(len(grep_re(r, re.compile(r'os\.homedir|home_dir\(\)|env::var_os\("HOME"\)|env::var\("HOME"\)'))) for r in REPOS)
+print(f'[INV-PATH] appsupport {APPDATA_HITS} lines · xdg {XDG_HITS} · dirs-crate {DIRS_HITS} · homedir/HOME {HOMEDIR_HITS}')
+
+# 상태 파일 인벤토리: (repo, rel, line, needle, name, format, scope)
+ARTIFACTS = [
+    ('damon-agent-core', 'src/config.rs', 395, 'config.toml', 'config.toml', 'TOML', 'user-config'),
+    ('damon-agent-core', 'src/bin/damond.rs', 184, 'damon.db', 'damon.db', 'SQLite', 'user-data'),
+    ('damon-agent-core', 'src/session.rs', 369, 'sessions.state.json', 'sessions.state.json', 'JSON', 'user-data'),
+    ('damon-agent-core', 'src/discovery.rs', 84, 'daemon.json', '~/.damon/daemon.json', 'JSON', 'hint'),
+    ('damon-agent-core', 'src/skills_hub/registry.rs', 143, 'registry.json', 'skills/registry.json', 'JSON', 'derived'),
+    ('spec-studio', 'apps/desktop/src/main/paths.ts', 29, 'spec-studio.db', 'spec-studio.db', 'SQLite', 'user-data'),
+    ('spec-studio', 'apps/desktop/src/main/keychain.ts', 37, 'keychain.json', 'keychain.json', 'JSON', 'secret-store'),
+    ('spec-studio', 'apps/web/src/model/storage.ts', 11, 'spec-studio.project.v1', 'localStorage spec-studio.project.v1', 'localStorage', 'browser'),
+    ('spec-studio', 'apps/web/src/components/PublishModal.tsx', 26, 'SETTINGS_KEY', 'localStorage spec-studio.confluence.v1', 'localStorage', 'browser'),
+    ('confluence-studio', 'src-tauri/src/jobs/store.rs', 12, 'jobs.json', 'jobs.json', 'JSON', 'user-data'),
+    ('confluence-studio', 'src-tauri/src/jobs/export.rs', 27, 'state.json', '.confluence-studio/state.json', 'JSON', 'derived'),
+    ('confluence-studio', 'src-tauri/src/jobs/history.rs', 12, 'run_history.json', '.confluence-studio/run_history.json', 'JSON', 'derived'),
+    ('confluence-export-desktop', 'src-tauri/src/paths.rs', 15, 'settings.json', 'settings.json (v2)', 'JSON', 'user-config'),
+    ('confluence-export-desktop', 'src-tauri/src/paths.rs', 19, 'jobs.json', 'jobs.json (v2)', 'JSON', 'user-data'),
+    ('confluence-export-desktop', 'src-tauri/src/paths.rs', 23, 'runs.jsonl', 'runs.jsonl (v2)', 'JSONL', 'user-data'),
+    ('confluence-export-desktop', 'src-tauri/src/paths.rs', 27, 'scheduler_state.json', 'scheduler_state.json (v2)', 'JSON', 'user-data'),
+    ('confluence-export-desktop', 'src-tauri/src/exporter/lockfile.rs', 23, 'confluence-export.lock.json', 'target/confluence-export.lock.json', 'JSON', 'target-state'),
+    ('confluence-export-desktop', 'src/confluence_sync_tool/paths.py', 15, 'APP_NAME / "app"', 'settings/jobs (v1 Python)', 'JSON', 'user-config'),
+    ('confluence-export-desktop', 'ui/src/store.tsx', 123, 'ced-theme', 'localStorage ced-theme', 'localStorage', 'browser'),
+    ('cairn', 'crates/cairn-core/src/registry.rs', 16, 'registry.toml', '~/.config/cairn/registry.toml', 'TOML', 'user-config'),
+    ('cairn', 'crates/cairn-core/src/vault.rs', 342, 'vault.toml', 'vault.toml', 'TOML', 'vault-config'),
+    ('cairn', 'crates/cairn-core/src/index.rs', 216, 'index.sqlite', '.cairn/index.sqlite', 'SQLite', 'derived'),
+    ('cairn', 'crates/cairn-core/src/pipeline.rs', 741, 'queue.json', '.cairn/queue.json', 'JSON', 'vault-state'),
+    ('cairn', 'crates/cairn-core/src/vault.rs', 380, 'vault.lock', '.cairn/vault.lock', 'lock', 'lock'),
+    ('cairn', 'crates/cairn-core/src/agent.rs', 22, 'agent.lock', '.cairn/agent.lock', 'lock', 'lock'),
+    ('agent-lounge', 'runtime/node.ts', 177, './data/room.db', 'room.db / D1', 'SQLite', 'user-data'),
+    ('agent-lounge', 'web/src/hooks/useTheme.ts', 5, 'const KEY', 'localStorage acr_theme', 'localStorage', 'browser'),
+    ('ballroom', 'src/main.ts', 7, 'ballroom.sqlite', 'ballroom.sqlite', 'SQLite', 'user-data'),
+    ('ballroom', 'src/hook/install.ts', 92, 'settings.local.json', '.claude/settings.local.json', 'JSON', 'user-config'),
+    ('ballroom', 'src/hook/install.ts', 96, 'gate.json', '.ballroom/gate.json', 'JSON', 'project-state'),
+    ('ballroom', 'public/index.html', 139, 'ballroom:token', 'localStorage ballroom:token', 'localStorage', 'browser'),
+    ('sqlite-graph-mcp', 'src/db.ts', 318, '.sqlite-graph/index.db', 'index.db', 'SQLite', 'derived'),
+    ('harness-bench', 'src/store.ts', 32, 'tasks.db', 'tasks.db / tasks.jsonl', 'SQLite', 'user-data'),
+    ('assignment-map', 'collector/coldscan.mjs', 61, '_ledger.json', 'queue/_ledger.json', 'JSON', 'tracked-state'),
+    ('assignment-map', 'web/src/lib/starred.js', 10, 'am-starred', 'localStorage am-starred', 'localStorage', 'browser'),
+    ('ksponco-goldentime', 'scripts/aggregate-008.mjs', 43, 'gates-2025.checkpoint.json', 'gates-2025.checkpoint.json', 'JSON', 'checkpoint'),
+    ('damon-chat-desk', 'src/lib/persistence.ts', 10, 'damon-desk.v1', 'localStorage damon-desk.v1', 'localStorage', 'browser'),
+    ('skelekit', 'apps/grave-dash/src/core/store.ts', 21, "skelekit:", 'localStorage skelekit:<key>', 'localStorage', 'browser'),
+    ('plugin-tools', 'plugins/plugin-eval/src/core/benchmark.js', 186, 'schemaVersion: BENCHMARK_SCHEMA_VERSION', 'benchmark config JSON', 'JSON', 'project-config'),
+    ('plugin-tools', 'plugins/plugin-builder/build/core/marketplace-writer.js', 329, ".bak", 'marketplace .bak/.bak.prev', 'JSON', 'backup'),
+    ('proofshot', 'src/config.ts', 13, '.proofshot.json', '.proofshot.json / proofshot.config.json', 'JSON', 'project-config'),
+    ('streamscope', 'src/serve.ts', 22, '.streamscope-serve.lock', '.streams/.streamscope-serve.lock', 'lock', 'lock'),
+    ('developjik.dev', 'src/components/BaseHead.astro', 53, "localStorage.setItem('theme'", 'localStorage theme', 'localStorage', 'browser'),
+]
+ART_BAD = []
+FMT_COUNTS = collections.Counter()
+SCOPE_COUNTS = collections.Counter()
+ART_REPOS = set()
+for repo, rel, ln, needle, name, fmt, scope in ARTIFACTS:
+    ok = ev(repo, rel, ln, needle, f'artifact:{name}')
+    if not ok:
+        ART_BAD.append(name)
+    FMT_COUNTS[fmt] += 1
+    SCOPE_COUNTS[scope] += 1
+    ART_REPOS.add(repo)
+print(f'[INV-ART] artifacts {len(ARTIFACTS)} in {len(ART_REPOS)} repos bad {len(ART_BAD)}')
+print('[INV-FMT] ' + ' · '.join(f'{k} {v}' for k, v in sorted(FMT_COUNTS.items(), key=lambda x: (-x[1], x[0]))))
+print('[INV-SCOPE] ' + ' · '.join(f'{k} {v}' for k, v in sorted(SCOPE_COUNTS.items(), key=lambda x: (-x[1], x[0]))))
+
+# localStorage 직접 호출과 키
+LS_SITES = 0
+LS_FILES = set()
+LS_REPOS = set()
+LS_KEYS = collections.Counter()
+LS_RX = re.compile(r'localStorage\.(?:getItem|setItem|removeItem)\s*\(\s*[\'"`]([^\'"`]+)[\'"`]')
+LS_ANY = re.compile(r'localStorage\.(?:getItem|setItem|removeItem)|localStorage\[')
+KEY_RX = re.compile(r'(?:const|let)\s+([A-Z_]*KEY[A-Z_]*)\s*=\s*[\'"]([^\'"]+)[\'"]')
+for _r in REPOS:
+    for path in FILES[_r]:
+        if pathlib.Path(path).suffix.lower() not in {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.astro', '.html'}:
+            continue
+        if TEST_RX.search(path):
+            continue
+        full = ROOT / _r / path
+        if not full.exists() or full.stat().st_size > 200_000:
+            continue
+        L = lines_of(_r, path)
+        hit_file = False
+        for i, l in enumerate(L, 1):
+            if LS_ANY.search(l):
+                LS_SITES += 1
+                hit_file = True
+                LS_REPOS.add(_r)
+                for m in LS_RX.finditer(l):
+                    LS_KEYS[m.group(1)] += 1
+        if hit_file:
+            LS_FILES.add(f'{_r}/{path}')
+            for l in L:
+                for m in KEY_RX.finditer(l):
+                    if m.group(2) not in ('', '1'):
+                        LS_KEYS[m.group(2)] += 1
+print(f'[INV-LS] sites {LS_SITES} files {len(LS_FILES)} repos {len(LS_REPOS)} keys {len(LS_KEYS)}')
+print('[INV-LS] keys ' + ' · '.join(sorted(LS_KEYS)))
+
+SESSION_HITS = sum(len(grep_re(r, re.compile(r'sessionStorage\.(?:getItem|setItem|removeItem)'))) for r in REPOS)
+INDEXED_HITS = sum(len(grep_re(r, re.compile(r'indexedDB'))) for r in REPOS)
+KEYCHAIN_REPOS = sorted(r for r in REPOS if grep_re(r, re.compile(r'keyring::Entry|safeStorage\.(?:encryptString|decryptString)|keyring::')))
+print(f'[INV-BROWSER] sessionStorage {SESSION_HITS} · indexedDB {INDEXED_HITS} · keychain repos {len(KEYCHAIN_REPOS)}: {", ".join(KEYCHAIN_REPOS)}')
+
+# ===== 2) 스키마 버전·마이그레이션 =====
+VER_ATOMS = [
+    ('spec-studio', 'packages/store/src/schema.ts', 22, 'SCHEMA_VERSION = 17', 'SQL user_version', 'spec-studio', '17'),
+    ('spec-studio', 'packages/store/schema/schema.sql', 11, 'PRAGMA user_version = 17', 'DDL', 'spec-studio', '17'),
+    ('spec-studio', 'packages/store/schema/migrate-14-15.sql', 136, 'PRAGMA user_version = 15', 'migration', 'spec-studio', '15'),
+    ('spec-studio', 'packages/store/schema/migrate-16-17.sql', 6, 'PRAGMA user_version = 17', 'migration', 'spec-studio', '17'),
+    ('damon-agent-core', 'src/store.rs', 1126, 'PRAGMA user_version = 11', 'SQL user_version', 'damon', '11'),
+    ('agent-lounge', 'core/schema.ts', 585, 'SCHEMA_VERSION = 8', 'meta.schema_version', 'agent-lounge', '8'),
+    ('agent-lounge', 'core/service.ts', 269, 'schema_version: SCHEMA_VERSION', 'health', 'agent-lounge', '8'),
+    ('sqlite-graph-mcp', 'src/db.ts', 97, "SCHEMA_VERSION = '2'", 'graph_meta.schema_version', 'sqlite-graph-mcp', '2'),
+    ('cairn', 'crates/cairn-core/src/vault.rs', 191, 'schema_version: 1', 'vault.toml', 'cairn', '1'),
+    ('cairn', 'crates/cairn-core/src/pipeline.rs', 499, 'schema_version', 'queue.json', 'cairn', '1'),
+    ('confluence-export-desktop', 'src-tauri/src/exporter/lockfile.rs', 20, 'SCHEMA_VERSION: u32 = 2', 'lockfile', 'confluence-export-desktop', '2'),
+    ('confluence-export-desktop', 'src/confluence_sync_tool/storage.py', 43, '"schema_version": 1', 'settings.json', 'confluence-export-desktop', '1'),
+    ('confluence-studio', 'src-tauri/src/jobs/store.rs', 113, 'schema_version: 1', 'jobs.json', 'confluence-studio', '1'),
+    ('confluence-studio', 'src-tauri/src/jobs/export.rs', 317, 'schema_version: u32', 'state.json', 'confluence-studio', '1'),
+    ('confluence-studio', 'src-tauri/src/jobs/history.rs', 38, 'file.schema_version = 1', 'run_history', 'confluence-studio', '1'),
+    ('assignment-map', 'collector/coldscan.mjs', 62, 'schema_version: 2', '_ledger.json', 'assignment-map', '2'),
+    ('plugin-tools', 'plugins/plugin-eval/src/core/benchmark.js', 22, 'BENCHMARK_SCHEMA_VERSION = 2', 'benchmark config', 'plugin-tools', '2'),
+    ('damon-agent-core', 'src/state.rs', 34, 'SNAPSHOT_VERSION: u32 = 1', 'sessions.state.json', 'damon', '1'),
+    ('ksponco-goldentime', 'scripts/lib/gates-008.mjs', 4, 'CHECKPOINT_VERSION = 1', 'checkpoint', 'ksponco', '1'),
+    ('agent-eye', 'src/profile.ts', 371, 'schemaVersion: 2', 'report artifact', 'agent-eye', '2'),
+    ('spec-studio', 'apps/desktop/src/main/keychain.ts', 44, 'version: 1', 'keychain.json (미검사)', 'spec-studio', '1'),
+    ('damon-chat-desk', 'src/lib/persistence.ts', 10, "damon-desk.v1", 'localStorage key v1', 'damon-chat-desk', 'v1-key'),
+]
+for repo, rel, ln, needle, label, _, _ in VER_ATOMS:
+    ev(repo, rel, ln, needle, f'ver:{label}')
+VER_REPOS = sorted({x[5] for x in VER_ATOMS})
+print(f'[VER-SUM] versioned artifacts {len(VER_ATOMS)} across {len(VER_REPOS)} repos: {", ".join(VER_REPOS)}')
+
+# 다운그레이드/신버전 처리
+DOWNGRADE = [
+    ('refuse', 'spec-studio', 'packages/store/src/schema.ts', 105, 'if (after !== SCHEMA_VERSION)', '신버전 user_version 오류'),
+    ('refuse', 'damon-agent-core', 'src/state.rs', 261, 'parsed.version > SNAPSHOT_VERSION', '신버전 체크포인트 거부'),
+    ('refuse', 'cairn', 'crates/cairn-core/src/vault.rs', 199, 'if self.schema_version != 1', 'vault.toml 불일치 오류'),
+    ('refuse', 'plugin-tools', 'plugins/plugin-eval/src/core/benchmark.js', 78, 'Unsupported benchmark schema version', 'schemaVersion != 2 오류'),
+    ('refuse', 'assignment-map', 'collector/coldscan.mjs', 66, 'if (o.schema_version !== 2) return null;', 'ledger 불일치 → null(초기화)'),
+    ('refuse', 'ksponco-goldentime', 'scripts/lib/gates-008.mjs', 180, 'raw.version !== CHECKPOINT_VERSION', 'checkpoint 불일치 → null(새로 시작)'),
+    ('silent-newer', 'agent-lounge', 'core/migrate.ts', 147, 'if (version >= SCHEMA_VERSION) return;', '신버전 DB도 최신으로 간주'),
+    ('no-upper-check', 'damon-agent-core', 'src/store.rs', 807, 'PRAGMA user_version', '상한 검사 없음(하한 if v < N만)'),
+    ('no-upper-check', 'confluence-export-desktop', 'src-tauri/src/exporter/lockfile.rs', 22, 'pub fn load(target_dir', '상한 검사 없음'),
+    ('no-check', 'confluence-studio', 'src-tauri/src/jobs/store.rs', 24, 'schema_version: 1', '읽기 시 version 검사 없음'),
+    ('no-check', 'ballroom', 'src/db.ts', 199, 'this.db.exec(SCHEMA)', '버전 자체 없음'),
+    ('no-check', 'harness-bench', 'src/store.ts', 123, 'CREATE TABLE IF NOT EXISTS tasks', '버전 자체 없음'),
+    ('rebuild', 'sqlite-graph-mcp', 'src/db.ts', 115, 'Incompatible schema', '파생 그래프 → drop/rebuild'),
+    ('rebuild', 'cairn', 'crates/cairn-core/src/index.rs', 238, 'reset = true;', '파생 인덱스 → 삭제 후 재생성'),
+]
+DG = collections.Counter()
+for policy, repo, rel, ln, needle, label in DOWNGRADE:
+    ok = ev(repo, rel, ln, needle, f'downgrade:{label}')
+    DG[policy] += 1
+print('[VER-DOWNGRADE] ' + ' · '.join(f'{k} {v}' for k, v in sorted(DG.items())))
+
+# 마이그레이션 단계 수
+damon_steps = sorted({int(m.group(1)) for m in (re.search(r'if v < (\d+)', l) for l in lines_of('damon-agent-core', 'src/store.rs')) if m})
+if any('if v == 0' in l for l in lines_of('damon-agent-core', 'src/store.rs')):
+    damon_steps = sorted(set(damon_steps) | {1})
+spec_mig_files = sorted(p.name for p in (ROOT / 'spec-studio' / 'packages/store/schema').glob('migrate-*.sql'))
+spec_mig_tx = sum(1 for n in spec_mig_files if any('BEGIN IMMEDIATE' in l for l in lines_of('spec-studio', f'packages/store/schema/{n}')))
+spec_mig_commit = sum(1 for n in spec_mig_files if any(l.strip() == 'COMMIT;' for l in lines_of('spec-studio', f'packages/store/schema/{n}')))
+lounge_migs = sorted(p.name for p in (ROOT / 'agent-lounge' / 'worker/migrations').glob('*.sql'))
+print(f'[MIG-SUM] damon inline steps {len(damon_steps)} (v1..v{max(damon_steps) if damon_steps else 0}) · spec-studio sql {len(spec_mig_files)} (BEGIN {spec_mig_tx}/{len(spec_mig_files)} · COMMIT {spec_mig_commit}/{len(spec_mig_files)}) · agent-lounge worker sql {len(lounge_migs)}')
+ev('damon-agent-core', 'src/store.rs', 1113, 'if v < 11', 'mig:damon-step11')
+ev('spec-studio', 'packages/store/schema/migrate-11-12.sql', 11, 'BEGIN IMMEDIATE', 'mig:spec-tx')
+ev('spec-studio', 'packages/store/schema/migrate-15-16.sql', 1, 'BEGIN IMMEDIATE', 'mig:spec-tx2')
+ev('agent-lounge', 'core/migrate.ts', 173, 'checkInvariants(db)', 'mig:lounge-invariants')
+ev('agent-lounge', 'core/migrate.ts', 180, 'ON CONFLICT(key) DO UPDATE SET value=excluded.value', 'mig:lounge-stamp')
+ev('spec-studio', 'packages/store/test/migrate-v15.test.ts', 254, 'stamps user_version inside each migration transaction', 'test:spec-mig-tx')
+
+# ===== 3) 손상·파싱 실패 복구 =====
+CORRUPT_POLICY = [
+    ('quarantine', 'confluence-studio', 'src-tauri/src/jobs/store.rs', 59, 'corrupt-', 'jobs.json → .corrupt-<ts>'),
+    ('quarantine', 'plugin-tools', 'plugins/plugin-builder/build/core/marketplace-writer.js', 329, ".bak", '쓰기 전 .bak/.bak.prev'),
+    ('backup', 'confluence-studio', 'src-tauri/src/jobs/export.rs', 473, 'migration-backups', 'v2 첫 재작성 전 백업'),
+    ('refuse', 'confluence-export-desktop', 'src/confluence_sync_tool/storage.py', 25, 'JSON_INVALID', 'Python: 손상 시 AppError'),
+    ('refuse', 'ballroom', 'src/hook/install.ts', 107, 'is not valid JSON', 'settings.local.json 손상 시 거부'),
+    ('refuse', 'proofshot', 'src/config.ts', 37, 'is not valid JSON', 'config 손상 시 오류'),
+    ('refuse', 'damon-agent-core', 'src/config.rs', 380, 'invalid config', 'config.toml 파싱 오류'),
+    ('warn-keep', 'damon-agent-core', 'src/config.rs', 549, 'keeping previous', 'hot reload 실패 → 이전 유지'),
+    ('warn-ignore', 'damon-agent-core', 'src/session.rs', 666, 'session checkpoint ignored', '체크포인트 손상 → 경고 후 빈 시작'),
+    ('warn-fallback', 'confluence-export-desktop', 'src-tauri/src/storage.rs', 13, 'failed to parse', 'Rust: warn + 기본값'),
+    ('warn-fallback', 'confluence-export-desktop', 'src-tauri/src/storage.rs', 79, 'skipping malformed run record', 'runs.jsonl: 불량 줄만 건너뜀'),
+    ('degrade', 'damon-agent-core', 'src/skills_hub/registry.rs', 173, 'pub fn load(hub: &Path)', 'registry → 기본값(파생)'),
+    ('rebuild', 'cairn', 'crates/cairn-core/src/index.rs', 237, 'is_busy_error(&error)', '손상 인덱스 → 삭제 재생성'),
+    ('rebuild', 'sqlite-graph-mcp', 'src/db.ts', 118, 'DROP TABLE IF EXISTS nodes_fts', '버전 불일치 → drop/rebuild'),
+    ('silent-default', 'spec-studio', 'apps/desktop/src/main/keychain.ts', 46, 'A corrupt file reads as empty', 'keychain.json → 빈 entries'),
+    ('silent-default', 'damon-chat-desk', 'src/lib/persistence.ts', 35, 'return null;', 'localStorage 손상 → null'),
+    ('silent-default', 'confluence-export-desktop', 'src-tauri/src/exporter/lockfile.rs', 36, 'Err(_) => Lockfile::default()', 'lockfile → default'),
+    ('silent-default', 'confluence-export-desktop', 'src-tauri/src/storage.rs', 8, 'fn read_json', 'Rust read_json 기본값'),
+    ('silent-default', 'confluence-studio', 'src-tauri/src/jobs/export.rs', 327, 'unwrap_or_default()', 'state.json → default'),
+    ('silent-default', 'confluence-studio', 'src-tauri/src/jobs/history.rs', 33, 'Tolerate a corrupt history file', 'run_history → default'),
+    ('silent-default', 'assignment-map', 'collector/coldscan.mjs', 212, 'if (!ledger) {', 'ledger null → 기준선 초기화'),
+    ('silent-default', 'ksponco-goldentime', 'scripts/lib/gates-008.mjs', 180, 'return null', 'checkpoint 불일치 → null'),
+    ('silent-default', 'skelekit', 'apps/grave-dash/src/core/store.ts', 34, 'corrupt, or storage disabled', 'store 손상 → initial'),
+    ('silent-default', 'assignment-map', 'web/src/lib/starred.js', 18, 'return []', 'localStorage 손상 → 빈 배열'),
+    ('silent-default', 'harness-bench', 'src/store.ts', 204, 'skip corrupted line', 'JSONL: 불량 줄만 건너뜀'),
+]
+CP = collections.Counter()
+for policy, repo, rel, ln, needle, label in CORRUPT_POLICY:
+    ev(repo, rel, ln, needle, f'corrupt:{label}')
+    CP[policy] += 1
+print('[CORRUPT-SUM] ' + ' · '.join(f'{k} {v}' for k, v in sorted(CP.items())) + f' | total {sum(CP.values())}')
+
+# ===== 4) 쓰기 안전성 =====
+WRITE_HELPERS = [
+    # (repo, rel, line, needle, label, unique_temp, fsync, backup, rollback)
+    ('cairn', 'crates/cairn-core/src/vault.rs', 89, 'pub fn atomic_write(path', 'cairn atomic_write', True, True, False, True),
+    ('confluence-studio', 'src-tauri/src/jobs/mod.rs', 58, 'fn atomic_write_bytes(path', 'studio atomic_write', True, True, False, True),
+    ('confluence-export-desktop', 'src/confluence_sync_tool/fs_policy.py', 126, 'def atomic_write_text', 'export Python atomic_write', True, True, False, True),
+    ('confluence-export-desktop', 'src-tauri/src/storage.rs', 21, 'fn atomic_write', 'export Rust atomic_write', False, False, False, False),
+    ('damon-agent-core', 'src/session.rs', 357, 'fn write_checkpoint', 'damon checkpoint', False, False, False, False),
+    ('assignment-map', 'collector/coldscan.mjs', 70, 'export const saveLedger', 'coldscan saveLedger', False, False, False, False),
+    ('harness-bench', 'src/store.ts', 210, 'export function writeFileAtomic', 'harness writeFileAtomic', True, False, False, False),
+    ('ksponco-goldentime', 'scripts/aggregate-008.mjs', 116, 'writeFileSync(`${CHECKPOINT}.tmp`', 'ksponco checkpoint', False, False, False, False),
+    ('plugin-tools', 'plugins/plugin-builder/build/core/marketplace-writer.js', 320, 'fs.fsyncSync(fd)', 'plugin-builder marketplace', True, True, True, True),
+    ('ballroom', 'src/hook/install.ts', 115, 'function writeSettings', 'ballroom settings write', True, False, False, False),
+]
+WH_BAD = 0
+for repo, rel, ln, needle, label, ut, fs, bk, rb in WRITE_HELPERS:
+    if not ev(repo, rel, ln, needle, f'write:{label}'):
+        WH_BAD += 1
+ev('cairn', 'crates/cairn-core/src/vault.rs', 96, '.tmp-{pid}-{sequence}', 'write:cairn-tmp')
+ev('cairn', 'crates/cairn-core/src/vault.rs', 110, 'temp_file.sync_all()', 'write:cairn-fsync')
+ev('cairn', 'crates/cairn-core/src/vault.rs', 118, 'fs::rename(&temp_path, path)', 'write:cairn-rename')
+ev('confluence-studio', 'src-tauri/src/jobs/mod.rs', 53, 'fn tmp_path', 'write:studio-tmp')
+ev('confluence-studio', 'src-tauri/src/jobs/mod.rs', 67, 'file.sync_all()', 'write:studio-fsync')
+ev('confluence-studio', 'src-tauri/src/jobs/mod.rs', 69, 'std::fs::rename(&tmp, path)', 'write:studio-rename')
+ev('confluence-studio', 'src-tauri/src/jobs/mod.rs', 83, 'fn atomic_write_bytes_async', 'write:studio-async')
+ev('confluence-studio', 'src-tauri/src/jobs/mod.rs', 93, 'file.sync_all().await', 'write:studio-fsync-async')
+ev('confluence-export-desktop', 'src/confluence_sync_tool/fs_policy.py', 133, 'os.fsync(f.fileno())', 'write:export-fsync')
+ev('confluence-export-desktop', 'src/confluence_sync_tool/fs_policy.py', 134, 'os.replace(', 'write:export-replace')
+ev('confluence-export-desktop', 'src-tauri/src/storage.rs', 26, 'path.with_extension("tmp")', 'write:export-fixed-tmp')
+ev('confluence-export-desktop', 'src-tauri/src/storage.rs', 29, 'fs::rename(&tmp, path)', 'write:export-rename')
+ev('damon-agent-core', 'src/session.rs', 370, 'with_file_name(format!("{name}.tmp"))', 'write:damon-fixed-tmp')
+ev('assignment-map', 'collector/coldscan.mjs', 73, 'const tmp = `${file}.tmp`;', 'write:coldscan-fixed-tmp')
+ev('harness-bench', 'src/store.ts', 211, 'process.pid', 'write:harness-pid-tmp')
+ev('ksponco-goldentime', 'scripts/aggregate-008.mjs', 117, 'renameSync(`${CHECKPOINT}.tmp`, CHECKPOINT)', 'write:ksponco-rename')
+ev('plugin-tools', 'plugins/plugin-builder/build/core/marketplace-writer.js', 361, "fs.openSync(dir, 'r')", 'write:plugin-dir-fsync')
+ev('plugin-tools', 'plugins/plugin-builder/build/core/marketplace-writer.js', 340, 'backupCreated = true', 'write:plugin-rollback')
+ev('ballroom', 'src/hook/install.ts', 117, 'process.pid', 'write:ballroom-pid-tmp')
+ev('spec-studio', 'apps/desktop/src/main/keychain.ts', 52, 'writeFileSync(this.#file', 'write:keychain-direct')
+ev('confluence-export-desktop', 'src-tauri/src/exporter/lockfile.rs', 48, 'std::fs::write(&path, body)', 'write:lockfile-direct')
+ev('ballroom', 'src/hook/install.ts', 126, 'writeFileSync(path, ', 'write:gate-direct')
+ev('damon-agent-core', 'src/discovery.rs', 99, 'truncate(true)', 'write:discovery-direct')
+ev('damon-agent-core', 'src/config.rs', 419, 'create_new(true)', 'write:damon-config-create-new')
+
+FSYNC_HITS = sum(len(grep_re(r, re.compile(r'sync_all|sync_data|fsyncSync|os\.fsync|\.sync_all\(\)'))) for r in REPOS)
+TEMP_RENAME_REPOS = sorted({repo for repo, *_ in WRITE_HELPERS} | {'plugin-tools'})
+FIXED_TMP = [label for _, _, _, _, label, ut, _, _, _ in WRITE_HELPERS if not ut]
+UNIQUE_TMP = [label for _, _, _, _, label, ut, _, _, _ in WRITE_HELPERS if ut]
+print(f'[WRITE-SUM] atomic helpers {len(WRITE_HELPERS)} (unique-temp {len(UNIQUE_TMP)} · fixed-temp {len(FIXED_TMP)}) fsync-sites {FSYNC_HITS}')
+print(f'[WRITE-SUM] fixed-temp: {", ".join(FIXED_TMP)}')
+print(f'[WRITE-SUM] direct state writes: keychain.json(spec-studio) · lockfile.rs(export) · gate.json(ballroom) · daemon.json(damon)')
+
+# 락·동시성
+LOCK_ATOMS = [
+    ('cairn', 'crates/cairn-core/src/vault.rs', 377, 'pub fn lock_writes', 'OS flock(vault.lock)'),
+    ('cairn', 'crates/cairn-core/src/vault.rs', 388, 'file.lock()', 'OS flock'),
+    ('cairn', 'crates/cairn-core/src/agent.rs', 139, 'create_new(true).open(&path)', 'O_EXCL agent.lock'),
+    ('cairn', 'crates/cairn-core/src/agent.rs', 167, 'fn lock_file_is_stale', 'stale PID 검사'),
+    ('cairn', 'crates/cairn-core/src/agent.rs', 176, '!process_is_alive(pid)', 'kill -0'),
+    ('cairn', 'crates/cairn-core/src/agent.rs', 177, 'None => false', 'PID 없는 락은 stale 아님'),
+    ('streamscope', 'src/serve.ts', 23, "fs.open(lock,'wx',0o600)", 'O_EXCL serve lock'),
+    ('streamscope', 'src/serve.ts', 24, 'guard.writeFile(String(process.pid))', 'PID 기록'),
+    ('streamscope', 'src/serve.ts', 23, 'remove only its stale', '수동 stale 안내'),
+    ('damon-agent-core', 'src/store.rs', 511, 'PRAGMA journal_mode = WAL', 'SQLite WAL'),
+    ('damon-agent-core', 'src/store.rs', 512, 'PRAGMA busy_timeout = 5000', 'busy_timeout 5000'),
+    ('damon-agent-core', 'src/store.rs', 700, "loser's ALTER", '동시 ALTER 재검사'),
+    ('spec-studio', 'packages/store/src/sqlite-store.ts', 214, 'PRAGMA busy_timeout = 5000', 'busy_timeout 5000'),
+    ('spec-studio', 'packages/store/src/schema.ts', 121, "db.exec('BEGIN IMMEDIATE')", 'BEGIN IMMEDIATE'),
+    ('ballroom', 'src/db.ts', 196, "busy_timeout = 5000", 'busy_timeout 5000'),
+    ('ballroom', 'src/db.ts', 198, "journal_mode = WAL", 'WAL'),
+    ('sqlite-graph-mcp', 'src/db.ts', 109, "journal_mode = WAL", 'WAL'),
+    ('sqlite-graph-mcp', 'src/db.ts', 111, "synchronous = NORMAL", 'synchronous NORMAL'),
+]
+for repo, rel, ln, needle, label in LOCK_ATOMS:
+    ev(repo, rel, ln, needle, f'lock:{label}')
+BUSY_HITS = sum(len(grep_re(r, re.compile(r'busy_timeout'))) for r in REPOS)
+WAL_HITS = sum(len(grep_re(r, re.compile(r'journal_mode = WAL|journal_mode=WAL'))) for r in REPOS)
+print(f'[LOCK-SUM] busy_timeout lines {BUSY_HITS} · WAL pragma lines {WAL_HITS} · os/excl locks 2 repos(cairn·streamscope)')
+
+# ===== 5) 백업/내보내기/복원/초기화 =====
+BACKUP_ATOMS = [
+    ('damon-agent-core', 'src/bin/damon.rs', 630, 'async fn backup', 'damon backup 명령'),
+    ('damon-agent-core', 'src/bin/damon.rs', 648, 'damon-backup-{}.db', '백업 파일명'),
+    ('damon-agent-core', 'src/bin/damon.rs', 651, 'refusing to overwrite existing file', '덮어쓰기 거부'),
+    ('damon-agent-core', 'src/store.rs', 4464, 'VACUUM INTO ?1', 'VACUUM INTO'),
+    ('spec-studio', 'packages/store/src/sqlite-store.ts', 635, "VACUUM INTO '", 'spec-studio backupTo'),
+    ('spec-studio', 'apps/daemon/src/server.ts', 534, "action === 'backup'", 'POST backup API'),
+    ('spec-studio', 'apps/web/src/model/storage.ts', 82, 'parseBundleFile', 'bundle import(버전)'),
+    ('assignment-map', 'web/src/lib/backup.js', 22, 'BACKUP_VERSION = 1', '백업 version 1'),
+    ('assignment-map', 'web/src/lib/backup.js', 167, 'export function parseBackup', '백업 파싱'),
+    ('assignment-map', 'web/src/lib/backup.js', 174, '더 새로운 버전의 백업입니다', '신버전 백업 거부'),
+    ('assignment-map', 'web/src/lib/backup.js', 200, 'export function planRestore', 'merge/replace 계획'),
+    ('assignment-map', 'web/src/lib/backup.js', 272, 'export function restoreBackup', '복원'),
+    ('confluence-studio', 'src-tauri/src/jobs/export.rs', 463, 'Never prune', 'migration-backups 보존'),
+    ('confluence-studio', 'src-tauri/src/jobs/export.rs', 482, '기존 파일 백업 실패', '백업 실패 시 중단'),
+    ('confluence-export-desktop', 'src/confluence_sync_tool/storage.py', 127, 'def rotate_log_if_needed', '로그 3개 회전'),
+    ('confluence-export-desktop', 'scripts/migration_preflight.py', 43, 'def preflight', '읽기 전용 preflight'),
+    ('confluence-export-desktop', 'scripts/migration_preflight.py', 67, '"read_only": True', 'read_only'),
+    ('ksponco-goldentime', 'scripts/aggregate-008.mjs', 167, 'restoreCheckpoint', '체크포인트 재개'),
+    ('damon-chat-desk', 'src/lib/export.ts', 49, 'export function exportFileName', '대화 md/json 내보내기'),
+    ('skelekit', 'apps/grave-dash/src/core/store.ts', 71, 'reset(): void', 'store.reset'),
+    ('cairn', 'crates/cairn-core/src/vault.rs', 266, 'pub auto_commit', 'git auto_commit(이력=백업)'),
+    ('spec-studio', 'apps/web/src/App.tsx', 766, 'const reset = async () =>', 'project reset'),
+    ('spec-studio', 'apps/daemon/test/api.test.ts', 642, 'backup.body.backup!.bytes', 'backup 테스트'),
+    ('spec-studio', 'apps/daemon/test/api.test.ts', 527, 'export/import and backup', 'export/import/backup 테스트'),
+    ('assignment-map', 'web/tests/backup.test.mjs', 69, 'parseBackup', '백업 거부 테스트'),
+    ('assignment-map', 'web/tests/backup.test.mjs', 98, 'planRestore(merge)', '병합 테스트'),
+    ('confluence-studio', 'src-tauri/tests/jobs.rs', 976, 'fn jobs_history_append_list_caps_at_100', 'history 상한 테스트'),
+]
+BK = collections.Counter()
+for repo, rel, ln, needle, label in BACKUP_ATOMS:
+    ev(repo, rel, ln, needle, f'backup:{label}')
+print(f'[BACKUP-SUM] backup/export/import/reset surfaces: damon backup+export/import · spec-studio backupTo+bundle+reset · assignment-map backup/restore(merge/replace) · confluence-studio migration-backups · export preflight+log rotate · ksponco checkpoint · desk export · skelekit reset · cairn git')
+
+# 테스트 커버리지: 영속화 키워드가 걸린 테스트 파일
+KW = re.compile(r'migrat|user_version|schema_version|schemaVersion|corrupt|backup|restore|quarantin|checkpoint|localStorage|keychain|atomic', re.I)
+TEST_HITS = {}
+for _r in REPOS:
+    tf = 0
+    th = 0
+    for path in FILES[_r]:
+        if not (TEST_RX.search(path) or '.test.' in path or '.spec.' in path):
+            continue
+        if VENDOR.search(path):
+            continue
+        L = lines_of(_r, path)
+        if not L:
+            continue
+        tf += 1
+        if any(KW.search(l) for l in L):
+            th += 1
+    if th:
+        TEST_HITS[_r] = (th, tf)
+TEST_TOTAL_FILES = sum(tf for _, tf in TEST_HITS.values())
+TEST_TOTAL_WITH = sum(th for th, _ in TEST_HITS.values())
+print(f'[TEST-SUM] repos_with_kw_tests {len(TEST_HITS)} · test files {TEST_TOTAL_WITH}/{TEST_TOTAL_FILES} mention persistence keywords')
+print('[TEST-SUM] ' + ' · '.join(f'{r} {th}/{tf}' for r, (th, tf) in sorted(TEST_HITS.items(), key=lambda x: (-x[1][0], x[0]))[:12]))
+
+# ===== 6) POS / CAND / CHECK =====
+POS = [
+    ('confluence-studio', 'src-tauri/src/jobs/store.rs', 58, 'let quarantine = app_data_dir.join(format!(', 'jobs.json 손상 격리'),
+    ('confluence-studio', 'src-tauri/tests/jobs.rs', 207, 'fn jobs_store_quarantines_corrupt_jobs_json', '격리 테스트'),
+    ('confluence-studio', 'src-tauri/src/jobs/mod.rs', 67, 'file.sync_all()', 'atomic_write fsync'),
+    ('confluence-studio', 'src-tauri/src/jobs/mod.rs', 69, 'std::fs::rename(&tmp, path)', 'atomic_write rename'),
+    ('confluence-studio', 'src-tauri/src/jobs/export.rs', 473, 'migration-backups', 'v2 이관 전 백업'),
+    ('cairn', 'crates/cairn-core/src/vault.rs', 96, '.tmp-{pid}-{sequence}', '고유 temp + create_new'),
+    ('cairn', 'crates/cairn-core/src/vault.rs', 110, 'temp_file.sync_all()', 'sync_all'),
+    ('confluence-export-desktop', 'src/confluence_sync_tool/fs_policy.py', 133, 'os.fsync(f.fileno())', 'Python fsync'),
+    ('confluence-export-desktop', 'src/confluence_sync_tool/fs_policy.py', 134, 'os.replace(', 'Python os.replace'),
+    ('damon-agent-core', 'src/state.rs', 261, 'parsed.version > SNAPSHOT_VERSION', '신버전 체크포인트 거부'),
+    ('damon-agent-core', 'src/session.rs', 1075, 'fn a_corrupt_checkpoint_is_ignored_not_fatal', '손상 체크포인트 테스트'),
+    ('damon-agent-core', 'src/state.rs', 823, 'fn a_newer_checkpoint_version_is_refused_whole', '신버전 거부 테스트'),
+    ('damon-agent-core', 'src/bin/damon.rs', 648, 'damon-backup-{}.db', 'VACUUM INTO 백업'),
+    ('spec-studio', 'packages/store/src/sqlite-store.ts', 635, "VACUUM INTO '", 'backupTo'),
+    ('spec-studio', 'packages/store/schema/migrate-11-12.sql', 11, 'BEGIN IMMEDIATE', '마이그레이션 트랜잭션'),
+    ('spec-studio', 'packages/store/test/migrate-v15.test.ts', 254, 'stamps user_version inside each migration transaction', '트랜잭션 스탬프 테스트'),
+    ('assignment-map', 'web/src/lib/backup.js', 174, '더 새로운 버전의 백업입니다', '신버전 백업 거부'),
+    ('assignment-map', 'web/tests/backup.test.mjs', 98, 'planRestore(merge)', 'merge 복원 테스트'),
+    ('plugin-tools', 'plugins/plugin-builder/build/core/marketplace-writer.js', 329, ".bak", '.bak 롤백 백업'),
+    ('plugin-tools', 'plugins/plugin-builder/build/core/marketplace-writer.js', 361, 'fs.openSync(dir', '디렉터리 fsync'),
+    ('plugin-tools', 'plugins/plugin-eval/src/core/benchmark.js', 78, 'Unsupported benchmark schema version', '스키마 버전 명시 오류'),
+    ('ksponco-goldentime', 'scripts/lib/gates-008.mjs', 180, 'raw.version !== CHECKPOINT_VERSION', '체크포인트 버전 검사'),
+    ('ballroom', 'src/hook/install.ts', 107, 'is not valid JSON', '손상 설정 거부'),
+    ('harness-bench', 'src/store.ts', 204, 'skip corrupted line', 'JSONL 불량 줄 건너뜀'),
+]
+POS_BAD = []
+for repo, rel, ln, needle, label in POS:
+    if not ev(repo, rel, ln, needle, f'pos:{label}'):
+        POS_BAD.append(label)
+print(f'[POS] {len(POS) - len(POS_BAD)}/{len(POS)} matched | bad {len(POS_BAD)}')
+
+# CAND: 판정 후보 — (등급, 제목, [(repo, rel, line, needle), ...], 메모)
+CANDS = [
+    ('P2', 'spec-studio keychain.json — 비원자적 직접 쓰기 + 손상 시 빈 entries → 다음 store()가 기존 키까지 덮어씀', [
+        ('spec-studio', 'apps/desktop/src/main/keychain.ts', 46, 'A corrupt file reads as empty'),
+        ('spec-studio', 'apps/desktop/src/main/keychain.ts', 52, 'writeFileSync(this.#file'),
+        ('spec-studio', 'apps/desktop/src/main/keychain.ts', 70, 'const file = this.#read();'),
+        ('spec-studio', 'apps/desktop/src/main/keychain.ts', 71, 'file.entries[presetId] = safeStorage.encryptString'),
+    ], '손상 시 백업·경고 없이 빈 상태, writeFileSync 부분 쓰기 위험'),
+    ('P2', 'confluence-export-desktop Tauri v2 jobs.json — 손상 시 경고 후 기본값, 다음 저장이 손상 파일을 덮어씀 + 고정 .tmp', [
+        ('confluence-export-desktop', 'src-tauri/src/storage.rs', 13, 'failed to parse'),
+        ('confluence-export-desktop', 'src-tauri/src/storage.rs', 26, 'with_extension("tmp")'),
+        ('confluence-export-desktop', 'src-tauri/src/storage.rs', 47, 'pub fn load_jobs'),
+        ('confluence-export-desktop', 'src-tauri/src/commands.rs', 132, 'let mut jobs = storage::load_jobs();'),
+        ('confluence-export-desktop', 'src-tauri/src/commands.rs', 149, 'storage::save_jobs(&jobs)?;'),
+    ], 'Python CLI는 JSON_INVALID로 거부(스토리지 정책 불일치); AppState는 실행 중 작업만 뮤텍스로 관리(commands.rs:19)'),
+    ('P3', 'confluence-export-desktop lockfile — 손상 default + 직접 fs::write + 상한 버전 미검사', [
+        ('confluence-export-desktop', 'src-tauri/src/exporter/lockfile.rs', 36, 'Err(_) => Lockfile::default()'),
+        ('confluence-export-desktop', 'src-tauri/src/exporter/lockfile.rs', 48, 'std::fs::write(&path, body)'),
+        ('confluence-export-desktop', 'src-tauri/src/exporter/lockfile.rs', 20, 'SCHEMA_VERSION: u32 = 2'),
+    ], 'lockfile 손실 시 전 페이지 재다운로드'),
+    ('P3', 'confluence-studio — jobs.json은 격리하지만 state.json·run_history.json은 조용히 기본값으로 덮어씀', [
+        ('confluence-studio', 'src-tauri/src/jobs/export.rs', 327, 'unwrap_or_default()'),
+        ('confluence-studio', 'src-tauri/src/jobs/history.rs', 33, 'Tolerate a corrupt history file'),
+        ('confluence-studio', 'src-tauri/src/jobs/store.rs', 59, 'corrupt-'),
+    ], '파생 상태라 영향은 작지만 정책이 한 앱 안에서 갈림'),
+    ('P3', 'agent-lounge migrateToLatest — version >= SCHEMA_VERSION 조기 반환으로 신버전 DB를 수용(다운그레이드 가드 없음)', [
+        ('agent-lounge', 'core/migrate.ts', 147, 'if (version >= SCHEMA_VERSION) return;'),
+        ('agent-lounge', 'core/schema.ts', 585, 'SCHEMA_VERSION = 8'),
+    ], '상위 버전 DB에 구버전 워커가 쿼리'),
+    ('P3', 'damon store.rs — user_version 상한 검사 없음(체크포인트는 거부하는데 DB는 통과)', [
+        ('damon-agent-core', 'src/store.rs', 807, 'PRAGMA user_version'),
+        ('damon-agent-core', 'src/store.rs', 1126, 'PRAGMA user_version = 11'),
+        ('damon-agent-core', 'src/state.rs', 261, 'parsed.version > SNAPSHOT_VERSION'),
+    ], '구버전 바이너리가 신버전 DB를 열면 하한 if v < N만 보고 진행'),
+    ('P3', 'spec-studio schema-v2.sql — 예약 파일이 user_version = 20인데 런타임 SCHEMA_VERSION은 17, MIGRATIONS는 11~16뿐', [
+        ('spec-studio', 'packages/store/schema/schema-v2.sql', 6, 'PRAGMA user_version = 20'),
+        ('spec-studio', 'packages/store/src/schema.ts', 22, 'SCHEMA_VERSION = 17'),
+        ('spec-studio', 'packages/store/src/schema.ts', 105, 'if (after !== SCHEMA_VERSION)'),
+    ], '적용 시 런타임이 거부, 18~19 번호 구멍'),
+    ('P3', 'assignment-map coldscan ledger — 손상/버전 불일치를 "원장 없음"과 동일 취급해 백업 없이 기준선으로 덮어씀', [
+        ('assignment-map', 'collector/coldscan.mjs', 66, 'if (o.schema_version !== 2) return null;'),
+        ('assignment-map', 'collector/coldscan.mjs', 212, 'if (!ledger) {'),
+        ('assignment-map', 'collector/coldscan.mjs', 216, '원장 기준선 초기화'),
+    ], 'queue/_ledger.json은 git 추적이라 이력에서 복원 가능(완화)'),
+    ('P3', 'damon-chat-desk localStorage — 손상 시 null 뒤 다음 persist()가 대화 목록을 빈 배열로 덮어씀', [
+        ('damon-chat-desk', 'src/lib/persistence.ts', 35, 'return null;'),
+        ('damon-chat-desk', 'src/lib/desk.ts', 185, 'conversations: saved?.conversations ?? [],'),
+        ('damon-chat-desk', 'src/lib/desk.ts', 269, 'saveState(saved, this.storage);'),
+        ('damon-chat-desk', 'src/lib/persistence.ts', 54, '} catch {'),
+    ], '데모·OpenAI 모드 대화는 localStorage에만 존재; masterToken 평문 저장도 함께'),
+    ('P3', 'damon sessions.state.json — 고정 {name}.tmp + fsync 없음, 동시 damond 시 체크포인트 덮어쓰기', [
+        ('damon-agent-core', 'src/session.rs', 357, 'fn write_checkpoint'),
+        ('damon-agent-core', 'src/session.rs', 370, 'with_file_name(format!("{name}.tmp"))'),
+    ], 'last-writer-wins 체크포인트, store.rs는 두 damond 동시 열기를 상정'),
+    ('P3', 'ksponco checkpoint — 버전/조건 불일치를 null로 보고 새로 시작, 기존 체크포인트를 백업 없이 덮어씀 + 고정 .tmp', [
+        ('ksponco-goldentime', 'scripts/lib/gates-008.mjs', 180, 'raw.version !== CHECKPOINT_VERSION'),
+        ('ksponco-goldentime', 'scripts/aggregate-008.mjs', 116, 'writeFileSync(`${CHECKPOINT}.tmp`'),
+    ], '체크포인트는 git 밖(data/) 파일'),
+    ('P3', 'harness-bench — tasks.db/tasks.jsonl 스키마 버전 없음, SQLite pragma 없음, writeFileAtomic fsync 없음', [
+        ('harness-bench', 'src/store.ts', 123, 'CREATE TABLE IF NOT EXISTS tasks'),
+        ('harness-bench', 'src/store.ts', 210, 'export function writeFileAtomic'),
+        ('harness-bench', 'src/store.ts', 32, 'tasks.db'),
+    ], 'better-sqlite3 기본 설정, 버전·드리프트 검출 수단 없음'),
+    ('P3', 'ballroom — ballroom.sqlite 스키마 버전 없음(meta 테이블만 있고 버전 키 없음), gate.json 직접 쓰기', [
+        ('ballroom', 'src/db.ts', 199, 'this.db.exec(SCHEMA)'),
+        ('ballroom', 'src/hook/install.ts', 126, 'writeFileSync(path, '),
+    ], 'CREATE TABLE IF NOT EXISTS만이라 컬럼 추가 시 마이그레이션 경로 없음'),
+    ('P3', 'cairn agent.lock — PID를 못 읽는 stale 락은 영원히 살아 있는 것으로 판정(수동 삭제 필요), PID 재사용·Windows 부분문자열 매칭', [
+        ('cairn', 'crates/cairn-core/src/agent.rs', 167, 'fn lock_file_is_stale'),
+        ('cairn', 'crates/cairn-core/src/agent.rs', 177, 'None => false'),
+        ('cairn', 'crates/cairn-core/src/agent.rs', 192, 'fn process_is_alive'),
+    ], '1회만 stale 재시도'),
+    ('P3', 'streamscope — stale .streamscope-serve.lock 자동 회복 없이 수동 삭제 안내만', [
+        ('streamscope', 'src/serve.ts', 23, 'remove only its stale'),
+        ('streamscope', 'src/serve.ts', 24, 'guard.writeFile(String(process.pid))'),
+    ], '에러 메시지에 절차 안내는 있음'),
+    ('P3', 'confluence-export-desktop — v1(Python)·v2(Rust) 설정 루트가 갈려 v1 앱 경로와 v2 경로가 다른 파일을 읽음(EP 86 P2 재확인)', [
+        ('confluence-export-desktop', 'src/confluence_sync_tool/paths.py', 15, 'APP_NAME / "app"'),
+        ('confluence-export-desktop', 'src-tauri/src/paths.rs', 6, 'dirs::config_dir()'),
+    ], 'EP 86에서 P2로 다룬 항목의 현재 코드 상태'),
+    ('정당', 'cairn index.sqlite 손상 → 삭제 후 재생성(파생 인덱스, 원본은 vault 파일)', [
+        ('cairn', 'crates/cairn-core/src/index.rs', 237, 'is_busy_error(&error)'),
+        ('cairn', 'crates/cairn-core/src/index.rs', 239, 'remove_database_files(&db_path)'),
+    ], '재색인으로 복구'),
+    ('정당', 'sqlite-graph-mcp — schema_version 불일치 시 drop/rebuild(파생 그래프, 다음 index가 재구축)', [
+        ('sqlite-graph-mcp', 'src/db.ts', 115, 'Incompatible schema'),
+        ('sqlite-graph-mcp', 'src/db.ts', 118, 'DROP TABLE IF EXISTS nodes_fts'),
+    ], ''),
+    ('정당', 'damon skills registry.json 손상 → 기본값(원본은 managed/ 디렉터리)', [
+        ('damon-agent-core', 'src/skills_hub/registry.rs', 173, 'pub fn load(hub: &Path)'),
+    ], ''),
+    ('정당', 'cairn vault.lock — OS advisory lock이라 프로세스 종료 시 자동 해제(stale 없음)', [
+        ('cairn', 'crates/cairn-core/src/vault.rs', 388, 'file.lock()'),
+    ], ''),
+    ('정당', 'damon ~/.damon/daemon.json — 힌트 파일이고 클라이언트가 PID·/health로 검증', [
+        ('damon-agent-core', 'src/discovery.rs', 84, 'daemon.json'),
+        ('confluence-studio', 'src-tauri/src/damon/client.rs', 104, 'daemon.json'),
+    ], 'drop 시 pid 비교 후 자기 파일만 삭제(discovery.rs:145)'),
+    ('정당', 'agent-lounge — 멱등 백필 + 불변식 5종 검증을 통과해야만 schema_version 기록(실패 시 예외 → 다음 요청 재시도)', [
+        ('agent-lounge', 'core/migrate.ts', 173, 'checkInvariants(db)'),
+        ('agent-lounge', 'core/migrate.ts', 175, 'schema invariant failed'),
+        ('agent-lounge', 'core/migrate.ts', 180, 'ON CONFLICT(key) DO UPDATE SET value=excluded.value'),
+    ], ''),
+    ('정당', 'confluence-export-desktop migration_preflight.py — 읽기 전용·O_NOFOLLOW·크기 상한·TOCTOU 검사, 자동 변환 없음', [
+        ('confluence-export-desktop', 'scripts/migration_preflight.py', 43, 'def preflight'),
+        ('confluence-export-desktop', 'scripts/migration_preflight.py', 67, '"read_only": True'),
+    ], ''),
+    ('정당', 'damon store.rs 동시 ALTER — existence 재검사 후 실제 오류는 반환(마이그레이션 경합만 흡수)', [
+        ('damon-agent-core', 'src/store.rs', 700, "loser's ALTER"),
+    ], ''),
+    ('오탐', '"spec-studio 마이그레이션을 트랜잭션 없이 실행" — 각 migrate SQL에 BEGIN IMMEDIATE…COMMIT 내장', [
+        ('spec-studio', 'packages/store/schema/migrate-11-12.sql', 11, 'BEGIN IMMEDIATE'),
+        ('spec-studio', 'packages/store/schema/migrate-15-16.sql', 1, 'BEGIN IMMEDIATE'),
+    ], ''),
+    ('오탐', '"harness-bench writeFileAtomic 고정 temp" — ${path}.${pid}.tmp라 프로세스 간 충돌 없음', [
+        ('harness-bench', 'src/store.ts', 211, 'process.pid'),
+    ], ''),
+    ('오탐', '"assignment-map localStorage JSON.parse가 try 밖" — 읽기 함수 전체가 try 안', [
+        ('assignment-map', 'web/src/lib/starred.js', 14, 'try {'),
+        ('assignment-map', 'web/src/lib/guideProgress.js', 10, 'try {'),
+    ], ''),
+    ('오탐', '"confluence-export Python read_json이 손상 시 조용히 기본값" — JSON_INVALID AppError를 던짐', [
+        ('confluence-export-desktop', 'src/confluence_sync_tool/storage.py', 25, 'JSON_INVALID'),
+    ], ''),
+    ('오탐', '"damon ensure_config가 exists()+write 경합" — create_new(true) O_EXCL', [
+        ('damon-agent-core', 'src/config.rs', 419, 'create_new(true)'),
+    ], ''),
+    ('오탐', '"confluence-studio도 모든 상태를 조용히 덮어쓴다" — jobs.json은 .corrupt-<ts> 격리 + 테스트', [
+        ('confluence-studio', 'src-tauri/src/jobs/store.rs', 59, 'corrupt-'),
+        ('confluence-studio', 'src-tauri/tests/jobs.rs', 207, 'jobs_store_quarantines_corrupt_jobs_json'),
+    ], ''),
+    ('오탐', '"skelekit store가 손상 localStorage에서 크래시" — try/catch로 initial 유지', [
+        ('skelekit', 'apps/grave-dash/src/core/store.ts', 34, 'corrupt, or storage disabled'),
+    ], ''),
+    ('오탐', '"ballroom settings.local.json을 그대로 덮어쓴다" — 손상 JSON이면 거부', [
+        ('ballroom', 'src/hook/install.ts', 107, 'is not valid JSON'),
+    ], ''),
+]
+GRADES = collections.Counter(g for g, *_ in CANDS)
+CAND_BAD = []
+CAND_ATOM_N = 0
+for grade, title, atoms, note in CANDS:
+    for repo, rel, ln, needle in atoms:
+        CAND_ATOM_N += 1
+        if not ev(repo, rel, ln, needle, f'cand:{title[:24]}'):
+            CAND_BAD.append((title, repo, rel, ln, needle))
+print(f'[CAND] total {len(CANDS)} = P1 {GRADES["P1"]} · P2 {GRADES["P2"]} · P3 {GRADES["P3"]} · 정당 {GRADES["정당"]} · 오탐 {GRADES["오탐"]} | atoms {CAND_ATOM_N} bad {len(CAND_BAD)}')
+
+# ===== CHECK: 자가 검증 =====
+CHECKS = []
+
+
+def check(name, ok, detail=''):
+    CHECKS.append((name, bool(ok), detail))
+
+
+check('repos==30', len(REPOS) == 30, str(len(REPOS)))
+check('head_mismatch==0', len(HEAD_BAD) == 0, str(len(HEAD_BAD)))
+check('status_fail==0', len(STATUS_FAIL) == 0, str(len(STATUS_FAIL)))
+check('dirty==0', len(DIRTY) == 0, str(len(DIRTY)))
+check('nonvendor_files==2772', NONV_FILES == 2772, str(NONV_FILES))
+check('artifacts_bad==0', len(ART_BAD) == 0, str(ART_BAD))
+check('artifacts>=30', len(ARTIFACTS) >= 30, str(len(ARTIFACTS)))
+check('ls_repos>=8', len(LS_REPOS) >= 8, str(len(LS_REPOS)))
+check('ls_keys>=15', len(LS_KEYS) >= 15, str(len(LS_KEYS)))
+check('damon_steps==11', len(damon_steps) == 11 and max(damon_steps) == 11, f'{len(damon_steps)}/max {max(damon_steps) if damon_steps else 0}')
+check('spec_mig==6', len(spec_mig_files) == 6, str(len(spec_mig_files)))
+check('spec_mig_tx_all', spec_mig_tx == len(spec_mig_files) and spec_mig_commit == len(spec_mig_files), f'{spec_mig_tx}/{spec_mig_commit}')
+check('lounge_worker_migs==8', len(lounge_migs) == 8, str(len(lounge_migs)))
+check('version_artifacts>=20', len(VER_ATOMS) >= 20, str(len(VER_ATOMS)))
+check('corrupt_policies>=6', len(CP) >= 6, str(len(CP)))
+check('fsync_sites>=5', FSYNC_HITS >= 5, str(FSYNC_HITS))
+check('fixed_tmp>=4', len(FIXED_TMP) >= 4, str(len(FIXED_TMP)))
+check('unique_tmp>=4', len(UNIQUE_TMP) >= 4, str(len(UNIQUE_TMP)))
+check('lock_atoms>=15', len(LOCK_ATOMS) >= 15, str(len(LOCK_ATOMS)))
+check('cand_total==32', len(CANDS) == GRADES['P1'] + GRADES['P2'] + GRADES['P3'] + GRADES['정당'] + GRADES['오탐'] and len(CANDS) == 32, str(len(CANDS)))
+check('cand_bad==0', len(CAND_BAD) == 0, str(len(CAND_BAD)))
+check('evidence_bad==0', len(EV_BAD) == 0, str(len(EV_BAD)))
+check('pos_bad==0', len(POS_BAD) == 0, str(len(POS_BAD)))
+
+print()
+print(f'[EVIDENCE] {len(EV) - len(EV_BAD)}/{len(EV)} matched | bad {len(EV_BAD)}')
+for b in EV_BAD:
+    print('  BAD', b)
+print(f'[CHECK] {sum(1 for _, ok, _ in CHECKS if ok)}/{len(CHECKS)} True')
+for n, ok, d in CHECKS:
+    if not ok:
+        print('  FAIL', n, d)
+```
+
+## 3. 저장 위치·포맷 인벤토리 — 43개 산출물, 17리포
+
+### 3.1 경로 뿌리 — dirs crate 17줄, homedir/HOME 26줄, APPDATA·Application Support 10줄, XDG 10줄
+
+사용자 홈 아래 상태를 두는 코드는 네 갈래입니다. **Rust `dirs`/`directories` crate 17줄**(`damon-agent-core/src/config.rs:394` `ProjectDirs::from("dev","damon","damon")` → `~/.config/damon/config.toml`, `:402` `data_dir` → `~/.local/share/damon`; `confluence-export-desktop/src-tauri/src/paths.rs:6` `dirs::config_dir()/ConfluenceExportDesktop`; `confluence-studio/src-tauri/src/state.rs:45` Tauri `app_data_dir()`), **homedir/HOME 직접 26줄**(`damon-agent-core/src/discovery.rs:84` `~/.damon/daemon.json`, `assignment-map/collector/kaggle_fetch.mjs:14` `~/.kaggle/kaggle.json`, `cairn`은 `HOME` + macOS `Library/Application Support/Cairn` 레거시를 우선 확인, `plugin-tools` `os.homedir()`), **APPDATA·Application Support 10줄**(`confluence-export-desktop/src/confluence_sync_tool/paths.py:12` `APPDATA` → `Windows %APPDATA%/ConfluenceExportDesktop/app`, `:15` → `~/.config/ConfluenceExportDesktop/app`; `cairn/crates/cairn-core/src/registry.rs:136`·`:143`), **XDG 4종 10줄**(`damon-agent-core/src/mcp_inventory.rs:237`, `src/skills_hub/targets.rs:49`)입니다.
+
+전자 앱은 Electron `app.getPath('userData')`(`spec-studio/apps/desktop/src/main/paths.ts:28`) 아래 `spec-studio.db`·`keychain.json`을 두고, Tauri·Rust는 `dirs::config_dir()`를 씁니다. 프로젝트·작업 디렉터리 안에 두는 곳도 있습니다 — `sqlite-graph-mcp` `<root>/.sqlite-graph/index.db`(`src/db.ts:318`), `cairn` `<vault>/.cairn/`(index.sqlite·queue.json·vault.lock·agent.lock), `streamscope` `./.streams/`(`src/serve.ts:21`), `agent-lounge` `./data/room.db`(`runtime/node.ts:177`), `ballroom` `./data/ballroom.sqlite`(`src/main.ts:7`), `spec-studio` 데몬 기본 `.data/spec-studio.db`(`apps/daemon/src/main.ts:11`), `ksponco-goldentime` `data/gates-2025.checkpoint.json`(`scripts/aggregate-008.mjs:43`), `assignment-map` `queue/_ledger.json`(`collector/coldscan.mjs:61`, **git 추적**). `confluence-export-desktop`는 v1(Python) `.../ConfluenceExportDesktop/app/`와 v2(Rust) `.../ConfluenceExportDesktop/`가 한 단계 어긋나는데, 이는 [EP 86](/posts/cross-platform-portability-paths-eol-os-cross-repo-audit)이 P2로 기록한 항목의 현재 상태입니다(P3 목록에 재확인).
+
+### 3.2 상태 산출물 43개 — JSON 20 · localStorage 9 · SQLite 7 · TOML 3 · lock 3 · JSONL 1
+
+스크립트 `[INV-ART]`가 43개 산출물의 파일·줄을 하나씩 검증합니다(근거 43개 전부 일치). 범위는 **user-data 10 · browser 9 · derived 5 · user-config 5 · lock 3 · project-config 2 · 단일 9**(backup·checkpoint·hint·project-state·secret-store·target-state·tracked-state·vault-config·vault-state). 사용자에게 실제로 남는 데이터(대표):
+
+| 리포 | 산출물 | 포맷 | 버전 | 근거 |
+| --- | --- | --- | --- | --- |
+| damon | `config.toml` | TOML | 없음(`deny_unknown_fields`) | `damon-agent-core/src/config.rs:395` |
+| damon | `damon.db` | SQLite (WAL) | `user_version` 11 | `damon-agent-core/src/bin/damond.rs:184` |
+| damon | `sessions.state.json` | JSON 체크포인트 | `version` 1 (`SNAPSHOT_VERSION`) | `damon-agent-core/src/session.rs:369` |
+| damon | `~/.damon/daemon.json` | JSON 힌트 | 없음 | `damon-agent-core/src/discovery.rs:84` |
+| spec-studio | `spec-studio.db` | SQLite | `user_version` 17 | `spec-studio/apps/desktop/src/main/paths.ts:29` |
+| spec-studio | `keychain.json` | JSON(safeStorage 암호문) | `version` 1(읽을 때 미검사) | `spec-studio/apps/desktop/src/main/keychain.ts:37` |
+| confluence-studio | `jobs.json` | JSON | `schema_version` 1 | `confluence-studio/src-tauri/src/jobs/store.rs:12` |
+| confluence-studio | `.confluence-studio/state.json` · `run_history.json` | JSON | `schema_version` 1 | `confluence-studio/src-tauri/src/jobs/export.rs:27` · `jobs/history.rs:12` |
+| confluence-export-desktop | v2 `settings.json` · `jobs.json` · `runs.jsonl` · `scheduler_state.json` | JSON/JSONL | 없음/암시 1 | `confluence-export-desktop/src-tauri/src/paths.rs:15`·`:19`·`:23`·`:27` |
+| confluence-export-desktop | `confluence-export.lock.json` | JSON | `schema_version` 2 | `confluence-export-desktop/src-tauri/src/exporter/lockfile.rs:23` |
+| cairn | `~/.config/cairn/registry.toml` | TOML | 없음 | `cairn/crates/cairn-core/src/registry.rs:16` |
+| cairn | `vault.toml` | TOML | `schema_version` 1(강제) | `cairn/crates/cairn-core/src/vault.rs:342` |
+| cairn | `.cairn/index.sqlite` · `queue.json` | SQLite/JSON | 없음/`schema_version` 기본 1 | `cairn/crates/cairn-core/src/index.rs:216` · `pipeline.rs:741` |
+| agent-lounge | `room.db` / D1 | SQLite (WAL) | `meta.schema_version` 8 | `agent-lounge/runtime/node.ts:177` |
+| ballroom | `ballroom.sqlite` | SQLite (WAL) | 없음 | `ballroom/src/main.ts:7` |
+| ballroom | `.claude/settings.local.json` · `.ballroom/gate.json` | JSON | 없음 | `ballroom/src/hook/install.ts:92` · `:96` |
+| sqlite-graph-mcp | `.sqlite-graph/index.db` | SQLite (WAL) | `graph_meta.schema_version` 2 | `sqlite-graph-mcp/src/db.ts:318` |
+| harness-bench | `tasks.db` / `tasks.jsonl` · `results.jsonl` | SQLite/JSONL | 없음 | `harness-bench/src/store.ts:32` |
+| assignment-map | `queue/_ledger.json` | JSON(git 추적) | `schema_version` 2 | `assignment-map/collector/coldscan.mjs:61` |
+| ksponco | `data/gates-2025.checkpoint.json` | JSON | `version` 1 | `ksponco-goldentime/scripts/aggregate-008.mjs:43` |
+| plugin-tools | benchmark config · marketplace `.bak`/`.bak.prev` | JSON | `schemaVersion` 2 | `plugin-tools/plugins/plugin-eval/src/core/benchmark.js:186` · `plugin-builder/build/core/marketplace-writer.js:329` |
+| proofshot | `.proofshot.json` / `proofshot.config.json` | JSON | 없음 | `proofshot/src/config.ts:13` |
+
+파생 상태(derived 5)는 원본이 따로 있는 것들입니다 — `cairn` `index.sqlite`(vault 파일에서 재색인), `confluence-studio` `state.json`·`run_history.json`(export 결과 재검사로 재구성), `damon` `skills/registry.json`(`managed/` 디렉터리가 원본), `sqlite-graph-mcp` `index.db`(코드 재인덱스). 이들은 손상 시 재생성으로 복구할 수 있어 정책을 관대하게 가져갈 수 있지만, 반대로 **user-data(10곳)에는 같은 관대함이 새면 안 됩니다** — 아래 P2 두 건이 정확히 그 경계에서 났습니다.
+
+### 3.3 localStorage 17키·43사이트·24파일·10리포
+
+`localStorage` 직접 호출은 프로덕션 소스에서 **43사이트 / 24파일 / 10리포**, 키는 **17개**입니다(테스트 제외, `public/app/assets` 벌더 제외). 리포별: `assignment-map` 8키(`am-starred`·`am-status`·`am-guide-checks`·`am-notes`·`am-filter-presets`·`am-recent`·`am-wide-cols`·`am-cal-view`), `spec-studio` 2(`spec-studio.project.v1`·`spec-studio.confluence.v1`), `agent-lounge`(`acr_theme`), `ballroom`(`ballroom:token` — **세션 토큰을 localStorage에 평문**), `confluence-export-desktop`(`ced-theme`), `damon-agent-core`(`damon-lang`), `damon-chat-desk`(`damon-desk.v1` — 대화+API 키), `developjik.dev`(`theme`), `Classy`(`test` — 사생활 모드 탐지 프로브), `skelekit`은 접두사 `skelekit:<key>`로 동적(개별 키 아님). `sessionStorage`는 15줄(damon-chat-desk 드래프트 `Composer.tsx:11`·cairn UI `cairn-setup-dismissed`·다른 UI 상태), `indexedDB`는 3줄(Classy 벤더)입니다.
+
+EP 59가 localStorage 67콜 중 30곳이 try 밖이라고 셌는데, 이번 프로덕션 소스 43사이트는 대부분 `try`로 감쌉니다 — `assignment-map/web/src/lib/starred.js:14`·`guideProgress.js:10` 모두 `try {` 뒤 `JSON.parse`, 실패 시 빈 값(`:18` `return []`). 문제는 try가 아니라 **실패를 "빈 상태"와 구분하지 않는 것**입니다: `damon-chat-desk`는 손상 JSON을 `null`(`src/lib/persistence.ts:35`)로 돌려주고, 다음 `persist()`가 빈 대화 목록을 그대로 덮어씁니다(`src/lib/desk.ts:269`).
+
+### 3.4 OS 키체인 4리포
+
+`confluence-export-desktop`(`src-tauri/src/credentials.rs:12` `keyring::Entry::new`)과 `confluence-studio`(`src-tauri/src/commands.rs:85` `keyring(credentials::load_full)`)은 API 토큰을 OS 키체인에만 둡니다(설정 파일에 평문 없음 — 좋은 경계). `damon-agent-core`는 `config.toml`의 `auth_token`에 `env:`/`keychain:service/account`/`!cmd` 참조만 허용하고(`src/config.rs:237`), `spec-studio`는 Electron `safeStorage.encryptString` 결과를 `keychain.json`에 base64로 씁니다(`apps/desktop/src/main/keychain.ts:37`). 앞의 셋은 OS가 파일을 지켜 주지만, `spec-studio`의 `keychain.json`은 **앱이 직접 관리하는 JSON 파일**이라 쓰기 안전성과 손상 복구를 스스로 챙겨야 합니다 — 그 자리가 P2입니다.
+
+## 4. 스키마 버전과 마이그레이션 — 버전 필드 22개, 다운그레이드를 막은 곳 6
+
+### 4.1 버전 필드 22개 / 12리포
+
+`[VER-SUM]` 기준으로 버전을 가진 산출물은 **22개 / 12리포**입니다. SQLite `user_version`: `spec-studio` **17**(`packages/store/src/schema.ts:22`, DDL `schema.sql:11`), `damon` **11**(`damon-agent-core/src/store.rs:1126`), `agent-lounge`는 `meta` 테이블 키 **8**(`core/schema.ts:585`, `core/service.ts:269`), `sqlite-graph-mcp` `graph_meta.schema_version` **'2'**(`src/db.ts:97`). 파일 버전: `cairn` `vault.toml` 1(`vault.rs:191`)·`queue.json` 기본 1(`pipeline.rs:499`), `confluence-export-desktop` lockfile 2(`lockfile.rs:20`)·settings 1(`storage.py:43`), `confluence-studio` jobs·state·history 1(`jobs/store.rs:113`·`export.rs:317`·`history.rs:38`), `assignment-map` ledger 2(`coldscan.mjs:62`), `plugin-eval` benchmark 2(`benchmark.js:22`), `damon` `sessions.state.json` 1(`state.rs:34`), `ksponco` checkpoint 1(`gates-008.mjs:4`), `agent-eye` 리포트 2(`profile.ts:371`). `spec-studio` `keychain.json`은 `version: 1`을 쓰지만 **읽을 때 하드코딩해 검사하지 않습니다**(`keychain.ts:44`). `damon-chat-desk`는 키 이름 끝에 `.v1`만 붙습니다(`persistence.ts:10`).
+
+버전이 아예 없거나 읽지 않는 곳은 3곳입니다 — `ballroom`은 `meta` 테이블을 만들어 두고도 버전 키를 쓰지 않고(`ballroom/src/db.ts:199` `CREATE TABLE IF NOT EXISTS`만), `harness-bench`는 `tasks` 테이블에 버전이 없습니다(`src/store.ts:123`). `confluence-studio` `jobs.json`은 `schema_version: 1`을 쓰지만 읽을 때 값을 검사하지 않습니다(`src-tauri/src/jobs/store.rs:24`).
+
+### 4.2 마이그레이션 — SQL 6개는 트랜잭션 6/6, damon은 인라인 11단계
+
+- **spec-studio**: `MIGRATIONS` 맵이 11→12 … 16→17 **6개 SQL 파일**(`schema.ts:29`), 각 파일에 `BEGIN IMMEDIATE`(`migrate-11-12.sql:11`·`migrate-15-16.sql:1`)과 `COMMIT;`이 들어 있어 **6/6 트랜잭션**입니다. `PRAGMA user_version` 스탬프도 트랜잭션 안에서 찍고(`migrate-16-17.sql:6`), 테스트가 그 규약을 고정합니다(`packages/store/test/migrate-v15.test.ts:254`). 1–10에서 열면 `no migration from user_version` 오류(`schema.ts:93`), 17보다 높으면 `reports user_version … expects 17` 오류(`:105`)로 거부합니다.
+- **damon**: `PRAGMA user_version`을 한 번 읽어(`store.rs:807`) `v == 0`이면 FTS 백필 후 1(`:808`), 이후 `if v < 2` … `if v < 11` **11단계**를 한 closure에서 순서대로 실행합니다. 각 단계는 `IF NOT EXISTS`·`WHERE cumulative_cost IS NULL`·`DROP IF EXISTS` 등 멱등 설계이고, 중간에 죽으면 다음 open이 남은 `v < N`부터 다시 탑니다. `tests/store.rs:1505`·`:1795`가 "migrations stamp user_version through the current one"을 확인합니다.
+- **agent-lounge**: worker SQL **8개**(`worker/migrations/0001_init.sql`…`0008_message_attachments.sql`) + `migrateToLatest`가 `schema_version` 4 이하일 때만 `backfillV5`와 불변식 5종(`rooms_without_workspace`·`lobby_mismatch`·`live_agent_without_membership`·`cursor_mirror_mismatch`·`agents_without_workspace`)을 돌리고, 통과해야만 버전을 씁니다(`core/migrate.ts:173`·`:175`·`:180`). 실패하면 예외 → 다음 요청이 1–3을 다시 시도(멱등).
+- **파생 rebuild 2**: `sqlite-graph-mcp`는 `schema_version` 불일치 시 4테이블 drop 후 재생성(`src/db.ts:115`·`:118`), `cairn`은 열 수 없는 `index.sqlite`를 지우고 재생성(`crates/cairn-core/src/index.rs:237`·`:239`). 원본이 따로 있으므로 정당합니다.
+- **업그레이드 경로가 없는 곳**: `cairn` `vault.toml`은 `schema_version != 1`이면 오류(`vault.rs:199`) — 2가 나와도 마이그레이션이 아니라 거부입니다. `plugin-eval`은 `schemaVersion === 1`을 "더 이상 지원 안 함, `init-benchmark` 재실행"으로 명시 거부(`benchmark.js:66`·`:78`), `ksponco`는 조건 불일치 체크포인트를 `null`로 보고 새로 시작(`gates-008.mjs:180`), `assignment-map`도 ledger 버전이 다르면 `null` → 기준선 초기화(`coldscan.mjs:66`).
+
+### 4.3 다운그레이드·신버전 처리 — 거부 6, 무음 수용 1, 상한 미검사 2, 버전 없음 3
+
+| 정책 | 수 | 리포·근거 |
+| --- | ---: | --- |
+| 거부(하드 오류) | 4 | spec-studio `schema.ts:105` · damon 체크포인트 `state.rs:261` · cairn `vault.rs:199` · plugin-eval `benchmark.js:78` |
+| 거부(null→새 시작) | 2 | assignment-map `coldscan.mjs:66` · ksponco `gates-008.mjs:180` |
+| 신버전 무음 수용 | 1 | agent-lounge `migrate.ts:147` `if (version >= SCHEMA_VERSION) return;` — 더 높은 DB를 최신으로 간주 |
+| 상한 미검사 | 2 | damon DB `store.rs:807`(하한 `if v < N`만) · export lockfile `lockfile.rs:22`(v1만 구분, 3 이상 통과) |
+| 버전 없음 | 3 | confluence-studio jobs(읽을 때 검사 없음 `store.rs:24`) · ballroom `db.ts:199` · harness-bench `store.ts:123` |
+| 파생 rebuild | 2 | sqlite-graph-mcp `db.ts:115` · cairn `index.rs:238` |
+
+같은 `damon` 안에서도 **체크포인트는 신버전을 통째로 거부**(`state.rs:261`)하는데 **DB는 상한이 없습니다** — 구버전 바이너리가 신버전 스키마 DB를 열고 자기 `if v < N`만 보고 지나갑니다(P3). `agent-lounge`는 `>=`라서 반대 방향(신버전 DB ÷ 구버전 워커)을 열어 둡니다(P3). `spec-studio` `schema-v2.sql`은 `PRAGMA user_version = 20`(`packages/store/schema/schema-v2.sql:6`)인데 런타임 `SCHEMA_VERSION`은 17이고 `MIGRATIONS`는 11–16뿐입니다 — 계약 테스트가 이 파일을 v17 위에 적용하지만(`test/contract/test_schema.py`), 런타임이 그 DB를 열면 `after !== SCHEMA_VERSION` 오류(`schema.ts:105`)로 거부하고 번호 18·19는 비어 있습니다(P3).
+
+## 5. 손상·파싱 실패 복구 — 25곳 중 11곳이 "조용히 비우고 덮어쓰기"
+
+### 5.1 정책 분포
+
+스크립트 `[CORRUPT-SUM]`은 손상·파싱 실패를 다루는 리더 **25곳**을 정책으로 나눕니다.
+
+| 정책 | 수 | 대표 |
+| --- | ---: | --- |
+| 조용한 기본값 → 다음 저장이 덮어씀 | **11** | spec-studio `keychain.json`(`keychain.ts:46`) · damon-chat-desk(`persistence.ts:35`) · export lockfile(`lockfile.rs:36`) · export Rust `read_json`(`storage.rs:8`) · studio `state.json`(`export.rs:327`)·`history.rs:33` · assignment-map ledger(`coldscan.mjs:212`) · ksponco(`gates-008.mjs:180`) · skelekit(`store.ts:34`) · assignment-map localStorage(`starred.js:18`) · harness-bench JSONL(`store.ts:204`, 불량 줄만) |
+| 격리(`.corrupt-<ts>`) | 2 | confluence-studio `jobs.json`(`store.rs:59`, 테스트 `tests/jobs.rs:207`) · plugin-builder `.bak`/`.bak.prev`(`marketplace-writer.js:329`) |
+| 백업 후 재작성 | 1 | confluence-studio v2 이관 전 `migration-backups`(`export.rs:473`, `:463` "Never prune", `:482` 백업 실패 시 중단) |
+| 거부(오류) | 4 | export Python(`storage.py:25` `JSON_INVALID`) · ballroom settings(`install.ts:107`) · proofshot(`config.ts:37`) · damon config(`config.rs:380`) |
+| 경고 후 유지·무시·기본값 | 4 | damon hot-reload 유지(`config.rs:549`) · damon 체크포인트 무시(`session.rs:666`) · export Rust warn(`storage.rs:13`) · runs.jsonl 줄 건너뜀(`storage.rs:79`) |
+| 파생 재생성·degrade | 3 | cairn index(`index.rs:237`) · sqlite-graph-mcp(`db.ts:118`) · damon skills registry(`registry.rs:173`) |
+
+`.corrupt`·`.bak` 파일을 실제로 만드는 리포는 **2곳**(confluence-studio·plugin-tools)뿐입니다. 손상 후 **원본을 보존**하는지가 생존성을 가릅니다.
+
+### 5.2 대표 사례 — 같은 파일, 다른 정책
+
+**① confluence-studio `jobs.json`은 격리한다 (긍정).** `JobStore::load`가 serde 파싱에 실패하면 `jobs.json.corrupt-<timestamp>`로 **rename**하고 빈 상태로 시작합니다(`src-tauri/src/jobs/store.rs:58`·`:64`). 이후 save가 새 파일을 써도 원본은 남습니다. 테스트 `jobs_store_quarantines_corrupt_jobs_json`(`tests/jobs.rs:207`)이 고정합니다. 그런데 **같은 리포의 `state.json`·`run_history.json`은 조용히 기본값**입니다(`export.rs:327` `unwrap_or_default()`, `history.rs:33` "Tolerate a corrupt history file"). 파생 상태라 손실은 작지만, 한 앱 안에서 정책이 갈리는 것은 리뷰어가 "왜 여기만"을 매번 다시 물어야 하는 비용입니다(P3).
+
+**② confluence-export-desktop `jobs.json` — Rust는 버리고 Python은 거부한다 (P2).** v2 Tauri의 `read_json`은 파싱 실패 시 `tracing::warn!` 후 `fallback`을 돌려주고(`src-tauri/src/storage.rs:13`), `load_jobs`가 `JobsFile::default()`를 받으면(`:47`) 다음 추가/수정이 `save_jobs(&jobs)`로 **손상 파일을 덮어씁니다**(`commands.rs:149`). `atomic_write`는 `path.with_extension("tmp")` 고정 이름에 `fs::rename`(`storage.rs:26`·`:29`), fsync 없음. 같은 일을 하는 v1 Python `read_json`은 `JSON_INVALID` AppError를 던져 덮어쓰지 않습니다(`storage.py:25`). 로그(`tracing_subscriber` 파일 출력 `lib.rs:31`)에는 경고가 남지만 사용자는 다음 실행에서 job 목록이 비어 있는 것을 봅니다. 조치: 손상 시 `jobs.json.corrupt-<ts>` 격리 + 고유 temp + fsync.
+
+**③ spec-studio `keychain.json` — 비원자적 쓰기 + 빈 entries 폴백 (P2).** `#read()`는 손상 JSON에 `{version:1, entries:{}}`를 돌려주고(`apps/desktop/src/main/keychain.ts:46`), `#write()`는 `writeFileSync`로 바로 씁니다(`:52`). `store()`는 `this.#read()` → `file.entries[presetId] = …` → `this.#write(file.entries)`(`:70`·`:71`)이므로, **손상 상태에서 키 하나를 저장하면 기존 키 전부가 사라집니다**. 파일은 API 키 암호문(safeStorage)이라 복구 수단이 없고, 크래시 중 부분 쓰기가 손상을 만들 수 있습니다. 조치: 고유 temp+fsync+rename, 격리, `version` 검증.
+
+**④ damon-chat-desk — 손상 localStorage를 빈 대화로 덮어씀 (P3).** `loadState`는 파싱 실패·형태 불일치에 `null`(`damon-chat-desk/src/lib/persistence.ts:35`), `Desk` 생성자는 `conversations: saved?.conversations ?? []`(`src/lib/desk.ts:185`)로 시작하고 다음 `persist()`가 `saveState`로 덮어씁니다(`:269`). 데모·OpenAI 호환 모드의 대화는 이 키에만 있고, `masterToken`·`primaryKey`도 같은 JSON에 평문입니다(`persistence.ts:19`). 조치: 손상 시 원문을 `damon-desk.v1.corrupt`로 남기기.
+
+**⑤ assignment-map `_ledger.json` — "없음"과 "손상"을 구분하지 않음 (P3, 완화 있음).** `loadLedger`는 파일 없음·파싱 실패·`schema_version !== 2`를 모두 `null`로 돌려주고(`assignment-map/collector/coldscan.mjs:66`), 호출부는 이를 "부트스트랩"으로 보고 오늘 관측을 기준선으로 잡아 **파일을 덮어씁니다**(`:212`·`:216` "원장 기준선 초기화"). 다만 `queue/_ledger.json`은 git 추적 파일이라 이전 버전을 `git checkout`으로 되살릴 수 있습니다. 저장은 고정 `.tmp` + `renameSync`(`:73`), fsync 없음.
+
+**⑥ ksponco 체크포인트 — 조건 불일치도 새로 시작 (P3).** `restoreCheckpoint`는 버전·연도·페이지 크기·전체 건수가 다르면 `null`(`ksponco-goldentime/scripts/lib/gates-008.mjs:180`). `aggregate-008.mjs`는 체크포인트를 고정 `${CHECKPOINT}.tmp`에 쓰고 rename(`:116`·`:117`)하며, 조건이 바뀐 체크포인트는 백업 없이 새 기준선으로 대체됩니다. 체크포인트 파일은 git 밖(`data/`)입니다.
+
+반대로 **damon `sessions.state.json`은 손상·신버전을 모두 명시적으로 다룹니다**: 버전이 높으면 통째 거부(`src/state.rs:261`, 테스트 `:823`), 파싱 실패는 경고 후 무시(`src/session.rs:666`, 테스트 `:1075`), 부팅 시 `busy`·`awaiting_input`을 `idle`로 수렴하고 `recovered`를 남겨 고스트 세션을 만들지 않습니다.
+
+## 6. 쓰기 안전성 — 고유 temp 6 vs 고정 temp 4, fsync 11줄, 직접 쓰기 4곳
+
+### 6.1 원자적 쓰기 헬퍼 10개
+
+`[WRITE-SUM]` 기준으로 상태를 temp+rename으로 쓰는 헬퍼는 10개입니다. 고유 temp 6 · 고정 temp 4, fsync 있는 곳 4(cairn·confluence-studio·export Python·plugin-builder).
+
+| 리포 / 헬퍼 | temp 이름 | fsync | 백업·롤백 | 근거 |
+| --- | --- | --- | --- | --- |
+| cairn `atomic_write` | `.tmp-{pid}-{seq}` + `create_new` | `sync_all` | 실패 시 temp 삭제 | `cairn/crates/cairn-core/src/vault.rs:89`·`:96`·`:110`·`:118` |
+| confluence-studio `atomic_write_bytes`(sync/async) | `with_extension("tmp-{uuid}")` | `sync_all`(async 포함) | 실패 시 temp 삭제 | `confluence-studio/src-tauri/src/jobs/mod.rs:53`·`:58`·`:67`·`:69`·`:83`·`:93` |
+| confluence-export Python `atomic_write_text` | `.tmp-{uuid8}.tmp` + `O_EXCL` | `os.fsync` | 실패 시 unlink | `confluence-export-desktop/src/confluence_sync_tool/fs_policy.py:126`·`:133`·`:134` |
+| plugin-builder marketplace | 고유 temp | 파일+**디렉터리** fsync | `.bak`/`.bak.prev` + 실패 시 롤백 | `plugin-tools/plugins/plugin-builder/build/core/marketplace-writer.js:320`·`:329`·`:340`·`:361` |
+| harness-bench `writeFileAtomic` | `${path}.${pid}.tmp` | 없음 | 없음 | `harness-bench/src/store.ts:210`·`:211` |
+| ballroom `writeSettings` | `${path}.${pid}.tmp` | 없음 | 없음 | `ballroom/src/hook/install.ts:115`·`:117` |
+| confluence-export Rust `atomic_write` | `with_extension("tmp")` **고정** | 없음 | 없음 | `confluence-export-desktop/src-tauri/src/storage.rs:21`·`:26`·`:29` |
+| damon `write_checkpoint` | `{name}.tmp` **고정** | 없음 | 없음 | `damon-agent-core/src/session.rs:357`·`:370` |
+| assignment-map `saveLedger` | `${file}.tmp` **고정** | 없음 | 없음 | `assignment-map/collector/coldscan.mjs:70`·`:73` |
+| ksponco checkpoint | `${CHECKPOINT}.tmp` **고정** | 없음 | 없음 | `ksponco-goldentime/scripts/aggregate-008.mjs:116`·`:117` |
+
+고정 temp 이름의 위험은 **같은 경로에 두 프로세스가 동시에 쓸 때**입니다. `confluence-export-desktop` v2 Tauri는 `jobs.json`도 명령마다 `load_jobs()`→`save_jobs()`를 다시 읽어 쓰고(`commands.rs:132`·`:149`) 실행 중 작업만 `AppState` 뮤텍스로 관리하므로(`commands.rs:19`), `jobs.json`·`runs.jsonl`·`run_history.json`·`scheduler_state.json` 쓰기가 겹치면 같은 `.tmp`를 밟습니다. `damon`은 `store.rs` 주석이 두 `damond`의 동시 열기를 상정하는데(`store.rs:700`), `sessions.state.json`은 마지막 작성자가 덮어씁니다. `assignment-map`·`ksponco`는 크론이 겹치면 같은 `.tmp`를 밟습니다. 고유 temp 6개는 모두 `create_new`/`O_EXCL` 또는 uuid/pid를 붙였습니다.
+
+fsync 없는 쓰기는 `rename` 원자성은 지켜도 **전원 손실 후 내구성**은 잃습니다. fsync 호출은 코드에서 11줄 — cairn(`sync_all`), confluence-studio(sync/async), export Python(text/bytes), plugin-builder(파일+디렉터리), 그 밖에 `cairn scripts`·`spec-studio` 테스트 등입니다. **디렉터리 fsync는 plugin-builder 한 곳뿐**입니다.
+
+### 6.2 직접 쓰기 4곳
+
+temp 없이 상태 파일을 바로 쓰는 곳입니다: `spec-studio` `keychain.json`(`writeFileSync(this.#file)` `keychain.ts:52`), `confluence-export-desktop` lockfile(`std::fs::write(&path, body)` `lockfile.rs:48`), `ballroom` `gate.json`(`writeFileSync(path, …)` `install.ts:126`), `damon` `~/.damon/daemon.json`(`truncate(true)` 후 쓰기 `discovery.rs:99`). 앞의 둘은 P2/P3의 근거이고, `daemon.json`은 재생성 가능한 힌트라 가볍습니다(정당 목록). `confluence-export-desktop`의 `lockfile.rs`는 손상 시 default(`:36`) + 상한 버전 미검사(`:20` vs `:22`)라 잃어도 전 페이지 재다운로드로 끝나지만, `delete_file_safely`(`exporter/mod.rs:452`)가 lock의 pages를 기준으로 정리하므로 lock이 비면 정리도 함께 비활성화됩니다.
+
+### 6.3 락·동시성 — OS flock 1, O_EXCL+PID stale 2, SQLite busy_timeout 6줄·WAL 5줄
+
+- **cairn `vault.lock`**: `OpenOptions::create(true).read(true).write(true)` 후 `file.lock()`(`vault.rs:377`·`:388`) — OS advisory lock이라 프로세스가 죽으면 OS가 해제합니다(stale 없음). CLI·cairnd·MCP가 같은 vault를 공유해 쓰기를 직렬화합니다.
+- **cairn `agent.lock`**: `create_new(true)` O_EXCL(`agent.rs:139`)으로 락 파일에 `pid=…`를 쓰고, `AlreadyExists`면 PID 생존(`kill -0`/`tasklist`)을 확인해 stale이면 한 번 지우고 재시도(`agent.rs:150`·`:176`). PID를 못 읽으면 `None => false`(`:177`)라 **영원히 살아 있는 것으로 판정**합니다 — 수동 삭제만이 답이고, PID 재사용·Windows `tasklist` 부분 문자열 매칭의 한계도 있습니다(P3).
+- **streamscope `.streamscope-serve.lock`**: `fs.open(lock,'wx',0o600)`(`src/serve.ts:23`) 후 PID 기록(`:24`). stale 자동 회복은 없고 에러 메시지가 "확인 후 수동 삭제"를 안내합니다(`:23`) — 의도된 보수 정책이지만 자동 회복은 없습니다(P3).
+- **SQLite**: `busy_timeout`이 6줄(대부분 5000ms — damon `store.rs:512`, spec-studio `sqlite-store.ts:214`, ballroom `db.ts:196`), WAL 5줄(damon `store.rs:511`, ballroom `db.ts:198`, sqlite-graph-mcp `db.ts:109`), `synchronous = NORMAL` 1(sqlite-graph-mcp `db.ts:111`). `spec-studio`는 WAL을 켜지 않지만 `BEGIN IMMEDIATE`(`schema.ts:121`)와 단일 writer 데몬(utility process 1개, `apps/desktop/src/main/daemon.ts:92`)으로 직렬화합니다. `harness-bench`는 better-sqlite3 기본값(busy_timeout 미설정·WAL 없음)으로 열립니다.
+- **마이그레이션 경합**: damon은 컬럼 존재 확인 후 `ALTER` 실패 시 다시 확인해 "loser의 duplicate-column"만 흡수하고 locked/corrupt는 반환합니다(`store.rs:700`). agent-lounge는 불변식 5종 통과 후 버전을 씁니다(`migrate.ts:173`). spec-studio는 각 마이그레이션 SQL이 `BEGIN IMMEDIATE`로 시작합니다.
+
+## 7. 백업·내보내기·가져오기·초기화, 그리고 테스트 커버리지
+
+### 7.1 생존 경로 지도 — `[BACKUP-SUM]`
+
+- **damon**: `damon backup [path]`가 `VACUUM INTO ?1`로 스냅샷(`src/bin/damon.rs:630`·`src/store.rs:4464`), 기본 파일명 `damon-backup-YYYYMMDD-HHMMSS.db`(`:648`)이고 **이미 있으면 거부**(`:651`). `session.export`/`session.import` RPC(`src/rpc/session.rs:248`·`:261`), skills `restore`(휴지통), `damon import`.
+- **spec-studio**: `backupTo()`가 `VACUUM INTO`(`packages/store/src/sqlite-store.ts:635`), 데몬 API `POST /api/projects/:id/backup`(`apps/daemon/src/server.ts:534`)이 `graph-<stamp>.db`를 만듭니다(테스트 `apps/daemon/test/api.test.ts:642`). 프로젝트 bundle export/import(`apps/web/src/model/storage.ts:82` `parseBundleFile` — v1·v2 번들 + 레거시 bare project 허용), `reset`(`App.tsx:766`).
+- **assignment-map**: `backup.js`가 `BACKUP_VERSION = 1`(`:22`), `parseBackup`(`:167`)이 앱 이름·버전을 검사(신버전 백업은 거부 `:174`), 손으로 고친 값을 sanitize(`sanitizeStarred`·`sanitizeStatuses`·`sanitizeChecks`·`sanitizeNotes`), `planRestore`(`:200`)가 merge/replace를 계산하고 `restoreBackup`(`:272`)이 저장합니다. 테스트 34힛(`web/tests/backup.test.mjs`).
+- **confluence-studio**: v2 첫 재작성 전 기존 파일을 `.confluence-studio/migration-backups/<uuid>/…`에 `atomic_write_bytes_async`로 백업(`src-tauri/src/jobs/export.rs:471`·`:473`), "Never prune"(`:463`), 백업 실패 시 덮어쓰기 중단(`:482`). `run_history.json`은 100건 유지(`history.rs:13`, 테스트 `tests/jobs.rs:976`).
+- **confluence-export-desktop**: `migration_preflight.py`가 읽기 전용·`O_NOFOLLOW`·8MiB 상한·TOCTOU 검사(`scripts/migration_preflight.py:43`, `"read_only": True` `:67`)로 v1→v2 이관을 수동 안내합니다(자동 변환 없음). `app.log`는 1MB×3 백업 회전(`storage.py:127`). `settings.json`·`jobs.json`의 전체 백업·내보내기는 없습니다.
+- **ksponco-goldentime**: `aggregate-008.mjs`가 체크포인트에서 재개(`:167`), `RESET` 플래그로 새로 시작.
+- **damon-chat-desk**: 대화를 md/json으로 export(`src/lib/export.ts:49`) — import는 없음.
+- **skelekit**: `createStore`의 `reset()`(`apps/grave-dash/src/core/store.ts:71`).
+- **cairn**: vault가 git 저장소이고 `auto_commit` 기본 true(`vault.rs:266`), 충돌 시 revert 경로 — git 이력이 곧 백업입니다.
+
+### 7.2 테스트 커버리지 — 90/449파일, 20리포
+
+영속화 키워드(`migrat|user_version|schema_version|corrupt|backup|restore|quarantine|checkpoint|localStorage|keychain|atomic`)를 본문에 가진 테스트 파일은 전체 449개 중 **90개**, 20개 리포입니다. 상위: spec-studio 22/58(`migrate-v15.test.ts` 29힛 — 트랜잭션 스탬프, `ai.test.ts` 37힛), damon-agent-core 11/24(`tests/store.rs` 35힛 `migrations stamp user_version…` `:1505`·`:1795`, `session_state.rs`), cairn 10/11, confluence-export-desktop 6/14(`test_migration_preflight.py`·`test_fs_policy.py`), agent-lounge 5/25(`test/schema.test.ts`·`v5-multiroom.test.ts`·`turn-status.test.ts`·`webhook.test.ts`), livesay 5/17, plugin-tools 5/42, assignment-map 4/32(`backup.test.mjs` 34힛, `coldscan.test.mjs`), ballroom 4/14, agent-eye 3/16, proofshot 3/17, skelekit 3/13. `spec-studio`의 `keychain.json`과 `confluence-export-desktop` Rust `storage.rs`에는 이 키워드 테스트가 없습니다 — P2 두 건이 커버리지 밖에서 살아남은 이유이기도 합니다.
+
+## 8. 판정 — P1 0 · P2 2 · P3 14 · 정당 8 · 오탐 8
+
+스크립트 `[CAND] 32`와 1:1입니다. P1(실제 피해) · P2(데이터 손실 경로) · P3(위생·드리프트·문서) · 정당(의도·파생·플랫폼 한계) · 오탐입니다.
+
+### P2 2
+
+1. **spec-studio `keychain.json` — 비원자적 직접 쓰기 + 손상 시 빈 entries → 다음 `store()`가 기존 키까지 덮어씀.** `keychain.ts:46`(손상→`entries:{}`)·`:52`(직접 `writeFileSync`)·`:70`–`:71`(읽기→한 키 설정→전체 쓰기). 조치: 고유 temp+fsync+rename, `.corrupt` 격리, `version` 검증.
+2. **confluence-export-desktop Tauri v2 `jobs.json` — 손상 시 경고 후 기본값, 다음 저장이 덮어씀 + 고정 `.tmp`.** `src-tauri/src/storage.rs:13`·`:26`·`:47`, `commands.rs:149` 누적 쓰기. Python CLI는 `storage.py:25`로 거부(정책 불일치). 조치: Rust도 `JSON_INVALID` 상호작용 또는 격리 + 고유 temp + fsync.
+
+### P3 14
+
+1. **confluence-export-desktop lockfile** — 손상 default(`lockfile.rs:36`) + 직접 `fs::write`(`:48`) + 상한 버전 미검사(`:20` vs `:22`).
+2. **confluence-studio** — `jobs.json`은 격리하지만 `state.json`(`export.rs:327`)·`run_history.json`(`history.rs:33`)은 조용히 기본값으로 덮어씀.
+3. **agent-lounge `migrateToLatest`** — `version >= SCHEMA_VERSION` 조기 반환(`core/migrate.ts:147`)으로 신버전 DB 수용(다운그레이드 가드 없음).
+4. **damon `store.rs`** — `user_version` 상한 검사 없음(`:807`·`:1126`; 체크포인트 `state.rs:261`은 거부하는데 DB는 통과).
+5. **spec-studio `schema-v2.sql`** — `PRAGMA user_version = 20`(`:6`) vs 런타임 17(`schema.ts:22`), MIGRATIONS 11–16뿐(`:29`), 적용 시 `schema.ts:105` 거부.
+6. **assignment-map coldscan ledger** — 손상/버전 불일치를 "원장 없음"과 동일 취급해 백업 없이 기준선 덮어씀(`coldscan.mjs:66`·`:212`·`:216`; git 추적이 완화).
+7. **damon-chat-desk localStorage** — 손상 시 `null`(`persistence.ts:35`) 뒤 다음 `persist()`가 대화 목록을 빈 배열로 덮어씀(`desk.ts:185`·`:269`; `persistence.ts:54` catch 무음).
+8. **damon `sessions.state.json`** — 고정 `{name}.tmp`(`session.rs:357`·`:370`) + fsync 없음, 동시 damond 시 체크포인트 덮어쓰기.
+9. **ksponco checkpoint** — 버전/조건 불일치를 `null`로 보고 새로 시작(`gates-008.mjs:180`), 백업 없이 덮어씀 + 고정 `.tmp`(`aggregate-008.mjs:116`).
+10. **harness-bench** — `tasks.db`/`tasks.jsonl` 스키마 버전 없음(`store.ts:123`), SQLite pragma 없음, `writeFileAtomic` fsync 없음(`:210`, pid temp).
+11. **ballroom** — `ballroom.sqlite` 스키마 버전 없음(`db.ts:199`), `gate.json` 직접 쓰기(`install.ts:126`).
+12. **cairn `agent.lock`** — PID를 못 읽는 stale 락은 살아 있는 것으로 판정(`agent.rs:167`·`:177`), PID 재사용·Windows 부분문자열 매칭(`:192`).
+13. **streamscope** — stale `.streamscope-serve.lock` 자동 회복 없이 수동 삭제 안내만(`serve.ts:23`·`:24`).
+14. **confluence-export-desktop v1/v2 설정 루트 분기** — Python `.../app`(`paths.py:15`) vs Rust 루트(`paths.rs:6`), EP 86 P2 재확인.
+
+### 정당 8
+
+① cairn `index.sqlite` 손상 → 삭제 후 재생성(`index.rs:237`·`:239`, 파생 인덱스). ② sqlite-graph-mcp 버전 불일치 → drop/rebuild(`db.ts:115`·`:118`, 파생 그래프). ③ damon `skills/registry.json` 손상 → 기본값(`registry.rs:173`, 원본은 `managed/`). ④ cairn `vault.lock` OS advisory lock(`vault.rs:388`, 종료 시 자동 해제). ⑤ damon `~/.damon/daemon.json` 힌트 파일(`discovery.rs:84`; 클라이언트가 `/health`로 검증 `confluence-studio/src-tauri/src/damon/client.rs:104`). ⑥ agent-lounge 멱등 백필 + 불변식 5종(`migrate.ts:173`·`:175`·`:180`). ⑦ export `migration_preflight.py` 읽기 전용(`preflight.py:43`·`:67`). ⑧ damon 동시 `ALTER` 재검사(`store.rs:700`).
+
+### 오탐 8
+
+① "spec-studio 마이그레이션을 트랜잭션 없이 실행" — 6개 SQL 모두 `BEGIN IMMEDIATE`…`COMMIT` 내장(`migrate-11-12.sql:11`·`migrate-15-16.sql:1`). ② "harness-bench `writeFileAtomic` 고정 temp" — `${path}.${pid}.tmp`(`store.ts:211`). ③ "assignment-map localStorage `JSON.parse`가 try 밖" — `starred.js:14`·`guideProgress.js:10` 모두 `try {`. ④ "export Python `read_json`이 손상 시 조용히 기본값" — `JSON_INVALID` 예외(`storage.py:25`). ⑤ "damon `ensure_config`가 exists+write 경합" — `create_new(true)`(`config.rs:419`). ⑥ "confluence-studio도 모든 상태를 조용히 덮어쓴다" — `jobs.json`은 `.corrupt-<ts>` 격리(`store.rs:59`) + 테스트(`tests/jobs.rs:207`). ⑦ "skelekit store가 손상 localStorage에서 크래시" — `try/catch`로 initial 유지(`store.ts:34`). ⑧ "ballroom settings.local.json을 그대로 덮어쓴다" — 손상 JSON이면 거부(`install.ts:107`).
+
+## 9. 긍정 사례 24 (`[POS]`)
+
+스크립트 `[POS]` **24/24**가 파일·줄마다 검증한 생존성 설계입니다 — ① confluence-studio `jobs.json` 손상 격리(`store.rs:58`)와 테스트(`tests/jobs.rs:207`) ② confluence-studio `atomic_write` fsync·rename(`jobs/mod.rs:67`·`:69`) ③ confluence-studio `migration-backups`(`export.rs:473`) ④ cairn `atomic_write` 고유 temp+`sync_all`(`vault.rs:96`·`:110`) ⑤ export Python `atomic_write_text` fsync+`os.replace`(`fs_policy.py:133`·`:134`) ⑥ damon 체크포인트 신버전 통째 거부(`state.rs:261`) ⑦ damon 손상 체크포인트 테스트(`session.rs:1075`) ⑧ damon 신버전 거부 테스트(`state.rs:823`) ⑨ damon `backup` VACUUM INTO(`damon.rs:648`) ⑩ spec-studio `backupTo`(`sqlite-store.ts:635`) ⑪ spec-studio 마이그레이션 `BEGIN IMMEDIATE`(`migrate-11-12.sql:11`) ⑫ spec-studio 트랜잭션 스탬프 테스트(`migrate-v15.test.ts:254`) ⑬ assignment-map 신버전 백업 거부(`backup.js:174`) ⑭ assignment-map merge 복원 테스트(`backup.test.mjs:98`) ⑮ plugin-builder `.bak`(`marketplace-writer.js:329`) ⑯ plugin-builder 디렉터리 fsync(`:361`) ⑰ plugin-eval 스키마 버전 명시 오류(`benchmark.js:78`) ⑱ ksponco 체크포인트 버전 검사(`gates-008.mjs:180`) ⑲ ballroom 손상 설정 거부(`install.ts:107`) ⑳ harness-bench JSONL 불량 줄 건너뜀(`store.ts:204`). 그 밖에 damon `ensure_config`의 `create_new(true)`(`config.rs:419`), cairn `atomic_write_batch`(`vault.rs:125`), spec-studio `applySchema`의 FTS5 선택 분리(`schema.ts:57`), module `transaction()`의 `BEGIN IMMEDIATE`(`schema.ts:121`)가 좋은 경계입니다.
+
+## 10. 재발 방지 12줄
+
+1. 상태 파일 쓰기는 한 헬퍼(고유 temp + fsync + rename)로 통일하고 고정 `.tmp` 4곳(export Rust·damon checkpoint·coldscan ledger·ksponco)을 교체합니다.
+2. 손상 리더의 기본값을 "격리 후 기본값"으로 — P2 두 곳(`keychain.json`·export `jobs.json`)부터 `.corrupt-<ts>` 격리 + 테스트.
+3. 버전 상한 검사를 추가합니다 — damon DB(11 초과 거부), export lockfile(2 초과 거부), agent-lounge `>=`를 `>`로 바꾸고 신버전 거부.
+4. 버전이 없는 3곳(ballroom·harness-bench·confluence-studio jobs)에 `schema_version`을 추가합니다.
+5. spec-studio `schema-v2.sql`의 `user_version = 20`을 18로 내리거나 17→18→19→20 마이그레이션 경로와 함께 커밋합니다.
+6. damon `sessions.state.json`에 고유 temp+fsync를 넣고, 데이터 디렉터리 단일 인스턴스 락(port·PID)으로 체크포인트 경합을 없앱니다.
+7. spec-studio `keychain.ts`와 export `storage.rs`에 손상·부분 쓰기 테스트를 추가합니다(현재 키워드 테스트 0).
+8. assignment-map coldscan은 `ENOENT`만 부트스트랩으로 보고, 파싱 실패·버전 불일치는 `.corrupt`로 남긴 뒤 실패를 종료 코드로 알립니다.
+9. damon-chat-desk는 손상 원문을 `damon-desk.v1.corrupt`로 보존하고, 토큰은 `sessionStorage` 또는 키체인으로 옮깁니다.
+10. cairn `agent.lock`에는 시작 시각·호스트를 함께 적고 PID를 못 읽으면 mtime 기준 stale 판정, Windows `tasklist`는 정확 매칭으로 바꿉니다.
+11. streamscope `.streamscope-serve.lock`은 PID 생존 확인 후 자동 회수(또는 `--force-unlock`) 옵션을 둡니다.
+12. `confluence-export-desktop` v1/v2 설정 루트를 한 쪽으로 모으고(Python `app/` 서브디렉터리 제거 또는 마이그레이션), `run_history.json`·`scheduler_state.json` 쓰기 race를 뮤텍스로 직렬화합니다.
+
+## 11. 검증 방법과 한계
+
+- **스크립트**: `ep89_audit.py` **777줄**, 표준 라이브러리만. `PYTHONHASHSEED` 0·1·42·12345에서 출력 sha256이 모두 `bce9e8bbc9c86c1c75ecc32db12153f011f0c7757ec081619bc1f546f1d75715`(27줄)로 동일합니다. 스크립트 sha256은 `e4671a4eb6c1bf52e0cacbc9d63e3512ef441a588407b7f87f07238a69cf3ab4`이고, 본문 python 블록 추출본은 원본과 바이트 동일·재실행 출력도 같습니다.
+- **내장 검증**: `[EVIDENCE]` **305/305** · `[POS]` **24/24** · `[CAND]` **32/32**(근거 원자 71개) · `[CHECK]` **23/23 True**. `[CAND]`는 P1 0·P2 2·P3 14·정당 8·오탐 8로 §8과 1:1입니다. `[SCOPE] repos 30 head_mismatch 0 status_fail 0 dirty 0 measured_at 2026-12-29 00:15 KST`.
+- **인용 검증**: `cite_check.py`로 `/posts` 링크 10개 실존, 태그 5개(`아키텍처`·`안정성`·`데이터베이스`·`품질`·`백업`)와 `vercel.json` 187·`astro.config.mjs` 187 리다이렉트 소스 충돌 **0**, 본문 `repo/path:line` 토큰 실존을 확인했습니다.
+- **MDX·빌드**: `@mdx-js/mdx` 3.1.1 컴파일 OK, 표 컬럼 일관, h1 = title, 기존 글 링크 실존, `biome check .`·`astro check` 통과, `astro dev` 스모크(시리즈 89/89·이 글 200·OG 1200×630). 로컬 `astro build`는 4GB 환경 OOM(exit 134)이라 `package.json`은 건드리지 않았고, PR/main CI `pnpm build`(빌드 힙 8192MB)로 확인했습니다.
+- **한계**: ① 정적 실측이며 앱을 실행해 손상·다운그레이드를 재현하지 않았습니다(테스트 파일·코드 경로로 판정). ② 상태 산출물 43개는 문자열 리터럴과 경로 조립(`join`·`PathBuf`)을 사람이 분류해 스크립트 `ARTIFACTS`에 고정한 목록이고, 스크립트는 각 줄 존재만 검증합니다. ③ 손상 정책 25곳·원자적 헬퍼 10개도 같은 방식의 큐레이션 목록입니다. ④ 경로 뿌리·fsync·busy_timeout·WAL·localStorage 개수는 코드 확장자 12종(테스트 제외) 정규식 히트 수입니다. ⑤ 테스트 커버리지는 키워드가 걸린 파일 수이지 단언 품질이 아닙니다. ⑥ 실측은 모두 읽기 전용이며 다른 `developjik/*` 리포와 `developjik.dev`의 `package.json`·`vercel.json`·`astro.config.mjs`·`.github/workflows/*`는 수정하지 않았습니다.
