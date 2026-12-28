@@ -272,7 +272,8 @@ def ensure_extra():
 def summarize(rec):
     pr = rec["pr"]
     repo, n = rec["repo"], rec["number"]
-    runs = rec["check_runs_norm"]["check_runs"]
+    snap_iso = SNAPSHOT.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    runs = [c for c in rec["check_runs_norm"]["check_runs"] if (c.get("started_at") or "") <= snap_iso]
     concl = Counter((c.get("conclusion") or c.get("status")) for c in runs)
     comments = rec.get("comments") or []
     reviews = rec.get("reviews") or []
@@ -489,11 +490,10 @@ def main():
     print(f"  referenced(포크 동기화) 이벤트 {len(fork_refs)}건(기여 변화 아님): " + "; ".join(f"{a} {b}#{c} by {d} {e}" for a, b, c, d, e, _ in fork_refs))
     # new PR check timing
     for r in new_rows:
-        runs_in = [c for c in r["check_runs"] if (c.get("started_at") or "") <= snap_iso]
-        if runs_in:
-            st = min(c["started_at"] for c in runs_in)
-            en = max(c["completed_at"] for c in runs_in if c.get("completed_at"))
-            print(f"  {r['repo']}#{r['n']} checks {len(runs_in)}개: {kst(st)} -> {kst(en)} (KST)")
+        if r["check_runs"]:
+            st = min(c["started_at"] for c in r["check_runs"])
+            en = max(c["completed_at"] for c in r["check_runs"] if c.get("completed_at"))
+            print(f"  {r['repo']}#{r['n']} checks {len(r['check_runs'])}개: {kst(st)} -> {kst(en)} (KST)")
         else:
             print(f"  {r['repo']}#{r['n']} checks 0개")
     print()
@@ -543,9 +543,9 @@ def main():
     ck("E15 open_human=2", len(open_human) == 2, [f"{r['repo']}#{r['n']}" for r in open_human])
     ck("E16 issues=14 (12+2)", search_issues["total_count"] == 14, search_issues["total_count"])
     # window transitions
-    closed_in_window = [r for r in old_rows if r["closed"] and r["closed"] >= BASELINE]
+    closed_in_window = [r for r in old_rows if r["closed"] and BASELINE <= r["closed"] <= SNAPSHOT]
     ck("E17 closed_in_window=3", len(closed_in_window) == 3, [f"{r['repo']}#{r['n']}" for r in closed_in_window])
-    merged_in_window = [r for r in rows if r["merged_at"] and r["merged_at"] >= BASELINE]
+    merged_in_window = [r for r in rows if r["merged_at"] and BASELINE <= r["merged_at"] <= SNAPSHOT]
     ck("E18 merged_in_window=0", len(merged_in_window) == 0, len(merged_in_window))
     old_open = [r for r in old_rows if r["state"] == "open"]
     ck("E19 old_open=14", len(old_open) == 14, len(old_open))
