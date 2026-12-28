@@ -1,0 +1,1498 @@
+---
+title: '배포 타깃·인프라 설정 횡단 실측기 — 30개 리포 44개 배포 채널·GitHub Pages 11·npm 11패키지, 블로그 39편 미배포(P1)·cairn 릴리스 3/3 실패(P2), Node 드리프트 7·P1 1·P2 2·P3 14'
+date: '2026-12-28'
+description: '2026-12-28 21시 14분경 KST에 developjik 공개·비포크 리포 30개(EP 87과 같은 30곳, developjik.dev만 EP 87 머지로 HEAD 이동)의 기본 브랜치 HEAD SHA를 고정해 배포 타깃·인프라 설정을 전수 실측했습니다. 추적 3,040개 중 벤더 217·락 36을 뺀 2,771파일과 루트 워크플로 59개(25개 리포)를 읽었고, 배포 채널은 44개 인스턴스/26개 리포입니다 — GitHub Pages 11, npm(레지스트리 검증) 11, GitHub Release 워크플로 3, Docker 2, Tauri 2, Vercel 2, 릴리스 아티팩트 워크플로 2, 플러그인 마켓플레이스 2, Cloudflare Workers·Render·Railway·Homebrew·MCP Registry·PyInstaller·crates.io·npm 자동발행·프로필 자산 각 1. 매니페스트는 wrangler 1·vercel 2·Dockerfile 2·compose 1·render 1·railway 1·tauri 2·pyinstaller 2·_headers 1·formula 1·marketplace 9이고 netlify·fly·CNAME·.nojekyll은 0입니다. 다중 타깃은 damon-agent-core 6·agent-lounge 5·confluence-export-desktop 4·sqlite-graph-mcp 3·confluence-studio 3이고, 배포 채널이 없는 리포는 Classy·ballroom·아카이브 2곳입니다. npm은 11개 패키지·38버전·provenance 1개(damon-agent)이며 3개는 11-22, 8개는 12-12에 올라왔고 11개 중 CI 자동 발행은 1개뿐입니다. 이름이 다른 소유자에게 이미 선점된 후보가 2개(agent-lounge ↔ souravbhar 0.3.0, plugin-builder ↔ heyjmac 0.0.0)이고 private 없이 배포 가능한 package.json은 25개(17리포)입니다. 런타임 핀은 .nvmrc 11개(22.12.0 9·22 1·22.18.0 1)를 읽는 워크플로가 0개이고, Node 리터럴 토큰 61개·매트릭스 토큰 23개 중 Node 20이 21회(비호환 다리 제외 14워크플로/5리포, 2026-04-30 EOL)입니다. 드리프트 후보 7건(ksponco 22↔20, damon publish-npm 20↔engines 22, livesay deploy 22↔.nvmrc, agent-ui-guard chaos 22.18.0, sqlite release 20.x)입니다. 보안 헤더는 agent-lounge가 Workers _headers 5블록 중 3블록 CSP·코드 CSP 상수 core/http.ts:83·Vercel 3헤더+핸들러 CSP로 겹쳐 지키고 라이브 workers.dev 응답에서도 CSP·nosniff·no-referrer·XFO DENY를 확인했으며, Tauri 2곳은 CSP null·capability 4/3권한(메인 창만)·커맨드 15/24개입니다. GitHub Pages 11곳은 빌드 타입 workflow·라이브 200/200·헤더는 HSTS뿐이고, 블로그 vercel.json 리다이렉트 187 = astro.config 187(소스 집합 동일)·헤더 0입니다. 워크플로 실행 이력(전 페이지)은 Pages 979회(성공 929·실패 21·취소 26·스킵 3, ksponco 683)·cairn 릴리스 3/3 실패(macOS 잡 스텝 0개로 15분 뒤 cancelled)·confluence-export build-v2 97회·sqlite Release 태그 실행 0회·Publish to MCP Registry 5회(성공 3·실패 2)·confluence-studio release 2/2 성공·developjik.dev Daily Vercel Deploy 7회(예약 6/6 시크릿 없음 스킵, 평균 4시간 1분 지연)입니다. 릴리스는 21개(7리포·96자산·draft 1·prerelease 1)로 워크플로 생성 8(damon 7·studio 1)·수동 13이었고, 라이브 블로그 RSS는 169개로 리포 208편보다 39편 뒤처졌습니다(마지막 라이브 #121, 자동 배포 꺼짐+훅 시크릿 빈 값, P1). 시크릿 이름 10개(GITHUB_TOKEN 포함, 비기본 9개/4리포)·vars 1개·Worker D1 2(운영·프리뷰)+ASSETS 바인딩+매시 크론+env 10이름을 확인했습니다. 판정은 P1 1·P2 2·P3 14·정당 13·오탐 4이고 [EVIDENCE] 102/102·[POS] 11/11·[CAND] 34/34·[CHECK] 22/22 True입니다.'
+tags: ['배포', '인프라', '아키텍처', '안정성', '품질']
+series: 'build-logs'
+seriesPart: 88
+---
+
+# 배포 타깃·인프라 설정 횡단 실측기 — 30개 리포 44개 배포 채널·GitHub Pages 11·npm 11패키지, 블로그 39편 미배포(P1)·cairn 릴리스 3/3 실패(P2), Node 드리프트 7·P1 1·P2 2·P3 14
+
+[하드코딩 URL·호스트·포트·엔드포인트 횡단 실측기](/posts/hardcoded-urls-hosts-ports-endpoints-cross-repo-audit)(EP 87)가 30개 리포의 URL 5,209건과 루프백 포트 32종을 셌고, [크로스 플랫폼 이식성 횡단 실측기](/posts/cross-platform-portability-paths-eol-os-cross-repo-audit)(EP 86)가 OS 분기와 EOL을, [웹 메타·SEO·OG·피드·리다이렉트·PWA 횡단 실측기](/posts/web-meta-seo-og-feeds-pwa-redirects-cross-repo-audit)(EP 84)가 리다이렉트 187개를 셌습니다. [GitHub Actions 워크플로 위생 횡단 실측기](/posts/github-actions-workflow-hygiene-cross-repo-audit)(EP 36)는 워크플로 파일의 SHA 핀·권한·동시성을, [npm 배포·패키징 횡단 실측기](/posts/npm-publish-packaging-cross-repo-audit)(EP 33)는 npm 패키징을, [시크릿·환경변수 위생 횡단 실측기](/posts/secrets-env-hygiene-cross-repo-audit)(EP 44)는 `.env`·키 패턴을 훑었습니다. `cairn`의 빌드와 릴리스 3/3 실패는 [cairn 구축기](/posts/cairn-build-log)(EP 83)에서 구축 관점으로 다뤘습니다.
+
+이번 EP 88은 같은 30개 리포를 다시 재되, **이 코드가 어디에 어떻게 배포되고 무엇으로 그 경계를 지키는가**를 묻습니다. ① 30개 리포는 실제로 어느 타깃(Cloudflare Workers·Vercel·GitHub Pages·Tauri·Docker·Render·Railway·npm·GitHub Release·Homebrew·MCP Registry)에 몇 개 채널로 나가는가 ② 노드·러스트·파이썬·pnpm 버전은 어디에 핀했고 CI·매니페스트·배포 워크플로 사이에 얼마나 어긋나는가 ③ 호스팅 헤더·CSP·캐시·라우팅·Tauri capability는 무엇을 막고 무엇을 비워 두었는가 ④ 배포·릴리스 트리거(자동·수동·예약)는 실제 운영 상태와 맞는가 — 지금 라이브에 무엇이 올라가 있는가 ⑤ 시크릿 이름·바인딩(D1·ASSETS)·환경변수·npm 레지스트리로 외부에 기대는 경계는 어디인가.
+
+겹치는 글과의 선은 이렇습니다. EP 33의 npm 공개 11패키지, EP 36의 GHA 위생(57파일·권한·SHA 핀), EP 84의 리다이렉트 187개와 리다이렉트 충돌 검사, EP 87의 URL 5,209건·포트 32종·자기 도메인 4종, EP 44의 시크릿 위생은 **기준선으로 인용만** 합니다. 이 글이 새로 더하는 것은 **배포 채널 44개 인벤토리, 런타임 핀·드리프트 후보 7건과 Node 20 EOL 사용 14워크플로, 정적+라이브 헤더 실측(Workers·Pages 11·블로그·Tauri), 배포·릴리스 워크플로 실행 이력 979·97·5·3회와 릴리스 21개(워크플로 8·수동 13), 블로그 라이브가 리포보다 39편 뒤처진 P1, 시크릿 9이름·바인딩·Tauri capability 경계, npm 레지스트리 11패키지와 이름 충돌 2건**입니다.
+
+이 글은 2026-12-28 21:14 KST에 `developjik` 공개·비포크 리포 **30개**를 SHA로 고정해 클론하고, 추적 3,040개 중 서브모듈 16·벤더 217을 뺀 **2,771파일**과 루트 워크플로 **59개**(25리포, +중첩 1)를 읽었습니다. EP 87(18:14) 대비 SHA가 움직인 리포는 1곳(`developjik.dev` `256d95c`→`40e81ea`)뿐입니다. 정적 실측은 §2의 Python 스크립트 하나로 재현하고, Actions 실행 이력·Releases·Pages·npm 레지스트리·라이브 HTTP 응답은 같은 시각(21:14–21:22 KST)에 `gh api`·`curl`로 따로 받아 적었습니다.
+
+결론부터 말하면, **배포는 넓게 퍼져 있지만(44채널·26리포) 자동화는 얇습니다**(릴리스 21개 중 워크플로 8개, npm 11패키지 중 CI 발행 1개). 가장 급한 것은 블로그입니다 — `vercel.json`이 Git 자동 배포를 끄고 예약 배포가 시크릿 빈 값으로 6/6 건너뛰어 **라이브 RSS 169개가 리포 208편보다 39편 뒤처졌습니다**(P1). 그다음은 `agent-lounge` Dockerfile `EXPOSE 8080` ↔ 기본 포트 8787(P2), `cairn` 릴리스 워크플로 3/3 실패(P2)입니다. Node 핀은 세 곳에서 갈리고(`ksponco` 22↔20, `damon` publish-npm 20↔engines 22, `livesay` deploy 22↔.nvmrc), Node 20(EOL)이 5리포 14워크플로에서 돌고, Tauri 2곳은 CSP가 `null`, 같은 태그에 draft+published가 겹친 릴리스와 이름이 선점된 npm 후보 2건이 남아 있습니다. 반대로 `agent-lounge`는 4플랫폼에서 CSP를 응답 단위로 지키고, `damon-agent-core`는 MSRV 락스텝·provenance·Homebrew·crates.io를 한 태그로 묶습니다.
+
+이 글의 순서는 ① 한눈에 — 20개 지표 ② 수집 범위와 재현 명령 ③ 배포 타깃 인벤토리 — 44채널·26리포 ④ 런타임 버전 핀과 드리프트 7 ⑤ 호스팅 헤더·CSP·캐시·라우팅 ⑥ 배포·릴리스 트리거 vs 실제 운영 상태 ⑦ 외부 서비스·바인딩·시크릿 경계 ⑧ 판정 — P1 1·P2 2·P3 14·정당 13·오탐 4 ⑨ 긍정 사례 11 ⑩ 재발 방지 12줄 ⑪ 검증 방법과 한계입니다.
+
+## 1. 한눈에 — 30개 리포 배포 타깃·인프라 설정, 20개 지표
+
+| 구분 | 실측값 (SHA 핀 2026-12-28 21:14 KST) |
+| --- | --- |
+| 범위 | `developjik` 공개·비포크 리포 **30곳** · `git rev-parse HEAD` = 핀 SHA **30/30** · `git status --porcelain` 깨끗한 트리 **30/30** · 추적 항목 **3,040** → 서브모듈 16·벤더 217 제외 **2,823**(파일 2,807) · 락파일 36 제외 **2,771파일** · 루트 워크플로 **59개 / 25리포** + 중첩 워크플로 1개 · EP 87(18:14) 대비 SHA 이동 1곳(`developjik.dev` `256d95c`→`40e81ea`) |
+| 배포 채널 | **44개 인스턴스 / 26개 리포** · GitHub Pages **11** · npm(레지스트리 검증) **11** · GitHub Release(워크플로) **3** · Docker 2 · Tauri 데스크톱 2 · Vercel 2 · 릴리스 아티팩트(워크플로) 2 · 플러그인 마켓플레이스 2 · Cloudflare Workers 1 · Render 1 · Railway 1 · Homebrew 탭 1 · MCP Registry 1 · PyInstaller 1 · crates.io 1 · npm 자동발행 1 · 프로필 자산 1 · 무배포 **4**(Classy·ballroom·bootcamp-archives·examy-archives) |
+| 매니페스트 | `wrangler.toml` 1 · `vercel.json` 2 · `Dockerfile` 2 · `docker-compose.yml` 1 · `render.yaml` 1 · `railway.json` 1 · `tauri.conf.json` 2 · PyInstaller `.spec` 2 · `_headers` 1 · `_redirects` 0 · `CNAME` 0 · `.nojekyll` 0 · Homebrew formula 1 · `marketplace.json` 9 · `netlify.toml` 0 · `fly.toml` 0 |
+| 다중 타깃 | `damon-agent-core` **6**(Docker·Pages·GH Release·npm·npm 자동·crates.io) · `agent-lounge` **5**(Workers·Vercel·Docker·Render·Railway) · `confluence-export-desktop` **4**(Pages·Tauri·PyInstaller·빌드 아티팩트) · `sqlite-graph-mcp` **3**(GH Release·npm·MCP Registry) · `confluence-studio` **3**(Pages·Tauri 데스크톱·GitHub Release(워크플로)) |
+| npm 레지스트리 | 공개 **11패키지 / 11리포** · 발행 버전 **38개** · provenance **1**(`damon-agent` 0.9.0) · 날짜 11-22 **3**·12-12 **8** · CI 자동 발행 **1/11**(`damon-agent-core` 태그 `publish-npm`) · 수동 10 · `private` 미선언 후보 **25패키지 / 17리포**(우리 11·미발행 12·**이름 충돌 2**) · 충돌 `agent-lounge`@0.2.0 ↔ souravbhar 0.3.0(2026-09-02), `plugin-builder`@0.8.1 ↔ heyjmac 0.0.0(2024-04-26) |
+| Node 핀 | `.nvmrc` **11파일 / 11리포**(22.12.0 9·22 1·22.18.0 1) · 이를 읽는 워크플로(`node-version-file`) **0** · `engines.node` 선언 **16리포** · `engine`(단수) 오타 1(Classy) · 워크플로 Node 리터럴 토큰 **61**(`22` 20·`22.12.0` 14·`20` 13·`20.19.0` 7·`22.18.0` 3·`24` 3·`20.x` 1) · 매트릭스 토큰 **23** · 호환 다리 `runtime-node20` **9워크플로/9리포** |
+| Node 20 EOL | **EOL 2026-04-30** · 비호환 다리에서 Node 20을 쓰는 워크플로 **14개 / 5리포** — `assignment-map` 5 · `ksponco-goldentime` 5 · `skelekit` 2 · `damon-agent-core` publish-npm 1 · `sqlite-graph-mcp` release 1 · 드리프트 후보 **7건** |
+| Rust·Python·pnpm | Rust **4리포** — `cairn` 1.99.1(toolchain·CI·release 일치) · `damon-agent-core` 1.95.0/MSRV 1.95 락스텝 검사 · `confluence-export-desktop` MSRV 1.94 선언만·CI stable float · `confluence-studio` 선언·툴체인 0 · Python 3리포(>=3.11 2·CI 3.12/3.13) · pnpm 4리포(packageManager 일치 2·spec 9.15.4·studio 10만 워크플로, packageManager 없음) |
+| Docker | `agent-lounge` node:22-bookworm-slim 2단계 · ENV 4(`NODE_ENV`·`ACR_HOST=0.0.0.0`·`ACR_DB=/data/acr.db`·`ACR_PURGE_INTERVAL_MS`) · `EXPOSE 8080` ↔ 기본 포트 **8787**(P2) · USER 없음(root) · `.dockerignore` `.dev.vars` 제외 · `damon-agent-core` relay debian:bookworm-slim + prebuilt 바이너리 COPY · compose `8080:8080`·`relay.env`·nofile 8192 |
+| Workers 바인딩 | `agent-lounge/wrangler.toml` — `compatibility_date` **2026-11-24**, flags 0 · `[assets] ./public` → `ASSETS` · D1 **2**(운영 `agent-common-room` + 프리뷰 `agent-common-room-preview`, 둘 다 binding `DB`) · cron **매시 정각** 1 · vars `ACR_WORKER_NAME` 1 · KV/R2/DO/Queue 0 · Worker 코드 env 참조 **10이름** · `.dev.vars.example` 시크릿 `ACR_ADMIN_KEY` 1 · 라이브 `/api/setup` `schema_version` **8** |
+| 헤더·CSP | `agent-lounge/public/_headers` **5블록 / CSP 3블록**(Cache-Control 5·XCTO 5·Referrer 3·XFO 3·Content-Type 1) · 코드 `UI_CSP` 1상수(`core/http.ts:83`, CSP 헤더 4곳) · `vercel.json` 헤더 1블록/3키 + 핸들러 CSP · 라이브 workers.dev `/`에서 CSP·nosniff·no-referrer·XFO DENY·no-store 확인 · 블로그 `vercel.json` 헤더 **0** · 라이브 응답 HSTS·ACAO `*`뿐 · GitHub Pages 11/11 HSTS뿐(커스텀 헤더 불가) |
+| 라우팅 | 블로그 `vercel.json` redirects **187** = `astro.config.mjs` redirects **187**(소스 집합 동일, tags 163 포함) · agent-lounge Vercel rewrites **9**·cron 1(`0 3 * * *`)·maxDuration 60 · GitHub Pages 11개 전부 `build_type=workflow`·`environment: github-pages`·`pages: write`·`id-token: write`, configure-pages 7·include-hidden-files 7·cancel-in-progress true 6/false 5 |
+| Tauri | 2리포 — `tauri.conf.json` CSP **null 2/2** · capability 2(`windows: ["main"]`, export 4권한 `core:default`·`core:event:default`·`dialog:default`·`opener:default`, studio 3권한) · 커스텀 커맨드 **15 + 24 = 39** · fs/shell/http 플러그인 0 · export 버전 2.0.0(릴리스는 v0.1.0뿐)·studio 0.1.0 = 태그 v0.1.0 |
+| 워크플로 | 루트 **59파일 / 25리포** + 중첩 1 · 트리거 push 45·PR 35·`workflow_dispatch` 32·schedule **7**·`workflow_run` 1 · 최상위 `permissions` 55/59 · `permissions: {}` 1 · `id-token: write` 13파일 · `pages: write` 11파일 · 크론 7워크플로/4리포 + Worker 1 + Vercel 1 = **9** |
+| Pages 배포 이력 | 11개 워크플로 누적 **979회** = 성공 **929**·실패 21·취소 26·스킵 3 — `ksponco-goldentime` **683**(665/11/4/3)·`assignment-map` 150(146/3/1)·`spec-studio` 34·`confluence-studio` 30·`damon-chat-desk` 21·`confluence-export-desktop` 17·`livesay` 14·`skelekit` 14·`damon-agent-core` 7·`proofshot` 5·`notify-action-hub` 4 · 라이브 11/11 HTTP **200** |
+| 릴리스 이력 | Releases **21개 / 7리포**(자산 **96개**·draft 1·prerelease 1) · 고유 태그 20 · 태그 22개/8리포(릴리스 없는 태그 2: notify `v2`·sqlite `v0.3.0`) · 워크플로 생성 **8**(damon 7·studio 1) · 수동 13(cairn 7·export 2·sqlite 2·skelekit 1·spec 1) · `cairn` release **3/3 실패** · export build-v2 97(성공 56·실패 13·취소 28) · sqlite Release 태그 실행 **0** · Publish to MCP Registry 5(성공 3·실패 2) · studio release 2/2 성공 · damon ci 214 |
+| 블로그 배포 | `developjik.dev` Daily Vercel Deploy **7회** = 예약 6/6 **시크릿 없음 스킵**(로그 경고) + 초기 1회 실패 · 예약 cron `30 19 * * *`(04:30 KST) 실제 시작 07:57–08:55 KST(평균 **4시간 1분** 지연) · 라이브 RSS **169** vs 리포 **208편** → **39편 미배포**(PR #123–#162·#154 건너뜀, 마지막 라이브 #121) · `git.deploymentEnabled=false` |
+| 시크릿·바인딩 경계 | 워크플로 시크릿 이름 **10개 / 8리포** — 비기본 **9개 / 4리포**(`KAGGLE_USERNAME`·`KAGGLE_KEY`, `CARGO_REGISTRY_TOKEN`·`HOMEBREW_TAP_TOKEN`·`MINISIGN_SECRET_KEY`·`NPM_TOKEN`, `VERCEL_DEPLOY_HOOK_URL`, `KSPONCO_ENTRY_API_KEY`·`KSPONCO_LINK_API_KEY`) + `GITHUB_TOKEN` 5리포 · vars **1**(`PARKING_API_URL`) · OIDC `id-token` 13파일 · Homebrew formula `damon.rb` 0.9.0 = 최신 릴리스 |
+| 판정 | 후보 **34** = **P1 1** · **P2 2** · **P3 14** · 정당 13 · 오탐 4 · `[EVIDENCE]` **102/102** · `[POS]` 11/11 · `[CAND]` 34/34 · `[CHECK]` **22/22 True** |
+| 검증 | `PYTHONHASHSEED` 0·1·42·12345 출력 sha256 동일 `9dce929d41916f1a8b7b7380c65dadcd1ea997807b171eee559f68ed54ab18d1` · 출력 **371줄** · 스크립트 **1,096줄** · sha256 `f62286387e28c73f8c84bbe13ed6b277bb0ceeb6bc56f7adb4f068230573e470` · 본문 `repo/path:line` 인용 실존 · MDX에서 추출한 스크립트 재실행 바이트 동일 · `biome`·`astro check`·`astro dev` 스모크 |
+
+표에서 먼저 읽히는 다섯 가지입니다. ① **배포 채널 44개 중 자동화는 얇습니다** — npm 11패키지 중 CI 발행 1개, 릴리스 21개 중 워크플로 8개. ② **지금 실제로 깨진 것은 블로그 배포(P1)** — `git.deploymentEnabled=false` + 훅 시크릿 빈 값으로 예약 6/6 스킵, 39편 미배포. ③ **버전 핀은 있는데 서로를 읽지 않습니다** — `.nvmrc` 11개를 읽는 워크플로 0개, Node 드리프트 3건, EOL Node 20 14워크플로. ④ **헤더는 `agent-lounge`만 제대로** — Workers `_headers` 3블록 CSP + 코드 CSP 상수 + 핸들러 CSP, 라이브 확인. Pages 11곳과 블로그는 커스텀 보안 헤더 없음. ⑤ **릴리스 경계에 구멍 셋** — `cairn` release 3/3 실패·Release 생성 없음, `confluence-export-desktop` draft+published 중복·v2 릴리스 없음, `sqlite-graph-mcp` Release 태그 실행 0회.
+
+## 2. 수집 범위와 재현 명령 — 30개 SHA 핀, 스크립트 1개
+
+출발점은 2026-12-28 21시 14분경 KST 시점의 `developjik` 공개·비포크 리포 **30개**(아카이브 1 `Classy` 포함)입니다. EP 87 스냅샷(18:14 KST, 30곳)과 비교하면 SHA가 바뀐 리포는 1곳(`developjik.dev` `256d95c`→`40e81ea`, EP 87 머지)이고 나머지 29곳은 그대로입니다. 정적 실측은 §2의 Python 스크립트 하나(`ep88_audit.py`, 1,096줄, 표준 라이브러리만)로 재현하고, GitHub Actions 실행 이력·Releases·Pages·npm 레지스트리·라이브 HTTP 응답은 같은 시각(21:14–21:22 KST)에 `gh api`·`curl`로 따로 받아 적었습니다. 실행 이력은 워크플로별 전 페이지를 `gh api .../runs?per_page=100&page=N`으로 끝까지 받아 합산했고, npm은 `registry.npmjs.org`의 각 패키지 문서를, 라이브 헤더는 11개 GitHub Pages·workers.dev·Vercel 블로그를 GET으로 확인했습니다.
+
+```bash
+# 1) 이 글의 스냅샷: 리포별 기본 브랜치와 HEAD SHA (2026-12-28 21:14 KST)
+cat > pinned-repos.txt <<'EOF'
+# measured_at 2026-12-28 21:14 KST
+Classy master eb87864ca6ac9245e21f66ce30be55574907812a
+agent-ball main 95bc496820801ec09b66890451dd5ca69dd845a2
+agent-eye main dc86884796a2bc700fdcee531bc48e3a5dd9f428
+agent-lounge main 8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f
+agent-ui-guard main 86d511f219573bf60c3946746cb930a47098bf9c
+agentleak main e6c19f5e38950470107a8584e334a4fc46bf0cc8
+assignment-map main 1ac390c547b5711215c6c3aae4a16731752e8274
+ballroom main a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486
+cairn main 78e3f573c6330723c73515c749b48ce56fdf8821
+confluence-export-desktop main 4b1e054d894281c0a0098aa41b4836e5b43a53cc
+confluence-studio master f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20
+damon-agent-core main 236f04186b986d283585db09288968d367953dd5
+damon-chat-desk main bbf0d746a28b3aeb8925fae174d55ff51c48997b
+developjik main c48ca021cd693262f2966d21aa32f1cc08878c2a
+developjik-bootcamp-archives main adce651737807d20fd973931be7f5a5a320e80c1
+developjik-examy-archives main 99fe03bb430bee29222ee3af284561ef5e8d2a97
+developjik.dev main 40e81ea7e6d4ac71933915351fbed6d1c8d0a977
+harness-bench main 00d4c266b490ed4900c60e0fb61ec9e845d934de
+homebrew-tap main a12e9e9f382df2e3af51620fac792b7544095235
+ksponco-goldentime main bcab76d308e815d6223ee48addb229ef4e9289e8
+livesay main d2d3ccf2a4b350097196e2e6d6f66266467a39cd
+mcp-dual main 04d2c82d3374d8e19588130e871ff0944d3db3af
+notify-action-hub main 59c230fc39b71edbba17ea3800c38bc52fd1b87b
+plugin main 8ce937efe84e85e741d9947b37480fae8a8eda41
+plugin-tools main 824245d8aa4b634caedb933992c80880eb2647a9
+proofshot main f5bb449570780ffe76531b7006af9396404b9800
+skelekit main 97435800281597b24ca860157dd8777244178c52
+spec-studio main 6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396
+sqlite-graph-mcp main 45db35bb83edd02b7fc74304a685ffc55417d4f6
+streamscope main cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1
+EOF
+
+# 2) 30개 리포를 고정 SHA로 얕게 클론 → repos/<이름>/ (약 150MB)
+mkdir -p repos
+# 기존 클론 재사용·강제 체크아웃·exit 없음 — 빈 repos/에서 새로 클론만 한다 (로컬 변경을 덮어쓰지 않는다)
+if [ -n "$(ls -A repos 2>/dev/null)" ]; then
+  echo "repos/ is not empty — run this in a fresh directory"
+else
+  while read -r repo branch sha; do
+    case "$repo" in ''|'#'*) continue;; esac
+    git clone -q --depth 1 --branch "$branch" "https://github.com/developjik/$repo.git" "repos/$repo" </dev/null
+    git -C "repos/$repo" fetch -q --depth 1 origin "$sha" && git -C "repos/$repo" checkout -q "$sha"
+  done < pinned-repos.txt
+fi
+
+# 3) 아래 Python 블록을 ep88_audit.py 로 저장해 실행 (Python 3.12 표준 라이브러리만)
+#    python3 ep88_audit.py > audit_out.txt
+
+# 4) 정적 스크립트 밖의 라이브 사실(같은 날 21:14~21:22 KST) — 실행 이력·Releases·Pages·npm·헤더
+gh api "repos/developjik/developjik.dev/actions/workflows" --jq '.workflows[] | select(.path==".github/workflows/daily-vercel-deploy.yml") | .id'
+gh run view 52186063303 -R developjik/developjik.dev --log | grep "시크릿이 없어 배포를 건너뜁니다"
+gh api "repos/developjik/cairn/actions/workflows/470174464/runs?per_page=10" --jq '.workflow_runs[] | [.run_number,.event,.conclusion,.created_at] | @tsv'
+gh api "repos/developjik/sqlite-graph-mcp/actions/workflows/427302607/runs?per_page=10" --jq '.workflow_runs[] | [.run_number,.head_branch,.conclusion] | @tsv'
+curl -sS https://developjik-nextra-blog.vercel.app/rss.xml | grep -c "<item>"   # 169
+ls src/content/posts/*.mdx | wc -l                                              # 208
+curl -sS -D - -o /dev/null https://agent-common-room.developjik.workers.dev/ | head -20
+```
+
+```python
+#!/usr/bin/env python3
+"""EP 88 — 배포 타깃·인프라 설정 횡단 실측기.
+
+developjik 공개·비포크 리포 30개의 기본 브랜치 HEAD SHA를 pinned-repos.txt에 고정해
+클론한 repos/<이름>/ 을 읽는다 (Python 3.12 표준 라이브러리만, PYTHONHASHSEED 무관).
+실행: python3 ep88_audit.py > audit_out.txt
+
+EP 33(npm 패키징)·EP 36(GHA 워크플로 위생)·EP 84(웹 메타·리다이렉트 187)·EP 87(하드코딩 URL)이
+다룬 축은 기준선으로만 인용하고, 이 스크립트는 배포·릴리스 타깃과 인프라 설정 —
+배포 매니페스트 인벤토리, 노드/러스트/파이썬 버전 핀과 CI 드리프트, 호스팅 헤더·CSP·캐시·라우팅,
+배포·릴리스 트리거, 시크릿 이름·바인딩·환경변수·Tauri capability 경계 — 을 전수로 잰다.
+"""
+import collections
+import json
+import pathlib
+import re
+import subprocess
+import sys
+import tomllib
+
+try:
+    sys.stdout.reconfigure(encoding='utf-8', newline='\n')
+except Exception:
+    pass
+
+HERE = pathlib.Path(__file__).resolve().parent
+ROOT = HERE / 'repos'
+PIN = HERE / 'pinned-repos.txt'
+MEASURED_AT = '?'
+PINNED = {}
+for _line in PIN.read_text(encoding='utf-8').splitlines():
+    _line = _line.strip()
+    if not _line:
+        continue
+    if _line.startswith('#'):
+        if '# measured_at' in _line:
+            MEASURED_AT = _line.split('# measured_at', 1)[1].strip()
+        continue
+    _name, _branch, _sha = _line.split()
+    PINNED[_name] = (_branch, _sha)
+REPOS = sorted(PINNED)
+
+
+# ===== 0) 클론 검증: HEAD=핀 SHA, 작업 트리 청결 =====
+def _git(repo, *args):
+    try:
+        p = subprocess.run(['git', '-C', str(ROOT / repo), *args],
+                           capture_output=True, encoding='utf-8', errors='surrogateescape', timeout=20)
+    except Exception:
+        return None
+    return p.stdout if p.returncode == 0 else None
+
+
+HEAD_BAD = [r for r in REPOS if (_git(r, 'rev-parse', 'HEAD') or '').strip() != PINNED[r][1]]
+STATUS_FAIL = []
+DIRTY = []
+for _r in REPOS:
+    _st = _git(_r, 'status', '--porcelain', '--untracked-files=all')
+    if _st is None:
+        STATUS_FAIL.append(_r)
+    elif _st.strip() != '':
+        DIRTY.append(_r)
+print(f'[SCOPE] repos {len(REPOS)} head_mismatch {len(HEAD_BAD)} status_fail {len(STATUS_FAIL)} dirty {len(DIRTY)} measured_at {MEASURED_AT}')
+
+_LS = {}
+
+
+def tracked_s(repo):
+    if repo not in _LS:
+        out = _git(repo, 'ls-files', '-s', '-z') or ''
+        ent = []
+        for e in out.split('\0'):
+            if not e:
+                continue
+            meta, _, path = e.partition('\t')
+            mode = meta.split()[0] if meta.split() else ''
+            ent.append((mode, path))
+        _LS[repo] = ent
+    return _LS[repo]
+
+
+VENDOR = re.compile(r'(^|/)(dist|coverage|node_modules|target)/|\.min\.js$|(^|/)public/app/assets/')
+LOCK_RX = re.compile(r'(^|/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|Cargo\.lock|uv\.lock)$')
+TRACKED_TOTAL = SUBMOD = VENDOR_N = LOCK_N = 0
+FILES = {}
+for _r in REPOS:
+    fl = []
+    for mode, path in tracked_s(_r):
+        TRACKED_TOTAL += 1
+        if mode == '160000':
+            SUBMOD += 1
+            continue
+        if VENDOR.search(path):
+            VENDOR_N += 1
+            continue
+        if LOCK_RX.search(path):
+            LOCK_N += 1
+            continue
+        fl.append(path)
+    FILES[_r] = fl
+NONV_FILES = sum(len(v) for v in FILES.values())
+print(f'[UNIVERSE] tracked {TRACKED_TOTAL} submodules {SUBMOD} vendor {VENDOR_N} lockfiles {LOCK_N} nonvendor_files {NONV_FILES}')
+print(f'[UNIVERSE] nonvendor_total {TRACKED_TOTAL - VENDOR_N} (files {NONV_FILES} + submodules {SUBMOD})')
+
+_LC = {}
+
+
+def lines_of(repo, rel):
+    key = (repo, rel)
+    if key not in _LC:
+        p = ROOT / repo / rel
+        if not p.is_file():
+            _LC[key] = None
+        else:
+            try:
+                _LC[key] = p.read_text(encoding='utf-8', errors='replace').splitlines()
+            except Exception:
+                _LC[key] = None
+    return _LC[key]
+
+
+def text_of(repo, rel):
+    ls = lines_of(repo, rel)
+    return '\n'.join(ls) if ls is not None else ''
+
+
+def _toml(s):
+    return tomllib.loads(s.lstrip('\ufeff'))
+
+
+def wf_paths(repo):
+    return sorted(f for f in FILES[repo] if f.startswith('.github/workflows/') and f.endswith(('.yml', '.yaml')))
+
+
+# ===== 1) 배포 타깃 인벤토리 =====
+PAT = {
+    'wrangler': re.compile(r'(^|/)wrangler\.(toml|jsonc?)$'),
+    'vercel': re.compile(r'(^|/)vercel\.json$'),
+    'netlify': re.compile(r'(^|/)netlify\.toml$'),
+    'fly': re.compile(r'(^|/)fly\.toml$'),
+    'railway': re.compile(r'(^|/)railway\.json$'),
+    'render': re.compile(r'(^|/)render\.yaml$'),
+    'dockerfile': re.compile(r'(^|/)Dockerfile[^/]*$'),
+    'compose': re.compile(r'(^|/)(docker-)?compose[^/]*\.ya?ml$'),
+    'dockerignore': re.compile(r'(^|/)\.dockerignore$'),
+    'tauri': re.compile(r'(^|/)tauri\.conf\.json5?$'),
+    'pyinstaller': re.compile(r'\.spec$'),
+    'headers': re.compile(r'(^|/)_headers$'),
+    'redirects_file': re.compile(r'(^|/)_redirects$'),
+    'cname': re.compile(r'(^|/)CNAME$'),
+    'nojekyll': re.compile(r'(^|/)\.nojekyll$'),
+    'formula': re.compile(r'(^|/)Formula/[^/]+\.rb$'),
+    'marketplace': re.compile(r'(^|/)marketplace\.json$'),
+}
+
+# npm registry 확인값 (2026-12-28 21:22 KST, registry.npmjs.org — curl 조회).
+# name: (repo, latest, versions, latest_published_utc, provenance_attestation)
+NPM_PUBLISHED = {
+    'damon-agent': ('damon-agent-core', '0.9.0', 7, '2026-11-22T12:05:43Z', True),
+    '@developjik/agent-eye': ('agent-eye', '0.1.0', 2, '2026-11-22T08:49:55Z', False),
+    '@developjik/agent-ball': ('agent-ball', '0.1.1', 3, '2026-12-12T04:21:44Z', False),
+    'agent-ui-guard': ('agent-ui-guard', '0.1.1', 3, '2026-12-12T04:20:43Z', False),
+    '@developjik/agentleak': ('agentleak', '0.1.1', 3, '2026-12-12T04:21:09Z', False),
+    '@developjik/harness-bench': ('harness-bench', '0.1.1', 3, '2026-12-12T04:20:59Z', False),
+    'livesay': ('livesay', '0.1.1', 3, '2026-12-12T04:21:06Z', False),
+    'mcp-dual': ('mcp-dual', '0.1.1', 3, '2026-12-12T04:24:10Z', False),
+    '@developjik/proofshot': ('proofshot', '0.1.1', 3, '2026-12-12T04:20:55Z', False),
+    '@developjik/sqlite-graph-mcp': ('sqlite-graph-mcp', '0.5.0', 5, '2026-11-22T11:06:22Z', False),
+    'streamscope': ('streamscope', '0.1.1', 3, '2026-12-12T04:21:29Z', False),
+}
+# 다른 소유자가 이미 선점한 이름 — 우리 리포 package.json의 name과 충돌(등록은 developjik 아님).
+NPM_COLLISIONS = {
+    'agent-lounge': ('agent-lounge', 'souravbhar', '0.3.0', '2026-09-02T07:33:35Z'),
+    'plugin-builder': ('plugin-tools/plugins/plugin-builder', 'heyjmac', '0.0.0', '2024-04-26T12:37:40Z'),
+}
+
+DEPLOY_MAN = {}
+for _r in REPOS:
+    mand = {k: [] for k in PAT}
+    for f in FILES[_r]:
+        for k, rx in PAT.items():
+            if rx.search(f):
+                mand[k].append(f)
+    DEPLOY_MAN[_r] = mand
+
+NESTED_WF = sorted(f'{r}/{f}' for r in REPOS for f in FILES[r] if '/.github/workflows/' in f and f.endswith(('.yml', '.yaml')))
+WF_META = {}
+for _r in REPOS:
+    for wf in wf_paths(_r):
+        t = text_of(_r, wf)
+        WF_META[(_r, wf)] = {
+            'name': (re.search(r'^name:\s*(.+)$', t, re.M).group(1).strip() if re.search(r'^name:\s*(.+)$', t, re.M) else '?'),
+            'pages': 'actions/deploy-pages' in t,
+            'gh_release': 'softprops/action-gh-release' in t or 'tauri-apps/tauri-action' in t,
+            'npm_publish': bool(re.search(r'\b(?:npm|pnpm|yarn)\s+publish\b', t)),
+            'crates_publish': 'cargo publish' in t,
+            'mcp_publish': 'mcp-publisher publish' in t,
+            'artifact': 'actions/upload-artifact' in t,
+            'profile_assets': 'glaction-github-pages' in t or 'ghaction-github-pages' in t or 'github-profile-3d-contrib' in t,
+        }
+
+PAGES_WF = sorted((r, wf) for (r, wf), m in WF_META.items() if m['pages'])
+RELEASE_PUB_WF = sorted((r, wf) for (r, wf), m in WF_META.items() if m['gh_release'])
+NPM_PUB_WF = sorted((r, wf) for (r, wf), m in WF_META.items() if m['npm_publish'])
+CRATES_PUB_WF = sorted((r, wf) for (r, wf), m in WF_META.items() if m['crates_publish'])
+MCP_PUB_WF = sorted((r, wf) for (r, wf), m in WF_META.items() if m['mcp_publish'])
+PROFILE_WF = sorted((r, wf) for (r, wf), m in WF_META.items() if m['profile_assets'])
+ARTIFACT_ONLY_WF = sorted(
+    (r, wf) for (r, wf), m in WF_META.items()
+    if m['artifact'] and not (m['pages'] or m['gh_release'] or m['npm_publish'] or m['crates_publish'] or m['mcp_publish'])
+    and re.search(r'release|build-v2', wf)
+)
+
+CHANNEL = {}
+for _r in REPOS:
+    ch = []
+    m = DEPLOY_MAN[_r]
+    if m['wrangler']:
+        ch.append('Cloudflare Workers')
+    if m['vercel']:
+        ch.append('Vercel')
+    if m['dockerfile']:
+        ch.append('Docker')
+    if m['render']:
+        ch.append('Render')
+    if m['railway']:
+        ch.append('Railway')
+    if any(r == _r for r, _ in PAGES_WF):
+        ch.append('GitHub Pages')
+    if m['tauri']:
+        ch.append('Tauri 데스크톱')
+    if m['pyinstaller']:
+        ch.append('PyInstaller 패키징')
+    if any(r == _r for r, _ in RELEASE_PUB_WF):
+        ch.append('GitHub Release(워크플로)')
+    if any(r == _r for r, _ in ARTIFACT_ONLY_WF):
+        ch.append('릴리스 아티팩트(워크플로)')
+    if any(repo == _r for repo, *_ in NPM_PUBLISHED.values()):
+        ch.append('npm(레지스트리)')
+    if any(r == _r for r, _ in NPM_PUB_WF):
+        ch.append('npm 자동발행(워크플로)')
+    if any(r == _r for r, _ in CRATES_PUB_WF):
+        ch.append('crates.io(워크플로)')
+    if any(r == _r for r, _ in MCP_PUB_WF):
+        ch.append('MCP Registry')
+    if m['formula']:
+        ch.append('Homebrew 탭')
+    if any(r == _r for r, _ in PROFILE_WF):
+        ch.append('프로필 자산(브랜치/커밋)')
+    if m['marketplace']:
+        ch.append('플러그인 마켓플레이스')
+    CHANNEL[_r] = ch
+    mans = []
+    for k in ('wrangler', 'vercel', 'render', 'railway', 'dockerfile', 'compose', 'tauri', 'pyinstaller', 'formula'):
+        for f in m[k]:
+            mans.append(f'{k}:{f}')
+    print(f'[DEPLOY] {_r} | channels={";".join(ch) if ch else "-"} | manifests={",".join(mans) if mans else "-"}')
+
+CH_COUNT = collections.Counter()
+for _r, ch in CHANNEL.items():
+    for c in ch:
+        CH_COUNT[c] += 1
+print(f'[DEPLOY-SUM] manifest_files wrangler {sum(len(v["wrangler"]) for v in DEPLOY_MAN.values())} vercel {sum(len(v["vercel"]) for v in DEPLOY_MAN.values())} '
+      f'dockerfile {sum(len(v["dockerfile"]) for v in DEPLOY_MAN.values())} compose {sum(len(v["compose"]) for v in DEPLOY_MAN.values())} '
+      f'render {sum(len(v["render"]) for v in DEPLOY_MAN.values())} railway {sum(len(v["railway"]) for v in DEPLOY_MAN.values())} '
+      f'tauri {sum(len(v["tauri"]) for v in DEPLOY_MAN.values())} pyinstaller {sum(len(v["pyinstaller"]) for v in DEPLOY_MAN.values())} '
+      f'netlify {sum(len(v["netlify"]) for v in DEPLOY_MAN.values())} fly {sum(len(v["fly"]) for v in DEPLOY_MAN.values())} '
+      f'headers {sum(len(v["headers"]) for v in DEPLOY_MAN.values())} redirects_file {sum(len(v["redirects_file"]) for v in DEPLOY_MAN.values())} '
+      f'cname {sum(len(v["cname"]) for v in DEPLOY_MAN.values())} nojekyll {sum(len(v["nojekyll"]) for v in DEPLOY_MAN.values())} '
+      f'formula {sum(len(v["formula"]) for v in DEPLOY_MAN.values())} marketplace {sum(len(v["marketplace"]) for v in DEPLOY_MAN.values())}')
+print('[DEPLOY-SUM] channels ' + ' · '.join(f'{k} {v}' for k, v in sorted(CH_COUNT.items(), key=lambda x: (-x[1], x[0]))))
+no_ch = sorted(r for r, ch in CHANNEL.items() if not ch)
+print(f'[DEPLOY-SUM] no_channel {len(no_ch)}: {", ".join(no_ch)}')
+multi = sorted(((len(ch), r) for r, ch in CHANNEL.items() if len(ch) >= 3), reverse=True)
+print('[DEPLOY-SUM] multi(>=3) ' + ', '.join(f'{r}={n}' for n, r in multi))
+for repo, wf in PAGES_WF:
+    print(f'[PAGES-WF] {repo}/{wf}')
+for repo, wf in RELEASE_PUB_WF:
+    print(f'[RELEASE-WF] {repo}/{wf}')
+for repo, wf in ARTIFACT_ONLY_WF:
+    print(f'[ARTIFACT-WF] {repo}/{wf}')
+for name, (repo, latest, nv, dt, att) in sorted(NPM_PUBLISHED.items()):
+    print(f'[NPM] {name} | repo {repo} | latest {latest} | versions {nv} | published {dt} | provenance {att}')
+for name, (repo, owner, latest, dt) in sorted(NPM_COLLISIONS.items()):
+    print(f'[NPM-COLLISION] {name} | repo_path {repo} | npm owner {owner} | latest {latest} | published {dt}')
+
+# package.json 후보: private 미선언(배포 가능 형태) — 테스트 픽스처·fixtures 제외
+PUB_CAND = []
+for _r in REPOS:
+    for f in FILES[_r]:
+        if not (f == 'package.json' or f.endswith('/package.json')):
+            continue
+        if re.search(r'(^|/)(test|tests|fixtures?|__tests__|demo|examples?)/', f):
+            continue
+        try:
+            d = json.loads(text_of(_r, f))
+        except Exception:
+            continue
+        if d.get('private') is not True and d.get('name'):
+            PUB_CAND.append((d.get('name'), _r, f, d.get('version')))
+print(f'[NPM-CAND] private_missing {len(PUB_CAND)} packages in {len({p[1] for p in PUB_CAND})} repos')
+for name, r, f, v in sorted(PUB_CAND):
+    mark = 'ours' if name in NPM_PUBLISHED else ('collision' if name in NPM_COLLISIONS else 'unpublished')
+    print(f'[NPM-CAND] {name}@{v} | {r}/{f} | {mark}')
+
+# ===== 2) 런타임 버전 핀과 드리프트 =====
+NODE_LIT = re.compile(r'node-version:\s*[\'"]?([0-9][0-9A-Za-z.x]*)[\'"]?')
+MATRIX_NODE = re.compile(r'^\s*node:\s*\[([^\]]+)\]', re.M)
+NODE_FILE = re.compile(r'node-version-file:\s*(\S+)')
+
+NODES = {}
+NODE_FILE_USES = []
+for _r in REPOS:
+    per_wf = {}
+    for wf in wf_paths(_r):
+        t = text_of(_r, wf)
+        lits = NODE_LIT.findall(t)
+        mats = []
+        for grp in MATRIX_NODE.findall(t):
+            for tok in grp.split(','):
+                tok = tok.strip().strip('\'"')
+                if re.match(r'^[0-9][0-9A-Za-z.x]*$', tok):
+                    mats.append(tok)
+        if NODE_FILE.search(t):
+            NODE_FILE_USES.append((_r, wf))
+        if lits or mats:
+            per_wf[wf] = (lits, mats)
+    NODES[_r] = per_wf
+
+ENGINES = {}
+NVR = {}
+for _r in REPOS:
+    engs = []
+    for f in FILES[_r]:
+        if not (f == 'package.json' or f.endswith('/package.json')):
+            continue
+        if re.search(r'(^|/)(test|tests|fixtures?|__tests__|demo|examples?)/', f):
+            continue
+        try:
+            d = json.loads(text_of(_r, f))
+        except Exception:
+            continue
+        if 'engines' in d or 'engine' in d:
+            engs.append((f, d.get('engines'), d.get('engine')))
+    ENGINES[_r] = engs
+    nv = [f for f in FILES[_r] if f.endswith(('.nvmrc', '.node-version'))]
+    NVR[_r] = [(f, (lines_of(_r, f) or [''])[0].strip()) for f in nv]
+
+for _r in REPOS:
+    wfs = NODES[_r]
+    if not (wfs or NVR[_r] or ENGINES[_r]):
+        continue
+    parts = []
+    for wf, (lits, mats) in sorted(wfs.items()):
+        vals = []
+        if lits:
+            vals.append('lit:' + ','.join(sorted(set(lits))))
+        if mats:
+            vals.append('matrix:' + ','.join(sorted(set(mats))))
+        parts.append(f'{pathlib.Path(wf).name}({";".join(vals)})')
+    nv = ';'.join(f'{f}={v}' for f, v in NVR[_r]) or '-'
+    en = ';'.join(f'{f}:' + json.dumps(e, ensure_ascii=False) for f, e, e2 in ENGINES[_r]) if ENGINES[_r] else '-'
+    en_typo = ';'.join(f'{f}:engine(typo)=' + json.dumps(e2, ensure_ascii=False) for f, e, e2 in ENGINES[_r] if e is None and e2) if ENGINES[_r] else ''
+    print(f'[NODE] {_r} | nvmrc={nv} | engines={en}' + (f' | {en_typo}' if en_typo else '') + f' | wf={"; ".join(parts)}')
+
+all_lits = collections.Counter()
+for _r, wfs in NODES.items():
+    for wf, (lits, mats) in wfs.items():
+        for v in lits:
+            all_lits[v] += 1
+print('[NODE-SUM] literal tokens ' + ' · '.join(f'{k} {v}' for k, v in sorted(all_lits.items(), key=lambda x: (-x[1], x[0]))))
+print(f'[NODE-SUM] nvmrc_files {sum(len(v) for v in NVR.values())} in {sum(1 for v in NVR.values() if v)} repos; node_version_file_uses {len(NODE_FILE_USES)}')
+print(f'[NODE-SUM] engines_declared {sum(1 for v in ENGINES.values() if any(e for _, e, _ in v))} repos; engine_typo {sum(1 for v in ENGINES.values() if any((not e and e2) for _, e, e2 in v))} repos')
+
+matrix_tokens = collections.Counter()
+for _r, wfs in NODES.items():
+    for wf, (lits, mats) in wfs.items():
+        for v in mats:
+            matrix_tokens[v] += 1
+print('[NODE-SUM] matrix tokens ' + ' · '.join(f'{k} {v}' for k, v in sorted(matrix_tokens.items(), key=lambda x: (-x[1], x[0]))))
+
+COMPAT_WF = [(r, wf) for r in REPOS for wf in wf_paths(r) if 'runtime-node20' in text_of(r, wf)]
+print(f'[NODE-COMPAT] runtime-node20 workflows {len(COMPAT_WF)} in {len({r for r, _ in COMPAT_WF})} repos: ' + ', '.join(f'{r}/{pathlib.Path(wf).name}' for r, wf in COMPAT_WF))
+NODE20 = []
+for _r, wfs in NODES.items():
+    for wf, (lits, mats) in wfs.items():
+        t = text_of(_r, wf)
+        if 'runtime-node20' in t:
+            continue
+        allv = sorted(set(lits) | {m for m in mats if not m.endswith('.x')})
+        hit = [v for v in allv if v.split('.')[0] == '20']
+        if hit:
+            NODE20.append((_r, pathlib.Path(wf).name, ','.join(hit)))
+for n in sorted(NODE20):
+    print(f'[NODE-EOL] {n[0]}/{n[1]} | 20: {n[2]}')
+print(f'[NODE-EOL] workflows_using_20 {len(NODE20)} in {len({n[0] for n in NODE20})} repos')
+
+# 드리프트 후보 (규칙: nvmrc vs 워크플로 리터럴 / 리포 안 워크플로 간 메이저 / engines vs 발행 잡 런타임)
+DRIFT = []
+for _r, wfs in NODES.items():
+    if not NVR[_r]:
+        continue
+    nv_val = NVR[_r][0][1]
+    for wf, (lits, mats) in wfs.items():
+        if 'runtime-node20' in text_of(_r, wf):
+            continue
+        for v in sorted(set(lits)):
+            if v != nv_val:
+                DRIFT.append((_r, pathlib.Path(wf).name, v, f'nvmrc {nv_val}'))
+for _r, wfs in NODES.items():
+    where = collections.defaultdict(set)
+    for wf, (lits, mats) in wfs.items():
+        t = text_of(_r, wf)
+        for v in lits + [m for m in mats if not m.endswith('.x')]:
+            mj = v.split('.')[0]
+            if 'runtime-node20' in t and mj == '20':
+                continue
+            where[mj].add(pathlib.Path(wf).name)
+    if len(where) > 1:
+        DRIFT.append((_r, 'cross-workflow', ','.join(sorted(where)),
+                      '; '.join(f'{k}:{",".join(sorted(v))}' for k, v in sorted(where.items()))))
+for _r, wfs in NODES.items():
+    for f, e, e2 in ENGINES[_r]:
+        node_spec = (e or {}).get('node') if e else None
+        if not node_spec:
+            continue
+        mm = re.match(r'[>=^~]*\s*([0-9]+)', node_spec)
+        floor_major = int(mm.group(1)) if mm else None
+        if not floor_major:
+            continue
+        for wf in wfs:
+            t = text_of(_r, wf)
+            blocks = re.split(r'\n(?=  [A-Za-z0-9_-]+:\s*\n)', t)
+            for blk in blocks:
+                jid = blk.split('\n', 1)[0].strip().rstrip(':')
+                if jid in ('publish-npm', 'publish-crates', 'release', 'publish'):
+                    for v in sorted(set(NODE_LIT.findall(blk))):
+                        if int(v.split('.')[0]) < floor_major:
+                            DRIFT.append((_r, f'{pathlib.Path(wf).name}:{jid}', v, f'{f} engines {node_spec}'))
+
+for d in sorted(set(DRIFT)):
+    print(f'[DRIFT-CAND] {d[0]} | {d[1]} | {d[2]} | {d[3]}')
+print(f'[DRIFT-CAND] total {len(set(DRIFT))}')
+
+# Rust
+RUST = {}
+for _r in REPOS:
+    tcf = [f for f in FILES[_r] if f.endswith('rust-toolchain.toml') or f.endswith('rust-toolchain')]
+    chan = {}
+    for f in tcf:
+        try:
+            d = _toml(text_of(_r, f))
+            chan[f] = d.get('toolchain', {}).get('channel')
+        except Exception:
+            chan[f] = '?'
+    cargos = []
+    for f in FILES[_r]:
+        if not (f == 'Cargo.toml' or f.endswith('/Cargo.toml')):
+            continue
+        try:
+            d = _toml(text_of(_r, f))
+        except Exception:
+            continue
+        pkg = d.get('package', {})
+        if pkg.get('rust-version') or pkg.get('edition'):
+            cargos.append((f, pkg.get('rust-version'), pkg.get('edition')))
+    wf_rust = []
+    for wf in wf_paths(_r):
+        t = text_of(_r, wf)
+        lits = re.findall(r'toolchain:\s*[\'"]?([0-9][0-9.]*)[\'"]?', t)
+        plus = re.findall(r'cargo \+([a-z0-9.]+)', t)
+        dtol = re.findall(r'dtolnay/rust-toolchain@([A-Za-z0-9]+)', t)
+        if lits or plus or dtol:
+            wf_rust.append((pathlib.Path(wf).name, lits, plus, len(dtol)))
+    if tcf or cargos or wf_rust:
+        RUST[_r] = (chan, cargos, wf_rust)
+        cs = ';'.join(f'{f}={c}' for f, c in chan.items()) or '-'
+        cg = ';'.join(f'{f}:rust-version={rv},edition={ed}' for f, rv, ed in cargos) or '-'
+        wr = '; '.join(f'{w}(lit={",".join(l) or "-"},plus={",".join(p) or "-"},dtolnay={n})' for w, l, p, n in wf_rust) or '-'
+        print(f'[RUST] {_r} | toolchain={cs} | cargo={cg} | wf={wr}')
+
+# Python
+PY = {}
+for _r in REPOS:
+    pys = []
+    for f in FILES[_r]:
+        if f.endswith('pyproject.toml'):
+            try:
+                d = _toml(text_of(_r, f))
+                rp = d.get('project', {}).get('requires-python')
+                if rp:
+                    pys.append((f, rp))
+            except Exception:
+                pass
+    wfy = []
+    for wf in wf_paths(_r):
+        t = text_of(_r, wf)
+        vals = re.findall(r'python-version:\s*[\'"]?([0-9.x]+)[\'"]?', t)
+        if vals:
+            wfy.append((pathlib.Path(wf).name, sorted(set(vals))))
+    if pys or wfy:
+        PY[_r] = (pys, wfy)
+        print(f'[PY] {_r} | requires={" ; ".join(f"{f}:{v}" for f, v in pys) or "-"} | wf={"; ".join(f"{w}({','.join(v)})" for w, v in wfy) or "-"}')
+
+# pnpm / packageManager
+PNPM = {}
+for _r in REPOS:
+    pm = []
+    for f in FILES[_r]:
+        if f == 'package.json' or f.endswith('/package.json'):
+            try:
+                d = json.loads(text_of(_r, f))
+            except Exception:
+                continue
+            if d.get('packageManager'):
+                pm.append((f, d.get('packageManager')))
+    wfp = []
+    for wf in wf_paths(_r):
+        ls = lines_of(_r, wf) or []
+        for i, l in enumerate(ls):
+            if 'pnpm/action-setup' in l:
+                ver = None
+                for j in range(i + 1, min(i + 8, len(ls))):
+                    if re.match(r'\s*- ', ls[j]) or ('uses:' in ls[j]):
+                        break
+                    m = re.match(r'\s+version:\s*[\'"]?([0-9][0-9.]*)[\'"]?\s*$', ls[j])
+                    if m:
+                        ver = m.group(1)
+                        break
+                wfp.append((pathlib.Path(wf).name, ver or 'from-packageManager'))
+    if pm or wfp:
+        PNPM[_r] = (pm, wfp)
+        print(f'[PNPM] {_r} | packageManager={",".join(f"{f}:{v}" for f, v in pm) or "-"} | wf={"; ".join(f"{w}({v})" for w, v in wfp)}')
+
+# Docker base images & env
+DOCK = {}
+for _r in REPOS:
+    for f in DEPLOY_MAN[_r]['dockerfile']:
+        ls = lines_of(_r, f) or []
+        froms = [l.strip() for l in ls if l.strip().upper().startswith('FROM ')]
+        expose = [(i + 1, l.strip()) for i, l in enumerate(ls) if l.strip().upper().startswith('EXPOSE ')]
+        envs = []
+        env_vars = []
+        i = 0
+        while i < len(ls):
+            if ls[i].strip().startswith('ENV '):
+                block = ls[i].strip()[4:]
+                start = i + 1
+                while block.rstrip().endswith('\\') and i + 1 < len(ls):
+                    i += 1
+                    block = block.rstrip()[:-1] + ' ' + ls[i].strip()
+                envs.append((start, block))
+                env_vars += re.findall(r'([A-Z_][A-Z0-9_]*)=', block)
+            i += 1
+        users = [(i + 1, l.strip()) for i, l in enumerate(ls) if l.strip().upper().startswith('USER ')]
+        DOCK[(_r, f)] = (froms, expose, envs, users)
+        print(f'[DOCKER] {_r}/{f} | from={";".join(froms)} | expose={";".join(x[1] for x in expose) or "-"} | env={",".join(env_vars) or "-"} | user={";".join(x[1] for x in users) or "-"}')
+
+# ===== 3) 호스팅 헤더·CSP·캐시·라우팅 =====
+for _r in REPOS:
+    for f in DEPLOY_MAN[_r]['vercel']:
+        try:
+            d = json.loads(text_of(_r, f))
+        except Exception:
+            continue
+        rdir = d.get('redirects', [])
+        rw = d.get('rewrites', [])
+        hdr = []
+        for h in d.get('headers', []):
+            for hh in h.get('headers', []):
+                hdr.append(hh.get('key'))
+        crons = d.get('crons', [])
+        funcs = d.get('functions', {})
+        maxd = [v.get('maxDuration') for v in funcs.values() if isinstance(v, dict)]
+        print(f'[VERCEL] {_r}/{f} | framework={d.get("framework")} | git.deploymentEnabled={d.get("git", {}).get("deploymentEnabled", "default(true)")} '
+              f'| redirects={len(rdir)} rewrites={len(rw)} headers={len(d.get("headers", []))}({",".join(hdr) or "-"}) crons={len(crons)} '
+              f'| functions={len(funcs)} maxDuration={",".join(str(x) for x in maxd) or "-"} | cleanUrls={d.get("cleanUrls")} trailingSlash={d.get("trailingSlash")}')
+
+# _headers 블록 파싱
+for _r in REPOS:
+    for f in DEPLOY_MAN[_r]['headers']:
+        t = text_of(_r, f)
+        blocks = [b for b in re.split(r'\n\s*\n', t.strip()) if b.strip()]
+        csp = sum(1 for b in blocks if 'Content-Security-Policy:' in b)
+        keys = collections.Counter()
+        for b in blocks:
+            for l in b.splitlines()[1:]:
+                if ':' in l and not l.strip().startswith('#'):
+                    keys[l.strip().split(':', 1)[0]] += 1
+        print(f'[HEADERS] {_r}/{f} | blocks={len(blocks)} csp_blocks={csp} | keys={"; ".join(f"{k}:{v}" for k, v in sorted(keys.items()))}')
+
+# Workers CSP/보안 헤더 코드 근거
+al = 'agent-lounge'
+csp_defs = []
+hdr_code = collections.Counter()
+for f in FILES[al]:
+    if not f.endswith(('.ts', '.js')):
+        continue
+    if '/test/' in f or f.startswith('test/'):
+        continue
+    for i, l in enumerate(lines_of(al, f) or []):
+        if 'const UI_CSP' in l:
+            csp_defs.append(f'{f}:{i + 1}')
+        for key in ('content-security-policy', 'x-content-type-options', 'referrer-policy', 'x-frame-options', 'cache-control', 'permissions-policy'):
+            if f'"{key}"' in l.lower():
+                hdr_code[key] += 1
+print(f'[WORKER-HEADERS] csp_defs={",".join(csp_defs)} | code_header_keys={"; ".join(f"{k}:{v}" for k, v in sorted(hdr_code.items()))}')
+
+# Tauri CSP·capabilities
+for _r in REPOS:
+    for f in DEPLOY_MAN[_r]['tauri']:
+        try:
+            d = json.loads(text_of(_r, f))
+        except Exception:
+            continue
+        sec = d.get('app', {}).get('security', {})
+        print(f'[TAURI] {_r}/{f} | productName={d.get("productName")} version={d.get("version")} identifier={d.get("identifier")} '
+              f'| csp={json.dumps(sec.get("csp"))} devCsp={json.dumps(sec.get("devCsp"))} | targets={d.get("bundle", {}).get("targets")}')
+    for f in FILES[_r]:
+        if '/capabilities/' in f and f.endswith('.json'):
+            try:
+                d = json.loads(text_of(_r, f))
+            except Exception:
+                continue
+            print(f'[CAPABILITY] {_r}/{f} | windows={d.get("windows")} | permissions={",".join(d.get("permissions", []))}')
+    cmds = 0
+    for f in FILES[_r]:
+        if f.startswith('src-tauri/src/') and f.endswith('.rs'):
+            cmds += text_of(_r, f).count('#[tauri::command]')
+    if DEPLOY_MAN[_r]['tauri']:
+        print(f'[TAURI-CMD] {_r} | commands={cmds}')
+
+# Pages 워크플로 세부
+for repo, wf in PAGES_WF:
+    t = text_of(repo, wf)
+    on_block = t[t.find('on:'):] if 'on:' in t else ''
+    flags = []
+    if 'workflow_dispatch' in on_block.split('jobs:')[0]:
+        flags.append('dispatch')
+    if re.search(r'^\s+schedule:', on_block.split('jobs:')[0], re.M):
+        flags.append('schedule')
+    if re.search(r'^\s+workflow_run:', on_block.split('jobs:')[0], re.M):
+        flags.append('workflow_run')
+    if 'pull_request' in on_block.split('jobs:')[0]:
+        flags.append('pr')
+    if re.search(r'paths:', on_block.split('jobs:')[0]):
+        flags.append('paths')
+    if re.search(r'branches:\s*\[.*main|branches:\s*\n\s+- main', on_block.split('jobs:')[0]):
+        flags.append('main')
+    cancel = re.search(r'cancel-in-progress:\s*(\w+)', t)
+    conf = 'configure-pages' in t
+    hidden = 'include-hidden-files: true' in t
+    envp = 'name: github-pages' in t
+    nodev = sorted(set(re.findall(r'node-version:\s*[\'"]?([0-9][0-9A-Za-z.x]*)[\'"]?', t)))
+    # 잡별 권한: pages: write / id-token: write
+    pagesw = 'pages: write' in t
+    oidc = 'id-token: write' in t
+    print(f'[PAGES] {repo}/{pathlib.Path(wf).name} | on={"+".join(flags)} | cancel={cancel.group(1) if cancel else "-"} | configure-pages={conf} hidden={hidden} '
+          f'| env_github-pages={envp} pages_write={pagesw} id_token={oidc} | node={",".join(nodev) or "-"}')
+
+# ===== 4) 트리거·스케줄·권한 =====
+def parse_on(t):
+    keys = []
+    ls = t.splitlines()
+    idx = None
+    for i, l in enumerate(ls):
+        if l.startswith('on:'):
+            idx = i
+            break
+    if idx is None:
+        return keys
+    rest = ls[idx][3:].strip()
+    if rest:
+        rest = rest.strip('[]')
+        return [x.strip().strip('\'"') for x in rest.split(',') if x.strip()]
+    for l in ls[idx + 1:]:
+        if not l.strip():
+            continue
+        if not l.startswith(' '):
+            break
+        if l.startswith('  ') and not l.startswith('   '):
+            m = re.match(r'\s{2}([A-Za-z_]+):', l)
+            if m:
+                keys.append(m.group(1))
+    return keys
+
+
+TRIG = collections.Counter()
+WF_TRIG = {}
+for (repo, wf), meta in WF_META.items():
+    t = text_of(repo, wf)
+    ks = parse_on(t)
+    WF_TRIG[(repo, wf)] = ks
+    for k in ks:
+        TRIG[k] += 1
+print(f'[WF-NESTED] nested_workflows {len(NESTED_WF)}: ' + ', '.join(NESTED_WF))
+print('[WF] files ' + str(len(WF_META)) + ' in ' + str(len({r for r, _ in WF_META})) + ' repos | ' +
+      ' · '.join(f'{k} {v}' for k, v in sorted(TRIG.items())))
+perms_none = 0
+perms_block = 0
+for (repo, wf), meta in WF_META.items():
+    t = text_of(repo, wf)
+    if re.search(r'^permissions:', t, re.M):
+        perms_block += 1
+    if re.search(r'^permissions:\s*\{\s*\}\s*$', t, re.M):
+        perms_none += 1
+print(f'[WF-PERM] top_level_permissions {perms_block}/{len(WF_META)} | empty_permissions {{}} {perms_none} | id_token_files {sum(1 for r, w in WF_META if "id-token: write" in text_of(r, w))} | pages_write_files {sum(1 for r, w in WF_META if "pages: write" in text_of(r, w))}')
+
+CRONS = []
+for (repo, wf) in sorted(WF_META):
+    for m in re.finditer(r'-\s*cron:\s*[\'"]?([^\'"\n]+)[\'"]?', text_of(repo, wf)):
+        CRONS.append((repo, wf, m.group(1).strip()))
+for repo, wf, c in CRONS:
+    kst = ''
+    parts = c.split()
+    if len(parts) == 5 and parts[0].isdigit() and parts[1].isdigit():
+        kst = f'{(int(parts[1]) + 9) % 24:02d}:{int(parts[0]):02d} KST'
+    print(f'[CRON] {repo}/{pathlib.Path(wf).name} | {c} | {kst}')
+print(f'[CRON-SUM] workflow_crons {len(CRONS)} in {len({r for r, _, _ in CRONS})} repos; plus worker cron wrangler.toml 1, vercel cron 1')
+
+# 릴리스/배포 워크플로 트리거 요약
+REL_SET = sorted(set(RELEASE_PUB_WF + ARTIFACT_ONLY_WF + [x for x in PAGES_WF[:0]]))
+for repo, wf in REL_SET:
+    t = text_of(repo, wf)
+    ks = WF_TRIG[(repo, wf)]
+    tag = bool(re.search(r'tags:\s*(?:\[[^\]]*[\'"]?v\\?\*|\n\s+- [\'"]?v\\?\*)', t))
+    pub = 'gh-release' if 'softprops/action-gh-release' in t else ('tauri-action' if 'tauri-apps/tauri-action' in t else 'artifact-only')
+    nodev = sorted(set(re.findall(r'node-version:\s*[\'"]?([0-9][0-9A-Za-z.x]*)[\'"]?', t)))
+    conc = re.search(r'concurrency:\s*\n\s+group:\s*(.+)\n\s+cancel-in-progress:\s*(\w+)', t)
+    print(f'[REL] {repo}/{pathlib.Path(wf).name} | on={",".join(ks)} | tag_vstar={tag} | publish={pub} | node={",".join(nodev) or "-"} '
+          f'| concurrency={conc.group(1).strip() if conc else "-"}/{conc.group(2) if conc else "-"}')
+
+for repo, wf in sorted(set(NPM_PUB_WF + CRATES_PUB_WF + MCP_PUB_WF + PROFILE_WF + [(r, w) for (r, w), m in WF_META.items() if r == 'developjik.dev' and 'daily-vercel-deploy' in w])):
+    t = text_of(repo, wf)
+    ks = WF_TRIG[(repo, wf)]
+    tag = bool(re.search(r'tags:\s*(?:\[[^\]]*[\'"]?v\\?\*|\n\s+- [\'"]?v\\?\*)', t))
+    print(f'[SPECIAL-WF] {repo}/{pathlib.Path(wf).name} | on={",".join(ks)} | tag_vstar={tag} | dispatch={"workflow_dispatch" in ks}')
+
+# ===== 5) 시크릿 이름·바인딩·환경변수 경계 =====
+SEC = collections.defaultdict(collections.Counter)
+VARS = collections.defaultdict(collections.Counter)
+for (repo, wf), meta in WF_META.items():
+    t = text_of(repo, wf)
+    for m in re.findall(r'secrets\.([A-Za-z0-9_]+)', t):
+        SEC[repo][m] += 1
+    for m in re.findall(r'vars\.([A-Za-z0-9_]+)', t):
+        VARS[repo][m] += 1
+allsec = collections.Counter()
+for r, c in SEC.items():
+    allsec.update(c)
+    print(f'[SECRETS] {r} | ' + ', '.join(f'{k}×{v}' for k, v in sorted(c.items())))
+print(f'[SECRETS-SUM] unique {len(allsec)} ({", ".join(sorted(allsec))}) | repos {len(SEC)} | non_default {len([k for k in allsec if k != "GITHUB_TOKEN"])} names in {len([r for r in SEC if any(k != "GITHUB_TOKEN" for k in SEC[r])])} repos')
+print(f'[VARS-SUM] ' + '; '.join(f'{r}:{",".join(f"{k}×{v}" for k, v in c.items())}' for r, c in VARS.items()) if VARS else '[VARS-SUM] none')
+
+# wrangler.toml (tomllib)
+for _r in REPOS:
+    for f in DEPLOY_MAN[_r]['wrangler']:
+        t = text_of(_r, f)
+        try:
+            d = _toml(t)
+        except Exception as e:
+            print(f'[WRANGLER] {_r}/{f} | parse_error {e}')
+            continue
+        d1 = d.get('d1_databases', [])
+        prev = d.get('previews', {}).get('d1_databases', [])
+        assets = d.get('assets', {})
+        trig = d.get('triggers', {})
+        varsd = d.get('vars', {})
+        flags = d.get('compatibility_flags', [])
+        print(f'[WRANGLER] {_r}/{f} | name={d.get("name")} main={d.get("main")} compatibility_date={d.get("compatibility_date")} flags={flags} '
+              f'| assets={assets.get("directory")}:{assets.get("binding")} | d1={len(d1)} previews_d1={len(prev)} bindings={",".join(x.get("binding", "?") for x in d1 + prev)} '
+              f'| crons={trig.get("crons", [])} | vars={",".join(sorted(varsd))}')
+        print(f'[WRANGLER-D1] prod_db_name={d1[0].get("database_name") if d1 else "-"} prod_id_present={bool(d1 and d1[0].get("database_id"))} '
+              f'preview_db_name={prev[0].get("database_name") if prev else "-"} migrations_dir={d1[0].get("migrations_dir") if d1 else "-"}')
+
+# worker env 참조
+env_names = collections.Counter()
+node_env_names = collections.Counter()
+for f in FILES['agent-lounge']:
+    if not f.endswith(('.ts', '.js')) or '/test/' in f or f.startswith('test/'):
+        continue
+    is_worker = f.startswith('worker/') or f.startswith('core/')
+    is_node = f.startswith('runtime/') or f.startswith('api/') or f.startswith('src/')
+    if is_worker or is_node:
+        for m in re.findall(r'\benv\.([A-Z][A-Z0-9_]+)', text_of('agent-lounge', f)):
+            (env_names if is_worker else node_env_names)[m] += 1
+print('[WORKER-ENV] ' + ' · '.join(f'{k} {v}' for k, v in sorted(env_names.items(), key=lambda x: (-x[1], x[0]))))
+print('[NODE-ENV] ' + ' · '.join(f'{k} {v}' for k, v in sorted(node_env_names.items(), key=lambda x: (-x[1], x[0]))))
+devv = lines_of('agent-lounge', '.dev.vars.example') or []
+print('[DEV-VARS] ' + '; '.join(l.split('=')[0] for l in devv if l.strip() and not l.strip().startswith('#')))
+
+# Docker 인자·포트·노출
+for (repo, f), (froms, expose, envs, users) in DOCK.items():
+    ls = lines_of(repo, f) or []
+    print(f'[DOCKER-DETAIL] {repo}/{f} | expose_lines={",".join(str(x[0]) for x in expose) or "-"} | env_lines={",".join(str(x[0]) for x in envs) or "-"} | user_lines={",".join(str(x[0]) for x in users) or "-"}')
+for _r in ('agent-lounge',):
+    ls = lines_of(_r, 'runtime/node.ts') or []
+    for i, l in enumerate(ls):
+        if 'process.env.PORT' in l:
+            print(f'[DEFAULT-PORT] {_r}/runtime/node.ts:{i + 1} | {l.strip()}')
+
+# 블로그 라우팅: vercel.json vs astro.config.mjs
+_v = json.loads(text_of('developjik.dev', 'vercel.json'))
+_vsrc = sorted(r.get('source', '') for r in _v.get('redirects', []))
+_am = text_of('developjik.dev', 'astro.config.mjs')
+_m = re.search(r'redirects:\s*\{(.*?)\n  \}', _am, re.S)
+_apairs = re.findall(r"'([^']+)':\s*'([^']+)'", _m.group(1)) if _m else []
+_asrc = sorted(k for k, _ in _apairs)
+print(f'[ROUTING] blog vercel_redirects {len(_vsrc)} astro_redirects {len(_asrc)} source_sets_equal {_vsrc == _asrc} '
+      f'| astro_config_has_headers={"headers" in _am} | vercel_headers={len(_v.get("headers", []))}')
+
+# npm 요약
+_dates = collections.Counter(dt[:10] for *_, dt, _a in NPM_PUBLISHED.values())
+print(f'[NPM-SUM] packages {len(NPM_PUBLISHED)} repos {len({v[0] for v in NPM_PUBLISHED.values()})} '
+      f'versions {sum(v[2] for v in NPM_PUBLISHED.values())} provenance {sum(1 for v in NPM_PUBLISHED.values() if v[4])} '
+      f'dates {dict(sorted(_dates.items()))}')
+
+# ===== 6) EVIDENCE / POS / CAND / CHECK =====
+EV = [
+    ('P1', 'developjik.dev/vercel.json', 4, '"deploymentEnabled": false'),
+    ('P1', 'developjik.dev/.github/workflows/daily-vercel-deploy.yml', 10, "cron: '30 19 * * *'"),
+    ('P1', 'developjik.dev/.github/workflows/daily-vercel-deploy.yml', 31, 'if [ -z "${VERCEL_DEPLOY_HOOK_URL:-}" ]; then'),
+    ('P1', 'developjik.dev/.github/workflows/daily-vercel-deploy.yml', 32, '시크릿이 없어 배포를 건너뜁니다'),
+    ('P1', 'developjik.dev/.github/workflows/daily-vercel-deploy.yml', 45, 'exit 0'),
+    ('P1', 'developjik.dev/.github/workflows/daily-vercel-deploy.yml', 26, 'secrets.VERCEL_DEPLOY_HOOK_URL'),
+    ('P1', 'developjik.dev/.github/workflows/daily-vercel-deploy.yml', 11, 'workflow_dispatch:'),
+    ('P1', 'developjik.dev/vercel.json', 7, '"buildCommand": "pnpm build"'),
+    ('P1', 'developjik.dev/astro.config.mjs', 9, "site: 'https://developjik-nextra-blog.vercel.app'"),
+    ('P1', 'developjik.dev/vercel.json', 12, '"redirects": ['),
+    ('P1', 'developjik.dev/.github/workflows/ci.yml', 19, 'node-version: 22'),
+    ('P1', 'developjik.dev/package.json', 5, '"packageManager": "pnpm@10.26.1"'),
+    ('deploy', 'agent-lounge/wrangler.toml', 14, 'name = "agent-common-room"'),
+    ('deploy', 'agent-lounge/wrangler.toml', 16, 'compatibility_date = "2026-11-24"'),
+    ('deploy', 'agent-lounge/wrangler.toml', 20, 'directory = "./public"'),
+    ('deploy', 'agent-lounge/wrangler.toml', 21, 'binding = "ASSETS"'),
+    ('deploy', 'agent-lounge/wrangler.toml', 24, 'binding = "DB"'),
+    ('deploy', 'agent-lounge/wrangler.toml', 36, 'database_name = "agent-common-room-preview"'),
+    ('deploy', 'agent-lounge/wrangler.toml', 42, 'crons = ["0 * * * *"]'),
+    ('deploy', 'agent-lounge/wrangler.toml', 48, 'ACR_WORKER_NAME'),
+    ('routing', 'agent-lounge/vercel.json', 5, '"maxDuration": 60'),
+    ('routing', 'agent-lounge/vercel.json', 6, '"includeFiles": "public/**"'),
+    ('routing', 'agent-lounge/vercel.json', 9, '"rewrites": ['),
+    ('routing', 'agent-lounge/vercel.json', 24, 'X-Content-Type-Options'),
+    ('routing', 'agent-lounge/vercel.json', 30, '"schedule": "0 3 * * *"'),
+    ('routing', 'agent-lounge/public/_headers', 2, 'Content-Security-Policy:'),
+    ('routing', 'agent-lounge/public/_headers', 6, 'Cache-Control: no-store'),
+    ('routing', 'agent-lounge/public/_headers', 26, 'Cache-Control: public, max-age=3600'),
+    ('routing', 'agent-lounge/public/_headers', 30, 'Cache-Control: public, max-age=86400'),
+    ('P2', 'agent-lounge/Dockerfile', 13, 'FROM node:22-bookworm-slim AS run'),
+    ('P2', 'agent-lounge/Dockerfile', 15, 'ENV NODE_ENV=production'),
+    ('P2', 'agent-lounge/Dockerfile', 25, 'EXPOSE 8080'),
+    ('P2', 'agent-lounge/Dockerfile', 26, 'CMD ["node", "dist/src/server.js"]'),
+    ('P2', 'agent-lounge/runtime/node.ts', 290, 'ACR_PORT ?? 8787'),
+    ('routing', 'agent-lounge/core/http.ts', 83, 'const UI_CSP ='),
+    ('routing', 'agent-lounge/core/http.ts', 98, '"content-security-policy": UI_CSP,'),
+    ('routing', 'agent-lounge/core/http.ts', 99, 'x-content-type-options'),
+    ('routing', 'agent-lounge/core/http.ts', 101, 'x-frame-options'),
+    ('routing', 'agent-lounge/core/http.ts', 102, 'cache-control'),
+    ('P3', 'agent-lounge/core/schema.ts', 585, 'export const SCHEMA_VERSION = 8;'),
+    ('P3', 'agent-lounge/DEPLOY-CLOUDFLARE.md', 20, 'v5(계정·워크스페이스·멀티룸)'),
+    ('P3', 'agent-lounge/DEPLOY-CLOUDFLARE.md', 35, 'schema_version: 5'),
+    ('P3', 'agent-lounge/DEPLOY-CLOUDFLARE.md', 38, '`schema_version` 이 `5` 인지'),
+    ('P3', 'agent-lounge/package.json', 2, '"name": "agent-lounge"'),
+    ('P3', 'agent-lounge/package.json', 3, '"version": "0.2.0"'),
+    ('P3', 'agent-lounge/package.json', 16, '"node": ">=22.13"'),
+    ('deploy', 'agent-lounge/railway.json', 9, '"healthcheckPath": "/healthz"'),
+    ('정당', 'agent-lounge/render.yaml', 2, 'Free Postgres는 생성 30일 뒤 만료'),
+    ('정당', 'agent-lounge/render.yaml', 31, 'ACR_BOOTSTRAP'),
+    ('정당', 'agent-lounge/DEPLOY.md', 42, '무료 플랜 Cron은 **1일 1회**'),
+    ('오탐', 'agent-lounge/DEPLOY.md', 44, 'CSP와 함께 서빙'),
+    ('정당', 'agent-lounge/DEPLOY.md', 76, '레거시 Config-as-Code'),
+    ('bind', 'agent-lounge/worker/index.ts', 40, 'new D1Db(env.DB)'),
+    ('bind', 'agent-lounge/worker/index.ts', 33, 'checkAdminKey(env.ACR_ADMIN_KEY'),
+    ('bind', 'agent-lounge/worker/index.ts', 80, 'async scheduled'),
+    ('bind', 'agent-lounge/.dev.vars.example', 4, 'ACR_ADMIN_KEY='),
+    ('P2', 'cairn/.github/workflows/release.yml', 16, 'toolchain: "1.99.1"'),
+    ('P2', 'cairn/.github/workflows/release.yml', 19, 'upload-artifact@v4'),
+    ('P2', 'cairn/.github/workflows/release.yml', 39, 'upload-artifact@v4'),
+    ('P2', 'cairn/.github/workflows/release.yml', 58, 'upload-artifact@v4'),
+    ('P3', 'damon-agent-core/.github/workflows/ci.yml', 318, 'node-version: "20"'),
+    ('P3', 'damon-agent-core/.github/workflows/ci.yml', 322, 'npm publish --access public --provenance'),
+    ('P3', 'damon-agent-core/.github/workflows/ci.yml', 348, 'cargo publish'),
+    ('P3', 'damon-agent-core/npm/package.json', 23, '"node": ">=22"'),
+    ('정당', 'damon-agent-core/.github/workflows/ci.yml', 207, 'HOMEBREW_TAP_TOKEN is not registered'),
+    ('정당', 'damon-agent-core/.github/workflows/ci.yml', 243, 'MINISIGN_SECRET_KEY is not registered'),
+    ('정당', 'damon-agent-core/src/relay_deploy/Dockerfile', 5, 'COPY damon-relay /usr/local/bin/damon-relay'),
+    ('정당', 'damon-agent-core/src/relay_deploy/docker-compose.yml', 8, '"8080:8080"'),
+    ('정당', 'damon-agent-core/src/relay_deploy/README.md', 30, 'cp damon-relay .'),
+    ('P3', 'ksponco-goldentime/.github/workflows/check.yml', 13, 'node-version: 22'),
+    ('P3', 'ksponco-goldentime/.github/workflows/deploy.yml', 34, 'node-version: 20'),
+    ('P3', 'ksponco-goldentime/.github/workflows/refresh-history.yml', 27, 'node-version: 20'),
+    ('정당', 'ksponco-goldentime/.github/workflows/deploy.yml', 28, 'workflow_run'),
+    ('P3', 'sqlite-graph-mcp/.github/workflows/release.yml', 23, 'node-version: 20.x'),
+    ('P3', 'sqlite-graph-mcp/.github/workflows/release.yml', 29, 'softprops/action-gh-release'),
+    ('P3', 'sqlite-graph-mcp/.github/workflows/publish-mcp.yml', 3, 'The npm package itself is published'),
+    ('P3', 'sqlite-graph-mcp/.github/workflows/publish-mcp.yml', 60, 'npm view @developjik/sqlite-graph-mcp'),
+    ('정당', 'sqlite-graph-mcp/.github/workflows/ci.yml', 60, 'runtime-node20:'),
+    ('P3', 'livesay/.github/workflows/deploy-demo.yml', 26, 'node-version: 22'),
+    ('정당', 'agent-ui-guard/.github/workflows/streamscope-chaos.yml', 16, "node-version: '22.18.0'"),
+    ('정당', 'agent-ui-guard/.nvmrc', 1, '22.12.0'),
+    ('정당', 'streamscope/.nvmrc', 1, '22.18.0'),
+    ('P3', 'assignment-map/.github/workflows/ci.yml', 14, 'node-version: 20'),
+    ('P3', 'assignment-map/.github/workflows/deploy.yml', 28, 'node-version: 20'),
+    ('P3', 'skelekit/.github/workflows/ci.yml', 22, 'node-version: 20'),
+    ('P3', 'skelekit/.github/workflows/deploy.yml', 26, 'node-version: 20'),
+    ('P3', 'confluence-export-desktop/src-tauri/Cargo.toml', 7, 'rust-version = "1.94"'),
+    ('P3', 'confluence-export-desktop/.github/workflows/build-v2.yml', 25, 'dtolnay/rust-toolchain@39008827'),
+    ('P3', 'confluence-export-desktop/.github/workflows/converter-tests.yml', 22, 'cargo +stable install cargo-llvm-cov'),
+    ('P3', 'confluence-export-desktop/.github/workflows/build-v2.yml', 49, 'upload-artifact'),
+    ('P3', 'confluence-export-desktop/.github/workflows/build-v2.yml', 73, 'upload-artifact'),
+    ('P3', 'confluence-export-desktop/src-tauri/tauri.conf.json', 5, '"version": "2.0.0"'),
+    ('P3', 'confluence-export-desktop/src-tauri/tauri.conf.json', 25, '"csp": null'),
+    ('P3', 'confluence-studio/docs/ci.workflow.yml', 31, '949feb2413d6458794dcd2491c4babbbce0c15c1'),
+    ('P3', 'confluence-studio/.github/workflows/ci.yml', 31, '8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce'),
+    ('P3', 'confluence-studio/docs/release.workflow.yml', 82, '949feb2413d6458794dcd2491c4babbbce0c15c1'),
+    ('P3', 'confluence-studio/docs/deploy-demo.workflow.yml', 40, '949feb2413d6458794dcd2491c4babbbce0c15c1'),
+    ('P3', 'confluence-studio/.github/workflows/ci.yml', 29, 'version: 10'),
+    ('P3', 'confluence-studio/.github/workflows/ci.yml', 68, 'dtolnay/rust-toolchain@39008827'),
+    ('P3', 'confluence-studio/src-tauri/tauri.conf.json', 23, '"csp": null'),
+    ('오탐', 'plugin-tools/plugins/plugin-builder/.github/workflows/test.yml', 1, 'name: test'),
+    ('정당', 'Classy/package.json', 7, '"node": "14.6.0"'),
+]
+
+POS = [
+    ('cairn toolchain 일치', 'cairn/rust-toolchain.toml', 2, 'channel = "1.99.1"'),
+    ('damon MSRV 락스텝', 'damon-agent-core/.github/workflows/ci.yml', 43, 'Declared MSRV matches the pinned toolchain'),
+    ('damon npm provenance', 'damon-agent-core/.github/workflows/ci.yml', 322, 'npm publish --access public --provenance'),
+    ('studio 태그↔버전 preflight', 'confluence-studio/.github/workflows/release.yml', 44, 'tag must match src-tauri/tauri.conf.json version'),
+    ('studio draft 릴리스', 'confluence-studio/.github/workflows/release.yml', 121, 'releaseDraft: true'),
+    ('sqlite OIDC MCP 게시', 'sqlite-graph-mcp/.github/workflows/publish-mcp.yml', 19, 'id-token: write'),
+    ('sqlite cosign 검증', 'sqlite-graph-mcp/.github/workflows/publish-mcp.yml', 46, 'certificate-identity'),
+    ('notify Node24 통일', 'notify-action-hub/package.json', 16, '"node": ">=24"'),
+    ('spec pnpm 고정 일치', 'spec-studio/.github/workflows/ci.yml', 19, 'version: 9.15.4'),
+    ('streamscope .nvmrc=CI', 'streamscope/.github/workflows/ci.yml', 63, "'22.18.0'"),
+    ('agent-ball .nvmrc=engines', 'agent-ball/package.json', 9, '">=22.12.0"'),
+]
+
+CANDS = [
+    ('P1', 'developjik.dev', '블로그 배포 파이프라인 정지 — 자동 배포 꺼짐 + 훅 시크릿 빈 값으로 예약 6/6 스킵, 라이브 RSS 169 vs 리포 208(39편 미배포)', ['developjik.dev/vercel.json:4', 'developjik.dev/.github/workflows/daily-vercel-deploy.yml:31', 'developjik.dev/.github/workflows/daily-vercel-deploy.yml:32', 'developjik.dev/.github/workflows/daily-vercel-deploy.yml:45']),
+    ('P2', 'agent-lounge', 'Dockerfile EXPOSE 8080 ↔ 서버 기본 포트 8787 불일치 — PORT 주입 플랫폼(Railway·Render)에서만 동작', ['agent-lounge/Dockerfile:25', 'agent-lounge/runtime/node.ts:290', 'agent-lounge/Dockerfile:15']),
+    ('P2', 'cairn', '릴리스 워크플로 3/3 실패 — macOS 잡이 스텝 0개로 15분 뒤 cancelled, 워크플로는 Release를 만들지 않고 아티팩트만 올림(릴리스 7개 수동)', ['cairn/.github/workflows/release.yml:19', 'cairn/.github/workflows/release.yml:39', 'cairn/.github/workflows/release.yml:58']),
+    ('P3', 'damon-agent-core', 'publish-npm 잡 Node 20 ↔ npm/package.json engines >=22 드리프트', ['damon-agent-core/.github/workflows/ci.yml:318', 'damon-agent-core/npm/package.json:23']),
+    ('P3', 'ksponco-goldentime', 'PR 검사 Node 22 ↔ 배포·데이터 워크플로 Node 20 (리포 안 두 메이저, engines 없음)', ['ksponco-goldentime/.github/workflows/check.yml:13', 'ksponco-goldentime/.github/workflows/deploy.yml:34', 'ksponco-goldentime/.github/workflows/refresh-history.yml:27']),
+    ('P3', 'assignment-map·skelekit', '전 워크플로가 EOL Node 20(2026-04-30 종료) + engines 미선언', ['assignment-map/.github/workflows/ci.yml:14', 'assignment-map/.github/workflows/deploy.yml:28', 'skelekit/.github/workflows/ci.yml:22', 'skelekit/.github/workflows/deploy.yml:26']),
+    ('P3', '.nvmrc 11리포', '.nvmrc 11개를 읽는 워크플로 0개(node-version-file 0) + livesay deploy 22·sqlite release 20.x가 .nvmrc와 불일치', ['livesay/.nvmrc:1', 'livesay/.github/workflows/deploy-demo.yml:26', 'sqlite-graph-mcp/.nvmrc:1', 'sqlite-graph-mcp/.github/workflows/release.yml:23']),
+    ('P3', 'confluence-export-desktop·confluence-studio', 'Tauri 2 리포 Rust 고정 없음 — export는 rust-version 1.94만 선언, CI는 stable float; studio는 선언·툴체인 0', ['confluence-export-desktop/src-tauri/Cargo.toml:7', 'confluence-export-desktop/.github/workflows/build-v2.yml:25', 'confluence-export-desktop/.github/workflows/converter-tests.yml:22', 'confluence-studio/.github/workflows/ci.yml:68']),
+    ('P3', 'confluence-studio', 'docs/*.workflow.yml 사본 3개가 실제 워크플로와 어긋남 (setup-node SHA 949feb ↔ 8fccf)', ['confluence-studio/docs/ci.workflow.yml:31', 'confluence-studio/.github/workflows/ci.yml:31', 'confluence-studio/docs/release.workflow.yml:82', 'confluence-studio/docs/deploy-demo.workflow.yml:40']),
+    ('P3', 'agent-lounge', 'DEPLOY-CLOUDFLARE.md 스키마 버전 v5 만료 — 코드 SCHEMA_VERSION 8·라이브 schema_version 8, README만 v8로 갱신', ['agent-lounge/DEPLOY-CLOUDFLARE.md:20', 'agent-lounge/DEPLOY-CLOUDFLARE.md:35', 'agent-lounge/DEPLOY-CLOUDFLARE.md:38', 'agent-lounge/core/schema.ts:585']),
+    ('P3', '17개 리포', 'npm private 미선언 25패키지 중 이름 충돌 2개(agent-lounge@0.2.0 ↔ souravbhar 0.3.0, plugin-builder@0.8.1 ↔ heyjmac 0.0.0)', ['agent-lounge/package.json:2', 'agent-lounge/package.json:3', 'plugin-tools/plugins/plugin-builder/package.json:2']),
+    ('P3', 'Tauri 2곳', 'Tauri CSP null 2/2 — local webview XSS 시 IPC(dialog/opener)로 이어질 수 있음', ['confluence-export-desktop/src-tauri/tauri.conf.json:25', 'confluence-studio/src-tauri/tauri.conf.json:23']),
+    ('P3', 'Docker 2곳', 'Dockerfile 둘 다 USER 없이 root 실행', ['agent-lounge/Dockerfile:13', 'damon-agent-core/src/relay_deploy/Dockerfile:4']),
+    ('P3', 'confluence-export-desktop', '같은 태그 v0.1.0에 draft+published 릴리스 중복(2026-05-05), 앱 버전은 2.0.0인데 v2 릴리스 없음 — build-v2는 14/30일 아티팩트만', ['confluence-export-desktop/src-tauri/tauri.conf.json:5', 'confluence-export-desktop/.github/workflows/build-v2.yml:49', 'confluence-export-desktop/.github/workflows/build-v2.yml:73']),
+    ('P3', 'sqlite-graph-mcp', 'Release 워크플로 태그 실행 0회(추가가 v0.5.0 릴리스 1분 뒤) + npm 발행은 수동 전제', ['sqlite-graph-mcp/.github/workflows/release.yml:29', 'sqlite-graph-mcp/.github/workflows/publish-mcp.yml:3', 'sqlite-graph-mcp/.github/workflows/publish-mcp.yml:60']),
+    ('P3', 'developjik.dev', 'vercel.json headers 0 — 라이브 블로그 응답에 CSP·X-Content-Type-Options·X-Frame-Options 없음(HSTS·ACAO *만)', ['developjik.dev/vercel.json:12']),
+    ('P3', 'confluence-studio', '워크플로에만 pnpm 10 고정, packageManager 없음', ['confluence-studio/.github/workflows/ci.yml:29']),
+    ('정당', 'agent-lounge', 'Vercel Cron 하루 1회 + 요청 시 10분 lazy 정리 — 무료 플랜 한도에 맞춘 문서화된 설계', ['agent-lounge/vercel.json:30', 'agent-lounge/DEPLOY.md:42']),
+    ('정당', 'agent-lounge', 'Railway legacy railway.json은 시작 명령·헬스체크 문서 역할 — DEPLOY.md에 명시', ['agent-lounge/DEPLOY.md:76', 'agent-lounge/railway.json:9']),
+    ('정당', 'agent-lounge', 'Render 무료 Postgres 30일 만료·15분 유휴 sleep 경고를 blueprint 주석에 명시', ['agent-lounge/render.yaml:2']),
+    ('정당', 'sqlite-graph-mcp', 'release.yml Node 20.x·CI runtime-node20 20.19.0 — engines >=20.0.0 하한을 실제로 시험하는 호환 다리', ['sqlite-graph-mcp/.github/workflows/ci.yml:60', 'sqlite-graph-mcp/package.json:21']),
+    ('정당', 'agent-ui-guard', 'streamscope-chaos.yml Node 22.18.0 — streamscope .nvmrc를 따라간 통합 테스트', ['agent-ui-guard/.github/workflows/streamscope-chaos.yml:16', 'streamscope/.nvmrc:1']),
+    ('정당', 'damon-agent-core', 'SHA256SUMS 무서명(v0.9.0 .minisig 없음) — MINISIGN_SECRET_KEY 미등록 시 경고 후 무서명 게시하는 선택 서명 설계', ['damon-agent-core/.github/workflows/ci.yml:243']),
+    ('정당', 'damon-agent-core', 'relay Dockerfile은 prebuilt 바이너리 COPY — README에 바이너리를 Dockerfile 옆에 두는 절차 명시', ['damon-agent-core/src/relay_deploy/Dockerfile:1', 'damon-agent-core/src/relay_deploy/README.md:30']),
+    ('정당', 'GitHub Pages 11곳', 'Pages 정적 응답에 CSP·XFO·XCTO 없음 — GitHub Pages는 커스텀 헤더 미지원(플랫폼 한계)', ['assignment-map/.github/workflows/deploy.yml:82']),
+    ('정당', 'ksponco-goldentime', '데이터 워크플로 완료마다(커밋 없어도) workflow_run 배포 — 주석에 재귀 방지·동일 결과 의도 명시(누적 683회)', ['ksponco-goldentime/.github/workflows/deploy.yml:28', 'ksponco-goldentime/.github/workflows/deploy.yml:9']),
+    ('정당', 'Classy', '아카이브 리포의 engine(단수) 키·Node 14.6.0 — 2021년 부트캠프 유물, 수정 불요', ['Classy/package.json:6', 'Classy/package.json:7']),
+    ('정당', 'notify-action-hub', 'notify-on-* 7개 package.json private 미선언 — GitHub Action은 git으로 소비, npm 발행 대상 아님', ['notify-action-hub/package.json:16']),
+    ('정당', 'developjik', '프로필 자산은 커밋(3D 잔디)·output 브랜치(snake)로 배포 — 별도 호스팅 없음', ['developjik/.github/workflows/3d-contrib.yml:19', 'developjik/.github/workflows/snake.yml:30']),
+    ('정당', 'confluence-studio', '태그↔tauri.conf.json 버전 preflight + draft 릴리스 — 오발행 방지 설계(2/2 성공)', ['confluence-studio/.github/workflows/release.yml:44', 'confluence-studio/.github/workflows/release.yml:121']),
+    ('오탐', 'agent-lounge', 'Vercel headers에 CSP 없음 — CSP는 핸들러가 응답마다 설정(core/http.ts UI_CSP), 라이브 Workers에서도 확인', ['agent-lounge/core/http.ts:83', 'agent-lounge/core/http.ts:98', 'agent-lounge/DEPLOY.md:44']),
+    ('오탐', 'Pages 4곳', 'configure-pages 없는 Pages 워크플로 4곳(assignment-map·export·skelekit·spec-studio) — 정상 배포 중', ['assignment-map/.github/workflows/deploy.yml:82', 'confluence-export-desktop/.github/workflows/pages.yml:53', 'skelekit/.github/workflows/deploy.yml:107', 'spec-studio/.github/workflows/deploy-pages.yml:56']),
+    ('오탐', 'damon-chat-desk', 'docs/deploy.workflow.yml ↔ 실제 deploy.yml 차이는 주석뿐(기능 동일)', ['damon-chat-desk/docs/deploy.workflow.yml:1', 'damon-chat-desk/.github/workflows/deploy.yml:1']),
+    ('오탐', 'plugin-tools', 'plugin-builder 안 중첩 .github/workflows/test.yml은 GitHub이 실행하지 않지만 플러그인 번들에 포함된 스캐폴드 예시', ['plugin-tools/plugins/plugin-builder/.github/workflows/test.yml:1']),
+]
+
+
+def verify(spec, ln, needle):
+    r, _, rel = spec.partition('/')
+    ls = lines_of(r, rel)
+    ok = ls is not None and isinstance(ln, int) and 0 < ln <= len(ls) and needle in ls[ln - 1]
+    return ok
+
+
+EV_BAD = []
+for label, spec, ln, needle in EV:
+    ok = verify(spec, ln, needle)
+    if not ok:
+        EV_BAD.append((label, spec, ln, needle))
+    print(f'[EVIDENCE] {label} | {spec}:{ln}' + ('' if ok else '  <-- BAD'))
+print(f'[EVIDENCE] {len(EV) - len(EV_BAD)}/{len(EV)} matched | bad {len(EV_BAD)}')
+for b in EV_BAD:
+    print(f'[EVIDENCE-BAD] {b}')
+
+POS_BAD = []
+for label, spec, ln, needle in POS:
+    ok = verify(spec, ln, needle)
+    if not ok:
+        POS_BAD.append((label, spec, ln, needle))
+    print(f'[POS] {label} | {spec}:{ln}' + ('' if ok else '  <-- BAD'))
+print(f'[POS] {len(POS) - len(POS_BAD)}/{len(POS)} matched | bad {len(POS_BAD)}')
+for b in POS_BAD:
+    print(f'[POS-BAD] {b}')
+
+CAND_BAD = []
+GRADES = collections.Counter(c[0] for c in CANDS)
+for i, (grade, repo, title, cites) in enumerate(CANDS, 1):
+    okc = []
+    for cs in cites:
+        r, _, rest = cs.partition('/')
+        path, _, ln = rest.rpartition(':')
+        ls = lines_of(r, path)
+        ok = ls is not None and ln.isdigit() and 0 < int(ln) <= len(ls)
+        if not ok:
+            CAND_BAD.append(cs)
+        okc.append(cs + ('' if ok else ' <-- BAD'))
+    print(f'[CAND] #{i:02d} {grade} | {repo} | {title} | cites {len(cites)}: ' + ', '.join(okc))
+print(f'[CAND] total {len(CANDS)} = P1 {GRADES["P1"]} · P2 {GRADES["P2"]} · P3 {GRADES["P3"]} · 정당 {GRADES["정당"]} · 오탐 {GRADES["오탐"]} | bad {len(CAND_BAD)}')
+
+CHECKS = []
+
+
+def check(name, ok):
+    CHECKS.append((name, bool(ok)))
+
+
+check('scope.pin', len(PINNED) == 30 and not HEAD_BAD and not STATUS_FAIL and not DIRTY and MEASURED_AT == '2026-12-28 21:14 KST')
+check('scope.universe', TRACKED_TOTAL == 3040 and SUBMOD == 16 and VENDOR_N == 217 and LOCK_N == 36 and NONV_FILES == 2771)
+check('deploy.manifest', sum(len(v['wrangler']) for v in DEPLOY_MAN.values()) == 1
+      and sum(len(v['vercel']) for v in DEPLOY_MAN.values()) == 2
+      and sum(len(v['dockerfile']) for v in DEPLOY_MAN.values()) == 2
+      and sum(len(v['compose']) for v in DEPLOY_MAN.values()) == 1
+      and sum(len(v['render']) for v in DEPLOY_MAN.values()) == 1
+      and sum(len(v['railway']) for v in DEPLOY_MAN.values()) == 1
+      and sum(len(v['tauri']) for v in DEPLOY_MAN.values()) == 2
+      and sum(len(v['pyinstaller']) for v in DEPLOY_MAN.values()) == 2
+      and sum(len(v['netlify']) for v in DEPLOY_MAN.values()) == 0
+      and sum(len(v['fly']) for v in DEPLOY_MAN.values()) == 0
+      and sum(len(v['headers']) for v in DEPLOY_MAN.values()) == 1
+      and sum(len(v['cname']) for v in DEPLOY_MAN.values()) == 0
+      and sum(len(v['nojekyll']) for v in DEPLOY_MAN.values()) == 0
+      and sum(len(v['formula']) for v in DEPLOY_MAN.values()) == 1
+      and sum(len(v['marketplace']) for v in DEPLOY_MAN.values()) == 9)
+check('deploy.channels', sum(CH_COUNT.values()) == 44 and len(CH_COUNT) == 17 and CH_COUNT['GitHub Pages'] == 11
+      and CH_COUNT['npm(레지스트리)'] == 11 and CH_COUNT['GitHub Release(워크플로)'] == 3 and CH_COUNT['Docker'] == 2
+      and CH_COUNT['Tauri 데스크톱'] == 2 and CH_COUNT['Vercel'] == 2 and CH_COUNT['Cloudflare Workers'] == 1
+      and len(no_ch) == 4 and no_ch == ['Classy', 'ballroom', 'developjik-bootcamp-archives', 'developjik-examy-archives']
+      and len(multi) == 5)
+check('deploy.pages', len(PAGES_WF) == 11 and len(RELEASE_PUB_WF) == 3 and len(ARTIFACT_ONLY_WF) == 2
+      and len(NPM_PUB_WF) == 1 and len(CRATES_PUB_WF) == 1 and len(MCP_PUB_WF) == 1 and len(PROFILE_WF) == 2)
+check('npm.registry', len(NPM_PUBLISHED) == 11 and sum(v[2] for v in NPM_PUBLISHED.values()) == 38
+      and sum(1 for v in NPM_PUBLISHED.values() if v[4]) == 1
+      and sum(1 for v in NPM_PUBLISHED.values() if v[3][:10] == '2026-12-12') == 8
+      and sum(1 for v in NPM_PUBLISHED.values() if v[3][:10] == '2026-11-22') == 3
+      and len(NPM_COLLISIONS) == 2 and len(PUB_CAND) == 25 and len({p[1] for p in PUB_CAND}) == 17)
+check('node.pins', sum(len(v) for v in NVR.values()) == 11 and sum(1 for v in NVR.values() if v) == 11
+      and NODE_FILE_USES == [] and sum(1 for v in ENGINES.values() if any(e for _, e, _ in v)) == 16
+      and sum(1 for v in ENGINES.values() if any((not e and e2) for _, e, e2 in v)) == 1
+      and all_lits['22.12.0'] == 14 and all_lits['20'] == 13 and all_lits['20.19.0'] == 7
+      and all_lits['22.18.0'] == 3 and all_lits['24'] == 3 and all_lits['20.x'] == 1 and all_lits['22'] == 20)
+check('node.drift', len(set(DRIFT)) == 7 and len(NODE20) == 14 and len({n[0] for n in NODE20}) == 5
+      and len(COMPAT_WF) == 9)
+check('rust.pins', len(RUST) == 4 and RUST['cairn'][0]['rust-toolchain.toml'] == '1.99.1'
+      and RUST['damon-agent-core'][0]['rust-toolchain.toml'] == '1.95.0'
+      and not RUST['confluence-export-desktop'][0] and not RUST['confluence-studio'][0])
+check('py.pins', len(PY) == 3 and PY['damon-agent-core'][0][0][1] == '>=3.11' and PY['confluence-export-desktop'][0][0][1] == '>=3.11')
+check('pnpm.pins', len(PNPM) == 4 and PNPM['spec-studio'][0][0][1] == 'pnpm@9.15.4'
+      and PNPM['agent-ball'][0][0][1] == 'pnpm@10.26.1' and PNPM['developjik.dev'][0][0][1] == 'pnpm@10.26.1'
+      and not PNPM['confluence-studio'][0])
+check('routing.vercel', len(json.loads(text_of('agent-lounge', 'vercel.json'))['rewrites']) == 9
+      and len(json.loads(text_of('developjik.dev', 'vercel.json'))['redirects']) == 187
+      and len(_vsrc) == 187 and len(_asrc) == 187 and _vsrc == _asrc
+      and len(json.loads(text_of('developjik.dev', 'vercel.json')).get('headers', [])) == 0
+      and json.loads(text_of('developjik.dev', 'vercel.json'))['git']['deploymentEnabled'] is False)
+check('routing.headers', len(csp_defs) == 1 and csp_defs[0] == 'core/http.ts:83'
+      and 'content-security-policy' in hdr_code and hdr_code['content-security-policy'] == 4
+      and hdr_code['x-content-type-options'] == 7 and hdr_code['x-frame-options'] == 3)
+check('routing.tauri', sum(1 for r in ('confluence-export-desktop', 'confluence-studio') if json.loads(text_of(r, 'src-tauri/tauri.conf.json'))['app']['security']['csp'] is None) == 2)
+check('wf.count', len(WF_META) == 59 and len({r for r, _ in WF_META}) == 25 and len(NESTED_WF) == 1
+      and TRIG['workflow_dispatch'] == 32 and TRIG['schedule'] == 7 and TRIG['workflow_run'] == 1)
+check('wf.perms', perms_block == 55 and perms_none == 1
+      and sum(1 for r, w in WF_META if 'id-token: write' in text_of(r, w)) == 13
+      and sum(1 for r, w in WF_META if 'pages: write' in text_of(r, w)) == 11)
+check('crons', len(CRONS) == 7 and len({r for r, _, _ in CRONS}) == 4)
+check('secrets', len(allsec) == 10 and len(allsec) - 1 == 9 and len(SEC) == 8
+      and len([r for r in SEC if any(k != 'GITHUB_TOKEN' for k in SEC[r])]) == 4
+      and dict(VARS['ksponco-goldentime']) == {'PARKING_API_URL': 1})
+check('bindings', len(env_names) == 10 and 'DB' in env_names and 'ACR_ADMIN_KEY' in env_names
+      and len(env_names) == 10 and devv[3] == 'ACR_ADMIN_KEY=')
+check('evidence', len(EV_BAD) == 0 and len(EV) == 102)
+check('pos', len(POS_BAD) == 0 and len(POS) == 11)
+check('cands', len(CAND_BAD) == 0 and len(CANDS) == 34 and GRADES['P1'] == 1 and GRADES['P2'] == 2 and GRADES['P3'] == 14
+      and GRADES['정당'] == 13 and GRADES['오탐'] == 4)
+print()
+print(f'[CHECK] {sum(1 for _, ok in CHECKS if ok)}/{len(CHECKS)} True')
+for n, ok in CHECKS:
+    if not ok:
+        print(f'[CHECK-FAIL] {n}')
+```
+
+## 3. 배포 타깃 인벤토리 — 44채널·26리포, 매니페스트 26파일
+
+파일 이름으로 배포 매니페스트를 찾고, 워크플로 스텝(`deploy-pages`·`action-gh-release`·`tauri-action`·`npm publish`·`cargo publish`·`mcp-publisher publish`·`ghaction-github-pages`)으로 채널을 붙였습니다. 결과는 **44개 채널 인스턴스 / 26개 리포**이고 무배포는 4곳(`Classy`·`ballroom`·`developjik-bootcamp-archives`·`developjik-examy-archives`)입니다.
+
+| 채널 | 리포 수 | 리포 / 근거 |
+| --- | ---: | --- |
+| GitHub Pages | **11** | assignment-map, confluence-export-desktop, confluence-studio, damon-agent-core, damon-chat-desk, ksponco-goldentime, livesay, notify-action-hub, proofshot, skelekit, spec-studio — `actions/deploy-pages` 워크플로 11개 |
+| npm (레지스트리 검증) | **11** | agent-ball, agent-eye, agent-ui-guard, agentleak, damon-agent-core, harness-bench, livesay, mcp-dual, proofshot, sqlite-graph-mcp, streamscope — 11패키지·38버전 |
+| GitHub Release (워크플로) | 3 | confluence-studio(`tauri-action`) · damon-agent-core · sqlite-graph-mcp(`action-gh-release` 2) |
+| Docker | 2 | agent-lounge · damon-agent-core(relay) — `Dockerfile` 2 + `docker-compose.yml` 1 |
+| Tauri 데스크톱 | 2 | confluence-export-desktop · confluence-studio — `tauri.conf.json` 2 |
+| Vercel | 2 | agent-lounge · developjik.dev — `vercel.json` 2 |
+| 릴리스 아티팩트 (워크플로) | 2 | cairn · confluence-export-desktop — `upload-artifact`만, Release 생성 없음 |
+| 플러그인 마켓플레이스 | 2 | plugin(3) · plugin-tools(6) — `marketplace.json` 9 |
+| Cloudflare Workers | 1 | agent-lounge — `wrangler.toml` 1 · D1 2 · ASSETS |
+| Render · Railway | 1 · 1 | agent-lounge — `render.yaml` 1(웹+Postgres) · `railway.json` 1 |
+| Homebrew 탭 | 1 | homebrew-tap — `Formula/damon.rb` 1 |
+| MCP Registry | 1 | sqlite-graph-mcp — `publish-mcp.yml`(OIDC) |
+| PyInstaller | 1 | confluence-export-desktop — `.spec` 2(CLI·데스크톱) |
+| crates.io · npm 자동발행 (워크플로) | 1 · 1 | damon-agent-core — ci.yml 태그 잡 `cargo publish`·`npm publish --provenance` |
+| 프로필 자산 | 1 | developjik — 3D 잔디 커밋 + snake `output` 브랜치 |
+
+매니페스트 파일: `wrangler.toml` **1** · `vercel.json` **2** · `Dockerfile` **2** · `docker-compose.yml` **1** · `render.yaml` **1** · `railway.json` **1** · `tauri.conf.json` **2** · PyInstaller `.spec` **2** · `_headers` **1** · `_redirects` **0** · `CNAME` **0** · `.nojekyll` **0** · formula **1** · `marketplace.json` **9** · `netlify.toml` **0** · `fly.toml` **0**. `.dockerignore` 1개(`agent-lounge`)가 `.dev.vars`를 제외합니다(`agent-lounge/.dockerignore:6`).
+
+| 리포 | 채널 | 특징 |
+| --- | --- | --- |
+| Classy | — | 아카이브, 매니페스트 0 |
+| agent-ball · agent-eye · agent-ui-guard · agentleak · harness-bench · mcp-dual · streamscope | npm | 각 1패키지(0.1.0/0.1.1, 3버전, 12-12 8개 중) |
+| agent-lounge | Workers·Vercel·Docker·Render·Railway | 4플랫폼 동일 코어 + `vercel.json` + `_headers` |
+| assignment-map | Pages | `deploy.yml` paths+dispatch, `web/dist` |
+| ballroom | — | 매니페스트 0, npm 미발행 |
+| cairn | 릴리스 아티팩트 | `release.yml` macOS/linux/windows, Release 생성 없음 |
+| confluence-export-desktop | Pages·Tauri·PyInstaller·빌드 아티팩트 | `pages.yml` + Tauri 2.0.0 + `.spec` 2 + `build-v2.yml` |
+| confluence-studio | Pages·Tauri·GH Release | `deploy-demo.yml` + `release.yml` draft + Tauri 0.1.0 |
+| damon-agent-core | Docker·Pages·GH Release·npm·npm 자동·crates.io | relay Docker + `pages.yml` + ci 태그 잡 3개 |
+| damon-chat-desk | Pages | `deploy.yml` PWA `dist` |
+| developjik | 프로필 자산 | 3D 잔디 커밋 · snake `output` 브랜치 |
+| developjik-bootcamp-archives · developjik-examy-archives | — | 서브모듈 아카이브 |
+| developjik.dev | Vercel | `vercel.json`(astro, redirects 187, auto-deploy off) + Daily Deploy Hook |
+| homebrew-tap | Homebrew 탭 | `Formula/damon.rb` 0.9.0 |
+| ksponco-goldentime | Pages | `deploy.yml` push + `workflow_run` + dispatch |
+| livesay · proofshot | Pages·npm | `deploy-demo.yml` + 각 1패키지 |
+| notify-action-hub | Pages | `deploy-pages.yml` — `site/**` |
+| plugin · plugin-tools | 플러그인 마켓플레이스 | `marketplace.json` 3 · 6 |
+| skelekit | Pages | `deploy.yml` 두 앱 `_site` 조립 |
+| spec-studio | Pages | `deploy-pages.yml` `VITE_BASE=/spec-studio/` |
+| sqlite-graph-mcp | GH Release·npm·MCP Registry | `release.yml` + `publish-mcp.yml` + npm 0.5.0 |
+
+**다중 타깃**은 `damon-agent-core` **6채널**(태그 `v*` 하나로 GH Release 5타깃 바이너리 + `damon.rb` + `SHA256SUMS`, npm `damon-agent` provenance, crates.io `damon-core`, `pages.yml` `sites/**` — `npm/package.json:2` 이름과 Cargo 패키지명 `damon-core`가 다름), `agent-lounge` **5채널**(같은 `core/`를 Workers+D1 `wrangler.toml:14`, Vercel `vercel.json:9` rewrites 9 → `api/index.ts`, Render `render.yaml`, Railway `railway.json`, Docker `Dockerfile:2`·`:13`), `confluence-export-desktop` 4, `sqlite-graph-mcp` 3, `confluence-studio` 3입니다.
+
+### 3.1 npm — 11패키지·38버전, 자동 발행은 1개
+
+`registry.npmjs.org` 기준 우리 소유 패키지는 **11개 / 11리포**, 발행 버전 합계 **38개**, provenance attestation은 `damon-agent` 0.9.0 **1개**뿐입니다. 발행일은 2026-11-22 3개(`@developjik/agent-eye` 0.1.0·`@developjik/sqlite-graph-mcp` 0.5.0·`damon-agent` 0.9.0)와 2026-12-12 8개(04:20–04:24 UTC, 13:20–13:24 KST)입니다. 최신은 `agent-eye` 0.1.0(2버전)·`sqlite-graph-mcp` 0.5.0(5버전)·`damon-agent` 0.9.0(7버전)이고 나머지 8개는 0.1.1(3버전)입니다.
+
+CI 워크플로가 발행하는 것은 `damon-agent` 하나뿐입니다(`damon-agent-core/.github/workflows/ci.yml:322` `npm publish --access public --provenance`, `id-token: write`로 Sigstore provenance). 나머지 10개는 `prepublishOnly` 스크립트만 걸고 유지자 머신에서 손으로 발행합니다 — `sqlite-graph-mcp/.github/workflows/publish-mcp.yml:3` 주석이 "npm 패키지 자체는 유지자 머신에서 따로 발행된다"고 명시합니다.
+
+이름 충돌이 2건 있습니다. `agent-lounge/package.json:2`의 `agent-lounge`@0.2.0(`:3`)은 npm에서 다른 유지자 **souravbhar**의 패키지(0.3.0, 2026-09-02)로 이미 등록돼 있고, `plugin-tools/plugins/plugin-builder/package.json:2`의 `plugin-builder`@0.8.1은 **heyjmac**의 0.0.0(2024-04-26)입니다. 둘 다 `private`가 없어 실수로 `npm publish`하면 소유권 오류(403)로 끝나지만 여지는 남습니다. `private` 미선언 package.json은 **25개 / 17리포**(우리 11·충돌 2·미발행 12 — `ballroom`, `notify-on-*` 7개 액션, `Classy`의 `project`, `skelekit` 3개)입니다.
+
+### 3.2 Releases — 21개·96자산, 워크플로 8·수동 13
+
+GitHub Releases는 **7개 리포에 21개**(draft 1)·자산 **96개**이고, 태그는 8개 리포 22개(릴리스 없는 태그 2: notify `v2`, sqlite `v0.3.0`)입니다.
+
+| 리포 | Releases · 자산 | 최신 | 만든 주체 |
+| --- | ---: | --- | --- |
+| damon-agent-core | 7 · 67 | v0.9.0(2026-11-22, 12자산·162.0MB) | 워크플로 7(ci.yml 태그 잡) |
+| cairn | 7 · 20 | v0.6.1(2026-12-27, 4자산·33.3MB) | 수동 7(워크플로는 아티팩트만·3/3 실패) |
+| confluence-export-desktop | 2 · 2 | v0.1.0(2026-05-05) — **draft+published 중복** | 수동 2 |
+| confluence-studio | 1 · 6 | v0.1.0(2026-11-18 생성·11-22 공개, 27.0MB) | 워크플로 1(`release.yml`) |
+| sqlite-graph-mcp | 2 · 0 | v0.5.0(2026-11-23) | 수동 2(워크플로 태그 실행 0) |
+| skelekit | 1 · 1 | `demo-video-v1`(2026-11-20, 3.7MB mp4) | 수동 1 |
+| spec-studio | 1 · 0 | v0.1.0(2026-11-22) | 수동 1 |
+
+`cairn` v0.1.0은 이름이 `Knowledge Studio v0.1.0`·자산이 `ks-0.1.0-*.tar.gz`이고 v0.5.0은 prerelease입니다. `damon-agent-core`는 v0.9.0에 `.sha256` 사이드카 5개·`SHA256SUMS`·`damon.rb`를 담았습니다(무서명). **워크플로가 만든 것은 8/21(38.1%)뿐**이고 13개는 수동입니다.
+
+## 4. 런타임 버전 핀과 드리프트 — `.nvmrc` 11개를 읽는 워크플로 0개
+
+| 리포 | `.nvmrc` | `engines.node` | CI·배포 Node |
+| --- | --- | --- | --- |
+| agent-ball | 22.12.0 | >=22.12.0 | ci 22.12.0, 22.x |
+| agent-eye · agent-ui-guard · agentleak · harness-bench · mcp-dual · proofshot | 22.12.0 | >=20 | ci 22.12.0, 22.x + 호환 20.19.0 (ui-guard chaos 22.18.0) |
+| agent-lounge | — | >=22.13 | ci 22 |
+| assignment-map | — | — | 5워크플로 전부 **20** |
+| ballroom | 22 | >=22 | ci 22 |
+| confluence-export-desktop · confluence-studio · damon-chat-desk | — | — | 22 |
+| damon-agent-core | — | npm >=22 | ci 22 · **publish-npm 20** |
+| developjik.dev | — | — | ci 22 |
+| ksponco-goldentime | — | — | check·recent-check **22** / deploy·refresh·aggregate **20** / trend 20·22 |
+| livesay | 22.12.0 | >=20 | ci 22.12.0+20.19.0 · **deploy-demo 22** |
+| notify-action-hub | — | >=24 (8매니페스트) | validate 24 |
+| plugin-tools | — | >=20 (3매니페스트) | ci 22 |
+| skelekit | — | — | ci·deploy **20** |
+| spec-studio | — | >=22.14 | ci·deploy 22 |
+| sqlite-graph-mcp | 22.12.0 | >=20.0.0 | ci 22.12.0+20.19.0 · **release 20.x** |
+| streamscope | 22.18.0 | >=20 | ci 22.18.0, 22.x |
+| Classy | — | `engine`(단수) 14.6.0 | — |
+
+워크플로 Node 리터럴 토큰 **61**(`22` 20·`22.12.0` 14·`20` 13·`20.19.0` 7·`22.18.0` 3·`24` 3·`20.x` 1)과 매트릭스 토큰 **23**(`22.x` 10·`22.12.0` 9·`22` 2·`20` 1·`22.18.0` 1)입니다. `.nvmrc`는 11파일(22.12.0 9·22 1·22.18.0 1)인데 **`node-version-file`로 읽는 워크플로는 0개**입니다. 그 결과 드리프트 후보 **7건**이 나옵니다.
+
+```
+DRIFT-CAND 7
+agent-ui-guard  streamscope-chaos.yml  22.18.0  nvmrc 22.12.0             → 정당 (streamscope 미러)
+damon-agent-core ci.yml:publish-npm    20       engines >=22              → P3
+damon-agent-core cross-workflow        20,22    ci.yml 양쪽               → P3 (같은 원인)
+ksponco-goldentime cross-workflow      20,22    check 22 ↔ deploy·data 20 → P3
+livesay         deploy-demo.yml        22       nvmrc 22.12.0             → P3
+sqlite-graph-mcp cross-workflow        20,22    release 20.x ↔ ci 22      → 정당 (engines >=20 하한)
+sqlite-graph-mcp release.yml           20.x     nvmrc 22.12.0             → 정당 (같은 원인)
+```
+
+`ksponco-goldentime`은 PR 검사가 `check.yml:13`에서 22인데 배포(`deploy.yml:34`)·수집(`refresh-history.yml:27`)은 20입니다. `damon-agent-core`는 npm 테스트가 `ci.yml:61` 22인데 발행 잡만 `ci.yml:318` `node-version: "20"`이고 `npm/package.json:23` `">=22"`와 어긋납니다. `livesay`는 `.nvmrc:1` 22.12.0인데 `deploy-demo.yml:26`은 22만 씁니다. 반대로 `sqlite-graph-mcp`의 `release.yml:23` 20.x·`ci.yml:73` 20.19.0 다리는 `package.json:21` `engines >=20.0.0` 하한 테스트라 정당이고, `agent-ui-guard`의 `streamscope-chaos.yml:16` 22.18.0도 `streamscope/.nvmrc:1` 미러라 정당입니다.
+
+**Node 20 EOL**(2026-04-30, nodejs/Release)을 따로 세면, 호환 다리 `runtime-node20` 9워크플로/9리포를 빼고 Node 20을 주 런타임으로 쓰는 워크플로가 **14개 / 5리포**입니다 — `assignment-map` 5(`ci.yml:14`·`deploy.yml:28` 등), `ksponco-goldentime` 5, `skelekit` 2(`ci.yml:22`·`deploy.yml:26`), `damon-agent-core` publish-npm 1, `sqlite-graph-mcp` release 1. 세 리포는 `engines`도 없습니다.
+
+**Rust 4리포**: `cairn`은 `rust-toolchain.toml:2` 1.99.1이 CI·release와 일치(`ci.yml:14`), `damon-agent-core`는 1.95.0·MSRV 1.95(`Cargo.toml:5`)를 CI가 락스텝 검사(`ci.yml:43`)합니다. 반면 Tauri 2리포는 핀 툴체인이 없고 `stable`이 떠다닙니다 — `confluence-export-desktop`은 `rust-version = "1.94"`만 선언(`src-tauri/Cargo.toml:7`)하고 `build-v2.yml:25`·`converter-tests.yml:22`가 stable, `confluence-studio`는 `ci.yml:68` stable뿐입니다. **Python 3리포**(export·damon `>=3.11`, CI 3.12/3.13), **pnpm 4리포**(agent-ball·developjik.dev packageManager 일치 `developjik.dev/package.json:5`, spec 9.15.4 `ci.yml:19`, studio는 `ci.yml:29` 10만 고정·packageManager 없음), **Docker 2리포**(`agent-lounge` node:22 2단계·ENV 4 `Dockerfile:15`·`EXPOSE 8080` `:25`, `damon` relay debian·prebuilt COPY `Dockerfile:5`·`EXPOSE 8080` `:7`·compose `8080:8080` `:8`, 둘 다 USER 없음)입니다.
+
+## 5. 호스팅 헤더·CSP·캐시·라우팅 — 정적과 라이브를 같이 쟀습니다
+
+### 5.1 agent-lounge — 4플랫폼에서 같은 보안 정책을 응답 단위로
+
+| 경로 | 설정 | CSP | 기타 헤더 | 캐시 |
+| --- | --- | --- | --- | --- |
+| Workers 정적 `public/` | `public/_headers` 5블록 | 블록 3(`/`, `/join-assets/*`, `/app/*`) | XCTO 5·Referrer 3·XFO 3·Content-Type 1 | `no-store` 3 · manifest 3600(`:26`) · icons 86400(`:30`) |
+| Workers·Node·Vercel 함수 | `core/http.ts` `UI_CSP`(`:83`) | 응답 4곳(`:98`) | XCTO 7·Referrer 4·XFO 3·Cache-Control 8 | JSON·HTML `no-store` |
+| Vercel 설정 | `vercel.json` headers 1블록 | 핸들러가 검 | X-Content-Type-Options·Referrer-Policy·X-Frame-Options(`:24`) | — |
+| Vercel 라우팅 | rewrites 9(`:9`) | — | functions 1(maxDuration 60 `:5`, `includeFiles: public/**` `:6`), cron 1(`0 3 * * *` `:30`) | — |
+
+CSP 문자열은 한 벌입니다: `default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`. `_headers` 3블록과 `core/http.ts:83` `UI_CSP`가 같은 값이고, "vercel.json에 CSP가 없다"는 지적은 오탐입니다(§8 오탐 1) — Vercel에서도 `api/index.ts` → `core/http.ts` `assetResponse`가 CSP를 붙입니다(`agent-lounge/DEPLOY.md:44`).
+
+라이브(2026-12-28 21:21 KST): workers.dev `/` **200** + CSP·`x-content-type-options: nosniff`·`referrer-policy: no-referrer`·`x-frame-options: DENY`·`cache-control: no-store`·`cf-cache-status: HIT`. `/api/setup` **200** JSON `admin_key_configured: true`·`bootstrap_allowed: false`·`schema_version: 8`·`runtime: "cloudflare"` — 코드 `SCHEMA_VERSION = 8`(`core/schema.ts:585`)과 일치합니다. `/healthz` 200(JSON API라 CSP·XFO 없음). 그런데 `DEPLOY-CLOUDFLARE.md`는 아직 세 곳에서 v5(`schema_version: 5`)를 말합니다(`:20`·`:35`·`:38`), README만 v8(`README.md:160`)입니다(P3).
+
+### 5.2 developjik.dev — 리다이렉트 187은 일치, 헤더는 0
+
+블로그 `vercel.json`은 ASTRO 정적 빌드(`buildCommand: pnpm build` `:7`, `cleanUrls: true`, `trailingSlash: false`)이고 `git.deploymentEnabled: false`(`:4`)로 푸시 자동 배포를 껐습니다. redirects **187**개는 `astro.config.mjs` redirects **187**개와 소스 집합이 같고(`source_sets_equal True`), `headers`는 **0개**(`:12` 이후)입니다. 라이브 블로그 응답은 `server: Vercel`·HSTS preload·`access-control-allow-origin: *`·`cache-control: public, max-age=0, must-revalidate`뿐이고 **CSP·X-Content-Type-Options·X-Frame-Options가 없습니다**. 이 응답의 `last-modified: Mon, 21 Dec 2026 23:02:57 GMT`(12-22 08:02 KST)와 `rss.xml` 169개가 곧 P1의 증거입니다(§6.6).
+
+### 5.3 GitHub Pages 11곳 — 라이브 200/200, 헤더는 HSTS뿐
+
+11개 Pages 리포는 모두 `build_type: workflow`·`environment: github-pages`·`pages: write`·`id-token: write`이고 라이브 URL 11곳 모두 **HTTP 200**입니다. 응답 헤더는 `server: GitHub.com`과 HSTS(`max-age=31556952`)뿐 — GitHub Pages는 커스텀 헤더를 지원하지 않습니다(정당). 추적 중인 `CNAME`·`.nojekyll`은 0개이고 `confluence-studio`만 워크플로에서 `touch dist/.nojekyll`(`deploy-demo.yml:63`)·`include-hidden-files: true`(`:69`)를 씁니다. `configure-pages` 7/11(미사용 4: assignment-map·confluence-export-desktop·skelekit·spec-studio), `include-hidden-files` 7/11, `cancel-in-progress` true 6·false 5, 트리거는 전부 dispatch+push main에 5개 `paths:` 필터, `ksponco-goldentime`만 `workflow_run`(`deploy.yml:9`) 추가. Node는 20이 3곳(assignment-map·ksponco·skelekit), 22가 5곳, 정적만 올리는 3곳은 없음입니다.
+
+### 5.4 Tauri 2곳 — CSP `null`, capability는 메인 창 3–4권한
+
+`confluence-export-desktop`(Confluence Export Desktop 2.0.0, `tauri.conf.json:5`)과 `confluence-studio`(0.1.0, `:4`) 모두 **CSP `null`**(export `:25`, studio `:23`)입니다. capability 2개는 `windows: ["main"]`만 허용하고 권한은 export 4(`core:default`·`core:event:default`·`dialog:default`·`opener:default`, `capabilities/default.json:5`·`:10`), studio 3(`core:default`·`opener:default`·`dialog:default`)입니다. fs·shell·http 플러그인은 없고, 커스텀 커맨드는 **15 + 24 = 39**개가 `invoke_handler`에서 열립니다. CSP가 `null`이면 로컬 UI XSS가 `opener`·`dialog`·39개 커맨드에 그대로 닿습니다(P3).
+
+## 6. 배포·릴리스 트리거 vs 실제 운영 상태
+
+### 6.1 워크플로 지형 — 59파일, 트리거·권한·크론
+
+루트 워크플로 **59개 / 25리포**(+중첩 1 `plugin-tools/plugins/plugin-builder/.github/workflows/test.yml`), 트리거 push **45**·PR **35**·`workflow_dispatch` **32**·schedule **7**·`workflow_run` **1**입니다. 최상위 `permissions` 55/59, `permissions: {}` 1(`daily-vercel-deploy.yml`), `id-token: write` **13파일**(Pages 11 + `publish-mcp` + `damon` publish-npm), `pages: write` **11파일**. 스케줄은 7워크플로/4리포(`assignment-map` fetch 03:40·news 03:30·watchdog 04:30 KST, `developjik.dev` daily 04:30, `developjik` 3d 09:30·snake 09:00, `ksponco` 7·37분 매시) + Worker 매시(`wrangler.toml:42`) + Vercel `0 3 * * *`(`vercel.json:30`) = **9개**입니다.
+
+### 6.2 Pages 배포 이력 — 979회, 성공 929
+
+| 리포 | 전체 | 성공 | 실패 | 취소 | 스킵 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ksponco-goldentime | **683** | 665 | 11 | 4 | 3 |
+| assignment-map | 150 | 146 | 3 | 1 | 0 |
+| spec-studio | 34 | 29 | 1 | 4 | 0 |
+| confluence-studio | 30 | 24 | 0 | 6 | 0 |
+| damon-chat-desk | 21 | 19 | 0 | 2 | 0 |
+| confluence-export-desktop | 17 | 11 | 0 | 6 | 0 |
+| livesay · skelekit | 14 · 14 | 12 · 11 | 2 · 0 | 0 · 3 | 0 · 0 |
+| damon-agent-core | 7 | 4 | 3 | 0 | 0 |
+| proofshot · notify-action-hub | 5 · 4 | 5 · 3 | 0 · 1 | 0 | 0 |
+| **합** | **979** | **929** | **21** | **26** | **3** |
+
+`ksponco-goldentime`가 683회인 것은 30분 주기 데이터 워크플로가 끝날 때마다 `workflow_run`으로 배포가 깨어나기 때문입니다 — 커밋이 없어도 도는 것은 주석에 의도로 적혀 있습니다(`deploy.yml:28` 성공 조건, `:9` `workflow_run:`). 취소 26건은 Pages `concurrency: cancel-in-progress: true`가 새 푸시로 이전 배포를 끊은 결과입니다.
+
+### 6.3 릴리스 워크플로 실행 이력 — 성공보다 실패가 먼저 보입니다
+
+| 리포 / 워크플로 | 전체 | 성공 | 실패 | 취소 | 메모 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| cairn `Build release archives` | **3** | 0 | **3** | 0 | macOS 잡 3/3 스텝 0개로 15분 뒤 cancelled, windows/linux 성공 |
+| confluence-export-desktop `Build v2 (Rust + Tauri)` | 97 | 56 | 13 | 28 | PR·push·태그마다 빌드, 산출은 14/30일 아티팩트 |
+| confluence-studio `release` | 2 | **2** | 0 | 0 | preflight 버전 검사 후 draft 릴리스(2/2) |
+| damon-agent-core `ci` | 214 | — | — | — | 태그 실행 32회(성공 **7**·실패 24·취소 1), v0.9.0 #146 성공 |
+| sqlite-graph-mcp `Release` | 2 | 0 | 2 | 0 | **태그 실행 0회** — 두 실행 모두 PR 브랜치 푸시 |
+| sqlite-graph-mcp `Publish to MCP Registry` | 5 | 3 | 2 | 0 | v0.3.0·v0.5.0 각 1실패 후 재실행 성공 |
+| developjik `3d contrib` · `snake` | 104 · 121 | 104 · 119 | 0 · 2 | 0 | 프로필 자산 |
+
+### 6.4 cairn — 태그마다 3/3 실패, macOS 잡 스텝 0개
+
+`cairn` 릴리스 워크플로 3회(`workflow_dispatch` #1, v0.6.0 #2, v0.6.1 #3)가 **모두 실패**했습니다. 세 실행 모두 `linux`·`windows`는 1–2분 만에 성공했고 **`macos` 잡은 스텝 0개인 채로 15분 00–01초 뒤 `cancelled`로 끝났습니다**(러너 미배정으로 보임 — 10:18:58→10:33:59, 11:35:58→11:50:58, 13:09:37→13:24:38). 게다가 이 워크플로는 `actions/upload-artifact`만 하고 GitHub Release를 만드는 스텝이 없습니다(`cairn/.github/workflows/release.yml:19`·`:39`·`:58` — 여기서는 `–` 대신 `·`로 줄임). 실제 Releases 7개는 워크플로 밖에서 수동으로 만든 것이고, 태그와 `crates/cairn-cli/Cargo.toml:3` 버전(0.6.1)을 비교하는 preflight도 없습니다.
+
+### 6.5 confluence-export-desktop·sqlite-graph-mcp — 릴리스 경계의 두 구멍
+
+`confluence-export-desktop`의 `build-v2.yml`은 태그 `v*`에서도 돌지만 Windows NSIS(`:48`→`:49`)와 macOS `.app`(`:72`→`:73`)을 **아티팩트로만** 올립니다(30일/14일 보관). Releases 2개는 2026-05-05 수동 생성한 v0.1.0(`Setup-0.1.0.exe` 49.5MB)과 **같은 태그의 draft**(windows zip 68.4MB, 03:46 UTC)이고, 앱 버전은 이미 `tauri.conf.json:5` **2.0.0**인데 v2 릴리스는 없습니다.
+
+`sqlite-graph-mcp`의 `release.yml`은 `softprops/action-gh-release`(`:29`)로 태그마다 Release를 만들도록 쓰였지만, 워크플로 추가(2026-11-23 01:44:35 UTC, 커밋 `32f4b4e`; YAML 수정 `d2e3392` 01:51:52)가 마지막 태그 `v0.5.0` Release 공개(01:43:19 UTC)보다 **1분 뒤**입니다. 그래서 Release 워크플로 실행 2회는 모두 PR 브랜치(`devin/1795398226-version-sync-release`) 실패이고 태그 실행은 **0회**, 기존 v0.4.0(11-22)·v0.5.0(11-23)은 수동(자산 0)입니다. npm도 수동 전제(`publish-mcp.yml:3`)라 태그 → npm → MCP Registry 중간에 사람이 서 있습니다. 반면 `publish-mcp.yml`은 cosign 검증(`:46`)·OIDC(`:19`)·npm 전파 대기 30회(`:60`)로 알맹이는 잘 짜여 있고, 5회 중 2회 실패 후 재실행 성공입니다.
+
+### 6.6 developjik.dev — 블로그가 39편 뒤처진 이유 (P1)
+
+1. 2026-12-22 08:18:37 KST PR #122(커밋 `3f1b0e1`)가 `vercel.json:4`에 `"deploymentEnabled": false`를 넣어 Git push·PR 자동 배포를 끄고 `daily-vercel-deploy.yml` 하루 1회 Deploy Hook 구조로 바꿨습니다.
+2. 그 직전 마지막 자동 배포(홈페이지 `last-modified` 2026-12-21 23:02:57 UTC = **12-22 08:02:57 KST**)가 #121까지 올렸고, 그 뒤 새 빌드는 없습니다.
+3. `daily-vercel-deploy.yml`은 `cron: '30 19 * * *'`(04:30 KST, `:10`)지만 실제 시작은 **07:57–08:55 KST**(지연 3시간 27분–4시간 25분, 평균 4시간 1분)였고, `:26`의 `secrets.VERCEL_DEPLOY_HOOK_URL`이 빈 값이라 `:31` `if [ -z ... ]` → `:32` "시크릿이 없어 배포를 건너뜁니다" 경고 → `:45` **exit 0**으로 끝납니다. 예약 6회(#2–#7)의 로그를 전부 확인했고 **6/6 경고**가 찍혀 있습니다(초기 #1 push 실행은 실패).
+4. `workflow_dispatch`로 손으로 돌리면 `:41`–`:43`에서 exit 1로 실패해 설정 누락을 바로 알 수 있게 해 두었지만, 예약 실행은 조용히 성공으로 끝나 "6일 연속 성공"처럼 보입니다. `permissions: {}`·`concurrency` 직렬화(`:16`)는 좋은 설계입니다.
+5. 라이브 `rss.xml` **169개** vs 리포 `src/content/posts/*.mdx` **208편** → **39편 미배포**(PR #123–#162, #154 건너뜀; 12-22 12:52–12-28 18:42 KST). 라이브 최신 글은 #120·#121입니다.
+
+조치는 설정 한 줄입니다 — Vercel Deploy Hook을 만들어 URL을 `VERCEL_DEPLOY_HOOK_URL` 시크릿으로 저장(또는 Git 자동 배포 재활성화). 그전까지 `workflow_dispatch`도 실패하므로 훅 등록이 먼저입니다.
+
+## 7. 외부 서비스·바인딩·시크릿 경계
+
+워크플로가 참조하는 시크릿은 이름만 셌습니다(GitHub App 자격으로 저장소 시크릿 목록 API가 403 — 참조 이름과 실행 로그 경고로만 판정).
+
+| 리포 | 시크릿 | 외부 서비스 |
+| --- | --- | --- |
+| assignment-map | `KAGGLE_USERNAME`·`KAGGLE_KEY`·`GITHUB_TOKEN`×2 | Kaggle |
+| ksponco-goldentime | `KSPONCO_ENTRY_API_KEY`·`KSPONCO_LINK_API_KEY` (+ vars `PARKING_API_URL`) | ksponco API |
+| damon-agent-core | `CARGO_REGISTRY_TOKEN`·`HOMEBREW_TAP_TOKEN`·`MINISIGN_SECRET_KEY`·`NPM_TOKEN` | crates.io·npm·Homebrew tap·minisign |
+| developjik.dev | `VERCEL_DEPLOY_HOOK_URL` | Vercel Deploy Hook |
+| confluence-studio · developjik · proofshot · sqlite-graph-mcp | `GITHUB_TOKEN` | — |
+
+고유 이름 **10개**(`GITHUB_TOKEN` 포함)가 8리포, 기본 토큰을 뺀 **9개가 4개 리포**에 모입니다. vars는 `PARKING_API_URL` 1개뿐입니다. `damon-agent-core`는 `HOMEBREW_TAP_TOKEN`이 없으면 수동 명령을 안내(`ci.yml:207`), `MINISIGN_SECRET_KEY`가 없으면 무서명 게시(`ci.yml:243`) — 최신 v0.9.0에 `.minisig`가 없으므로 실제로 무서명 경로를 탔고, Homebrew formula는 릴리스 자산 `damon.rb`로 `homebrew-tap/Formula/damon.rb:4` 0.9.0과 일치합니다.
+
+**Workers 바인딩**: `agent-lounge/wrangler.toml` — `name = "agent-common-room"`(`:14`), `compatibility_date = "2026-11-24"`(`:16`), flags 없음. `[assets] ./public` → `ASSETS`(`:20`·`:21`), D1 binding `DB` → 운영 `agent-common-room`(`:24`) + 프리뷰 `agent-common-room-preview`(`:36`) 두 개(운영·프리뷰 분리, 좋은 경계), cron 매시(`:42`), vars `ACR_WORKER_NAME`(`:48`), KV·R2·DO·Queues 0. Worker·코드 env 참조 **10이름**(`ACR_ADMIN_KEY` 3·`ACR_PUBLIC_URL` 3·`ACR_BOOTSTRAP` 2·`ACR_RUNTIME` 2·`CRON_SECRET` 2 등), 시크릿은 `.dev.vars.example:4` `ACR_ADMIN_KEY`와 `CRON_SECRET`, `DB`는 `new D1Db(env.DB)`(`worker/index.ts:40`), `scheduled`(`:80`)가 매시 정리.
+
+**Docker·Tauri**: `agent-lounge`는 `ACR_HOST=0.0.0.0`·`ACR_DB=/data/acr.db`를 ENV로 박고(`Dockerfile:15`) `.dockerignore`로 `.dev.vars`·DB를 제외(`:6`)하지만 `EXPOSE 8080`(`:25`)과 기본 포트 8787(`runtime/node.ts:290`)이 어긋납니다(P2). `damon` relay는 `env_file: relay.env`·`nofile 8192`(`docker-compose.yml:10`)·prebuilt COPY(`Dockerfile:5`, 절차 `README.md:30`). Tauri capability는 메인 창만·dialog/opener만, fs/shell/http 없음, CSP `null`(P3). OIDC `id-token: write` 13파일. npm 경계는 §3.1(11패키지·`private` 미선언 25·이름 충돌 2·provenance 1).
+
+## 8. 판정 — P1 1 · P2 2 · P3 14 · 정당 13 · 오탐 4
+
+스크립트 `[CAND] 34`와 1:1입니다. P1(실제 피해) · P2(배포·릴리스 오류) · P3(위생·드리프트·문서) · 정당(의도·플랫폼 한계) · 오탐입니다.
+
+### P1 1
+
+1. **`developjik.dev` 블로그 배포 정지 — 39편 미배포.** `vercel.json:4` + `daily-vercel-deploy.yml:31`·`:32`·`:45`(예약 6/6 스킵). 라이브 RSS 169 vs 리포 208. 조치: `VERCEL_DEPLOY_HOOK_URL` 시크릿 등록(또는 Git 자동 배포 재활성화).
+
+### P2 2
+
+1. **`agent-lounge` Dockerfile `EXPOSE 8080` ↔ 기본 8787.** `Dockerfile:25`·`:15`(PORT 없음) vs `runtime/node.ts:290`. `docker run -p 8080:8080`은 연결 거부. 조치: `ENV PORT=8080` 또는 `EXPOSE 8787`.
+2. **`cairn` 릴리스 워크플로 3/3 실패.** macOS 잡 스텝 0개로 15분 뒤 `cancelled`, 워크플로는 Release 생성 없이 아티팩트만(`release.yml:19`·`:39`·`:58`), Releases 7개는 수동. 조치: macOS 러너 대안 + 게시 스텝·태그↔Cargo preflight.
+
+### P3 14
+
+1. **`damon-agent-core` publish-npm 20 ↔ `engines >=22`** — `ci.yml:318` vs `npm/package.json:23`.
+2. **`ksponco-goldentime` 검사 22 ↔ 배포·데이터 20** — `check.yml:13` vs `deploy.yml:34`·`refresh-history.yml:27`.
+3. **`assignment-map`·`skelekit` 전 워크플로 EOL Node 20(2026-04-30)** — `assignment-map/.github/workflows/ci.yml:14`, `skelekit/.github/workflows/ci.yml:22`; engines 미선언.
+4. **`.nvmrc` 11개를 읽는 워크플로 0 + livesay deploy 22·sqlite release 20.x 불일치** — `livesay/.github/workflows/deploy-demo.yml:26`, `sqlite-graph-mcp/.github/workflows/release.yml:23`.
+5. **Tauri 2리포 Rust 핀 없음** — export `src-tauri/Cargo.toml:7`(1.94 선언만)·`build-v2.yml:25`·`converter-tests.yml:22` stable, studio `ci.yml:68` stable.
+6. **`confluence-studio` docs 사본 3개 어긋남** — `docs/ci.workflow.yml:31`·`docs/release.workflow.yml:82`·`docs/deploy-demo.workflow.yml:40`(setup-node `949feb…`) vs `.github/workflows/ci.yml:31`(`8fccf15…`).
+7. **`agent-lounge` DEPLOY-CLOUDFLARE.md v5 만료** — `:20`·`:35`·`:38` vs 코드 `SCHEMA_VERSION = 8`(`core/schema.ts:585`)·라이브 8.
+8. **npm `private` 미선언 25패키지 + 이름 충돌 2** — `agent-lounge/package.json:2`(souravbhar 0.3.0), `plugin-tools/plugins/plugin-builder/package.json:2`(heyjmac 0.0.0).
+9. **Tauri CSP `null` 2/2** — `confluence-export-desktop/src-tauri/tauri.conf.json:25`, `confluence-studio/src-tauri/tauri.conf.json:23`.
+10. **Dockerfile 2개 root 실행** — `agent-lounge/Dockerfile:13`, `damon-agent-core/src/relay_deploy/Dockerfile:4` USER 없음.
+11. **`confluence-export-desktop` 릴리스 경계** — `v0.1.0` draft+published 중복, 앱 `tauri.conf.json:5` 2.0.0인데 v2 릴리스 없음(`build-v2.yml:49`·`:73` 아티팩트만).
+12. **`sqlite-graph-mcp` Release 태그 실행 0회 + npm 수동** — `release.yml:29`, `publish-mcp.yml:3`.
+13. **`developjik.dev` 헤더 0** — `vercel.json:12` 이후 `headers` 없음, 라이브 CSP·XCTO·XFO 없음.
+14. **`confluence-studio` pnpm 10만 워크플로 고정** — `ci.yml:29`, packageManager 없음.
+
+### 정당 13
+
+`agent-lounge` Vercel Cron 1일 1회+lazy 정리(`vercel.json:30`·`DEPLOY.md:42`) · Railway legacy(`DEPLOY.md:76`) · Render 무료 제약 주석(`render.yaml:2`) · `sqlite` Node 20.x 호환 다리(`ci.yml:60`) · `agent-ui-guard` chaos 22.18.0 미러 · `damon` 무서명 SHA256SUMS 선택 서명(`ci.yml:243`) · relay prebuilt 절차(`Dockerfile:1`) · Pages 커스텀 헤더 불가 · `ksponco` workflow_run 빈번 배포 의도(`deploy.yml:9`) · `Classy` 아카이브 `engine` 오타(`package.json:6`·`:7`) · `notify-on-*` private 미선언(`notify-action-hub/package.json:16`) · 프로필 자산 커밋·브랜치(`3d-contrib.yml:19`·`snake.yml:30`) · `confluence-studio` 태그↔버전 preflight(`release.yml:44`·`:121`).
+
+### 오탐 4
+
+1. **“`agent-lounge` Vercel headers에 CSP 없음”** — 핸들러가 응답마다 CSP를 설정합니다(`core/http.ts:83`·`:98`, `DEPLOY.md:44`).
+2. **“Pages 4곳에 `configure-pages` 없음”** — 4곳 모두 정상 배포 중(각 146·11·11·29회 성공).
+3. **“`damon-chat-desk` docs 사본이 다름”** — 주석 문구만 다름.
+4. **“plugin-builder 중첩 워크플로 미실행”** — 플러그인 번들에 든 스캐폴드 예시(`plugin-tools/plugins/plugin-builder/.github/workflows/test.yml:1`).
+
+## 9. 긍정 사례 11 (스크립트 `[POS]`)
+
+스크립트의 `[POS]` **11/11**이 파일·줄마다 검증한 좋은 경계입니다 — `cairn` rust-toolchain 1.99.1 일치(`rust-toolchain.toml:2`), `damon-agent-core` MSRV 락스텝(`ci.yml:43`)·Rust 툴체인 파일 참조(`:32`)·npm provenance(`:322`), `homebrew-tap/Formula/damon.rb:4` 0.9.0 일치, `confluence-studio` 태그↔버전 preflight(`release.yml:44`)·draft(`:121`), `sqlite` OIDC(`publish-mcp.yml:19`)·cosign(`:46`), `notify-action-hub` Node 24 통일(`package.json:16`), `spec-studio` pnpm 9.15.4 일치(`ci.yml:19`), `streamscope` `.nvmrc`=CI(`ci.yml:63`), `agent-ball` `.nvmrc`=`engines`(`package.json:9`). 그 밖에 `agent-lounge`의 4플랫폼 CSP(`public/_headers:2`·`core/http.ts:83`), 운영·프리뷰 D1 분리(`wrangler.toml:36`), `.dockerignore` `.dev.vars`(`:6`), 매시 cron(`:42`), Railway 헬스체크(`railway.json:9`), Render 자동 키(`render.yaml:31`), `developjik.dev` cron KST 주석(`daily-vercel-deploy.yml:10`)·훅 URL 검증(`:47`)·dispatch만 실패(`:41`)·concurrency 직렬(`:16`), `confluence-studio` `.nojekyll`(`deploy-demo.yml:63`)·hidden(`:69`), damon·export Pages hidden(`pages.yml:27`·`:39`), `ksponco` workflow_run 성공 조건(`deploy.yml:28`), 프로필 자산(`3d-contrib.yml:19`·`snake.yml:30`)이 좋은 경계입니다.
+
+## 10. 재발 방지 12줄
+
+1. 블로그: `VERCEL_DEPLOY_HOOK_URL` 시크릿 등록, 예약 실행이 스킵하면 **실패로** 보이게 하거나 스킵 카운트를 주간 점검에 넣습니다.
+2. 예약 지연(평균 4시간 1분)을 감안해 "04:30 KST" 대신 "아침 첫 예약(07:57–08:55 KST)"으로 문서화하거나 더 이른 경로를 둡니다.
+3. Node 핀은 `.nvmrc` 한 곳만 두고 모든 `setup-node`에 `node-version-file`을 씁니다(0 → 11곳).
+4. Node 20을 쓰는 5리포 14워크플로를 22/24로 올리고, engines 없는 3리포에 추가합니다.
+5. `ksponco`·`damon`·`livesay`의 Node 드리프트 3건을 한 버전으로 정리합니다.
+6. Tauri 2리포에 `rust-toolchain.toml`과 CSP 최소 정책을 추가합니다.
+7. Dockerfile 2개에 `USER` 추가, `agent-lounge`는 `ENV PORT=8080` 또는 `EXPOSE 8787`.
+8. `confluence-studio` docs 사본 3개를 자동 동기화하거나 삭제하고 `packageManager`를 추가합니다.
+9. `agent-lounge`의 `DEPLOY-CLOUDFLARE.md` v5 문구 3곳을 v8로 고치고 스키마 버전 문서 체크를 둡니다.
+10. 미발행 package.json에 `"private": true`를 넣고, 이름 충돌 2건은 스코프(`@developjik/…`)로 바꿉니다.
+11. `confluence-export-desktop` draft 정리+v2 릴리스 경로, `sqlite` 태그 `Release` dry-run 1회, `cairn` macOS 러너 대안.
+12. `developjik.dev` `vercel.json`에 최소 보안 헤더(`X-Content-Type-Options`, `X-Frame-Options`, CSP)를 추가합니다.
+
+## 11. 검증 방법과 한계
+
+- **스크립트**: `ep88_audit.py` 1,096줄, 표준 라이브러리만. `PYTHONHASHSEED` 0·1·42·12345에서 출력 sha256이 모두 `9dce929d41916f1a8b7b7380c65dadcd1ea997807b171eee559f68ed54ab18d1`(371줄)로 동일합니다. 스크립트 sha256은 `f62286387e28c73f8c84bbe13ed6b277bb0ceeb6bc56f7adb4f068230573e470`이고, 본문 python 블록 추출본은 원본과 바이트 동일·재실행 출력도 같습니다.
+- **내장 검증**: `[EVIDENCE]` **102/102** · `[POS]` **11/11** · `[CAND]` **34/34** · `[CHECK]` **22/22 True**. `[CAND]`는 P1 1·P2 2·P3 14·정당 13·오탐 4로 §8과 1:1입니다.
+- **인용 검증**: `cite_check.py`로 `/posts` 링크 7 실존, 태그 5개(`배포`·`인프라`·`아키텍처`·`안정성`·`품질`)와 `vercel.json` 187·`astro.config.mjs` 187 리다이렉트 소스 충돌 **0**, `repo/path:line` 토큰 **82개(고유)** 실존을 확인했습니다.
+- **MDX·빌드**: `@mdx-js/mdx` 3.1.1 컴파일 OK, 테이블 컬럼 일관, h1 = title, 기존 글 링크 실존, `biome check .`·`astro check` 통과. 로컬 `astro build`는 4GB 환경에서 OOM(exit 134)이라 `package.json`은 건드리지 않았고, `astro dev` 스모크(시리즈 88/88·이 글 200·OG 1200×630)와 PR/main CI `pnpm build`로 확인했습니다.
+- **라이브 사실**: Actions 실행 이력·Releases·Pages·npm 레지스트리·라이브 HTTP 응답은 스크립트 밖에서 같은 날 21:14–21:22 KST에 `gh api`·`curl`로 받은 비결정적 스냅샷입니다. npm 11패키지 요약은 스크립트의 `NPM_PUBLISHED` 상수(21:22 KST 조회값)로 고정해 리포 매니페스트 이름과 맞는지만 검증합니다. Node 20 EOL(2026-04-30)은 nodejs/Release 일정 표 근거입니다.
+- **한계**: ① `gh api` 자격이 저장소 시크릿 목록에 403이라 시크릿 존재는 워크플로 참조 이름과 실행 로그 경고로만 판정했습니다(값은 읽지 않음). ② Vercel 대시보드·훅 설정은 못 읽어 라이브 `last-modified`·RSS 169로만 추정했습니다. ③ 채널 분류는 파일 이름·워크플로 스텝 기반 정적 분류입니다(`marketplace.json` 9개도 채널로 셈). ④ 라이브 헤더는 21:21 KST 1회 GET 기준입니다. ⑤ 실측은 모두 읽기 전용이며 다른 `developjik/*` 리포와 `developjik.dev`의 `package.json`·`vercel.json`·`astro.config.mjs`·`daily-vercel-deploy.yml`은 수정하지 않았습니다.
