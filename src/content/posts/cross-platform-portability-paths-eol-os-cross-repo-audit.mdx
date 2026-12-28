@@ -40,7 +40,7 @@ seriesPart: 86
 | 홈·설정 디렉터리 | JS `os.homedir()` **5**(prod 4, 4파일) · `process.env.HOME`/`USERPROFILE`/`XDG_*`/`APPDATA` **0** · Rust `directories`/`dirs` **16**(damon 14·confluence-export 1·confluence-studio 1) + `XDG_CONFIG_HOME` 직접 2(damon) vs `env::var("HOME")` **6**(cairn) · Python `Path.home()` 4·`expanduser()` 4·env 디렉터리 18(prod 2·test 16) |
 | 스크립트·권한 | 스크립트성 29: `.sh` **21**(script 10·test 11)·`.ps1` 6(`confluence-export-desktop`)·`.command` 1(`cairn`)·`.iss` 1 · `.bat`/`.cmd` **0** · shebang **98**(node 50·python3 25·bash 20·`/bin/sh` 3; Rust `#![cfg(unix)]` 1 오탐) · git 모드 100755 **33** = shebang 스크립트 29 + wasm 2 + Classy JS 2 · `.sh` 100755 16/21 · `package.json` 22·스크립트 193·POSIX 토큰 7 · spawn 리터럴 명령 **44**(git 22·node 10·gh 3·npm 3·tar 2·curl·where·which·`/bin/sh` 각 1) |
 | 판정 | 후보 **30** = **P2 2** · **P3 8** · 정당 10 · 오탐 10 · P1 0 · `[EVIDENCE]` 135/135 · `[POS]` 75/75 · `[CAND]` 30/30 · `[CHECK]` **26/26 True** |
-| 검증 | `PYTHONHASHSEED` 0·1·42·12345 출력 sha256 동일 `4d64949f747a9b60291aef91148eb3197ebcf3b70d0824a92342ccd982abaab1` · 출력 **300줄** · 스크립트 **899줄** · 본문 `repo/path:line` 인용 토큰 실존 · MDX에서 추출한 스크립트 재실행 바이트 동일 · `biome`·`astro check`·`astro dev` 스모크 |
+| 검증 | `PYTHONHASHSEED` 0·1·42·12345 출력 sha256 동일 `d78604fd0da4611330d4c602033b634d8b959339ff5c47d23af8239ab1acb223` · 출력 **301줄** · 스크립트 **902줄** · 본문 `repo/path:line` 인용 토큰 실존 · MDX에서 추출한 스크립트 재실행 바이트 동일 · `biome`·`astro check`·`astro dev` 스모크 |
 
 표에서 먼저 읽히는 다섯 가지입니다. 첫째, **OS 분기는 Rust에 압도적으로 몰려 있고, 그 대부분이 `damon-agent-core` 한 리포**입니다 — Rust 114곳 중 99곳, JS 18곳 중 6곳이 `damon-agent-core`입니다. 둘째, **CI의 OS는 사실상 우분투 하나**입니다 — 102잡 중 92잡이 `ubuntu-latest`이고, Windows/macOS 잡이 있는 워크플로 파일조차 4개 리포 6파일에 그치며, `cargo test`·`vitest` 같은 테스트 자체를 3-OS로 돌리는 곳은 `damon-agent-core` 하나입니다. 셋째, **파일명은 깨끗합니다** — 대소문자 무시 충돌·Windows 예약어·금지 문자·끝 점/공백이 모두 0이고 최장 경로는 92자입니다. 넷째, **EOL은 정책 없이 관성으로 LF 99.3%** 입니다 — `.gitattributes` 0/30이고 `.editorconfig` 1곳(`ballroom`)만 `end_of_line = lf`를 선언합니다. 다섯째, **홈 디렉터리는 JS/Python은 크로스 플랫폼 API를 쓰는데 Rust `cairn`만 `HOME`을 직접 읽어** Windows 배포 아카이브와 충돌합니다.
 
@@ -88,10 +88,12 @@ EOF
 mkdir -p repos
 while read -r repo branch sha; do
   case "$repo" in ''|'#'*) continue;; esac
+  # core.autocrlf=false 고정: 체크아웃이 LF를 CRLF로 바꾸면 EOL 분포가 달라진다 (스크립트 [SCOPE]가 true 리포 0 확인)
   if [ ! -d "repos/$repo/.git" ]; then
-    git clone -q --depth 1 --branch "$branch" "https://github.com/developjik/$repo.git" "repos/$repo" </dev/null
+    git -c core.autocrlf=false clone -q --depth 1 --branch "$branch" "https://github.com/developjik/$repo.git" "repos/$repo" </dev/null
   fi
-  git -C "repos/$repo" fetch -q --depth 1 origin "$sha" && git -C "repos/$repo" checkout -q "$sha"
+  git -C "repos/$repo" config core.autocrlf false
+  git -C "repos/$repo" fetch -q --depth 1 origin "$sha" && git -C "repos/$repo" checkout -q --force "$sha"
 done < pinned-repos.txt
 
 # 3) 아래 Python 블록을 ep86_audit.py 로 저장해 실행 (Python 3.12 표준 라이브러리만)
@@ -145,13 +147,16 @@ REPOS = sorted(PINNED)
 def _git(repo, *args):
     try:
         p = subprocess.run(['git', '-C', str(ROOT / repo), *args],
-                           capture_output=True, text=True, timeout=20)
+                           capture_output=True, encoding='utf-8', errors='surrogateescape', timeout=20)
     except Exception:
         return None
     return p.stdout if p.returncode == 0 else None
 
 
 HEAD_BAD = [r for r in REPOS if (_git(r, 'rev-parse', 'HEAD') or '').strip() != PINNED[r][1]]
+# 체크아웃 EOL 변환 방지: 유효 core.autocrlf가 true인 리포가 있으면 EOL 분포가 달라진다 (§2에서 false로 고정)
+AUTOCRLF_TRUE = [r for r in REPOS if (_git(r, 'config', '--get', 'core.autocrlf') or '').strip().lower() == 'true']
+print(f'[SCOPE] core.autocrlf=true repos {len(AUTOCRLF_TRUE)} {AUTOCRLF_TRUE}')
 STATUS_FAIL = []
 DIRTY = []
 for _r in REPOS:
@@ -952,7 +957,7 @@ def check(name, ok):
     CHECKS.append((name, bool(ok)))
 
 
-check('scope.pin', len(PINNED) == 30 and not HEAD_BAD and not STATUS_FAIL and not DIRTY and MEASURED_AT == '2026-12-28 15:14 KST')
+check('scope.pin', len(PINNED) == 30 and not HEAD_BAD and not STATUS_FAIL and not DIRTY and not AUTOCRLF_TRUE and MEASURED_AT == '2026-12-28 15:14 KST')
 check('scope.tree', TRACKED_TOTAL == 3038 and len(VENDOR_FILES) == 217 and len(NONFILES) == 16 and len(FILES) == 2805)
 check('scope.buckets', dict(collections.Counter(FILES.values())) == {'prod': 1613, 'doc': 528, 'test': 514, 'script': 114, 'demo': 36})
 check('os.js', len(js_plat) == 18 and bcount(js_plat) == {'prod': 10, 'script': 1, 'test': 7} and len(js_plat_prod_files) == 4
@@ -1238,8 +1243,8 @@ P2 두 건을 조금 더 풀면 이렇습니다.
 
 ## 14. 검증 방법과 한계
 
-- **확인 방법**: 30개 리포를 §2의 `pinned-repos.txt` SHA로 얕게 클론해 체크아웃하고(`git rev-parse HEAD` 30/30 일치, `git status --porcelain` 깨끗 30/30), 이 글 §2 코드 블록에서 `ep86_audit.py`(899줄)를 그대로 추출해 실행한 **300줄 출력**이 본문 수치와 일치함을 확인했습니다. `PYTHONHASHSEED` 0·1·42·12345의 출력 sha256은 `4d64949f747a9b60291aef91148eb3197ebcf3b70d0824a92342ccd982abaab1`로 같았고, `[EVIDENCE]` 135/135·`[POS]` 75/75·`[CAND]` 30/30·`[CHECK]` **26/26 True**입니다.
-- **범위 요약**: `[SCOPE]` — pinned repos 30 · tracked 3,038 · vendor 217 제외 비벤더 2,821(파일 2,805·서브모듈 16) · 버킷 `{'prod': 1613, 'doc': 528, 'test': 514, 'script': 114, 'demo': 36}` · 코드 1,354파일 312,009줄(prod 813·test 444·script 83·demo 14). `[OS-CI]` — workflows 59/25리포, runs-on 102잡 `{'ubuntu-latest': 92, 'macos-latest': 3, 'windows-latest': 3, '${{ matrix.os }}': 3, '${{ matrix.platform }}': 1}`, 비우분투/매트릭스 6파일/4리포. `[EOL-TREE]` — 텍스트 2,621 `{'lf': 2603, 'crlf': 1, 'mixed': 3, 'none': 14}`, BOM 33. `[EOL-PARSE]` — `split('\n')` 99, `split(/\r?\n/)` 20, replace CR 15, splitlines 26, Rust `.lines()` 68. `[HOME-*]` — JS homedir 5(env 0), Rust directories 16 vs cairn HOME 6, Python Path.home 4. `[EXEC-*]` — 스크립트 29, shebang 98, 100755 33, package.json 22/193/7, spawn 44.
+- **확인 방법**: 30개 리포를 §2의 `pinned-repos.txt` SHA로 얕게 클론해 체크아웃하고(`git rev-parse HEAD` 30/30 일치, `git status --porcelain` 깨끗 30/30), 이 글 §2 코드 블록에서 `ep86_audit.py`(902줄)를 그대로 추출해 실행한 **301줄 출력**이 본문 수치와 일치함을 확인했습니다. `PYTHONHASHSEED` 0·1·42·12345의 출력 sha256은 `d78604fd0da4611330d4c602033b634d8b959339ff5c47d23af8239ab1acb223`로 같았고, `[EVIDENCE]` 135/135·`[POS]` 75/75·`[CAND]` 30/30·`[CHECK]` **26/26 True**입니다.
+- **범위 요약**: `[SCOPE]` — core.autocrlf=true 리포 0 · pinned repos 30 · tracked 3,038 · vendor 217 제외 비벤더 2,821(파일 2,805·서브모듈 16) · 버킷 `{'prod': 1613, 'doc': 528, 'test': 514, 'script': 114, 'demo': 36}` · 코드 1,354파일 312,009줄(prod 813·test 444·script 83·demo 14). `[OS-CI]` — workflows 59/25리포, runs-on 102잡 `{'ubuntu-latest': 92, 'macos-latest': 3, 'windows-latest': 3, '${{ matrix.os }}': 3, '${{ matrix.platform }}': 1}`, 비우분투/매트릭스 6파일/4리포. `[EOL-TREE]` — 텍스트 2,621 `{'lf': 2603, 'crlf': 1, 'mixed': 3, 'none': 14}`, BOM 33. `[EOL-PARSE]` — `split('\n')` 99, `split(/\r?\n/)` 20, replace CR 15, splitlines 26, Rust `.lines()` 68. `[HOME-*]` — JS homedir 5(env 0), Rust directories 16 vs cairn HOME 6, Python Path.home 4. `[EXEC-*]` — 스크립트 29, shebang 98, 100755 33, package.json 22/193/7, spawn 44.
 - **로컬 검증**: `biome check .` exit 0(기존 경고 8·정보 7, 이 글 관련 지적 0), `astro check` exit 0(0 errors·0 warnings·2 hints), `astro dev` 스모크에서 `/series/build-logs` **200**(`86 / 86 episodes · 완결`, 이 글 카드 포함)·`/posts/cross-platform-portability-paths-eol-os-cross-repo-audit` **200**(EP 86, 표 9개)·`/og/cross-platform-portability-paths-eol-os-cross-repo-audit.png` **200**(1200×630)을 확인했습니다. 로컬 `astro build`는 4GB 힙에서 `@mdx-js/rollup`의 `memory access out of bounds`로 실패했습니다(기존 글 `assignment-map-operations-build-log.mdx`에서도 같은 오류 — 이 글 때문이 아니며, `package.json`은 건드리지 않고 CI `pnpm build`로 최종 확인).
 - **태그 충돌 확인**: 이 글의 태그 5개(`크로스 플랫폼`·`이식성`·`아키텍처`·`안정성`·`품질`)를 `developjik.dev`의 `vercel.json` 리다이렉트 **187개**(그중 `/tags/` 163개)와 `astro.config.mjs` 리다이렉트 **187개**의 source와 대조했습니다 — 정확 일치·URL 인코딩·슬러그 형태·부분 문자열 모두 **충돌 0**입니다(기존 글 태그 사용: 크로스 플랫폼 0·이식성 1·아키텍처 29·안정성 7·품질 44).
-- **한계**: 전부 **정적 텍스트 분석**입니다. Windows·macOS 런타임에서 코드를 실행해 실패를 재현한 것은 아니고, "Windows에서 실패한다"는 판단은 코드 경로와 OS 규약(`HOME` 부재, `import.meta.url`의 `file:///C:/` 형식, `cmd.exe`에 `cp` 없음)에 근거한 추론입니다. git 이력은 보지 않고 고정 SHA의 트리만 봤습니다(과거에 있던 CRLF 파일·삭제된 분기는 대상 밖). 벤더·생성물 217개(`dist`·`coverage`·`min.js`·빌드 에셋)와 서브모듈 16곳은 제외했고, 문서 528개는 코드 정규식에서 뺐습니다. 정규식 기반이라 문자열·주석·테스트를 프로덕션과 같은 줄에 셉니다(예: shebang 99줄 중 `#![cfg(unix)]` 1개는 오탐, `split('\n')` 99곳에는 문자열 처리도 포함). 바이너리 판별은 확장자와 앞 8KB NUL 바이트 휴리스틱이고, 비 UTF-8 파일은 `errors='replace'`로 읽었습니다. 모든 줄 번호는 2026-12-28 15:14 KST 스냅샷 SHA 기준입니다. EP 54(12-23 03:20, 29리포)·EP 53(12-23 00:40, 29리포) 기준선과의 비교는 같은 질의를 다시 돌린 값이며, 5일 사이 리포가 29→30곳으로 늘고 커밋도 움직였으니 절대값보다는 경향으로 읽어 주세요.
+- **한계**: 전부 **정적 텍스트 분석**입니다. Windows·macOS 런타임에서 코드를 실행해 실패를 재현한 것은 아니고, "Windows에서 실패한다"는 판단은 코드 경로와 OS 규약(`HOME` 부재, `import.meta.url`의 `file:///C:/` 형식, `cmd.exe`에 `cp` 없음)에 근거한 추론입니다. git 이력은 보지 않고 고정 SHA의 트리만 봤습니다(과거에 있던 CRLF 파일·삭제된 분기는 대상 밖). 벤더·생성물 217개(`dist`·`coverage`·`min.js`·빌드 에셋)와 서브모듈 16곳은 제외했고, 문서 528개는 코드 정규식에서 뺐습니다. 정규식 기반이라 문자열·주석·테스트를 프로덕션과 같은 줄에 셉니다(예: shebang 99줄 중 `#![cfg(unix)]` 1개는 오탐, `split('\n')` 99곳에는 문자열 처리도 포함). 바이너리 판별은 확장자와 앞 8KB NUL 바이트 휴리스틱이고, 비 UTF-8 파일은 `errors='replace'`로 읽었습니다. **EOL 분포(§7)는 워킹트리 바이트 기준**이라 §2의 클론 명령이 `core.autocrlf=false`를 고정하고, 스크립트 `[SCOPE]`가 유효 `core.autocrlf=true` 리포 0을 확인합니다(리더가 이미 `autocrlf=true`로 체크아웃한 트리를 쓰면 LFs가 CRLF로 잡혀 `[CHECK] eol.tree`가 실패합니다). git 출력은 `encoding='utf-8', errors='surrogateescape'`로 읽어 Windows 코드페이지에서도 한글 파일명(Classy 업로드 4개)을 잃지 않습니다. 모든 줄 번호는 2026-12-28 15:14 KST 스냅샷 SHA 기준입니다. EP 54(12-23 03:20, 29리포)·EP 53(12-23 00:40, 29리포) 기준선과의 비교는 같은 질의를 다시 돌린 값이며, 5일 사이 리포가 29→30곳으로 늘고 커밋도 움직였으니 절대값보다는 경향으로 읽어 주세요.
