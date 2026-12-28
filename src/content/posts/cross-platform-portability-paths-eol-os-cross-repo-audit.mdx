@@ -1,0 +1,1245 @@
+---
+title: '크로스 플랫폼 이식성 횡단 실측기 — 30개 리포 OS 분기 Rust 114·JS 18·Python 7, CI 102잡 중 우분투 92·비우분투 4리포, .gitattributes 0/30·텍스트 2,621개 LF 99.3%, 파일명 위생 위반 0·P2 2·P3 8'
+date: '2026-12-28'
+description: '2026-12-28 15시 14분경 KST에 developjik 공개·비포크 리포 30개(EP 84와 같은 30곳)의 기본 브랜치 HEAD SHA를 고정해 Windows·macOS·Linux 크로스 플랫폼 이식성을 정적으로 실측했습니다. 추적 항목 3,038개 중 벤더·생성물 217개를 뺀 비벤더 2,821개(파일 2,805·서브모듈 16) 가운데 코드 파일 1,354개(JS/TS·Rust·Python, 312,009줄 — prod 813·test 444·script 83·demo 14)를 읽었습니다. OS 분기는 Rust가 #[cfg(...)] 107(prod 97·test 10)+cfg!(...) 7(prod 6·test 1)=114로 damon-agent-core 99·cairn 13·confluence-export-desktop 2에 몰려 있고, JS/TS는 process.platform·arch 18(prod 10, 프로덕션 파일 4개), Python은 7(prod 5)입니다. CI 워크플로 59파일/25리포의 runs-on 잡 102개 중 92개가 ubuntu-latest이고 macos 3·windows 3·matrix.os 3·matrix.platform 1이며, 비우분투/매트릭스 잡 파일은 6개/4리포(cairn·confluence-export-desktop·confluence-studio·damon-agent-core), 3-OS 테스트 매트릭스는 damon-agent-core 하나뿐입니다. 경로는 JS 프로덕션 path.join 139·path.resolve 57·path.sep 6(EP 54 기준선과 동일), split("/") 29, replace(/\\\\/g,"/") 8파일이고 CLI 진입 가드가 file://${process.argv[1]} 문자열 비교 3곳 vs pathToFileURL/fileURLToPath 17곳입니다. 파일명 위생은 대소문자 무시 충돌 0·Windows 예약어 0·금지 문자 0·끝 점/공백 0, 비ASCII 이름 4(Classy 한글 png), 최장 경로 92자입니다. EOL은 .gitattributes가 30곳 모두 0개이고 텍스트 2,621개의 실제 분포가 LF 2,603(99.31%)·CRLF 1(Classy toKorChars.js)·혼용 3(assignment-map 픽스처)·끝 개행 없음 14이며 BOM 33파일(전부 confluence-export-desktop, EP 53과 동일)입니다. split("\\n") 99(prod 70) vs CRLF 인식 split(/\\r?\\n/) 20(prod 19)·replace CR 15(prod 13)·Rust .lines() 68(prod 52)이고, 홈 디렉터리는 JS os.homedir() 5(env 0)·Rust directories/dirs 16 vs cairn의 env HOME 6·Python Path.home() 4입니다. 스크립트는 .sh 21·.ps1 6·.command 1·.iss 1·.bat/.cmd 0, 100755 33개, package.json POSIX 토큰 스크립트 7개, spawn 리터럴 명령 44개입니다. 판정은 P2 2·P3 8·정당 10·오탐 10(P1 0)이고 [EVIDENCE] 135/135·[POS] 75/75·[CAND] 30/30·[CHECK] 26/26 True입니다.'
+tags: ['크로스 플랫폼', '이식성', '아키텍처', '안정성', '품질']
+series: 'build-logs'
+seriesPart: 86
+---
+
+# 크로스 플랫폼 이식성 횡단 실측기 — 30개 리포 OS 분기 Rust 114·JS 18·Python 7, CI 102잡 중 우분투 92·비우분투 4리포, .gitattributes 0/30·텍스트 2,621개 LF 99.3%, 파일명 위생 위반 0·P2 2·P3 8
+
+[파일시스템·원자적 쓰기·권한·경로 이식성 횡단 실측기](/posts/filesystem-atomic-writes-temp-permissions-cross-repo-audit)(EP 54)가 29개 리포의 `node:fs` 호출·`rename`/`fsync`·`chmod`와 경로 API를 셌고, [자식 프로세스·셸·시그널·종료 처리 횡단 실측기](/posts/subprocess-shell-env-signal-lifecycle-cross-repo-audit)(EP 56)가 `child_process`·`Command`·`subprocess`를, [국제화·타임존·로케일·인코딩 횡단 실측기](/posts/i18n-timezone-locale-encoding-cross-repo-audit)(EP 53)가 날짜·로케일·BOM 33파일을 훑었습니다. [웹 메타·SEO·OG·피드·리다이렉트·PWA 횡단 실측기](/posts/web-meta-seo-og-feeds-pwa-redirects-cross-repo-audit)(EP 84)와 [외부 오픈소스 PR 후속 실측기](/posts/external-oss-prs-followup-audit)(EP 85)는 같은 날 오전·낮에 같은 30개 리포를 다른 축으로 찍은 스냅샷입니다.
+
+이번 EP 86은 같은 30개 리포를 다시 재되, **코드가 macOS 밖으로 나갈 때 무엇이 깨지는가**를 묻습니다. ① 어디서 OS를 분기하는가 — JS/TS `process.platform`, Rust `#[cfg]`·`cfg!`, Python `os.name`·`sys.platform` ② CI가 어느 OS에서 돌고, 몇 리포의 테스트가 3-OS를 실제로 밟는가 ③ 경로는 구분자를 어디서 섞고(`split("/")`·`path.sep`·백슬래시), 파일명은 Windows에서 통하는가(대소문자만 다른 충돌·예약어 `CON`/`NUL`·금지 문자·260자 길이) ④ 줄바꿈(EOL) 정책이 있는가 — `.gitattributes`와 실제 LF/CRLF/혼용 분포, 그리고 `split("\n")`이 `\r`을 남기는 파싱 지점 ⑤ 홈·설정·캐시 디렉터리를 OS에 무관하게 해석하는가(`os.homedir()`·`directories`·`Path.home()` vs 직접 `HOME`) ⑥ 실행·셸·권한 가정 — `.sh`/`.ps1`/`.bat` 분포, 실행 비트, `chmod`·`which`·`/bin/sh`·`.cmd`/`.exe` 처리 ⑦ CLI 진입점 판정이 Windows에서도 성립하는가(`import.meta.url` vs `file://${argv[1]}`).
+
+겹치는 글과의 선은 이렇습니다. EP 54의 `path.join` 139·`path.resolve` 57·`path.sep` 6·백슬래시→슬래시 정규화·`os.homedir()` 4곳은 **기준선으로 인용만** 하고 다시 세지 않습니다(이번 스냅샷에서도 같은 값입니다). 이 글이 새로 더하는 것은 **OS 분기 표면과 CI OS 매트릭스, 파일명 위생(대소문자·예약어·금지 문자·길이), EOL 정책 부재와 파싱 지점, Rust의 `HOME` 직접 조회 vs `directories` 크레이트, 실행 비트·shebang·POSIX 전용 셸 하드코딩, CLI 진입 가드 3곳의 Windows 오판**입니다. EP 56이 센 `child_process` 133곳·셸 경유 13곳은 여기서 다시 세지 않고, 이 글은 spawn 인자의 **명령어 리터럴 44개**가 Windows에서 실존하는지만 봅니다. EP 53의 BOM 33파일은 이번에도 33파일(전부 `confluence-export-desktop`)로 그대로입니다.
+
+이 글은 2026년 12월 28일 15시 14분경(KST)에 `developjik` 공개·비포크 리포 **30개**를 SHA로 고정해 클론하고, 추적 항목 **3,038개** 중 벤더·생성물 217개(`dist`·`coverage`·`min.js`·빌드 에셋)를 뺀 **비벤더 2,821개**(파일 2,805 + 서브모듈 16) 가운데 코드 파일 **1,354개**(JS/TS·Rust·Python, **312,009줄** — prod 813·test 444·script 83·demo 14, 25개 리포에 prod 코드)와 텍스트 파일 **2,621개**, CI 워크플로 **59파일**, `package.json` **22개**를 전수로 읽었습니다. EP 84 스냅샷(12-28 03:14 KST)에서 SHA가 움직인 리포는 3곳(`assignment-map` `e9423a0`→`1ac390c`, `developjik.dev` `03477f7`→`8a17fe3` EP 85 머지, `ksponco-goldentime` `d374c8f`→`c938c65`)이고 나머지 27곳은 그대로입니다. 모든 수치는 §2의 단일 Python 스크립트 하나로 다시 나옵니다.
+
+결론부터 말하면 이렇습니다. **이 생태계는 POSIX·macOS를 기본으로 두고, Windows는 "되는 곳만 되는" 상태입니다.** 30개 리포 중 Windows 또는 macOS 잡이 있는 워크플로 파일은 **6개/4리포**뿐이고, 3-OS 테스트 매트릭스를 도는 곳은 `damon-agent-core` 하나입니다. 그 `damon-agent-core`가 가장 성숙합니다 — Rust OS 분기 114곳 중 99곳이 여기에 있고(서비스 설치 launchd/systemd/schtasks, Linux bubblewrap/macOS Seatbelt, Windows `.cmd`/`.bat`용 `cmd.exe /c` 해석, `.exe`·`.cmd` 런처 생성, `ProjectDirs`), `cargo test`를 macOS·Windows·Ubuntu에서 돌리고 `shell: bash` 12곳에 "Windows 기본 셸은 pwsh라 못 읽는다"는 주석까지 달았습니다. 반대로 **cairn은 Windows CLI·서버 아카이브를 README와 릴리스 워크플로로 배포하면서 `HOME` 환경변수와 `/opt/homebrew/bin` 같은 POSIX 경로에 경로 해석이 묶여 있고**, CI 테스트는 ubuntu 한 곳뿐입니다(P2). **`confluence-export-desktop`은 macOS 앱을 빌드하면서 v1(Python `~/.config`)과 v2(Rust `~/Library/Application Support`)의 설정 루트가 macOS에서 갈라져** v1 설정 가져오기가 빈손이 됩니다(P2). 파일명 위생은 놀랄 만큼 깨끗합니다 — 대소문자 무시 충돌 0·Windows 예약어 0·금지 문자 0·최장 경로 92자로 **위반 0**입니다. 반면 `.gitattributes`는 **30곳 모두 0개**라 EOL 정책이 없고, 텍스트 2,621개 중 1개(Classy의 레거시 라이브러리)가 CRLF, 3개(assignment-map 픽스처)가 혼용입니다. `split("\n")` 99곳 중 프로덕션 70곳은 대부분 `line.trim()`이나 `replace(/\r\n/g,"\n")`로 `\r`을 흡수하지만, CLI 진입 가드 3곳(`file://${process.argv[1]}`)과 `/bin/sh`·`/bin/zsh` 하드코딩 2곳은 Windows에서 실제로 다른 동작을 만듭니다.
+
+이 글의 순서는 ① 한눈에 — 18개 지표 ② 수집 범위와 재현 명령 ③ OS 분기 지도 — Rust 114·JS 18·Python 7 ④ CI OS 매트릭스 — 102잡 중 우분투 92 ⑤ 경로·구분자 — path API·`split("/")`·CLI 진입 가드 3 vs 17 ⑥ 파일명 위생 — 충돌 0·예약어 0·최장 92자 ⑦ 줄바꿈·인코딩 — `.gitattributes` 0/30과 LF 99.3% ⑧ EOL 파싱 지점 — `split("\n")` 99와 안전 처리 ⑨ 홈·설정·캐시 디렉터리 — homedir·directories·HOME ⑩ 실행·셸·권한 — 스크립트 29·100755 33·spawn 44 ⑪ 판정 — P2 2·P3 8·정당 10·오탐 10 ⑫ 긍정 사례 75 ⑬ 재발 방지 10줄 ⑭ 검증 방법과 한계입니다.
+
+## 1. 한눈에 — 30개 리포 크로스 플랫폼 이식성, 18개 지표
+
+| 구분 | 실측값 (SHA 핀 2026-12-28 15:14 KST) |
+| --- | --- |
+| 범위 | `developjik` 공개·비포크 리포 **30곳** · `git rev-parse HEAD` = 핀 SHA **30/30** · `git status --porcelain` 깨끗한 트리 **30/30**(`status_fail 0`·`dirty 0`) · 추적 항목 **3,038** → 벤더 217 제외 **2,821**(파일 2,805 + 서브모듈 16) · 버킷 prod **1,613**·doc 528·test 514·script 114·demo 36 · 코드(JS/TS·Rust·Python) **1,354파일 · 312,009줄**(prod 813·test 444·script 83·demo 14, prod 코드 25리포) |
+| OS 분기 JS/TS | `process.platform`·`process.arch` **18**(prod 10·script 1·test 7) in 6리포 · 프로덕션 파일 **4**(`damon-agent-core/npm/install.js`·`plugin-tools/.../dry-run.js`·`spec-studio/.../main/index.ts`·`streamscope/src/serve.ts`) · 직접 `win32`/`darwin`/`linux` 비교 16 · `os.platform()` **0** · `navigator.platform` 1(`damon` ui.html) |
+| OS 분기 Rust | `#[cfg(...)]` **107**(prod 97·test 10) + `cfg!(...)` **7**(prod 6·test 1) = **114** in 3리포(`damon-agent-core` 99·`cairn` 13·`confluence-export-desktop` 2) · `env::consts::OS` 1 · 키워드 등장 `unix` 63·`target_os` 33·`windows` 32·`macos` 17·`linux` 13 |
+| OS 분기 Python | `sys.platform`·`os.name`·`platform.system` **7**(prod 5·test 2) in 2리포(`confluence-export-desktop` 6·`spec-studio` 1) |
+| CI OS 매트릭스 | 워크플로 **59파일 / 25리포** · `runs-on` 잡 **102** = ubuntu-latest **92**·macos-latest 3·windows-latest 3·`matrix.os` 3·`matrix.platform` 1 · 비우분투/매트릭스 잡 파일 **6개 / 4리포**(`cairn`·`confluence-export-desktop`·`confluence-studio`·`damon-agent-core`) · 3-OS 테스트 매트릭스 **1**(`damon-agent-core`) · `runner.os` 조건 7 · `shell: bash` 12(전부 damon)·`shell: pwsh` 1(cairn) · `package.json` `os` 필드 0 |
+| 경로 API (JS/TS) | `path.join` **507**(prod 139)·`resolve` 93(57)·`dirname` 54(29)·`basename` 25(22)·`relative` 8(4)·`extname` 6 · `path.sep` **6**(prod 6) · `path.posix`/`path.win32` 0 · `split('/')` **29**(prod 26·script 2·test 1) · `replace(/\\\\/g, '/')` 8파일 · `startsWith('/')` 19(prod 16) · `/bin/*` 하드코딩 4(prod 2) |
+| 경로 결합 (Rust/Python) | Rust `format!("{}/{}")` **77**(prod 76, 대부분 URL·ID) · `MAIN_SEPARATOR` **0** · 백슬래시→슬래시 4 · 백슬래시 리터럴 34 → 대부분 이스케이프·입력 검증 · `is_absolute()` 16 · Python `os.path.join` 10(prod 7·script 3) · 백슬래시 리터럴 2(둘 다 Windows 경로 처리) · `os.sep`/`os.pathsep` 1 |
+| 파일명 위생 | 대소문자 무시 충돌 **0** · Windows 예약어(`CON`·`PRN`·`AUX`·`NUL`·`COM1-9`·`LPT1-9`) **0** · 금지 문자 `< > : " \| ? *` **0** · 끝 점/공백 **0** · 비ASCII 이름 4(`Classy` 한글 업로드 `png`) · 최장 상대 경로 **92자**(Windows MAX_PATH 260 여유) |
+| CLI 진입 가드 | ``import.meta.url === `file://${process.argv[1]}` `` 문자열 비교 **3**(assignment-map `watchdog.mjs`·ballroom `hook/cli.ts`·ballroom `sim/phase0.ts`) vs `pathToFileURL`/`fileURLToPath` 비교 **17** in 3리포 |
+| EOL 정책 | `.gitattributes` **0 / 30** · `.editorconfig` 1(`ballroom`, `end_of_line = lf`) · `.prettierrc` 1(줄끝 설정 없음) · `biome.json` 1(`lineEnding` 미설정) |
+| 텍스트 파일 EOL | 텍스트 **2,621**: LF **2,603**(99.31%) · CRLF **1**(`Classy/public/js/toKorChars.js`) · 혼용 **3**(assignment-map 픽스처 3, LF 1–3·CRLF 46–79) · 끝 개행 없음 14(JSON 12·빈 파일 2) · BOM **33**(전부 `confluence-export-desktop`, EP 53과 동일) |
+| EOL 파싱 지점 | `split('\n')` **99**(prod 70·script 12·test 16·demo 1; JS/TS 88·Rust 10·Python 1) · `split(/\r?\n/)` **20**(prod 19) · `split('\r\n')` 6(prod 4) · `replace(/\r\n?/…)` **15**(prod 13) · `splitlines()` 26(prod 6) · Rust `.lines()` **68**(prod 52) · `trim_end_matches('\r')` 1 |
+| 홈·설정 디렉터리 | JS `os.homedir()` **5**(prod 4, 4파일) · `process.env.HOME`/`USERPROFILE`/`XDG_*`/`APPDATA` **0** · Rust `directories`/`dirs` **16**(damon 14·confluence-export 1·confluence-studio 1) + `XDG_CONFIG_HOME` 직접 2(damon) vs `env::var("HOME")` **6**(cairn) · Python `Path.home()` 4·`expanduser()` 4·env 디렉터리 18(prod 2·test 16) |
+| 스크립트·권한 | 스크립트성 29: `.sh` **21**(script 10·test 11)·`.ps1` 6(`confluence-export-desktop`)·`.command` 1(`cairn`)·`.iss` 1 · `.bat`/`.cmd` **0** · shebang **98**(node 50·python3 25·bash 20·`/bin/sh` 3; Rust `#![cfg(unix)]` 1 오탐) · git 모드 100755 **33** = shebang 스크립트 29 + wasm 2 + Classy JS 2 · `.sh` 100755 16/21 · `package.json` 22·스크립트 193·POSIX 토큰 7 · spawn 리터럴 명령 **44**(git 22·node 10·gh 3·npm 3·tar 2·curl·where·which·`/bin/sh` 각 1) |
+| 판정 | 후보 **30** = **P2 2** · **P3 8** · 정당 10 · 오탐 10 · P1 0 · `[EVIDENCE]` 135/135 · `[POS]` 75/75 · `[CAND]` 30/30 · `[CHECK]` **26/26 True** |
+| 검증 | `PYTHONHASHSEED` 0·1·42·12345 출력 sha256 동일 `4d64949f747a9b60291aef91148eb3197ebcf3b70d0824a92342ccd982abaab1` · 출력 **300줄** · 스크립트 **899줄** · 본문 `repo/path:line` 인용 토큰 실존 · MDX에서 추출한 스크립트 재실행 바이트 동일 · `biome`·`astro check`·`astro dev` 스모크 |
+
+표에서 먼저 읽히는 다섯 가지입니다. 첫째, **OS 분기는 Rust에 압도적으로 몰려 있고, 그 대부분이 `damon-agent-core` 한 리포**입니다 — Rust 114곳 중 99곳, JS 18곳 중 6곳이 `damon-agent-core`입니다. 둘째, **CI의 OS는 사실상 우분투 하나**입니다 — 102잡 중 92잡이 `ubuntu-latest`이고, Windows/macOS 잡이 있는 워크플로 파일조차 4개 리포 6파일에 그치며, `cargo test`·`vitest` 같은 테스트 자체를 3-OS로 돌리는 곳은 `damon-agent-core` 하나입니다. 셋째, **파일명은 깨끗합니다** — 대소문자 무시 충돌·Windows 예약어·금지 문자·끝 점/공백이 모두 0이고 최장 경로는 92자입니다. 넷째, **EOL은 정책 없이 관성으로 LF 99.3%** 입니다 — `.gitattributes` 0/30이고 `.editorconfig` 1곳(`ballroom`)만 `end_of_line = lf`를 선언합니다. 다섯째, **홈 디렉터리는 JS/Python은 크로스 플랫폼 API를 쓰는데 Rust `cairn`만 `HOME`을 직접 읽어** Windows 배포 아카이브와 충돌합니다.
+
+## 2. 수집 범위와 재현 명령 — 30개 SHA 핀, 스크립트 1개
+
+출발점은 2026-12-28 15시 14분경 KST 시점의 `developjik` 공개·비포크 리포 **30개**(아카이브 1 `Classy` 포함)입니다. EP 84 스냅샷(12-28 03:14 KST, 30곳)과 비교하면 SHA가 바뀐 리포는 3곳(`assignment-map` `e9423a0`→`1ac390c`, `developjik.dev` `03477f7`→`8a17fe3`, `ksponco-goldentime` `d374c8f`→`c938c65`)이고 나머지 27곳은 그대로입니다.
+
+```bash
+# 1) 이 글의 스냅샷: 리포별 기본 브랜치와 HEAD SHA (2026-12-28 15:14 KST)
+cat > pinned-repos.txt <<'EOF'
+# measured_at 2026-12-28 15:14 KST
+Classy master eb87864ca6ac9245e21f66ce30be55574907812a
+agent-ball main 95bc496820801ec09b66890451dd5ca69dd845a2
+agent-eye main dc86884796a2bc700fdcee531bc48e3a5dd9f428
+agent-lounge main 8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f
+agent-ui-guard main 86d511f219573bf60c3946746cb930a47098bf9c
+agentleak main e6c19f5e38950470107a8584e334a4fc46bf0cc8
+assignment-map main 1ac390c547b5711215c6c3aae4a16731752e8274
+ballroom main a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486
+cairn main 78e3f573c6330723c73515c749b48ce56fdf8821
+confluence-export-desktop main 4b1e054d894281c0a0098aa41b4836e5b43a53cc
+confluence-studio master f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20
+damon-agent-core main 236f04186b986d283585db09288968d367953dd5
+damon-chat-desk main bbf0d746a28b3aeb8925fae174d55ff51c48997b
+developjik main 2eb501f671c6e56a4747ef5b1ac352783a9dfc04
+developjik-bootcamp-archives main adce651737807d20fd973931be7f5a5a320e80c1
+developjik-examy-archives main 99fe03bb430bee29222ee3af284561ef5e8d2a97
+developjik.dev main 8a17fe365e8770df75f3f612bc2e8fe6701746e2
+harness-bench main 00d4c266b490ed4900c60e0fb61ec9e845d934de
+homebrew-tap main a12e9e9f382df2e3af51620fac792b7544095235
+ksponco-goldentime main c938c65a875a43798253aba246e85085b58f44fc
+livesay main d2d3ccf2a4b350097196e2e6d6f66266467a39cd
+mcp-dual main 04d2c82d3374d8e19588130e871ff0944d3db3af
+notify-action-hub main 59c230fc39b71edbba17ea3800c38bc52fd1b87b
+plugin main 8ce937efe84e85e741d9947b37480fae8a8eda41
+plugin-tools main 824245d8aa4b634caedb933992c80880eb2647a9
+proofshot main f5bb449570780ffe76531b7006af9396404b9800
+skelekit main 97435800281597b24ca860157dd8777244178c52
+spec-studio main 6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396
+sqlite-graph-mcp main 45db35bb83edd02b7fc74304a685ffc55417d4f6
+streamscope main cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1
+EOF
+
+# 2) 30개 리포를 고정 SHA로 얕게 클론 → repos/<이름>/ (약 150MB)
+mkdir -p repos
+while read -r repo branch sha; do
+  case "$repo" in ''|'#'*) continue;; esac
+  if [ ! -d "repos/$repo/.git" ]; then
+    git clone -q --depth 1 --branch "$branch" "https://github.com/developjik/$repo.git" "repos/$repo" </dev/null
+  fi
+  git -C "repos/$repo" fetch -q --depth 1 origin "$sha" && git -C "repos/$repo" checkout -q "$sha"
+done < pinned-repos.txt
+
+# 3) 아래 Python 블록을 ep86_audit.py 로 저장해 실행 (Python 3.12 표준 라이브러리만)
+#    python3 ep86_audit.py > audit_out.txt
+```
+
+```python
+#!/usr/bin/env python3
+"""EP 86 — 크로스 플랫폼 이식성(Windows/macOS/Linux)·경로·줄바꿈·OS 분기·홈 디렉터리 횡단 실측기.
+
+developjik 공개·비포크 리포 30개의 기본 브랜치 HEAD SHA를 pinned-repos.txt에 고정해
+클론한 repos/<이름>/ 을 읽는다 (Python 3.12 표준 라이브러리만, PYTHONHASHSEED 무관).
+실행: python3 ep86_audit.py > audit_out.txt
+
+EP 54(파일시스템·원자적 쓰기·권한·경로 이식성)·EP 56(자식 프로세스·셸·시그널)·EP 53(i18n·인코딩)이
+다룬 축은 기준선으로만 인용하고, 이 스크립트는 크로스 플랫폼 이식성 — OS 분기 표면, CI OS 매트릭스,
+경로 구분자·대소문자·예약어·길이, 줄바꿈(EOL)·BOM, 홈/설정/캐시 디렉터리, 셸·실행·권한 가정,
+CLI 진입점 판정 — 을 전수로 잰다.
+"""
+import collections
+import json
+import pathlib
+import re
+import subprocess
+import sys
+
+try:
+    sys.stdout.reconfigure(encoding='utf-8', newline='\n')
+except Exception:
+    pass
+
+HERE = pathlib.Path(__file__).resolve().parent
+ROOT = HERE / 'repos'
+PIN = HERE / 'pinned-repos.txt'
+MEASURED_AT = '?'
+PINNED = {}
+for _line in PIN.read_text(encoding='utf-8').splitlines():
+    _line = _line.strip()
+    if not _line:
+        continue
+    if _line.startswith('#'):
+        if '# measured_at' in _line:
+            MEASURED_AT = _line.split('# measured_at', 1)[1].strip()
+        continue
+    _name, _branch, _sha = _line.split()
+    PINNED[_name] = (_branch, _sha)
+REPOS = sorted(PINNED)
+
+
+# ===== 0) 클론 검증: HEAD=핀 SHA, 작업 트리 청결 =====
+def _git(repo, *args):
+    try:
+        p = subprocess.run(['git', '-C', str(ROOT / repo), *args],
+                           capture_output=True, text=True, timeout=20)
+    except Exception:
+        return None
+    return p.stdout if p.returncode == 0 else None
+
+
+HEAD_BAD = [r for r in REPOS if (_git(r, 'rev-parse', 'HEAD') or '').strip() != PINNED[r][1]]
+STATUS_FAIL = []
+DIRTY = []
+for _r in REPOS:
+    _st = _git(_r, 'status', '--porcelain', '--untracked-files=all')
+    if _st is None:
+        STATUS_FAIL.append(_r)
+    elif _st.strip() != '':
+        DIRTY.append(_r)
+
+
+def tracked(repo):
+    return [f for f in (_git(repo, 'ls-files', '-z') or '').split('\0') if f]
+
+
+def ls_files_stage(repo):
+    out = _git(repo, 'ls-files', '-s') or ''
+    rows = []
+    for line in out.splitlines():
+        if not line.strip():
+            continue
+        parts = line.split(None, 3)
+        if len(parts) < 4:
+            continue
+        mode, sha, stage, rel = parts
+        if rel.startswith('"') and rel.endswith('"'):
+            rel = rel[1:-1]
+        rows.append((mode, sha, rel))
+    return rows
+
+
+# ===== 1) 파일 우주 — 벤더·생성물 제외, 버킷 분류 =====
+VENDOR = re.compile(r'(^|/)(dist|coverage|node_modules|target)/|\.min\.js$|(^|/)public/app/assets/')
+TEST_PATH = re.compile(r'(^|/)(test|tests|__tests__|__mocks__|e2e|bombadil|converter-tests|fixtures?)(/|$)', re.I)
+TEST_FILE = re.compile(r'(^|/)(test_[^/]+\.py|[^/]+_test\.py|test-[^/]+\.py)$|\.(test|spec)\.[cm]?[jt]sx?$')
+SCRIPT_PATH = re.compile(r'(^|/)(scripts|tools|examples|\.agents|\.github/scripts)/|^bin/|(^|/)build\.mjs$')
+DEMO_PATH = re.compile(r'(^|/)(demo|demos|sites)/')
+DOC_EXT = {'.md', '.mdx', '.txt', '.rst'}
+CODE_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts', '.rs', '.py'}
+JS_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts'}
+BIN_EXT = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.woff', '.woff2', '.ttf', '.otf',
+           '.pdf', '.wasm', '.zip', '.lock', '.map', '.svg', '.mp3', '.mp4', '.wav', '.eot',
+           '.mov', '.webm', '.gz', '.tar', '.db', '.sqlite', '.sqlite3', '.o', '.rlib', '.icns',
+           '.bin', '.webmanifest'}
+
+
+def bucket_of(rel):
+    if TEST_PATH.search(rel) or TEST_FILE.search(rel):
+        return 'test'
+    if pathlib.Path(rel).suffix.lower() in DOC_EXT:
+        return 'doc'
+    if SCRIPT_PATH.search(rel):
+        return 'script'
+    if DEMO_PATH.search(rel):
+        return 'demo'
+    return 'prod'
+
+
+FILES = {}      # (repo, rel) -> bucket
+NONFILES = []   # submodule dirs
+VENDOR_FILES = []
+TEXTS = {}      # (repo, rel) -> str (utf-8-sig)
+RAW = {}        # (repo, rel) -> bytes (non-binary)
+TRACKED_TOTAL = 0
+for _r in REPOS:
+    for _rel in tracked(_r):
+        TRACKED_TOTAL += 1
+        if VENDOR.search(_rel):
+            VENDOR_FILES.append(f'{_r}/{_rel}')
+            continue
+        _p = ROOT / _r / _rel
+        if not _p.is_file():
+            NONFILES.append(f'{_r}/{_rel}')
+            continue
+        FILES[(_r, _rel)] = bucket_of(_rel)
+        _raw = _p.read_bytes()
+        if _p.suffix.lower() in BIN_EXT or b'\x00' in _raw[:8192]:
+            continue
+        RAW[(_r, _rel)] = _raw
+        TEXTS[(_r, _rel)] = _raw.decode('utf-8-sig', errors='replace')
+
+CODE = {k: v for k, v in TEXTS.items() if pathlib.Path(k[1]).suffix.lower() in CODE_EXT}
+JS = {k: v for k, v in CODE.items() if pathlib.Path(k[1]).suffix.lower() in JS_EXT}
+RS = {k: v for k, v in CODE.items() if k[1].endswith('.rs')}
+PY = {k: v for k, v in CODE.items() if k[1].endswith('.py')}
+
+
+def hits(rx, corpus, flags=0, multiline=False):
+    """[(repo, rel, bucket, line_no, line_text, match_text)] — 줄 단위가 기본."""
+    out = []
+    cre = re.compile(rx, flags) if isinstance(rx, str) else rx
+    for (repo, rel), t in sorted(corpus.items()):
+        lines = t.split('\n')
+        if multiline:
+            for m in cre.finditer(t):
+                ln = t.count('\n', 0, m.start()) + 1
+                out.append((repo, rel, FILES[(repo, rel)], ln, lines[ln - 1].strip(), m.group(0)))
+            continue
+        for i, line in enumerate(lines, 1):
+            for m in cre.finditer(line):
+                out.append((repo, rel, FILES[(repo, rel)], i, line.strip(), m.group(0)))
+    return out
+
+
+def bcount(hs):
+    return dict(sorted(collections.Counter(h[2] for h in hs).items()))
+
+
+def rcount(hs):
+    return dict(sorted(collections.Counter(h[0] for h in hs).items()))
+
+
+def say(tag, *parts):
+    print(f'[{tag}] ' + ' '.join(str(p) for p in parts))
+
+
+# ---------------------------------------------------------------------------
+# 2) OS 분기 표면
+# ---------------------------------------------------------------------------
+JS_PLAT_RX = re.compile(r'process\.platform|os\.platform\s*\(|os\.type\s*\(|process\.arch\b')
+js_plat = hits(JS_PLAT_RX, JS)
+js_plat_pred = [h for h in js_plat if re.search(r"process\.platform\s*(?:===?|!==?)\s*['\"](?:win32|darwin|linux)['\"]", h[4])]
+js_plat_prod_files = sorted({f'{h[0]}/{h[1]}' for h in js_plat if h[2] == 'prod'})
+js_os_platform = hits(r'os\.platform\s*\(', JS)
+navigator_plat = hits(r'navigator\.platform', {k: v for k, v in TEXTS.items() if k[1].endswith(('.html', '.htm'))})
+
+say('OS-JS', f'process.platform·arch hits {len(js_plat)} {bcount(js_plat)} | repos {rcount(js_plat)}')
+say('OS-JS', f'repos {sorted(rcount(js_plat))} | prod files {len(js_plat_prod_files)} {js_plat_prod_files} | direct win32/darwin/linux compare {len(js_plat_pred)}')
+say('OS-JS', f'os.platform() {len(js_os_platform)} | navigator.platform (html) {len(navigator_plat)}')
+
+RS_CFG_ATTR_RX = re.compile(r'#\[cfg(?:\(|_attr)[^\]]*\b(windows|unix|macos|linux|target_os|target_family|target_env)\b')
+rs_cfg_attr = hits(RS_CFG_ATTR_RX, RS)
+RS_CFG_MACRO_RX = re.compile(r'cfg!\([^)]*\b(windows|unix|macos|linux|target_os|target_family)\b')
+rs_cfg_macro = hits(RS_CFG_MACRO_RX, RS)
+rs_consts = hits(r'env::consts::(?:OS|FAMILY|ARCH|EXE_EXTENSION|DLL_EXTENSION|DLL_PREFIX)\b', RS)
+rs_cfg_kind = collections.Counter()
+for h in rs_cfg_attr + rs_cfg_macro:
+    s = h[4]
+    for kw in ('target_os', 'windows', 'unix', 'macos', 'linux', 'target_family', 'target_env'):
+        if re.search(r'\b' + kw + r'\b', s):
+            rs_cfg_kind[kw] += 1
+say('OS-RS', f'#[cfg(...)] hits {len(rs_cfg_attr)} {bcount(rs_cfg_attr)} | repos {rcount(rs_cfg_attr)}')
+say('OS-RS', f'cfg!(...) hits {len(rs_cfg_macro)} {bcount(rs_cfg_macro)} | repos {rcount(rs_cfg_macro)} | total {len(rs_cfg_attr)+len(rs_cfg_macro)}')
+say('OS-RS', f'env::consts::* {len(rs_consts)} | keyword line-mentions {dict(sorted(rs_cfg_kind.items()))}')
+
+PY_PLAT_RX = re.compile(r'sys\.platform|platform\.system\s*\(|os\.name\b|platform\.machine\s*\(|os\.sep\b|os\.pathsep\b')
+py_plat = hits(PY_PLAT_RX, PY)
+say('OS-PY', f'sys.platform·os.name·platform.system hits {len(py_plat)} {bcount(py_plat)} | repos {rcount(py_plat)}')
+
+# CI 워크플로
+WF = {}
+for (r, rel), t in TEXTS.items():
+    if rel.startswith('.github/workflows/') and rel.endswith(('.yml', '.yaml')):
+        WF[(r, rel)] = t
+wf_repos = sorted({k[0] for k in WF})
+wf_runs_on = collections.Counter()
+wf_runs_on_rows = []
+wf_os_matrix = collections.Counter()
+wf_shell = collections.Counter()
+wf_runner_os = []
+for (r, rel), t in sorted(WF.items()):
+    for i, l in enumerate(t.split('\n'), 1):
+        m = re.search(r'^\s*runs-on:\s*(.+)$', l)
+        if m:
+            v = m.group(1).strip()
+            wf_runs_on[v] += 1
+            wf_runs_on_rows.append((r, rel, i, v))
+        m2 = re.search(r'^\s*(?:-\s*)?os:\s*(\[.+\])\s*$', l)
+        if m2:
+            wf_os_matrix[m2.group(1).strip()] += 1
+        m3 = re.search(r'^\s*(?:-\s*)?shell:\s*(\S+)', l)
+        if m3:
+            wf_shell[m3.group(1).strip()] += 1
+        if 'runner.os' in l:
+            wf_runner_os.append((r, rel, i, l.strip()))
+        if re.search(r'^\s*platform:\s*(macos|windows|ubuntu)', l):
+            wf_os_matrix['platform:' + l.split(':', 1)[1].strip()] += 1
+non_ubuntu_jobs = sorted({f'{r}/{rel}' for r, rel, i, v in wf_runs_on_rows
+                          if ('windows' in v or 'macos' in v or 'matrix' in v)})
+non_ubuntu_repos = sorted({x.split('/')[0] for x in non_ubuntu_jobs})
+ubuntu_jobs = sum(1 for r, rel, i, v in wf_runs_on_rows if v == 'ubuntu-latest')
+say('OS-CI', f'workflows {len(WF)} in {len(wf_repos)} repos | runs-on jobs {sum(wf_runs_on.values())} {dict(sorted(wf_runs_on.items()))}')
+say('OS-CI', f'ubuntu-only jobs {ubuntu_jobs} | non-ubuntu/matrix job files {len(non_ubuntu_jobs)} repos {non_ubuntu_repos}')
+say('OS-CI', f'os matrix {dict(sorted(wf_os_matrix.items()))} | shell {dict(sorted(wf_shell.items()))} | runner.os refs {len(wf_runner_os)}')
+
+pkg_os_field = []
+for (r, rel), t in sorted(TEXTS.items()):
+    if rel != 'package.json' or r in [x[0] for x in pkg_os_field]:
+        continue
+    try:
+        d = json.loads(t)
+    except Exception:
+        continue
+    if 'os' in d:
+        pkg_os_field.append((r, d['os']))
+say('OS-PKG', f'package.json with "os" field {len(pkg_os_field)}')
+
+# ---------------------------------------------------------------------------
+# 3) 경로·구분자·대소문자·길이
+# ---------------------------------------------------------------------------
+path_join = hits(r'\bpath\.join\s*\(', JS)
+path_api = {
+    'join': path_join,
+    'resolve': hits(r'\bpath\.resolve\s*\(', JS),
+    'dirname': hits(r'\bpath\.dirname\s*\(', JS),
+    'basename': hits(r'\bpath\.basename\s*\(', JS),
+    'relative': hits(r'\bpath\.relative\s*\(', JS),
+    'extname': hits(r'\bpath\.extname\s*\(', JS),
+    'sep': hits(r'\bpath\.sep\b', JS),
+    'posix_or_win32': hits(r'\bpath\.(?:posix|win32)\b', JS),
+}
+say('PATH-JS', 'api total ' + ' '.join(f'{k}={len(v)}' for k, v in path_api.items()))
+say('PATH-JS', 'api prod ' + ' '.join(f'{k}={sum(1 for h in v if h[2] == "prod")}' for k, v in path_api.items()))
+say('PATH-JS', f'path.sep prod {bcount(path_api["sep"])} sites ' + ', '.join(sorted({f'{h[0]}:{h[1]}:{h[3]}' for h in path_api['sep']})))
+js_split_slash = hits(r"\.split\(\s*['\"]\/['\"]\s*\)", JS)
+js_replace_bs = hits(r"replace\(/\\\\/g", JS)
+js_starts_slash = hits(r"\.startsWith\(\s*['\"]\/['\"]\s*\)", JS)
+js_tmp = hits(r"['\"`](?:/tmp/|/var/folders/|/usr/|/bin/|/dev/null)", JS)
+js_binsh = hits(r"['\"]/bin/(?:sh|zsh|bash)['\"]", JS)
+say('PATH-JS', f"split('/') {len(js_split_slash)} {bcount(js_split_slash)} | replace backslash->slash {len(js_replace_bs)} {bcount(js_replace_bs)}")
+say('PATH-JS', f"startsWith('/') {len(js_starts_slash)} {bcount(js_starts_slash)} | hardcoded /tmp·/usr·/bin·/dev/null {len(js_tmp)} {bcount(js_tmp)} | '/bin/*' shell {len(js_binsh)} {bcount(js_binsh)}")
+say('PATH-JS', 'backslash->slash files ' + ', '.join(sorted({f'{h[0]}/{h[1]}' for h in js_replace_bs})))
+
+rs_fmt_slash = hits(r'format!\(\s*"[^"]*\{\}\/[^"]*"', RS, multiline=True)
+rs_main_sep = hits(r'MAIN_SEPARATOR', RS)
+rs_bs_to_slash = hits(r"replace\(\s*'\\\\'\s*,\s*[\"']\/[\"']\s*\)", RS)
+rs_bs_any = hits(r"'\\\\'|\"\\\\\"", RS)
+rs_is_abs = hits(r'\.is_absolute\(\)', RS)
+say('PATH-RS', f'format!("{{}}/{{}}") {len(rs_fmt_slash)} {bcount(rs_fmt_slash)} | MAIN_SEPARATOR {len(rs_main_sep)} | replace backslash->slash {len(rs_bs_to_slash)} | backslash literals {len(rs_bs_any)} | is_absolute {len(rs_is_abs)}')
+
+py_join = hits(r'os\.path\.join', PY)
+py_bs = hits(r"['\"]\\\\\\\\['\"]|\br['\"][^'\"]*\\\\", PY)
+py_sep = hits(r'\bos\.sep\b|\bos\.pathsep\b', PY)
+say('PATH-PY', f'os.path.join {len(py_join)} {bcount(py_join)} | backslash literals {len(py_bs)} | os.sep/pathsep {len(py_sep)}')
+
+# 파일명 위생
+case_collisions = []
+for r in REPOS:
+    low = collections.defaultdict(list)
+    for (rr, rel) in FILES:
+        if rr == r:
+            low[rel.lower()].append(rel)
+    for k, v in sorted(low.items()):
+        if len(v) > 1:
+            case_collisions.append((r, v))
+RESERVED_RX = re.compile(r'^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)', re.I)
+reserved_names = []
+forbidden_names = []
+trailing_names = []
+nonascii_names = []
+for (r, rel) in sorted(FILES):
+    base = rel.split('/')[-1]
+    if RESERVED_RX.match(base):
+        reserved_names.append(f'{r}/{rel}')
+    if any(ch in rel for ch in '<>:"|?*'):
+        forbidden_names.append(f'{r}/{rel}')
+    if any(seg != seg.rstrip('. ') for seg in rel.split('/')):
+        trailing_names.append(f'{r}/{rel}')
+    if any(ord(c) > 127 for c in rel):
+        nonascii_names.append(f'{r}/{rel}')
+max_len = max((len(rel), r, rel) for (r, rel) in FILES)
+tracked_max_len = max((len(rel), r, rel) for r in REPOS for rel in tracked(r))
+say('PATH-NAME', f'non-vendor files {len(FILES)} | case-insensitive collisions {len(case_collisions)} | reserved names {len(reserved_names)} | forbidden chars {len(forbidden_names)} | trailing dot/space {len(trailing_names)}')
+say('PATH-NAME', f'non-ASCII names {len(nonascii_names)} | max non-vendor path len {max_len[0]} ({max_len[1]}/{max_len[2]}) | max tracked path len {tracked_max_len[0]}')
+
+# CLI 진입점 판정
+naive_guard = hits(r'import\.meta\.url\s*===?\s*`file://\$\{', JS)
+correct_guard = hits(r'process\.argv\[1\][^\n]*(?:fileURLToPath|pathToFileURL)|(?:fileURLToPath|pathToFileURL)[^\n]*process\.argv\[1\]', JS)
+say('PATH-GUARD', f'naive `file://${{argv[1]}}` guards {len(naive_guard)} ({", ".join(f"{h[0]}:{h[1]}:{h[3]}" for h in naive_guard)})')
+say('PATH-GUARD', f'pathToFileURL/fileURLToPath guards {len(correct_guard)} in {len({h[0] for h in correct_guard})} repos')
+
+# ---------------------------------------------------------------------------
+# 4) 줄바꿈(EOL)·인코딩
+# ---------------------------------------------------------------------------
+gitattributes = sorted(f'{r}/{rel}' for (r, rel) in FILES if rel.split('/')[-1] == '.gitattributes')
+editorconfig = sorted(f'{r}/{rel}' for (r, rel) in FILES if rel.split('/')[-1] == '.editorconfig')
+prettier = sorted(f'{r}/{rel}' for (r, rel) in FILES if rel.split('/')[-1].startswith('.prettierrc') or rel.split('/')[-1] == 'prettier.config.js')
+biome = sorted(f'{r}/{rel}' for (r, rel) in FILES if rel.split('/')[-1] in ('biome.json', 'biome.jsonc'))
+say('EOL-CFG', f'.gitattributes {len(gitattributes)} | .editorconfig {len(editorconfig)} {editorconfig} | prettier {len(prettier)} {prettier} | biome {len(biome)} {biome}')
+
+eol_counts = collections.Counter()
+eol_by_bucket = collections.defaultdict(collections.Counter)
+crlf_files, mixed_files, nonewline_files, bom_files = [], [], [], []
+text_files = 0
+for (r, rel), raw in sorted(RAW.items()):
+    text_files += 1
+    n_crlf = raw.count(b'\r\n')
+    n_lf = raw.count(b'\n') - n_crlf
+    n_cr = raw.count(b'\r') - n_crlf
+    if n_crlf and (n_lf or n_cr):
+        k = 'mixed'
+    elif n_crlf:
+        k = 'crlf'
+    elif n_cr or n_lf:
+        k = 'lf'
+    else:
+        k = 'none'
+    eol_counts[k] += 1
+    eol_by_bucket[FILES[(r, rel)]][k] += 1
+    if k == 'crlf':
+        crlf_files.append(f'{r}/{rel}')
+    elif k == 'mixed':
+        mixed_files.append(f'{r}/{rel} (LF {n_lf}·CRLF {n_crlf})')
+    elif k == 'none':
+        nonewline_files.append(f'{r}/{rel}')
+    if raw.startswith(b'\xef\xbb\xbf'):
+        bom_files.append(f'{r}/{rel}')
+say('EOL-TREE', f'text files {text_files} | {dict(sorted(eol_counts.items()))} | by bucket { {k: dict(v) for k, v in sorted(eol_by_bucket.items())} }')
+say('EOL-TREE', f'crlf {crlf_files} | mixed {mixed_files}')
+say('EOL-TREE', f'no-newline {len(nonewline_files)} | BOM {len(bom_files)} repos {dict(sorted(collections.Counter(b.split("/")[0] for b in bom_files).items()))}')
+
+split_nl = hits(r"\.split\(\s*(['\"])\\n\1\s*\)", CODE)
+split_nl_crlf_aware = hits(r'\.split\(\s*/(?:\\r\?)?\\n/', CODE)
+split_crlf = hits(r"\.split\(\s*(['\"])\\r\\n\1\s*\)|\.split\(\s*/\\r\\n/", CODE)
+replace_cr = hits(r'replace(?:All)?\(\s*(?:/\\r\\n?/g|[\'"]\\r\\n?[\'"])', CODE)
+splitlines = hits(r'\.splitlines\s*\(', CODE)
+rust_lines = hits(r'\.lines\(\)', RS)
+rust_split_nl = [h for h in split_nl if h[1].endswith('.rs')]
+py_split_nl = [h for h in split_nl if h[1].endswith('.py')]
+js_split_nl = [h for h in split_nl if pathlib.Path(h[1]).suffix.lower() in JS_EXT]
+trim_cr = hits(r'trim_end_matches\(\s*[\'"]\\r|rstrip\(\s*[\'"]\\r', CODE)
+say('EOL-PARSE', f"split('\\n') literal {len(split_nl)} {bcount(split_nl)} | rs {len(rust_split_nl)} {bcount(rust_split_nl)} | py {len(py_split_nl)} {bcount(py_split_nl)} | js/ts {len(js_split_nl)} {bcount(js_split_nl)}")
+say('EOL-PARSE', f"split(/\\r?\\n/) {len(split_nl_crlf_aware)} {bcount(split_nl_crlf_aware)} | split('\\r\\n') {len(split_crlf)} {bcount(split_crlf)} | replace CR {len(replace_cr)} {bcount(replace_cr)}")
+say('EOL-PARSE', f"splitlines {len(splitlines)} {bcount(splitlines)} | rust .lines() {len(rust_lines)} {bcount(rust_lines)} | trim '\\r' {len(trim_cr)}")
+
+# ---------------------------------------------------------------------------
+# 5) 홈·설정·캐시 디렉터리
+# ---------------------------------------------------------------------------
+js_homedir = hits(r'\bos\.homedir\s*\(', JS)
+js_home_env = hits(r'process\.env\.(?:HOME|USERPROFILE|XDG_[A-Z_]+|APPDATA|LOCALAPPDATA|HOMEDRIVE|HOMEPATH)\b', JS)
+rs_home_env = hits(r'env::var(?:_os)?\(\s*"(?:HOME|USERPROFILE|XDG_[A-Z_]+|APPDATA|LOCALAPPDATA)"', RS)
+rs_dirs = hits(r'\b(?:directories|dirs)::(?:BaseDirs|ProjectDirs|config_dir|data_dir|home_dir|config_local_dir|cache_dir)', RS)
+rs_dirs_break = collections.Counter()
+for h in rs_dirs:
+    m = re.search(r'(directories|dirs)::(\w+)', h[4])
+    rs_dirs_break[f'{m.group(1)}::{m.group(2)}'] += 1
+rs_xdg_direct = hits(r'env::var\("XDG_[A-Z_]+"\)', RS)
+py_home_calls = hits(r'Path\.home\s*\(', PY)
+py_expanduser = hits(r'expanduser\s*\(', PY)
+py_env_dirs = hits(r'os\.environ(?:\.get)?\s*[\[(]\s*[\'"](?:APPDATA|LOCALAPPDATA|USERPROFILE|HOME|XDG_[A-Z_]+)[\'"]', PY)
+say('HOME-JS', f'os.homedir() {len(js_homedir)} {bcount(js_homedir)} files {sorted({f"{h[0]}:{h[1]}:{h[3]}" for h in js_homedir})}')
+say('HOME-JS', f'process.env HOME/USERPROFILE/XDG/APPDATA hits {len(js_home_env)}')
+say('HOME-RS', f'env HOME/XDG reads {len(rs_home_env)} {bcount(rs_home_env)} repos {rcount(rs_home_env)} sites ' + ', '.join(sorted(f'{h[0]}/{h[1]}:{h[3]}' for h in rs_home_env)))
+say('HOME-RS', f'dirs/directories crate calls {len(rs_dirs)} {bcount(rs_dirs)} repos {rcount(rs_dirs)} {dict(sorted(rs_dirs_break.items()))}')
+say('HOME-PY', f'Path.home() {len(py_home_calls)} {bcount(py_home_calls)} | expanduser {len(py_expanduser)} {bcount(py_expanduser)} | env dir hits {len(py_env_dirs)} {bcount(py_env_dirs)}')
+
+# ---------------------------------------------------------------------------
+# 6) 실행·셸·권한 가정
+# ---------------------------------------------------------------------------
+script_ext = collections.Counter()
+script_rows = []
+for (r, rel) in sorted(FILES):
+    e = pathlib.Path(rel).suffix.lower()
+    if e in ('.sh', '.bat', '.cmd', '.ps1', '.command', '.iss'):
+        script_ext[e] += 1
+        script_rows.append((r, rel, FILES[(r, rel)], e))
+say('EXEC-SCRIPTS', f'script-like files {sum(script_ext.values())} {dict(sorted(script_ext.items()))}')
+
+shebang = collections.Counter()
+for (r, rel), raw in sorted(RAW.items()):
+    if raw.startswith(b'#!'):
+        first = raw.split(b'\n', 1)[0].decode('utf-8', errors='replace').strip()
+        shebang[first] += 1
+say('EXEC-SHEBANG', f'shebang files {sum(shebang.values())}')
+for k, v in sorted(shebang.items(), key=lambda kv: (-kv[1], kv[0])):
+    say('EXEC-SHEBANG', f'  {v:2d}  {k}')
+
+mode_counts = collections.Counter()
+exec_rows = []
+for r in REPOS:
+    for mode, sha, rel in ls_files_stage(r):
+        mode_counts[mode] += 1
+        if mode == '100755':
+            exec_rows.append((r, rel))
+exec_break = collections.Counter()
+for r, rel in exec_rows:
+    p = ROOT / r / rel
+    head = p.read_bytes()[:2] if p.is_file() else b''
+    if head == b'#!':
+        exec_break['shebang'] += 1
+    elif pathlib.Path(rel).suffix.lower() == '.wasm':
+        exec_break['wasm'] += 1
+    else:
+        exec_break['other'] += 1
+sh_all = [x for x in script_rows if x[3] == '.sh']
+exec_set = set(exec_rows)
+sh_exec = [x for x in sh_all if (x[0], x[1]) in exec_set]
+say('EXEC-MODE', f'git modes {dict(sorted(mode_counts.items()))} | 100755 {len(exec_rows)} = {dict(sorted(exec_break.items()))}')
+say('EXEC-MODE', f'.sh {len(sh_all)} files, 100755 {len(sh_exec)} | .sh without exec bit ' + ', '.join(f'{r}/{rel}' for r, rel, b, e in sh_all if (r, rel) not in exec_set))
+
+pkg_total = 0
+pkg_scripts = 0
+pkg_posix_rows = []
+PKG_POSIX_RX = re.compile(r'(?:rm -rf|rm -f |cp -r|cp |mv |mkdir -p|chmod|chown|which |touch |cat |sed |awk |grep |export |uname|xargs|mktemp|ln -s|sh -c|bash |curl |wget |2>/dev/null|\$\(|\$\{|\$[A-Z_]+|~/|@echo|\.sh\b)')
+for (r, rel), t in sorted(TEXTS.items()):
+    if rel != 'package.json' or not t:
+        continue
+    try:
+        d = json.loads(t)
+    except Exception:
+        continue
+    pkg_total += 1
+    for k, v in (d.get('scripts') or {}).items():
+        if isinstance(v, str):
+            pkg_scripts += 1
+            if PKG_POSIX_RX.search(v):
+                pkg_posix_rows.append((r, k, v))
+say('EXEC-PKG', f'package.json {pkg_total} packages | scripts {pkg_scripts} | POSIX-token scripts {len(pkg_posix_rows)}')
+for r, k, v in pkg_posix_rows:
+    say('EXEC-PKG', f'  {r} :: {k} :: {v[:120]}')
+
+SPAWN_RX = re.compile(r"(?:spawn|spawnSync|execFile|execFileSync|execSync|exec)\s*\(\s*['\"]([a-zA-Z0-9_./-]+)['\"]")
+spawn_hits = hits(SPAWN_RX, JS, multiline=True)
+spawn_rows = []
+for h in spawn_hits:
+    m = SPAWN_RX.search(h[5]) or SPAWN_RX.search(h[4])
+    cmd = m.group(1) if m else '?'
+    spawn_rows.append((h[0], h[1], h[2], h[3], cmd))
+real_spawn = [x for x in spawn_rows if x[4] not in ('COMMIT', 'ROLLBACK')]
+spawn_cnt = collections.Counter(x[4] for x in real_spawn)
+say('EXEC-SPAWN', f'literal command spawns {len(real_spawn)} {dict(sorted(spawn_cnt.items()))}')
+say('EXEC-SPAWN', 'prod/script non-git/node: ' + '; '.join(f'{x[0]}/{x[1]}:{x[3]}={x[4]}' for x in real_spawn if x[2] in ('prod', 'script') and x[4] not in ('git', 'node', 'gh')))
+
+say('EXEC-CI', f'non-ubuntu/matrix job files {len(non_ubuntu_jobs)} in {len(non_ubuntu_repos)} repos {non_ubuntu_repos} | shell bash {wf_shell.get("bash", 0)} pwsh {wf_shell.get("pwsh", 0)} | runner.os refs {len(wf_runner_os)}')
+
+# ---------------------------------------------------------------------------
+# 7) 인용 검증 하네스
+# ---------------------------------------------------------------------------
+_LINE_CACHE = {}
+
+
+def get_lines(repo, rel):
+    key = (repo, rel)
+    if key not in _LINE_CACHE:
+        p = ROOT / repo / rel
+        _LINE_CACHE[key] = TEXTS.get((repo, rel), '').split('\n') if p.is_file() else None
+    return _LINE_CACHE[key]
+
+
+EV = [
+    # --- OS 분기: JS/TS ---
+    ('damon npm target darwin-arm64', 'damon-agent-core/npm/install.js', 11, '"darwin-arm64"'),
+    ('damon npm target win32-x64', 'damon-agent-core/npm/install.js', 14, '"win32-x64"'),
+    ('damon npm .exe ext', 'damon-agent-core/npm/install.js', 24, '.exe'),
+    ('damon npm where', 'damon-agent-core/npm/install.js', 42, 'spawnSync("where"'),
+    ('damon npm which', 'damon-agent-core/npm/install.js', 43, 'spawnSync("which"'),
+    ('damon npm win sh launcher', 'damon-agent-core/npm/install.js', 162, '#!/bin/sh'),
+    ('damon npm cmd shim', 'damon-agent-core/npm/install.js', 171, '@"%~dp0'),
+    ('damon npm chmod skip', 'damon-agent-core/npm/install.js', 178, 'process.platform !== "win32"'),
+    ('damon npm path.sep guard', 'damon-agent-core/npm/install.js', 158, 'startsWith(root + path.sep)'),
+    ('plugin-tools dry-run where', 'plugin-tools/plugins/plugin-builder/build/core/dry-run.js', 20, "process.platform === 'win32' ? 'where'"),
+    ('plugin-tools dry-run command -v', 'plugin-tools/plugins/plugin-builder/build/core/dry-run.js', 21, 'command -v'),
+    ('spec-studio darwin quit', 'spec-studio/apps/desktop/src/main/index.ts', 72, "process.platform !== 'darwin'"),
+    ('streamscope linux proc guard', 'streamscope/src/serve.ts', 42, "process.platform==='linux'"),
+    ('proofshot skipIf win32', 'proofshot/test/git.test.ts', 46, "it.skipIf(process.platform === 'win32')"),
+    ('proofshot npm.cmd', 'proofshot/test/nested-router.test.ts', 16, '"npm.cmd"'),
+    ('streamscope npm.cmd', 'streamscope/test/serve.test.ts', 51, "'npm.cmd'"),
+    ('harness-bench win32 guard', 'harness-bench/scripts/test-selection-export.mjs', 25, "'win32'"),
+    ('damon ui navigator.platform', 'damon-agent-core/src/ui.html', 3793, 'navigator.platform'),
+    # --- OS 분기: Rust ---
+    ('damon transport cfg windows', 'damon-agent-core/src/backend/transport.rs', 543, '#[cfg(windows)]'),
+    ('damon transport windows_batch', 'damon-agent-core/src/backend/transport.rs', 544, 'fn windows_batch'),
+    ('damon transport cmd.exe', 'damon-agent-core/src/backend/transport.rs', 554, 'cmd.exe'),
+    ('damon service cfg macos', 'damon-agent-core/src/service.rs', 255, 'cfg(target_os = "macos")'),
+    ('damon service cfg linux', 'damon-agent-core/src/service.rs', 273, 'cfg(target_os = "linux")'),
+    ('damon service cfg windows', 'damon-agent-core/src/service.rs', 289, 'cfg(target_os = "windows")'),
+    ('damon service schtasks cmd', 'damon-agent-core/src/service.rs', 292, 'Command::new("cmd")'),
+    ('damon config ProjectDirs', 'damon-agent-core/src/config.rs', 394, 'ProjectDirs::from'),
+    ('damon config cfg unix', 'damon-agent-core/src/config.rs', 411, '#[cfg(unix)]'),
+    ('damon consts OS', 'damon-agent-core/src/discord.rs', 274, 'env::consts::OS'),
+    ('damon worktree trim cr', 'damon-agent-core/src/worktree.rs', 272, "trim_end_matches('\\r')"),
+    ('damon file_index posix', 'damon-agent-core/src/file_index.rs', 71, 'replace'),
+    ('confluence-export cfg windows', 'confluence-export-desktop/src-tauri/src/credentials.rs', 63, '#[cfg(windows)]'),
+    ('confluence-export cfg not windows', 'confluence-export-desktop/src-tauri/src/credentials.rs', 93, '#[cfg(not(windows))]'),
+    ('confluence-export paths config_dir', 'confluence-export-desktop/src-tauri/src/paths.rs', 6, 'dirs::config_dir()'),
+    ('cairn agent cfg unix', 'cairn/crates/cairn-core/src/agent.rs', 181, '#[cfg(unix)]'),
+    ('cairn agent cfg windows', 'cairn/crates/cairn-core/src/agent.rs', 191, '#[cfg(windows)]'),
+    ('cairn agent tasklist', 'cairn/crates/cairn-core/src/agent.rs', 194, 'tasklist'),
+    ('cairn server open_url macos', 'cairn/crates/cairn-server/src/server.rs', 1531, 'cfg(target_os = "macos")'),
+    ('cairn server open_url windows', 'cairn/crates/cairn-server/src/server.rs', 1534, 'Command::new("cmd")'),
+    ('cairn server open_url linux', 'cairn/crates/cairn-server/src/server.rs', 1538, 'xdg-open'),
+    ('cairn registry HOME', 'cairn/crates/cairn-core/src/registry.rs', 131, 'var_os("HOME")'),
+    ('cairn registry macos compat', 'cairn/crates/cairn-core/src/registry.rs', 133, 'cfg!(target_os = "macos")'),
+    ('cairn registry fallback', 'cairn/crates/cairn-core/src/registry.rs', 145, '".config"'),
+    ('cairn pipeline HOME', 'cairn/crates/cairn-core/src/pipeline.rs', 302, 'var_os("HOME")'),
+    ('cairn pipeline unwrap_or_default', 'cairn/crates/cairn-core/src/pipeline.rs', 304, 'unwrap_or_default'),
+    ('cairn pipeline tilde', 'cairn/crates/cairn-core/src/pipeline.rs', 314, 'strip_prefix("~/")'),
+    ('cairn pi env_clear', 'cairn/crates/cairn-core/src/llm/pi.rs', 130, 'env_clear()'),
+    ('cairn pi HOME', 'cairn/crates/cairn-core/src/llm/pi.rs', 131, 'var_os("HOME")'),
+    ('cairn pi build_path local', 'cairn/crates/cairn-core/src/llm/pi.rs', 632, '.local/bin'),
+    ('cairn pi build_path brew', 'cairn/crates/cairn-core/src/llm/pi.rs', 633, '/opt/homebrew/bin'),
+    ('cairn pi locate HOME', 'cairn/crates/cairn-core/src/llm/pi.rs', 643, 'var_os("HOME")?'),
+    ('cairn domain reject sep', 'cairn/crates/cairn-core/src/domain.rs', 627, "['/', '\\\\', '.']"),
+    ('cairn mcp reject sep', 'cairn/crates/cairn-cli/src/mcp.rs', 63, "raw.contains('/')"),
+    # --- OS 분기: Python ---
+    ('confluence-export fs_policy nt', 'confluence-export-desktop/src/confluence_sync_tool/fs_policy.py', 66, 'os.name != "nt"'),
+    ('confluence-export long path prefix', 'confluence-export-desktop/src/confluence_sync_tool/fs_policy.py', 73, 'return "\\\\\\\\?\\\\" + absolute'),
+    ('confluence-export unc prefix', 'confluence-export-desktop/src/confluence_sync_tool/fs_policy.py', 72, 'UNC'),
+    ('confluence-export cme encoding', 'confluence-export-desktop/src/confluence_sync_tool/cme_backend.py', 32, 'filename_encoding'),
+    ('confluence-export exporter sanitize', 'confluence-export-desktop/src-tauri/src/exporter/paths.rs', 105, "out.push('_')"),
+    ('confluence-export security nt', 'confluence-export-desktop/src/confluence_sync_tool/security.py', 111, 'os.name != "nt"'),
+    ('confluence-export startup nt', 'confluence-export-desktop/src/confluence_sync_tool/startup.py', 21, 'os.name != "nt"'),
+    ('confluence-export v1 import', 'confluence-export-desktop/src-tauri/src/storage.rs', 140, 'v1_app_data_dir'),
+    ('confluence-export py APPDATA', 'confluence-export-desktop/src/confluence_sync_tool/paths.py', 12, 'APPDATA'),
+    ('confluence-export py config fallback', 'confluence-export-desktop/src/confluence_sync_tool/paths.py', 15, '".config"'),
+    ('confluence-export py docs dir', 'confluence-export-desktop/src/confluence_sync_tool/paths.py', 34, '"Documents"'),
+    # --- CI ---
+    ('damon CI 3OS matrix', 'damon-agent-core/.github/workflows/ci.yml', 16, 'os: [macos-latest, windows-latest, ubuntu-latest]'),
+    ('damon CI runner.os Linux', 'damon-agent-core/.github/workflows/ci.yml', 36, "runner.os == 'Linux'"),
+    ('damon CI shell bash', 'damon-agent-core/.github/workflows/ci.yml', 41, 'shell: bash'),
+    ('damon CI exe smoke', 'damon-agent-core/.github/workflows/ci.yml', 86, '$exe.exe'),
+    ('damon release windows target', 'damon-agent-core/.github/workflows/ci.yml', 130, 'x86_64-pc-windows-msvc'),
+    ('confluence-export build-v2 windows', 'confluence-export-desktop/.github/workflows/build-v2.yml', 22, 'runs-on: windows-latest'),
+    ('confluence-export build-v2 macos', 'confluence-export-desktop/.github/workflows/build-v2.yml', 58, 'runs-on: macos-latest'),
+    ('confluence-export migration 2OS', 'confluence-export-desktop/.github/workflows/migration-guide.yml', 12, '[ubuntu-latest, windows-latest]'),
+    ('cairn README windows archive', 'cairn/README.md', 17, 'Windows'),
+    ('cairn release macos', 'cairn/.github/workflows/release.yml', 11, 'runs-on: macos-latest'),
+    ('cairn release windows', 'cairn/.github/workflows/release.yml', 45, 'runs-on: windows-latest'),
+    ('cairn release pwsh', 'cairn/.github/workflows/release.yml', 52, 'shell: pwsh'),
+    ('cairn CI ubuntu only', 'cairn/.github/workflows/ci.yml', 9, 'runs-on: ubuntu-latest'),
+    ('confluence-studio CI macos', 'confluence-studio/.github/workflows/ci.yml', 59, 'runs-on: macos-latest'),
+    ('confluence-studio release linux absent', 'confluence-studio/.github/workflows/release.yml', 13, 'Linux is intentionally absent'),
+    # --- 경로 ---
+    ('proofshot toPosix', 'proofshot/src/util.ts', 5, 'replace(/\\\\/g, "/")'),
+    ('sqlite util toPosix', 'sqlite-graph-mcp/src/util.ts', 5, "replace(/\\\\/g, '/')"),
+    ('harness selection safe', 'harness-bench/src/selection-safety.ts', 6, 'win32.isAbsolute'),
+    ('harness detect normalize', 'harness-bench/src/detect.ts', 111, "replace(/\\\\/g, '/')"),
+    ('plugin-eval toPosix sep', 'plugin-tools/plugins/plugin-eval/src/lib/files.js', 95, 'split(path.sep).join("/")'),
+    ('plugin-builder containment', 'plugin-tools/plugins/plugin-builder/build/core/renderer.js', 33, 'startsWith(baseResolved + path.sep)'),
+    ('plugin-builder ir guard', 'plugin-tools/plugins/plugin-builder/build/core/ir.js', 288, "item.path.startsWith('/')"),
+    ('streamscope containment', 'streamscope/src/serve.ts', 36, 'startsWith(base+path.sep)'),
+    ('ballroom util normalize', 'ballroom/src/util.ts', 72, "replace(/\\\\/g, '/')"),
+    ('ballroom hook guard', 'ballroom/src/hook/cli.ts', 174, '`file://${'),
+    ('ballroom phase0 guard', 'ballroom/src/sim/phase0.ts', 423, '`file://${'),
+    ('ballroom hook install url', 'ballroom/src/hook/install.ts', 233, "new URL('./cli.ts', import.meta.url)"),
+    ('assignment watchdog guard', 'assignment-map/collector/watchdog.mjs', 134, '`file://${'),
+    ('assignment canary correct guard', 'assignment-map/collector/canary.mjs', 51, 'fileURLToPath(import.meta.url)'),
+    ('agentleak correct guard', 'agentleak/src/cli.ts', 292, 'pathToFileURL(resolve(process.argv[1])).href'),
+    ('agent-eye spec split', 'agent-eye/src/run/spec.ts', 129, 'path.split("/").pop()'),
+    ('ksponco backtest root url', 'ksponco-goldentime/scripts/backtest.mjs', 8, "new URL('..', import.meta.url)"),
+    # --- EOL ---
+    ('cairn vault BOM', 'cairn/crates/cairn-core/src/vault.rs', 738, "strip_prefix('\\u{feff}')"),
+    ('cairn vault CRLF', 'cairn/crates/cairn-core/src/vault.rs', 739, 'replace("\\r\\n", "\\n")'),
+    ('cairn gate CRLF', 'cairn/crates/cairn-core/src/gate.rs', 86, 'replace("\\r\\n", "\\n")'),
+    ('confluence-studio CRLF', 'confluence-studio/src-tauri/src/confluence/convert.rs', 626, 'replace("\\r\\n", "\\n")'),
+    ('damon render strip cr', 'damon-agent-core/src/patch/render.rs', 50, "strip_suffix('\\r')"),
+    ('damon render dominant crlf', 'damon-agent-core/src/patch/render.rs', 65, '"\\r\\n"'),
+    ('damon parse strip cr', 'damon-agent-core/src/patch/parse.rs', 132, "strip_suffix('\\r')"),
+    ('spec-studio csv BOM', 'spec-studio/packages/core/src/outputs/csv.ts', 25, "BOM = '\\uFEFF'"),
+    ('spec-studio csv EOL', 'spec-studio/packages/core/src/outputs/csv.ts', 26, "EOL = '\\r\\n'"),
+    ('spec-studio csv join', 'spec-studio/packages/core/src/outputs/csv.ts', 104, 'lines.join(EOL)'),
+    ('spec-studio count split crlf', 'spec-studio/apps/web/src/model/outputs.ts', 86, "split('\\r\\n')"),
+    ('Classy sdp crlf', 'Classy/public/js/RTC_Multiconnection.js', 1404, 'sdp.split("\\r\\n")'),
+    ('mcp-dual sse normalize', 'mcp-dual/src/http.ts', 211, 'replace(/\\r\\n|\\r/g'),
+    ('agentleak split crlf', 'agentleak/src/crawl.ts', 132, '.split(/\\r?\\n/)'),
+    ('agent-lounge markdown crlf', 'agent-lounge/web/src/lib/markdown.tsx', 60, 'replace(/\\r\\n?/g'),
+    ('damon-chat-desk markdown crlf', 'damon-chat-desk/src/components/Markdown.tsx', 22, 'replace(/\\r\\n/g'),
+    ('plugin-tools eval py crlf', 'plugin-tools/plugins/plugin-eval/src/evaluators/python.js', 95, 'replace(/\\r\\n/g'),
+    ('assignment-map notes crlf', 'assignment-map/web/src/lib/notes.js', 20, 'replace(/\\r\\n?/g'),
+    ('ballroom editorconfig lf', 'ballroom/.editorconfig', 5, 'end_of_line = lf'),
+    ('Classy crlf file first line', 'Classy/public/js/toKorChars.js', 1, '/**'),
+    # --- 실행 ---
+    ('plugin-eval zsh', 'plugin-tools/plugins/plugin-eval/src/core/benchmark.js', 386, '"/bin/zsh"'),
+    ('plugin-eval zsh args', 'plugin-tools/plugins/plugin-eval/src/core/benchmark.js', 387, '["-lc", command]'),
+    ('harness-bench bin sh', 'harness-bench/src/testrun.ts', 65, "spawn('/bin/sh'"),
+    ('sqlite vendor cp', 'sqlite-graph-mcp/package.json', 47, '"cp node_modules'),
+    ('notify check-dist bash', 'notify-action-hub/package.json', 24, 'bash scripts/check-dist.sh'),
+    ('spec-studio e2e bash', 'spec-studio/package.json', 28, 'bash test/e2e/run_all.sh'),
+    ('ballroom verify mac', 'ballroom/package.json', 33, 'bash scripts/verify-phase0-mac.sh'),
+    ('damon-chat-desk bombadil var', 'damon-chat-desk/package.json', 14, '${BOMBADIL_TIME_LIMIT:-3m}'),
+    ('spec-studio e2e run bash', 'spec-studio/test/e2e/run_all.py', 20, "['bash',"),
+    ('cairn package-release sh', 'cairn/scripts/package-release.sh', 1, '#!/bin/sh'),
+    ('damon check-install bash', 'damon-agent-core/scripts/check-install-paths.sh', 1, '#!/usr/bin/env bash'),
+    ('plugin-eval bin bash', 'plugin-tools/plugins/plugin-eval/bin/plugin-eval', 1, '#!/usr/bin/env bash'),
+    ('damon npm shebang node', 'damon-agent-core/npm/install.js', 1, '#!/usr/bin/env node'),
+    ('damon anchor split test', 'damon-agent-core/src/patch/anchor.rs', 525, "original.split('\\n')"),
+    ('plugin coverage lcov split', 'plugin-tools/plugins/plugin-eval/src/evaluators/coverage.js', 39, 'text.split("\\n")'),
+    ('proofshot dependabot npm', 'proofshot/.github/scripts/dependabot-impact.mjs', 278, "execFileSync('npm'"),
+    ('sqlite dependabot npm', 'sqlite-graph-mcp/.github/scripts/dependabot-impact.mjs', 278, "execFileSync('npm'"),
+    ('cairn pipeline markdown split', 'cairn/crates/cairn-core/src/pipeline.rs', 3274, "markdown.split('\\n')"),
+    ('damon backend head split', 'damon-agent-core/src/backend/mod.rs', 71, "head.split('\\n')"),
+    ('cairn agent unix kill', 'cairn/crates/cairn-core/src/agent.rs', 183, '"kill"'),
+]
+EV_BAD = []
+for label, spec, ln, needle in EV:
+    repo, _, rel = spec.partition('/')
+    lines = get_lines(repo, rel)
+    ok = lines is not None and 0 < ln <= len(lines) and needle in lines[ln - 1]
+    if not ok:
+        EV_BAD.append((label, spec, ln, needle))
+    say('EVIDENCE', f'{label} | {spec}:{ln}' + ('' if ok else '  <-- BAD'))
+say('EVIDENCE', f'{len(EV)-len(EV_BAD)}/{len(EV)} matched | bad {len(EV_BAD)}')
+for b in EV_BAD:
+    say('EVIDENCE-BAD', b)
+
+POS = [
+    ('damon npm 4 target triples', 'damon-agent-core/npm/install.js', 10, 'const targets = {'),
+    ('damon npm win32 .exe', 'damon-agent-core/npm/install.js', 24, '.exe'),
+    ('damon npm where/which', 'damon-agent-core/npm/install.js', 42, 'where'),
+    ('damon npm cmd shim', 'damon-agent-core/npm/install.js', 171, '@"%~dp0'),
+    ('damon npm skip chmod on win', 'damon-agent-core/npm/install.js', 178, 'process.platform !== "win32"'),
+    ('damon npm path.sep boundary', 'damon-agent-core/npm/install.js', 158, 'path.sep'),
+    ('damon patch split keeps crlf', 'damon-agent-core/src/patch/render.rs', 50, "strip_suffix('\\r')"),
+    ('damon patch dominant ending', 'damon-agent-core/src/patch/render.rs', 65, '"\\r\\n"'),
+    ('damon patch split test', 'damon-agent-core/src/patch/render.rs', 335, 'split_keeps_each_line_ending'),
+    ('damon patch parse strips cr', 'damon-agent-core/src/patch/parse.rs', 132, "strip_suffix('\\r')"),
+    ('damon service cfg macos', 'damon-agent-core/src/service.rs', 255, 'cfg(target_os = "macos")'),
+    ('damon service cfg linux', 'damon-agent-core/src/service.rs', 273, 'cfg(target_os = "linux")'),
+    ('damon service cfg windows', 'damon-agent-core/src/service.rs', 289, 'cfg(target_os = "windows")'),
+    ('damon service schtasks', 'damon-agent-core/src/service.rs', 292, 'Command::new("cmd")'),
+    ('damon ProjectDirs', 'damon-agent-core/src/config.rs', 394, 'ProjectDirs::from'),
+    ('damon unix mode cfg', 'damon-agent-core/src/config.rs', 411, '#[cfg(unix)]'),
+    ('damon non-unix fallback', 'damon-agent-core/src/config.rs', 435, '#[cfg(not(unix))]'),
+    ('damon windows_batch', 'damon-agent-core/src/backend/transport.rs', 544, 'fn windows_batch'),
+    ('damon windows_batch cmd.exe', 'damon-agent-core/src/backend/transport.rs', 554, 'cmd.exe'),
+    ('damon CI 3OS matrix', 'damon-agent-core/.github/workflows/ci.yml', 16, 'macos-latest, windows-latest, ubuntu-latest'),
+    ('damon CI shell bash comment', 'damon-agent-core/.github/workflows/ci.yml', 41, 'shell: bash'),
+    ('damon CI exe smoke', 'damon-agent-core/.github/workflows/ci.yml', 86, '$exe.exe'),
+    ('damon CI release windows', 'damon-agent-core/.github/workflows/ci.yml', 130, 'x86_64-pc-windows-msvc'),
+    ('damon posixize file index', 'damon-agent-core/src/file_index.rs', 71, 'replace'),
+    ('damon skills_hub symlink unix', 'damon-agent-core/src/skills_hub/fsutil.rs', 291, 'unix::fs::symlink'),
+    ('damon skills_hub symlink win', 'damon-agent-core/src/skills_hub/fsutil.rs', 295, 'windows::fs::symlink_dir'),
+    ('damon worktree trim cr', 'damon-agent-core/src/worktree.rs', 272, "trim_end_matches('\\r')"),
+    ('confluence-export long path', 'confluence-export-desktop/src/confluence_sync_tool/fs_policy.py', 73, '"\\\\\\\\?\\\\"'),
+    ('confluence-export unc path', 'confluence-export-desktop/src/confluence_sync_tool/fs_policy.py', 72, 'UNC'),
+    ('confluence-export filename map', 'confluence-export-desktop/src/confluence_sync_tool/cme_backend.py', 32, 'filename_encoding'),
+    ('confluence-export rust sanitize', 'confluence-export-desktop/src-tauri/src/exporter/paths.rs', 105, "out.push('_')"),
+    ('confluence-export os.name guard', 'confluence-export-desktop/src/confluence_sync_tool/security.py', 111, 'os.name != "nt"'),
+    ('confluence-export build-v2 win test', 'confluence-export-desktop/.github/workflows/build-v2.yml', 22, 'windows-latest'),
+    ('confluence-export build-v2 macos', 'confluence-export-desktop/.github/workflows/build-v2.yml', 58, 'macos-latest'),
+    ('confluence-export migration 2OS', 'confluence-export-desktop/.github/workflows/migration-guide.yml', 12, '[ubuntu-latest, windows-latest]'),
+    ('confluence-studio keyring comment', 'confluence-studio/.github/workflows/release.yml', 13, 'keyring'),
+    ('confluence-studio convert crlf', 'confluence-studio/src-tauri/src/confluence/convert.rs', 626, 'replace("\\r\\n", "\\n")'),
+    ('confluence-studio BaseDirs home', 'confluence-studio/src-tauri/src/damon/client.rs', 98, 'BaseDirs::new()'),
+    ('cairn tasklist windows', 'cairn/crates/cairn-core/src/agent.rs', 194, 'tasklist'),
+    ('cairn kill unix', 'cairn/crates/cairn-core/src/agent.rs', 183, '"kill"'),
+    ('cairn open_url windows', 'cairn/crates/cairn-server/src/server.rs', 1534, 'Command::new("cmd")'),
+    ('cairn open_url macos', 'cairn/crates/cairn-server/src/server.rs', 1532, 'Command::new("open")'),
+    ('cairn open_url linux', 'cairn/crates/cairn-server/src/server.rs', 1538, 'xdg-open'),
+    ('cairn mac compat registry', 'cairn/crates/cairn-core/src/registry.rs', 133, 'cfg!(target_os = "macos")'),
+    ('cairn normalize BOM+CRLF', 'cairn/crates/cairn-core/src/vault.rs', 738, 'strip_prefix'),
+    ('cairn normalize CRLF', 'cairn/crates/cairn-core/src/vault.rs', 739, 'replace("\\r\\n", "\\n")'),
+    ('cairn gate normalize', 'cairn/crates/cairn-core/src/gate.rs', 86, 'replace("\\r\\n", "\\n")'),
+    ('cairn reject sep in ext', 'cairn/crates/cairn-core/src/domain.rs', 627, '\\\\'),
+    ('cairn reject sep in mcp path', 'cairn/crates/cairn-cli/src/mcp.rs', 63, "raw.contains('/')"),
+    ('cairn release pwsh', 'cairn/.github/workflows/release.yml', 52, 'shell: pwsh'),
+    ('plugin-tools where vs command -v', 'plugin-tools/plugins/plugin-builder/build/core/dry-run.js', 20, 'where'),
+    ('plugin-tools toPosix sep', 'plugin-tools/plugins/plugin-eval/src/lib/files.js', 95, 'split(path.sep).join("/")'),
+    ('plugin-builder path.sep guard', 'plugin-tools/plugins/plugin-builder/build/core/renderer.js', 33, 'baseResolved + path.sep'),
+    ('proofshot toPosix', 'proofshot/src/util.ts', 5, 'replace(/\\\\/g, "/")'),
+    ('proofshot skipIf win32', 'proofshot/test/git.test.ts', 46, "it.skipIf(process.platform === 'win32')"),
+    ('proofshot npm.cmd', 'proofshot/test/nested-router.test.ts', 16, '"npm.cmd"'),
+    ('streamscope path.sep guard', 'streamscope/src/serve.ts', 36, 'base+path.sep'),
+    ('streamscope linux proc guard', 'streamscope/src/serve.ts', 42, "process.platform==='linux'"),
+    ('streamscope npm.cmd test', 'streamscope/test/serve.test.ts', 51, "'npm.cmd'"),
+    ('harness selection win32 safe', 'harness-bench/src/selection-safety.ts', 6, 'win32.isAbsolute'),
+    ('harness selection reserved names', 'harness-bench/src/selection-safety.ts', 6, 'con|prn|aux|nul'),
+    ('ballroom normalize backslash', 'ballroom/src/util.ts', 72, "replace(/\\\\/g, '/')"),
+    ('assignment-map notes crlf', 'assignment-map/web/src/lib/notes.js', 20, 'replace(/\\r\\n?/g'),
+    ('agent-lounge markdown crlf', 'agent-lounge/web/src/lib/markdown.tsx', 60, 'replace(/\\r\\n?/g'),
+    ('damon-chat-desk markdown crlf', 'damon-chat-desk/src/components/Markdown.tsx', 22, 'replace(/\\r\\n/g'),
+    ('mcp-dual sse crlf', 'mcp-dual/src/http.ts', 211, 'replace(/\\r\\n|\\r/g'),
+    ('agentleak crlf split', 'agentleak/src/crawl.ts', 132, '.split(/\\r?\\n/)'),
+    ('spec-studio csv BOM', 'spec-studio/packages/core/src/outputs/csv.ts', 25, "BOM = '\\uFEFF'"),
+    ('spec-studio csv EOL', 'spec-studio/packages/core/src/outputs/csv.ts', 26, "EOL = '\\r\\n'"),
+    ('spec-studio csv count', 'spec-studio/apps/web/src/model/outputs.ts', 86, "split('\\r\\n')"),
+    ('spec-studio darwin quit', 'spec-studio/apps/desktop/src/main/index.ts', 72, "process.platform !== 'darwin'"),
+    ('plugin-tools eval py crlf', 'plugin-tools/plugins/plugin-eval/src/evaluators/python.js', 95, 'replace(/\\r\\n/g'),
+    ('agent-ball fileURLToPath guard', 'agent-ball/src/cli.ts', 9, 'fileURLToPath(import.meta.url) === resolve(entry)'),
+    ('agentleak pathToFileURL guard', 'agentleak/src/cli.ts', 292, 'pathToFileURL(resolve(process.argv[1])).href'),
+    ('assignment canary fileURLToPath guard', 'assignment-map/collector/canary.mjs', 51, 'fileURLToPath(import.meta.url)'),
+]
+POS_BAD = []
+for label, spec, ln, needle in POS:
+    repo, _, rel = spec.partition('/')
+    lines = get_lines(repo, rel)
+    ok = lines is not None and 0 < ln <= len(lines) and needle in lines[ln - 1]
+    if not ok:
+        POS_BAD.append((label, spec, ln, needle))
+    say('POS', f'{label} | {spec}:{ln}' + ('' if ok else '  <-- BAD'))
+say('POS', f'{len(POS)-len(POS_BAD)}/{len(POS)} matched | bad {len(POS_BAD)}')
+for b in POS_BAD:
+    say('POS-BAD', b)
+
+CANDS = [
+    ('P2', 'cairn', 'Windows 아카이브를 배포하지만 경로가 HOME·POSIX 경로에 고정 — Windows(PowerShell/cmd)에서 HOME이 없으면 레지스트리가 cwd의 .config/cairn으로 떨어지고, ~/.pi 프로필은 빈 경로 기준 .pi/agent·pi 탐색은 None, env_clear 뒤 PATH 후보는 /opt/homebrew/bin·/usr/local/bin. CI 테스트는 ubuntu 한 곳뿐',
+     ['cairn/README.md:17', 'cairn/.github/workflows/release.yml:45', 'cairn/.github/workflows/release.yml:52',
+      'cairn/.github/workflows/ci.yml:9', 'cairn/crates/cairn-core/src/registry.rs:131',
+      'cairn/crates/cairn-core/src/registry.rs:145', 'cairn/crates/cairn-core/src/pipeline.rs:302',
+      'cairn/crates/cairn-core/src/pipeline.rs:304', 'cairn/crates/cairn-core/src/pipeline.rs:314',
+      'cairn/crates/cairn-core/src/llm/pi.rs:130', 'cairn/crates/cairn-core/src/llm/pi.rs:131',
+      'cairn/crates/cairn-core/src/llm/pi.rs:136', 'cairn/crates/cairn-core/src/llm/pi.rs:633',
+      'cairn/crates/cairn-core/src/llm/pi.rs:643']),
+    ('P2', 'confluence-export-desktop', 'macOS에서 v1→v2 설정 이관 경로가 갈라짐 — Python v1 paths.py는 APPDATA가 없으면 ~/.config/ConfluenceExportDesktop/app, Rust v2는 dirs::config_dir()(=~/Library/Application Support) 기반 v1_app_data_dir에서 settings.json을 읽음. macOS 앱 빌드 타깃(build-v2 build-macos)과 README의 v1 설정 가져오기가 모두 존재',
+     ['confluence-export-desktop/src/confluence_sync_tool/paths.py:12',
+      'confluence-export-desktop/src/confluence_sync_tool/paths.py:15',
+      'confluence-export-desktop/src/confluence_sync_tool/paths.py:22',
+      'confluence-export-desktop/src/confluence_sync_tool/paths.py:34',
+      'confluence-export-desktop/src-tauri/src/paths.rs:6',
+      'confluence-export-desktop/src-tauri/src/paths.rs:10',
+      'confluence-export-desktop/src-tauri/src/storage.rs:140',
+      'confluence-export-desktop/.github/workflows/build-v2.yml:58',
+      'confluence-export-desktop/README.md:69']),
+    ('P3', 'ballroom·assignment-map', 'CLI 진입 가드 3곳이 `file://${process.argv[1]}` 문자열 비교 — Windows import.meta.url은 file:///C:/…라 절대 일치하지 않음. 그중 ballroom PreToolUse 훅은 main()을 안 타고 exit 0(허용)으로 끝나 위험 명령 차단(fail-closed) 약속이 풀림',
+     ['ballroom/src/hook/cli.ts:174', 'ballroom/src/hook/install.ts:233',
+      'ballroom/src/sim/phase0.ts:423', 'assignment-map/collector/watchdog.mjs:134']),
+    ('P3', '다리포(30)', '.gitattributes 0/30 — EOL 정책을 선언한 리포가 없음. 텍스트 2,621개 중 LF 2,603·CRLF 1(Classy toKorChars.js)·혼용 3(assignment-map 픽스처)·끝 개행 없음 14. .editorconfig 1곳(ballroom)만 end_of_line=lf. Windows autocrlf=true 체크아웃이면 .sh 21·.command 1·shebang 98 파일이 CRLF가 되어 `#!/bin/sh\\r`로 실패 가능',
+     ['ballroom/.editorconfig:5', 'Classy/public/js/toKorChars.js:1',
+      'assignment-map/collector/tests/fixtures/jobkorea-search.html:1',
+      'damon-agent-core/scripts/check-install-paths.sh:1', 'spec-studio/test/e2e/run_all.sh:1',
+      'cairn/scripts/package-release.sh:1']),
+    ('P3', 'plugin-tools', 'plugin-eval의 verifier 실행이 `/bin/zsh -lc` 하드코딩 — zsh가 없는 Linux와 모든 Windows에서 verifier 명령이 spawn 실패',
+     ['plugin-tools/plugins/plugin-eval/src/core/benchmark.js:386',
+      'plugin-tools/plugins/plugin-eval/src/core/benchmark.js:387']),
+    ('P3', 'harness-bench', 'runShellCommand가 `/bin/sh -c` 하드코딩 — Windows에서 ENOENT. 같은 리포 selection-safety는 win32.isAbsolute·예약어·금지문자로 Windows 경로를 명시 검증하는 것과 대조',
+     ['harness-bench/src/testrun.ts:65', 'harness-bench/src/testrun.ts:66',
+      'harness-bench/src/selection-safety.ts:6']),
+    ('P3', 'plugin-tools', 'plugin-builder bin[].path 검증이 startsWith(''/")·includes("..")만 — Windows 드라이브(`C:\\…`)·UNC 절대경로가 plugin-relative 검사를 통과',
+     ['plugin-tools/plugins/plugin-builder/build/core/ir.js:288',
+      'plugin-tools/plugins/plugin-builder/build/core/ir.js:289']),
+    ('P3', '5리포', 'dev 의존 스크립트의 POSIX 셸 문법 — sqlite-graph-mcp vendor:wasm `cp`(cmd에 없음), notify-action-hub check-dist·spec-studio e2e·ballroom verify:mac `bash` 호출, damon-chat-desk test:bombadil `${VAR:-default}` 확장. Windows 기본 셸(cmd/pwsh)에서 그대로 실패',
+     ['sqlite-graph-mcp/package.json:47', 'notify-action-hub/package.json:24',
+      'spec-studio/package.json:28', 'ballroom/package.json:33', 'damon-chat-desk/package.json:14']),
+    ('P3', 'agent-eye', 'loadSpec이 path.split("/").pop()으로 스펙 이름을 뽑음 — Windows 경로(C:\\…\\x.spec.yaml)는 분리되지 않아 name에 전체 경로가 들어감',
+     ['agent-eye/src/run/spec.ts:129']),
+    ('P3', 'confluence-export-desktop', 'default_workspace()가 Path.home()/"Documents" 가정 — Windows Documents가 OneDrive 등으로 리디렉트된 환경에서는 실제 문서 폴더와 어긋나고 ensure_app_dirs가 로컬 Documents에 새 폴더를 만듦',
+     ['confluence-export-desktop/src/confluence_sync_tool/paths.py:34',
+      'confluence-export-desktop/src/confluence_sync_tool/paths.py:44']),
+    ('정당', 'damon-agent-core', '패치 엔진은 CRLF를 보존 — render::split이 줄별 내용과 종결자(\\r\\n/\\n)를 분리 보관하고 삽입 줄은 기존 파일의 다수 종결자를 따름(render.rs:50,65), parse는 줄마다 \\r 제거(parse.rs:132). anchor.rs의 split(\\n) 3곳은 테스트 전용',
+     ['damon-agent-core/src/patch/render.rs:50', 'damon-agent-core/src/patch/render.rs:65',
+      'damon-agent-core/src/patch/parse.rs:132', 'damon-agent-core/src/patch/anchor.rs:525']),
+    ('정당', 'confluence-studio', 'markdown_to_storage는 md.replace("\\r\\n","\\n") 후 split — CRLF 입력 안전',
+     ['confluence-studio/src-tauri/src/confluence/convert.rs:626',
+      'confluence-studio/src-tauri/src/confluence/convert.rs:627']),
+    ('정당', 'cairn', 'vault::normalize_source_text가 BOM 제거 + CRLF/CR→LF 정규화, gate도 같은 정규화',
+     ['cairn/crates/cairn-core/src/vault.rs:738', 'cairn/crates/cairn-core/src/vault.rs:739',
+      'cairn/crates/cairn-core/src/gate.rs:86']),
+    ('정당', 'spec-studio', 'QA CSV는 Excel 목적이라 BOM+CRLF를 스스로 생성(csv.ts:25-26,104)하고 countCsvRows도 \\r\\n 기준 — 짝이 맞음',
+     ['spec-studio/packages/core/src/outputs/csv.ts:25', 'spec-studio/packages/core/src/outputs/csv.ts:26',
+      'spec-studio/packages/core/src/outputs/csv.ts:104', 'spec-studio/apps/web/src/model/outputs.ts:86']),
+    ('정당', 'Classy', 'WebRTC SDP는 규격상 CRLF — split("\\r\\n") 사용은 규격대로',
+     ['Classy/public/js/RTC_Multiconnection.js:1404']),
+    ('정당', 'damon-agent-core', 'service.rs의 /Library/Logs 경로는 #[cfg(target_os="macos")] 블록 안',
+     ['damon-agent-core/src/service.rs:255', 'damon-agent-core/src/service.rs:262']),
+    ('정당', 'streamscope', '/proc/self/fd 검사는 process.platform===\'linux\' 가드 안',
+     ['streamscope/src/serve.ts:42']),
+    ('정당', 'confluence-export-desktop', 'security.py·startup.py는 os.name!="nt"면 한국어 AppError로 명시 거부하고 fs_policy는 Windows \\\\?\\ 긴 경로 접두를 붙임',
+     ['confluence-export-desktop/src/confluence_sync_tool/security.py:111',
+      'confluence-export-desktop/src/confluence_sync_tool/startup.py:21',
+      'confluence-export-desktop/src/confluence_sync_tool/fs_policy.py:66',
+      'confluence-export-desktop/src/confluence_sync_tool/fs_policy.py:73']),
+    ('정당', 'spec-studio', 'Electron window-all-closed의 darwin 분기는 표준 패턴',
+     ['spec-studio/apps/desktop/src/main/index.ts:72']),
+    ('정당', 'cairn', '확장자·MCP 경로 입력에서 /와 \\를 함께 거부',
+     ['cairn/crates/cairn-core/src/domain.rs:627', 'cairn/crates/cairn-cli/src/mcp.rs:63']),
+    ('오탐', 'plugin-tools', 'coverage.js lcov의 text.split("\\n") — Number("12\\r")가 공백을 무시해 값은 정상',
+     ['plugin-tools/plugins/plugin-eval/src/evaluators/coverage.js:39']),
+    ('오탐', 'proofshot·sqlite-graph-mcp', 'dependabot-impact.mjs의 execFileSync("npm")은 ubuntu-latest 워크플로 전용 스크립트',
+     ['proofshot/.github/scripts/dependabot-impact.mjs:278',
+      'sqlite-graph-mcp/.github/scripts/dependabot-impact.mjs:278']),
+    ('오탐', 'ksponco-goldentime', 'backtest.mjs `${root}public/...` — fileURLToPath(new URL("..", import.meta.url))이 디렉터리 URL이라 후행 구분자를 포함(Windows에선 \\\\)',
+     ['ksponco-goldentime/scripts/backtest.mjs:9', 'ksponco-goldentime/scripts/backtest.mjs:13']),
+    ('오탐', 'Classy', 'public/js/toKorChars.js 1개 CRLF — 레거시 한글 조합 라이브러리, 정책 위반 아님',
+     ['Classy/public/js/toKorChars.js:1']),
+    ('오탐', 'spec-studio', 'e2e .sh 7/11만 100755 — run_all.py가 bash로 호출하므로 실행 비트 무관',
+     ['spec-studio/test/e2e/run_all.py:20']),
+    ('오탐', 'assignment-map', 'ics.js replace(/\\\\/g)는 iCalendar 이스케이프지 경로 변환이 아님',
+     ['assignment-map/web/src/lib/ics.js:33']),
+    ('오탐', '다리포', 'URL 라우터·SSE의 split("/")·startsWith("/")는 URL 경로 규격(항상 /) — ballroom http·spec-studio daemon·skelekit 라우터 등',
+     ['ballroom/src/http.ts:80', 'spec-studio/apps/daemon/src/server.ts:304',
+      'skelekit/template/src/core/router.ts:53']),
+    ('오탐', 'developjik.dev', '`~/consts` import는 Vite 경로 별칭',
+     ['developjik.dev/src/pages/rss.xml.ts:4']),
+    ('오탐', 'cairn', 'pipeline.rs의 markdown.split(\\n)은 줄마다 line.trim()으로 \\r을 흡수하고 원문 줄을 그대로 재출력 — CRLF가 와도 줄 판정은 같음',
+     ['cairn/crates/cairn-core/src/pipeline.rs:3274',
+      'cairn/crates/cairn-core/src/pipeline.rs:3275']),
+    ('오탐', 'harness-bench', 'detect.ts basename(path).split("/") — isImplFile이 먼저 normalize(backslash→slash)한 뒤 호출, git 경로는 POSIX',
+     ['harness-bench/src/detect.ts:102', 'harness-bench/src/detect.ts:111']),
+]
+CAND_BAD = []
+GRADES = collections.Counter(c[0] for c in CANDS)
+for i, (grade, repo, title, cites) in enumerate(CANDS, 1):
+    okc = []
+    for cs in cites:
+        r, _, rest = cs.partition('/')
+        path, _, ln = rest.rpartition(':')
+        lines = get_lines(r, path)
+        ok = lines is not None and ln.isdigit() and 0 < int(ln) <= len(lines)
+        if not ok:
+            CAND_BAD.append(cs)
+        okc.append(cs + ('' if ok else ' <-- BAD'))
+    say('CAND', f'#{i:02d} {grade} | {repo} | {title} | cites {len(cites)}: ' + ', '.join(okc))
+say('CAND', f'total {len(CANDS)} = P2 {GRADES["P2"]} · P3 {GRADES["P3"]} · 정당 {GRADES["정당"]} · 오탐 {GRADES["오탐"]} | bad {len(CAND_BAD)}')
+
+CHECKS = []
+
+
+def check(name, ok):
+    CHECKS.append((name, bool(ok)))
+
+
+check('scope.pin', len(PINNED) == 30 and not HEAD_BAD and not STATUS_FAIL and not DIRTY and MEASURED_AT == '2026-12-28 15:14 KST')
+check('scope.tree', TRACKED_TOTAL == 3038 and len(VENDOR_FILES) == 217 and len(NONFILES) == 16 and len(FILES) == 2805)
+check('scope.buckets', dict(collections.Counter(FILES.values())) == {'prod': 1613, 'doc': 528, 'test': 514, 'script': 114, 'demo': 36})
+check('os.js', len(js_plat) == 18 and bcount(js_plat) == {'prod': 10, 'script': 1, 'test': 7} and len(js_plat_prod_files) == 4
+      and len(js_os_platform) == 0 and len(navigator_plat) == 1)
+check('os.rs', len(rs_cfg_attr) == 107 and bcount(rs_cfg_attr) == {'prod': 97, 'test': 10} and len(rs_cfg_macro) == 7
+      and bcount(rs_cfg_macro) == {'prod': 6, 'test': 1} and len(rs_consts) == 1 and rcount(rs_cfg_attr) == {'cairn': 12, 'confluence-export-desktop': 2, 'damon-agent-core': 93})
+check('os.py', len(py_plat) == 7 and bcount(py_plat) == {'prod': 5, 'test': 2} and rcount(py_plat) == {'confluence-export-desktop': 6, 'spec-studio': 1})
+check('os.ci', len(WF) == 59 and len(wf_repos) == 25 and sum(wf_runs_on.values()) == 102 and ubuntu_jobs == 92
+      and len(non_ubuntu_jobs) == 6 and non_ubuntu_repos == ['cairn', 'confluence-export-desktop', 'confluence-studio', 'damon-agent-core']
+      and wf_shell.get('bash') == 12 and wf_shell.get('pwsh') == 1 and len(wf_runner_os) == 7 and len(pkg_os_field) == 0)
+check('path.js', len(path_join) == 507 and sum(1 for h in path_join if h[2] == 'prod') == 139
+      and len(path_api['sep']) == 6 and len(js_split_slash) == 29 and bcount(js_split_slash) == {'prod': 26, 'script': 2, 'test': 1}
+      and len(js_replace_bs) == 8 and len(js_binsh) == 4)
+check('path.rs', len(rs_fmt_slash) == 77 and len(rs_main_sep) == 0 and len(rs_bs_to_slash) == 4 and len(rs_bs_any) == 34 and len(rs_is_abs) == 16)
+check('path.py', len(py_join) == 10 and bcount(py_join) == {'prod': 7, 'script': 3} and len(py_bs) == 2 and len(py_sep) == 1)
+check('path.name', len(case_collisions) == 0 and len(reserved_names) == 0 and len(forbidden_names) == 0 and len(trailing_names) == 0
+      and len(nonascii_names) == 4 and max_len[0] == 92 and tracked_max_len[0] == 92)
+check('path.guard', len(naive_guard) == 3 and len(correct_guard) == 17)
+check('eol.cfg', len(gitattributes) == 0 and editorconfig == ['ballroom/.editorconfig'] and len(prettier) == 1 and len(biome) == 1)
+check('eol.tree', text_files == 2621 and eol_counts == {'lf': 2603, 'crlf': 1, 'mixed': 3, 'none': 14}
+      and crlf_files == ['Classy/public/js/toKorChars.js'] and len(mixed_files) == 3 and len(bom_files) == 33
+      and len(nonewline_files) == 14)
+check('eol.parse', len(split_nl) == 99 and bcount(split_nl) == {'demo': 1, 'prod': 70, 'script': 12, 'test': 16}
+      and len(split_nl_crlf_aware) == 20 and len(split_crlf) == 6 and len(replace_cr) == 15
+      and len(splitlines) == 26 and len(rust_lines) == 68 and len(trim_cr) == 1)
+check('home.js', len(js_homedir) == 5 and bcount(js_homedir) == {'prod': 4, 'test': 1} and len(js_home_env) == 0)
+check('home.rs', len(rs_home_env) == 8 and rcount(rs_home_env) == {'cairn': 6, 'damon-agent-core': 2}
+      and len(rs_dirs) == 16 and rcount(rs_dirs) == {'confluence-export-desktop': 1, 'confluence-studio': 1, 'damon-agent-core': 14})
+check('home.py', len(py_home_calls) == 4 and len(py_expanduser) == 4)
+check('exec.scripts', dict(script_ext) == {'.command': 1, '.iss': 1, '.ps1': 6, '.sh': 21} and len(sh_exec) == 16)
+check('exec.shebang', shebang.get('#!/usr/bin/env node') == 50 and shebang.get('#!/usr/bin/env python3') == 25
+      and shebang.get('#!/usr/bin/env bash') == 20 and shebang.get('#!/bin/sh') == 3 and sum(shebang.values()) == 99)
+check('exec.mode', dict(mode_counts) == {'100644': 2989, '100755': 33, '160000': 16} and dict(exec_break) == {'shebang': 29, 'wasm': 2, 'other': 2})
+check('exec.pkg', pkg_total == 22 and pkg_scripts == 193 and len(pkg_posix_rows) == 7)
+check('exec.spawn', len(real_spawn) == 44 and spawn_cnt.get('git') == 22 and spawn_cnt.get('node') == 10
+      and spawn_cnt.get('/bin/sh') == 1 and spawn_cnt.get('where') == 1 and spawn_cnt.get('which') == 1)
+check('evidence', len(EV_BAD) == 0 and len(EV) == 135)
+check('pos', len(POS_BAD) == 0 and len(POS) == 75)
+check('cands', len(CAND_BAD) == 0 and len(CANDS) == 30 and GRADES['P2'] == 2 and GRADES['P3'] == 8
+      and GRADES['정당'] == 10 and GRADES['오탐'] == 10)
+print()
+print(f'[CHECK] {sum(1 for _, ok in CHECKS if ok)}/{len(CHECKS)} True')
+for n, ok in CHECKS:
+    if not ok:
+        print(f'[CHECK-FAIL] {n}')
+```
+
+## 3. OS 분기 지도 — Rust 114·JS 18·Python 7 = 139곳
+
+프로덕션 코드에서 OS를 묻는 자리는 **JS/TS 18 · Rust 114 · Python 7**, 합쳐 **139곳**입니다. 어디에 몰려 있는지가 이 생태계의 성격을 그대로 보여 줍니다.
+
+| 리포 | Rust `#[cfg]`+`cfg!` | JS/TS `process.platform`·`arch` | Python `os.name`·`sys.platform` | 합 |
+| --- | ---: | ---: | ---: | ---: |
+| `damon-agent-core` | **99** (93+6) | 6 | – | **105** |
+| `cairn` | **13** (12+1) | – | – | **13** |
+| `confluence-export-desktop` | 2 | – | 6 | 8 |
+| `proofshot` | – | 6 | – | 6 |
+| `plugin-tools` | – | 2 | – | 2 |
+| `streamscope` | – | 2 | – | 2 |
+| `spec-studio` | – | 1 | 1 | 2 |
+| `harness-bench` | – | 1 | – | 1 |
+| **합 (8리포)** | **114** | **18** | **7** | **139** |
+
+### 3.1 Rust — 114곳 중 99곳이 `damon-agent-core`
+
+`#[cfg(...)]` 107(prod 97·test 10) + `cfg!(...)` 7(prod 6·test 1) = **114**입니다. 키워드가 등장한 줄은 `unix` 63·`target_os` 33·`windows` 32·`macos` 17·`linux` 13(한 줄에 여러 키워드가 겹쳐 합계는 114보다 큽니다). `env::consts::OS`는 1곳 — `damon-agent-core/src/discord.rs:274`가 Discord 봇 게이트웨이 접속 `properties.os`에 `std::env::consts::OS`를 그대로 싣습니다.
+
+`damon-agent-core` 99곳의 지형은 다섯 갈래입니다.
+
+- **서비스 설치** — `damon-agent-core/src/service.rs:255`(macOS launchd plist, 로그 경로 `{home}/Library/Logs/damond.log`는 `:262`), `:273`(Linux systemd user unit), `:289`(Windows Task Scheduler — `cmd /C schtasks ...`는 `:292`), `:298`(그 외 OS는 명시적 bail). 같은 파일에서 `print_definition`도 OS별로 갈립니다.
+- **샌드박스** — `damon-agent-core/src/sandbox/mod.rs:205`의 `Bwrap => cfg!(target_os = "linux")`·`:206`의 `Seatbelt => cfg!(target_os = "macos")`, `:223`·`:227`·`:231`의 `platform_default` 3분기(그 외 OS는 `None`). Linux `bwrap.rs`의 `#[cfg(unix)]` 6곳은 Windows 빌드에서 통째로 빠집니다.
+- **Windows 배치 실행** — `damon-agent-core/src/backend/transport.rs:543`의 `#[cfg(windows)] fn windows_batch`(`:544`)가 `.cmd`/`.bat`이면 `cmd.exe /c`(`:554`·`:555`)로 감싸고, 그 밖에는 `None`. Windows가 `.cmd`를 직접 exec할 수 없다는 걸 코드가 알고 있습니다.
+- **심볼릭 링크·파일 권한** — `damon-agent-core/src/skills_hub/fsutil.rs:289`(unix `symlink`)·`:293`(windows `symlink_dir`)·`:297`(그 외), `lifecycle.rs:130`·`:132`, `config.rs:411`(unix `0o600` `OpenOptionsExt`)·`:435`(not unix는 일반 `write`).
+- **백엔드·발견·저장소** — `backend/registry.rs:375`·`:377`, `discovery.rs:33`·`:110`, `store.rs` 5곳, `worktree.rs` 2곳(`:272`은 `trim_end_matches('\r')`), `skills_hub/scan.rs:225`·`:233`, `session.rs:363`·`:375`. macOS·Linux·Windows CPU 명령어 차이를 다루는 `cli_lifecycle.rs:284`–`:288`의 `cfg!(target_os = "macos") / cfg!(windows) / cfg!(target_os = "linux")` 3연쇄도 있습니다.
+
+`cairn` 13곳은 **Windows 아카이브를 실제로 배포하는 리포**라 눈여겨볼 만합니다. `cairn/crates/cairn-core/src/agent.rs:181`(`#[cfg(unix)] fn process_is_alive` → `kill -0`, `:183`), `:191`(`#[cfg(windows)]` → `tasklist /FI "PID eq …"`, `:194`), `:201`(그 외는 `true`). 브라우저 열기는 `cairn/crates/cairn-server/src/server.rs:1531`(macOS `open`)·`:1533`(Windows `cmd /C start`), `:1537`(Linux `xdg-open`). 나머지는 `cairn/crates/cairn-core/src/registry.rs:133`의 macOS Application Support 호환(`cfg!(target_os = "macos")`), `cairn/crates/cairn-cli/src/main.rs:674`·`:689`의 `#[cfg(unix)]`/`#[cfg(not(unix))]`, 테스트 10곳입니다.
+
+`confluence-export-desktop`은 Rust 쪽이 2곳뿐입니다 — `confluence-export-desktop/src-tauri/src/credentials.rs:63`(`#[cfg(windows)]` Windows Credential Manager `CredReadW`로 v1 UTF-16LE 토큰 직접 읽기)과 `:93`(`#[cfg(not(windows))]` `None`). Tauri 앱은 Windows가 주 타깃이라 OS 분기를 대부분 Python과 설정 파일로 밀어 두었습니다.
+
+### 3.2 JS/TS — 18곳, 프로덕션 파일은 4개뿐
+
+`process.platform`·`process.arch` **18**(prod 10·script 1·test 7)이 6개 리포에 있습니다. 프로덕션 파일은 4개입니다.
+
+- `damon-agent-core/npm/install.js` — `:17`의 `` `${process.platform}-${process.arch}` ``, `:24`의 `.exe` 확장자, `:41`–`:43`의 `where`/`which`, `:153`의 Windows 런처 생성, `:178`의 chmod 건너뛰기.
+- `plugin-tools/plugins/plugin-builder/build/core/dry-run.js:20`–`:21` — `process.platform === 'win32' ? 'where' : 'sh'`·`command -v`.
+- `spec-studio/apps/desktop/src/main/index.ts:72` — Electron 관례의 `process.platform !== 'darwin'`이면 창 닫을 때 종료.
+- `streamscope/src/serve.ts:42` — Linux에서만 `/proc/self/fd/{fd}`를 `realpath`로 재확인하는 TOCTOU 방어.
+
+테스트 7곳은 `proofshot/test/git.test.ts:46`·`:111`·`:116`·`:125`의 `it.skipIf(process.platform === 'win32')` 4개(탭·줄바꿈·선행 공백 파일명 테스트를 Windows에서 건너뜀)와 `proofshot/test/nested-router.test.ts:16`·`streamscope/test/serve.test.ts:51`의 `npm.cmd` 선택 2개입니다. 스크립트 1곳은 `harness-bench/scripts/test-selection-export.mjs:25`가 `win32`이면 `irrelevant?.txt`(Windows 금지 문자 `?`)를 만들지 않는 가드입니다. `os.platform()`은 0곳, `navigator.platform`은 `damon-agent-core/src/ui.html:3793`의 페어링 기본 이름 1곳뿐입니다.
+
+### 3.3 Python — 7곳, 전부 `os.name != "nt"`
+
+`sys.platform`·`os.name`·`platform.system` **7**(prod 5·test 2)입니다. 5곳 모두 `confluence-export-desktop`의 "Windows 전용 기능인데 Windows가 아니면 한국어 `AppError`로 거부" 패턴입니다 — `security.py:111`(Windows Credential Manager, `:115`의 오류 메시지), `startup.py:21`(Windows 자동 시작 레지스트리), `fs_policy.py:66`(Windows `\\?\` 확장 경로). `sys.platform`은 그 오류 payload(`security.py:116`, `startup.py:22`)로 들어갑니다. 테스트 2곳은 `confluence-export-desktop/tests/test_migration_preflight.py:37`의 `@unittest.skipIf(sys.platform=='win32', 'symlink privilege varies on Windows')`와 `spec-studio/test/e2e/test_runner.py:57`의 `os.pathsep`(PATH 결합)입니다.
+
+## 4. CI OS 매트릭스 — 102잡 중 우분투 92, 3-OS 테스트는 1리포
+
+워크플로 **59파일 / 25리포**의 `runs-on` 잡 **102개**를 세면 `ubuntu-latest` **92**(90.2%) · `macos-latest` 3 · `windows-latest` 3 · `${{ matrix.os }}` 3 · `${{ matrix.platform }}` 1입니다. 비우분투 또는 매트릭스 잡이 있는 파일은 **6개 / 4리포**(`cairn`·`confluence-export-desktop`·`confluence-studio`·`damon-agent-core`)이고, 나머지 **21리포**의 워크플로는 전부 우분투입니다.
+
+| 리포 | 워크플로 | 잡·OS | 테스트인가 빌드인가 |
+| --- | --- | --- | --- |
+| `damon-agent-core` | `ci.yml:16` | `os: [macos-latest, windows-latest, ubuntu-latest]` 매트릭스 + 릴리스 5타깃(`:123`–`:130`: macos arm64/x64·ubuntu x64·windows x64·ubuntu-24.04-arm) | **테스트가 3-OS** (`cargo test`, `cargo check --release`) |
+| `confluence-export-desktop` | `build-v2.yml:22`, `:34`, `:58` | Windows 테스트 + Windows NSIS 인스톨러 + macOS `.app` | 테스트는 **Windows만**, macOS는 빌드만 |
+| `confluence-export-desktop` | `migration-guide.yml:12` | `os: [ubuntu-latest, windows-latest]` 매트릭스 | Python 마이그레이션 preflight 2-OS 테스트 |
+| `confluence-studio` | `ci.yml:59`, `release.yml:65`–`:72` | Rust 테스트 macOS(`keyring`이 apple-native/windows-native만 지원, `:56`–`:58` 주석) + 릴리스 macos-arm64·macos-x64·windows-x64 | 테스트 macOS만, 릴리스는 macOS+Windows |
+| `cairn` | `ci.yml:9`, `release.yml:11`·`:27`·`:45` | CI는 ubuntu 한 곳, 릴리스는 macOS(`package-release.sh`)·Linux(`cargo build`)·Windows(`cargo build` + `shell: pwsh` `:52` 패키징) | **빌드 3-OS, 테스트는 ubuntu만** |
+
+`damon-agent-core`의 CI는 3-OS를 "정말로" 돌립니다. `runner.os == 'Linux'` 조건 7곳(`damon-agent-core/.github/workflows/ci.yml:36`·`:59`·`:63`·`:69`·`:73`·`:166` + `spec-studio` 캐시 키 1곳)으로 Linux 전용 apt 의존성(`libdbus-1-dev`·`pkg-config`)과 npm/Python 클라이언트 테스트를 우분투에서만 돌리고, POSIX 셸 문법이 필요한 스텝에는 **`shell: bash`를 12곳에 명시**하며 `:41`–`:42`에 "Windows 기본 run 셸은 pwsh라 못 읽는다"는 주석까지 붙였습니다. 바이너리 `--help` 스모크는 `:86`에서 `[ -f "$exe.exe" ] && exe="$exe.exe"`로 Windows `.exe`를 찾고, 릴리스 매트릭스는 `:129`–`:130`의 `windows-latest`/`x86_64-pc-windows-msvc`까지 포함합니다. `cairn`과의 차이가 선명합니다 — `cairn`은 Windows용 CLI·서버 아카이브를 `release.yml:45`에서 빌드해 `README.md:17`·`:52`에서 배포한다고 적지만, Windows에서 테스트를 도는 잡은 0입니다. `#[cfg(windows)] tasklist`(`agent.rs:194`)와 `cmd /C start`(`server.rs:1534`)는 컴파일만 되고 한 번도 실행되지 않습니다.
+
+## 5. 경로·구분자 — path API·`split("/")`·CLI 진입 가드 3 vs 17
+
+JS/TS의 경로 API는 EP 54가 12-23에 잰 값과 **한 자리도 다르지 않습니다** — `path.join` **507**(prod 139)·`path.resolve` 93(57)·`path.dirname` 54(29)·`path.basename` 25(22)·`path.relative` 8(4)·`path.extname` 6·`path.sep` **6**(prod 6)·`path.posix`/`path.win32` **0**. `path.sep` 6곳은 5곳이 `startsWith(root + path.sep)` 꼴의 디렉터리 경계 검사(`damon-agent-core/npm/install.js:158`·`:167`, `plugin-tools/plugins/plugin-builder/build/core/renderer.js:33`, `streamscope/src/serve.ts:36`·`:42`), 1곳이 `filePath.split(path.sep).join("/")`(`plugin-tools/plugins/plugin-eval/src/lib/files.js:95`)입니다.
+
+`split("/")` **29**(prod 26·script 2·test 1)는 대부분 URL 경로입니다 — `ballroom/src/http.ts:80`, `spec-studio/apps/daemon/src/server.ts:304`, `skelekit/template/src/core/router.ts:53`·`:57`, `proofshot/src/routes.ts` 6곳. 파일 경로에 쓰는 곳은 먼저 `toPosix`로 정규화하거나(`proofshot/src/util.ts:9`), `path.sep` 기준으로 나눈 뒤(`plugin-eval files.js:95`)입니다. 백슬래시→슬래시 정규화 `replace(/\\/g, '/')`는 **8파일**로 EP 54의 7곳에서 1곳(`ballroom/src/hook/cli.ts:174`, `file://` URL 비교용)이 늘었습니다. 나머지 7곳은 `proofshot/src/util.ts:5`, `sqlite-graph-mcp/src/util.ts:5`, `harness-bench/src/detect.ts:111`·`:117`, `ballroom/src/util.ts:72`, `plugin-tools/plugins/plugin-builder/build/adapters/base.js:22`, 그리고 경로가 아닌 iCalendar 이스케이프(`assignment-map/web/src/lib/ics.js:33`)입니다. `startsWith('/')` **19**(prod 16)는 `if (!x.startsWith('/')) x = '/' + x` 꼴의 URL 정규화(`proofshot/src/util.ts:35`, `ballroom/src/client.ts:52`)와 `harness-bench/src/selection-safety.ts:6`의 "Windows 안전 상대경로는 `/`로 시작하지 않는다" 검증이 섞여 있습니다.
+
+Rust는 `PathBuf::join`이 기본이고 `MAIN_SEPARATOR`는 **0곳**입니다. `format!("{}/{}")` **77**(prod 76)은 대부분 `http://`·`/api/...`·`/session/{id}/prompt_async` 같은 URL·ID 조립이라 경로 결합은 아닙니다. 경로 결합처럼 보이는 것은 `service.rs:262`·`:311`(macOS `#[cfg]` 블록 안의 `Library/Logs`), `skills_hub/fetch.rs:239`·`:263`(URL 끝 슬래시), `skills_hub/lifecycle.rs:272`(스킬 ID)이고, 백슬래시 리터럴 34곳은 이스케이프(`confluence-export-desktop/src-tauri/src/confluence/client.rs:221`)·금지 문자 치환(`exporter/paths.rs:105`)·입력 거부(`domain.rs:627`, `mcp.rs:63`)에 쓰입니다. 백슬래시→슬래시 변환은 `damon-agent-core/src/file_index.rs:71`·`skills_hub/scan.rs:219`·`skills_hub/fsutil.rs:47`·`:80`의 4곳, `is_absolute()` 16곳이 경로 탈출·상대경로 검증입니다.
+
+Python은 `os.path.join` **10**(prod 7·script 3)에 `pathlib` `/` 연산이 기본이고, 백슬래시 리터럴 2곳은 둘 다 Windows 경로 처리를 위한 것입니다 — `confluence-export-desktop/src/confluence_sync_tool/cme_backend.py:32`(파일명 금지 문자 치환표)와 `fs_policy.py:66`–`:73`(`\\?\`·`\\?\UNC\` 접두). `os.sep`/`os.pathsep`는 1곳(`spec-studio/test/e2e/test_runner.py:57`)입니다.
+
+**CLI 진입 가드만은 3곳이 Windows에서 뒤집힙니다.** Node의 `import.meta.url`은 Windows에서 `file:///C:/repo/...`(슬래시 3개)인데, `assignment-map/collector/watchdog.mjs:134`, `ballroom/src/sim/phase0.ts:423`은 `` `file://${process.argv[1]}` ``(슬래시 2개), `ballroom/src/hook/cli.ts:174`는 `` `file://${process.argv[1].replace(/\\/g, '/')}` ``로 비교합니다. Windows에서는 절대 일치하지 않아 `main()`이 호출되지 않고 프로세스가 **exit 0으로 조용히 끝납니다**. 반대로 올바른 패턴 `pathToFileURL(resolve(process.argv[1])).href`(`agentleak/src/cli.ts:292`) 또는 `path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)`(`assignment-map/collector/canary.mjs:51` 등)이 **17곳/3리포**입니다. `ballroom`의 경우 이 가드가 `PreToolUse` 훅(`ballroom/src/hook/install.ts:233`이 `cli.ts`를 설치)의 진입점이라, Windows에서는 위험 명령을 막아야 할 훅이 **아무것도 하지 않고 허용**하는 fail-open이 됩니다.
+
+## 6. 파일명 위생 — 충돌 0·예약어 0·최장 경로 92자
+
+비벤더 파일 **2,805개** 전수로 Windows·macOS(대소문자 무시)에서 문제되는 이름을 찾았습니다.
+
+| 검사 | 결과 |
+| --- | ---: |
+| 같은 리포 안 대소문자만 다른 경로(소문자화 충돌) | **0** |
+| Windows 예약어(`CON`·`PRN`·`AUX`·`NUL`·`COM1-9`·`LPT1-9`, 확장자 유무 모두) | **0** |
+| 파일명 금지 문자 `< > : " \| ? *`(경로 어디든) | **0** |
+| 세그먼트 끝 점/공백 | **0** |
+| 비ASCII 이름 | **4** — `Classy/public/uploads/김성원.png`·`이유찬.png`·`정인권.png`·`최인제.png` (한글, NTFS·APFS 모두 유효) |
+| 최장 상대 경로 | **92자** — `plugin/implementation-contract-kit/skills/implementation-contract/references/verification-rubric.md` (Windows MAX_PATH 260에 168자 여유) |
+
+검사를 코드로 하는 리포도 있습니다. `harness-bench/src/selection-safety.ts:6`은 Windows 규칙을 한 줄에 다 넣습니다 — `\` 금지, 제어문자·`<>"|?*` 금지, `/` 시작 금지, `win32.isAbsolute` 금지, `..`/`.`/빈 세그먼트 금지, 세그먼트 끝 `. ` 금지, `^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])` 예약어 정규식. `plugin-tools/plugins/plugin-builder/build/core/renderer.js:28`–`:33`은 `path.isAbsolute(rel)`과 `startsWith(baseResolved + path.sep)`로 절대경로·탈출을 막고, `confluence-export-desktop`은 Rust(`src-tauri/src/exporter/paths.rs:105`)와 Python(`cme_backend.py:32`) 양쪽에서 `\ / : * ? " < > |`와 제어문자를 `_`로 치환합니다. 유일한 구멍은 `plugin-tools/plugins/plugin-builder/build/core/ir.js:288`의 검증 단계가 `item.path.startsWith('/') || item.path.includes('..')`만 봐서 Windows 드라이브·UNC 절대경로를 통과시킨다는 점입니다(빌드 단계 `renderer.js:28`이 뒤늦게 막지만, `validate`가 내는 메시지는 "absolute or '..' rejected"입니다).
+
+## 7. 줄바꿈·인코딩 — `.gitattributes` 0/30과 LF 99.3%
+
+**30개 리포 모두 `.gitattributes`가 없습니다** — 벤더까지 포함해 0개입니다. EOL을 선언한 파일은 `ballroom/.editorconfig:5`(`end_of_line = lf`) 1곳뿐이고, `notify-action-hub/.prettierrc`는 `printWidth`·`singleQuote`만, `developjik.dev/biome.json`은 `lineEnding`을 두지 않습니다. 즉 EOL은 전적으로 개발자·러너의 `core.autocrlf` 기본값에 맡겨져 있습니다.
+
+현재 트리의 텍스트 파일 **2,621개**는 사실상 전부 LF입니다.
+
+| 분류 | 파일 수 | 비고 |
+| --- | ---: | --- |
+| LF만 | **2,603** (99.31%) | 버킷별 prod 1,424·doc 528·script 109·test 507·demo 35 |
+| CRLF만 | **1** | `Classy/public/js/toKorChars.js` (레거시 한글 조합 라이브러리) |
+| LF·CRLF 혼용 | **3** | `assignment-map/collector/tests/fixtures/jobkorea-search.html`(LF 3·CRLF 79)·`wevity-detail.html`(LF 1·CRLF 58)·`wevity-list.html`(LF 2·CRLF 46) |
+| 줄바꿈 없음 | **14** | JSON 12(`Classy/public/models` 8·`ksponco-goldentime` 데이터 4) + 빈 파일 2(`.gitkeep`·`py.typed`) |
+
+BOM은 **33파일**로 전부 `confluence-export-desktop`입니다(EP 53 기준선 33파일과 동일). Python 소스·ps1·settings 스펙까지 UTF-8 BOM이 붙어 있어, `cairn`처럼 BOM을 벗기거나(`cairn/crates/cairn-core/src/vault.rs:738`의 `strip_prefix('\u{feff}')`) `utf-8-sig`로 읽는(`cairn/scripts/eval-human-audit-prepare.py:17`) 코드가 아니면 BOM이 데이터로 섞입니다.
+
+위험은 현재가 아니라 **Windows 체크아웃**에 있습니다. `.gitattributes`가 없고 `core.autocrlf=true`인 Windows 개발자가 클론하면 텍스트 2,603개가 CRLF로 바뀌는데, 그 안에는 `.sh` **21**·`.command` **1**과 shebang이 붙은 node/python 스크립트가 있습니다. `damon-agent-core/scripts/check-install-paths.sh:1`의 `#!/usr/bin/env bash`가 `#!/usr/bin/env bash\r`가 되면 bash는 `bad interpreter`로 죽습니다. GitHub Actions의 우분투·macOS 러너는 CRLF로 바꾸지 않으므로 CI에서는 드러나지 않고, Windows 로컬에서만 터지는 종류의 문제입니다. (P3)
+
+## 8. EOL 파싱 지점 — `split("\n")` 99와 안전 처리
+
+코드가 줄을 나누는 방식은 세 갈래입니다.
+
+| 패턴 | 전체 | prod | script | test | demo | 메모 |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| `split('\n')` 리터럴 | **99** | **70** | 12 | 16 | 1 | JS/TS 88(prod 61)·Rust 10(prod 8)·Python 1(prod 1) |
+| `split(/\r?\n/)` | **20** | 19 | 1 | – | – | CRLF 인식 |
+| `split('\r\n')`/`split(/\r\n/)` | 6 | 4 | – | 2 | – | Classy SDP 3·spec-studio CSV 1 |
+| `replace(/\r\n?/…)` 후 split | **15** | 13 | – | 2 | – | 먼저 `\r`을 `\n`으로 정규화 |
+| `splitlines()` (Python) | 26 | 6 | 14 | 6 | – | 유니버설 개행 |
+| `.lines()` (Rust) | **68** | 52 | – | 16 | – | `\r\n`을 줄 끝으로 인식 |
+
+Rust `split('\n')` 10곳 중 프로덕션 8곳은 `cairn/crates/cairn-core/src/pipeline.rs:3274`·`:3347`(마크다운 줄 판정), `confluence-studio/src-tauri/src/confluence/convert.rs:627`(`:626`에서 이미 `\r\n`→`\n` 정규화), `damon-agent-core/src/patch/parse.rs:126`(`:132`에서 줄마다 `strip_suffix('\r')`), `damon-agent-core/src/backend/mod.rs:71`(뒤에서 `.trim()`)입니다. 나머지 2곳은 `damon-agent-core/src/patch/anchor.rs:525`·`:610`의 테스트로, 프로덕션 `render_patch`는 `render::split`을 씁니다 — `damon-agent-core/src/patch/render.rs:50`이 줄 내용과 종결자를 `('\r\n' | '\n')`으로 분리 보관하고, `:65`가 기존 파일에 `\r\n`이 하나라도 있으면 삽입 줄도 `\r\n`을 쓰며, `render.rs:335`의 테스트 `split_keeps_each_line_ending`이 `"a\r\nb\nc"`를 정확히 나눕니다. **CRLF 파일을 CRLF 그대로 패치하는 설계**입니다.
+
+안전 처리를 하는 곳은 그 밖에도 많습니다. `cairn/crates/cairn-core/src/vault.rs:738`–`:739`는 BOM 제거+`\r\n`/`\r`→`\n`을 한 함수 `normalize_source_text`로 묶었고 `gate.rs:86`도 같은 정규화를 합니다. `mcp-dual/src/http.ts:211`(SSE 이벤트 `\r\n|\r` 정규화), `streamscope/src/adapters/sse.ts:46`, `agentleak/src/crawl.ts:132`(`split(/\r?\n/)`), `agent-lounge/web/src/lib/markdown.tsx:60`, `damon-chat-desk/src/components/Markdown.tsx:22`, `plugin-tools/plugins/plugin-eval/src/evaluators/python.js:95`·`typescript.js:96`·`skill.js:67`·`lib/frontmatter.js:206`·`core/benchmark-workspace.js:212`, `assignment-map/web/src/lib/notes.js:20`, `damon-agent-core/src/worktree.rs:272`(`trim_end_matches('\r')`). `spec-studio`의 QA CSV는 Excel 목적이라 **스스로 BOM+CRLF를 찍고**(`spec-studio/packages/core/src/outputs/csv.ts:25`–`:26`·`:104`) `countCsvRows`도 `split('\r\n')`(`spec-studio/apps/web/src/model/outputs.ts:86`)으로 짝을 맞춥니다. `Classy/public/js/RTC_Multiconnection.js:1404`의 `sdp.split("\r\n")`은 SDP 규격이 CRLF입니다.
+
+`\r`을 남길 수 있어 보였지만 아닌 곳도 있습니다. `plugin-tools/plugins/plugin-eval/src/evaluators/coverage.js:39`의 lcov `text.split("\n")`은 줄 끝 `\r`이 남아도 `Number("12\r")`가 공백을 무시해 값이 맞습니다. `cairn/crates/cairn-core/src/pipeline.rs:3274`는 줄마다 `line.trim()`으로 `\r`을 흡수하고 원문 줄을 그대로 돌려놓습니다. `damon-agent-core/src/backend/mod.rs:71`은 split 뒤 `.trim()` 후 빈 줄을 버립니다.
+
+## 9. 홈·설정·캐시 디렉터리 — homedir·directories·HOME
+
+| 언어/리포 | 방법 | 호출 수 | 판정 |
+| --- | --- | ---: | --- |
+| JS/TS | `os.homedir()` | **5** (prod 4파일, test 1) | 크로스 플랫폼 |
+| JS/TS | `process.env.HOME`/`USERPROFILE`/`XDG_*`/`APPDATA` | **0** | 없음 |
+| Rust | `directories::BaseDirs`·`ProjectDirs`, `dirs::config_dir` | **16** (prod, 3리포) | 크로스 플랫폼 |
+| Rust | `env::var("XDG_CONFIG_HOME")` 직접 | 2 (`damon-agent-core`) | 폴백 있음 |
+| Rust | `env::var_os("HOME")` 직접 | **6** (전부 `cairn`) | **P2** |
+| Python | `Path.home()`·`expanduser()` | 4·4 | 크로스 플랫폼 |
+| Python | `os.environ["APPDATA"]` 등 | 18 (prod 2·test 16) | Windows 전용 분기 |
+
+JS는 `os.homedir()` 5곳뿐입니다 — `assignment-map/collector/kaggle_fetch.mjs:14`(`~/.kaggle/kaggle.json`), `plugin-tools/plugins/plugin-eval/src/core/baseline.js:105`(`~/.codex/skills`·플러그인 캐시), `plugin-tools/plugins/plugin-eval/src/core/benchmark-workspace.js:116`(`~/.codex`), `plugin-tools/plugins/plugin-eval/src/lib/files.js:106`(표시용 `~/` 경로), 그리고 테스트 1곳(`plugin-eval.test.js:341`)입니다. 환경변수 직접 조회는 0곳이라 Windows에서도 사용자 홈이 그대로 맞습니다.
+
+Rust는 `directories`/`dirs` 크레이트가 **16곳**입니다 — `damon-agent-core` 14곳(`BaseDirs` 12·`ProjectDirs` 2: `config.rs:394`·`:401`의 설정·데이터 디렉터리, `service.rs:239`·`:248`의 plist/systemd 경로, `backend/claude.rs:218`·`droid.rs:199`·`qwen.rs:244`, `bin/damon.rs:700`, `discovery.rs:61`, `mcp_inventory.rs:209`, `sandbox/mod.rs:652`, `skills_hub/targets.rs:222`), `confluence-export-desktop/src-tauri/src/paths.rs:6`(`dirs::config_dir()`), `confluence-studio/src-tauri/src/damon/client.rs:98`(`directories::BaseDirs`). `damon-agent-core`은 여기에 더해 `XDG_CONFIG_HOME`을 직접 읽되 폴백이 있습니다(`mcp_inventory.rs:237`, `skills_hub/targets.rs:268`).
+
+문제는 `cairn`입니다. `cairn`은 `directories`/`dirs` 의존이 없고 `HOME`을 6번 직접 읽습니다 — `registry.rs:131`(기본 레지스트리 경로: `CAIRN_CONFIG_DIR` 다음이 `HOME`, 없으면 `:145`에서 cwd 기준 `.config/cairn/registry.toml`), `pipeline.rs:302`·`:310`·`:315`(Pi 프로필 디렉터리·`~` 확장: `.unwrap_or_default()`라 HOME이 없으면 빈 경로 기준 `.pi/agent`), `llm/pi.rs:131`(외부 `pi` 실행 시 `env_clear` 뒤 HOME·PATH만 복원)과 `:643`(`locate_pi`: HOME이 없으면 `None`을 반환해 pi 프로바이더가 사라짐). `build_path`의 후보는 `home/.local/bin`·`/opt/homebrew/bin`·`/usr/local/bin`(`pi.rs:632`–`:634`)으로 POSIX 전용입니다. PowerShell·cmd 세션에는 `HOME`이 기본으로 없고 `USERPROFILE`만 있으므로, `cairn`의 Windows 아카이브(`README.md:17`)에서는 레지스트리가 작업 디렉터리의 `.config`로 떨어지고 pi 관련 경로가 전부 어긋납니다. (P2)
+
+Python은 `Path.home()` 4곳(`confluence-export-desktop/src/confluence_sync_tool/paths.py:15`·`:22`·`:34`, `validation.py:167`)과 `expanduser()` 4곳(`cairn/scripts/eval-human-audit-prepare.py` 등 스크립트)입니다. `APPDATA` 조회 18곳 중 프로덕션은 `paths.py:11`–`:22`의 2곳이고 나머지 16곳은 테스트의 `os.environ["APPDATA"]` 몽키패치입니다. `paths.py`는 `APPDATA`가 있으면 그 아래(`ConfluenceExportDesktop/app`, `ConfluenceExportDesktop/logs`), 없으면 `Path.home()/".config"`·`".local/state"`로 떨어집니다 — Windows에서는 맞지만, macOS에서는 Rust v2의 `dirs::config_dir()`(`~/Library/Application Support`)와 서로 다른 루트가 됩니다. 이 간극이 v1→v2 설정 이관(`src-tauri/src/storage.rs:140`이 `v1_app_data_dir`에서 `settings.json`을 읽음)을 macOS에서 빈손으로 만듭니다. (P2)
+
+## 10. 실행·셸·권한 — 스크립트 29·100755 33·spawn 44
+
+스크립트성 파일은 **29개**입니다 — `.sh` **21**(script 10·test 11), `.ps1` **6**(전부 `confluence-export-desktop/scripts`의 빌드·인증·게이트 스크립트), `.command` 1(`cairn/start-cairn.command`), `.iss` 1(`confluence-export-desktop/packaging/confluence-export-desktop.iss`), `.bat`/`.cmd`는 **0개**입니다. shebang이 붙은 파일은 99줄이 잡히지만 `cairn/crates/cairn-core/tests/pr05.rs:1`의 Rust 내부 속성 `#![cfg(unix)]` 1개를 빼면 **98개** — `#!/usr/bin/env node` **50**(`.mjs` 33·`.ts` 13·`.js` 2·확장자 없음 2), `#!/usr/bin/env python3` **25**, `#!/usr/bin/env bash` **20**(`.sh` 19 + `plugin-tools/plugins/plugin-eval/bin/plugin-eval` 래퍼 1), `#!/bin/sh` **3**(`cairn/scripts/package-release.sh`·`start-ui.sh`·`start-cairn.command`)입니다.
+
+git 모드는 `100644` 2,989 · `100755` **33** · `160000`(서브모듈) 16입니다. 100755 33개는 shebang 스크립트 29 + `sqlite-graph-mcp/vendor/*.wasm` 2 + `Classy/public/js/RTC_*.js` 2입니다(뒤 4개는 실행 파일이 아닌데 비트가 붙은 것). `.sh` 21개 중 실행 비트가 있는 것은 16개이고, 없는 5개는 `damon-chat-desk/examples/local-verification/setup.sh`와 `spec-studio/test/e2e/run_all.sh`·`run_queue.sh`·`run_rich.sh`·`run_screens.sh`입니다. `spec-studio`는 `test/e2e/run_all.py:20`이 `['bash', f'test/e2e/run_{name}.sh']`로 호출하므로 실행 비트와 무관합니다.
+
+`package.json` **22개**의 스크립트 **193개** 중 POSIX 셸 토큰이 있는 것은 **7개**입니다.
+
+| 리포 :: 스크립트 | 내용 | Windows 기본 셸(cmd/pwsh) |
+| --- | --- | --- |
+| `agent-eye` :: `build` | `node -e "…chmodSync('dist/bin/agent-eye.js', 0o755)"` | Node API, 동작 |
+| `harness-bench` :: `postbuild` | 같은 `chmodSync` | Node API, 동작 |
+| `ballroom` :: `verify:mac` (`package.json:33`) | `bash scripts/verify-phase0-mac.sh` | 이름대로 macOS 전용 |
+| `notify-action-hub` :: `check-dist` (`:24`) | `bash scripts/check-dist.sh` | bash 필요 |
+| `spec-studio` :: `e2e` (`:28`) | `bash test/e2e/run_all.sh` | bash 필요 |
+| `damon-chat-desk` :: `test:bombadil` (`:14`) | `--time-limit ${BOMBADIL_TIME_LIMIT:-3m}` | bash 확장, cmd/pwsh 실패 |
+| `sqlite-graph-mcp` :: `vendor:wasm` (`:47`) | `cp node_modules/... vendor/` | cmd에 `cp` 없음 |
+
+spawn/execFile에 **리터럴 명령어**를 넘기는 곳은 **44개**입니다 — `git` 22, `node` 10, `gh` 3, `npm` 3, `tar` 2, `curl`·`where`·`which`·`/bin/sh` 각 1. 이 중 프로덕션/스크립트에서 git·node·gh를 뺀 것은 `damon-agent-core/npm/install.js`(where `:42`, which `:43`, curl `:53`, tar `:135`), `harness-bench/src/testrun.ts:65`(`/bin/sh`), `sqlite-graph-mcp/src/diff.ts:243`(tar), 그리고 우분투 전용 CI 스크립트의 `execFileSync('npm')` 2곳(`proofshot`·`sqlite-graph-mcp`의 `.github/scripts/dependabot-impact.mjs:278`, 테스트 `sqlite-graph-mcp/test/mcp.test.ts:14`)입니다. `damon-agent-core/npm/install.js`는 Windows를 가장 잘 다룹니다 — 타깃 4개(`:10`–`:14`, `darwin-arm64`/`darwin-x64`/`linux-x64`/`win32-x64`), `.exe` 확장자(`:24`), `where`/`which` 선택(`:41`–`:43`), Windows에서만 확장자 없는 `sh` 런처(`:162`)와 `.cmd` 래퍼(`:171`)를 만들고 `path.sep` 경계를 검사(`:158`·`:167`), chmod는 건너뜁니다(`:178`). `damon-agent-core/src/backend/transport.rs:544`의 `windows_batch`와 `plugin-tools/plugins/plugin-builder/build/core/dry-run.js:20`–`:21`의 `where`/`command -v`도 같은 결의 대응입니다.
+
+반대로 프로덕션 코드에 POSIX 셸을 박아 둔 곳이 2개입니다 — `harness-bench/src/testrun.ts:65`의 `spawn('/bin/sh', ['-c', command])`(그 리포는 `selection-safety.ts:6`에서 Windows 경로를 명시 검증하지만 테스트 명령 실행은 POSIX 전용)과 `plugin-tools/plugins/plugin-eval/src/core/benchmark.js:386`–`:387`의 `command: "/bin/zsh", args: ["-lc", command]`(zsh가 없는 Linux와 Windows 모두 실패). CI 쪽은 `shell: bash` 12(전부 `damon-agent-core`, 3-OS에서도 POSIX 문법을 Git Bash로 돌림)과 `shell: pwsh` 1(`cairn/.github/workflows/release.yml:52`)이고, `runner.os` 조건 7곳(그중 6곳이 `damon-agent-core`)입니다. Windows `.exe`를 스크립트에서 직접 찾는 곳은 `damon-agent-core/.github/workflows/ci.yml:86` 하나입니다.
+
+## 11. 판정 — P2 2·P3 8·정당 10·오탐 10
+
+후보 **30건**(P1 0·**P2 2**·**P3 8**·정당 10·오탐 10)을 코드 문맥과 함께 분류했습니다. 인용은 전부 `repo@sha:path:line`으로 재현 가능합니다(`[CAND]` 30/30 cites 줄 범위 확인).
+
+| # | 등급 | 리포 | 요지 | 대표 증거 |
+| ---: | --- | --- | --- | --- |
+| 1 | **P2** | `cairn` | Windows 아카이브 배포인데 경로가 `HOME`·POSIX 고정, CI 테스트는 ubuntu만 | `registry.rs:131`·`pipeline.rs:302`·`pi.rs:643`·`release.yml:45`·`ci.yml:9` |
+| 2 | **P2** | `confluence-export-desktop` | macOS에서 v1(Python `~/.config`) vs v2(Rust `~/Library/Application Support`) 설정 루트가 갈라져 v1 이관이 빈손 | `paths.py:15`·`paths.rs:6`·`storage.rs:140`·`build-v2.yml:58` |
+| 3 | P3 | `ballroom`·`assignment-map` | `file://${argv[1]}` 진입 가드 3곳이 Windows에서 불일치 — ballroom hook은 exit 0으로 fail-open | `hook/cli.ts:174`·`sim/phase0.ts:423`·`watchdog.mjs:134` |
+| 4 | P3 | 다리포(30) | `.gitattributes` 0/30, CRLF 1·혼용 3, autocrlf 시 shebang 98파일 위험 | `toKorChars.js:1`·`ballroom/.editorconfig:5` |
+| 5 | P3 | `plugin-tools` | verifier 실행이 `/bin/zsh -lc` 하드코딩 | `benchmark.js:386`–`:387` |
+| 6 | P3 | `harness-bench` | `runShellCommand`가 `/bin/sh -c` 하드코딩 | `testrun.ts:65`–`:66` |
+| 7 | P3 | `plugin-tools` | plugin-builder `bin[].path` 검증이 `/`만 — Windows 드라이브·UNC 통과(렌더에서 뒤늦게 막힘) | `ir.js:288`·`renderer.js:28` |
+| 8 | P3 | 5리포 | dev 스크립트 POSIX 문법 — `cp`(sqlite)·`bash`(notify·spec-studio·ballroom)·`${VAR:-}`(damon-chat-desk) | 각 `package.json` |
+| 9 | P3 | `agent-eye` | `path.split("/").pop()` — Windows 경로에서 스펙 이름에 전체 경로 | `spec.ts:129` |
+| 10 | P3 | `confluence-export-desktop` | `Path.home()/"Documents"` 가정 — Documents 리디렉트 환경 | `paths.py:34`·`:44` |
+| 11 | 정당 | `damon-agent-core` | 패치 엔진이 줄별 CRLF/LF 종결자를 보존, 삽입 줄은 다수 종결자 | `render.rs:50`·`:65`·`parse.rs:132` |
+| 12 | 정당 | `confluence-studio` | `markdown_to_storage`가 `\r\n`→`\n` 정규화 후 split | `convert.rs:626`–`:627` |
+| 13 | 정당 | `cairn` | `normalize_source_text`가 BOM 제거+CRLF/CR→LF | `vault.rs:738`–`:739`·`gate.rs:86` |
+| 14 | 정당 | `spec-studio` | QA CSV가 BOM+CRLF를 스스로 생성, 카운터도 `\r\n` 기준 | `csv.ts:25`–`:26`·`:104`·`outputs.ts:86` |
+| 15 | 정당 | `Classy` | WebRTC SDP는 규격상 CRLF | `RTC_Multiconnection.js:1404` |
+| 16 | 정당 | `damon-agent-core` | `/Library/Logs` 경로는 `#[cfg(target_os="macos")]` 안 | `service.rs:255`·`:262` |
+| 17 | 정당 | `streamscope` | `/proc/self/fd` 검사는 `process.platform==='linux'` 가드 | `serve.ts:42` |
+| 18 | 정당 | `confluence-export-desktop` | `os.name!="nt"`면 한국어 AppError, Windows `\\?\` 긴 경로 접두 | `security.py:111`·`startup.py:21`·`fs_policy.py:66`·`:73` |
+| 19 | 정당 | `spec-studio` | Electron `window-all-closed` darwin 분기 | `main/index.ts:72` |
+| 20 | 정당 | `cairn` | 확장자·MCP 경로에서 `/`와 `\` 모두 거부 | `domain.rs:627`·`mcp.rs:63` |
+| 21 | 오탐 | `plugin-tools` | lcov `split("\n")` — `Number("12\r")`는 정상 | `coverage.js:39` |
+| 22 | 오탐 | `proofshot`·`sqlite-graph-mcp` | `execFileSync('npm')`은 ubuntu 전용 CI 스크립트 | `dependabot-impact.mjs:278` |
+| 23 | 오탐 | `ksponco-goldentime` | `${root}public/...` — 디렉터리 URL은 후행 구분자 포함 | `backtest.mjs:8`·`:13` |
+| 24 | 오탐 | `Classy` | `toKorChars.js` CRLF — 레거시 라이브러리 | `toKorChars.js:1` |
+| 25 | 오탐 | `spec-studio` | e2e `.sh` 7/11만 100755 — `bash` 호출이라 무관 | `run_all.py:20` |
+| 26 | 오탐 | `assignment-map` | `ics.js` 백슬래시 치환은 iCalendar 이스케이프 | `ics.js:33` |
+| 27 | 오탐 | 다리포 | URL 라우터·SSE의 `split("/")`·`startsWith("/")`는 URL 규격 | `ballroom/src/http.ts:80`·`spec-studio/apps/daemon/src/server.ts:304`·`skelekit/template/src/core/router.ts:53` |
+| 28 | 오탐 | `developjik.dev` | `~/consts` import는 Vite 별칭 | `rss.xml.ts:4` |
+| 29 | 오탐 | `cairn` | `pipeline.rs` 마크다운 split은 줄마다 `trim()`으로 `\r` 흡수 | `pipeline.rs:3274`–`:3275` |
+| 30 | 오탐 | `harness-bench` | `detect.ts` basename 전 호출자가 normalize | `detect.ts:102`·`:111` |
+
+P2 두 건을 조금 더 풀면 이렇습니다.
+
+**P2-1 · `cairn`의 Windows 경로** — `cairn`은 `README.md:17`에서 "배포 패키지는 macOS 앱과 Linux/Windows용 CLI·서버 아카이브"라고 적고, `release.yml:45`이 `windows-latest`에서 `cargo build --release`로 `cairn.exe`·`cairnd.exe`를 빌드해 zip으로 올립니다. 그런데 `registry.rs:131`의 기본 레지스트리 경로가 `env::var_os("HOME")`이고, 없으면 `:145`에서 `PathBuf::from(".config/cairn/registry.toml")` — **작업 디렉터리 기준 상대경로**로 떨어집니다. `pipeline.rs:302`의 `user_pi_profile_dir`는 `HOME`이 없으면 `.unwrap_or_default()`(`:304`)로 빈 경로를 만들어 `.pi/agent`(상대경로)를 반환하고, `expand_tilde`(`:314`의 `strip_prefix("~/")`)도 같은 빈 경로를 씁니다. `pi.rs:643`의 `locate_pi`는 `env::var_os("HOME")?`로 `None`이 되어 pi 프로바이더를 찾지 못하며, `:130`의 `env_clear()` 뒤에는 HOME·PATH·TMPDIR만 다시 넣고 PATH 후보는 `:632`–`:634`의 `.local/bin`·`/opt/homebrew/bin`·`/usr/local/bin`입니다. Windows가 아닌 POSIX 기준으로만 짜인 경로 해석이고, `ci.yml:9`이 ubuntu-latest 한 곳이라 이 경로들은 릴리스 빌드에서 컴파일만 되고 실행되지 않습니다. Windows에서 `cairn.exe`를 돌리면 레지스트리가 현재 폴더의 `.config`에 생기고, `pi` 백엔드를 쓰는 경우 프로필 경로와 탐색이 전부 어긋납니다.
+
+**P2-2 · `confluence-export-desktop`의 macOS v1→v2 이관** — v1은 Python 도구이고 `paths.py:11`–`:15`가 `APPDATA`가 있으면 `%APPDATA%/ConfluenceExportDesktop/app`, 없으면 `Path.home()/".config"/ConfluenceExportDesktop/app`을 씁니다. v2는 Rust(+Tauri)이고 `src-tauri/src/paths.rs:6`이 `dirs::config_dir().join("ConfluenceExportDesktop")`, `:10`이 `v1_app_data_dir = app_data_dir().join("app")`입니다. Windows에서는 둘 다 `%APPDATA%`로 같지만, macOS에서는 `dirs::config_dir()`가 `~/Library/Application Support`이고 Python 폴백은 `~/.config`라서 v1이 쓴 `settings.json`·`jobs.json`을 `storage.rs:140`(`load_v1_settings`)이 찾지 못합니다. `build-v2.yml:58`이 macOS `.app`을 빌드하고 `README.md:69`이 "v1 사용자는 `v1 설정 가져오기`로 작업/설정/토큰을 이관"이라고 안내하므로, macOS에서 v1을 쓰던 사용자의 이관은 빈 결과가 됩니다. Windows만 이관된다고 주석을 달아 두지도 않았습니다.
+
+## 12. 긍정 사례 75 — 이미 갖춰진 크로스 플랫폼 습관
+
+`[POS]` 75건은 전부 실존 줄로 확인했습니다. 리포별로 `damon-agent-core` 27·`cairn` 12·`confluence-export-desktop` 8·`plugin-tools` 4·`spec-studio` 4·`confluence-studio` 3·`proofshot` 3·`streamscope` 3·`harness-bench` 2·`assignment-map` 2·`agentleak` 2·`ballroom`·`agent-lounge`·`damon-chat-desk`·`mcp-dual`·`agent-ball` 각 1입니다. 눈에 띄는 것은 이렇습니다.
+
+- **설치 스크립트가 OS를 다 안다** — `damon-agent-core/npm/install.js`는 타깃 4개, `.exe`, `where`/`which`, Windows 전용 `sh`+`.cmd` 런처, `path.sep` 경계, chmod 건너뛰기까지 한 파일에 있습니다. `tar`·`curl`은 인자 배열로만 호출하고(`:53`·`:135`) `curl`이 없으면 `fetch`로 떨어집니다.
+- **Rust가 Windows 실행 규칙을 코드로 안다** — `damon-agent-core/src/backend/transport.rs:544` `windows_batch`, `skills_hub/fsutil.rs:291`·`:295` unix/windows symlink, `service.rs:292` `cmd /C schtasks`, `worktree.rs:272` `trim_end_matches('\r')`, `file_index.rs:71` 백슬래시→슬래시. `cairn`도 `agent.rs:183`의 `kill -0`/`:194` `tasklist`, `server.rs:1532`·`:1534`·`:1538`의 `open`/`cmd /C start`/`xdg-open`을 갖췄습니다.
+- **패치 엔진의 CRLF 보존** — `damon-agent-core/src/patch/render.rs:50`·`:65`·`:335`, `parse.rs:132`. CRLF 파일을 만져도 줄 종결자가 섞이지 않습니다.
+- **정규화 함수를 두고 쓴다** — `cairn/crates/cairn-core/src/vault.rs:738`(BOM+CRLF), `gate.rs:86`, `confluence-studio/src-tauri/src/confluence/convert.rs:626`, `mcp-dual/src/http.ts:211`, `agentleak/src/crawl.ts:132`, `assignment-map/web/src/lib/notes.js:20`, `plugin-tools/plugins/plugin-eval/src/evaluators/python.js:95`.
+- **Windows 파일명·경로 안전 검증** — `harness-bench/src/selection-safety.ts:6`, `plugin-builder/build/core/renderer.js:33`, `confluence-export-desktop/src-tauri/src/exporter/paths.rs:105`, `cme_backend.py:32`, `fs_policy.py:72`–`:73`(`\\?\`·`\\?\UNC\`).
+- **올바른 CLI 진입 가드 17곳** — `agent-ball/src/cli.ts:9`의 `fileURLToPath(import.meta.url) === resolve(entry)`, `agentleak/src/cli.ts:292`의 `pathToFileURL(resolve(process.argv[1])).href`, `assignment-map` 14곳의 `path.resolve(...) === fileURLToPath(import.meta.url)`.
+- **테스트가 Windows를 명시적으로 다룬다** — `proofshot/test/git.test.ts:46`의 `skipIf(win32)` 4곳, `proofshot/test/nested-router.test.ts:16`·`streamscope/test/serve.test.ts:51`의 `npm.cmd`, `harness-bench/scripts/test-selection-export.mjs:25`의 `win32` 가드.
+- **CI가 OS 차이를 주석으로 남긴다** — `damon-agent-core/.github/workflows/ci.yml:41`–`:42`("Windows 기본 run 셸은 pwsh"), `:86` `$exe.exe`, `confluence-export-desktop/.github/workflows/build-v2.yml:21`("windows matches the primary deployment target"), `confluence-studio/.github/workflows/release.yml:13`("Linux is intentionally absent").
+- **JS/Python 홈은 크로스 플랫폼 API만** — JS `os.homedir()` 4파일(환경변수 0), Python `Path.home()` 4·`expanduser()` 4.
+
+## 13. 재발 방지 10줄
+
+1. 새 리포 첫 커밋에 `.gitattributes`를 넣는다 — `* text=auto eol=lf`, `*.sh text eol=lf`, `*.ps1 text eol=crlf`, `*.cmd text eol=crlf`.
+2. Windows 빌드·아카이브를 배포하는 리포는 `HOME` 대신 `dirs`/`directories`(Rust)·`os.homedir()`(JS)·`Path.home()`(Python)로 사용자 디렉터리를 구한다.
+3. 두 OS 이상을 배포하면 테스트 CI를 그 OS 매트릭스에 넣는다 — 빌드만 하는 OS를 "지원"으로 부르지 않는다.
+4. `import.meta.url` 진입 가드는 `pathToFileURL(resolve(process.argv[1])).href` 또는 `fileURLToPath(import.meta.url) === resolve(argv[1])` 하나로 통일한다.
+5. `/bin/sh`·`/bin/zsh`·`/bin/bash`를 코드에 박지 않는다 — Windows는 `ComSpec`/`cmd /c` 또는 shell 없는 argv 배열로.
+6. `split('\n')` 대신 `split(/\r?\n/)` 또는 `replace(/\r\n/g, '\n')` 후 split; Rust는 `.lines()`.
+7. 경로를 `split('/')`하기 전에 `path.sep`→`/`로 정규화하고, 절대경로 검증은 `path.isAbsolute`/`win32.isAbsolute`로 한다.
+8. plugin-relative 검증에 드라이브 문자·UNC·예약어(`CON`·`NUL`…)·끝 점/공백을 포함한다 — `harness-bench/src/selection-safety.ts:6`이 본보기.
+9. CI에 `git ls-files --eol` 검사(혼용 0)와 `path.win32`/`path.posix` 양쪽 단위 테스트를 건다.
+10. `process.platform` 분기 테스트는 `skipIf(win32)`로 지우지 말고 플랫폼 인자를 주입해 Windows 분기를 POSIX에서도 검증한다.
+
+## 14. 검증 방법과 한계
+
+- **확인 방법**: 30개 리포를 §2의 `pinned-repos.txt` SHA로 얕게 클론해 체크아웃하고(`git rev-parse HEAD` 30/30 일치, `git status --porcelain` 깨끗 30/30), 이 글 §2 코드 블록에서 `ep86_audit.py`(899줄)를 그대로 추출해 실행한 **300줄 출력**이 본문 수치와 일치함을 확인했습니다. `PYTHONHASHSEED` 0·1·42·12345의 출력 sha256은 `4d64949f747a9b60291aef91148eb3197ebcf3b70d0824a92342ccd982abaab1`로 같았고, `[EVIDENCE]` 135/135·`[POS]` 75/75·`[CAND]` 30/30·`[CHECK]` **26/26 True**입니다.
+- **범위 요약**: `[SCOPE]` — pinned repos 30 · tracked 3,038 · vendor 217 제외 비벤더 2,821(파일 2,805·서브모듈 16) · 버킷 `{'prod': 1613, 'doc': 528, 'test': 514, 'script': 114, 'demo': 36}` · 코드 1,354파일 312,009줄(prod 813·test 444·script 83·demo 14). `[OS-CI]` — workflows 59/25리포, runs-on 102잡 `{'ubuntu-latest': 92, 'macos-latest': 3, 'windows-latest': 3, '${{ matrix.os }}': 3, '${{ matrix.platform }}': 1}`, 비우분투/매트릭스 6파일/4리포. `[EOL-TREE]` — 텍스트 2,621 `{'lf': 2603, 'crlf': 1, 'mixed': 3, 'none': 14}`, BOM 33. `[EOL-PARSE]` — `split('\n')` 99, `split(/\r?\n/)` 20, replace CR 15, splitlines 26, Rust `.lines()` 68. `[HOME-*]` — JS homedir 5(env 0), Rust directories 16 vs cairn HOME 6, Python Path.home 4. `[EXEC-*]` — 스크립트 29, shebang 98, 100755 33, package.json 22/193/7, spawn 44.
+- **로컬 검증**: `biome check .` exit 0(기존 경고 8·정보 7, 이 글 관련 지적 0), `astro check` exit 0(0 errors·0 warnings·2 hints), `astro dev` 스모크에서 `/series/build-logs` **200**(`86 / 86 episodes · 완결`, 이 글 카드 포함)·`/posts/cross-platform-portability-paths-eol-os-cross-repo-audit` **200**(EP 86, 표 9개)·`/og/cross-platform-portability-paths-eol-os-cross-repo-audit.png` **200**(1200×630)을 확인했습니다. 로컬 `astro build`는 4GB 힙에서 `@mdx-js/rollup`의 `memory access out of bounds`로 실패했습니다(기존 글 `assignment-map-operations-build-log.mdx`에서도 같은 오류 — 이 글 때문이 아니며, `package.json`은 건드리지 않고 CI `pnpm build`로 최종 확인).
+- **태그 충돌 확인**: 이 글의 태그 5개(`크로스 플랫폼`·`이식성`·`아키텍처`·`안정성`·`품질`)를 `developjik.dev`의 `vercel.json` 리다이렉트 **187개**(그중 `/tags/` 163개)와 `astro.config.mjs` 리다이렉트 **187개**의 source와 대조했습니다 — 정확 일치·URL 인코딩·슬러그 형태·부분 문자열 모두 **충돌 0**입니다(기존 글 태그 사용: 크로스 플랫폼 0·이식성 1·아키텍처 29·안정성 7·품질 44).
+- **한계**: 전부 **정적 텍스트 분석**입니다. Windows·macOS 런타임에서 코드를 실행해 실패를 재현한 것은 아니고, "Windows에서 실패한다"는 판단은 코드 경로와 OS 규약(`HOME` 부재, `import.meta.url`의 `file:///C:/` 형식, `cmd.exe`에 `cp` 없음)에 근거한 추론입니다. git 이력은 보지 않고 고정 SHA의 트리만 봤습니다(과거에 있던 CRLF 파일·삭제된 분기는 대상 밖). 벤더·생성물 217개(`dist`·`coverage`·`min.js`·빌드 에셋)와 서브모듈 16곳은 제외했고, 문서 528개는 코드 정규식에서 뺐습니다. 정규식 기반이라 문자열·주석·테스트를 프로덕션과 같은 줄에 셉니다(예: shebang 99줄 중 `#![cfg(unix)]` 1개는 오탐, `split('\n')` 99곳에는 문자열 처리도 포함). 바이너리 판별은 확장자와 앞 8KB NUL 바이트 휴리스틱이고, 비 UTF-8 파일은 `errors='replace'`로 읽었습니다. 모든 줄 번호는 2026-12-28 15:14 KST 스냅샷 SHA 기준입니다. EP 54(12-23 03:20, 29리포)·EP 53(12-23 00:40, 29리포) 기준선과의 비교는 같은 질의를 다시 돌린 값이며, 5일 사이 리포가 29→30곳으로 늘고 커밋도 움직였으니 절대값보다는 경향으로 읽어 주세요.
