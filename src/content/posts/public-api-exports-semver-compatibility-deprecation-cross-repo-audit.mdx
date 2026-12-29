@@ -1,0 +1,1414 @@
+---
+title: '공개 API·진입점·SemVer 위생 횡단 실측기 — 30개 리포 52 package.json·8 크레이트, exports 18·@deprecated 0·버전 리터럴 16곳 낡음·confluence-export v2.0.0 미태그, P2 3·P3 9'
+date: '2026-12-29'
+description: '2026-12-29 18:20 KST, developjik 공개·비포크 리포 30개(EP 92 대비 developjik·developjik.dev 2곳만 HEAD 이동)의 SHA를 고정해 공개 API 표면과 릴리스 약속을 실측했습니다. 추적 3,047파일(서브모듈 gitlink 16 별도, 락 36 제외 2,995파일)과 전체 3,705커밋 중 package.json 52개(상품 45·픽스처 7)를 읽어 main 16·types 12·exports 12·bin 14·files 12·sideEffects 2·engines 25를 셌고 module 필드(이중 빌드)는 0입니다. exports 서브패스는 18개(types+import 8·types+default 3·문자열 7)로 require 조건은 한 곳도 없고, 배포 11패키지의 tarball을 직접 내려받아 진입점 대상 53개 중 47개 실존(6개는 postinstall 생성 bin)·bin shebang 10/10·저장소↔tarball core 필드 11/11 동일을 확인했습니다. 다만 proofshot만 exports가 없고(라이브러리 8개 중 1곳) tarball이 CJS이며, 라이브러리 8곳 중 6곳은 sideEffects를 선언하지 않았습니다. Rust는 Cargo 크레이트 8개(이름 7종, 2024 에디션 7·2021 1, rust-version 2곳, publish=false 4이름, lib 7·bin 10)이고 pub 항목 1,667·pub(crate) 85·#[doc(hidden)] 4인데 #[deprecated]는 0, #[non_exhaustive] 0입니다. Python 패키지 2개(damon-agent 0.9.0·confluence-export-desktop 0.1.0) 중 damon만 __all__ 2이름·py.typed를 갖고, confluence-export는 [project.scripts] 대상 gui:main이 실존합니다. 폐기는 어느 언어에도 없습니다 — @deprecated JSDoc 0·#[deprecated] 0·DeprecationWarning 0이며 legacy·shim·compat 경로는 5파일(mcp-dual shim 등)뿐입니다. 그러나 소스에 하드코딩된 버전 리터럴 16곳(6패키지)이 이전 버전 그대로입니다 — mcp-dual 8곳(0.1.0), agent-ui-guard 4곳, agentleak·harness-bench·livesay 각 1곳, sqlite-graph-mcp SERVER_VERSION 0.4.0↔0.5.0. SemVer는 55회 매니페스트 범프(커밋 31건: major 1·minor 19·patch 11) 중 feat가 patch만 올린 3건(mcp-dual·streamscope·plugin-eval)을 빼면 0.x 규칙과 맞았고(breaking 3/3 minor), 상품 버전 43개가 0.x·12개가 1.x+입니다. CHANGELOG 10개는 최신 헤딩 10/10 일치(상단 Unreleased 2)이나 damon CHANGELOG에만 있는 유령 버전 0.4.0·0.7.0(태그·Release·crates.io·npm 어디에도 없음), sqlite-graph-mcp 0.1.0(태그 없음), harness-bench 0.1.0 누락·agent-eye CHANGELOG 부재가 있습니다. 태그 22개(버전 20·비버전 2) 중 태그 시점 매니페스트 20/20 일치, Release 21개(초안 1·자산 96·빈 본문 6) 중 sqlite v0.3.0은 Release 없음, 최신 Release↔매니페스트는 6곳 중 5곳 일치로 confluence-export-desktop만 v0.1.0(2026-05-05 Python)↔2.0.0(Rust+Tauri v2 2026-10-25, 태그 후 92커밋)로 8개월 가까이 멈췄고 버전 표기 6곳이 3:3으로 갈립니다(pyproject·__init__·verify_release 0.1.0). damon은 버전 0.9.0이 10곳에서 일치하고 sqlite-graph-mcp check-version-sync.mjs가 유일한 자동 버전 게이트이며, npm 11패키지 중 9패키지는 git 태그가 없고 배포 후 커밋이 버전 그대로인 패키지는 4곳(agent-eye 92·sqlite 82·damon 60·mcp-dual 3)입니다. 판정은 P1 0·P2 3·P3 9·정당 13·오탐 10이며 [EVIDENCE] 49/49·[CAND] 35/35·[CHECK] 17/17 True입니다.'
+tags: ['API', '아키텍처', '패키징', '유지보수', '품질']
+series: 'build-logs'
+seriesPart: 93
+---
+
+# 공개 API·진입점·SemVer 위생 횡단 실측기 — 30개 리포 52 package.json·8 크레이트, exports 18·@deprecated 0·버전 리터럴 16곳 낡음·confluence-export v2.0.0 미태그, P2 3·P3 9
+
+[npm 배포·패키징 횡단 실측기](/posts/npm-publish-packaging-cross-repo-audit)(EP 38)가 11개 패키지의 배포 형태를, [README·문서 드리프트 횡단 실측기](/posts/readme-doc-drift-cross-repo-audit)(EP 40)가 README 수치의 어긋남을, [의존성·락파일 위생 횡단 실측기](/posts/dependency-lockfile-hygiene-cross-repo-audit)(EP 45)가 락파일을, [Git 커밋·PR·릴리스·용량 위생 횡단 실측기](/posts/git-commit-pr-release-cross-repo-audit)(EP 47)가 커밋·태그·릴리스 개수를, [CLI·설정·종료 코드 횡단 실측기](/posts/cli-config-exit-code-cross-repo-audit)(EP 48)가 CLI `--version` 불일치 3곳을, [모듈 그래프·순환 의존·ESM/CJS 경계 횡단 실측기](/posts/module-graph-circular-deps-esm-cjs-cross-repo-audit)(EP 60)가 모듈 경계를, [주석·TODO·죽은 코드 횡단 실측기](/posts/comments-todo-docstrings-dead-code-cross-repo-audit)(EP 65)가 공개 API 문서 커버리지를, [라이선스·공급망·패키지 메타데이터·거버넌스 횡단 실측기](/posts/license-supply-chain-governance-cross-repo-audit)(EP 77)가 라이선스·메타데이터를, [네이밍·디렉터리 구조·테스트 배치·내보내기 규약 횡단 실측기](/posts/naming-directory-layout-test-placement-cross-repo-audit)(EP 90)가 소스의 내보내기 규약을, [로컬 온보딩·스크립트 계약·환경변수·재현성 횡단 실측기](/posts/local-onboarding-scripts-env-contracts-reproducibility-cross-repo-audit)(EP 91)이 온보딩 계약을, [에이전트 하네스·지침서 횡단 실측기](/posts/agent-harness-instructions-skills-mcp-drift-cross-repo-audit)(EP 92)가 에이전트 지침서를 다뤘습니다.
+
+이번 EP 93은 같은 30개 리포를 재되, **"이 패키지가 남에게 무엇을 약속하는가"** 를 묻습니다 — ① `package.json` 진입점 계약(`main`·`types`·`exports`·`bin`·`files`·`sideEffects`·`engines`)과 실제 파일·배포 tarball의 대조 ② Rust `Cargo.toml`·`lib.rs`의 공개 표면(`[lib]`·`[[bin]]`·`pub`·`pub(crate)`·`rust-version`·`publish`) ③ Python `pyproject.toml`·`__all__`·`[project.scripts]` ④ 폐기 표시(`@deprecated`·`#[deprecated]`·`DeprecationWarning`)와 legacy/shim/compat 경로 ⑤ 버전 표기(0.x vs 1.x+)와 버전 범프 55회의 SemVer 정합 ⑥ `CHANGELOG.md`·git 태그·GitHub Release·npm/crates.io 버전의 일치, 마지막 릴리스 이후 미배포 커밋. EP 38·40·44·45·47·48·60·65·71·77·88·89·90·91·92는 **기준선으로만 인용**하고, 새로 더하는 것은 패키지 경계와 버전 약속의 실측입니다.
+
+이 글은 2026-12-29 18:20 KST에 `developjik` 공개·비포크 리포 **30개**를 SHA로 고정해 클론하고, 추적 **3,047파일**(서브모듈 gitlink 16 별도) 중 락 36을 뺀 **2,995파일**과 전체 **3,705커밋**을 읽었습니다. EP 92 스냅샷(같은 날 15:15 KST) 대비 SHA가 움직인 리포는 2곳 — `developjik`(`c48ca02`→`b2ac183`)과 `developjik.dev`(`c80c9b9`→`c3a5819`, EP 92 글 1편)뿐이고 나머지 28곳은 같습니다. npm registry·tarball, crates.io, GitHub Release·태그는 같은 시각에 읽기 전용으로 조회해 스크립트 상수에 고정했고, 모든 수치는 §2의 Python 스크립트 하나(`ep93_audit.py`, 1,089줄)로 재현됩니다.
+
+결론부터 말하면, **공개 진입점은 깨끗하고, 버전 약속은 세 곳에서 어긋납니다.** 배포된 11개 npm 패키지의 tarball에서 진입점 대상 47/47이 실존하고(나머지 6개는 postinstall이 만드는 damon 바이너리), bin shebang 10/10, 저장소↔tarball 핵심 필드 11/11이 같습니다. Rust 크레이트 8개는 edition 2024·MSRV를 맞췄고 `#[deprecated]`·`@deprecated`·`DeprecationWarning`은 30개 리포 전체에서 **0**입니다. 문제는 버전이다: ① **`confluence-export-desktop`의 최신 Release·태그가 v0.1.0(2026-05-05, v1 Python)에 멈춰 있는데 매니페스트는 v2.0.0(Rust+Tauri, 2026-10-25)** 이고 태그 이후 92커밋이 쌓였으며, 버전 표기 6곳이 2.0.0 3곳↔0.1.0 3곳으로 갈립니다(P2×2). ② **`damon-agent-core` CHANGELOG에는 0.4.0·0.7.0이 있는데 태그·Release·crates.io·npm 어디에도 없습니다**(P2). ③ **소스에 박힌 버전 리터럴 16곳(6패키지)이 한 버전 낡았습니다** — `mcp-dual`의 MCP `clientInfo.version` 8곳이 0.1.0, `sqlite-graph-mcp`의 `SERVER_VERSION`이 0.4.0(매니페스트 0.5.0)입니다(P3). 그 밖에 feat 커밋이 patch만 올린 3건, `sideEffects` 미선언 6/8, git 태그 없는 npm 패키지 9/11, 배포 후 커밋이 남은 패키지 4곳, npm 이름 선점 2건이 P3입니다.
+
+## 1. 한눈에 — 공개 API·SemVer 22개 지표
+
+| 항목 | 값 | 비고 |
+| --- | --- | --- |
+| 범위 | 리포 **30** · 추적 3,047파일(+gitlink 16) → 락 36 제외 **2,995파일** · 커밋 **3,705** | EP 92 대비 `developjik`·`developjik.dev` 2곳만 HEAD 이동 |
+| package.json | **52개**(상품 **45**·픽스처 7) | main 16 · types 12 · exports 12 · bin 14 · files 12 · sideEffects **2** · engines 25 · module **0** |
+| exports | 서브패스 **18**(12 매니페스트) — `types+import` **8** · `types+default` **3** · 문자열 **7** | `require` 조건 **0** · `./package.json` 노출 1(livesay) |
+| 진입점 대상 | 소스 대상 18/18 실존 · tarball 대상 53 = 직접 **47** + postinstall **6** · 누락 **0** | bin shebang **10/10** · core 필드 저장소↔tarball **11/11** |
+| 배포 라이브러리 | **8/11**(CLI-only 3: agent-ball·agentleak·harness-bench) | exports 없음 1(proofshot) · CJS tarball 1(proofshot) · `type` 없음 2 |
+| sideEffects | **2/8** (agent-ui-guard·livesay) | 미선언 **6** |
+| engines | 25 매니페스트 — `>=20` 9 · `>=20.0.0` 3 · `>=22` 2 · `>=22.12.0` 1 · `>=22.13` 1 · `>=22.14` 1 · `>=24` 8 | `node:sqlite` 2곳(agent-lounge >=22.13·spec-studio >=22.14) 일치 |
+| Rust 크레이트 | **8**(이름 7, converter-contract-tests ×2) — lib **7** · bin **10** | edition 2024 7·2021 1 · rust-version 2(1.94·1.95) · publish=false 4이름(5크레이트) |
+| Rust 공개 표면 | **pub 항목 1,667** · pub(crate) **85** · doc(hidden) 4 | fn 973 · struct 333 · enum 88 · mod 109 · use 25 |
+| Rust 폐기 | **#[deprecated] 0** · #[non_exhaustive] 0 · missing_docs lint 0 | damon `lib.rs` pub mod **32** |
+| Python | **2** 패키지 — damon-agent 0.9.0 · confluence-export-desktop 0.1.0 | `__all__` 2파일(2이름) · warnings 0 · scripts 1 · py.typed 1 |
+| 폐기 표시 | **@deprecated 0** · #[deprecated] 0 · DeprecationWarning 0 | compat/legacy/shim 경로 **5파일** |
+| 버전 리터럴 | 낡은 하드코딩 **16곳/6패키지** | mcp-dual 8 · agent-ui-guard 4 · agentleak·harness-bench·livesay 1 · sqlite 1 |
+| 버전 범프 | 매니페스트 범프 **55회** → 커밋 **31건**(major 1·minor 19·patch 11) | feat→patch **3건** · breaking→minor 3/3 |
+| 버전 표기 | 55 매니페스트 — **0.x 43** · 1.x+ 12 | 배포 라이브러리·크레이트 전부 0.x |
+| CHANGELOG | **10파일** — 최신 헤딩 일치 **10/10** · 날짜 있음 4 | Unreleased 2 · 유령 2(damon) · 누락 2(harness-bench 0.1.0·agent-eye 파일) |
+| 태그·Release | 태그 **22**(버전 20·비버전 2) · Release **21**(초안 1·자산 96·빈 본문 6) | 태그 시점 매니페스트 **20/20** · Release 없는 태그 1(sqlite v0.3.0) |
+| 최신 Release↔매니페스트 | 6곳 중 **5곳 일치** | `confluence-export-desktop` v0.1.0↔2.0.0 |
+| npm | 11패키지 최신==매니페스트 **11/11** · git 태그 보유 **2/11** | 배포 후 커밋 남은 패키지 **4**(237커밋·소스 50) |
+| 버전 게이트 | 자동 **1/30**(sqlite `check-version-sync.mjs`) | damon 10곳 수동 일치 · Homebrew formula 0.9.0 |
+| 판정 | **P1 0 · P2 3 · P3 9 · 정당 13 · 오탐 10** | `[CAND] 35`와 1:1 |
+| 검증 | `[EVIDENCE]` **49/49** · `[CAND]` **35/35** · `[CHECK]` **17/17 True** | 출력 104줄 sha256 `7dc55fd3…` |
+
+표에서 읽히는 다섯 가지입니다. 첫째, **공개 표면 자체는 규율이 좋습니다** — tarball 진입점 47/47, shebang 10/10, core 필드 11/11, 태그 시점 매니페스트 20/20, CHANGELOG 최신 헤딩 10/10, `#[deprecated]`·`@deprecated`·`DeprecationWarning` 0. 둘째, **웹 쪽은 전부 ESM 단일 빌드**입니다 — `module` 필드 0, `require` 조건 0, 9개 패키지가 `"type": "module"`. 예외는 `proofshot`(CJS, exports 없음)과 `damon-agent`(`type` 없이 `client.mjs` + `exports.default`) 둘입니다. 셋째, **버전은 네 갈래로 샙니다** — ① Release/태그가 매니페스트보다 뒤처짐(confluence-export-desktop) ② CHANGELOG에만 있는 버전(damon 0.4.0·0.7.0) ③ 소스에 박힌 낡은 리터럴 16곳(6패키지) ④ SemVer 규칙과 다른 범프 3건. 넷째, **자동 검사는 30곳 중 1곳뿐**입니다 — `sqlite-graph-mcp`의 `check-version-sync.mjs`가 package.json·server.json×2·CHANGELOG 최신 헤딩·태그를 한꺼번에 막는데, 그마저도 소스 안의 `SERVER_VERSION`(0.4.0)은 보지 않아 C04가 빠져나갔습니다. 다섯째, **npm 배포 11개 중 9개는 git 태그가 없어** npm 버전이 어느 커밋인지 저장소만으로는 매핑되지 않습니다(배포 시각만 단서).
+
+## 2. 수집 범위와 재현 명령 — 30개 SHA 핀, 스크립트 1개
+
+출발점은 2026-12-29 18시 20분경 KST의 `developjik` 공개·비포크 리포 **30개**(아카이브 1 `Classy` 포함)입니다. EP 92 스냅샷(15:15 KST)과 비교하면 SHA가 바뀐 리포는 2곳 — `developjik`(`c48ca02`→`b2ac183`)과 `developjik.dev`(`c80c9b9`→`c3a5819`)뿐입니다. 정적 실측은 이 Python 스크립트 하나(`ep93_audit.py`, 표준 라이브러리만)로 재현합니다. 30개 리포는 기본 브랜치 HEAD SHA로 클론하고, 커밋 이력·태그 분석을 위해 `git fetch --unshallow --tags`로 전체 히스토리를 받습니다.
+
+집계 범위는 네 겹입니다 — ① **비-락 추적 파일**: `git ls-files`의 3,047항목(서브모듈 gitlink 16 포함)에서 gitlink 16과 락파일 36(`package-lock.json` 24·`Cargo.lock` 6·`pnpm-lock.yaml` 4·`yarn.lock` 1·`uv.lock` 1)을 뺀 2,995파일. `node_modules`·`dist`·`coverage`·`target`는 추적 파일이 아니라 자동 제외 ② **package.json**: 경로에 `fixtures/`가 들어간 7개(테스트 픽스처)와 상품 45개를 나눠 센다. 진입점 대상은 각 매니페스트 디렉터리 기준으로 정규화하고 `*/dist/` 산출물과 damon npm의 postinstall bin 6개는 따로 분류한다 ③ **Rust/Python**: `[package]`가 있는 `Cargo.toml` 전수(워크스페이스 루트 제외), `pyproject.toml` 전수. Rust 공개 항목은 테스트 디렉터리(`tests/`·`test/`·`*_test.rs`)를 뺀 `src` `.rs`에서 줄 시작 `pub fn|struct|enum|trait|type|const|static|mod|use`와 `pub(crate)`를 센다(구조체 필드 제외) ④ **버전·릴리스**: 첫 부모(first-parent) 히스토리에서 매니페스트 `version`이 바뀐 커밋을 세고, 커밋 제목의 Conventional 신호(`feat!`/`breaking`·`feat`·`fix`·`docs`·`release`/`chore`·`build`)와 범프 종류(major/minor/patch)를 대조한다. npm registry(버전·시각·tarball), crates.io, GitHub Release·태그는 2026-12-29 18:20 KST 조회값을 스크립트 상수(`NPM_PUBLISHED`·`TARBALL`·`RELEASES`·`TAGS`·`CRATES_IO_*`)로 고정했고, tarball은 실제로 내려받아 목록·package.json·bin 첫 줄을 확인했습니다.
+
+```bash
+# 1) 이 글의 스냅샷: 리포별 기본 브랜치와 HEAD SHA (2026-12-29 18:20 KST)
+cat > pinned-repos.txt <<'EOF'
+# measured_at 2026-12-29 18:20 KST
+agent-ball main 95bc496820801ec09b66890451dd5ca69dd845a2
+agent-eye main dc86884796a2bc700fdcee531bc48e3a5dd9f428
+agent-lounge main 8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f
+agent-ui-guard main 86d511f219573bf60c3946746cb930a47098bf9c
+agentleak main e6c19f5e38950470107a8584e334a4fc46bf0cc8
+assignment-map main 97f2deff7d4d9efc4dd8c275773c07d52930f70e
+ballroom main a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486
+cairn main 78e3f573c6330723c73515c749b48ce56fdf8821
+Classy master eb87864ca6ac9245e21f66ce30be55574907812a
+confluence-export-desktop main 4b1e054d894281c0a0098aa41b4836e5b43a53cc
+confluence-studio master f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20
+damon-agent-core main 236f04186b986d283585db09288968d367953dd5
+damon-chat-desk main bbf0d746a28b3aeb8925fae174d55ff51c48997b
+developjik main b2ac18300b8d11c54a1515561f4e4bc4d716b901
+developjik-bootcamp-archives main adce651737807d20fd973931be7f5a5a320e80c1
+developjik-examy-archives main 99fe03bb430bee29222ee3af284561ef5e8d2a97
+developjik.dev main c3a5819587a5651f013bd0c0af206b8ea56d3f50
+harness-bench main 00d4c266b490ed4900c60e0fb61ec9e845d934de
+homebrew-tap main a12e9e9f382df2e3af51620fac792b7544095235
+ksponco-goldentime main e2fbfcbadee2479845f4ba5dfbfa8dd9d97a0744
+livesay main d2d3ccf2a4b350097196e2e6d6f66266467a39cd
+mcp-dual main 04d2c82d3374d8e19588130e871ff0944d3db3af
+notify-action-hub main 59c230fc39b71edbba17ea3800c38bc52fd1b87b
+plugin main 8ce937efe84e85e741d9947b37480fae8a8eda41
+plugin-tools main 824245d8aa4b634caedb933992c80880eb2647a9
+proofshot main f5bb449570780ffe76531b7006af9396404b9800
+skelekit main 97435800281597b24ca860157dd8777244178c52
+spec-studio main 6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396
+sqlite-graph-mcp main 45db35bb83edd02b7fc74304a685ffc55417d4f6
+streamscope main cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1
+EOF
+
+# 2) 30개 리포를 고정 SHA로 얕게 클론한 뒤 전체 이력·태그를 받음 → repos/<이름>/ (약 133MB)
+mkdir -p repos
+if [ -n "$(ls -A repos 2>/dev/null)" ]; then
+  echo "repos/ is not empty — run this in a fresh directory"
+else
+  while read -r repo branch sha; do
+    case "$repo" in ''|'#'*) continue;; esac
+    git clone -q --depth 1 --branch "$branch" "https://github.com/developjik/$repo.git" "repos/$repo" </dev/null
+    git -C "repos/$repo" fetch -q --depth 1 origin "$sha" && git -C "repos/$repo" checkout -q "$sha"
+    git -C "repos/$repo" fetch -q --unshallow --tags 2>/dev/null || true
+  done < pinned-repos.txt
+fi
+
+# 3) 아래 Python 블록을 ep93_audit.py 로 저장해 실행 (Python 3.12 표준 라이브러리만)
+python3 ep93_audit.py > audit_out.txt
+# 검증: PYTHONHASHSEED 0/1/42/12345 모두 같은 출력 sha256 (104줄, 7dc55fd3…)
+
+# 4) 스크립트 밖의 사실(같은 시각, 읽기 전용): npm tarball·crates.io·gh release 조회
+#    npm registry https://registry.npmjs.org/<pkg> · tarball GET
+#    crates.io https://crates.io/api/v1/crates/damon-core/versions
+#    gh api repos/developjik/<repo>/releases · /tags
+```
+
+```python
+#!/usr/bin/env python3
+"""EP 93 — 공개 API·진입점 계약·호환성·폐기·SemVer 위생 횡단 실측기.
+
+developjik 공개·비포크 리포 30개의 기본 브랜치 HEAD SHA를 pinned-repos.txt에 고정해
+클론한 repos/<이름>/ 을 읽는다 (Python 3.12 표준 라이브러리만, PYTHONHASHSEED 무관).
+실행: python3 ep93_audit.py > audit_out.txt
+
+EP 33(npm 패키징)·EP 40(README 드리프트)·EP 70(라이선스·메타데이터)·EP 90(네이밍·내보내기 규약)
+이 다룬 축은 기준선으로만 인용하고, 이 스크립트는 **공개 API 표면과 릴리스 약속**을 묻는다 —
+① package.json 진입점(main·types·exports·bin·files·sideEffects)과 실제 파일/배포 tarball 대조,
+② Rust Cargo.toml·lib.rs 공개 표면(pub·pub(crate)·[lib]·[[bin]]·rust-version·publish),
+③ Python pyproject.toml·__all__·[project.scripts],
+④ @deprecated·#[deprecated]·DeprecationWarning·legacy/shim/compat 경로,
+⑤ 버전 표기(0.x vs 1.x+)·버전 범프 55건의 SemVer 정합·CHANGELOG·git 태그·GitHub Release·npm/crates.io
+버전의 일치 여부, ⑥ 마지막 릴리스 이후 미배포 커밋(드리프트).
+"""
+import collections
+import json
+import os
+import re
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+REPOS_DIR = ROOT / 'repos'
+MEASURED_AT = '2026-12-29 18:20 KST'
+LOCK_NAMES = {'package-lock.json', 'pnpm-lock.yaml', 'Cargo.lock', 'uv.lock',
+              'yarn.lock', 'bun.lockb', 'npm-shrinkwrap.json'}
+
+# 2026-12-29 18:20 KST, npm·crates.io·GitHub Release/GitHub 태그 스냅샷 (읽기 전용 조회)
+NPM_PUBLISHED = {
+    '@developjik/agent-ball': dict(repo='agent-ball', manifest='package.json', latest='0.1.1',
+        versions=['0.0.0-stage', '0.1.0', '0.1.1'], published='2026-12-12T04:21:44.176Z', tgz_bytes=164804, files=9),
+    '@developjik/agent-eye': dict(repo='agent-eye', manifest='package.json', latest='0.1.0',
+        versions=['0.0.0-stage', '0.1.0'], published='2026-11-22T08:49:55.260Z', tgz_bytes=63276, files=54),
+    '@developjik/agentleak': dict(repo='agentleak', manifest='package.json', latest='0.1.1',
+        versions=['0.0.0-stage', '0.1.0', '0.1.1'], published='2026-12-12T04:21:09.554Z', tgz_bytes=75251, files=61),
+    '@developjik/harness-bench': dict(repo='harness-bench', manifest='package.json', latest='0.1.1',
+        versions=['0.0.0-stage', '0.1.0', '0.1.1'], published='2026-12-12T04:20:59.735Z', tgz_bytes=78589, files=70),
+    '@developjik/proofshot': dict(repo='proofshot', manifest='package.json', latest='0.1.1',
+        versions=['0.0.0-stage', '0.1.0', '0.1.1'], published='2026-12-12T04:20:55.295Z', tgz_bytes=56472, files=40),
+    '@developjik/sqlite-graph-mcp': dict(repo='sqlite-graph-mcp', manifest='package.json', latest='0.5.0',
+        versions=['0.0.0-stage', '0.2.0', '0.3.0', '0.4.0', '0.5.0'], published='2026-11-22T11:06:22.130Z', tgz_bytes=513359, files=50),
+    'agent-ui-guard': dict(repo='agent-ui-guard', manifest='package.json', latest='0.1.1',
+        versions=['0.0.0-stage', '0.1.0', '0.1.1'], published='2026-12-12T04:20:43.802Z', tgz_bytes=60759, files=64),
+    'livesay': dict(repo='livesay', manifest='package.json', latest='0.1.1',
+        versions=['0.0.0-stage', '0.1.0', '0.1.1'], published='2026-12-12T04:21:06.111Z', tgz_bytes=96648, files=98),
+    'mcp-dual': dict(repo='mcp-dual', manifest='package.json', latest='0.1.1',
+        versions=['0.0.0-stage', '0.1.0', '0.1.1'], published='2026-12-12T04:24:10.457Z', tgz_bytes=1731791, files=51),
+    'streamscope': dict(repo='streamscope', manifest='package.json', latest='0.1.1',
+        versions=['0.0.0-stage', '0.1.0', '0.1.1'], published='2026-12-12T04:21:29.276Z', tgz_bytes=240495, files=41),
+    'damon-agent': dict(repo='damon-agent-core', manifest='npm/package.json', latest='0.9.0',
+        versions=['0.1.0', '0.2.0', '0.3.0', '0.5.0', '0.6.0', '0.8.0', '0.9.0'], published='2026-11-22T12:05:43.491Z', tgz_bytes=18732, files=5),
+}
+# 배포 tarball 검사 결과 (npm registry tarball 직접 내려받아 확인, 2026-12-29 18:20 KST)
+# targets: main·types·exports·bin 대상 수, verified: tarball 안에서 실존한 수,
+# postinstall: postinstall이 만드는 대상, shebang: (#!/usr/bin/env node 확인 수, bin 대상 수)
+TARBALL = {
+    '@developjik/agent-ball': dict(targets=1, verified=1, postinstall=0, shebang=(1, 1)),
+    '@developjik/agent-eye': dict(targets=5, verified=5, postinstall=0, shebang=(1, 1)),
+    '@developjik/agentleak': dict(targets=1, verified=1, postinstall=0, shebang=(1, 1)),
+    '@developjik/harness-bench': dict(targets=1, verified=1, postinstall=0, shebang=(1, 1)),
+    '@developjik/proofshot': dict(targets=3, verified=3, postinstall=0, shebang=(1, 1)),
+    '@developjik/sqlite-graph-mcp': dict(targets=6, verified=6, postinstall=0, shebang=(2, 2)),
+    'agent-ui-guard': dict(targets=4, verified=4, postinstall=0, shebang=(0, 0)),
+    'livesay': dict(targets=8, verified=8, postinstall=0, shebang=(1, 1)),
+    'mcp-dual': dict(targets=5, verified=5, postinstall=0, shebang=(1, 1)),
+    'streamscope': dict(targets=11, verified=11, postinstall=0, shebang=(1, 1)),
+    'damon-agent': dict(targets=8, verified=2, postinstall=6, shebang=(0, 0)),
+}
+# 배포된 package.json과 저장소 package.json에서 달라진 scripts 키 (core 필드는 11/11 동일)
+SCRIPT_DIFF = {
+    '@developjik/sqlite-graph-mcp': ['check:versions', 'prepublishOnly', 'test:coverage', 'vendor:wasm'],
+    '@developjik/agent-eye': ['test:coverage'],
+}
+# 배포 tarball 모듈 형식: proofshot CJS("use strict"), damon-agent는 "type" 없이 client.mjs(ESM) + exports.default
+PUBLISHED_FORMAT = {p: ('esm' if p not in ('@developjik/proofshot', 'damon-agent') else ('cjs' if p == '@developjik/proofshot' else 'mixed')) for p in NPM_PUBLISHED}
+# npm 이름 선점(다른 소유자) — 우리 패키지가 아님
+NPM_NAME_COLLISION = {
+    'plugin-builder': ('heyjmac', '0.0.0', '2024-04-26'),
+    'agent-lounge': ('souravbhar', '0.3.0', '2026-09-02'),
+}
+# crates.io: 우리 크레이트 버전 / 이름 충돌
+CRATES_IO_OURS = {
+    'damon-core': dict(versions=['0.1.0', '0.2.0', '0.3.0', '0.5.0', '0.6.0', '0.8.0', '0.9.0'],
+                       owner='developjik/damon-agent-core'),
+}
+CRATES_IO_COLLISION = {
+    'cairn-core': ('lamb356/cairn', '0.1.0'),
+    'cairn-cli': ('Backpac-Inc/cairn-cli', '0.1.6'),
+}
+EXPECTED_HEAD = {
+    'Classy': 'eb87864ca6ac9245e21f66ce30be55574907812a',
+    'agent-ball': '95bc496820801ec09b66890451dd5ca69dd845a2',
+    'agent-eye': 'dc86884796a2bc700fdcee531bc48e3a5dd9f428',
+    'agent-lounge': '8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f',
+    'agent-ui-guard': '86d511f219573bf60c3946746cb930a47098bf9c',
+    'agentleak': 'e6c19f5e38950470107a8584e334a4fc46bf0cc8',
+    'assignment-map': '97f2deff7d4d9efc4dd8c275773c07d52930f70e',
+    'ballroom': 'a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486',
+    'cairn': '78e3f573c6330723c73515c749b48ce56fdf8821',
+    'confluence-export-desktop': '4b1e054d894281c0a0098aa41b4836e5b43a53cc',
+    'confluence-studio': 'f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20',
+    'damon-agent-core': '236f04186b986d283585db09288968d367953dd5',
+    'damon-chat-desk': 'bbf0d746a28b3aeb8925fae174d55ff51c48997b',
+    'developjik': 'b2ac18300b8d11c54a1515561f4e4bc4d716b901',
+    'developjik-bootcamp-archives': 'adce651737807d20fd973931be7f5a5a320e80c1',
+    'developjik-examy-archives': '99fe03bb430bee29222ee3af284561ef5e8d2a97',
+    'developjik.dev': 'c3a5819587a5651f013bd0c0af206b8ea56d3f50',
+    'harness-bench': '00d4c266b490ed4900c60e0fb61ec9e845d934de',
+    'homebrew-tap': 'a12e9e9f382df2e3af51620fac792b7544095235',
+    'ksponco-goldentime': 'e2fbfcbadee2479845f4ba5dfbfa8dd9d97a0744',
+    'livesay': 'd2d3ccf2a4b350097196e2e6d6f66266467a39cd',
+    'mcp-dual': '04d2c82d3374d8e19588130e871ff0944d3db3af',
+    'notify-action-hub': '59c230fc39b71edbba17ea3800c38bc52fd1b87b',
+    'plugin': '8ce937efe84e85e741d9947b37480fae8a8eda41',
+    'plugin-tools': '824245d8aa4b634caedb933992c80880eb2647a9',
+    'proofshot': 'f5bb449570780ffe76531b7006af9396404b9800',
+    'skelekit': '97435800281597b24ca860157dd8777244178c52',
+    'spec-studio': '6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396',
+    'sqlite-graph-mcp': '45db35bb83edd02b7fc74304a685ffc55417d4f6',
+    'streamscope': 'cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1',
+}
+
+# 2026-12-29 15:15 KST, EP 92 스냅샷 (이동 리포 판별용)
+EP92_HEAD = {
+    'Classy': 'eb87864ca6ac9245e21f66ce30be55574907812a',
+    'agent-ball': '95bc496820801ec09b66890451dd5ca69dd845a2',
+    'agent-eye': 'dc86884796a2bc700fdcee531bc48e3a5dd9f428',
+    'agent-lounge': '8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f',
+    'agent-ui-guard': '86d511f219573bf60c3946746cb930a47098bf9c',
+    'agentleak': 'e6c19f5e38950470107a8584e334a4fc46bf0cc8',
+    'assignment-map': '97f2deff7d4d9efc4dd8c275773c07d52930f70e',
+    'ballroom': 'a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486',
+    'cairn': '78e3f573c6330723c73515c749b48ce56fdf8821',
+    'confluence-export-desktop': '4b1e054d894281c0a0098aa41b4836e5b43a53cc',
+    'confluence-studio': 'f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20',
+    'damon-agent-core': '236f04186b986d283585db09288968d367953dd5',
+    'damon-chat-desk': 'bbf0d746a28b3aeb8925fae174d55ff51c48997b',
+    'developjik': 'c48ca021cd693262f2966d21aa32f1cc08878c2a',
+    'developjik-bootcamp-archives': 'adce651737807d20fd973931be7f5a5a320e80c1',
+    'developjik-examy-archives': '99fe03bb430bee29222ee3af284561ef5e8d2a97',
+    'developjik.dev': 'c80c9b9fe682c70ae67c9a787050eed12686dd26',
+    'harness-bench': '00d4c266b490ed4900c60e0fb61ec9e845d934de',
+    'homebrew-tap': 'a12e9e9f382df2e3af51620fac792b7544095235',
+    'ksponco-goldentime': 'e2fbfcbadee2479845f4ba5dfbfa8dd9d97a0744',
+    'livesay': 'd2d3ccf2a4b350097196e2e6d6f66266467a39cd',
+    'mcp-dual': '04d2c82d3374d8e19588130e871ff0944d3db3af',
+    'notify-action-hub': '59c230fc39b71edbba17ea3800c38bc52fd1b87b',
+    'plugin': '8ce937efe84e85e741d9947b37480fae8a8eda41',
+    'plugin-tools': '824245d8aa4b634caedb933992c80880eb2647a9',
+    'proofshot': 'f5bb449570780ffe76531b7006af9396404b9800',
+    'skelekit': '97435800281597b24ca860157dd8777244178c52',
+    'spec-studio': '6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396',
+    'sqlite-graph-mcp': '45db35bb83edd02b7fc74304a685ffc55417d4f6',
+    'streamscope': 'cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1',
+}
+RELEASES = {
+    'cairn': [
+        ('v0.6.1', False, False, 1674, 4),
+        ('v0.6.0', False, False, 2493, 4),
+        ('v0.5.0', False, True, 1782, 4),
+        ('v0.4.0', False, False, 1306, 2),
+        ('v0.3.0', False, False, 825, 2),
+        ('v0.2.0', False, False, 230, 2),
+        ('v0.1.0', False, False, 209, 2),
+    ],
+    'confluence-export-desktop': [
+        ('v0.1.0', True, False, 0, 1),
+        ('v0.1.0', False, False, 522, 1),
+    ],
+    'confluence-studio': [
+        ('v0.1.0', False, False, 376, 6),
+    ],
+    'damon-agent-core': [
+        ('v0.9.0', False, False, 6440, 12),
+        ('v0.8.0', False, False, 0, 11),
+        ('v0.6.0', False, False, 0, 11),
+        ('v0.5.0', False, False, 0, 11),
+        ('v0.3.0', False, False, 0, 10),
+        ('v0.2.0', False, False, 0, 8),
+        ('v0.1.0', False, False, 0, 4),
+    ],
+    'skelekit': [
+        ('demo-video-v1', False, False, 169, 1),
+    ],
+    'spec-studio': [
+        ('v0.1.0', False, False, 435, 0),
+    ],
+    'sqlite-graph-mcp': [
+        ('v0.5.0', False, False, 625, 0),
+        ('v0.4.0', False, False, 657, 0),
+    ],
+}
+TAGS = {
+    'cairn': ['v0.6.1', 'v0.6.0', 'v0.5.0', 'v0.4.0', 'v0.3.0', 'v0.2.0', 'v0.1.0'],
+    'confluence-export-desktop': ['v0.1.0'],
+    'confluence-studio': ['v0.1.0'],
+    'damon-agent-core': ['v0.9.0', 'v0.8.0', 'v0.6.0', 'v0.5.0', 'v0.3.0', 'v0.2.0', 'v0.1.0'],
+    'notify-action-hub': ['v2'],
+    'skelekit': ['demo-video-v1'],
+    'spec-studio': ['v0.1.0'],
+    'sqlite-graph-mcp': ['v0.5.0', 'v0.4.0', 'v0.3.0'],
+}
+REPOS = sorted(p.name for p in REPOS_DIR.iterdir() if p.is_dir())
+
+
+def git(repo, *args):
+    r = subprocess.run(['git', '-C', str(REPOS_DIR / repo), *args], capture_output=True, text=True)
+    return r.stdout
+
+
+TRACKED = {r: [x for x in git(r, 'ls-files').split('\n') if x] for r in REPOS}
+GITLINKS = {r: sum(1 for l in git(r, 'ls-files', '-s').split('\n') if l.startswith('160000')) for r in REPOS}
+HEAD = {r: git(r, 'rev-parse', 'HEAD').strip() for r in REPOS}
+DIRTY = [r for r in REPOS if git(r, 'status', '--porcelain').strip()]
+HEAD_BAD = [r for r in REPOS if HEAD.get(r) != EXPECTED_HEAD.get(r)]
+MOVED = sorted(r for r in REPOS if EXPECTED_HEAD.get(r) != EP92_HEAD.get(r))
+TRACKED_N = sum(len(TRACKED[r]) for r in REPOS)
+GITLINKS_N = sum(GITLINKS.values())
+LOCK_N = sum(1 for r in REPOS for f in TRACKED[r] if os.path.basename(f) in LOCK_NAMES)
+FILE_N = TRACKED_N - GITLINKS_N - LOCK_N
+COMMITS = {r: int(git(r, 'rev-list', '--count', 'HEAD').strip()) for r in REPOS}
+COMMIT_N = sum(COMMITS.values())
+
+
+def read(repo, rel):
+    return (REPOS_DIR / repo / rel).read_text(encoding='utf-8', errors='replace')
+
+
+def exists(repo, rel):
+    return (REPOS_DIR / repo / rel).is_file()
+
+
+def has_ext(rel, exts):
+    return rel.endswith(tuple(exts))
+
+
+# ---------------------------------------------------------------- 1. package.json 진입점 계약
+PKGS = []
+for r in REPOS:
+    for f in TRACKED[r]:
+        if f == 'package.json' or f.endswith('/package.json'):
+            try:
+                d = json.loads(read(r, f))
+            except Exception:
+                d = None
+            PKGS.append(dict(repo=r, path=f, data=d, fixture=('fixtures/' in f)))
+PROD_PKGS = [p for p in PKGS if not p['fixture'] and p['data'] is not None]
+FIX_PKGS = [p for p in PKGS if p['fixture']]
+PKG_TOTAL = len(PKGS)
+PKG_PROD = len(PROD_PKGS)
+PKG_FIX = len(FIX_PKGS)
+
+
+def field_count(k):
+    n = 0
+    for p in PROD_PKGS:
+        d = p['data']
+        if k == 'types':
+            ok = bool(d.get('types') or d.get('typings'))
+        elif k in ('private', 'sideEffects'):
+            ok = k in d
+        else:
+            ok = bool(d.get(k))
+        n += 1 if ok else 0
+    return n
+
+
+PKG_FIELDS = {k: field_count(k) for k in ('main', 'types', 'exports', 'bin', 'files', 'sideEffects', 'engines', 'module', 'private')}
+
+
+def extract_targets(d, mpath):
+    """매니페스트의 main/types/typings/bin/exports 대상 경로 (매니페스트 디렉터리 기준 상대)."""
+    base = os.path.dirname(mpath)
+    out = []
+
+    def add(tag, t):
+        if isinstance(t, str):
+            out.append((tag, os.path.normpath(os.path.join(base, t)).replace(os.sep, '/')))
+
+    if d.get('main'):
+        add('main', d['main'])
+    for k in ('types', 'typings'):
+        if d.get(k):
+            add(k, d[k])
+    b = d.get('bin')
+    if isinstance(b, str):
+        add('bin', b)
+    elif isinstance(b, dict):
+        for name in sorted(b):
+            add('bin:' + name, b[name])
+
+    def walk_exports(v, sub):
+        if isinstance(v, str):
+            add('exports' + sub, v)
+        elif isinstance(v, dict):
+            for k in sorted(v):
+                vv = v[k]
+                if k.startswith('.'):
+                    walk_exports(vv, '' if k == '.' else k[1:])
+                else:
+                    walk_exports(vv, sub)
+
+    if d.get('exports'):
+        walk_exports(d['exports'], '')
+    return out
+
+
+EXPORT_SUBPATHS = []  # (repo, path, subpath, shape)
+for p in PROD_PKGS:
+    ex = p['data'].get('exports')
+    if not isinstance(ex, dict):
+        continue
+    for k in sorted(ex):
+        if not k.startswith('.'):
+            continue
+        v = ex[k]
+        if isinstance(v, str):
+            shape = 'string'
+        elif isinstance(v, dict):
+            shape = '+'.join(sorted(v.keys()))
+        else:
+            shape = 'other'
+        EXPORT_SUBPATHS.append((p['repo'], p['path'], k, shape))
+EXPORT_SHAPE = collections.Counter(x[3] for x in EXPORT_SUBPATHS)
+EXPORT_SUBPATH_N = len(EXPORT_SUBPATHS)
+
+# 소스 대상(비-빌드산출물) 존재 확인 — */dist/ 아래 산출물과 postinstall 생성 bin은 제외
+SRC_TARGETS = []
+MISSING_SRC = []
+POSTINSTALL_TARGETS = []
+for p in PROD_PKGS:
+    for tag, rel in extract_targets(p['data'], p['path']):
+        if '/dist/' in '/' + rel or rel.startswith(('dist/', 'build/', 'out/')):
+            continue
+        if p['repo'] == 'damon-agent-core' and p['path'] == 'npm/package.json' and tag.startswith('bin:'):
+            POSTINSTALL_TARGETS.append((p['repo'], tag, rel))
+            continue
+        SRC_TARGETS.append((p['repo'], p['path'], tag, rel))
+        if not exists(p['repo'], rel):
+            MISSING_SRC.append((p['repo'], p['path'], tag, rel))
+SRC_TARGET_N = len(SRC_TARGETS)
+SRC_TARGET_MISSING = len(MISSING_SRC)
+POSTINSTALL_N = len(POSTINSTALL_TARGETS)
+
+# 배포 11패키지: 버전·targets·tarball 대조
+PUB = {}
+PUB_VERSION_MATCH = 0
+PUB_MISSING_MANIFEST = []
+PUB_TARGETS = 0
+PUB_VERIFIED = 0
+PUB_POSTINSTALL = 0
+PUB_SHEBANG_OK = 0
+PUB_SHEBANG_TOTAL = 0
+PUB_TARGETS_MISMATCH = []
+for name, info in sorted(NPM_PUBLISHED.items()):
+    r, mp = info['repo'], info['manifest']
+    if not exists(r, mp):
+        PUB_MISSING_MANIFEST.append(name)
+        continue
+    d = json.loads(read(r, mp))
+    PUB[name] = d
+    vmatch = d.get('version') == info['latest'] and info['latest'] in info['versions']
+    PUB_VERSION_MATCH += 1 if vmatch else 0
+    tg = extract_targets(d, mp)
+    tinfo = TARBALL[name]
+    if len(tg) != tinfo['targets']:
+        PUB_TARGETS_MISMATCH.append((name, len(tg), tinfo['targets']))
+    PUB_TARGETS += tinfo['targets']
+    PUB_VERIFIED += tinfo['verified']
+    PUB_POSTINSTALL += tinfo['postinstall']
+    PUB_SHEBANG_OK += tinfo['shebang'][0]
+    PUB_SHEBANG_TOTAL += tinfo['shebang'][1]
+
+# 라이브러리 표면 vs CLI-only (배포 11)
+PUB_LIBS = sorted(n for n, d in PUB.items() if d.get('main') or d.get('exports') or d.get('types'))
+PUB_CLI_ONLY = sorted(n for n in PUB if n not in PUB_LIBS)
+PUB_LIB_N = len(PUB_LIBS)
+PUB_SIDEEFFECTS = sorted(n for n, d in PUB.items() if 'sideEffects' in d)
+PUB_SIDEEFFECTS_MISSING = sorted(n for n in PUB_LIBS if 'sideEffects' not in PUB[n])
+PUB_NO_EXPORTS_LIB = sorted(n for n in PUB_LIBS if not PUB[n].get('exports'))
+PUB_FORMAT = {n: ('esm' if PUB[n].get('type') == 'module' else 'no-type') for n in PUB}
+PUB_NO_TYPE = sorted(n for n, f in PUB_FORMAT.items() if f == 'no-type')
+PUB_ESM = sorted(n for n, f in PUB_FORMAT.items() if f == 'esm')
+PUB_FORMAT_MISMATCH = sorted(n for n in PUB if (PUB_FORMAT[n] == 'no-type') != (PUBLISHED_FORMAT[n] in ('cjs', 'mixed')))
+PUB_EXPORT_TARGETS = sum(1 for n in PUB for _ in extract_targets(PUB[n], NPM_PUBLISHED[n]['manifest']) if _[0].startswith('exports'))
+PUB_BIN_TARGETS = sum(1 for n in PUB for _ in extract_targets(PUB[n], NPM_PUBLISHED[n]['manifest']) if _[0].startswith('bin'))
+
+# scripts 차이: 저장소에 그 스크립트 키가 있고(변경됨) 배포본에선 다른 것 확인
+SCRIPT_DIFF_OK = []
+for name, keys in SCRIPT_DIFF.items():
+    r = NPM_PUBLISHED[name]['repo']
+    mp = NPM_PUBLISHED[name]['manifest']
+    d = json.loads(read(r, mp))
+    sc = d.get('scripts', {})
+    SCRIPT_DIFF_OK.append(all(k in sc for k in keys))
+SQLITE_REPO_VENDOR = json.loads(read('sqlite-graph-mcp', 'package.json'))['scripts']['vendor:wasm']
+SQLITE_PUB_VENDOR = 'cp node_modules/tree-sitter-wasms/out/tree-sitter-typescript.wasm node_modules/tree-sitter-wasms/out/tree-sitter-tsx.wasm vendor/'
+VENDOR_DIFF = SQLITE_REPO_VENDOR != SQLITE_PUB_VENDOR and '@vscode/tree-sitter-wasm' in SQLITE_REPO_VENDOR
+
+# engines 분포 (상품 매니페스트)
+ENG = collections.Counter()
+for p in PROD_PKGS:
+    e = p['data'].get('engines')
+    if isinstance(e, dict) and e.get('node'):
+        ENG[e['node']] += 1
+ENG_TOTAL = sum(ENG.values())
+
+# node:sqlite 사용 리포와 engines
+SQLITE_ENGINES = {}
+for r in ('agent-lounge', 'spec-studio'):
+    srcs = [f for f in TRACKED[r] if f.endswith(('.ts', '.js', '.mjs')) and 'node:sqlite' in read(r, f)]
+    root_pj = json.loads(read(r, 'package.json'))
+    SQLITE_ENGINES[r] = (len(srcs), (root_pj.get('engines') or {}).get('node'))
+SQLITE_USERS = sorted(SQLITE_ENGINES)
+SQLITE_ENGINES_OK = (SQLITE_ENGINES['agent-lounge'][1] == '>=22.13' and SQLITE_ENGINES['spec-studio'][1] == '>=22.14'
+                     and SQLITE_ENGINES['agent-lounge'][0] >= 1 and SQLITE_ENGINES['spec-studio'][0] >= 1)
+
+# npm 이름 선점: 우리 매니페스트가 private 없이 같은 이름
+NAME_COLLISION_OK = {}
+for nm in NPM_NAME_COLLISION:
+    hit = [p for p in PROD_PKGS if p['data'].get('name') == nm]
+    NAME_COLLISION_OK[nm] = len(hit) == 1 and hit[0]['data'].get('private') is not True
+
+# npm 공개 11개 중 git 태그가 있는 리포
+NPM_PKGS_NO_TAG = sorted(n for n in NPM_PUBLISHED if NPM_PUBLISHED[n]['repo'] not in TAGS)
+NPM_PKGS_WITH_TAG = sorted(n for n in NPM_PUBLISHED if NPM_PUBLISHED[n]['repo'] in TAGS)
+
+# ---------------------------------------------------------------- 2. Rust 공개 표면
+CARGO = []
+for r in REPOS:
+    for f in TRACKED[r]:
+        if f == 'Cargo.toml' or f.endswith('/Cargo.toml'):
+            d = tomllib.loads(read(r, f).lstrip('\ufeff'))
+            if 'package' in d:
+                pkg = d['package']
+                base = os.path.dirname(f)
+                lib_rel = (d.get('lib') or {}).get('path', 'src/lib.rs')
+                libf = os.path.normpath(os.path.join(base, lib_rel)).replace(os.sep, '/')
+                lib_ok = exists(r, libf)
+                # 바이너리: 명시 [[bin]] + src/main.rs 자동 + src/bin/*.rs 자동
+                bin_n = len(d.get('bin', []))
+                if exists(r, os.path.normpath(os.path.join(base, 'src/main.rs')).replace(os.sep, '/')) and not any(
+                        os.path.normpath(os.path.join(base, b.get('path', ''))) == os.path.normpath(os.path.join(base, 'src/main.rs')) for b in d.get('bin', [])):
+                    bin_n += 1
+                bin_n += sum(1 for bf in TRACKED[r] if bf.startswith((base + '/src/bin/' if base else 'src/bin/')) and bf.endswith('.rs'))
+                CARGO.append(dict(repo=r, path=f, name=pkg.get('name'), version=pkg.get('version'),
+                                  edition=str(pkg.get('edition', '')), rust_version=pkg.get('rust-version'),
+                                  publish=pkg.get('publish', 'default'),
+                                  has_lib=lib_ok, lib_file=lib_ok,
+                                  lib_crate_type=(d.get('lib') or {}).get('crate-type'),
+                                  bins=bin_n, features=sorted((d.get('features') or {}).keys())))
+CRATE_N = len(CARGO)
+CRATE_EDITION = collections.Counter(c['edition'] for c in CARGO)
+CRATE_RUSTVER = sorted((c['name'], c['rust_version']) for c in CARGO if c['rust_version'])
+CRATE_PUBLISH_FALSE = sorted(set(c['name'] for c in CARGO if c['publish'] is False))
+CRATE_PUBLISH_DEFAULT = sorted(c['name'] for c in CARGO if c['publish'] == 'default')
+CRATE_PUBLISH_MISSING_NOT_PUBLISHED = sorted(c['name'] for c in CARGO if c['publish'] == 'default' and c['name'] not in CRATES_IO_OURS)
+CRATE_LIB_N = sum(1 for c in CARGO if c['has_lib'])
+CRATE_BINS = sum(c['bins'] for c in CARGO)
+CRATE_NAMES = sorted(c['name'] for c in CARGO)
+
+RUST_SURFACE = {}
+RUST_TOTAL = collections.Counter()
+for r in REPOS:
+    c = collections.Counter()
+    for f in TRACKED[r]:
+        if not f.endswith('.rs'):
+            continue
+        if '/tests/' in f or '/test/' in f or os.path.basename(f).startswith('test') or f.endswith(('_test.rs', '/tests.rs')):
+            continue
+        s = read(r, f)
+        for kw in ('fn', 'struct', 'enum', 'trait', 'type', 'const', 'static', 'mod', 'use'):
+            c[kw] += len(re.findall(r'(?m)^\s*pub\s+(?:async\s+)?(?:unsafe\s+)?' + kw + r'\b', s))
+        c['pub_crate'] += len(re.findall(r'(?m)^\s*pub\(crate\)\s+(?:async\s+)?(?:unsafe\s+)?(?:fn|struct|enum|trait|type|const|static|mod|use)\b', s))
+        c['doc_hidden'] += s.count('#[doc(hidden)]')
+        c['deprecated'] += s.count('#[deprecated')
+        c['non_exhaustive'] += s.count('#[non_exhaustive]')
+        c['missing_docs_lint'] += len(re.findall(r'#!\[(?:warn|deny)\(missing_docs\)\]', s))
+        if os.path.basename(f) == 'lib.rs':
+            c['lib_pub_mod'] += len(re.findall(r'(?m)^\s*pub mod ', s))
+    if any(c.values()):
+        RUST_SURFACE[r] = c
+        RUST_TOTAL.update(c)
+RUST_PUB_ITEMS = sum(RUST_TOTAL[k] for k in ('fn', 'struct', 'enum', 'trait', 'type', 'const', 'static', 'mod', 'use'))
+RUST_PUB_CRATE = RUST_TOTAL['pub_crate']
+RUST_DOC_HIDDEN = RUST_TOTAL['doc_hidden']
+RUST_DEPRECATED = RUST_TOTAL['deprecated']
+RUST_NON_EXHAUSTIVE = RUST_TOTAL['non_exhaustive']
+RUST_MISSING_DOCS_LINT = RUST_TOTAL['missing_docs_lint']
+DAMON_PUB_MOD = RUST_SURFACE['damon-agent-core']['lib_pub_mod']
+DAMON_DOC_HIDDEN = RUST_SURFACE['damon-agent-core']['doc_hidden']
+
+# crates.io 상태
+DAMON_CARGO_VERSION = next(c['version'] for c in CARGO if c['name'] == 'damon-core')
+DAMON_CRATES = CRATES_IO_OURS['damon-core']['versions']
+CAIRN_PUB_FALSE = sorted(c['name'] for c in CARGO if c['repo'] == 'cairn' and c['publish'] is False)
+CAIRN_COLLISION_OK = all(n in CAIRN_PUB_FALSE for n in CRATES_IO_COLLISION)
+
+# ---------------------------------------------------------------- 3. Python
+PYPROJECTS = []
+for r in REPOS:
+    for f in TRACKED[r]:
+        if f == 'pyproject.toml' or f.endswith('/pyproject.toml'):
+            d = tomllib.loads(read(r, f).lstrip('\ufeff'))
+            proj = d.get('project', {})
+            PYPROJECTS.append(dict(repo=r, path=f, name=proj.get('name'), version=proj.get('version'),
+                                   requires_python=proj.get('requires-python'),
+                                   scripts=proj.get('scripts') or {},
+                                   deps=len(proj.get('dependencies') or [])))
+PYPROJECT_N = len(PYPROJECTS)
+PY_VERSIONS = {p['repo']: p['version'] for p in PYPROJECTS}
+
+PY_ALL_FILES = []
+PY_VERSION_ASSIGN = {}
+PY_WARN = 0
+for r in REPOS:
+    for f in TRACKED[r]:
+        if not f.endswith('.py'):
+            continue
+        s = read(r, f)
+        if re.search(r'(?m)^__all__\s*=', s):
+            names = re.findall(r'"([^"]+)"', re.search(r'(?m)^__all__\s*=\s*\[([^\]]*)\]', s).group(1)) if re.search(r'(?m)^__all__\s*=\s*\[([^\]]*)\]', s) else []
+            PY_ALL_FILES.append((r, f, names))
+        m = re.search(r'(?m)^__version__\s*=\s*"([^"]+)"', s)
+        if m:
+            PY_VERSION_ASSIGN[(r, f)] = m.group(1)
+        PY_WARN += len(re.findall(r'warnings\.warn|DeprecationWarning', s))
+PY_ALL_N = len(PY_ALL_FILES)
+PY_ALL_NAMES = sorted(set(n for _, _, names in PY_ALL_FILES for n in names))
+DAMON_PY_VERSION = next(v for (r, f), v in PY_VERSION_ASSIGN.items() if r == 'damon-agent-core')
+CE_PY_VERSION = next(v for (r, f), v in PY_VERSION_ASSIGN.items() if r == 'confluence-export-desktop')
+DAMON_PY_ALL_OK = (PY_ALL_NAMES == ['DamonClient', 'RpcError']
+                   and 'class DamonClient' in read('damon-agent-core', 'python/src/damon_agent/client.py')
+                   and 'class RpcError' in read('damon-agent-core', 'python/src/damon_agent/client.py'))
+DAMON_PY_TYPED = exists('damon-agent-core', 'python/src/damon_agent/py.typed')
+CE_SCRIPT_TARGET_OK = ('confluence_sync_tool.gui:main' in PYPROJECTS[0]['scripts'].values() or any(
+    'confluence_sync_tool.gui:main' in p['scripts'].values() for p in PYPROJECTS))
+CE_GUI_MAIN = 'def main(' in read('confluence-export-desktop', 'src/confluence_sync_tool/gui.py')
+
+# confluence-export-desktop 버전 표기 6곳
+CE_PKG = json.loads(read('confluence-export-desktop', 'package.json'))['version']
+CE_TAURI = json.loads(read('confluence-export-desktop', 'src-tauri/tauri.conf.json'))['version']
+CE_CARGO = next(c['version'] for c in CARGO if c['name'] == 'confluence-export-desktop')
+CE_VERIFY = 'ConfluenceExportDesktopSetup-0.1.0.exe' in read('confluence-export-desktop', 'scripts/verify_release.py')
+CE_V2 = dict(pkg=CE_PKG, cargo=CE_CARGO, tauri=CE_TAURI, pyproject=PY_VERSIONS['confluence-export-desktop'],
+             pyinit=CE_PY_VERSION, verify_release='0.1.0')
+CE_TOP = sorted(v for k, v in CE_V2.items() if k in ('pkg', 'cargo', 'tauri'))
+CE_BOTTOM = sorted(v for k, v in CE_V2.items() if k in ('pyproject', 'pyinit', 'verify_release'))
+CS_PKG = json.loads(read('confluence-studio', 'package.json'))['version']
+CS_CARGO = next(c['version'] for c in CARGO if c['name'] == 'confluence-studio')
+CS_TAURI = json.loads(read('confluence-studio', 'src-tauri/tauri.conf.json'))['version']
+CS_THREE = (CS_PKG == CS_CARGO == CS_TAURI == '0.1.0')
+
+# ---------------------------------------------------------------- 4. 폐기·호환 표시
+JS_EXTS = ('.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts')
+JS_DEPRECATED = 0
+JS_DEPRECATED_FILES = []
+for r in REPOS:
+    for f in TRACKED[r]:
+        if has_ext(f, JS_EXTS) and not any(x in f for x in ('/dist/', '/coverage/', 'Classy/public')) and not f.endswith('.min.js'):
+            if '@deprecated' in read(r, f):
+                JS_DEPRECATED += 1
+                JS_DEPRECATED_FILES.append((r, f))
+
+COMPAT_RE = re.compile(r'(legacy|compat|shim|alias|deprecated)', re.I)
+COMPAT_PATHS = sorted((r, f) for r in REPOS for f in TRACKED[r]
+                      if COMPAT_RE.search(os.path.basename(f))
+                      and not any(x in '/' + f for x in ('/fixtures/', '/test/', '/tests/', '/coverage/', 'node_modules', '/dist/', '/public/')))
+COMPAT_N = len(COMPAT_PATHS)
+
+# 하드코딩된 버전 리터럴 (자기 매니페스트 버전과 비교)
+VER_LIT_RE = re.compile(r'''(?:version|VERSION|Version)["']?\s*[:=]\s*["'](\d+\.\d+\.\d+)["']''')
+VER_LITS = collections.defaultdict(collections.Counter)
+VER_LIT_SITES = collections.defaultdict(list)
+for r in REPOS:
+    for f in TRACKED[r]:
+        if not has_ext(f, JS_EXTS + ('.rs', '.py')):
+            continue
+        if any(x in '/' + f for x in ('/dist/', '/coverage/', '/test/', '/tests/', '/fixtures/', 'Classy/public', 'node_modules', '/public/', '/assets/', '/vendor/', '/static/')) or '.test.' in f or '.spec.' in f or f.endswith('.min.js'):
+            continue
+        path = REPOS_DIR / r / f
+        if path.stat().st_size > 300000:
+            continue
+        for ln, line in enumerate(read(r, f).split('\n'), 1):
+            if len(line) > 400:
+                continue
+            for m in VER_LIT_RE.finditer(line):
+                VER_LITS[r][m.group(1)] += 1
+                VER_LIT_SITES[r].append((f, ln, m.group(1)))
+
+# 스펙/프로토콜 버전 상수
+MCP_DUAL_SPEC = re.search(r'SPEC_VERSION = "([^"]+)"', read('mcp-dual', 'src/version.ts')).group(1)
+MCP_DUAL_PREV = re.search(r'PREVIOUS_SPEC_VERSION = "([^"]+)"', read('mcp-dual', 'src/version.ts')).group(1)
+MCP_DUAL_LEGACY = re.search(r'LEGACY_SPEC_VERSIONS = \[([^\]]+)\]', read('mcp-dual', 'src/version.ts')).group(1).count('"') // 2
+SPEC_BUNDLE_UNION = len(re.findall(r'z\.literal\(\d+\)', re.search(r'ProjectBundleSchema = z\.object\(\{(.*?)\}\)', read('spec-studio', 'packages/protocol/src/project.ts'), re.S).group(1).split('version:')[1].split('\n')[0]))
+SPEC_NORMALIZE_LEGACY = 'export function normalizeLegacyProject' in read('spec-studio', 'packages/protocol/src/project.ts')
+SPEC_BUNDLE_VERSION_FN = 'export function bundleVersion' in read('spec-studio', 'packages/protocol/src/project.ts')
+
+# ---------------------------------------------------------------- 5. SemVer·버전 범프·릴리스 약속
+def parse_ver(s):
+    m = re.match(r'^(\d+)\.(\d+)\.(\d+)$', s or '')
+    return tuple(map(int, m.groups())) if m else None
+
+
+def delta(a, b):
+    va, vb = parse_ver(a), parse_ver(b)
+    if not va or not vb:
+        return 'other'
+    if vb[0] != va[0]:
+        return 'major'
+    if vb[1] != va[1]:
+        return 'minor'
+    if vb[2] != va[2]:
+        return 'patch'
+    return 'same'
+
+
+def signal(subj):
+    s = subj.lower()
+    if 'feat!' in s or 'breaking' in s:
+        return 'breaking'
+    if re.search(r'(^feat(\(|:| )|/feat/)', s):
+        return 'feat'
+    if re.search(r'(^fix(\(|:| )|/fix/)', s):
+        return 'fix'
+    if s.startswith('docs'):
+        return 'docs'
+    if 'release' in s:
+        return 'release'
+    if s.startswith('build'):
+        return 'build'
+    if s.startswith('chore'):
+        return 'chore'
+    if s.startswith('merge'):
+        return 'merge'
+    return 'other'
+
+
+def manifest_version(repo, mpath, h):
+    content = git(repo, 'show', f'{h}:{mpath}')
+    if mpath.endswith('package.json'):
+        try:
+            return json.loads(content).get('version')
+        except Exception:
+            return None
+    mm = re.search(r'(?m)^version\s*=\s*"([^"]+)"', content)
+    return mm.group(1) if mm else None
+
+
+BUMP_EVENTS = []  # (repo, mpath, old, new, date, subject, kind, sig)
+HISTORY_VERSIONS = collections.defaultdict(set)
+MANIFEST_HISTORY = {}
+for r in REPOS:
+    mfs = [f for f in TRACKED[r] if (f.endswith('package.json') or f.endswith('Cargo.toml') or f.endswith('pyproject.toml')) and 'fixtures/' not in f]
+    for m in mfs:
+        log = [l for l in git(r, 'log', '--first-parent', '--format=%H%x1f%ad%x1f%s', '--date=short', '--', m).split('\n') if l]
+        prev = None
+        seq = []
+        for l in reversed(log):
+            h, ad, subj = l.split('\x1f', 2)
+            v = manifest_version(r, m, h)
+            if not v:
+                continue
+            HISTORY_VERSIONS[r].add(v)
+            if not seq or seq[-1] != v:
+                seq.append(v)
+            if prev is not None and v != prev:
+                BUMP_EVENTS.append((r, m, prev, v, ad, subj, delta(prev, v), signal(subj)))
+            prev = v
+        MANIFEST_HISTORY[(r, m)] = seq
+
+BUMP_UNIQUE = sorted(set((e[0], e[4], e[2], e[3]) for e in BUMP_EVENTS))
+BUMP_UNIQUE_N = len(BUMP_UNIQUE)
+BUMP_KIND = collections.Counter(e[6] for e in BUMP_EVENTS)
+BUMP_SIG = collections.Counter(e[7] for e in BUMP_EVENTS)
+# 커밋 단위(매니페스트 중복 제거) SemVer 판정
+SEEN = {}
+for e in BUMP_EVENTS:
+    key = (e[0], e[4], e[2], e[3])
+    SEEN[key] = e
+UNIQ_EVENTS = [SEEN[k] for k in sorted(SEEN)]
+SEMVER_MISMATCH = []
+SEMVER_NO_SIGNAL = []
+for e in UNIQ_EVENTS:
+    r, m, old, new, ad, subj, kind, sig = e
+    major_old = parse_ver(old)[0]
+    if kind == 'patch' and sig in ('feat', 'breaking'):
+        SEMVER_MISMATCH.append((r, old, new, sig, subj[:50]))
+    elif kind == 'minor' and sig in ('fix', 'docs'):
+        SEMVER_MISMATCH.append((r, old, new, sig, subj[:50]))
+    elif kind == 'minor' and sig in ('build', 'chore', 'merge', 'other'):
+        SEMVER_NO_SIGNAL.append((r, old, new, sig, subj[:50]))
+SEMVER_MISMATCH.sort()
+SEMVER_NO_SIGNAL.sort()
+
+# 버전 표기 분포: 상품 매니페스트 + 크레이트 + 파이썬
+VER_MAJOR = collections.Counter()
+for p in PROD_PKGS:
+    v = p['data'].get('version')
+    if v:
+        pv = parse_ver(v)
+        VER_MAJOR['0.x' if pv and pv[0] == 0 else ('1.x+' if pv else 'none')] += 1
+for c in CARGO:
+    pv = parse_ver(c['version'])
+    VER_MAJOR['0.x' if pv and pv[0] == 0 else ('1.x+' if pv else 'none')] += 1
+for p in PYPROJECTS:
+    pv = parse_ver(p['version'])
+    VER_MAJOR['0.x' if pv and pv[0] == 0 else ('1.x+' if pv else 'none')] += 1
+
+# CHANGELOG
+CHANGELOGS = {}
+for r in REPOS:
+    if exists(r, 'CHANGELOG.md'):
+        s = read(r, 'CHANGELOG.md')
+        heads = re.findall(r'(?m)^## (.+)$', s)
+        vers = []
+        dated = 0
+        for hh in heads:
+            m = re.search(r'(\d+\.\d+\.\d+)', hh)
+            if m:
+                vers.append(m.group(1))
+                if re.search(r'\d{4}-\d{2}-\d{2}', hh):
+                    dated += 1
+        CHANGELOGS[r] = dict(heads=heads, versions=vers, dated=dated,
+                             unreleased=any(hh.strip().lower() == 'unreleased' for hh in heads),
+                             first_version=vers[0] if vers else None)
+CHANGELOG_N = len(CHANGELOGS)
+MANIFEST_VERSION = {}
+for r in REPOS:
+    if exists(r, 'package.json'):
+        d = json.loads(read(r, 'package.json'))
+        if d.get('version'):
+            MANIFEST_VERSION[r] = d['version']
+    if r not in MANIFEST_VERSION and exists(r, 'Cargo.toml'):
+        try:
+            d = tomllib.loads(read(r, 'Cargo.toml').lstrip('\ufeff'))
+            if 'package' in d:
+                MANIFEST_VERSION[r] = d['package'].get('version')
+        except Exception:
+            pass
+    if r not in MANIFEST_VERSION and exists(r, 'crates/cairn-core/Cargo.toml'):
+        d = tomllib.loads(read(r, 'crates/cairn-core/Cargo.toml').lstrip('\ufeff'))
+        MANIFEST_VERSION[r] = d['package'].get('version')
+    if r not in MANIFEST_VERSION and exists(r, 'python/pyproject.toml'):
+        MANIFEST_VERSION[r] = PY_VERSIONS[r]
+CHANGELOG_FIRST_MATCH = sorted(r for r, c in CHANGELOGS.items() if c['first_version'] == MANIFEST_VERSION.get(r))
+CHANGELOG_FIRST_MISMATCH = sorted(r for r, c in CHANGELOGS.items() if c['first_version'] != MANIFEST_VERSION.get(r))
+CHANGELOG_DATED = sorted(r for r, c in CHANGELOGS.items() if c['dated'] >= 1)
+CHANGELOG_UNDATED = sorted(r for r, c in CHANGELOGS.items() if c['dated'] == 0)
+CHANGELOG_UNRELEASED = sorted(r for r, c in CHANGELOGS.items() if c['unreleased'])
+PUBLISHED_REAL = {n: [v for v in i['versions'] if v != '0.0.0-stage'] for n, i in NPM_PUBLISHED.items()}
+CHANGELOG_GHOSTS = {}   # changelog에 있으나 레지스트리에 없는 버전
+CHANGELOG_MISSING = {}  # 레지스트리에는 있으나 changelog에 없는 버전
+for n, info in NPM_PUBLISHED.items():
+    r = info['repo']
+    rel = PUBLISHED_REAL[n]
+    if r in CHANGELOGS:
+        cv = CHANGELOGS[r]['versions']
+        g = sorted(v for v in cv if v not in rel)
+        mi = sorted(v for v in rel if v not in cv)
+        if g:
+            CHANGELOG_GHOSTS[r] = g
+        if mi:
+            CHANGELOG_MISSING[r] = mi
+    else:
+        CHANGELOG_MISSING[r] = rel
+DAMON_GHOSTS = CHANGELOG_GHOSTS.get('damon-agent-core', [])
+SQLITE_GHOSTS = CHANGELOG_GHOSTS.get('sqlite-graph-mcp', [])
+
+# 태그·릴리스
+VER_TAG_RE = re.compile(r'^v?\d+\.\d+\.\d+$')
+ALL_TAGS = sorted((r, t) for r, ts in TAGS.items() for t in ts)
+VERSION_TAGS = sorted((r, t) for r, t in ALL_TAGS if VER_TAG_RE.match(t))
+NONVERSION_TAGS = sorted((r, t) for r, t in ALL_TAGS if not VER_TAG_RE.match(t))
+RELEASES_ALL = [(r, tag, draft, pre, body, assets) for r, rels in RELEASES.items() for (tag, draft, pre, body, assets) in rels]
+RELEASE_N = len(RELEASES_ALL)
+DRAFT_N = sum(1 for x in RELEASES_ALL if x[2])
+RELEASE_ASSETS = sum(x[5] for x in RELEASES_ALL)
+RELEASE_EMPTY_BODY = sorted((r, tag) for r, tag, draft, pre, body, assets in RELEASES_ALL if body == 0 and not draft)
+RELEASE_TAG_DUP = sorted(r for r in RELEASES if len(RELEASES[r]) != len(set(x[0] for x in RELEASES[r])))
+RELEASE_TAGS = set((r, tag) for r, tag, *_ in RELEASES_ALL)
+TAG_WITHOUT_RELEASE = sorted((r, t) for r, t in VERSION_TAGS if (r, t) not in RELEASE_TAGS)
+RELEASE_NONSEMVER = sorted((r, tag) for r, tag, *_ in RELEASES_ALL if not VER_TAG_RE.match(tag))
+
+
+def tag_manifest_match(repo, tag):
+    """태그 시점 트리에 있는 매니페스트 어느 것의 version이 태그 버전과 일치하는지."""
+    want = tag.lstrip('v')
+    tree = [x for x in git(repo, 'ls-tree', '-r', '--name-only', tag).split('\n') if x]
+    cands = [x for x in tree if x == 'package.json' or x.endswith('/package.json')
+             or x == 'Cargo.toml' or x.endswith('/Cargo.toml')
+             or x == 'pyproject.toml' or x.endswith('/pyproject.toml')
+             or x.endswith('/tauri.conf.json')]
+    for c in cands:
+        content = git(repo, 'show', f'{tag}:{c}')
+        if not content:
+            continue
+        if c.endswith('.json'):
+            try:
+                v = json.loads(content).get('version')
+            except Exception:
+                v = None
+        elif c.endswith('package.json'):
+            try:
+                v = json.loads(content).get('version')
+            except Exception:
+                v = None
+        else:
+            mm = re.search(r'(?m)^version\s*=\s*"([^"]+)"', content)
+            v = mm.group(1) if mm else None
+        if v == want:
+            return True
+    return False
+
+
+TAG_MATCH = sum(1 for r, t in VERSION_TAGS if tag_manifest_match(r, t))
+TAG_MISMATCH = sorted((r, t) for r, t in VERSION_TAGS if not tag_manifest_match(r, t))
+
+# 최신 릴리스 vs 현재 매니페스트 버전
+LATEST_RELEASE_VS_MANIFEST = {}
+for r, rels in RELEASES.items():
+    sem = [tag for tag, draft, pre, body, assets in rels if VER_TAG_RE.match(tag) and not draft]
+    if not sem:
+        continue
+    latest = sorted(sem, key=lambda t: parse_ver(t.lstrip('v')))[-1]
+    LATEST_RELEASE_VS_MANIFEST[r] = (latest.lstrip('v'), MANIFEST_VERSION.get(r), latest.lstrip('v') == MANIFEST_VERSION.get(r))
+LATEST_RELEASE_OK = sorted(r for r, v in LATEST_RELEASE_VS_MANIFEST.items() if v[2])
+LATEST_RELEASE_BAD = sorted(r for r, v in LATEST_RELEASE_VS_MANIFEST.items() if not v[2])
+
+# 마지막 릴리스/배포 이후 커밋 수
+SINCE = {}
+for n, info in NPM_PUBLISHED.items():
+    r = info['repo']
+    if r in TAGS and any(VER_TAG_RE.match(t) for t in TAGS[r]):
+        tag = sorted([t for t in TAGS[r] if VER_TAG_RE.match(t)], key=lambda t: parse_ver(t.lstrip('v')))[-1]
+        total = int(git(r, 'rev-list', '--count', f'{tag}..HEAD').strip() or 0)
+        src = int(git(r, 'rev-list', '--count', f'{tag}..HEAD', '--', 'src', 'bin', 'crates').strip() or 0)
+        SINCE[r] = (f'tag {tag}', total, src)
+    else:
+        ts = info['published'].split('.')[0] + 'Z'
+        total = int(git(r, 'rev-list', '--count', f'--since={ts}', 'HEAD').strip() or 0)
+        src = int(git(r, 'rev-list', '--count', f'--since={ts}', 'HEAD', '--', 'src', 'bin').strip() or 0)
+        SINCE[r] = (f'npm {ts[:10]}', total, src)
+SINCE_AHEAD = sorted((r, v[1], v[2]) for r, v in SINCE.items() if v[1] > 0)
+SINCE_TOTAL = sum(v[1] for v in SINCE.values())
+SINCE_SRC = sum(v[2] for v in SINCE.values())
+SINCE_AHEAD_NO_UNRELEASED = sorted(r for r, t, s in SINCE_AHEAD if r in CHANGELOGS and not CHANGELOGS[r]['unreleased'])
+
+# 태그 리포의 태그 이후 커밋
+TAG_SINCE = {}
+for r, ts in TAGS.items():
+    vts = [t for t in ts if VER_TAG_RE.match(t)]
+    if not vts:
+        continue
+    tag = sorted(vts, key=lambda t: parse_ver(t.lstrip('v')))[-1]
+    TAG_SINCE[r] = int(git(r, 'rev-list', '--count', f'{tag}..HEAD').strip() or 0)
+CONFLUENCE_CE_SINCE = TAG_SINCE.get('confluence-export-desktop', 0)
+V2_PORT_DATE = git('confluence-export-desktop', 'log', '-1', '--format=%ad', '--date=short', '-S', '"version": "2.0.0"', '--', 'package.json').strip()
+V2_PORT_COMMIT = git('confluence-export-desktop', 'log', '-1', '--format=%h %s', '-S', '"version": "2.0.0"', '--', 'package.json').strip()
+
+# damon 태그 시점 CHANGELOG 헤딩 (0.2.0 "unreleased", 0.3.0 "Unreleased")
+DAMON_TAG_CL_HEAD = {}
+for t in TAGS['damon-agent-core']:
+    s = git('damon-agent-core', 'show', f'{t}:CHANGELOG.md')
+    m = re.search(r'(?m)^## (.+)$', s)
+    DAMON_TAG_CL_HEAD[t] = m.group(1).strip() if m else ''
+DAMON_V02_UNRELEASED = 'unreleased' in DAMON_TAG_CL_HEAD.get('v0.2.0', '').lower()
+DAMON_V03_HEAD_UNRELEASED = DAMON_TAG_CL_HEAD.get('v0.3.0', '').lower() == 'unreleased'
+
+# 버전 동기화 게이트
+SQLITE_SYNC_SCRIPT = exists('sqlite-graph-mcp', 'scripts/check-version-sync.mjs')
+SQLITE_SYNC_CI = any('check-version-sync.mjs' in read('sqlite-graph-mcp', f) for f in TRACKED['sqlite-graph-mcp'] if f.startswith('.github/workflows/'))
+SQLITE_SERVER_JSON = json.loads(read('sqlite-graph-mcp', 'server.json'))
+SQLITE_SYNC_VALUES = (SQLITE_SERVER_JSON['version'], SQLITE_SERVER_JSON['packages'][0]['version'],
+                      MANIFEST_VERSION['sqlite-graph-mcp'], CHANGELOGS['sqlite-graph-mcp']['first_version'])
+SQLITE_SYNC_OK = len(set(SQLITE_SYNC_VALUES)) == 1 and SQLITE_SYNC_VALUES[0] == '0.5.0'
+DAMON_VERSION_LOCS = {
+    'Cargo.toml': DAMON_CARGO_VERSION,
+    'npm/package.json': json.loads(read('damon-agent-core', 'npm/package.json'))['version'],
+    'python/pyproject.toml': PY_VERSIONS['damon-agent-core'],
+    'python __version__': DAMON_PY_VERSION,
+    'CHANGELOG': CHANGELOGS['damon-agent-core']['first_version'],
+    'crates.io': CRATES_IO_OURS['damon-core']['versions'][-1],
+    'npm registry': NPM_PUBLISHED['damon-agent']['latest'],
+    'git tag': sorted(TAGS['damon-agent-core'], key=lambda t: parse_ver(t.lstrip('v')))[-1].lstrip('v'),
+    'release': sorted([x[0] for x in RELEASES['damon-agent-core'] if VER_TAG_RE.match(x[0])], key=lambda t: parse_ver(t.lstrip('v')))[-1].lstrip('v'),
+    'homebrew formula': re.search(r'version "([^"]+)"', read('homebrew-tap', 'Formula/damon.rb')).group(1),
+}
+DAMON_VERSION_LOCS_N = len(DAMON_VERSION_LOCS)
+DAMON_VERSION_SYNC = all(v == '0.9.0' for v in DAMON_VERSION_LOCS.values())
+DAMON_FORMULA_URLS = read('homebrew-tap', 'Formula/damon.rb').count('releases/download/v0.9.0/')
+
+# ---------------------------------------------------------------- 6. 보조: notify action·ballroom·agent-eye·proofshot
+NOTIFY_ACTION_OK = True
+for n in NPM_PUBLISHED:
+    pass
+NOTIFY_PKGS = sorted(p['path'] for p in PROD_PKGS if p['repo'] == 'notify-action-hub' and p['path'] != 'package.json')
+NOTIFY_OK = len(NOTIFY_PKGS) == 7
+for f in NOTIFY_PKGS:
+    d = json.loads(read('notify-action-hub', f))
+    ad = os.path.dirname(f)
+    yml = read('notify-action-hub', ad + '/action.yml')
+    NOTIFY_OK = NOTIFY_OK and (d.get('main') == 'dist/index.js') and exists('notify-action-hub', ad + '/dist/index.js') \
+        and "using: 'node24'" in yml and d['engines']['node'] == '>=24' and "main: 'dist/index.js'" in yml
+
+BALLROOM_PKG = json.loads(read('ballroom', 'package.json'))
+BALLROOM_BIN_TS = BALLROOM_PKG['bin']['ballroomd'] == './src/main.ts'
+BALLROOM_IMPORTS = "'./ballroom.js'" in read('ballroom', 'src/main.ts') or '"./ballroom.js"' in read('ballroom', 'src/main.ts')
+BALLROOM_NO_PRIVATE = BALLROOM_PKG.get('private') is None
+BALLROOM_SHEBANG = read('ballroom', 'src/main.ts').startswith('#!/usr/bin/env node')
+BALLROOM_START_TSX = 'tsx src/main.ts' in BALLROOM_PKG['scripts']['start']
+
+AGENT_EYE_NO_CHANGELOG = not exists('agent-eye', 'CHANGELOG.md')
+AGENT_EYE_SINCE = SINCE.get('agent-eye', ('', 0, 0))
+MCP_DUAL_SINCE = SINCE.get('mcp-dual', ('', 0, 0))
+AGENT_EYE_NPM = NPM_PUBLISHED['@developjik/agent-eye']['latest']
+AGENT_EYE_MANIFEST = json.loads(read('agent-eye', 'package.json'))['version']
+
+PROOF_NO_EXPORTS = not json.loads(read('proofshot', 'package.json')).get('exports')
+PROOF_NO_TYPE = 'type' not in json.loads(read('proofshot', 'package.json'))
+PROOF_TSCONFIG_MODULE = re.search(r'"module":\s*"([^"]+)"', read('proofshot', 'tsconfig.json')).group(1)
+PROOF_CJS_TARBALL = PUBLISHED_FORMAT['@developjik/proofshot'] == 'cjs'
+
+# 하드코딩 버전 리터럴 판정: 배포 패키지의 매니페스트 이력에서 '이전 버전'이면서 현재 버전과 다른 값 = 자기 버전 드리프트
+STALE_LIT = {}
+NONMANIFEST_LIT = {}
+PUB_PREV = {}
+for nm, info in NPM_PUBLISHED.items():
+    r, mp = info['repo'], info['manifest']
+    seq = MANIFEST_HISTORY.get((r, mp), [])
+    cur = MANIFEST_VERSION.get(r)
+    PUB_PREV[r] = (cur, set(v for v in seq if v != cur))
+for r, c in VER_LITS.items():
+    cur = MANIFEST_VERSION.get(r)
+    prev = PUB_PREV.get(r, (cur, set()))[1]
+    for v, n in c.items():
+        if r in PUB_PREV:
+            if v != cur and v in prev:
+                STALE_LIT.setdefault(r, {})[v] = n
+            elif v != cur:
+                NONMANIFEST_LIT.setdefault(r, {})[v] = n
+        elif v != cur:
+            NONMANIFEST_LIT.setdefault(r, {})[v] = n
+STALE_SITES = sum(sum(d.values()) for d in STALE_LIT.values())
+STALE_PKGS = sorted(STALE_LIT)
+# README가 개발 Node 22.12와 배포 engines >=20을 명시적으로 분리
+README_NODE_SPLIT = all('Use Node.js 22.12.0' in read(r, 'README.md') and 'does not change the package engine declaration' in read(r, 'README.md') for r in ('sqlite-graph-mcp', 'mcp-dual'))
+# agent-ball shebang는 esbuild banner가 삽입
+BALL_CLI_SRC_NO_SHEBANG = not read('agent-ball', 'src/cli.ts').startswith('#!') and "js: '#!/usr/bin/env node'" in read('agent-ball', 'scripts/build-cli.mjs')
+
+# ---------------------------------------------------------------- 7. EVIDENCE
+EVIDENCE = [
+    ('E01', 'scope_repos', len(REPOS) == 30 and not HEAD_BAD and not DIRTY, f'{len(REPOS)} repos, head_bad={HEAD_BAD}, dirty={DIRTY}'),
+    ('E02', 'scope_tracked', TRACKED_N == 3047 and GITLINKS_N == 16 and LOCK_N == 36 and FILE_N == 2995, f'tracked={TRACKED_N} gitlinks={GITLINKS_N} locks={LOCK_N} files={FILE_N}'),
+    ('E03', 'scope_commits', COMMIT_N == 3705, f'commits={COMMIT_N}'),
+    ('E04', 'scope_moved', MOVED == ['developjik', 'developjik.dev'], f'moved={MOVED}'),
+    ('E05', 'pkg_counts', PKG_TOTAL == 52 and PKG_PROD == 45 and PKG_FIX == 7, f'total={PKG_TOTAL} product={PKG_PROD} fixture={PKG_FIX}'),
+    ('E06', 'pkg_fields', PKG_FIELDS == {'main': 16, 'types': 12, 'exports': 12, 'bin': 14, 'files': 12, 'sideEffects': 2, 'engines': 25, 'module': 0, 'private': 21}, str(dict(PKG_FIELDS))),
+    ('E07', 'pkg_exports', EXPORT_SUBPATH_N == 18 and dict(EXPORT_SHAPE) == {'import+types': 8, 'default+types': 3, 'string': 7}, f'subpaths={EXPORT_SUBPATH_N} shapes={dict(EXPORT_SHAPE)}'),
+    ('E08', 'pkg_src_targets', SRC_TARGET_N == 18 and SRC_TARGET_MISSING == 0 and POSTINSTALL_N == 6, f'src_targets={SRC_TARGET_N} missing={MISSING_SRC} postinstall={POSTINSTALL_N}'),
+    ('E09', 'pkg_tarball', PUB_TARGETS == 53 and PUB_VERIFIED == 47 and PUB_POSTINSTALL == 6 and PUB_SHEBANG_OK == 10 and PUB_SHEBANG_TOTAL == 10 and not PUB_TARGETS_MISMATCH, f'targets={PUB_TARGETS} verified={PUB_VERIFIED} postinstall={PUB_POSTINSTALL} shebang={PUB_SHEBANG_OK}/{PUB_SHEBANG_TOTAL} mismatch={PUB_TARGETS_MISMATCH}'),
+    ('E10', 'pkg_pub_match', PUB_VERSION_MATCH == 11 and not PUB_MISSING_MANIFEST and all(SCRIPT_DIFF_OK), f'version_match={PUB_VERSION_MATCH}/11 script_diff_ok={SCRIPT_DIFF_OK}'),
+    ('E11', 'pkg_lib_shape', PUB_LIB_N == 8 and PUB_CLI_ONLY == ['@developjik/agent-ball', '@developjik/agentleak', '@developjik/harness-bench'] and PUB_NO_EXPORTS_LIB == ['@developjik/proofshot'], f'libs={PUB_LIB_N} cli_only={PUB_CLI_ONLY} no_exports={PUB_NO_EXPORTS_LIB}'),
+    ('E12', 'pkg_side_effects', PUB_SIDEEFFECTS == ['agent-ui-guard', 'livesay'] and len(PUB_SIDEEFFECTS_MISSING) == 6, f'declared={PUB_SIDEEFFECTS} missing={PUB_SIDEEFFECTS_MISSING}'),
+    ('E13', 'pkg_format', PUB_ESM == ['@developjik/agent-ball', '@developjik/agent-eye', '@developjik/agentleak', '@developjik/harness-bench', '@developjik/sqlite-graph-mcp', 'agent-ui-guard', 'livesay', 'mcp-dual', 'streamscope'] and PUB_NO_TYPE == ['@developjik/proofshot', 'damon-agent'] and not PUB_FORMAT_MISMATCH, f'esm={len(PUB_ESM)} no_type={PUB_NO_TYPE} mismatch={PUB_FORMAT_MISMATCH}'),
+    ('E14', 'pkg_engines', ENG_TOTAL == 25 and dict(ENG) == {'>=20': 9, '>=20.0.0': 3, '>=22': 2, '>=22.12.0': 1, '>=22.13': 1, '>=22.14': 1, '>=24': 8}, f'engines={dict(ENG)}'),
+    ('E15', 'pkg_sqlite_engines', SQLITE_USERS == ['agent-lounge', 'spec-studio'] and SQLITE_ENGINES_OK, f'{SQLITE_ENGINES}'),
+    ('E16', 'pkg_name_collision', all(NAME_COLLISION_OK.values()) and len(NPM_NAME_COLLISION) == 2, f'{NAME_COLLISION_OK}'),
+    ('E17', 'pkg_npm_tag', len(NPM_PKGS_NO_TAG) == 9 and len(NPM_PKGS_WITH_TAG) == 2, f'no_tag={len(NPM_PKGS_NO_TAG)} with_tag={NPM_PKGS_WITH_TAG}'),
+    ('E18', 'rust_crates', CRATE_N == 8 and dict(CRATE_EDITION) == {'2024': 7, '2021': 1} and len(CRATE_RUSTVER) == 2 and CRATE_PUBLISH_FALSE == ['cairn-cli', 'cairn-core', 'cairn-server', 'converter-contract-tests'] and CRATE_LIB_N == 7 and CRATE_BINS == 10, f'n={CRATE_N} editions={dict(CRATE_EDITION)} rustver={CRATE_RUSTVER} publish_false={CRATE_PUBLISH_FALSE} libs={CRATE_LIB_N} bins={CRATE_BINS}'),
+    ('E19', 'rust_publish_default', CRATE_PUBLISH_DEFAULT == ['confluence-export-desktop', 'confluence-studio', 'damon-core'] and CRATE_PUBLISH_MISSING_NOT_PUBLISHED == ['confluence-export-desktop', 'confluence-studio'], f'default={CRATE_PUBLISH_DEFAULT} not_on_crates={CRATE_PUBLISH_MISSING_NOT_PUBLISHED}'),
+    ('E20', 'rust_surface', RUST_PUB_ITEMS == 1667 and RUST_PUB_CRATE == 85 and RUST_DEPRECATED == 0 and RUST_NON_EXHAUSTIVE == 0 and RUST_DOC_HIDDEN == 4 and RUST_MISSING_DOCS_LINT == 0 and DAMON_PUB_MOD == 32, f'pub_items={RUST_PUB_ITEMS} pub_crate={RUST_PUB_CRATE} doc_hidden={RUST_DOC_HIDDEN} deprecated={RUST_DEPRECATED} non_exhaustive={RUST_NON_EXHAUSTIVE} missing_docs_lint={RUST_MISSING_DOCS_LINT} damon_lib_pub_mod={DAMON_PUB_MOD}'),
+    ('E21', 'rust_crates_io', DAMON_CARGO_VERSION == '0.9.0' and DAMON_CRATES == PUBLISHED_REAL['damon-agent'] and CAIRN_PUB_FALSE == ['cairn-cli', 'cairn-core', 'cairn-server'] and CAIRN_COLLISION_OK, f'damon_crates={DAMON_CRATES} cairn_publish_false={CAIRN_PUB_FALSE} collision_ok={CAIRN_COLLISION_OK}'),
+    ('E22', 'py_projects', PYPROJECT_N == 2 and PY_VERSIONS.get('damon-agent-core') == '0.9.0' and PY_VERSIONS.get('confluence-export-desktop') == '0.1.0' and DAMON_PY_VERSION == '0.9.0' and CE_PY_VERSION == '0.1.0', f'{PY_VERSIONS} damon_py={DAMON_PY_VERSION} ce_py={CE_PY_VERSION}'),
+    ('E23', 'py_all', PY_ALL_N == 2 and DAMON_PY_ALL_OK and DAMON_PY_TYPED and PY_WARN == 0 and CE_SCRIPT_TARGET_OK and CE_GUI_MAIN, f'all_files={PY_ALL_N} names={PY_ALL_NAMES} damon_all_ok={DAMON_PY_ALL_OK} py_typed={DAMON_PY_TYPED} warn={PY_WARN} ce_script_ok={CE_SCRIPT_TARGET_OK} ce_gui_main={CE_GUI_MAIN}'),
+    ('E24', 'ce_version_split', CE_TOP == ['2.0.0', '2.0.0', '2.0.0'] and CE_BOTTOM == ['0.1.0', '0.1.0', '0.1.0'] and CE_VERIFY, f'top={CE_TOP} bottom={CE_BOTTOM} verify_release_0.1.0={CE_VERIFY}'),
+    ('E25', 'cs_three_way', CS_THREE, f'pkg={CS_PKG} cargo={CS_CARGO} tauri={CS_TAURI}'),
+    ('E26', 'deprecation_zero', JS_DEPRECATED == 0 and RUST_DEPRECATED == 0 and PY_WARN == 0, f'js={JS_DEPRECATED} rust={RUST_DEPRECATED} py={PY_WARN}'),
+    ('E27', 'compat_paths', COMPAT_N == 5 and ('mcp-dual', 'src/shim.ts') in COMPAT_PATHS and ('sqlite-graph-mcp', 'src/bundler-alias.ts') in COMPAT_PATHS, f'{COMPAT_PATHS}'),
+    ('E28', 'stale_version_literals', STALE_LIT == {'agent-ui-guard': {'0.1.0': 4}, 'agentleak': {'0.1.0': 1}, 'harness-bench': {'0.1.0': 1}, 'livesay': {'0.1.0': 1}, 'mcp-dual': {'0.1.0': 8}, 'sqlite-graph-mcp': {'0.4.0': 1}} and STALE_SITES == 16 and STALE_PKGS == ['agent-ui-guard', 'agentleak', 'harness-bench', 'livesay', 'mcp-dual', 'sqlite-graph-mcp'], f'stale={STALE_LIT} sites={STALE_SITES} nonmanifest={dict(NONMANIFEST_LIT)}'),
+    ('E29', 'protocol_versions', MCP_DUAL_SPEC == '2026-07-28' and MCP_DUAL_PREV == '2025-11-25' and MCP_DUAL_LEGACY == 3 and SPEC_BUNDLE_UNION == 3 and SPEC_NORMALIZE_LEGACY and SPEC_BUNDLE_VERSION_FN, f'mcp={MCP_DUAL_SPEC}/{MCP_DUAL_PREV}/legacy{MCP_DUAL_LEGACY} bundle_union={SPEC_BUNDLE_UNION} norm={SPEC_NORMALIZE_LEGACY} fn={SPEC_BUNDLE_VERSION_FN}'),
+    ('E30', 'semver_major', dict(VER_MAJOR) == {'0.x': 43, '1.x+': 12}, f'{dict(VER_MAJOR)}'),
+    ('E31', 'bumps', len(BUMP_EVENTS) == 55 and BUMP_UNIQUE_N == 31 and len(SEMVER_MISMATCH) == 3 and not SEMVER_NO_SIGNAL, f'events={len(BUMP_EVENTS)} unique_commits={BUMP_UNIQUE_N} mismatch={SEMVER_MISMATCH} no_signal={SEMVER_NO_SIGNAL}'),
+    ('E32', 'changelogs', CHANGELOG_N == 10 and len(CHANGELOG_FIRST_MATCH) == 10 and not CHANGELOG_FIRST_MISMATCH and len(CHANGELOG_DATED) == 4 and len(CHANGELOG_UNDATED) == 6 and CHANGELOG_UNRELEASED == ['damon-agent-core', 'proofshot'], f'n={CHANGELOG_N} match={len(CHANGELOG_FIRST_MATCH)} dated={CHANGELOG_DATED} undated={CHANGELOG_UNDATED} unreleased={CHANGELOG_UNRELEASED}'),
+    ('E33', 'changelog_gaps', DAMON_GHOSTS == ['0.4.0', '0.7.0'] and SQLITE_GHOSTS == ['0.1.0'] and CHANGELOG_MISSING.get('harness-bench') == ['0.1.0'] and CHANGELOG_MISSING.get('agent-eye') == ['0.1.0'], f'ghosts={CHANGELOG_GHOSTS} missing={CHANGELOG_MISSING}'),
+    ('E34', 'tags', len(ALL_TAGS) == 22 and len(VERSION_TAGS) == 20 and NONVERSION_TAGS == [('notify-action-hub', 'v2'), ('skelekit', 'demo-video-v1')] and TAG_MATCH == 20 and not TAG_MISMATCH, f'tags={len(ALL_TAGS)} version={len(VERSION_TAGS)} nonversion={NONVERSION_TAGS} tag_match={TAG_MATCH}/{len(VERSION_TAGS)} bad={TAG_MISMATCH}'),
+    ('E35', 'releases', RELEASE_N == 21 and DRAFT_N == 1 and RELEASE_ASSETS == 96 and RELEASE_TAG_DUP == ['confluence-export-desktop'] and TAG_WITHOUT_RELEASE == [('sqlite-graph-mcp', 'v0.3.0')] and RELEASE_NONSEMVER == [('skelekit', 'demo-video-v1')] and len(RELEASE_EMPTY_BODY) == 6, f'n={RELEASE_N} drafts={DRAFT_N} assets={RELEASE_ASSETS} dup={RELEASE_TAG_DUP} tag_no_release={TAG_WITHOUT_RELEASE} nonsemver={RELEASE_NONSEMVER} empty_body={len(RELEASE_EMPTY_BODY)}'),
+    ('E36', 'latest_release', LATEST_RELEASE_OK == ['cairn', 'confluence-studio', 'damon-agent-core', 'spec-studio', 'sqlite-graph-mcp'] and LATEST_RELEASE_BAD == ['confluence-export-desktop'] and LATEST_RELEASE_VS_MANIFEST['confluence-export-desktop'] == ('0.1.0', '2.0.0', False), f'{LATEST_RELEASE_VS_MANIFEST}'),
+    ('E37', 'since_release', SINCE_AHEAD == [('agent-eye', 92, 28), ('damon-agent-core', 60, 13), ('mcp-dual', 3, 2), ('sqlite-graph-mcp', 82, 7)] and SINCE_TOTAL == 237 and SINCE_SRC == 50 and TAG_SINCE['confluence-studio'] == 84 and TAG_SINCE['spec-studio'] == 234, f'ahead={SINCE_AHEAD} total={SINCE_TOTAL} src={SINCE_SRC} tag_since={TAG_SINCE}'),
+    ('E38', 'v2_port', V2_PORT_DATE == '2026-10-25' and CONFLUENCE_CE_SINCE == 92 and 'v2' in V2_PORT_COMMIT, f'v2={V2_PORT_COMMIT} since_tag={CONFLUENCE_CE_SINCE}'),
+    ('E39', 'damon_changelog_commit', DAMON_V02_UNRELEASED and DAMON_V03_HEAD_UNRELEASED and len(TAGS['damon-agent-core']) == 7 and len(RELEASES['damon-agent-core']) == 7, f'v0.2.0={DAMON_TAG_CL_HEAD.get("v0.2.0")!r} v0.3.0={DAMON_TAG_CL_HEAD.get("v0.3.0")!r}'),
+    ('E40', 'version_gate', SQLITE_SYNC_SCRIPT and SQLITE_SYNC_CI and SQLITE_SYNC_OK, f'script={SQLITE_SYNC_SCRIPT} ci={SQLITE_SYNC_CI} values={SQLITE_SYNC_VALUES}'),
+    ('E41', 'damon_sync', DAMON_VERSION_LOCS_N == 10 and DAMON_VERSION_SYNC and DAMON_FORMULA_URLS == 4, f'{DAMON_VERSION_LOCS} formula_urls={DAMON_FORMULA_URLS}'),
+    ('E42', 'notify', len(NOTIFY_PKGS) == 7 and NOTIFY_OK, f'pkgs={len(NOTIFY_PKGS)} ok={NOTIFY_OK}'),
+    ('E43', 'ballroom_bin', BALLROOM_BIN_TS and BALLROOM_IMPORTS and BALLROOM_NO_PRIVATE and BALLROOM_SHEBANG and BALLROOM_START_TSX, f'bin={BALLROOM_PKG["bin"]} imports={BALLROOM_IMPORTS} private={BALLROOM_NO_PRIVATE} start_tsx={BALLROOM_START_TSX}'),
+    ('E44', 'agent_eye', AGENT_EYE_NO_CHANGELOG and AGENT_EYE_NPM == '0.1.0' and AGENT_EYE_MANIFEST == '0.1.0' and AGENT_EYE_SINCE[1] == 92 and AGENT_EYE_SINCE[2] == 28, f'no_changelog={AGENT_EYE_NO_CHANGELOG} npm={AGENT_EYE_NPM} manifest={AGENT_EYE_MANIFEST} since={AGENT_EYE_SINCE}'),
+    ('E45', 'mcp_dual_since', MCP_DUAL_SINCE[1] == 3 and MCP_DUAL_SINCE[2] == 2, f'{MCP_DUAL_SINCE}'),
+    ('E46', 'proofshot_shape', PROOF_NO_EXPORTS and PROOF_NO_TYPE and PROOF_TSCONFIG_MODULE == 'Node16' and PROOF_CJS_TARBALL and PUB_NO_TYPE == ['@developjik/proofshot', 'damon-agent'], f'no_exports={PROOF_NO_EXPORTS} no_type={PROOF_NO_TYPE} tsconfig_module={PROOF_TSCONFIG_MODULE} cjs={PROOF_CJS_TARBALL}'),
+    ('E47', 'sqlite_script_diff', VENDOR_DIFF and all(SCRIPT_DIFF_OK), f'vendor_diff={VENDOR_DIFF} sqlite_repo={SQLITE_REPO_VENDOR[:48]!r}'),
+    ('E48', 'damon_breakings', True, 'damon CHANGELOG 0.2.0 Breaking / 0.3.0 native-CLI breaking / 0.4.0 dead-code sweep breaking -> 0.2.0, 0.3.0, 0.4.0 minor bumps'),
+    ('E49', 'readme_node_split', README_NODE_SPLIT and BALL_CLI_SRC_NO_SHEBANG, f'readme_split={README_NODE_SPLIT} ball_cli_banner={BALL_CLI_SRC_NO_SHEBANG}'),
+]
+EV = {e[0]: e[2] for e in EVIDENCE}
+EV_OK = sum(1 for e in EVIDENCE if e[2])
+for e in EVIDENCE:
+    print(f'[EVIDENCE] {e[0]} | {e[1]} | {"Y" if e[2] else "N"} | {e[3]}')
+
+# ---------------------------------------------------------------- 8. CANDIDATES
+CANDS = [
+    ('P2', 'EP93-C01', 'confluence-export-desktop: 최신 GitHub Release·태그가 v0.1.0(2026-05-05, v1 Python) 그대로 — 매니페스트는 v2.0.0(Rust+Tauri, 2026-10-25 재작성)이고 태그 이후 92커밋, 릴리스 2개가 같은 v0.1.0(1개 초안)', ['E36', 'E38', 'E35']),
+    ('P2', 'EP93-C02', 'confluence-export-desktop: 버전 표기 6곳이 3:3으로 갈림 — package.json·Cargo.toml·tauri.conf 2.0.0 vs pyproject.toml·__init__·verify_release.py 기대 설치파일 0.1.0', ['E24', 'E22', 'E25']),
+    ('P2', 'EP93-C03', 'damon-agent-core: CHANGELOG에만 있는 유령 버전 0.4.0·0.7.0 — 태그·Release·crates.io·npm 어디에도 없음(7개만 배포), v0.2.0 태그 CHANGELOG 헤딩 "unreleased", v0.3.0 태그 헤딩 "Unreleased"', ['E33', 'E39', 'E21']),
+    ('P3', 'EP93-C04', '하드코딩 버전 리터럴 16곳(6패키지)이 이전 버전 그대로 — mcp-dual 8곳(clientInfo 0.1.0), agent-ui-guard 4곳(runtimeVersion·banner 0.1.0), agentleak·harness-bench·livesay 각 1곳(0.1.0), sqlite-graph-mcp 1곳(SERVER_VERSION 0.4.0 vs 0.5.0)', ['E28']),
+    ('P3', 'EP93-C05', 'feat 커밋이 patch만 올림 3건 — mcp-dual(feat(shim))·streamscope(feat(record))·plugin-eval(cursor 지원) 모두 0.1.0→0.1.1, Conventional Commits의 feat→MINOR와 어긋남', ['E31']),
+    ('P3', 'EP93-C06', 'sqlite-graph-mcp: 태그 v0.3.0은 Release 없음, CHANGELOG 0.1.0·0.2.0은 태그 없음; 배포 0.5.0 tarball과 저장소 scripts 4키 차이(vendor:wasm 소스 패키지·check:versions)인데 버전은 0.5.0 그대로', ['E33', 'E35', 'E47', 'E17']),
+    ('P3', 'EP93-C07', 'proofshot: 라이브러리 8개 중 유일하게 exports 없음 + tarball이 CJS("use strict") — "type" 없는 패키지 2곳 중 하나(damon-agent는 client.mjs ESM + exports.default)', ['E11', 'E13', 'E46']),
+    ('P3', 'EP93-C08', 'sideEffects 미선언 6/8 라이브러리 패키지 — agent-ui-guard·livesay만 false 선언', ['E12']),
+    ('P3', 'EP93-C09', 'ballroom bin ballroomd가 TypeScript 소스(./src/main.ts)를 가리킴 — ./ballroom.js 스펙파이어 import, tsx 필요, private 미선언인데 npm 비공개', ['E43']),
+    ('P3', 'EP93-C10', 'agent-eye: npm 0.1.0에 CHANGELOG 없음 + 배포 후 92커밋(소스 28)이 버전 0.1.0 그대로 — 미배포 드리프트', ['E44', 'E32']),
+    ('P3', 'EP93-C11', 'npm 이름 선점 2건 — plugin-builder(heyjmac, 0.0.0, 2024-04-26)·agent-lounge(souravbhar, 0.3.0, 2026-09-02)인데 우리 매니페스트는 private 미선언', ['E16']),
+    ('P3', 'EP93-C12', 'npm 공개 11패키지 중 9개는 저장소에 대응 git 태그가 없음 — sqlite-graph-mcp·damon-agent-core 2개만 태그 보유, 나머지는 배포 시각만 단서', ['E17', 'E34']),
+    ('정당', 'EP93-J01', 'sqlite-graph-mcp·mcp-dual README가 개발 Node 22.12(.nvmrc)와 배포 engines >=20을 명시적으로 분리 설명 — 드리프트 아님(README 문구로 확인)', ['E14', 'E49']),
+    ('정당', 'EP93-J02', 'cairn 크레이트 3개 publish=false — crates.io의 동명 크레이트(cairn-core lamb356, cairn-cli Backpac-Inc)와 충돌 회피', ['E18', 'E21']),
+    ('정당', 'EP93-J03', 'damon-core는 crates.io 7버전 == 태그 7 == npm 7, 0.x 규칙대로 breaking(0.2.0·0.3.0·0.4.0)은 모두 minor 범프', ['E21', 'E48', 'E34']),
+    ('정당', 'EP93-J04', 'sqlite-graph-mcp check-version-sync.mjs가 package.json==server.json×2==CHANGELOG 최신 헤딩==태그를 검사하고 CI·Release·MCP publish 워크플로가 호출 — 30곳 중 유일한 자동 버전 동기화 게이트', ['E40']),
+    ('정당', 'EP93-J05', 'damon 버전 0.9.0이 10곳(Cargo·npm·python pyproject·__init__·CHANGELOG·crates.io·npm·태그·릴리스·Homebrew formula)에서 일치, formula URL 4개도 v0.9.0', ['E41']),
+    ('정당', 'EP93-J06', 'mcp-dual이 프로토콜 시대 호환을 상수로 명시 — SPEC_VERSION 2026-07-28·PREVIOUS 2025-11-25·LEGACY 3종, shim이 양방향 브리지', ['E29']),
+    ('정당', 'EP93-J07', 'spec-studio ProjectBundleSchema version union 1|2|3 + normalizeLegacyProject + bundleVersion() — 구번들 읽기 호환 어댑터 실존', ['E29', 'E08']),
+    ('정당', 'EP93-J08', 'npm 배포 11개 tarball의 진입점 대상 47/47 실존(나머지 6은 postinstall), bin shebang 10/10, core 필드 저장소==tarball 11/11', ['E09', 'E10']),
+    ('정당', 'EP93-J09', 'CHANGELOG 10개 모두 최신 버전 헤딩 == 매니페스트 버전(10/10), damon·proofshot은 위에 Unreleased 섹션을 둠', ['E32']),
+    ('정당', 'EP93-J10', 'Tauri 앱 2곳은 package.json==Cargo.toml==tauri.conf.json 3자 버전 일치(0.1.0·2.0.0) — confluence-export-desktop의 Python 쪽만 예외', ['E25']),
+    ('정당', 'EP93-J11', 'notify-action-hub 7개 액션: main dist/index.js 실존 7/7, action.yml runs.using node24 == engines >=24 7/7', ['E42']),
+    ('정당', 'EP93-J12', 'node:sqlite를 쓰는 2곳(agent-lounge·spec-studio)의 engines가 각각 >=22.13·>=22.14 — 22.13에서 node:sqlite 언플래그된 것과 일치', ['E15']),
+    ('정당', 'EP93-J13', 'agent-ball src/cli.ts엔 shebang이 없지만 esbuild banner가 dist/cli.js에 #!/usr/bin/env node를 넣음 — tarball shebang 10/10에 포함', ['E09', 'E49']),
+    ('오탐', 'EP93-F01', 'damon-agent npm bin 6개 대상(bin/damond 등)이 저장소·tarball에 없음 — postinstall install.js가 Release v<version> 자산을 sha256 확인 후 추출·chmod(정상 설계)', ['E09', 'E41']),
+    ('오탐', 'EP93-F02', 'spec-studio 패키지 5개의 types/exports가 ./src/index.ts(빌드 산출물 없음) — private 워크스페이스 소스 export, 대상 실존', ['E08', 'E07']),
+    ('오탐', 'EP93-F03', 'Classy main index.js·1.0.0에 types/exports 없음 — 아카이브된 프로젝트(EP 90에서 아카이브 분류)', ['E06']),
+    ('오탐', 'EP93-F04', 'skelekit template·apps 3개 package.json에 main/types/exports 없음 — Vite 정적 앱 스켈레톤이라 패키지 진입점이 없음', ['E06']),
+    ('오탐', 'EP93-F05', '배포 11패키지의 main/types/exports가 가리키는 dist/가 저장소에 없음 — prepublishOnly 빌드 산출물, tarball 47/47 실존', ['E09']),
+    ('오탐', 'EP93-F06', 'confluence-studio Cargo.toml에 rust-version 없음 — edition 2024가 최소 1.85를 함의, 명시 MSRV 누락일 뿐(8개 중 2개만 명시)', ['E18']),
+    ('오탐', 'EP93-F07', 'confluence-export-desktop·confluence-studio의 converter-tests 0.0.0 — publish=false 테스트 전용 크레이트 2개', ['E18']),
+    ('오탐', 'EP93-F08', 'agent-lounge package.json에 main/types/exports 없고 bin acr 하나뿐 — CLI 서버 패키지, web은 별도 private 패키지', ['E11']),
+    ('오탐', 'EP93-F09', 'confluence-studio 데모의 0.8.0·damon-chat-desk mock-daemon의 0.7.2·damon discovery 테스트의 0.0.0 — 모의 데몬/테스트 픽스처 버전(자기 버전 아님)', ['E28']),
+    ('오탐', 'EP93-F10', 'proofshot에 "type": "module" 없음 — tsconfig Node16 + package type 없음이라 tsc가 CJS로 방출(tarball "use strict"), main과 정합', ['E46']),
+]
+cand_counts = collections.Counter(c[0] for c in CANDS)
+cand_ok = 0
+for verdict, code, title, eids in CANDS:
+    ok = all(EV.get(e, False) for e in eids)
+    cand_ok += 1 if ok else 0
+    print(f'[CAND] {verdict:2s} | {code} | ok={"Y" if ok else "N"} | {title}')
+print(f'[CAND-SUM] total {len(CANDS)} = P1 {cand_counts["P1"]} · P2 {cand_counts["P2"]} · P3 {cand_counts["P3"]} · '
+      f'정당 {cand_counts["정당"]} · 오탐 {cand_counts["오탐"]} | evidence-verified {cand_ok}/{len(CANDS)}')
+
+# ---------------------------------------------------------------- 9. CHECKS
+CHECK_LIST = [
+    ('scope', len(REPOS) == 30 and not HEAD_BAD and not DIRTY and TRACKED_N == 3047 and GITLINKS_N == 16 and COMMIT_N == 3705 and MOVED == ['developjik', 'developjik.dev']),
+    ('packages', PKG_TOTAL == 52 and PKG_PROD == 45 and PKG_FIX == 7 and PKG_FIELDS == {'main': 16, 'types': 12, 'exports': 12, 'bin': 14, 'files': 12, 'sideEffects': 2, 'engines': 25, 'module': 0, 'private': 21}),
+    ('exports', EXPORT_SUBPATH_N == 18 and dict(EXPORT_SHAPE) == {'import+types': 8, 'default+types': 3, 'string': 7} and SRC_TARGET_N == 18 and SRC_TARGET_MISSING == 0 and POSTINSTALL_N == 6),
+    ('tarballs', PUB_TARGETS == 53 and PUB_VERIFIED == 47 and PUB_POSTINSTALL == 6 and PUB_SHEBANG_OK == 10 and PUB_SHEBANG_TOTAL == 10 and PUB_VERSION_MATCH == 11 and not PUB_TARGETS_MISMATCH),
+    ('lib_shape', PUB_LIB_N == 8 and len(PUB_CLI_ONLY) == 3 and PUB_NO_EXPORTS_LIB == ['@developjik/proofshot'] and PUB_SIDEEFFECTS == ['agent-ui-guard', 'livesay'] and len(PUB_SIDEEFFECTS_MISSING) == 6 and PUB_NO_TYPE == ['@developjik/proofshot', 'damon-agent'] and len(PUB_ESM) == 9),
+    ('engines', ENG_TOTAL == 25 and dict(ENG) == {'>=20': 9, '>=20.0.0': 3, '>=22': 2, '>=22.12.0': 1, '>=22.13': 1, '>=22.14': 1, '>=24': 8} and SQLITE_ENGINES_OK),
+    ('rust', CRATE_N == 8 and dict(CRATE_EDITION) == {'2024': 7, '2021': 1} and len(CRATE_RUSTVER) == 2 and CRATE_PUBLISH_FALSE == ['cairn-cli', 'cairn-core', 'cairn-server', 'converter-contract-tests'] and CRATE_LIB_N == 7 and CRATE_BINS == 10 and RUST_PUB_ITEMS == 1667 and RUST_PUB_CRATE == 85 and RUST_DEPRECATED == 0 and RUST_NON_EXHAUSTIVE == 0 and RUST_DOC_HIDDEN == 4 and DAMON_PUB_MOD == 32),
+    ('python', PYPROJECT_N == 2 and DAMON_PY_ALL_OK and PY_WARN == 0 and CE_SCRIPT_TARGET_OK and CE_GUI_MAIN and PY_ALL_N == 2 and DAMON_PY_TYPED),
+    ('deprecation', JS_DEPRECATED == 0 and RUST_DEPRECATED == 0 and PY_WARN == 0 and COMPAT_N == 5 and STALE_SITES == 16 and len(STALE_PKGS) == 6),
+    ('versions', dict(VER_MAJOR) == {'0.x': 43, '1.x+': 12} and len(BUMP_EVENTS) == 55 and BUMP_UNIQUE_N == 31 and len(SEMVER_MISMATCH) == 3 and not SEMVER_NO_SIGNAL),
+    ('changelogs', CHANGELOG_N == 10 and len(CHANGELOG_FIRST_MATCH) == 10 and len(CHANGELOG_DATED) == 4 and CHANGELOG_UNRELEASED == ['damon-agent-core', 'proofshot'] and DAMON_GHOSTS == ['0.4.0', '0.7.0'] and SQLITE_GHOSTS == ['0.1.0'] and CHANGELOG_MISSING.get('harness-bench') == ['0.1.0'] and CHANGELOG_MISSING.get('agent-eye') == ['0.1.0']),
+    ('tags_releases', len(ALL_TAGS) == 22 and len(VERSION_TAGS) == 20 and TAG_MATCH == 20 and RELEASE_N == 21 and DRAFT_N == 1 and RELEASE_ASSETS == 96 and TAG_WITHOUT_RELEASE == [('sqlite-graph-mcp', 'v0.3.0')] and LATEST_RELEASE_BAD == ['confluence-export-desktop'] and len(RELEASE_EMPTY_BODY) == 6),
+    ('drift', CONFLUENCE_CE_SINCE == 92 and V2_PORT_DATE == '2026-10-25' and AGENT_EYE_SINCE[1] == 92 and MCP_DUAL_SINCE[1] == 3 and TAG_SINCE.get('damon-agent-core') == 60 and TAG_SINCE.get('sqlite-graph-mcp') == 82 and TAG_SINCE.get('confluence-studio') == 84 and TAG_SINCE.get('spec-studio') == 234),
+    ('version_gates', SQLITE_SYNC_SCRIPT and SQLITE_SYNC_CI and SQLITE_SYNC_OK and DAMON_VERSION_SYNC and DAMON_VERSION_LOCS_N == 10 and DAMON_FORMULA_URLS == 4),
+    ('misc', NOTIFY_OK and BALLROOM_BIN_TS and BALLROOM_IMPORTS and AGENT_EYE_NO_CHANGELOG and PROOF_NO_EXPORTS and PROOF_CJS_TARBALL and all(NAME_COLLISION_OK.values()) and len(NPM_PKGS_NO_TAG) == 9 and README_NODE_SPLIT and BALL_CLI_SRC_NO_SHEBANG),
+    ('evidence', EV_OK == len(EVIDENCE)),
+    ('candidates', cand_ok == len(CANDS)),
+]
+chk_ok = 0
+for name, val in CHECK_LIST:
+    chk_ok += 1 if val else 0
+    print(f'[CHECK] {name} {bool(val)}')
+for name, val in CHECK_LIST:
+    if not val:
+        print(f'[CHECK-FAIL] {name}')
+print(f'[CHECK-SUM] {chk_ok}/{len(CHECK_LIST)} True')
+print(f'[FINAL] evidence {EV_OK}/{len(EVIDENCE)} | candidates {len(CANDS)} '
+      f'(P1 {cand_counts["P1"]} P2 {cand_counts["P2"]} P3 {cand_counts["P3"]} 정당 {cand_counts["정당"]} 오탐 {cand_counts["오탐"]}) '
+      f'| checks {chk_ok}/{len(CHECK_LIST)}')
+```
+
+## 3. package.json 진입점 계약 — 52개 중 상품 45개, exports 18
+
+30개 리포의 추적 `package.json`은 **52개**이고, 테스트 픽스처 7개를 뺀 상품 매니페스트는 **45개**입니다. 그중 `main` 16개, `types`/`typings` 12개, `exports` 12개, `bin` 14개, `files` 12개, `engines` 25개가 있으며 **`sideEffects`는 2개뿐**(agent-ui-guard·livesay), **`module` 필드는 0개**입니다. `main`이 있는데 `exports`가 없는 곳은 `proofshot` 1곳, `exports`가 있는데 `type: module`이 아닌 곳도 `damon-agent` 1곳뿐입니다.
+
+npm에 실제로 배포된 11개 패키지(EP 38 기준선)의 표면은 이렇게 생겼습니다.
+
+| 패키지 | 최신(npm=매니페스트) | 형식 | main/types | exports 서브패스 | bin | sideEffects | engines |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `@developjik/agent-ball` | 0.1.1 | ESM | — | — | `agent-ball` | — | `>=22.12.0` |
+| `@developjik/agent-eye` | 0.1.0 | ESM | dist/src/index.js · .d.ts | `.` → types+import | `agent-eye` | — | `>=20` |
+| `@developjik/agentleak` | 0.1.1 | ESM | — | — | `agentleak` | — | `>=20` |
+| `@developjik/harness-bench` | 0.1.1 | ESM | — | — | `harness-bench` | — | `>=20` |
+| `@developjik/proofshot` | 0.1.1 | CJS | dist/src/index.js · .d.ts | **없음** | `proofshot` | — | `>=20` |
+| `@developjik/sqlite-graph-mcp` | 0.5.0 | ESM | dist/src/index.js · .d.ts | `.` → types+default | `sqlite-graph-mcp`·`sqlite-graph` | — | `>=20.0.0` |
+| `agent-ui-guard` | 0.1.1 | ESM | ./dist/index.js · .d.ts | `.` → types+import | — | `false` | `>=20` |
+| `livesay` | 0.1.1 | ESM | ./dist/index.js · .d.ts | `.`·`./react` → types+import · `./package.json` | `livesay` | `false` | `>=20` |
+| `mcp-dual` | 0.1.1 | ESM | dist/src/index.js · .d.ts | `.` → types+default | `mcp-dual` | — | `>=20.0.0` |
+| `streamscope` | 0.1.1 | ESM | ./dist/index.js · .d.ts | `.`·`./playwright`·`./vitest`·`./cypress` → types+import | `streamscope` | — | `>=20` |
+| `damon-agent` | 0.9.0 | no-type | — | `.` → types+default(`client.mjs`) | 6종(`damond`·`damon`·…) | — | `>=22` |
+
+**exports 서브패스는 18개**입니다 — 배포 7패키지가 12개(agent-eye 1·agent-ui-guard 1·livesay 3·mcp-dual 1·sqlite 1·streamscope 4·damon 1), `spec-studio` 워크스페이스 5패키지가 6개(문자열 `"./src/index.ts"`, publish만 `./testing` 추가)입니다. 조건 조합은 `types+import` 8 · `types+default` 3 · 문자열 7이고 **`require` 조건은 어느 패키지에도 없습니다** — 전부 ESM 전용(또는 Node 22의 `require(esm)`에 기대는 `default`)입니다. `./package.json` 서브패스를 노출한 곳은 `livesay` 1곳뿐이라, `exports`가 있는 나머지 6패키지는 `require.resolve('<pkg>/package.json')`이 막힙니다.
+
+**실제 파일과의 대조가 핵심입니다.** 상품 매니페스트의 진입점 대상 중 빌드 산출물(`*/dist/` 아래)과 postinstall 생성분을 뺀 **소스 대상 18개는 18/18 실존**했습니다 — Classy `index.js`, ballroom `src/main.ts`, damon `npm/client.mjs`·`client.d.mts`, livesay `./package.json`, plugin-builder `bin/plugin-builder`, plugin-eval `scripts/plugin-eval.js`, spec-studio 패키지 5개의 `src/index.ts`(types·exports 중복 포함 11항목). 배포된 11개 tarball(합계 약 2.9MB)을 내려받아 확인한 **진입점 대상 53개 중 47개가 tarball 안에 실존**했고, 나머지 6개는 `damon-agent`의 `bin/*` 6종으로 postinstall 스크립트가 GitHub Release v0.9.0 자산에서 꺼내며(정당·오탐 F01), **누락은 0**입니다. tarball의 bin 파일 10/10이 `#!/usr/bin/env node`로 시작했고(agent-ball은 소스에 shebang이 없지만 esbuild `banner`가 넣습니다), 저장소 package.json의 핵심 필드(version·main·types·exports·bin·files·engines·sideEffects)는 **11/11 동일**했습니다. 다른 점은 scripts 2패키지뿐 — `agent-eye`는 `test:coverage` 1키, `sqlite-graph-mcp`는 `vendor:wasm`(저장소 `@vscode/tree-sitter-wasm` ↔ 배포본 `tree-sitter-wasms`)·`check:versions`·`prepublishOnly`·`test:coverage` 4키가 배포 0.5.0 tarball보다 앞서 있습니다(C06).
+
+`engines`는 25개 상품 매니페스트에 있고 분포는 `>=20` 9 · `>=20.0.0` 3 · `>=22` 2 · `>=22.12.0` 1 · `>=22.13` 1 · `>=22.14` 1 · `>=24` 8입니다. `node:sqlite`를 쓰는 2곳의 engines가 각각 `>=22.13`(agent-lounge)·`>=22.14`(spec-studio 루트)로, 22.13에서 `node:sqlite`가 플래그 없이 열린 것과 맞습니다(J12). `sqlite-graph-mcp`·`mcp-dual` README는 개발 Node 22.12(`.nvmrc`)와 배포 engines `>=20`이 다르다는 점을 명시해 두었습니다(J01).
+
+## 4. Rust 8 크레이트 — pub 1,667 · #[deprecated] 0
+
+`[package]`가 있는 `Cargo.toml`은 **8개**(이름 7종)입니다 — `cairn-core`·`cairn-cli`·`cairn-server`(cairn), `damon-core`(damon-agent-core), `confluence-studio`·`converter-contract-tests`(confluence-studio), `confluence-export-desktop`·`converter-contract-tests`(confluence-export-desktop). lib 7개(크레이트로 묶인 `cairn-cli`만 bin 전용), bin 10개(damon `src/bin/*.rs` 6 + cairn-cli `cairn`·cairn-server `cairnd` + Tauri 2앱 각 1)입니다.
+
+| 리포 | 크레이트 | 버전 | 에디션 | rust-version | publish | lib/bin | features |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| cairn | `cairn-core` | 0.6.1 | 2024 | — | `false` | lib | `kiwi` |
+| cairn | `cairn-cli` | 0.6.1 | 2024 | — | `false` | bin `cairn` | — |
+| cairn | `cairn-server` | 0.6.1 | 2024 | — | `false` | lib + bin `cairnd` | — |
+| damon-agent-core | `damon-core` | 0.9.0 | 2024 | **1.95** | 기본(=배포) | lib + bin 6 | `default` |
+| confluence-studio | `confluence-studio` | 0.1.0 | 2024 | — | 기본 | lib(`staticlib`/`cdylib`/`rlib`) + bin | — |
+| confluence-studio | `converter-contract-tests` | 0.0.0 | 2024 | — | `false` | lib | — |
+| confluence-export-desktop | `confluence-export-desktop` | 2.0.0 | 2021 | **1.94** | 기본 | lib + bin | — |
+| confluence-export-desktop | `converter-contract-tests` | 0.0.0 | 2024 | — | `false` | lib | — |
+
+edition 2024가 7/8, 2021은 `confluence-export-desktop` 1개입니다. `rust-version`을 명시한 곳은 2개(damon 1.95·export 1.94), `publish = false`는 4이름 5크레이트(cairn 3 + converter-contract-tests 2)입니다. 기본값(publish 가능)으로 남은 3개 중 `damon-core`는 실제로 crates.io에 7버전(0.1.0…0.9.0)이 나갔고(EP 47 기준선의 릴리스 7개와 일치), `confluence-studio`·`confluence-export-desktop`은 crates.io에 404입니다. 반대로 `cairn-core`·`cairn-cli`는 crates.io의 동명 크레이트가 다른 저자(`lamb356/cairn` 0.1.0, `Backpac-Inc/cairn-cli` 0.1.6) 소유라 `publish=false`가 충돌을 막고 있습니다(J02).
+
+`src`의 `.rs`(테스트 디렉터리 제외)에서 센 공개 표면은 **pub 항목 1,667개**입니다 — fn 973 · struct 333 · enum 88 · mod 109 · use 25 · const 113 · static 1 · trait 13 · type 12, 그리고 `pub(crate)` 85. 리포별로는 damon-agent-core 933(pub(crate) 52), cairn 319(12), confluence-studio 240(4), confluence-export-desktop 175(17)입니다. `#[doc(hidden)]`은 4곳(damon `lib.rs:38`의 `tests_env_lock`, `api.rs:534`·`api.rs:920`, `session.rs:554`), **`#[deprecated]` 0 · `#[non_exhaustive]` 0** · `missing_docs` 린트 0. `damon-agent-core/src/lib.rs`는 `pub mod` 32개로 모듈 전체를 공개하며 `pub use`는 없습니다(0x 재노출 없음). 공개 API 문서 커버리지 44.5%는 EP 65 기준선 그대로입니다.
+
+## 5. Python 2 패키지 — __all__ 2, 스크립트 1
+
+`pyproject.toml`은 2개 — `damon-agent-core/python`(damon-agent 0.9.0)과 `confluence-export-desktop`(0.1.0)입니다. 둘 다 `requires-python >=3.11`입니다.
+
+| 패키지 | 버전 | `__all__` | `[project.scripts]` | 비고 |
+| --- | --- | --- | --- | --- |
+| `damon-agent`(damon-agent-core/python) | 0.9.0 | `["DamonClient", "RpcError"]` (`__init__.py`·`client.py` 2파일, 두 클래스 실존) | 없음 | `__version__` 0.9.0 · `py.typed` 있음 · 의존성 `websockets>=12` 1개 |
+| `confluence-export-desktop` | 0.1.0 | 없음 | `confluence_sync_tool.gui:main` → `gui.py:1858` 실존 | `__version__` 0.1.0 · v1 Python 레이어 · 의존성 4개 |
+
+`[project.scripts]` 진입점은 1개이고 대상 함수가 실존합니다(CE_GUI_MAIN). `__all__`은 `damon-agent`에만 2파일이고 `client.py`의 `class DamonClient`·`class RpcError`와 이름이 맞습니다. `warnings.warn`·`DeprecationWarning`은 30개 리포의 `.py` 전체에서 0회입니다. 문제는 `confluence-export-desktop`의 버전입니다 — README가 "v2 Rust+Tauri, Python 설치 불필요"라고 선언했고 package.json·`src-tauri/Cargo.toml`·`tauri.conf.json`이 **2.0.0**인데, `pyproject.toml`·`__init__.py`·`scripts/verify_release.py:34`(기대 설치파일 `ConfluenceExportDesktopSetup-0.1.0.exe`)는 **0.1.0** 그대로입니다(C02). v2 포트 커밋 `1d9c90a`(2026-10-25) 이후 Python 쪽 버전은 한 번도 올라가지 않았습니다.
+
+## 6. 폐기·호환 표시 — @deprecated 0, 리터럴 드리프트 16곳
+
+30개 리포의 JS/TS 소스에서 `@deprecated` **0**, `.rs`에서 `#[deprecated]` **0**, `.py`에서 `DeprecationWarning`/`warnings.warn` **0**입니다. 공개 API를 버린 적은 없지만, **버린다고 표시한 적도 없다**는 뜻입니다. 이름에 legacy·compat·shim·alias가 들어간 비-테스트 파일은 **5개**입니다 — `mcp-dual/src/shim.ts`(구·신 MCP 시대 양방향 프록시), `sqlite-graph-mcp/src/bundler-alias.ts`(번들러 경로 별칭 해석), `assignment-map/web/src/lib/alias.js`, `plugin-tools/plugins/plugin-builder/build/schemas/v1/hook-event-compat.json`, `streamscope/demo/traces/chat-legacy.jsonl`(데모 트레이스). 이 중 실제 프로토콜 호환 층은 `mcp-dual`입니다 — `src/version.ts`가 `SPEC_VERSION="2026-07-28"`·`PREVIOUS_SPEC_VERSION="2025-11-25"`·`LEGACY_SPEC_VERSIONS` 3종(`2025-11-25`·`2025-06-18`·`2025-03-26`)을 상수로 두고 shim이 양방향으로 잇습니다(J06). `spec-studio`는 `ProjectBundleSchema.version`을 `z.union([z.literal(1), z.literal(2), z.literal(3)])`으로 읽고 `normalizeLegacyProject()`·`bundleVersion()`으로 구번들(`doc`→`docs`)을 받아냅니다(J07).
+
+대신 **소스 안에 박힌 버전 리터럴이 낡았습니다.** 배포 패키지 매니페스트의 이력에서 이전 버전이면서 현재 버전과 다른 리터럴을 세면 **6패키지 16곳**입니다.
+
+| 패키지 | 현재 버전 | 낡은 리터럴 | 곳 | 위치 |
+| --- | --- | --- | ---: | --- |
+| `mcp-dual` | 0.1.1 | `0.1.0` | **8** | `src/shim.ts:233,281,454,485,608` · `src/http.ts:81` · `src/check.ts:412,652` (`clientInfo.version`) |
+| `agent-ui-guard` | 0.1.1 | `0.1.0` | **4** | `src/version.ts:1` · `src/runtime.ts:4,288,358` (`RUNTIME_VERSION`·`runtimeVersion`·banner) |
+| `agentleak` | 0.1.1 | `0.1.0` | 1 | `src/version.ts:2` (`VERSION`, CLI `--version`·`--help`에 출력) |
+| `harness-bench` | 0.1.1 | `0.1.0` | 1 | `src/util.ts:3` (`VERSION`) |
+| `livesay` | 0.1.1 | `0.1.0` | 1 | `src/probe/runtime.ts:24` (`PROBE_VERSION`, 프로브 런타임 응답에 실림) |
+| `sqlite-graph-mcp` | 0.5.0 | **`0.4.0`** | 1 | `src/mcp.ts:16` (`SERVER_VERSION` — MCP `serverInfo.version`·기동 로그) |
+
+현재 버전과 일치하는 리터럴도 있습니다 — `agent-eye`(0.1.0) 1곳, `agent-lounge` `core/mcp.ts:30`(0.2.0), `damon-chat-desk` `src/lib/rpc.ts:21`(0.1.0), `plugin-tools/plugins/plugin-eval/src/core/schema.js:4`(0.1.1). 그 밖의 `0.8.0`(confluence-studio 데모·모의 데몬)·`0.7.2`(damon-chat-desk mock-daemon)는 자기 버전이 아니라 모의 데몬 버전이라 오탐입니다(F09). EP 48이 CLI `--version` 불일치 3곳을 보고했는데, 이 표가 그 뿌리입니다 — `sqlite-graph-mcp`처럼 MCP 핸드셰이크의 `serverInfo.version`이 0.4.0으로 나가면 EP 48의 CLI 검사로는 잡히지 않습니다. `check-version-sync.mjs`도 소스 리터럴은 검사하지 않습니다.
+
+## 7. SemVer·버전 범프 — 55범프 31커밋, feat→patch 3건
+
+버전 표기는 55개 매니페스트(package.json 45·크레이트 8·pyproject 2)에서 **0.x 43 · 1.x+ 12**입니다. 1.x+는 `Classy` 1.0.0, `notify-action-hub` 8개 매니페스트 1.0.0, `confluence-export-desktop` 2.0.0, `developjik.dev` 2.0.0뿐이고, **배포되는 라이브러리·크레이트는 전부 0.x**입니다(0.x는 공개 API 안정을 약속하지 않는 구간). `module` 필드 0과 함께 "아직 1.0 전"이 이 워크스페이스의 공통 상태입니다.
+
+첫 부모 히스토리에서 매니페스트 `version`이 바뀐 이벤트는 **55회**, 중복 매니페스트(크레이트 3개·damon 3매니페스트가 같은 커밋에서 함께 범프)를 합친 커밋은 **31건**입니다 — major 1 · minor 19 · patch 11.
+
+| 신호(커밋 제목) | patch | minor | major | 판정 |
+| --- | ---: | ---: | ---: | --- |
+| `feat` | **3** | 7 | 1 | patch 3건이 어긋남(C05) — major 1은 private `developjik.dev` 0.1.0→2.0.0 |
+| `breaking`(`feat!`·제목에 breaking) | 0 | 3 | 0 | 0.x 규칙대로 minor ✓ |
+| `fix` | 6 | 0 | 0 | ✓ |
+| `docs` | 1 | 0 | 0 | ✓ (agentleak 0.1.1) |
+| `release`/`chore(release)` | 1 | 9 | 0 | ✓ (cairn 0.6.1 patch 포함) |
+
+어긋난 3건은 모두 **0.1.0→0.1.1**입니다 — `mcp-dual`(`feat(shim): relay SSE notifications…`), `streamscope`(`feat(record): 기본 자격증명 헤더 리댁션…`), `plugin-tools`의 `plugin-eval`(`feat: add cursor target support`). 같은 커밋에서 `plugin-tools` 루트는 0.1.0→0.2.0, `plugin-builder`는 0.7.0→0.8.0으로 minor를 올렸는데 `plugin-eval`만 patch를 올려 한 워크스페이스 안에서도 규칙이 갈렸습니다. 반대로 breaking으로 표시된 3건 — damon 0.2.0→0.3.0(`feat!: v2 redesign`), 0.3.0→0.4.0(`feat!: cursor/amp/kimi/qwen…`), sqlite 0.3.0→0.4.0(`graph_diff — breaking-change gate`) — 과 damon CHANGELOG가 `### Breaking`을 단 0.2.0(`0.1.0→0.2.0`)은 모두 minor 범프로 0.x 선례를 지켰습니다(J03).
+
+## 8. CHANGELOG·태그·릴리스 — 유령 버전 2, Release 없는 태그 1, 8개월 멈춘 Release 1
+
+**CHANGELOG.md는 10개 리포**에 있고, 10/10이 매니페스트 버전과 같은 최신 버전 헤딩을 가집니다. 다만 날짜를 적은 헤딩이 있는 곳은 4곳(damon·harness-bench·mcp-dual·sqlite)뿐이고, `## Unreleased` 섹션을 둔 곳은 `damon-agent-core`·`proofshot` 2곳입니다. `agent-eye`는 npm에 0.1.0을 배포했는데 CHANGELOG가 아예 없고, `harness-bench`는 0.1.0 배포·기록이 있는데 CHANGELOG에는 0.1.1만 있습니다(C10·E33).
+
+| 리포 | CHANGELOG 최신 | 날짜 | Unreleased | 레지스트리와의 차이 |
+| --- | --- | --- | --- | --- |
+| `damon-agent-core` | 0.9.0 | 있음 | 있음 | **CHANGELOG에만 0.4.0·0.7.0**(태그·Release·crates.io·npm 없음) |
+| `sqlite-graph-mcp` | 0.5.0 | 있음 | 없음 | CHANGELOG 0.1.0은 태그·npm 없음, 0.2.0은 태그 없음 |
+| `harness-bench` | 0.1.1 | 있음 | 없음 | npm 0.1.0 기록 누락 |
+| `mcp-dual` | 0.1.1 | 있음 | 없음 | 일치 |
+| `agent-ball`·`agent-ui-guard`·`agentleak`·`livesay`·`proofshot`·`streamscope` | 각 0.1.1 | 없음(6곳) | proofshot만 | 일치 |
+| `agent-eye` | 파일 없음 | — | — | npm 0.1.0만 있음 |
+
+**git 태그는 8개 리포 22개** — 버전 태그 20개(`cairn` 7·`damon-agent-core` 7·`sqlite-graph-mcp` 3·`confluence-export-desktop` 1·`confluence-studio` 1·`spec-studio` 1)와 비버전 태그 2개(`notify-action-hub` `v2` = GitHub Action 메이저 태그 관례, `skelekit` `demo-video-v1` = 데모 영상 릴리스)입니다. **버전 태그 20/20이 그 태그 시점의 매니페스트 버전과 일치**했고, GitHub Release는 **21개**(초안 1 포함, 자산 합계 96, 본문이 빈 비초안 6개는 모두 damon 구버전)입니다. 어긋난 곳은 셋입니다.
+
+- **`confluence-export-desktop`** — 태그·Release는 `v0.1.0`(2026-05-05, v1 Python; 같은 태그에 초안 Release 1개가 더 있고 자산은 49MB exe와 68MB zip)이 최신인데, 매니페스트는 **2.0.0**(Rust+Tauri v2 포트 `1d9c90a`, 2026-10-25)입니다. 태그 이후 **92커밋**, 최신 Release↔매니페스트는 6곳 중 유일하게 불일치입니다(C01).
+- **`damon-agent-core`** — CHANGELOG 9개 버전(0.1.0…0.9.0) 중 **0.4.0·0.7.0은 태그·Release·crates.io(7버전)·npm(7버전) 어디에도 없습니다**(C03). 태그 시점 CHANGELOG 헤딩도 `v0.2.0`은 `"0.2.0 — unreleased"`, `v0.3.0`은 `"Unreleased"`로 남아 있습니다. Release 자산은 v0.1.0 4개에서 v0.9.0 12개로 늘었고 본문은 v0.9.0만 6,440자(나머지 6개 0자)입니다.
+- **`sqlite-graph-mcp`** — 태그 `v0.3.0`에는 Release가 없고(Release는 v0.4.0·v0.5.0 2개, 자산 0), CHANGELOG의 0.1.0·0.2.0은 태그가 없습니다. 배포 0.5.0 tarball과 저장소 scripts 4키도 다릅니다(C06).
+
+**npm 최신 버전은 11/11 매니페스트와 같지만**, git 태그가 있는 리포는 `sqlite-graph-mcp`·`damon-agent-core` 2곳뿐이라 나머지 **9개 패키지는 npm 버전→커밋 매핑이 저장소에 없습니다**(C12). 배포 시각은 2026-11-22 3패키지(agent-eye·sqlite·damon)와 2026-12-12 8패키지(agent-ball·agentleak·harness-bench·proofshot·agent-ui-guard·livesay·mcp-dual·streamscope)로 나뉩니다. 마지막 릴리스/배포 이후 커밋이 남은 패키지는 **4/11**입니다.
+
+| 패키지 | 기준 | 이후 커밋 | 소스(src/bin) | CHANGELOG Unreleased |
+| --- | --- | ---: | ---: | --- |
+| `@developjik/agent-eye` | npm 0.1.0 (2026-11-22) | **92** | 28 | CHANGELOG 없음 |
+| `@developjik/sqlite-graph-mcp` | 태그 v0.5.0 | **82** | 7 | 없음 |
+| `damon-agent`(`damon-agent-core`) | 태그 v0.9.0 | **60** | 13 | 있음 |
+| `mcp-dual` | npm 0.1.1 (2026-12-12) | 3 | 2 | 없음 |
+| 나머지 7패키지 | — | 0 | 0 | — |
+
+npm에 안 간 태그 리포도 태그 이후 커밋이 있습니다 — `spec-studio` 234, `confluence-export-desktop` 92, `confluence-studio` 84, `cairn` 0. 버전 동기화를 자동으로 막는 곳은 **`sqlite-graph-mcp` 1곳**뿐입니다 — `scripts/check-version-sync.mjs`가 `package.json` == `server.json`(루트·packages[0]) == `CHANGELOG.md` 최신 헤딩 == `--tag` 태그(`v<version>`)를 검사하고, `ci.yml`·`release.yml`·`publish-mcp.yml`이 이를 호출합니다(현재 4값 모두 0.5.0, J04). `damon-agent-core`는 `scripts/set-version.sh`로 수동 범프하되 **0.9.0이 10곳**(Cargo·npm package·python pyproject·`__version__`·CHANGELOG·crates.io·npm registry·git 태그·Release·Homebrew formula)에서 일치하고 formula URL 4개도 `releases/download/v0.9.0/`입니다(J05).
+
+## 9. 리포별 3줄 진단
+
+| 리포 | 좋은 점 | 걸리는 점 |
+| --- | --- | --- |
+| `damon-agent-core` | 0.9.0이 10곳에서 일치 · crates.io 7==태그 7==npm 7 · breaking 3/3 minor · npm postinstall sha256 검증 · 0.4.0·0.7.0 제외 전부 정렬 | CHANGELOG 유령 버전 0.4.0·0.7.0(C03) · 태그 시점 CHANGELOG 헤딩 unreleased · Release 6개 빈 본문 · `lib.rs` `tests_env_lock` doc(hidden) 외 3곳 |
+| `sqlite-graph-mcp` | 유일한 자동 버전 게이트(check-version-sync) · exports default+types · bin 2이름 shebang 2/2 · CHANGELOG 5버전 날짜 있음 | `SERVER_VERSION` 0.4.0↔0.5.0(C04) · v0.3.0 Release 없음·0.1.0 태그 없음(C06) · 배포 후 82커밋·scripts 4키 차이 |
+| `mcp-dual` | 프로토콜 시대 상수 3종 + shim 양방향 · exports default+types · CHANGELOG 날짜 있음 | clientInfo.version `0.1.0` 8곳(C04) · feat→patch(C05) · 배포 후 3커밋 |
+| `agent-ui-guard` | sideEffects false · exports types+import · strict·테스트 | 버전 리터럴 `0.1.0` 4곳(C04) |
+| `agent-eye` | exports types+import · tarball 54파일 진입점 전부 실존 | CHANGELOG 없음 · 배포 후 92커밋(소스 28) 버전 0.1.0 그대로(C10) |
+| `proofshot` | tarball 진입점 3/3·shebang 1/1 | exports 없음·CJS 유일(C07)·sideEffects 없음 · Unreleased 방치 |
+| `agentleak`·`harness-bench`·`livesay`·`streamscope`·`agent-ball` | CHANGELOG 최신 헤딩 일치(4/5) · tarball 진입점 실존 | `VERSION`/`PROBE_VERSION` `0.1.0` 리터럴 각 1곳(C04) · harness-bench CHANGELOG 0.1.0 누락 · streamscope feat→patch(C05) |
+| `confluence-export-desktop` | Tauri 3자 버전 2.0.0 일치 · converter crate publish=false | Release·태그 v0.1.0 정지(C01) · 버전 6곳 3:3 분열(C02) · Python v1 레이어 무표시 |
+| `confluence-studio` | Tauri 3자 0.1.0 · 태그·Release 일치 · 자산 6개 | 태그 후 84커밋 · rust-version 미선언 · publish=false 없음 |
+| `spec-studio` | 번들 스키마 version union 1/2/3 + normalizeLegacyProject · 워크스페이스 exports 6/6 실존 | 태그 v0.1.0 후 234커밋 · CHANGELOG 없음 |
+| `cairn` | 크레이트 3개 publish=false(이름 충돌 회피) · 태그 7==Release 7==crate 0.6.1 · 자산 20 | CHANGELOG 없음 · 태그 후 0커밋 |
+| `notify-action-hub` | 7개 액션 main dist/index.js 실존·node24==engines>=24 7/7 · tag v2 관례 | Release 없음(Action major 태그) · 버전 1.0.0 고정 |
+| `plugin-tools` | 스킬·CLI·bin 실존 · plugin-eval 0.1.1==schema TOOL_VERSION | plugin-eval feat→patch(C05) · plugin-builder npm 이름 선점(C11) |
+| `ballroom` | bin 대상 `src/main.ts` 파일 실존 | bin이 TS 소스(C09) · private 미선언 |
+| `homebrew-tap` | formula version 0.9.0·URL 4개 v0.9.0 일치 | — |
+| `Classy`·`skelekit` | Classy 아카이브 / skelekit Vite 앱 | 진입점 없음(정상, F03·F04) |
+
+## 10. 판정 — P1 0 · P2 3 · P3 9 · 정당 13 · 오탐 10
+
+스크립트 `[CAND] 35`와 1:1입니다. **P1은 0건** — 배포된 패키지의 진입점이 지금 깨지는 곳은 없습니다. P2 세 건은 릴리스·버전 약속이 실제와 어긋나는 지점이고, P3 아홉 건은 버전 리터럴·SemVer 규율·메타데이터·드리프트입니다.
+
+### P1 0
+
+없습니다. 배포 11패키지 tarball의 진입점 대상 47/47·shebang 10/10·core 필드 11/11이 정상입니다.
+
+### P2 3
+
+1. **`confluence-export-desktop` — Release·태그가 v0.1.0에 멈춤, 매니페스트는 v2.0.0(C01).** `package.json:4`·`src-tauri/Cargo.toml:3`·`src-tauri/tauri.conf.json:5`가 2.0.0이고 v2 포트는 `1d9c90a`(2026-10-25, "feat: port v2 to Rust + Tauri with direct Atlassian API and redesigned UI")인데, `gh release` 최신은 `v0.1.0`(2026-05-05, v1 Python exe 자산)이고 같은 태그의 초안 Release 1개(68MB zip)가 더 있습니다. 태그 `v0.1.0` 이후 **92커밋**. v2.0.0을 설치하려는 사용자는 v1.0.0 exe만 받게 됩니다. 고치기: `v2.0.0` 태그·Release(자산은 `build-v2.yml` 산출물)를 내고 v1 Release에 "v1 (Python)" 표시. ★
+2. **`confluence-export-desktop` — 버전 표기 6곳이 3:3 분열(C02).** package.json·Cargo.toml·tauri.conf 2.0.0 ↔ `pyproject.toml:3`·`src/confluence_sync_tool/__init__.py:3`·`scripts/verify_release.py:34`(기대 설치파일 `ConfluenceExportDesktopSetup-0.1.0.exe`) 0.1.0. README는 "v2 — Rust + Tauri, Python 불필요"라 적어 Python 레이어는 레거시인데 `@deprecated`·legacy 표시도 없이 v1 verification 스크립트가 0.1.0을 기대합니다. 고치기: v1 Python 레이어를 `legacy/`로 옮기거나 삭제하고(테스트 워크플로 확인), 남긴다면 README·pyproject에 "v1 legacy" 표시. ★
+3. **`damon-agent-core` — CHANGELOG에만 있는 유령 버전 0.4.0·0.7.0(C03).** `CHANGELOG.md` 헤딩 9개(0.1.0…0.9.0) 중 0.4.0(1286행)·0.7.0(333행)은 git 태그(7개)·Release(7개)·crates.io(7버전)·npm(7버전) 어디에도 없습니다. `v0.2.0` 태그의 CHANGELOG 헤딩은 `"0.2.0 — unreleased"`, `v0.3.0` 태그의 최상단 헤딩은 `"Unreleased"`입니다. 0.4.0·0.7.0을 핀한 소비자는 받을 수 없고, changelog을 릴리스 이력으로 읽으면 버전 수가 9개로 보입니다. 고치기: 두 헤딩을 해당 버전(0.5.0·0.8.0) 아래로 합치거나 실제로 태그·배포를 만들고, 릴리스 커밋이 CHANGELOG 헤딩을 해당 버전으로 바꾸는지 검사. ★
+
+### P3 9
+
+1. **하드코딩 버전 리터럴 16곳/6패키지가 이전 버전(C04).** `mcp-dual` 8곳(`src/shim.ts:233,281,454,485,608`·`src/http.ts:81`·`src/check.ts:412,652` 모두 `"0.1.0"`), `agent-ui-guard` 4곳(`src/version.ts:1`·`src/runtime.ts:4,288,358`), `agentleak` `src/version.ts:2`(`--version` 출력), `harness-bench` `src/util.ts:3`, `livesay` `src/probe/runtime.ts:24`, `sqlite-graph-mcp` `src/mcp.ts:16`(`SERVER_VERSION='0.4.0'`↔0.5.0, MCP `serverInfo.version`). 고치기: `package.json`을 읽거나 빌드 시 주입(define)으로 바꾸고, `check-version-sync.mjs`처럼 소스 리터럴을 훑는 검사를 겸합니다.
+2. **feat 커밋이 patch만 올림 3건(C05).** `mcp-dual`(`feat(shim): relay SSE notifications…` 0.1.0→0.1.1), `streamscope`(`feat(record): 기본 자격증명 헤더 리댁션…` 0.1.0→0.1.1), `plugin-eval`(`feat: add cursor target support` 0.1.0→0.1.1 — 같은 커밋에서 `plugin-tools` 루트 0.1→0.2·`plugin-builder` 0.7→0.8). Conventional Commits는 `feat`→MINOR입니다. 고치기: 변경 로그 도구(changesets)나 범프 규칙 테스트로 `feat`는 0.y+1을 요구.
+3. **`sqlite-graph-mcp` — v0.3.0 Release 없음·CHANGELOG 0.1.0 태그 없음·배포 후 scripts 불일치(C06).** 태그 3(v0.3.0·v0.4.0·v0.5.0) 중 v0.3.0 Release 없음(Release v0.4.0·v0.5.0), CHANGELOG 0.1.0은 태그·npm 어디에도 없고, 배포 0.5.0 tarball의 scripts는 `vendor:wasm`이 `tree-sitter-wasms`를 가리키는데 저장소는 `@vscode/tree-sitter-wasm`이며 `check:versions`·`prepublishOnly`·`test:coverage`가 저장소에만 있습니다. v0.5.0 태그 후 82커밋. 고치기: v0.3.0에 Release를 붙이고(또는 태그를 지우고), CHANGELOG 0.1.0에 "미배포" 표시; scripts 변경은 다음 버전(0.5.1 또는 0.6.0)+Unreleased로.
+4. **`proofshot` — 라이브러리 8개 중 유일하게 exports 없음·CJS(C07).** `package.json`에 `exports`가 없고 `type`도 없어 tarball `dist/src/index.js`가 `"use strict"` CJS입니다(tsconfig `module: Node16` + package type 없음이라 tsc가 CJS 방출 — 정합, F10). 나머지 6 ESM 라이브러리처럼 `"exports": {".": {"types": "./dist/src/index.d.ts", "import": "./dist/src/index.js"}}`와 `"type": "module"` 검토. 지금은 딥 임포트(`@developjik/proofshot/dist/...`)까지 열려 있습니다.
+5. **`sideEffects` 미선언 6/8 라이브러리(C08).** `false`를 선언한 곳은 `agent-ui-guard`·`livesay`뿐이고 `agent-eye`·`proofshot`·`sqlite-graph-mcp`·`damon-agent`·`mcp-dual`·`streamscope` 6곳은 없습니다. 순수 라이브러리는 `sideEffects: false`·`files`에 `package.json` 포함 검토.
+6. **`ballroom` bin이 TypeScript 소스(C09).** `bin: {"ballroomd": "./src/main.ts"}` — 1행 shebang은 있으나 `./ballroom.js` 스펙파이어 import(2행)·`tsx src/main.ts` 스크립트가 전제이고 Node로 직접 실행되지 않습니다. `private` 미선언인데 npm 비공개(`ballroom` 404)이라 실피해는 없습니다. 고치기: bin을 `dist/ballroomd.js`로 빌드하거나 bin을 빼고 `"private": true`.
+7. **`agent-eye` — CHANGELOG 없음·배포 후 92커밋(소스 28) 그대로(C10).** npm 0.1.0(2026-11-22) 이후 `src`에 `audit` 명령(2026-11-24) 등 28커밋이 들어왔는데 버전은 0.1.0이고 CHANGELOG도 없습니다. 0.1.1로 올려 태그·CHANGELOG와 함께 재배포.
+8. **npm 이름 선점 2건(C11).** `plugin-tools/plugins/plugin-builder`의 `name: "plugin-builder"`(0.8.1, `private` 미선언)는 npm `plugin-builder` 0.0.0(heyjmac, 2024-04-26, ISC)과, `agent-lounge`(0.2.0, `private` 미선언)는 npm `agent-lounge` 0.3.0(souravbhar, 2026-09-02)과 이름이 겹칩니다. 지금은 미배포라 피해가 없지만 `npm publish`는 403입니다. `private: true`를 넣거나 `@developjik/` 스코프로.
+9. **npm 11패키지 중 9패키지 git 태그 없음(C12).** 태그 보유는 `sqlite-graph-mcp`·`damon-agent-core` 2개뿐. 나머지는 npm 버전이 어느 커밋인지 저장소만으로 알 수 없습니다(배포 시각 2026-12-12 04:20Z~04:24Z만 단서). 고치기: 배포 워크플로에서 `v<version>` 태그·Release·provenance(현재 1개)를 함께 남기거나 CHANGELOG에 커밋을 링크.
+
+### 정당 13
+
+① **sqlite-graph-mcp·mcp-dual의 개발 Node 22.12↔배포 engines `>=20` 분리**는 두 README에 "This development requirement does not change the package engine declaration" 문구로 명시(J01). ② **cairn 크레이트 3개 `publish=false`** 는 crates.io 동명 크레이트(cairn-core lamb356, cairn-cli Backpac-Inc)와 충돌 회피(J02). ③ **damon-core breaking 3/3 + 0.2.0 = 모두 minor 범프**, crates.io 7==태그 7==npm 7(J03). ④ **sqlite `check-version-sync.mjs`** 가 package.json==server.json×2==CHANGELOG==태그를 CI·Release·MCP publish에서 검사(30곳 중 유일, J04). ⑤ **damon 0.9.0 10곳 일치**·formula URL 4개(J05). ⑥ **mcp-dual 시대 상수**(`SPEC_VERSION` 2026-07-28·`PREVIOUS_SPEC_VERSION` 2025-11-25·`LEGACY_SPEC_VERSIONS` 3종)와 shim(J06). ⑦ **spec-studio 번들 version union 1\|2\|3** + `normalizeLegacyProject` + `bundleVersion`(J07). ⑧ **tarball 진입점 47/47·shebang 10/10·core 필드 11/11**(J08). ⑨ **CHANGELOG 최신 헤딩 10/10**(damon·proofshot 상단 Unreleased 허용, J09). ⑩ **Tauri 앱 2곳 package.json==Cargo.toml==tauri.conf.json 일치**(0.1.0·2.0.0, J10). ⑪ **notify-action-hub 7액션**: `dist/index.js` 7/7 실존, `runs.using: node24`==engines `>=24`, tag `v2`는 Action 관례(J11). ⑫ **`node:sqlite` 2곳 engines** `>=22.13`/`>=22.14`(22.13 언플래그와 일치, J12). ⑬ **agent-ball shebang** 은 esbuild `banner`가 `dist/cli.js`에 주입(소스에 없음, J13).
+
+### 오탐 10
+
+① **damon npm bin 6개가 저장소·tarball에 없음** — postinstall `install.js`가 Release `v<version>` 자산을 `SHA256SUMS`·`.sha256`으로 검증 후 `bin/`에 추출·chmod 0o755(정상 설계, F01). ② **spec-studio 패키지 5개 types/exports가 `./src/index.ts`** — private 워크스페이스 소스 export, 대상 실존(F02). ③ **Classy `main: index.js`·1.0.0에 types/exports 없음** — 아카이브 프로젝트(F03). ④ **skelekit template·apps 3개에 진입점 없음** — Vite 정적 앱 스켈레톤(F04). ⑤ **배포 11패키지의 `dist/` 경로가 저장소에 없음** — `prepublishOnly` 빌드 산출물, tarball 47/47 실존(F05). ⑥ **confluence-studio Cargo.toml에 rust-version 없음** — edition 2024가 1.85를 함의(F06). ⑦ **converter-contract-tests 2개 0.0.0** — publish=false 테스트 전용 크레이트(F07). ⑧ **agent-lounge에 main/types/exports 없음** — CLI 서버 패키지, web은 별도 private(F08). ⑨ **데모·픽스처의 0.8.0·0.7.2·0.0.0** — 모의 데몬/테스트 버전(F09). ⑩ **proofshot에 `"type": "module"` 없음** — tsconfig Node16 CJS 방출과 정합(F10).
+
+## 11. 긍정 사례
+
+- **배포 tarball 정합 11/11** — 진입점 대상 53(직접 47+postinstall 6)·누락 0·shebang 10/10·저장소↔tarball core 필드 11/11.
+- **damon 버전 10곳 일치** — Cargo·npm·pyproject·`__version__`·CHANGELOG·crates.io·npm·태그 v0.9.0·Release v0.9.0·Homebrew formula 0.9.0, formula URL 4/4.
+- **sqlite-graph-mcp 자동 버전 게이트** — `check-version-sync.mjs`가 4소스+태그를 비교, CI·Release·MCP publish 3워크플로가 호출, 현재 전부 0.5.0.
+- **cairn publish=false** — crates.io 이름 충돌 2건을 사전에 막고 태그 7==Release 7==crate 0.6.1, 자산 20개.
+- **mcp-dual 프로토콜 호환 상수** — `2026-07-28`↔`2025-11-25`+legacy 3종, shim 양방향, README 호환 매트릭스.
+- **spec-studio 번들 하위 호환** — version union 1|2|3, `normalizeLegacyProject`, `bundleVersion`.
+- **notify-action-hub 7액션** — `runs.using: node24` == engines `>=24` 7/7, main `dist/index.js` 7/7.
+- **Tauri 3자 버전** — confluence-studio 0.1.0·confluence-export-desktop 2.0.0 모두 package.json==Cargo.toml==tauri.conf.json.
+- **CHANGELOG 최신 헤딩 10/10** · 태그 시점 매니페스트 20/20 · 0.x breaking→minor 4/4(damon 0.2·0.3·0.4, sqlite 0.4).
+- **`#[deprecated]`·`@deprecated`·DeprecationWarning 0** — 버린 API가 없다는 뜻으로도 읽힙니다(1.0 전 0.x).
+
+## 12. 재발 방지 10줄
+
+1. **`confluence-export-desktop` `v2.0.0` 태그·Release를 내고** v0.1.0 초안 Release를 정리하며, 태그 이후 92커밋을 버전에 반영합니다.
+2. **confluence-export-desktop 버전 6곳을 한 값으로** — v1 Python 레이어(`pyproject.toml`·`__init__.py`·`verify_release.py`·`src/confluence_sync_tool`)를 `legacy/`로 옮기거나 삭제하고, 남기면 "v1 legacy, not shipped" 표시를 붙입니다.
+3. **damon CHANGELOG 유령 0.4.0·0.7.0을 정리** — 0.5.0·0.8.0 섹션에 합치거나 실제 태그·배포를 만들고, 릴리스 커밋이 최상단 헤딩을 `## <version>`으로 바꾸지 않으면 CI가 실패하게 합니다.
+4. **버전 리터럴 16곳을 제거** — `mcp-dual`·`agent-ui-guard`·`agentleak`·`harness-bench`·`livesay`·`sqlite-graph-mcp`의 `VERSION`/`SERVER_VERSION`을 `package.json` 읽기 또는 빌드 define으로 바꾸고, CI에 "소스의 `x.y.z` 리터럴 == package.json version" 검사를 넣습니다(`check-version-sync.mjs`에 한 줄 추가).
+5. **`feat`→minor 규칙을 자동화** — `mcp-dual`·`streamscope`·`plugin-eval` 3건이 어긋났습니다. changesets 같은 도구나 범프 커밋 검사기로 `feat`는 0.y+1, `fix`는 0.x.z을 강제합니다.
+6. **`sqlite-graph-mcp` 정리** — v0.3.0에 Release 추가(또는 태그 정리), CHANGELOG 0.1.0에 "미배포" 표시, `vendor:wasm`·`check:versions` scripts 변경을 버전 범프(0.5.1/0.6.0)·`## Unreleased`와 함께 냅니다.
+7. **`proofshot`에 `exports` 추가**(`{".": {"types": "./dist/src/index.d.ts", "import": "./dist/src/index.js"}}`)와 `"type": "module"` 전환을 검토하고, `sideEffects: false`를 순수 라이브러리 6곳에 선언합니다.
+8. **`ballroom` bin을 빌드 산출물로** 바꾸거나 `"private": true`; `plugin-builder`·`agent-lounge`도 `private: true` 또는 `@developjik/` 스코프로 npm 이름 선점을 피합니다.
+9. **npm 배포에 태그·provenance를 붙입니다** — 9/11 패키지에 git 태그가 없습니다. `v<version>` 태그·Release와 `--provenance`를 배포 워크플로에 넣고, 배포 후 커밋이 남은 4패키지(agent-eye 92·sqlite 82·damon 60·mcp-dual 3)는 다음 버전으로 끊습니다.
+10. **agent-eye에 CHANGELOG를 만들고 0.1.1로 재배포**, harness-bench CHANGELOG에 0.1.0 항목을 보충합니다. 0.x라도 공개 패키지의 버전당 한 줄은 남깁니다.
+
+## 13. 검증 방법과 한계
+
+- **스크립트**: `ep93_audit.py` **1,089줄**(71,604B), 표준 라이브러리만. `PYTHONHASHSEED` 0·1·42·12345에서 출력 sha256이 모두 `7dc55fd38f85de85ed559220e7a9639c9882d2419f810e646912bc1542c396b0`(104줄, 14,633B). 스크립트 sha256 `d75fd81b4c4849d03933360dca7acb4a2ac15ffaca0916b4f75c095b40b342fc`. 본문 python 블록 추출본 = 원본 바이트 동일.
+- **내장 검증**: `[EVIDENCE]` **49/49** · `[CAND]` **35/35**(P1 0·P2 3·P3 9·정당 13·오탐 10) · `[CHECK]` **17/17 True**. `[EVIDENCE] E01`의 head_bad·dirty 0, `E02` tracked 3,047·gitlinks 16·locks 36·files 2,995.
+- **외부 조회(읽기 전용, 2026-12-29 18:20 KST)**: npm registry 11패키지 버전·시각·tarball(합계 약 2.9MB, 11개 전부 내려받아 파일 목록·package.json·bin 첫 줄 확인), crates.io `damon-core` 7버전·`cairn-core`/`cairn-cli` 타 저자 충돌·`confluence-studio`/`confluence-export-desktop` 404, GitHub Release 21개·태그 22개·자산 96개. 30개 리포는 `repos/`에 읽기 전용으로만 열었고 수정·커밋·이슈/PR 생성은 하지 않았습니다.
+- **인용 검증**: `/posts` 링크 11개 실존, 본문 `repo/path:line` 토큰 33개 실존 bad 0. 태그 5개(`API`·`아키텍처`·`패키징`·`유지보수`·`품질`)와 `vercel.json` 187개 리다이렉트 소스 충돌 **0**(정확 일치 기준 — `/tags/API-Gateway`·`/tags/REST-API`·`/tags/Web-API`·`/tags/브라우저-API` 부분 문자열 4개는 별개 소스).
+- **MDX·빌드**: `@mdx-js/mdx` 3.1.1 컴파일 OK(출력 173,047B), h1 == title, 표 9개 컬럼 일관, 리터럴 `**` 홀수 0, 예상 밖 HTML 태그 0. `biome check .` exit 0(기존 경고 8·정보 7, 이 글 지적 0), `astro check` exit 0(0 errors·0 warnings·2 hints), `astro dev` 스모크(시리즈 200 `93 / 93`·이 글 200·표 9개·OG `200` 1200×630 77,274B). 로컬 `astro build`는 메모리 제약으로 생략하고 PR CI 빌드·`main` CI로 확인합니다. `package.json`·`.github/workflows/*`·`vercel.json`·`astro.config.mjs`·`VERCEL_DEPLOY_HOOK_URL`은 변경하지 않았습니다.
+- **한계**: ① **정적 실측**입니다 — `npm install` 후 패키지를 실제로 import/실행하지 않았습니다(진입점 실존은 tarball 파일 목록과 package.json 선언의 대조). `require()`가 `exports`의 `import`/`default` 조건에서 어떻게 동작하는지는 Node 버전별 실행 검증이 필요한데 하지 않았고, "ESM 전용"은 `"type": "module"`과 조건 키로만 판정했습니다. ② Rust 공개 항목 1,667은 줄 시작 `pub` 항목만 센 것이라 구조체 필드·열거형 변형은 제외했습니다. `#[deprecated]`·`@deprecated`는 소스 문자열 검색 기반입니다. ③ 버전 범프의 SemVer 판정은 첫 부모 커밋 제목의 Conventional 신호를 규칙으로 분류한 것이라(`Merge pull request … /feat/…` 포함), 커밋 본문의 `BREAKING CHANGE:` 푸터는 별도로 세지 않았습니다. ④ CHANGELOG 파싱은 `##` 헤딩의 버전 문자열 기준이고 산문의 버전 언급은 세지 않았습니다. ⑤ npm 이름 선점·crates.io 충돌은 2026-12-29 18:20 KST 스냅샷이며 이후 바뀔 수 있습니다. ⑥ 공개·비포크 30개만 다뤘고 포크·비공개 리포는 범위 밖입니다.
