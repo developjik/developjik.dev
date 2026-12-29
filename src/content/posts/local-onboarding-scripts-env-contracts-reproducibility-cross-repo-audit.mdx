@@ -1,0 +1,1759 @@
+---
+title: '로컬 온보딩·스크립트 계약·환경변수·재현성 횡단 실측기 — 30개 리포 스크립트 200개·죽은 참조 0·의존성 누락 0, env 148키 중 75키 미문서, README 테스트 명령 22/30, P2 3·P3 12'
+date: '2026-12-29'
+description: '2026-12-29 12:14 KST, developjik 공개·비포크 리포 30개(EP 90 대비 developjik.dev·assignment-map·ksponco-goldentime 3곳 HEAD 이동)의 SHA를 고정해 새 클론의 첫 실행 경로를 실측했습니다. 추적 3,045개 중 서브모듈 16·벤더 223·락 36을 뺀 2,770파일에서 실행 매니페스트는 25/30리포(package.json 45·Cargo.toml 9·pyproject.toml 2·셸 21·Makefile 0)이고 나머지 5곳(developjik·아카이브 2·homebrew-tap·plugin)은 매니페스트가 없습니다. entry package.json 24리포의 스크립트 200개(고유 이름 83·콜론 네임스페이스 81=40%)에서 표준 어휘는 test 21/24·build 18/24·typecheck 14/24·dev 9/24·start 6·preview 6·check 4·lint 3·format 2·verify 1·clean 0이고, 표준 어휘 0/11인 리포가 1곳(confluence-export-desktop)입니다. 배선은 깨끗합니다 — 스크립트 정적 경로 71/71·스크립트 간 호출 65/65·스크립트 바이너리 의존성 173/173·워크플로 스크립트 호출 104/104·워크플로 파일 경로 61/61·README 코드블록 명령 168/168이 실존하고, --coverage 스크립트 12/12가 @vitest/coverage-v8을 선언하며, 셸 21개는 shebang 21/21·실행 비트 16/21(비트 없는 5개는 모두 bash 호출)입니다. 대신 README·CI·체인 어디에도 이름이 없는 고아 스크립트가 30개(test:watch 8·test:coverage 12 등)이고, CI가 로컬 test+check보다 넓게 도는 리포가 7곳(agent-lounge·agent-ui-guard·damon-agent-core·ksponco-goldentime·livesay·spec-studio·streamscope), CI가 README에 이름 없는 스크립트를 부르는 리포가 5곳입니다. 환경변수는 21/30리포에서 148키를 읽고(프로덕션 전용 87·스크립트 전용 28·테스트 전용 24·혼합 9), README·docs에 문서화된 키는 73개(49%)로 75키가 미문서이며(ballroom 14·spec-studio 11·ksponco-goldentime 9·damon-agent-core 8·cairn 6), env 템플릿은 3파일(.dev.vars.example 1키·.env.demo 1키·relay.env 2키)뿐이고 .env.example 0개입니다. 필수 키 8개는 모두 명시적 오류+exit로 실패하고 Python KeyError 3키는 테스트 전용입니다. 런타임 핀은 .nvmrc 11·engines.node 16·packageManager 3·rust-toolchain 2·requires-python 2·.python-version 0으로 실행 리포 18/25에 핀이 있고, .nvmrc 값은 CI 노드 토큰에 11/11 포함되며(읽는 워크플로 0은 EP 88 기준선) README의 Node 요구 문장은 17/30입니다. README 첫 실행 명령은 설치 24/30·테스트 22/30이고 Playwright 로컬 설치 명령 5줄(4리포)이 --with-deps 없이 CI(3줄)와 다릅니다. 판정은 P1 0·P2 3(confluence-export-desktop README Rust 1.82+ ↔ Cargo rust-version 1.94, agent-ui-guard 60초 퀵스타트 Playwright 설치 누락, assignment-map 루트 npm test Pillow 누락)·P3 12·정당 7·오탐 8이며 [EVIDENCE] 77/77·[CAND] 30/30·[CHECK] 25/25 True입니다.'
+tags: ['개발환경', 'DX', '자동화', '환경변수', '품질']
+series: 'build-logs'
+seriesPart: 91
+---
+
+# 로컬 온보딩·스크립트 계약·환경변수·재현성 횡단 실측기 — 30개 리포 스크립트 200개·죽은 참조 0·의존성 누락 0, env 148키 중 75키 미문서, README 테스트 명령 22/30, P2 3·P3 12
+
+[README·문서 드리프트 횡단 실측기](/posts/readme-doc-drift-cross-repo-audit)(EP 40)가 README의 숫자·버전·명령이 코드와 어긋난 24건을, [테스트 스택·CI 게이트 횡단 실측기](/posts/test-stack-ci-gates-cross-repo-audit)(EP 39)가 22리포 3,592테스트와 CI 게이트를, [TypeScript·린트·빌드 툴체인 횡단 실측기](/posts/ts-lint-build-toolchain-cross-repo-audit)(EP 43)가 TS 7.0.2·strict·린트 설정을, [시크릿·환경변수 위생 횡단 실측기](/posts/secrets-env-hygiene-cross-repo-audit)(EP 44)가 `.env` 무시와 히스토리 유출을, [의존성·락파일 위생 횡단 실측기](/posts/dependency-lockfile-hygiene-cross-repo-audit)(EP 45)가 락파일 33개와 엔진 핀을, [배포 타깃·인프라 설정 횡단 실측기](/posts/deploy-targets-infra-configs-cross-repo-audit)(EP 88)가 배포 채널 44개와 런타임 드리프트 7건을, [네이밍·디렉터리 구조·테스트 배치·내보내기 규약 횡단 실측기](/posts/naming-directory-layout-test-placement-cross-repo-audit)(EP 90)가 디렉터리 602개와 테스트 배치 339개를 다뤘습니다.
+
+이번 EP 91은 같은 30개 리포를 다시 재되, **코드가 아니라 새 클론의 첫 5분**을 묻습니다 — ① 실행 입구(`package.json`·`Cargo.toml`·`pyproject.toml`·셸)와 표준 스크립트 어휘 `dev·start·build·test·lint·format·typecheck·check·clean·verify·preview` ② 스크립트·워크플로·README가 가리키는 파일·스크립트·바이너리가 실제로 있는가(죽은 참조·의존성 누락·고아 스크립트) ③ CI가 실행하는 명령이 로컬 스크립트와 같은가 ④ 코드가 읽는 환경변수 148키의 문서화 양방향 드리프트·필수/기본값·누락 시 실패 모드 ⑤ 런타임 핀(`.nvmrc`·`engines`·`packageManager`·`rust-toolchain`·`requires-python`)과 README 안내·CI 값 ⑥ README Quick Start의 설치·실행·테스트 명령 실존과 사전 도구(Playwright·Rust·Python). EP 39·40·41·43·44·45·88·90은 **기준선으로만 인용**하고, 새로 더하는 것은 스크립트 계약의 어휘·배선·고아, CI↔로컬 차이, 환경변수 148키의 문서 계약, README 첫 실행의 사전 도구, 그리고 README가 약속한 런타임 최소 버전과 실제 빌드 요구의 충돌입니다.
+
+이 글은 2026-12-29 12:14 KST에 `developjik` 공개·비포크 리포 **30개**를 SHA로 고정해 클론하고, 추적 3,045개 중 서브모듈 16·벤더 223·락 36을 뺀 **2,770파일**을 읽었습니다. EP 90 스냅샷(같은 날 03:14 KST) 대비 SHA가 움직인 리포는 3곳 — `developjik.dev`(`4c2c971`→`5d41878`, EP 90 글 1편)·`assignment-map`(`1ac390c`→`97f2def`, 12-29 일일 수집 4커밋)·`ksponco-goldentime`(`bcab76d`→`e2fbfcb`, 실시간 스냅샷 2커밋)뿐입니다. 모든 수치는 §2의 Python 스크립트 하나(`ep91_audit.py`, 1,329줄)로 재현됩니다.
+
+결론부터 말하면, **배선은 깨진 곳이 하나도 없고, 어긋남은 '문서가 약속한 것'에 몰려 있습니다.** 스크립트가 가리키는 정적 경로 71개·스크립트 간 호출 65개·바이너리 의존성 173개·워크플로의 스크립트 호출 104개·파일 경로 61개·README 코드블록 명령 150개가 **전수 실존**하고, CI가 부르는 스크립트 이름 중 정의되지 않은 것도 0입니다. 반면 **README·docs에 없는 환경변수가 148키 중 75키**, **README·CI·체인 어디에도 이름이 없는 고아 스크립트 30개**, **로컬 `test`+`check`보다 CI가 더 넓게 도는 리포 7곳**, **Playwright를 쓰는 4개 리포 로컬 설치 안내에 `--with-deps` 누락**, **README가 적은 Rust 1.82+와 실제 `rust-version = "1.94"`의 충돌**(P2)이 드러났습니다. "새 클론에서 첫 테스트까지"를 막는 것은 의존성 선언이 아니라 **문서와 판정(게이트)의 간극**입니다.
+
+## 1. 한눈에 — 새 클론부터 첫 테스트까지, 20개 지표
+
+| 항목 | 값 | 비고 |
+| --- | --- | --- |
+| 범위 | 리포 **30** · 추적 3,045 → 비벤더 **2,770파일** | 서브모듈 16·벤더 223·락 36 제외 · EP 90 대비 3리포 HEAD 이동 |
+| 실행 매니페스트 | **25/30리포** — package.json 24 · Cargo 4 · pyproject 2 · 셸 6 | 매니페스트 없음 5: `developjik`·아카이브 2·`homebrew-tap`·`plugin` |
+| 매니페스트 파일 | package.json **45** · Cargo.toml **9** · pyproject.toml **2** · 셸 **21** · **Makefile/justfile 0** · 워크플로 59/25리포 | 루트 package.json 22리포 + 하위 23(워크스페이스·액션·플러그인) |
+| entry 스크립트 | **200개**(24리포) · 고유 이름 **83** · 콜론 네임스페이스 **81(40%)** | entry = 루트 package.json(없으면 프로젝트 매니페스트 합집합: `skelekit`·`damon-agent-core` npm) |
+| 표준 어휘 | `test` **21/24** · `build` **18/24** · `typecheck` **14/24** · `dev` 9 · `start` 6 · `preview` 6 · `check` 4 · `lint` 3 · `format` 2 · `verify` 1 · `clean` **0** | 표준 어휘 0/11: `confluence-export-desktop` 1곳 |
+| 배선 실존 | 스크립트 정적 경로 **71/71** · 스크립트 간 호출 **65/65** · 바이너리 의존성 **173/173** · 워크플로 스크립트 **104/104** · 워크플로 경로 **61/61** · README 명령 **168/168** | **죽은 참조 0 · 미정의 스크립트 0 · 의존성 누락 0** (생성물 참조 46건은 제외) |
+| 외부 바이너리 | **1** — `plugin-tools` `validate:claude` → `claude` CLI | 맵에 없는 바이너리는 이 1종뿐 |
+| 커버리지 | `--coverage` 매니페스트 **12/12**가 `@vitest/coverage-v8` 선언 | 불일치 0 |
+| 고아 스크립트 | **30개** — `test:watch` 8 · `test:coverage` 12 · `test:unit`/`test:e2e` 등 10 | README·CI·스크립트 체인 어디에도 이름이 없음 |
+| 셸 스크립트 | 21파일 · shebang **21/21** · 실행 비트 **16/21** | 비트 없는 5개는 모두 `bash <path>`로 호출 |
+| CI↔로컬 | 워크플로 59/25리포 · CI가 `test` 스크립트 이름 호출 **16리포** · 세분 `test:*` 6리포 · CI가 로컬 `test`+`check`보다 넓은 리포 **7** · CI가 README에 없는 스크립트 호출 **5리포** | CI 원시 러너 7곳(대부분 `cargo test`·`npx vitest run`) |
+| README 첫 실행 | 설치 명령 **24/30** · 테스트 명령 **22/30** · Node 요구 문장 **17/30** | 테스트 명령 없는 실행 리포: `assignment-map`·`Classy` |
+| Playwright 안내 | 로컬 설치 `--with-deps` **없음 5줄/4리포** vs **있음 3줄**(CI 스니펫) | agent-eye·agentleak·livesay·proofshot |
+| 환경변수 | **148키**(21/30리포) — 프로덕션 전용 87 · 스크립트 전용 28 · 테스트 전용 24 · 혼합 9 | 시크릿성 이름(KEY/TOKEN/SECRET) **19** |
+| env 문서화 | 문서화 **73/148(49%)** · 미문서 **75키/17리포** | `ballroom` 14/21 · `spec-studio` 11/18 · `ksponco-goldentime` 9/12 · `damon-agent-core` 8/14 · `cairn` 6/11 |
+| env 템플릿 | **3파일** — `.dev.vars.example`(1키) · `.env.demo`(1키) · `relay.env`(2키) · **`.env.example` 0** | 25 실행 리포 중 2리포(3파일) |
+| env 실패 모드 | 명시 오류+exit **8키** · Python KeyError **3키**(테스트 전용) · 나머지 기본값/선택 | 퀵스타트를 막는 필수 키 **0** |
+| 런타임 핀 | `.nvmrc` **11** · `engines.node` **16** · `packageManager` **3** · `rust-toolchain` **2** · `requires-python` **2** · `.python-version` **0** | 실행 리포 25곳 중 핀 있음 **19** · 없음 6 |
+| 핀 정합 | `.nvmrc` 값이 CI 노드 토큰에 **11/11** 포함 · README↔Cargo Rust 불일치 **1**(1.82 vs 1.94) | `.nvmrc`를 읽는 워크플로 0은 EP 88 기준선 |
+| 판정 | **P1 0 · P2 3 · P3 12 · 정당 7 · 오탐 8** | `[CAND] 30`과 1:1 |
+| 검증 | `[EVIDENCE]` **80/80** · `[CAND]` **30/30** · `[CHECK]` **25/25 True** | 출력 329줄 sha256 `8bbc2aa4128037ea80a1b544a38e4dec0919ad644fae34c40de8b19b9d002e4e` |
+
+표에서 읽히는 다섯 가지입니다. 첫째, **배선은 정직합니다** — 71개 정적 경로·65개 스크립트 간 호출·173개 바이너리·104개 워크플로 스크립트 호출·61개 워크플로 경로·168개 README 명령이 전부 실존합니다. EP 40이 "경로·명령·플래그처럼 기계적으로 대조할 수 있는 항목은 불일치 0"이라고 했던 결론이 9일 뒤에도 그대로입니다. 둘째, **표준 어휘는 `test`·`build`·`typecheck` 3종만 보편**합니다(`test` 21/24, `build` 18/24, `typecheck` 14/24). `lint` 3·`format` 2·`clean` 0이고, `dev`는 9/24뿐입니다 — 콘솔·CLI 리포는 dev 서버가 없으니까요. 셋째, **어긋남은 CI와 문서에 있습니다** — CI가 로컬 `test`+`check`보다 넓게 도는 리포가 7곳, CI가 README에 이름조차 없는 스크립트를 부르는 리포가 5곳입니다. 넷째, **환경변수는 "코드가 읽는 것"의 절반도 문서에 없습니다** — 148키 중 73키(49%)만 README·docs에 나오고, 템플릿 파일은 손에 꼽는 3개입니다. 다섯째, **README가 약속한 최소 버전이 실제 빌드 요구보다 낮은 곳이 1곳**(`confluence-export-desktop` Rust 1.82+ ↔ 1.94), **퀵스타트에 브라우저 설치가 빠진 곳이 1곳**(`agent-ui-guard`), **루트 `npm test`가 문서 없는 Python 의존을 요구하는 곳이 1곳**(`assignment-map`)입니다.
+
+## 2. 수집 범위와 재현 명령 — 30개 SHA 핀, 스크립트 1개
+
+출발점은 2026-12-29 12시 14분경 KST의 `developjik` 공개·비포크 리포 **30개**(아카이브 1 `Classy` 포함)입니다. EP 90 스냅샷(12-29 03:14 KST)과 비교하면 SHA가 바뀐 리포는 3곳 — `developjik.dev`(`4c2c971`→`5d41878`, EP 90 글 추가)·`assignment-map`(`1ac390c`→`97f2def`, 12-29 일일 수집·README 동기화·뉴스·큐 4커밋)·`ksponco-goldentime`(`bcab76d`→`e2fbfcb`, 실시간 주차현황 스냅샷 2커밋)입니다. 정적 실측은 이 Python 스크립트 하나(`ep91_audit.py`, 표준 라이브러리만)로 재현하고, 30개 리포는 기본 브랜치 HEAD SHA로 얕게 클론해 `repos/<이름>/`으로 읽기 전용으로 엽니다.
+
+집계 범위는 네 겹입니다 — ① **비벤더 파일**: `dist/`·`coverage/`·`node_modules/`·`target/`·`*.min.js`·`public/app/assets/`·`public/js/`·락파일·서브모듈을 뺀 2,770파일 ② **실행 매니페스트**: 비벤더 `package.json`(픽스처 제외) 45개·`Cargo.toml` 9개·`pyproject.toml` 2개·셸 21개·Makefile/justfile/Taskfile 0개. 그중 **entry**는 루트 `package.json`(22리포)이고, 루트가 없는 `skelekit`(프로젝트 3개)과 `damon-agent-core`(npm 클라이언트)는 하위 매니페스트의 스크립트 이름 합집합을 entry로 셉니다 ③ **환경변수 키**: 벤더·번들 밖 코드(TS/JS·Rust·Python·Astro)에서 직접 읽기(`process.env.X`·`process.env['X']`·`import.meta.env.X`·`std::env::var("X")`/`var_os`·`env::var`·`os.environ.get`/`os.environ[...]`/`os.getenv`)와, `process.env`/`interface Env`/`ProcessEnv`를 쓰는 파일 안의 환경 객체 읽기(`env.KEY`·`env['KEY']`·`(deps.env ?? process.env).KEY`), `for (const k of [...])` 후보 목록, `env_dir("KEY")`·`envKey('KEY')`·`envVar: 'KEY'`, Rust `const NAME: &str = "KEY"` 경유를 모두 포함하고 OS·CI·빌드 도구 표준 변수(`PATH`·`HOME`·`CI`·`NO_COLOR`·`GITHUB_*`·`VERCEL`·`XDG_CONFIG_HOME`·`LD_LIBRARY_PATH`·`CARGO*` 등 52개)를 뺀 것 ④ **문서**: README와 `*.md`/`*.mdx`(단 `developjik.dev`의 블로그 글 `src/content/`는 제외)·env 템플릿(`.env*`·`.dev.vars*`·`*.example`·`relay.env`)에서 키 이름이 토큰으로 나오는지.
+
+```bash
+# 1) 이 글의 스냅샷: 리포별 기본 브랜치와 HEAD SHA (2026-12-29 12:14 KST)
+cat > pinned-repos.txt <<'EOF'
+# measured_at 2026-12-29 12:14 KST
+Classy master eb87864ca6ac9245e21f66ce30be55574907812a
+agent-ball main 95bc496820801ec09b66890451dd5ca69dd845a2
+agent-eye main dc86884796a2bc700fdcee531bc48e3a5dd9f428
+agent-lounge main 8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f
+agent-ui-guard main 86d511f219573bf60c3946746cb930a47098bf9c
+agentleak main e6c19f5e38950470107a8584e334a4fc46bf0cc8
+assignment-map main 97f2deff7d4d9efc4dd8c275773c07d52930f70e
+ballroom main a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486
+cairn main 78e3f573c6330723c73515c749b48ce56fdf8821
+confluence-export-desktop main 4b1e054d894281c0a0098aa41b4836e5b43a53cc
+confluence-studio master f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20
+damon-agent-core main 236f04186b986d283585db09288968d367953dd5
+damon-chat-desk main bbf0d746a28b3aeb8925fae174d55ff51c48997b
+developjik main c48ca021cd693262f2966d21aa32f1cc08878c2a
+developjik-bootcamp-archives main adce651737807d20fd973931be7f5a5a320e80c1
+developjik-examy-archives main 99fe03bb430bee29222ee3af284561ef5e8d2a97
+developjik.dev main 5d41878ec290911fbd6747dfe722f0fd859ff1df
+harness-bench main 00d4c266b490ed4900c60e0fb61ec9e845d934de
+homebrew-tap main a12e9e9f382df2e3af51620fac792b7544095235
+ksponco-goldentime main e2fbfcbadee2479845f4ba5dfbfa8dd9d97a0744
+livesay main d2d3ccf2a4b350097196e2e6d6f66266467a39cd
+mcp-dual main 04d2c82d3374d8e19588130e871ff0944d3db3af
+notify-action-hub main 59c230fc39b71edbba17ea3800c38bc52fd1b87b
+plugin main 8ce937efe84e85e741d9947b37480fae8a8eda41
+plugin-tools main 824245d8aa4b634caedb933992c80880eb2647a9
+proofshot main f5bb449570780ffe76531b7006af9396404b9800
+skelekit main 97435800281597b24ca860157dd8777244178c52
+spec-studio main 6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396
+sqlite-graph-mcp main 45db35bb83edd02b7fc74304a685ffc55417d4f6
+streamscope main cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1
+EOF
+
+# 2) 30개 리포를 고정 SHA로 얕게 클론 → repos/<이름>/ (약 150MB)
+mkdir -p repos
+if [ -n "$(ls -A repos 2>/dev/null)" ]; then
+  echo "repos/ is not empty — run this in a fresh directory"
+else
+  while read -r repo branch sha; do
+    case "$repo" in ''|'#'*) continue;; esac
+    git clone -q --depth 1 --branch "$branch" "https://github.com/developjik/$repo.git" "repos/$repo" </dev/null
+    git -C "repos/$repo" fetch -q --depth 1 origin "$sha" && git -C "repos/$repo" checkout -q "$sha"
+  done < pinned-repos.txt
+fi
+
+# 3) 아래 Python 블록을 ep91_audit.py 로 저장해 실행 (Python 3.12 표준 라이브러리만)
+python3 ep91_audit.py > audit_out.txt
+# 검증: PYTHONHASHSEED 0/1/42/12345 모두 같은 출력 sha256 (329줄, 8bbc2aa4…)
+
+# 4) 스크립트 밖의 사실(같은 시각, 읽기 전용)
+ls src/content/posts/*.mdx | wc -l        # developjik.dev 글 수 (EP 91 작성 전 211편)
+```
+
+```python
+#!/usr/bin/env python3
+"""EP 91 — 로컬 온보딩·스크립트 계약·환경변수·재현성 횡단 실측기.
+
+developjik 공개·비포크 리포 30개의 기본 브랜치 HEAD SHA를 pinned-repos.txt에 고정해
+클론한 repos/<이름>/ 을 읽는다 (Python 3.12 표준 라이브러리만, PYTHONHASHSEED 무관).
+실행: python3 ep91_audit.py > audit_out.txt
+
+EP 40(README 드리프트)·EP 39(테스트 스택)·EP 43(툴체인)·EP 44(시크릿 위생)·EP 45(의존성/락·엔진 핀)·
+EP 88(배포 타깃·런타임 드리프트)이 다룬 축은 기준선으로만 인용하고, 이 스크립트는 **새 클론의
+첫 실행**을 묻는다 — ① 실행 매니페스트(package.json·Cargo.toml·pyproject.toml·셸)와 표준 스크립트
+어휘(dev/start/build/test/lint/format/typecheck/check/clean/verify) ② 스크립트·워크플로가 가리키는
+파일·스크립트·바이너리의 실존(죽은 참조)과 고아 스크립트 ③ CI가 실행하는 명령과 로컬 스크립트의
+일치/불일치 ④ 코드가 읽는 환경변수 고유 키와 README·docs 문서화 양방향 드리프트·필수/기본값/실패 모드
+⑤ 런타임 핀(.nvmrc·engines·packageManager·rust-toolchain·requires-python)과 README 안내·CI 값의
+로컬 관점 델타 ⑥ README Quick Start·첫 실행 명령의 실존과 사전 도구(Playwright/Rust/Python) — 를 잰다.
+"""
+import collections
+import os
+import json
+import pathlib
+import re
+import subprocess
+import sys
+
+try:
+    sys.stdout.reconfigure(encoding='utf-8', newline='\n')
+except Exception:
+    pass
+
+HERE = pathlib.Path(__file__).resolve().parent
+ROOT = HERE / 'repos'
+PIN = HERE / 'pinned-repos.txt'
+MEASURED_AT = '?'
+PINNED = {}
+for _line in PIN.read_text(encoding='utf-8').splitlines():
+    _line = _line.strip()
+    if not _line:
+        continue
+    if _line.startswith('#'):
+        if '# measured_at' in _line:
+            MEASURED_AT = _line.split('# measured_at', 1)[1].strip()
+        continue
+    _name, _branch, _sha = _line.split()
+    PINNED[_name] = (_branch, _sha)
+REPOS = sorted(PINNED)
+
+
+# ===== 0) 클론 검증: HEAD=핀 SHA, 작업 트리 청결 =====
+def _git(repo, *args):
+    try:
+        p = subprocess.run(['git', '-C', str(ROOT / repo), *args],
+                           capture_output=True, encoding='utf-8', errors='surrogateescape', timeout=20)
+    except Exception:
+        return None
+    return p.stdout if p.returncode == 0 else None
+
+
+HEAD_BAD = [r for r in REPOS if (_git(r, 'rev-parse', 'HEAD') or '').strip() != PINNED[r][1]]
+STATUS_FAIL = []
+DIRTY = []
+for _r in REPOS:
+    _st = _git(_r, 'status', '--porcelain', '--untracked-files=all')
+    if _st is None:
+        STATUS_FAIL.append(_r)
+    elif _st.strip() != '':
+        DIRTY.append(_r)
+print(f'[SCOPE] repos {len(REPOS)} head_mismatch {len(HEAD_BAD)} status_fail {len(STATUS_FAIL)} dirty {len(DIRTY)} measured_at {MEASURED_AT}')
+
+_LS = {}
+
+
+def tracked_s(repo):
+    if repo not in _LS:
+        out = _git(repo, 'ls-files', '-s', '-z') or ''
+        ent = []
+        for e in out.split('\0'):
+            if not e:
+                continue
+            meta, _, path = e.partition('\t')
+            mode = meta.split()[0] if meta.split() else ''
+            ent.append((mode, path))
+        _LS[repo] = ent
+    return _LS[repo]
+
+
+VENDOR = re.compile(r'(^|/)(dist|coverage|node_modules|target)/|\.min\.js$|(^|/)public/app/assets/|(^|/)public/js/')
+LOCK = re.compile(r'(^|/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|Cargo\.lock|uv\.lock)$')
+FIXTURE = re.compile(r'(^|/)fixtures?(/|$)')
+CODE_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.rs', '.py', '.astro', '.sh'}
+
+TRACKED_TOTAL = SUBMOD = VENDOR_N = LOCK_N = 0
+FILES = {}
+ALL_PATHS = {}
+for _r in REPOS:
+    fl = []
+    al = []
+    for mode, path in tracked_s(_r):
+        TRACKED_TOTAL += 1
+        if mode == '160000':
+            SUBMOD += 1
+            continue
+        al.append(path)
+        if VENDOR.search(path):
+            VENDOR_N += 1
+            continue
+        if LOCK.search(path):
+            LOCK_N += 1
+            continue
+        fl.append(path)
+    FILES[_r] = fl
+    ALL_PATHS[_r] = set(al)
+NONV_FILES = sum(len(v) for v in FILES.values())
+print(f'[UNIVERSE] tracked {TRACKED_TOTAL} submodule {SUBMOD} vendor {VENDOR_N} lock {LOCK_N} nonvendor {NONV_FILES}')
+
+_cache = {}
+
+
+def lines_of(repo, rel):
+    key = (repo, rel)
+    if key not in _cache:
+        try:
+            _cache[key] = (ROOT / repo / rel).read_text(encoding='utf-8', errors='replace').splitlines()
+        except Exception:
+            _cache[key] = []
+    return _cache[key]
+
+
+def text_of(repo, rel):
+    return '\n'.join(lines_of(repo, rel))
+
+
+def ext_of(path):
+    return pathlib.Path(path).suffix.lower()
+
+
+def is_fixture_path(path):
+    return bool(FIXTURE.search(path))
+
+
+def is_test_side(path):
+    parts = path.split('/')
+    if any(seg in ('test', 'tests', '__tests__', 'e2e', 'specs', 'fixtures') for seg in parts[:-1]):
+        return True
+    if re.search(r'\.(test|spec)\.[A-Za-z]+$', parts[-1]):
+        return True
+    return False
+
+
+def is_script_side(path):
+    parts = path.split('/')
+    if parts[0] in ('scripts', '.github', 'examples', 'demo', '.agents'):
+        return True
+    if parts[0] in ('test', 'tests', 'e2e'):
+        return True
+    return False
+
+
+def read_json(repo, rel):
+    try:
+        return json.loads(text_of(repo, rel))
+    except Exception:
+        return None
+
+
+# 엔트리 package.json: 루트 package.json. 없으면(예: skelekit) 비-픽스처 최상위 프로젝트 매니페스트.
+# 하위 워크스페이스 패키지(spec-studio apps/* packages/*, notify-on-*, plugin-tools plugins/*)는 별도 집계.
+PKG_ALL = {}     # repo -> [(rel_dir, json)]
+PKG_ENTRY = {}   # repo -> [(rel_dir, json)]  (스크립트 계약의 '입구')
+for _r in REPOS:
+    allp = []
+    for path in FILES[_r]:
+        if pathlib.PurePosixPath(path).name == 'package.json' and not is_fixture_path(path):
+            j = read_json(_r, path)
+            if isinstance(j, dict):
+                allp.append((str(pathlib.PurePosixPath(path).parent), j, path))
+    allp.sort()
+    PKG_ALL[_r] = allp
+    roots = [x for x in allp if x[0] == '.']
+    if roots:
+        PKG_ENTRY[_r] = roots
+    else:
+        PKG_ENTRY[_r] = []
+
+print('\n# ===== 1) 실행 매니페스트 인벤토리 =====')
+CARGO_FILES = {}
+PY_FILES = {}
+SH_FILES = {}
+MF_FILES = {}
+WF_FILES = {}
+README_FILES = {}
+for _r in REPOS:
+    CARGO_FILES[_r] = [p for p in FILES[_r] if pathlib.PurePosixPath(p).name == 'Cargo.toml']
+    PY_FILES[_r] = [p for p in FILES[_r] if pathlib.PurePosixPath(p).name == 'pyproject.toml']
+    SH_FILES[_r] = [p for p in FILES[_r] if p.endswith('.sh')]
+    MF_FILES[_r] = [p for p in FILES[_r] if pathlib.PurePosixPath(p).name in ('Makefile', 'GNUmakefile', 'justfile', 'Justfile', 'Taskfile.yml')]
+    WF_FILES[_r] = sorted(p for p in FILES[_r] if re.match(r'^\.github/workflows/[^/]+\.ya?ml$', p))
+    README_FILES[_r] = [p for p in FILES[_r] if pathlib.PurePosixPath(p).name.upper().startswith('README') and p.endswith('.md')]
+
+for _r in REPOS:
+    pkgs = PKG_ALL[_r]
+    root_pkg = 'Y' if any(x[0] == '.' for x in pkgs) else 'N'
+    print(f'[MANIFEST] {_r} | pkg {len(pkgs)} (root {root_pkg}) | cargo {len(CARGO_FILES[_r])} | py {len(PY_FILES[_r])} | sh {len(SH_FILES[_r])} | mf {len(MF_FILES[_r])} | wf {len(WF_FILES[_r])} | readme {len(README_FILES[_r])}')
+
+repos_any_exec = [r for r in REPOS if PKG_ALL[r] or CARGO_FILES[r] or PY_FILES[r] or SH_FILES[r]]
+repos_none = [r for r in REPOS if r not in repos_any_exec]
+repos_pkg = [r for r in REPOS if PKG_ALL[r]]
+repos_root_pkg = [r for r in REPOS if any(x[0] == '.' for x in PKG_ALL[r])]
+repos_cargo = [r for r in REPOS if CARGO_FILES[r]]
+repos_py = [r for r in REPOS if PY_FILES[r]]
+repos_sh = [r for r in REPOS if SH_FILES[r]]
+repos_wf = [r for r in REPOS if WF_FILES[r]]
+print(f'[MANIFEST-SUM] executable repos {len(repos_any_exec)} (package.json {len(repos_pkg)} · root package.json {len(repos_root_pkg)} · Cargo {len(repos_cargo)} · pyproject {len(repos_py)} · sh {len(repos_sh)}) manifestless {len(repos_none)} {repos_none}')
+print(f'[MANIFEST-SUM] files package.json {sum(len(PKG_ALL[r]) for r in REPOS)} Cargo.toml {sum(len(CARGO_FILES[r]) for r in REPOS)} pyproject.toml {sum(len(PY_FILES[r]) for r in REPOS)} Makefile/justfile/Taskfile {sum(len(MF_FILES[r]) for r in REPOS)} shell {sum(len(SH_FILES[r]) for r in REPOS)} workflows {sum(len(WF_FILES[r]) for r in REPOS)} in {len(repos_wf)} repos')
+
+
+# ===== 2) 표준 스크립트 어휘 =====
+print('\n# ===== 2) 스크립트 어휘(entry package.json) =====')
+VOCAB = ['dev', 'start', 'build', 'test', 'lint', 'format', 'typecheck', 'check', 'clean', 'verify', 'preview']
+# skelekit처럼 루트 매니페스트가 없으면 프로젝트 매니페스트 3개를 합쳐 이름 집합을 만든다(스크립트 이름은 동일).
+ENTRY_SCRIPTS = {}
+for _r in REPOS:
+    if PKG_ENTRY[_r]:
+        ENTRY_SCRIPTS[_r] = PKG_ENTRY[_r][0][1].get('scripts') or {}
+    elif PKG_ALL[_r]:
+        # 루트가 없고 하위 프로젝트 매니페스트만 있는 경우: 스크립트 이름 합집합
+        names = collections.OrderedDict()
+        for rel, j, path in PKG_ALL[_r]:
+            for k, v in (j.get('scripts') or {}).items():
+                names.setdefault(k, v)
+        ENTRY_SCRIPTS[_r] = names
+    else:
+        ENTRY_SCRIPTS[_r] = {}
+
+vocab_repos = {v: [] for v in VOCAB}
+script_names_counter = collections.Counter()
+script_names_repos = collections.defaultdict(set)
+total_entry_scripts = 0
+colon_scripts = 0
+vocal_rows = []
+for _r in REPOS:
+    sc = ENTRY_SCRIPTS[_r]
+    if not sc:
+        continue
+    total_entry_scripts += len(sc)
+    for k, v in sc.items():
+        script_names_counter[k] += 1
+        script_names_repos[k].add(_r)
+        if ':' in k:
+            colon_scripts += 1
+    hit = [v for v in VOCAB if v in sc]
+    for v in hit:
+        vocab_repos[v].append(_r)
+    vocal_rows.append((_r, len(sc), hit))
+
+for _r, n, hit in vocal_rows:
+    print(f'[VOCAB] {_r} | scripts {n} | {len(hit)}/{len(VOCAB)} | {",".join(hit) or "-"}')
+print('[VOCAB-SUM] ' + ' · '.join(f'{v} {len(vocab_repos[v])}/{len(vocal_rows)}' for v in VOCAB))
+print(f'[SCRIPT-SUM] entry scripts {total_entry_scripts} in {len(vocal_rows)} repos, unique names {len(script_names_counter)}, colon-namespaced {colon_scripts} ({colon_scripts * 100 // max(1, total_entry_scripts)}%)')
+print('[SCRIPT-TOP] ' + ' · '.join(f'{k} {c}' for k, c in script_names_counter.most_common(24)))
+no_vocab = [r for r, n, hit in vocal_rows if len(hit) == 0]
+print(f'[VOCAB-NONE] {len(no_vocab)} {no_vocab}')
+all_pkg_script_files = 0
+for _r in REPOS:
+    for rel, j, path in PKG_ALL[_r]:
+        if j.get('scripts'):
+            all_pkg_script_files += 1
+print(f'[SCRIPT-ALL] package.json with scripts {all_pkg_script_files} across {len(repos_pkg)} repos')
+
+
+# ===== 3) 스크립트·워크플로의 참조 실존(죽은 참조)과 고아 스크립트 =====
+print('\n# ===== 3) 스크립트 배선: 파일·스크립트·바이너리 참조 =====')
+GEN_PREFIX = ('dist/', 'build/', 'eval/dist/', 'out/', 'coverage/', '.streams/', 'node_modules/', 'agent-eye-report', 'proofshot-out', 'demo-report', '.tmp/', '../')
+PATH_TOKEN = re.compile(r'(?<![\w./$@-])([\w@./-]+\.(?:json|mjs|cjs|js|ts|tsx|sh|rs|py|html|css|wasm))')
+CHECKED_PATH_REFS = 0
+MISSING_PATH_REFS = []
+GENERATED_PATH_REFS = 0
+for _r in REPOS:
+    for rel, j, path in PKG_ALL[_r]:
+        pkg_dir = ROOT / _r / rel if rel != '.' else ROOT / _r
+        for name, cmd in (j.get('scripts') or {}).items():
+            if not isinstance(cmd, str):
+                continue
+            for m in PATH_TOKEN.finditer(cmd):
+                tok = m.group(1)
+                if tok.startswith('./'):
+                    tok = tok[2:]
+                if '*' in tok or '*' in cmd.split(tok)[0][-3:] or '$' in tok or tok.startswith(('node:', 'http', 'https')):
+                    continue
+                if '/' not in tok:
+                    continue
+                if tok.startswith('node_modules/') or tok.startswith('@') or tok.startswith(GEN_PREFIX) or '/node_modules/' in tok:
+                    GENERATED_PATH_REFS += 1
+                    continue
+                CHECKED_PATH_REFS += 1
+                if not (pkg_dir / tok).exists() and not (ROOT / _r / tok).exists():
+                    MISSING_PATH_REFS.append(f'{_r} {rel} {name} -> {tok}')
+print(f'[PATH-REFS] scripts static refs checked {CHECKED_PATH_REFS} missing {len(MISSING_PATH_REFS)} generated-output refs {GENERATED_PATH_REFS}')
+for x in MISSING_PATH_REFS:
+    print('  MISSING', x)
+
+# 스크립트 간 참조: npm/pnpm run X, npm --prefix D run X
+CHECKED_SCRIPT_REFS = 0
+MISSING_SCRIPT_REFS = []
+for _r in REPOS:
+    pkgs_by_dir = {rel: j for rel, j, path in PKG_ALL[_r]}
+    for rel, j, path in PKG_ALL[_r]:
+        for name, cmd in (j.get('scripts') or {}).items():
+            if not isinstance(cmd, str):
+                continue
+            for m in re.finditer(r'(npm|pnpm)(?:[ \t]+--prefix[ \t]+(\S+))?[ \t]+(?:run[ \t]+)?([a-zA-Z0-9:_-]+)', cmd):
+                tool, prefix, sub = m.groups()
+                if sub in ('install', 'ci', 'exec', 'publish', 'pack', 'link', 'view', 'init', '--version', '-v'):
+                    continue
+                if sub.startswith('-') or sub.endswith(':'):
+                    continue
+                target = str(pathlib.PurePosixPath(rel) / prefix) if prefix else rel
+                target = str(pathlib.PurePosixPath(target))
+                if target.startswith('./'):
+                    target = target[2:]
+                tj = pkgs_by_dir.get(target)
+                if tj is None:
+                    MISSING_SCRIPT_REFS.append(f'{_r} {rel} {name}: target pkg {target} missing')
+                    continue
+                CHECKED_SCRIPT_REFS += 1
+                if sub not in (tj.get('scripts') or {}):
+                    MISSING_SCRIPT_REFS.append(f'{_r} {rel} {name}: {m.group(0)} undefined')
+print(f'[SCRIPT-REFS] cross-script refs checked {CHECKED_SCRIPT_REFS} undefined {len(MISSING_SCRIPT_REFS)}')
+for x in MISSING_SCRIPT_REFS:
+    print('  UNDEF', x)
+
+# 스크립트 바이너리 ↔ 의존성 선언
+BIN_PKG = {
+    'tsc': 'typescript', 'vitest': 'vitest', 'tsx': 'tsx', 'playwright': '@playwright/test', 'tsup': 'tsup',
+    'tauri': '@tauri-apps/cli', 'ncc': '@vercel/ncc', 'eslint': 'eslint', 'prettier': 'prettier',
+    'electron-builder': 'electron-builder', 'electron': 'electron', 'bombadil': '@antithesishq/bombadil',
+    'depcruise': 'dependency-cruiser', 'vite': 'vite', 'astro': 'astro', 'biome': '@biomejs/biome',
+    'wrangler': 'wrangler', 'rollup': 'rollup', 'terser': 'terser',
+}
+INTERNAL_BINS = {'node', 'npm', 'pnpm', 'npx', 'bash', 'sh', 'python3', 'python', 'cargo', 'cp', 'echo', 'for',
+                 'cd', 'test', 'rm', 'mkdir', 'find', 'xargs', 'cat', 'exit', 'if', 'curl', 'gh', 'git', 'true',
+                 'set', 'export', 'do', 'done', 'env', 'sleep', 'printf', 'seq'}
+CHECKED_BINS = 0
+MISSING_BIN_DEPS = []
+EXTERNAL_BINS = []
+for _r in REPOS:
+    for rel, j, path in PKG_ALL[_r]:
+        deps = set((j.get('dependencies') or {}).keys()) | set((j.get('devDependencies') or {}).keys()) | set((j.get('optionalDependencies') or {}).keys()) | set((j.get('peerDependencies') or {}).keys())
+        for name, cmd in (j.get('scripts') or {}).items():
+            if not isinstance(cmd, str):
+                continue
+            for part in re.split(r'&&|\|\||;', cmd):
+                toks = part.strip().split()
+                if not toks:
+                    continue
+                t0 = toks[0]
+                if t0 in INTERNAL_BINS or t0.startswith('-') or t0.startswith('$') or t0.startswith('('):
+                    continue
+                CHECKED_BINS += 1
+                pkg = BIN_PKG.get(t0)
+                if pkg is None:
+                    EXTERNAL_BINS.append(f'{_r} {rel} {name}: {t0}')
+                elif pkg not in deps:
+                    MISSING_BIN_DEPS.append(f'{_r} {rel} {name}: {t0} -> {pkg}')
+print(f'[BIN-DEPS] script binaries checked {CHECKED_BINS} missing-decl {len(MISSING_BIN_DEPS)} external {len(EXTERNAL_BINS)}')
+for x in MISSING_BIN_DEPS:
+    print('  MISSING-DEP', x)
+for x in sorted(set(EXTERNAL_BINS)):
+    print('  EXTERNAL-BIN', x)
+
+# coverage 스크립트 ↔ @vitest/coverage-v8
+COVERAGE_SCRIPTS = 0
+COVERAGE_WITH_DEP = 0
+COVERAGE_V8 = 0
+for _r in REPOS:
+    for rel, j, path in PKG_ALL[_r]:
+        sc = j.get('scripts') or {}
+        if any('--coverage' in (v or '') for v in sc.values()):
+            COVERAGE_SCRIPTS += 1
+            deps = set((j.get('dependencies') or {}).keys()) | set((j.get('devDependencies') or {}).keys())
+            if '@vitest/coverage-v8' in deps or '@vitest/coverage-istanbul' in deps:
+                COVERAGE_WITH_DEP += 1
+            if '@vitest/coverage-v8' in deps:
+                COVERAGE_V8 += 1
+print(f'[COVERAGE] --coverage manifests {COVERAGE_SCRIPTS} with coverage provider dep {COVERAGE_WITH_DEP} (v8 {COVERAGE_V8})')
+
+# 워크플로: npm/pnpm 스크립트 호출 실존 + 파일 경로 실존
+
+def workflow_run_lines(repo):
+    """(wf, line_no, command) 목록. run: | 블록은 줄별로 (주석·빈 줄 제외)."""
+    out = []
+    for wf in WF_FILES[repo]:
+        lines = lines_of(repo, wf)
+        i = 0
+        while i < len(lines):
+            m = re.match(r'^(\s*)(?:-\s+)?run:\s*(.*)$', lines[i])
+            if m:
+                ind = len(m.group(1))
+                val = m.group(2).strip()
+                if val in ('|', '>', '|-', '>-'):
+                    i += 1
+                    while i < len(lines) and (lines[i].strip() == '' or len(lines[i]) - len(lines[i].lstrip()) > ind):
+                        s = lines[i].strip()
+                        if s and not s.startswith('#') and not re.match(r'^(echo|printf)\b', s):
+                            out.append((wf, i + 1, s))
+                        i += 1
+                    continue
+                out.append((wf, i + 1, val))
+                i += 1
+                continue
+            i += 1
+    return out
+
+WF_SCRIPT_REFS = 0
+WF_SCRIPT_UNDEF = []
+WF_PATH_REFS = 0
+WF_PATH_MISSING = []
+for _r in REPOS:
+    pkgs_by_dir = {rel: j for rel, j, path in PKG_ALL[_r]}
+    all_script_names = set()
+    for rel, j, path in PKG_ALL[_r]:
+        all_script_names |= set((j.get('scripts') or {}).keys())
+    for wf, ln, cmd in workflow_run_lines(_r):
+        for m in re.finditer(r'(?:npm|pnpm)(?:[ \t]+--prefix[ \t]+(\S+))?[ \t]+(?:run[ \t]+)?([a-zA-Z0-9:_-]+)', cmd):
+            prefix, sub = m.groups()
+            if sub in ('ci', 'install', 'exec', 'pack', 'publish', 'link', 'view', 'init', '--version', 'audit'):
+                continue
+            if sub.startswith('-') or sub.endswith(':'):
+                continue
+            WF_SCRIPT_REFS += 1
+            target = str(pathlib.PurePosixPath(prefix)) if prefix else '.'
+            if target.startswith('./'):
+                target = target[2:]
+            sc = (pkgs_by_dir.get(target) or {}).get('scripts')
+            if sc is None:
+                # working-directory: 하위 매니페스트 중 하나에 있으면 통과
+                if sub in all_script_names:
+                    continue
+                WF_SCRIPT_UNDEF.append(f'{_r}/{wf}: {m.group(0)} (no pkg at {target})')
+            elif sub not in sc:
+                WF_SCRIPT_UNDEF.append(f'{_r}/{wf}: {m.group(0)} undefined in {target}')
+        for m in re.finditer(r'(?<![\w./$-])((?:\./)?[\w.-]+/[\w./-]+\.(?:json|mjs|cjs|js|ts|tsx|py|sh))(?![A-Za-z0-9_])', cmd):
+            tok = m.group(1)
+            p = tok[2:] if tok.startswith('./') else tok
+            if '*' in p or '$' in p or p.startswith(('node_modules/', 'dist/', 'target/', '../', '.tmp/', 'livesay-pack-out/', 'proofshot-out/', '.streams/')):
+                continue
+            if p == 'queue/YYYY-MM-DD.json':
+                continue
+            WF_PATH_REFS += 1
+            if not (ROOT / _r / p).exists():
+                WF_PATH_MISSING.append(f'{_r}/{wf}: {tok}')
+print(f'[WF-REFS] script refs {WF_SCRIPT_REFS} undefined {len(WF_SCRIPT_UNDEF)} | path refs {WF_PATH_REFS} missing {len(WF_PATH_MISSING)}')
+for x in WF_SCRIPT_UNDEF:
+    print('  WF-UNDEF', x)
+for x in WF_PATH_MISSING:
+    print('  WF-MISSING', x)
+
+# 셸 스크립트: shebang·실행 비트
+import stat as _stat
+SH_TOTAL = 0
+SH_SHEBANG = 0
+SH_EXEC = 0
+SH_NOEXEC = []
+for _r in REPOS:
+    for p in SH_FILES[_r]:
+        SH_TOTAL += 1
+        full = ROOT / _r / p
+        try:
+            first = full.open(encoding='utf-8', errors='ignore').readline()
+        except Exception:
+            first = ''
+        if first.startswith('#!'):
+            SH_SHEBANG += 1
+        try:
+            mode = full.stat().st_mode
+        except Exception:
+            mode = 0
+        if mode & _stat.S_IXUSR:
+            SH_EXEC += 1
+        else:
+            SH_NOEXEC.append(f'{_r}/{p}')
+print(f'[SHELL] sh files {SH_TOTAL} shebang {SH_SHEBANG} exec-bit {SH_EXEC} no-exec {len(SH_NOEXEC)}')
+for x in SH_NOEXEC:
+    print('  NOEXEC', x)
+
+# 고아 스크립트: README(전체 README*.md)·워크플로·다른 스크립트 어디에도 이름/본문 경로가 안 나오는 스크립트
+README_TEXT = {}
+for _r in REPOS:
+    t = []
+    for p in FILES[_r]:
+        if p.endswith('.md') and (pathlib.PurePosixPath(p).name.upper().startswith('README')):
+            t.append(text_of(_r, p))
+    README_TEXT[_r] = '\n'.join(t)
+WF_TEXT = {}
+for _r in REPOS:
+    WF_TEXT[_r] = '\n'.join(text_of(_r, w) for w in WF_FILES[_r])
+
+ORPHANS = []
+ORPHAN_TOTAL = 0
+LIFECYCLE = re.compile(r'^(pre|post)[a-z]+(?::|$)')
+for _r in REPOS:
+    sc = ENTRY_SCRIPTS[_r]
+    all_cmds = '\n'.join(v for v in sc.values() if isinstance(v, str))
+    for name, cmd in sc.items():
+        if LIFECYCLE.match(name) or name in ('prepublishOnly', 'prepare'):
+            continue
+        pat = re.compile(r'(?<![\w:-])' + re.escape(name) + r'(?![\w:-])')
+        in_readme = bool(pat.search(README_TEXT[_r]))
+        in_wf = bool(pat.search(WF_TEXT[_r]))
+        in_other = bool(pat.search(all_cmds))
+        # 본문이 가리키는 파일 경로가 README·워크플로에 나오면 문서화로 본다(예: verify:mac -> scripts/verify-phase0-mac.sh)
+        in_path = False
+        if isinstance(cmd, str):
+            for tok in PATH_TOKEN.findall(cmd):
+                if tok in README_TEXT[_r] or tok in WF_TEXT[_r]:
+                    in_path = True
+        if not (in_readme or in_wf or in_other or in_path):
+            ORPHAN_TOTAL += 1
+            ORPHANS.append(f'{_r}:{name}')
+print(f'[ORPHANS] scripts with no README/CI/chain mention {ORPHAN_TOTAL}')
+print('  ' + ', '.join(ORPHANS))
+
+
+# ===== 4) CI 명령 ↔ 로컬 스크립트 =====
+print('\n# ===== 4) CI 실행 명령과 로컬 스크립트 =====')
+
+
+def workflow_run_lines(repo):
+    """(wf, line_no, command) 목록. run: | 블록은 줄별로."""
+    out = []
+    for wf in WF_FILES[repo]:
+        lines = lines_of(repo, wf)
+        i = 0
+        while i < len(lines):
+            m = re.match(r'^(\s*)(?:-\s+)?run:\s*(.*)$', lines[i])
+            if m:
+                ind = len(m.group(1))
+                val = m.group(2).strip()
+                if val in ('|', '>', '|-', '>-'):
+                    i += 1
+                    while i < len(lines) and (lines[i].strip() == '' or len(lines[i]) - len(lines[i].lstrip()) > ind):
+                        s = lines[i].strip()
+                        if s and not s.startswith('#') and not re.match(r'^(echo|printf)\b', s):
+                            out.append((wf, i + 1, s))
+                        i += 1
+                    continue
+                out.append((wf, i + 1, val))
+                i += 1
+                continue
+            i += 1
+    return out
+
+
+TEST_CMD_HINT = re.compile(r'(?:npm|pnpm)\s+(?:run\s+)?(test(?::[a-z-]+)?|e2e)\b|\bnpx\s+vitest|\bvitest\b|\bcargo\s+test\b|\bpytest\b|\bunittest\b|\bnode\s+--test\b|\btsx\s+--test\b|\bplaywright\s+test\b|test_schema\.py|typecheck')
+CI_TEST_ROWS = {}
+CI_TEST_SCRIPT_REPOS = {}
+CI_GRANULAR_REPOS = {}
+for _r in REPOS:
+    if not WF_FILES[_r]:
+        continue
+    calls = []
+    test_scripts = set()
+    for wf, ln, cmd in workflow_run_lines(_r):
+        for m in re.finditer(r'(?:npm|pnpm)(?:[ \t]+--prefix[ \t]+(\S+))?[ \t]+(?:run[ \t]+)?([a-zA-Z0-9:_-]+)', cmd):
+            sub = m.group(2)
+            if sub in ('ci', 'install', 'exec', 'pack', 'publish', 'link', 'view', 'init', 'audit'):
+                continue
+            if sub.startswith('-') or sub.endswith(':'):
+                continue
+            calls.append(sub)
+            if sub == 'test' or sub.startswith('test:'):
+                test_scripts.add(sub)
+            if sub == 'e2e':
+                test_scripts.add(sub)
+        m = re.search(r'\bnpx\s+vitest\s+run\b', cmd)
+        if m:
+            test_scripts.add('(npx vitest run)')
+        if re.search(r'\bcargo\s+test\b', cmd):
+            test_scripts.add('(cargo test)')
+        if re.search(r'\bpython3?\s+test/contract/test_schema\.py\b', cmd):
+            test_scripts.add('(python test_schema.py)')
+    CI_TEST_ROWS[_r] = sorted(set(calls))
+    CI_TEST_SCRIPT_REPOS[_r] = sorted(test_scripts)
+    if 'test' in ENTRY_SCRIPTS[_r]:
+        # 로컬 test 스크립트가 부르는 이름(1단계) 포함
+        tcmd = ENTRY_SCRIPTS[_r]['test'] or ''
+        closure = {'test'}
+        for sub in re.findall(r'(?:npm|pnpm)\s+(?:run\s+)?([a-zA-Z0-9:_-]+)', tcmd):
+            closure.add(sub)
+        extra = sorted(s for s in test_scripts if s not in closure)
+        if extra:
+            CI_GRANULAR_REPOS[_r] = extra
+
+for _r in sorted(CI_TEST_SCRIPT_REPOS):
+    local = ENTRY_SCRIPTS[_r].get('test', '-')
+    print(f'[CI-TEST] {_r} | local test: {local[:110]} | CI: {", ".join(CI_TEST_SCRIPT_REPOS[_r]) or "-"}')
+print(f'[CI-TEST-SUM] repos with CI {len(repos_wf)} | repos where CI runs a test command {len([r for r in CI_TEST_SCRIPT_REPOS if CI_TEST_SCRIPT_REPOS[r]])} | local test script exists {len([r for r in REPOS if "test" in ENTRY_SCRIPTS[r]])}')
+print(f'[CI-TEST-SUM] repos where CI calls the test script name: {len([r for r in CI_TEST_SCRIPT_REPOS if "test" in CI_TEST_SCRIPT_REPOS[r]])} | CI runs test:* granular scripts in {len([r for r in CI_TEST_SCRIPT_REPOS if any(s.startswith("test:") for s in CI_TEST_SCRIPT_REPOS[r])])} repos')
+print(f'[CI-TEST-SUM] CI runs a test command not reachable from local test/check script: {len(CI_GRANULAR_REPOS)}')
+for _r in sorted(CI_GRANULAR_REPOS):
+    print(f'  [CI-EXTRA-RAW] {_r}: {", ".join(CI_GRANULAR_REPOS[_r])} (local test: {(ENTRY_SCRIPTS[_r].get("test") or "-")[:90]})')
+
+
+def _closure(repo, roots):
+    sc = ENTRY_SCRIPTS[repo]
+    seen = set(roots)
+    stack = list(roots)
+    while stack:
+        n = stack.pop()
+        cmd = sc.get(n) or ''
+        for sub in re.findall(r'(?:npm|pnpm)\s+(?:run\s+)?([a-zA-Z0-9:_-]+)', cmd):
+            if sub in sc and sub not in seen:
+                seen.add(sub)
+                stack.append(sub)
+    return seen
+
+
+CI_EXTRA_REAL = {}
+for _r in sorted(CI_GRANULAR_REPOS):
+    sc = ENTRY_SCRIPTS[_r]
+    roots = [n for n in ('test', 'check') if n in sc]
+    clos = _closure(_r, roots)
+    tcmd = sc.get('test') or ''
+    real = []
+    for s in CI_GRANULAR_REPOS[_r]:
+        if s in clos:
+            continue
+        if s == '(npx vitest run)' and 'vitest run' in tcmd:
+            continue
+        if s == '(python test_schema.py)' and 'test_schema.py' in (sc.get('test:contract') or ''):
+            continue
+        if s.startswith('test:') and s in sc and (sc.get(s) or '').strip() == tcmd.strip():
+            continue
+        real.append(s)
+    if real:
+        CI_EXTRA_REAL[_r] = real
+print(f'[CI-EXTRA-SUM] CI test surface wider than local test+check in {len(CI_EXTRA_REAL)} repos')
+for _r in sorted(CI_EXTRA_REAL):
+    print(f'  [CI-EXTRA] {_r}: {", ".join(CI_EXTRA_REAL[_r])}')
+
+# CI가 부르는 스크립트 이름 중 README에 없는 것
+CI_UNMENTIONED = {}
+for _r in REPOS:
+    if not WF_FILES[_r]:
+        continue
+    sc_all = set(ENTRY_SCRIPTS[_r])
+    for rel, j, path in PKG_ALL[_r]:
+        sc_all |= set(j.get('scripts') or {})
+    ci_names = set()
+    for wf, ln, cmd in workflow_run_lines(_r):
+        for m in re.finditer(r'(?:npm|pnpm)(?:[ \t]+--prefix[ \t]+\S+)?[ \t]+(?:run[ \t]+)?([a-zA-Z0-9:_-]+)', cmd):
+            sub = m.group(1)
+            if sub in ('ci', 'install', 'exec', 'pack', 'publish', 'link', 'view', 'init', 'audit'):
+                continue
+            if sub.startswith('-') or sub.endswith(':'):
+                continue
+            if sub in sc_all:
+                ci_names.add(sub)
+    missing = sorted(n for n in ci_names if not re.search(r'(?<![\w:-])' + re.escape(n) + r'(?![\w:-])', README_TEXT[_r]))
+    if missing:
+        CI_UNMENTIONED[_r] = missing
+print(f'[CI-README] CI calls scripts not named in README: {len(CI_UNMENTIONED)} repos')
+for _r in sorted(CI_UNMENTIONED):
+    print(f'  [CI-README] {_r}: {", ".join(CI_UNMENTIONED[_r])}')
+
+# CI run 라인의 원시 테스트 명령(스크립트 아닌 것) — 증거용
+CI_RAW_TEST = {}
+for _r in REPOS:
+    rows = []
+    for wf, ln, cmd in workflow_run_lines(_r):
+        if re.search(r'\bnpx\s+vitest\b|\btsc\s+--noEmit\b|\bcargo\s+test\b|python3?\s+test/contract', cmd) and not re.search(r'(?:npm|pnpm)\s+(?:run\s+)?[a-z]', cmd):
+            rows.append(f'{wf}:{ln} {cmd[:80]}')
+    if rows:
+        CI_RAW_TEST[_r] = rows
+for _r in sorted(CI_RAW_TEST):
+    for x in CI_RAW_TEST[_r]:
+        print(f'[CI-RAW] {_r} | {x}')
+
+
+# ===== 5) README Quick Start·첫 실행 명령 실존 =====
+print('\n# ===== 5) README 첫 실행 명령과 문서화 =====')
+README_CODE_CMD_REFS = 0
+README_CODE_CMD_MISSING = []
+README_CMD_EXTERNAL = 0
+README_INSTALL, README_TEST = [], []
+README_PLAYWRIGHT = collections.defaultdict(list)   # repo -> [(path:line, is_cmd, has_with_deps)]
+README_NODE_LINES = {}
+README_RUST = {}
+
+
+def _norm_rel(p):
+    p = str(pathlib.PurePosixPath(p))
+    while p.startswith('./'):
+        p = p[2:]
+    return p
+
+
+def check_shell_fragment(_r, lineno, frag, cwd, pkgs_by_dir):
+    """frag 한 조각을 검사: (new_cwd, ok_count, missing_list, external_flag)"""
+    global README_CODE_CMD_REFS, README_CMD_EXTERNAL
+    frag = frag.strip()
+    if not frag or frag.startswith('#'):
+        return cwd, 0, [], False
+    mcd = re.match(r'^cd\s+([^\s&;]+)', frag)
+    if mcd:
+        target = mcd.group(1)
+        if target in ('.', './') or target == _r or target.endswith('/' + _r):
+            return '.', 0, [], False
+        if target.startswith(('/', '~', '$','..')) or cwd == 'EXTERNAL':
+            return 'EXTERNAL', 0, [], True
+        nc = _norm_rel(str(pathlib.PurePosixPath(cwd) / target) if cwd not in ('.',) else target)
+        if not (ROOT / _r / nc).exists():
+            return 'EXTERNAL', 0, [], True
+        return nc, 0, [], False
+    if cwd == 'EXTERNAL':
+        README_CMD_EXTERNAL += 1
+        return cwd, 0, [], True
+    refs = 0
+    missing = []
+    # npm/pnpm/yarn 스크립트 호출
+    for m in re.finditer(r'\b(npm run|pnpm run|npm|pnpm|yarn)\s+([a-zA-Z0-9:_-]+)', frag):
+        verb, sub = m.group(1), m.group(2)
+        if sub in ('install', 'i', 'add', 'ci', 'exec', 'dlx', 'create', 'link', 'init', 'publish', 'pack', 'why', 'outdated', 'audit', '--version', '-v'):
+            continue
+        if sub.startswith('-') or sub.endswith(':') or sub.isdigit():
+            continue
+        refs += 1
+        sc = (pkgs_by_dir.get(cwd) or {}).get('scripts')
+        if sc is None:
+            # 워크스페이스/하위 매니페스트가 있으면 이름으로 폴백 확인
+            if any(sub in ((j.get('scripts') or {})) for _, j, _p in PKG_ALL[_r]):
+                continue
+            missing.append(f'{_r} README.md:{lineno} [{verb} {sub}] no pkg at {cwd}')
+        elif sub not in sc:
+            missing.append(f'{_r} README.md:{lineno} [{verb} {sub}] undefined in {cwd}')
+    # node/python/bash 스크립트 경로
+    for m in re.finditer(r'(?:^|\s)(?:node|python3?|bash|sh|tsx|npx\s+tsx)\s+([\w./-]+\.(?:m?js|cjs|ts|py|sh))', frag):
+        path = m.group(1)
+        if path.startswith(('$', 'http')):
+            continue
+        if path.startswith(('dist/', 'build/')) or ('/' not in path and path in ('index.js',)):
+            continue
+        refs += 1
+        tgt = cwd if cwd not in ('.',) else ''
+        if not (ROOT / _r / tgt / path).exists() and not (ROOT / _r / path).exists():
+            missing.append(f'{_r} README.md:{lineno} [node {path}] missing ({tgt or "."})')
+    for m in re.finditer(r'(?:^|\s)(\./[\w./-]+\.(?:sh|mjs|js|py))', frag):
+        path = m.group(1)[2:]
+        refs += 1
+        tgt = cwd if cwd not in ('.',) else ''
+        if not (ROOT / _r / tgt / path).exists() and not (ROOT / _r / path).exists():
+            missing.append(f'{_r} README.md:{lineno} [{m.group(1)}] missing ({tgt or "."})')
+    README_CODE_CMD_REFS += refs
+    return cwd, refs, missing, False
+
+
+for _r in REPOS:
+    rp = f'{_r}/README.md'
+    if not (ROOT / _r / 'README.md').is_file():
+        continue
+    rl = lines_of(_r, 'README.md')
+    txt = '\n'.join(rl)
+    if re.search(r'npm (install|ci)\b|pnpm (install|i)\b|cargo (build|install)\b|pip install|yarn install|git clone', txt):
+        README_INSTALL.append(_r)
+    if re.search(r'npm (run )?test\b|pnpm (run )?test\b|cargo test\b|pytest\b|vitest\b|npm run test:|pnpm test:|node --test|unittest', txt):
+        README_TEST.append(_r)
+    for i, l in enumerate(rl, 1):
+        if 'playwright install' in l:
+            is_cmd = l.strip().startswith(('npx playwright install', '- run: npx playwright install', 'run: npx playwright install'))
+            README_PLAYWRIGHT[_r].append((f'{rp}:{i}', is_cmd, '--with-deps' in l))
+        if re.search(r'\bNode(?:\.js)?\s*(?:[≥>=]+\s*)?\d|Node 2\d|node-version', l) and not re.search(r'(node-version:|with:|run:|uses:)', l):
+            README_NODE_LINES.setdefault(_r, []).append((f'{rp}:{i}', l.strip()[:150]))
+        m = re.search(r'\bRust\s+([0-9]+\.[0-9]+)\+?', l)
+        if m:
+            README_RUST.setdefault(_r, []).append((f'{rp}:{i}', m.group(1), l.strip()[:120]))
+    # 코드 블록 명령 실존 (cd 맥락 추적, && 체인은 조각별로)
+    pkgs_by_dir = {rel: j for rel, j, path in PKG_ALL[_r]}
+    in_block = False
+    cwd = '.'
+    for i, l in enumerate(rl, 1):
+        st = l.strip()
+        if st.startswith('```'):
+            in_block = not in_block
+            cwd = '.'
+            continue
+        if not in_block:
+            continue
+        cmd = re.sub(r'^[$>]\s*', '', st)
+        if not cmd or cmd.startswith('#'):
+            continue
+        cmd = re.sub(r'\s+#.*$', '', cmd)  # 줄 끝 주석 제거
+        if '&&' in cmd or ';' in cmd:
+            parts = re.split(r'&&|;', cmd)
+            tmp = cwd
+            for part in parts:
+                tmp, _n, miss, _ext = check_shell_fragment(_r, i, part, tmp, pkgs_by_dir)
+                README_CODE_CMD_MISSING.extend(miss)
+            continue
+        cwd, _n, miss, _ext = check_shell_fragment(_r, i, cmd, cwd, pkgs_by_dir)
+        README_CODE_CMD_MISSING.extend(miss)
+
+print(f'[README-CMD] README code-block command refs checked {README_CODE_CMD_REFS} missing {len(README_CODE_CMD_MISSING)} (external-context skipped {README_CMD_EXTERNAL})')
+for x in README_CODE_CMD_MISSING:
+    print('  README-MISSING', x)
+print(f'[README-SUM] README install command {len(README_INSTALL)}/30 | test command {len(README_TEST)}/30 | Node requirement line {len(README_NODE_LINES)}/30')
+print(f'[README-TEST-NONE] {[r for r in REPOS if r not in README_TEST]}')
+print('[README-PLAYWRIGHT]')
+pw_nodeps, pw_deps = [], []
+for _r in sorted(README_PLAYWRIGHT):
+    for where, is_cmd, has in README_PLAYWRIGHT[_r]:
+        if not is_cmd:
+            continue
+        (pw_deps if has else pw_nodeps).append(where)
+print(f'  command with-deps {len(pw_deps)}: ' + ', '.join(pw_deps))
+print(f'  command without-deps {len(pw_nodeps)}: ' + ', '.join(pw_nodeps))
+
+# README Node 요구 문장(대표 행만)
+for _r in sorted(README_NODE_LINES):
+    where, snip = README_NODE_LINES[_r][0]
+    print(f'[README-NODE] {_r} | {where} | {snip[:110]}')
+
+# README Rust 최소 버전 vs Cargo.toml rust-version
+RUST_VER = {}
+for _r in REPOS:
+    for c in CARGO_FILES[_r]:
+        for i, l in enumerate(lines_of(_r, c), 1):
+            m = re.match(r'\s*rust-version\s*=\s*"([^"]+)"', l)
+            if m:
+                RUST_VER.setdefault(_r, []).append((f'{c}:{i}', m.group(1)))
+for _r in sorted(RUST_VER):
+    print(f'[CARGO-MSRV] {_r} | {RUST_VER[_r]}')
+for _r in sorted(README_RUST):
+    for where, ver, snip in README_RUST[_r]:
+        print(f'[README-RUST] {_r} | {where} | README {ver} | {snip}')
+
+# .nvmrc / nvm 안내
+NVM_MENTION = []
+for _r in REPOS:
+    t = README_TEXT[_r]
+    if '.nvmrc' in t or re.search(r'\bnvm (use|install)\b', t):
+        NVM_MENTION.append(_r)
+print(f'[README-NVM] README mentions .nvmrc or nvm use/install: {len(NVM_MENTION)} {NVM_MENTION}')
+
+
+# ===== 6) 환경변수 계약 =====
+print('\n# ===== 6) 환경변수 계약(코드가 읽는 키 ↔ 문서) =====')
+ENV_SKIP_DIRS = {'.git', 'node_modules', 'dist', 'target', 'coverage', '.next', 'vendor'}
+ENV_CODE_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.rs', '.py', '.astro'}
+PAT_DIRECT = re.compile(
+    r"""(?:process\.env\.([A-Za-z_][A-Za-z0-9_]*)"""
+    r"""|process\.env\[\s*['"]([A-Za-z_][A-Za-z0-9_]*)['"]\s*\]"""
+    r"""|import\.meta\.env\.([A-Za-z_][A-Za-z0-9_]*)"""
+    r"""|import\.meta\.env\[\s*['"]([A-Za-z_][A-Za-z0-9_]*)['"]\s*\]"""
+    r"""|std::env::var(?:_os)?\(\s*"([^"]+)"\s*\)"""
+    r"""|env::var(?:_os)?\(\s*"([^"]+)"\s*\)"""
+    r"""|os\.environ\.get\(\s*['"]([^'"]+)['"]"""
+    r"""|os\.environ\[\s*['"]([^'"]+)['"]\s*\]"""
+    r"""|os\.getenv\(\s*['"]([^'"]+)['"]\s*\))"""
+)
+PAT_PROC_PAREN = re.compile(r"""process\.env\s*\)\s*\.\s*([A-Z][A-Z0-9_]*)""")
+PAT_OBJ_DOT = re.compile(r"""(?<![A-Za-z0-9_])(?:env|e|environment)\.([A-Z][A-Z0-9_]{2,})\b""")
+PAT_OBJ_BR = re.compile(r"""(?<![A-Za-z0-9_])(?:env|e|environment)\.?\[\s*['"]([A-Z][A-Z0-9_]{2,})['"]\s*\]""")
+PAT_LIST = re.compile(r"""for\s*\(\s*const\s+\w+\s+of\s+\[([^\]]+)\]""")
+PAT_STR = re.compile(r"""['"]([A-Z][A-Z0-9_]{2,})['"]""")
+PAT_HELPER = re.compile(r"""\b(?:env_dir|env_var|envKey|env_get|get_env|env_value)\(\s*['"]([A-Z][A-Z0-9_]+)['"]""")
+PAT_ENVVAR_FIELD = re.compile(r"""envVar\s*:\s*['"]([A-Z][A-Z0-9_]+)['"]""")
+PAT_RUST_CONST = re.compile(r"""const\s+([A-Z0-9_]+)\s*:\s*&str\s*=\s*"([A-Z][A-Z0-9_]+)"\s*;""")
+PAT_RUST_VAR_CONST = re.compile(r"""(?:std::)?env::var(?:_os)?\(\s*([A-Z][A-Z0-9_]+)\s*\)""")
+
+STANDARD_ENV = {
+    'CI', 'NO_COLOR', 'FORCE_COLOR', 'PATH', 'HOME', 'NODE_ENV', 'TZ', 'LANG', 'TERM', 'PWD', 'USER', 'SHELL',
+    'TMPDIR', 'TEMP', 'TMP', 'GITHUB_ACTIONS', 'GITHUB_OUTPUT', 'GITHUB_ENV', 'GITHUB_SHA', 'GITHUB_REPOSITORY',
+    'GITHUB_REF_NAME', 'GITHUB_STEP_SUMMARY', 'GITHUB_SERVER_URL', 'RUNNER_TEMP', 'PR_NUMBER', 'GITHUB_TOKEN', 'GH_TOKEN',
+    'VERCEL', 'VERCEL_ENV', 'VERCEL_URL', 'PATHEXT', 'WINDIR', 'APPDATA', 'LOCALAPPDATA', 'XDG_CONFIG_HOME',
+    'PROD', 'DEV', 'MODE', 'SSR', 'BASE_URL', 'LD_LIBRARY_PATH', 'CARGO', 'CARGO_PKG_VERSION', 'CARGO_MANIFEST_DIR',
+    'RUST_LOG', 'RUSTFLAGS', 'NODE_OPTIONS', 'NODE_TLS_REJECT_UNAUTHORIZED', 'DEBUG', 'O_EXCL', 'NPM_CONFIG_REGISTRY',
+}
+
+ENV_KEYS = {}   # repo -> key -> {'sides': set, 'locs': set}
+RUST_CONSTS = {}
+for _r in REPOS:
+    cmap = {}
+    for p in FILES[_r]:
+        if p.endswith('.rs'):
+            for m in PAT_RUST_CONST.finditer(text_of(_r, p)):
+                cmap[m.group(1)] = m.group(2)
+    RUST_CONSTS[_r] = cmap
+
+for _r in REPOS:
+    keys = {}
+    for root, dirs, fs in os.walk(ROOT / _r):
+        dirs[:] = sorted(d for d in dirs if d not in ENV_SKIP_DIRS)
+        for f in sorted(fs):
+            ext = os.path.splitext(f)[1].lower()
+            if ext not in ENV_CODE_EXT:
+                continue
+            full = os.path.join(root, f)
+            rel = os.path.relpath(full, str(ROOT / _r)).replace(os.sep, '/')
+            if VENDOR.search(rel):
+                continue
+            try:
+                text = open(full, encoding='utf-8', errors='ignore').read()
+            except Exception:
+                continue
+            obj_ok = ('process.env' in text) or ('interface Env' in text) or ('ProcessEnv' in text)
+            side = 'test' if is_test_side(rel) else ('script' if is_script_side(rel) else 'prod')
+            for i, line in enumerate(text.splitlines(), 1):
+                found = set()
+                for m in PAT_DIRECT.finditer(line):
+                    k = next((g for g in m.groups() if g), None)
+                    if k:
+                        found.add(k)
+                if obj_ok:
+                    for m in PAT_PROC_PAREN.finditer(line):
+                        found.add(m.group(1))
+                    for m in PAT_OBJ_DOT.finditer(line):
+                        found.add(m.group(1))
+                    for m in PAT_OBJ_BR.finditer(line):
+                        found.add(m.group(1))
+                for m in PAT_LIST.finditer(line):
+                    if 'env[' in line or '.env[' in line:
+                        for sm in PAT_STR.finditer(m.group(1)):
+                            found.add(sm.group(1))
+                for m in PAT_HELPER.finditer(line):
+                    found.add(m.group(1))
+                for m in PAT_ENVVAR_FIELD.finditer(line):
+                    found.add(m.group(1))
+                for m in PAT_RUST_VAR_CONST.finditer(line):
+                    cname = m.group(1)
+                    if cname in RUST_CONSTS[_r]:
+                        found.add(RUST_CONSTS[_r][cname])
+                for k in found:
+                    if k in STANDARD_ENV or k.startswith('CARGO_BIN_EXE_') or not re.match(r'^[A-Za-z_][A-Za-z0-9_]*$', k):
+                        continue
+                    ent = keys.setdefault(k, {'sides': set(), 'locs': []})
+                    ent['sides'].add(side)
+                    ent['locs'].append(f'{rel}:{i}')
+    ENV_KEYS[_r] = keys
+
+# 문서 텍스트(READMEs·docs md·env 템플릿; developjik.dev 블로그 글은 제외)
+ENV_DOCS = {}
+ENV_TEMPLATES = []
+for _r in REPOS:
+    docs = []
+    for p in FILES[_r]:
+        if p.endswith(('.md', '.mdx')):
+            if _r == 'developjik.dev' and p.startswith('src/content/'):
+                continue
+            if pathlib.PurePosixPath(p).name.upper().startswith('CHANGELOG'):
+                continue
+            docs.append(p)
+        b = pathlib.PurePosixPath(p).name
+        if b.startswith('.env') or b.startswith('.dev.vars') or b.endswith(('.example', '.sample')) or b == 'relay.env':
+            docs.append(p)
+            ENV_TEMPLATES.append(f'{_r}/{p}')
+    ENV_DOCS[_r] = '\n'.join(text_of(_r, p) for p in docs)
+
+key_total = 0
+key_prod_only = 0
+key_script_only = 0
+key_test_only = 0
+key_mixed = 0
+repos_with_keys = 0
+docs_documented = 0
+docs_undocumented = 0
+undoc_by_repo = {}
+doc_by_repo = {}
+secret_named = []
+for _r in REPOS:
+    keys = ENV_KEYS[_r]
+    if keys:
+        repos_with_keys += 1
+    doc_text = ENV_DOCS[_r]
+    p_only = s_only = t_only = mixed = 0
+    for k, ent in keys.items():
+        key_total += 1
+        sides = ent['sides']
+        if sides == {'prod'}:
+            p_only += 1
+            key_prod_only += 1
+        elif sides == {'script'}:
+            s_only += 1
+            key_script_only += 1
+        elif sides == {'test'}:
+            t_only += 1
+            key_test_only += 1
+        else:
+            mixed += 1
+            key_mixed += 1
+        if re.search(r'(?<![A-Za-z0-9_])' + re.escape(k) + r'(?![A-Za-z0-9_])', doc_text):
+            docs_documented += 1
+        else:
+            docs_undocumented += 1
+            undoc_by_repo.setdefault(_r, []).append(k)
+        if re.search(r'(KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL)', k):
+            secret_named.append(f'{_r}:{k}')
+    if keys:
+        doc_by_repo[_r] = (len(keys) - len(undoc_by_repo.get(_r, [])), len(keys))
+        print(f'[ENV] {_r} | keys {len(keys)} (prod-only {p_only} script-only {s_only} test-only {t_only} mixed {mixed}) | documented {doc_by_repo[_r][0]}/{len(keys)} | undoc {len(undoc_by_repo.get(_r, []))}')
+
+print(f'[ENV-SUM] unique keys read by code {key_total} | prod-only {key_prod_only} script-only {key_script_only} test-only {key_test_only} mixed {key_mixed} | repos with >=1 key {repos_with_keys}/30')
+print(f'[ENV-DOC] documented in README/docs {docs_documented}/{key_total} ({docs_documented * 100 // max(1, key_total)}%) | undocumented {docs_undocumented} in {len(undoc_by_repo)} repos')
+for _r in sorted(undoc_by_repo):
+    print(f'  [ENV-UNDOC] {_r} ({len(undoc_by_repo[_r])}): {", ".join(sorted(undoc_by_repo[_r]))}')
+print(f'[ENV-TEMPLATES] files {len(ENV_TEMPLATES)}: ' + ', '.join(ENV_TEMPLATES))
+for tp in ENV_TEMPLATES:
+    lines = lines_of(tp.split('/')[0], tp.split('/', 1)[1])
+    kv = [l.strip() for l in lines if '=' in l and not l.strip().startswith('#')]
+    print(f'  [TEMPLATE-KEYS] {tp}: ' + ', '.join(l.split('=')[0].strip() for l in kv if l.split('=')[0].strip()))
+print(f'[ENV-SECRET-NAME] keys named KEY/TOKEN/SECRET/PASSWORD: {len(secret_named)} -> ' + ', '.join(sorted(secret_named)))
+
+# 필수(누락 시 명시적 실패) vs 기본값/선택 vs 크래시 — 증거 줄로 검증
+REQUIRED_ATOMS = [
+    ('agent-lounge', 'src/cli.ts', 15, 'ACR_ADMIN_KEY', 'explicit-error'),
+    ('agent-lounge', 'src/cli.ts', 16, 'ACR_SESSION', 'explicit-error'),
+    ('agent-ui-guard', 'examples/streamscope-chaos/adapter.mjs', 41, 'STREAMSCOPE_ENTRY', 'explicit-error'),
+    ('agent-ball', 'src/core/linear-adapter.ts', 8, 'LINEAR_API_KEY', 'explicit-error'),
+    ('agent-ball', 'src/cli/run.ts', 319, 'AGENT_BALL_LINEAR_TEAM', 'explicit-error'),
+    ('agent-ball', 'src/cli/run.ts', 343, 'AGENT_BALL_REPO', 'explicit-error'),
+    ('ksponco-goldentime', 'scripts/aggregate-008.mjs', 31, 'KSPONCO_ENTRY_API_KEY', 'explicit-error'),
+    ('ksponco-goldentime', 'scripts/aggregate-2025.mjs', 9, 'KSPONCO_LINK_API_KEY', 'explicit-error'),
+    ('spec-studio', 'test/e2e/w_e1.py', 41, 'SPEC_STUDIO_DB', 'python-keyerror'),
+    ('spec-studio', 'test/e2e/run_all.py', 9, 'E2E_ARTIFACTS', 'python-keyerror'),
+    ('spec-studio', 'test/e2e/w3_publish.py', 37, 'MOCK_STATE_FILE', 'python-keyerror'),
+]
+req_ok = 0
+for repo, rel, ln, key, kind in REQUIRED_ATOMS:
+    line = ''
+    if 1 <= ln <= len(lines_of(repo, rel)):
+        line = lines_of(repo, rel)[ln - 1]
+    ok = (key in line) and (('!k' in line or 'if (!' in line or 'throw' in line or 'exit' in line or 'os.environ[' in line or 'error' in line or 'Error' in line))
+    req_ok += 1 if ok else 0
+    print(f'[ENV-REQ] {"OK" if ok else "FAIL"} {repo}/{rel}:{ln} {key} [{kind}] :: {line.strip()[:120]}')
+print(f'[ENV-REQ-SUM] required keys verified {req_ok}/{len(REQUIRED_ATOMS)}: explicit-error {len([x for x in REQUIRED_ATOMS if x[4] == "explicit-error"])} (8 keys) | python-keyerror {len([x for x in REQUIRED_ATOMS if x[4] == "python-keyerror"])} (test-side 3 keys)')
+
+
+# ===== 7) 런타임 핀과 README·CI 값 (로컬 온보딩 관점) =====
+print('\n# ===== 7) 런타임 핀·README 안내·CI 값 =====')
+NVM = {}
+ENGINES = {}
+PM = {}
+RUST_TC = {}
+PY_REQ = {}
+CI_NODE = {}
+CI_PY = {}
+pinned_nvm = 0
+pinned_engines = 0
+pinned_pm = 0
+pinned_rust = 0
+pinned_py_ver = 0
+for _r in REPOS:
+    for p in FILES[_r]:
+        b = pathlib.PurePosixPath(p).name
+        if b == '.nvmrc':
+            NVM[_r] = text_of(_r, p).strip()
+        if b == '.node-version':
+            NVM.setdefault(_r, text_of(_r, p).strip())
+        if b == '.python-version':
+            pinned_py_ver += 1
+        if b == 'rust-toolchain.toml' or b == 'rust-toolchain':
+            t = text_of(_r, p)
+            m = re.search(r'channel\s*=\s*"([^"]+)"', t) or re.search(r'^\s*([0-9][^\s]*)\s*$', t, re.M)
+            RUST_TC[_r] = m.group(1) if m else '?'
+    for rel, j, path in PKG_ALL[_r]:
+        e = (j.get('engines') or {}).get('node')
+        if e:
+            ENGINES.setdefault(_r, []).append(e)
+        if j.get('packageManager'):
+            PM.setdefault(_r, []).append(j.get('packageManager'))
+    for p in PY_FILES[_r]:
+        m = re.search(r'requires-python\s*=\s*"([^"]+)"', text_of(_r, p))
+        if m:
+            PY_REQ.setdefault(_r, []).append(m.group(1))
+    toks = []
+    py = []
+    for wf in WF_FILES[_r]:
+        t = text_of(_r, wf)
+        for m in re.finditer(r'node-version:\s*(\$\{\{\s*matrix\.node\s*\}\}|[\'"]?[0-9][0-9a-zA-Z.x]*[\'"]?)', t):
+            v = m.group(1)
+            if 'matrix' not in v:
+                toks.append(v.strip('\'"'))
+        for m in re.finditer(r'^\s*node:\s*\[([^\]]+)\]', t, re.M):
+            for x in re.findall(r'[\'"]?([0-9][0-9a-zA-Z.x]*)[\'"]?', m.group(1)):
+                toks.append(x)
+        for m in re.finditer(r'python-version:\s*[\'"]?([0-9][0-9.x]*)[\'"]?', t):
+            py.append(m.group(1))
+    CI_NODE[_r] = sorted(set(toks))
+    CI_PY[_r] = sorted(set(py))
+
+pinned_nvm = len(NVM)
+pinned_engines = len(ENGINES)
+pinned_pm = len(PM)
+pinned_rust = len(RUST_TC)
+print(f'[PIN-SUM] .nvmrc/.node-version {pinned_nvm} repos | engines.node {pinned_engines} repos | packageManager {pinned_pm} repos | rust-toolchain {pinned_rust} repos | requires-python {len(PY_REQ)} repos | .python-version {pinned_py_ver}')
+print(f'[PIN-NVM] ' + ', '.join(f'{r}={NVM[r]}' for r in sorted(NVM)))
+print(f'[PIN-PM] ' + ', '.join(f'{r}={PM[r]}' for r in sorted(PM)))
+print(f'[PIN-RUST] ' + ', '.join(f'{r}={RUST_TC[r]}' for r in sorted(RUST_TC)))
+print(f'[PIN-PY] ' + ', '.join(f'{r}={PY_REQ[r]}' for r in sorted(PY_REQ)))
+
+# .nvmrc 값이 CI 토큰에 들어 있는가
+nvm_in_ci = []
+nvm_not_in_ci = []
+for _r in sorted(NVM):
+    if NVM[_r] in CI_NODE.get(_r, []):
+        nvm_in_ci.append(_r)
+    else:
+        nvm_not_in_ci.append(f'{_r}({NVM[_r]} vs {CI_NODE.get(_r)})')
+print(f'[PIN-CI] .nvmrc value appears among CI node tokens: {len(nvm_in_ci)}/{len(NVM)} | not: {nvm_not_in_ci}')
+
+# README Node 요구 문장 파싱
+for _r in sorted(README_NODE_LINES):
+    txt = README_NODE_LINES[_r][0][1]
+    m = re.search(r'Node(?:\.js)?\s*(?:≥|>=)?\s*([0-9]+(?:\.[0-9]+)?)', txt)
+    rv = m.group(1) if m else '?'
+    eng = ENGINES.get(_r, ['-'])[0] if ENGINES.get(_r) else '-'
+    print(f'[PIN-README] {_r} | README {rv} | engines {eng} | nvmrc {NVM.get(_r, "-")} | CI {",".join(CI_NODE.get(_r, [])) or "-"}')
+
+no_pin_repos, have_pin_repos = [], []
+for _r in sorted(set(repos_pkg + repos_cargo)):
+    has = _r in NVM or _r in ENGINES or _r in RUST_TC or _r in PM or _r in PY_REQ or _r in RUST_VER
+    (have_pin_repos if has else no_pin_repos).append(_r)
+print(f'[PIN-COVER] executable repos with any runtime pin {len(have_pin_repos)} / {len(set(repos_pkg + repos_cargo))} | no pin: {no_pin_repos}')
+print(f'[PIN-README-COUNT] README has a Node requirement sentence: {len(README_NODE_LINES)}/30')
+for _r in sorted(ENGINES):
+    if _r not in README_NODE_LINES:
+        print(f'  [ENGINE-README-GAP] {_r} engines {ENGINES[_r]} but README has no Node requirement line')
+for _r in sorted(README_NODE_LINES):
+    if _r not in ENGINES and _r not in NVM:
+        print(f'  [README-ONLY] {_r} README states {README_NODE_LINES[_r][0][1][:80]} but no engines/.nvmrc')
+
+# CI Python vs requires-python
+for _r in sorted(PY_REQ):
+    print(f'[PIN-PY-CI] {_r} | requires-python {PY_REQ[_r]} | CI python {CI_PY.get(_r, [])}')
+for _r in sorted(CI_PY):
+    if _r not in PY_REQ and CI_PY[_r]:
+        print(f'[PIN-PY-CI-ONLY] {_r} | CI python {CI_PY[_r]} | no pyproject')
+
+
+# ===== 8) 증거 줄 검증·판정·내장 체크 =====
+print('\n# ===== 8) 증거·판정·내장 체크 =====')
+EVIDENCE = [
+    # P2-1 confluence-export-desktop: README Rust 1.82+ ↔ Cargo rust-version 1.94
+    ('E01', 'confluence-export-desktop', 'README.md', 44, 'Rust 1.82+'),
+    ('E02', 'confluence-export-desktop', 'src-tauri/Cargo.toml', 7, 'rust-version = "1.94"'),
+    ('E03', 'confluence-export-desktop', 'converter-tests/Cargo.toml', 4, 'edition = "2024"'),
+    # P2-2 agent-ui-guard: 60초 퀵스타트에 Playwright 브라우저 설치 없음
+    ('E04', 'agent-ui-guard', 'README.md', 42, 'npm install'),
+    ('E05', 'agent-ui-guard', 'README.md', 44, 'fuzz:demo healthy'),
+    ('E06', 'agent-ui-guard', 'scripts/fuzz-demo.ts', 1, "'@playwright/test'"),
+    ('E07', 'agent-ui-guard', 'scripts/fuzz-demo.ts', 23, 'chromium.launch()'),
+    ('E08', 'agent-ui-guard', 'README.md', 273, 'playwright install --with-deps chromium'),
+    # P2-3 assignment-map: 루트 npm test 가 Pillow 없이 실패
+    ('E09', 'assignment-map', 'package.json', 10, 'pipeline/shorts/tests'),
+    ('E10', 'assignment-map', 'pipeline/shorts/tests/test_freshness.py', 29, 'renderer.py'),
+    ('E11', 'assignment-map', 'pipeline/shorts/renderer.py', 29, 'from PIL import'),
+    ('E12', 'assignment-map', '.github/workflows/ci.yml', 20, 'pillow'),
+    ('E13', 'assignment-map', '.github/workflows/ci.yml', 21, 'npm test'),
+    # P3-4 agent-lounge Quick Start 호스트 문구
+    ('E14', 'agent-lounge', 'README.md', 58, '127.0.0.1:8787'),
+    ('E15', 'agent-lounge', 'README.md', 47, '0.0.0.0'),
+    ('E16', 'agent-lounge', 'runtime/node.ts', 289, '0.0.0.0'),
+    # P3-5 ksponco-goldentime: test:browser 숨은 스크립트
+    ('E17', 'ksponco-goldentime', 'package.json', 13, 'test:browser'),
+    ('E18', 'ksponco-goldentime', '.github/workflows/check.yml', 18, 'playwright install --with-deps chromium'),
+    ('E19', 'ksponco-goldentime', '.github/workflows/check.yml', 19, 'npm run test:browser'),
+    ('E20', 'ksponco-goldentime', 'README.md', 46, 'npm run dev'),
+    # P3-6 Playwright 로컬 설치 --with-deps 누락
+    ('E21', 'agent-eye', 'README.md', 53, 'npx playwright install chromium'),
+    ('E22', 'agentleak', 'README.md', 54, 'npx playwright install chromium'),
+    ('E23', 'livesay', 'README.md', 18, 'npx playwright install chromium'),
+    ('E24', 'proofshot', 'README.md', 270, 'npx playwright install chromium'),
+    ('E25', 'agent-eye', '.github/workflows/ci.yml', 33, '--with-deps'),
+    ('E26', 'agentleak', '.github/workflows/ci.yml', 30, '--with-deps'),
+    ('E27', 'livesay', '.github/workflows/ci.yml', 39, '--with-deps'),
+    ('E28', 'proofshot', '.github/workflows/ci.yml', 33, '--with-deps'),
+    # P3-7 confluence-studio: test/typecheck 스크립트 없음
+    ('E29', 'confluence-studio', 'package.json', 13, '"tauri": "tauri"'),
+    ('E30', 'confluence-studio', '.github/workflows/ci.yml', 40, 'pnpm exec tsc --noEmit'),
+    ('E31', 'confluence-studio', '.github/workflows/ci.yml', 75, 'cargo test'),
+    # P3-8 confluence-export-desktop: 표준 어휘 0
+    ('E32', 'confluence-export-desktop', 'package.json', 7, '"dev:ui"'),
+    ('E33', 'confluence-export-desktop', '.github/workflows/build-v2.yml', 30, 'cargo test'),
+    # P3-9 spec-studio: check ≠ CI 전체
+    ('E34', 'spec-studio', 'README.md', 502, 'Everything CI runs'),
+    ('E35', 'spec-studio', 'package.json', 18, '"check"'),
+    ('E36', 'spec-studio', '.github/workflows/ci.yml', 80, 'pnpm e2e'),
+    # P3-10 damon-chat-desk: CI가 typecheck 스크립트 대신 다른 명령
+    ('E37', 'damon-chat-desk', 'package.json', 11, 'tsc -b --noEmit'),
+    ('E38', 'damon-chat-desk', '.github/workflows/ci.yml', 48, 'npx tsc --noEmit'),
+    # P3-11 plugin-tools: validate:claude 외부 CLI
+    ('E39', 'plugin-tools', 'package.json', 19, 'claude plugin validate'),
+    ('E40', 'plugin-tools', 'README.md', 38, 'npm run validate:claude'),
+    # P3-12 Classy: 자리만 차지하는 test 스크립트
+    ('E41', 'Classy', 'package.json', 12, 'no test specified'),
+    # P3-13 환경변수 문서 드리프트
+    ('E42', 'ballroom', 'src/main.ts', 12, 'BALLROOM_AUTODISPATCH'),
+    ('E43', 'ballroom', 'src/main.ts', 14, 'BALLROOM_OWNER'),
+    ('E44', 'ksponco-goldentime', 'scripts/aggregate-008.mjs', 39, 'CONCURRENCY'),
+    ('E45', 'spec-studio', 'apps/daemon/src/main.ts', 17, 'SPEC_STUDIO_TOKEN'),
+    ('E46', 'agent-lounge', 'runtime/node.ts', 235, 'ACR_PURGE_INTERVAL_MS'),
+    # P3-14 env 템플릿 3파일
+    ('E47', 'agent-lounge', '.dev.vars.example', 4, 'ACR_ADMIN_KEY'),
+    ('E48', 'confluence-studio', '.env.demo', 3, 'VITE_DEMO'),
+    ('E49', 'damon-agent-core', 'src/relay_deploy/relay.env', 11, 'DAMON_RELAY_SECRET'),
+    # P3-15 고아 스크립트
+    ('E50', 'ballroom', 'package.json', 26, 'test:watch'),
+    ('E51', 'ksponco-goldentime', 'package.json', 11, 'test:coverage'),
+    # 정당
+    ('E52', 'agent-lounge', 'src/cli.ts', 15, 'ACR_ADMIN_KEY'),
+    ('E53', 'ksponco-goldentime', 'scripts/aggregate-008.mjs', 31, 'KSPONCO_ENTRY_API_KEY'),
+    ('E54', 'skelekit', 'README.md', 25, 'cd template'),
+    ('E55', 'skelekit', '.github/workflows/ci.yml', 14, 'project: [template, apps/grave-dash, apps/oppboard]'),
+    ('E56', 'spec-studio', 'package.json', 28, 'bash test/e2e/run_all.sh'),
+    ('E57', 'damon-chat-desk', 'examples/local-verification/README.md', 12, 'bash examples/local-verification/setup.sh'),
+    ('E58', 'cairn', 'README.md', 142, 'Rust 1.99.1'),
+    ('E59', 'cairn', 'rust-toolchain.toml', 2, '1.99.1'),
+    ('E60', 'damon-agent-core', '.github/workflows/ci.yml', 46, 'rust-version'),
+    ('E61', 'agent-ball', '.nvmrc', 1, '22.12.0'),
+    ('E62', 'agent-ball', '.github/workflows/ci.yml', 21, "node: ['22.12.0', '22.x']"),
+    ('E63', 'damon-chat-desk', 'README.md', 271, 'CHROME'),
+    ('E64', 'notify-action-hub', 'README.md', 45, 'SLACK_WEBHOOK_URL'),
+    ('E65', 'ballroom', 'scripts/verify-phase0-mac.sh', 1, '#!/usr/bin/env bash'),
+    # 오탐
+    ('E66', 'assignment-map', 'README.md', 93, 'cd web'),
+    ('E67', 'assignment-map', 'web/package.json', 9, '"guides"'),
+    ('E68', 'plugin-tools', 'plugins/plugin-eval/package.json', 11, 'tests/**/*.test.js'),
+    ('E69', 'spec-studio', 'test/e2e/w_e1.py', 46, '/workspace/.tools/chromium'),
+    ('E70', 'spec-studio', 'test/e2e/w_e1.py', 115, 'if Path(CHROMIUM).exists() else None'),
+    ('E71', 'streamscope', 'e2e/run-e2e.mjs', 33, 'PLAYWRIGHT_CHROMIUM'),
+    ('E72', 'sqlite-graph-mcp', 'package.json', 45, '"pretest"'),
+    ('E73', 'sqlite-graph-mcp', '.github/workflows/ci.yml', 39, 'npm run build'),
+    ('E74', 'sqlite-graph-mcp', '.github/workflows/ci.yml', 40, 'npm test'),
+    ('E75', 'Classy', 'README.md', 134, 'classy.git'),
+    ('E76', 'damon-agent-core', 'README.md', 209, 'damon-chat-desk'),
+    ('E77', 'damon-chat-desk', 'tools/mock-daemon.py', 2, 'Mock damon-agent-core daemon'),
+    ('E78', 'agent-ball', 'package.json', 40, '@vitest/coverage-v8'),
+    ('E79', 'streamscope', '.github/workflows/ci.yml', 48, 'demo/traces/chat-ai-sdk.jsonl'),
+    ('E80', 'proofshot', '.github/workflows/livesay-pack.yml', 37, 'livesay-pack-out/rerun-config.json'),
+]
+
+EV_OK = 0
+EV_BAD = []
+for eid, repo, rel, ln, token in EVIDENCE:
+    lines = lines_of(repo, rel)
+    ok = 1 <= ln <= len(lines) and token in lines[ln - 1]
+    if ok:
+        EV_OK += 1
+    else:
+        got = lines[ln - 1][:80] if 1 <= ln <= len(lines) else '(out of range)'
+        EV_BAD.append(f'{eid} {repo}/{rel}:{ln} want={token!r} got={got!r}')
+print(f'[EVIDENCE] {EV_OK}/{len(EVIDENCE)} OK')
+for b in EV_BAD:
+    print('  EVIDENCE-FAIL', b)
+
+CANDS = [
+    ('P2', 'EP91-C01', 'confluence-export-desktop README "Rust 1.82+" ↔ Cargo.toml rust-version 1.94 (온보딩 첫 빌드 거부)', ['E01', 'E02', 'E03']),
+    ('P2', 'EP91-C02', 'agent-ui-guard 60초 퀵스타트에 Playwright 브라우저 설치 누락(신규 클론에서 fuzz:demo 첫 실행 실패)', ['E04', 'E05', 'E06', 'E07', 'E08']),
+    ('P2', 'EP91-C03', 'assignment-map 루트 npm test가 Pillow 없이 실패 — CI만 임시 venv에 pillow 설치, README엔 테스트 절 없음', ['E09', 'E10', 'E11', 'E12', 'E13']),
+    ('P3', 'EP91-C04', 'agent-lounge Quick Start 주석 "default http://127.0.0.1:8787" ↔ 코드·같은 README 표 기본 host 0.0.0.0', ['E14', 'E15', 'E16']),
+    ('P3', 'EP91-C05', 'ksponco-goldentime test:browser(Playwright)가 README 개발 절에 없음 — CI만 chromium 설치 후 실행', ['E17', 'E18', 'E19', 'E20']),
+    ('P3', 'EP91-C06', 'Playwright 로컬 설치 안내 5줄이 --with-deps 없음(4리포) ↔ 각 CI는 --with-deps 사용', ['E21', 'E22', 'E23', 'E24', 'E25', 'E26', 'E27', 'E28']),
+    ('P3', 'EP91-C07', 'confluence-studio에 test·typecheck 스크립트 없음 — CI가 pnpm exec tsc --noEmit와 cargo test를 원시 실행', ['E29', 'E30', 'E31']),
+    ('P3', 'EP91-C08', 'confluence-export-desktop 표준 어휘 0/11(dev:ui·build:ui·tauri 계열만) — CI가 cargo test 직접', ['E32', 'E33']),
+    ('P3', 'EP91-C09', 'spec-studio README "pnpm check = Everything CI runs" ↔ check 스크립트는 e2e 제외(CI는 pnpm e2e 추가)', ['E34', 'E35', 'E36']),
+    ('P3', 'EP91-C10', 'damon-chat-desk CI가 로컬 typecheck(tsc -b --noEmit) 대신 npx tsc --noEmit 실행', ['E37', 'E38']),
+    ('P3', 'EP91-C11', 'plugin-tools validate:claude는 외부 Claude Code CLI 필요 — 루트 의존성 0, README는 명령만 안내', ['E39', 'E40']),
+    ('P3', 'EP91-C12', 'Classy test 스크립트가 npm init 자리표시자(echo "Error: no test specified" && exit 1)', ['E41']),
+    ('P3', 'EP91-C13', '환경변수 문서 드리프트 — 코드가 읽는 148키 중 75키가 README·docs에 없음(문서화 49%)', ['E42', 'E43', 'E44', 'E45', 'E46']),
+    ('P3', 'EP91-C14', 'env 템플릿 3파일뿐(.dev.vars.example 1키·.env.demo 1키·relay.env 2키), .env.example 0개', ['E47', 'E48', 'E49']),
+    ('P3', 'EP91-C15', 'README·CI·체인 어디에도 안 나오는 고아 스크립트 30개(대부분 test:watch 8·test:coverage 12)', ['E50', 'E51']),
+    ('정당', 'EP91-J01', '.env.example 부재는 정당 — 필수 env 8키는 모두 선택 기능·집산 스크립트에만 있고 일반 퀵스타트는 키 0개로 부팅', ['E52', 'E53']),
+    ('정당', 'EP91-J02', 'skelekit에 루트 매니페스트 없음 — 독립 패키지 3개, README가 cd 경로 안내·CI가 매트릭스 3개', ['E54', 'E55']),
+    ('정당', 'EP91-J03', '실행 비트 없는 셸 5개는 전부 bash로 호출(run_all.sh·setup.sh) — 정당', ['E56', 'E57']),
+    ('정당', 'EP91-J04', 'cairn Rust 1.99.1 README↔rust-toolchain 일치, damon은 CI가 Cargo rust-version↔toolchain 일치를 자동 검증', ['E58', 'E59', 'E60']),
+    ('정당', 'EP91-J05', '.nvmrc 값이 CI 노드 토큰에 11/11 포함(읽는 워크플로 0은 EP 88 기준선)', ['E61', 'E62']),
+    ('정당', 'EP91-J06', '코드가 안 읽는 문서 토큰은 외부 소비자(CHROME→bombadil, *_WEBHOOK_URL→액션 input)', ['E63', 'E64']),
+    ('정당', 'EP91-J07', 'ballroom verify-phase0-mac.sh는 이름만 mac — macOS 전용 API 없음(정당)', ['E65']),
+    ('오탐', 'EP91-F01', 'assignment-map "npm run guides/feeds/preview 루트 없음" → README 93행 cd web 문맥(오탐)', ['E66', 'E67']),
+    ('오탐', 'EP91-F02', 'plugin-tools tests/**/*.test.js가 POSIX sh에서 안 펼쳐질 것 → Node 22 테스트 러너가 직접 글로브 확장(오탐)', ['E68']),
+    ('오탐', 'EP91-F03', 'spec-studio·streamscope 테스트의 /workspace/.tools/chromium 기본 경로 → 없으면 Playwright 기본 브라우저 폴백(오탐)', ['E69', 'E70', 'E71']),
+    ('오탐', 'EP91-F04', '워크플로 경로 스캔의 .jsonl→.json 절단·../livesay/dist·.tmp 생성물·livesay-pack-out 생성물 → 제외 후 61/61 실존(오탐)', ['E79', 'E80']),
+    ('오탐', 'EP91-F05', 'test:coverage 12곳이 커버리지 제공자 없이 실패할 것 → 12/12 @vitest/coverage-v8 선언(오탐)', ['E78']),
+    ('오탐', 'EP91-F06', 'Classy README clone URL 소문자(classy.git) → GitHub 대소문자 무관 리다이렉트(오탐)', ['E75']),
+    ('오탐', 'EP91-F07', 'damon-agent-core README tools/mock-daemon.py 경로 없음 → 직전 줄 git clone한 damon-chat-desk 안에 존재(오탐)', ['E76', 'E77']),
+    ('오탐', 'EP91-F08', 'pretest가 npm test마다 빌드를 한 번 더 실행(sqlite-graph-mcp) — CI가 build→test 순서로 중복 빌드(실패 아님)', ['E72', 'E73', 'E74']),
+]
+cand_counts = collections.Counter(c[0] for c in CANDS)
+ev_ok_map = {}
+for eid, repo, rel, ln, token in EVIDENCE:
+    lines = lines_of(repo, rel)
+    ev_ok_map[eid] = 1 <= ln <= len(lines) and token in lines[ln - 1]
+cand_ok = 0
+CAND_PREDS = {
+    'EP91-F04': lambda: WF_PATH_REFS == 61 and not WF_PATH_MISSING,
+    'EP91-F05': lambda: COVERAGE_SCRIPTS == 12 and COVERAGE_V8 == 12,
+}
+for verdict, code, title, eids in CANDS:
+    ok = all(ev_ok_map.get(e, False) for e in eids) and CAND_PREDS.get(code, lambda: True)()
+    cand_ok += 1 if ok else 0
+    print(f'[CAND] {verdict:2s} | {code} | ok={"Y" if ok else "N"} | {title}')
+print(f'[CAND-SUM] total {len(CANDS)} = P1 {cand_counts["P1"]} · P2 {cand_counts["P2"]} · P3 {cand_counts["P3"]} · 정당 {cand_counts["정당"]} · 오탐 {cand_counts["오탐"]} | evidence-verified {cand_ok}/{len(CANDS)}')
+
+# --- 내장 체크 ---
+ENV_EXAMPLE_FILES = sum(1 for _r in REPOS for p in FILES[_r] if pathlib.PurePosixPath(p).name == '.env.example')
+CHECK_LIST = [
+    ('scope.clean', not HEAD_BAD and not STATUS_FAIL and not DIRTY and len(REPOS) == 30),
+    ('universe', TRACKED_TOTAL == 3045 and SUBMOD == 16 and VENDOR_N == 223 and LOCK_N == 36 and NONV_FILES == 2770),
+    ('manifest', len(repos_any_exec) == 25 and len(repos_none) == 5 and sum(len(PKG_ALL[r]) for r in REPOS) == 45 and sum(len(CARGO_FILES[r]) for r in REPOS) == 9 and sum(len(PY_FILES[r]) for r in REPOS) == 2 and sum(len(SH_FILES[r]) for r in REPOS) == 21 and sum(len(WF_FILES[r]) for r in REPOS) == 59 and len(repos_wf) == 25),
+    ('vocab', total_entry_scripts == 200 and len(vocal_rows) == 24 and colon_scripts == 81 and len(vocab_repos['test']) == 21 and len(vocab_repos['build']) == 18 and len(vocab_repos['typecheck']) == 14 and len(vocab_repos['dev']) == 9 and len(vocab_repos['clean']) == 0 and no_vocab == ['confluence-export-desktop']),
+    ('path_refs', CHECKED_PATH_REFS == 71 and not MISSING_PATH_REFS and GENERATED_PATH_REFS == 46),
+    ('script_refs', CHECKED_SCRIPT_REFS == 65 and not MISSING_SCRIPT_REFS),
+    ('bin_deps', CHECKED_BINS == 173 and not MISSING_BIN_DEPS and len(set(EXTERNAL_BINS)) == 1),
+    ('coverage', COVERAGE_SCRIPTS == 12 and COVERAGE_WITH_DEP == 12 and COVERAGE_V8 == 12),
+    ('wf_refs', WF_SCRIPT_REFS == 104 and not WF_SCRIPT_UNDEF and WF_PATH_REFS == 61 and not WF_PATH_MISSING),
+    ('shell', SH_TOTAL == 21 and SH_SHEBANG == 21 and SH_EXEC == 16 and len(SH_NOEXEC) == 5),
+    ('orphans', ORPHAN_TOTAL == 30),
+    ('ci_surface', len(repos_wf) == 25 and len(CI_TEST_SCRIPT_REPOS) == 25 and len([r for r in CI_TEST_SCRIPT_REPOS if CI_TEST_SCRIPT_REPOS[r]]) == 23 and len([r for r in REPOS if 'test' in ENTRY_SCRIPTS[r]]) == 21 and len([r for r in CI_TEST_SCRIPT_REPOS if 'test' in CI_TEST_SCRIPT_REPOS[r]]) == 16 and len(CI_EXTRA_REAL) == 7 and sorted(CI_EXTRA_REAL) == ['agent-lounge', 'agent-ui-guard', 'damon-agent-core', 'ksponco-goldentime', 'livesay', 'spec-studio', 'streamscope']),
+    ('ci_readme', len(CI_UNMENTIONED) == 5 and sorted(CI_UNMENTIONED) == ['agent-ui-guard', 'harness-bench', 'ksponco-goldentime', 'livesay', 'spec-studio']),
+    ('readme_cmd', README_CODE_CMD_REFS == 168 and not README_CODE_CMD_MISSING and README_CMD_EXTERNAL == 7),
+    ('readme_sum', len(README_INSTALL) == 24 and len(README_TEST) == 22 and len(README_NODE_LINES) == 17),
+    ('readme_playwright', len(pw_nodeps) == 5 and len(pw_deps) == 3),
+    ('readme_rust', README_RUST.get('confluence-export-desktop', [('', '', '')])[0][1] == '1.82' and RUST_VER['confluence-export-desktop'][0][1] == '1.94' and README_RUST.get('cairn', [('', '', '')])[0][1] == '1.99' and RUST_TC.get('cairn') == '1.99.1'),
+    ('readme_nvm', len(NVM_MENTION) == 10 and len(NVM) == 11),
+    ('env_corpus', key_total == 148 and docs_documented == 73 and docs_undocumented == 75 and key_prod_only == 87 and key_script_only == 28 and key_test_only == 24 and key_mixed == 9 and repos_with_keys == 21),
+    ('env_templates', len(ENV_TEMPLATES) == 3 and ENV_EXAMPLE_FILES == 0 and len(secret_named) == 19),
+    ('env_required', req_ok == 11 and len([x for x in REQUIRED_ATOMS if x[4] == 'explicit-error']) == 8 and len([x for x in REQUIRED_ATOMS if x[4] == 'python-keyerror']) == 3),
+    ('pins', len(NVM) == 11 and len(ENGINES) == 16 and len(PM) == 3 and len(RUST_TC) == 2 and len(PY_REQ) == 2 and pinned_py_ver == 0 and len(nvm_in_ci) == 11),
+    ('pin_readme', len(have_pin_repos) == 19 and len(no_pin_repos) == 6 and len(README_NODE_LINES) == 17),
+    ('evidence', EV_OK == len(EVIDENCE) and len(EV_BAD) == 0),
+    ('candidates', cand_ok == len(CANDS)),
+]
+chk_ok = 0
+for name, val in CHECK_LIST:
+    chk_ok += 1 if val else 0
+    print(f'[CHECK] {name} {bool(val)}')
+for name, val in CHECK_LIST:
+    if not val:
+        print(f'[CHECK-FAIL] {name}')
+print(f'[CHECK-SUM] {chk_ok}/{len(CHECK_LIST)} True')
+print(f'[FINAL] evidence {EV_OK}/{len(EVIDENCE)} | candidates {len(CANDS)} (P1 {cand_counts["P1"]} P2 {cand_counts["P2"]} P3 {cand_counts["P3"]} 정당 {cand_counts["정당"]} 오탐 {cand_counts["오탐"]}) | checks {chk_ok}/{len(CHECK_LIST)}')
+```
+
+
+## 3. 실행 매니페스트 — 25/30리포에 입구, Makefile·justfile 0
+
+### 3.1 실행 입구 지도 — npm 24 · Cargo 4 · pyproject 2 · 셸 6, 매니페스트 없음 5
+
+| 유형 | 리포 | 수 |
+| --- | --- | --- |
+| 루트 package.json 단일 패키지 | `Classy`·`agent-ball`·`agent-eye`·`agent-ui-guard`·`agentleak`·`ballroom`·`confluence-export-desktop`·`confluence-studio`·`damon-chat-desk`·`developjik.dev`·`harness-bench`·`ksponco-goldentime`·`livesay`·`mcp-dual`·`proofshot`·`sqlite-graph-mcp`·`streamscope` | **17** |
+| 루트 + 하위 1개 (`web/`) | `agent-lounge`·`assignment-map` | 2 |
+| 루트 + 하위 2개 | `plugin-tools`(`plugins/plugin-builder`·`plugin-eval`) | 1 |
+| 루트 + 액션 7개 | `notify-action-hub`(`notify-on-*` 7개 `package.json` = 8) | 1 |
+| 루트 + 앱 3·패키지 5 | `spec-studio`(root·apps 3·packages 5 = 9) | 1 |
+| 루트 없음, 프로젝트 3개 | `skelekit`(`template`·`apps/grave-dash`·`apps/oppboard`) | 1 |
+| 루트 없음, npm 서브패키지 | `damon-agent-core`(`npm/package.json` 하나 + Cargo·Python) | 1 |
+| Cargo 워크스페이스만 | `cairn`(루트 + 크레이트 3 = `Cargo.toml` 4개) | 1 |
+| 매니페스트 없음 | `developjik`·`developjik-bootcamp-archives`·`developjik-examy-archives`·`homebrew-tap`·`plugin` | **5** |
+
+파일로 세면 `package.json` **45개**(루트 22리포 + 하위 23)·`Cargo.toml` **9개**(4리포: `cairn` 4·`confluence-export-desktop` 2·`confluence-studio` 2·`damon-agent-core` 1)·`pyproject.toml` **2개**(`confluence-export-desktop`·`damon-agent-core/python`)·셸 **21개**(`spec-studio` 11·`damon-agent-core` 4·`cairn` 2·`notify-action-hub` 2·`ballroom` 1·`damon-chat-desk` 1)·README **97개**(루트 30 + 하위 67, `plugin` 키트 13·`notify-action-hub` 16이 대부분)·워크플로 **59개/25리포**입니다. **`Makefile`·`justfile`·`Taskfile`은 30리포 전부 0개**입니다 — 태스크 러너는 `package.json` 하나로 통일돼 있습니다.
+
+셸 21개는 shebang **21/21**·실행 비트 **16/21**입니다. 비트가 없는 5개는 `spec-studio/test/e2e/run_all.sh`·`run_queue.sh`·`run_rich.sh`·`run_screens.sh`와 `damon-chat-desk/examples/local-verification/setup.sh`인데, 전부 `bash <path>`로 호출됩니다(`spec-studio/package.json:28` `"e2e": "bash test/e2e/run_all.sh"`, `damon-chat-desk/examples/local-verification/README.md:12` `bash examples/local-verification/setup.sh`). 비트로 직접 실행하는 `scripts/*.sh`(ballroom `verify-phase0-mac.sh:1`, cairn `start-ui.sh`·`package-release.sh`, damon `scripts/*.sh` 4개, notify `check-dist.sh`·`validate-actions.sh`)는 전부 비트가 있습니다 — **정당**입니다.
+
+### 3.2 README 97개의 지형 — 루트 하나 + 도구별 하위 README
+
+하위 README가 많은 곳은 도구 허브입니다 — `notify-action-hub` 16(루트 + 액션 7개 × 2), `plugin` 13(루트 + 6키트 × 2), `plugin-tools` 8(루트 + 플러그인 2 × 2 + 빌드 문서), `damon-agent-core` 5. 반대로 `cairn`·`ksponco-goldentime`·`developjik.dev`·`developjik`·아카이브 2·`homebrew-tap`은 루트 README 1개뿐입니다. 이 글의 README 검사는 **루트 `README.md` 30개**를 대상으로 하고, `README.ko.md`는 문서(환경변수·버전 문장) 판정에만 포함했습니다.
+
+## 4. 스크립트 어휘 — `test` 21/24 · `build` 18/24 · `typecheck` 14/24, `clean` 0
+
+### 4.1 표준 어휘 11종 보유율 — 24개 entry 매니페스트
+
+| 어휘 | 보유 리포 | 비고 |
+| --- | --- | --- |
+| `test` | **21/24** | 없는 3곳: `confluence-studio`·`confluence-export-desktop`·`Classy`는 `test` 자리표시자만(아래) |
+| `build` | **18/24** | 없는 6곳: `Classy`·`ballroom`·`confluence-export-desktop`·`damon-agent-core` npm·`notify-action-hub`·`plugin-tools` |
+| `typecheck` | **14/24** | TS 리포의 사실상 표준. `confluence-studio`·`confluence-export-desktop`·`notify-action-hub`·`plugin-tools` 등 부재 |
+| `dev` | 9/24 | Vite 앱·블로그·Astro. CLI 리포는 없음 |
+| `start` | 6/24 | `Classy`·`agent-ball`·`agent-lounge`·`ballroom`·`developjik.dev`·`sqlite-graph-mcp` |
+| `preview` | 6/24 | Vite/Astro 미리보기 |
+| `check` | 4/24 | `agent-ball`·`agent-lounge`·`developjik.dev`·`spec-studio` |
+| `lint` | 3/24 | `developjik.dev`(biome)·`notify-action-hub`(eslint)·`plugin-tools` |
+| `format` | 2/24 | `developjik.dev`(biome)·`notify-action-hub`(prettier) |
+| `verify` | 1/24 | `streamscope`(`typecheck && test && build`) |
+| `clean` | **0/24** | 30리포 전부 없음 — 빌드 산출물 정리 스크립트가 하나도 없음 |
+
+표준 어휘 **0/11인 곳은 `confluence-export-desktop` 1곳**입니다 — 스크립트가 `dev:ui`·`build:ui`·`tauri`·`tauri:dev`·`tauri:build` 5개뿐이라 `npm test`·`npm run typecheck`·`npm run lint`가 전부 "Missing script"로 끝납니다(§6.4, P3). `confluence-studio`는 `dev`·`dev:demo`·`build`·`build:demo`·`preview`·`tauri` 6개로 `test`·`typecheck`·`lint`가 없고 CI가 `pnpm exec tsc --noEmit`를 직접 돕니다(P3).
+
+### 4.2 리포별 스크립트 — 200개·고유 이름 83개·콜론 네임스페이스 81개(40%)
+
+| 리포 | 스크립트 | 표준 어휘 | 리포 | 스크립트 | 표준 어휘 |
+| --- | --- | --- | --- | --- | --- |
+| `spec-studio` | 18 | dev·build·test·typecheck·check·preview | `ballroom` | 12 | dev·start·test·typecheck |
+| `agent-ball` | 12 | dev·start·build·test·typecheck·check | `agent-lounge` | 12 | start·build·test·check |
+| `agentleak` | 12 | dev·build·test·typecheck | `agent-eye` | 9 | build·test·typecheck |
+| `agent-ui-guard` | 10 | build·test·typecheck | `livesay` | 9 | build·test·typecheck |
+| `mcp-dual` | 7 | build·test·typecheck | `plugin-tools` | 9 | test·lint |
+| `proofshot` | 8 | build·test·typecheck | `sqlite-graph-mcp` | 10 | start·build·test·typecheck |
+| `streamscope` | 9 | build·test·typecheck·verify | `damon-chat-desk` | 9 | dev·build·test·typecheck·preview |
+| `developjik.dev` | 7 | dev·start·build·lint·format·check·preview | `harness-bench` | 8 | build·test·typecheck |
+| `ksponco-goldentime` | 7 | dev·build·test·preview | `notify-action-hub` | 6 | test·lint·format |
+| `assignment-map` | 6 | build·test | `confluence-studio` | 6 | dev·build·preview |
+| `confluence-export-desktop` | 5 | 없음(0/11) | `skelekit`(template) | 4 | dev·build·test·preview |
+| `damon-agent-core`(npm) | 3 | test·typecheck | `Classy` | 2 | start·test(자리표시자) |
+
+한눈에 보이는 규칙이 셋입니다. ① **콜론 네임스페이스가 200개 중 81개(40%)**로 이미 주류입니다 — `test:unit`·`test:e2e`·`test:coverage`·`test:watch`·`build:web`·`build:cli`·`dev:demo`·`daemon:build`·`typecheck:eval`·`dep:check`. ② **가장 많이 반복되는 이름은 `test` 21 · `build` 18 · `typecheck` 14 · `test:coverage` 12 · `dev` 9 · `test:watch` 8 · `prepublishOnly` 7**입니다 — 상위 3개가 표준 어휘, 4–6위가 콜론 변형입니다. ③ **`test:coverage` 12곳은 전부 `@vitest/coverage-v8`을 선언**해 `npm run test:coverage`가 바로 돕니다(12/12).
+
+### 4.3 `Classy`의 자리표시자 `test`와 표준 어휘 0곳
+
+`Classy/package.json:12`의 `test`는 `echo "Error: no test specified" && exit 1` — `npm init`이 넣어 주는 기본 문구 그대로이고 테스트 파일·CI 모두 없습니다. `npm test`가 "의도적으로 실패"하는 유일한 스크립트입니다(P3). `confluence-export-desktop`은 `dev:ui`·`build:ui`·`tauri:dev`·`tauri:build` 다섯 개가 전부이고 `test`·`typecheck`가 없으며, `confluence-studio`는 `dev`·`dev:demo`·`build`·`build:demo`·`preview`·`tauri` 여섯 개로 `test`·`typecheck`가 없습니다. 두 Tauri 리포는 테스트가 Rust 쪽(`cargo test`)에만 있어 npm 입구가 비어 있습니다(P3 2건).
+
+## 5. 배선 실존 — 죽은 참조 0, 의존성 누락 0, 고아 스크립트 30
+
+### 5.1 스크립트가 가리키는 것 — 71/71 경로·65/65 스크립트·173/173 바이너리
+
+| 검사 | 대상 | 실존/정의 | 실패 |
+| --- | --- | --- | --- |
+| 스크립트 정적 경로(소스·설정 파일) | 71 | **71** | 0 (생성물 참조 46건은 별도 제외 — `dist/`·`node_modules/`·`build/`·`eval/dist/` 등) |
+| 스크립트 간 호출(`npm run X`·`pnpm X`·`npm test`·`npm --prefix web run X`) | 65 | **65** | 0 |
+| 스크립트 바이너리 ↔ 의존성 선언 | 173 | **173** | 0 (외부 1: `plugin-tools` `validate:claude` → `claude` CLI) |
+| `--coverage` 스크립트 ↔ `@vitest/coverage-v8` | 12 | **12** | 0 |
+| 워크플로의 npm/pnpm 스크립트 호출 | 104 | **104** | 0 |
+| 워크플로의 파일 경로(스크립트·설정·데이터) | 61 | **61** | 0 |
+| README 코드블록의 명령(스크립트·`npm test`·`node`·`python`·`bash`·`./`) | 168 | **168** | 0 (리포 밖 맥락 7건은 제외) |
+
+**죽은 참조가 하나도 없습니다.** 스크립트가 부르는 `scripts/build-cli.mjs`·`collector/validate.mjs`·`test/require-external.js`·`vitest.integration.config.ts` 같은 경로 71개, `npm --prefix web run build`·`pnpm run build:cli` 같은 교차 호출 65개, `tsc`·`vitest`·`tsx`·`playwright`·`tauri`·`ncc`·`eslint`·`prettier`·`bombadil`·`depcruise`·`vite`·`astro`·`biome`·`wrangler`·`tsup` 같은 바이너리 173개가 전부 선언된 의존성과 일치합니다. README 코드블록도 168개 참조가 전부 실존하며, `cd web`·`cd template`·`git clone && cd <리포>` 같은 `cd` 맥락을 추적해야만 오탐이 사라집니다 — 맥락을 무시하면 `assignment-map`의 `npm run guides`·`feeds`·`preview`(실제로는 `web/package.json`) 등이 "루트에 없음"으로 잘못 잡힙니다(오탐 F01).
+
+### 5.2 고아 스크립트 30개 — `test:watch` 8 · `test:coverage` 12
+
+README·워크플로·다른 스크립트 체인 **어디에도 이름(또는 본문 경로)이 나오지 않는** 스크립트가 **30개**입니다.
+
+- **`test:coverage` 12** — `agent-ball`·`agent-eye`·`agent-ui-guard`·`agentleak`·`damon-chat-desk`·`harness-bench`·`ksponco-goldentime`·`livesay`·`mcp-dual`·`proofshot`·`sqlite-graph-mcp`·`streamscope`. 12개 리포 전부 README·CI 어디에도 없습니다(개발자가 직접 `npm run test:coverage`를 아는 한 쓰는 스크립트).
+- **`test:watch` 8** — `agent-ball`·`ballroom`·`damon-chat-desk`·`harness-bench`·`mcp-dual`·`proofshot`·`sqlite-graph-mcp`·`streamscope`.
+- **그 밖 10** — `agent-eye:test:unit`·`agent-eye:test:e2e`(둘 다 `vitest run` 부분 실행이라 `npm test`의 `vitest run`에 이미 포함)·`agent-lounge:build:web`(README가 `cd web && npm run build`로 우회)·`agentleak:scan:demo`·`agentleak:diff:demo`·`ballroom:dev`(`start`와 같은 명령)·`ballroom:test:conformance`·`damon-agent-core:typecheck`(npm 클라이언트용)·`developjik.dev:start`·`notify-action-hub:format`(README는 `format:check`만).
+
+대부분은 `test:watch`·`test:coverage` 같은 개발 편의 스크립트라 위험이 낮지만, **`ksponco-goldentime`의 `test:browser`처럼 CI만 쓰고 README엔 없는 스크립트는 반대 방향의 사각지대**를 만듭니다(P3 C05). `README`에 이름이 없는 스크립트가 "로컬에서 돌릴 이유를 알 수 없는 스크립트"가 되는 것입니다.
+
+
+## 6. CI는 로컬과 같은 명령을 돌리는가 — 스크립트 호출 104곳 중 미정의 0, 표면 차이 7리포
+
+### 6.1 CI 테스트 표면 — 23리포가 테스트를 돌리고, 16리포가 `test` 스크립트 이름을 부른다
+
+워크플로 59개/25리포에서 npm·pnpm 스크립트 호출을 모으면 104개이고 **정의되지 않은 이름은 0개**입니다. 테스트 명령을 도는 리포는 23곳(CI가 없는 `developjik`·`developjik.dev` 제외)이고, 로컬 `test` 스크립트가 있는 21리포 중 **16리포는 CI가 `npm test`/`pnpm test` 스크립트 이름 그대로** 부릅니다. 이름을 안 부르는 4리포는 `agent-eye`(CI가 `npx vitest run` — `npm test` = `npm run build && vitest run`이라 build를 앞 스텝에서 따로 돌려 **동등**), `agent-ui-guard`·`agentleak`·`livesay`(CI가 `test:unit`·`test:e2e`를 따로 호출)입니다.
+
+| 리포 | 로컬 `test` 스크립트 | CI가 도는 테스트 | 판정 |
+| --- | --- | --- | --- |
+| `agent-ball`·`ballroom`·`damon-chat-desk`·`harness-bench`·`mcp-dual`·`notify-action-hub`·`proofshot`·`sqlite-graph-mcp` | `vitest run` | `npm test`/`pnpm test` | 일치 |
+| `plugin-tools` | `test:builder && test:eval` | `npm test` | 일치 |
+| `assignment-map` | `node --test …` + `python3 unittest` | `npm test`(임시 venv에 Pillow) | 명령은 일치, 로컬만 Pillow 요구(P2 C03) |
+| `skelekit` | `tsx --test` 파일 3–5개 | `npm test` × 매트릭스 3프로젝트 | 일치 |
+| `agentleak` | `test:unit && test:e2e` | `test:unit` + `test:e2e` | 일치(같은 이름 분리 호출) |
+| `agent-eye` | `npm run build && vitest run` | `npx vitest run`(+typecheck·build 별도) | 표면 동등 |
+| `agent-lounge` | `npm run build && node --test dist/test/*.js`(21파일 열거) | `test` + `test:worker`(wrangler D1) | **CI가 넓음** |
+| `agent-ui-guard` | `npm run test:unit` | `test:unit` + `test:e2e`(Playwright) | **CI가 넓음** |
+| `livesay` | `vitest run` | `test:unit` + `test:e2e`(Playwright) | **CI가 넓음** |
+| `ksponco-goldentime` | `vitest run` | `test` + `test:browser`(Playwright) | **CI가 넓음** |
+| `streamscope` | `vitest run` | `test` + `test:e2e` + `test:browser` | **CI가 넓음** |
+| `spec-studio` | `pnpm test:unit && pnpm eval` | `test` + `python3 test_schema.py` + `pnpm e2e` | **CI가 넓음**(`check`가 계약은 포함) |
+| `damon-agent-core` | `node --test` 클라이언트 2파일 | `cargo test` + `npm test` | **CI가 넓음**(Rust) |
+| `cairn`·`confluence-export-desktop`·`confluence-studio` | (npm `test` 없음) | `cargo test` | Rust 쪽만(§6.4) |
+
+**CI가 로컬 `test`+`check`보다 넓게 도는 리포가 7곳**입니다 — `agent-lounge`(test:worker)·`agent-ui-guard`(test:e2e)·`damon-agent-core`(cargo test)·`ksponco-goldentime`(test:browser)·`livesay`(test:e2e)·`spec-studio`(e2e)·`streamscope`(test:e2e+browser). 이 7곳 중 5곳(`agent-ui-guard`·`ksponco`·`livesay`·`spec-studio`·`streamscope`)은 README의 "개발/테스트" 절에 **그 스크립트 이름 자체가 없습니다**(아래 6.2). "로컬 `npm test` 초록 → PR 올리면 CI 빨강"이 가능한 이유가 여기 있습니다.
+
+### 6.2 CI가 부르는데 README엔 이름이 없는 스크립트 — 5리포
+
+- `agent-ui-guard`: CI가 `typecheck`·`test:unit`·`test:e2e` — README 개발 절은 `test:all`·`test:e2e`만 언급하고 `typecheck`·`test:unit`은 없음.
+- `harness-bench`: CI가 `typecheck` — README 개발 절은 `npm ci`·`npm run build`·`npm test` 등만.
+- `ksponco-goldentime`: CI가 `test:browser` — README 개발 절의 6개 명령에 없음(P3 C05).
+- `livesay`: CI가 `test:unit` — README는 `npm test`·`test:e2e`·`test:all`만.
+- `spec-studio`: CI가 `typecheck:eval` — README 스크립트 표(`pnpm check`·`typecheck`·`test`… )에 없음.
+
+### 6.3 CI가 로컬 스크립트를 거치지 않고 원시 명령을 돌리는 곳 — 7줄
+
+`agent-eye`의 `npx vitest run`(동등)을 빼면 6곳입니다 — `cairn` `cargo test --workspace`·`confluence-export-desktop` `cargo test --manifest-path src-tauri/Cargo.toml --lib`·`confluence-studio` `cargo test --manifest-path src-tauri/Cargo.toml`·`damon-agent-core` `cargo test`(4곳 모두 npm 스크립트 입구가 없는 Rust 테스트), `spec-studio` `python3 test/contract/test_schema.py`(`test:contract` 스크립트와 같은 명령이지만 이름을 안 거침), 그리고 **`damon-chat-desk` `npx tsc --noEmit`(ci.yml:48)**입니다. 마지막은 동등이 아닙니다 — 로컬 `typecheck` 스크립트는 `tsc -b --noEmit`(`package.json:11`)인데 CI는 `npx tsc --noEmit`이라 **같은 의도의 명령이 다른 플래그로 돕니다**(P3 C10). `confluence-studio`도 CI가 `pnpm exec tsc --noEmit`(ci.yml:40)을 직접 도는데, 로컬에 `typecheck` 스크립트가 아예 없습니다(P3 C07).
+
+### 6.4 `spec-studio` README의 "Everything CI runs"는 사실이 아니다
+
+README 스크립트 표(README.md:502)는 `pnpm check`를 **"Everything CI runs"**라고 적지만, `check` 스크립트(`package.json:18`)는 `typecheck → typecheck:eval → test → build → dep:check → test:contract` 6단계뿐이고, CI(ci.yml)는 `pnpm e2e`(ci.yml:80)와 `python3 test/contract/test_schema.py`(ci.yml:45)를 **별도 잡**에서 더 돕니다. `pnpm check`를 초록으로 통과하고 PR을 올리면 e2e 잡에서야 실패를 알게 됩니다(P3 C09).
+
+## 7. 환경변수 계약 — 148키 중 73키만 문서화, 템플릿 3파일, 필수 8키는 전부 명시적 오류
+
+### 7.1 무엇을 환경변수로 셌나
+
+코드에서 **직접 읽는 형태**를 모두 모았습니다 — `process.env.X`·`process.env['X']`·`import.meta.env.X`·`std::env::var("X")`/`var_os`·`env::var`·`os.environ.get`/`os.environ[...]`/`os.getenv`, `process.env`/`interface Env`/`ProcessEnv`가 있는 파일 안의 환경 객체 읽기(`env.KEY`·`env['KEY']`·`(deps.env ?? process.env).KEY`), `for (const k of [...])` 후보 배열(`ACR_DATABASE_URL`·`DATABASE_URL`·`POSTGRES_URL`·`POSTGRES_PRISMA_URL`·`NEON_DATABASE_URL`), `env_dir("KEY")`·`envKey('KEY')`·`envVar: 'KEY'` 같은 헬퍼 호출, Rust `const CONFIG_DIR_ENV: &str = "CAIRN_CONFIG_DIR"` 같은 상수 경유를 포함했습니다. OS·CI·빌드 도구 표준 변수(`PATH`·`HOME`·`CI`·`NO_COLOR`·`GITHUB_*`·`VERCEL`·`XDG_CONFIG_HOME`·`LD_LIBRARY_PATH`·`CARGO*`·`APPDATA`·`WINDIR` 등 52개)는 뺐습니다. 문서 판정은 **README·`*.md`/`*.mdx`(단 `developjik.dev` 블로그 글 211편은 제외) + env 템플릿**에서 키 이름이 토큰으로 나오는지로 했습니다.
+
+### 7.2 요약 — 148키·21리포, 절반만 문서에
+
+| 항목 | 값 | 비고 |
+| --- | --- | --- |
+| 고유 키 | **148** (21/30리포) | 리포당 중앙값 4 · 최다 `ballroom` 21·`agent-lounge` 18·`spec-studio` 18·`damon-agent-core` 14·`ksponco-goldentime` 12 |
+| 사용 위치 | 프로덕션 전용 **87** · 스크립트 전용 28 · 테스트 전용 24 · 혼합 9 | 스크립트/테스트 전용이 52키(35%) — 개발자용 손잡이가 적지 않음 |
+| 문서화 | **73/148(49%)** · 미문서 **75키/17리포** | 리포별: `ballroom` 7/21·`agent-lounge` 14/18·`spec-studio` 7/18·`damon-agent-core` 6/14·`ksponco` 3/12·`cairn` 5/11 |
+| 완전 문서화 리포 | `developjik.dev` **7/7** · `agent-ball` 4/4 · `damon-chat-desk` 4/4 · `agent-eye` 1/1 | 키가 0인 리포 9곳(매니페스트 없음 5 + `skelekit`·`mcp-dual`·`notify-action-hub`·`livesay`) 포함 |
+| 시크릿성 이름 | **19키**(리포별 이름에 KEY/TOKEN/SECRET 포함 — `BALLROOM_DAILY_BUDGET_TOKENS`·`PUBLIC_CF_BEACON_TOKEN` 같은 비밀 아님 포함) | `KSPONCO_*_API_KEY` 2·`LINEAR_API_KEY`·`ACR_ADMIN_KEY`·`CRON_SECRET`·`DAMON_TOKEN`·`DAMON_RELAY_SECRET`·`CAIRN_HTTP_API_KEY`·`OPENAI_API_KEY` 2·`KAGGLE_KEY`·`BALLROOM_OWNER_TOKEN`·`BALLROOM_TOKEN` 등 |
+| env 템플릿 | **3파일/2리포** — `agent-lounge/.dev.vars.example`(`ACR_ADMIN_KEY`)·`confluence-studio/.env.demo`(`VITE_DEMO`)·`damon-agent-core/src/relay_deploy/relay.env`(`DAMON_RELAY_BIND`·`DAMON_RELAY_SECRET`) | **`.env.example` 0개** |
+| 필수(명시 오류+exit) | **8키** — `ACR_ADMIN_KEY`·`ACR_SESSION`(agent-lounge CLI)·`STREAMSCOPE_ENTRY`·`LINEAR_API_KEY`·`AGENT_BALL_LINEAR_TEAM`·`AGENT_BALL_REPO`(agent-ball)·`KSPONCO_ENTRY_API_KEY`·`KSPONCO_LINK_API_KEY`(집산 스크립트 2개) | 전부 `console.error`+`exit 1`/`throw` |
+| 크래시(Python KeyError) | 3키(테스트 전용) — `SPEC_STUDIO_DB`·`E2E_ARTIFACTS`·`MOCK_STATE_FILE` | `spec-studio/test/e2e/*.py`가 `os.environ[...]` 직접 인덱싱 |
+| 나머지 | 기본값/선택 | 퀵스타트를 막는 필수 키 **0** — 새 클론은 env 0개로 부팅 |
+
+### 7.3 리포별 — 키 · 문서 · 미문서
+
+| 리포 | 키 | 프로덕션 전용 | 문서화 | 미문서(이름) |
+| --- | --- | --- | --- | --- |
+| `ballroom` | 21 | 15 | 7/21 | **14** — `BALLROOM_AUTODISPATCH`·`BALLROOM_OWNER`·`BALLROOM_AGENT`·`BALLROOM_ROOM_URL`·`BALLROOM_TASK`·`BALLROOM_TOKEN`·`BALLROOM_GATE_FILE`·`BALLROOM_GATE_ALL`·`BALLROOM_GATE_FORCE_RISK`·`BALLROOM_HOOK_FAIL_OPEN`·`BALLROOM_HOOK_TIMEOUT_MS`·`BALLROOM_HOOK_CLI`·`DAMON_TOKEN`·`DAMON_URL` |
+| `spec-studio` | 18 | 7 | 7/18 | **11** — `SPEC_STUDIO_TOKEN`·`VITE_SPEC_STUDIO_DAEMON`·`VERIFY_SPEC_STUDIO_REEXEC` + e2e 테스트 8(`CHROMIUM`·`DAEMON_LOG`·`DAEMON_PORT`·`MOCK_LLM_URL`·`MOCK_STATE_FILE`·`OUT_DIR`·`SPEC_STUDIO_NODE`·`WEB_URL`) |
+| `ksponco-goldentime` | 12 | 0 | 3/12 | **9** — `CONCURRENCY`·`RESET`·`MIN_INTERVAL_MS`·`TIME_BUDGET_MIN`·`CHECKPOINT_PATH`·`API_008_URL`·`HISTORY_FILE`·`PATTERN_FILE`·`PARKING_API_URL` |
+| `damon-agent-core` | 14 | 11 | 6/14 | **8** — `DAMON_PROMPTS_HOME`·`DAMON_SKILLS_HUB_HOME`·`QWEN_HOME`·`OMP_CODING_AGENT_DIR`·`PI_CODING_AGENT_DIR` + 테스트 3(`DAMON_E2E`·`DAMON_E2E_NAME`·`DAMON_E2E_TOKEN`) |
+| `cairn` | 11 | 10 | 5/11 | **6** — `CAIRN_OLLAMA_URL`·`CAIRN_CONFIG_DIR`·`CAIRN_BIN_DIR`·`OPENAI_API_KEY`·`OPENAI_BASE_URL`·`PI_CODING_AGENT_DIR` |
+| `assignment-map` | 5 | 5 | 0/5 | **5** — `KAGGLE_USERNAME`·`KAGGLE_KEY`·`SHORTS_FFMPEG`·`SHORTS_FONT`·`SHORTS_KFONT` |
+| `agent-lounge` | 18 | 15 | 14/18 | **4** — `ACR_PURGE_INTERVAL_MS`·`ACR_PUBLIC_DIR`·`ACR_PG_POOL_MAX`·`ACR_RUNTIME` |
+| `confluence-export-desktop` | 4 | 1 | 0/4 | **4** — `CONFLUENCE_EXPORT_DISABLE_TRAY`·`CONFLUENCE_EXPORT_EVIDENCE_DIR`·`CME_CONFIG_PATH`·`QT_QPA_PLATFORM` |
+| `proofshot` | 4 | 0 | 1/4 | **3** — `PROOFSHOT_NESTED_EVIDENCE`(테스트)·`DRY_RUN`·`RUNTIME_TARBALL`(워크플로 스크립트) |
+| `plugin-tools` | 3 | 2 | 1/3 | **2** — `PLUGIN_EVAL_CODEX_EXECUTABLE`·`PLUGIN_EVAL_CODEX_HOME_SOURCE` |
+| `harness-bench` | 9 | 4 | 7/9 | **2** — `HARNESS_GHOST_CMD`·`HARNESS_BENCH_KEEP_DEMO` |
+| `streamscope` | 3 | 0 | 1/3 | **2** — `PORT`(데모 서버)·`RUNTIME_TARBALL`(스모크) |
+| `Classy`·`agent-ui-guard` | 1 | `PORT` | 0/1 | `PORT`(Classy 3000·agent-ui-guard 데모 5173) |
+| `agentleak`·`confluence-studio`·`sqlite-graph-mcp` | 1 | — | 각 0–1/1 | `FIXTURE_URL`(테스트)·`TAURI_DEV_HOST`(vite/tauri 표준)·`DRY_RUN`(워크플로) |
+| `developjik.dev` | 7 | 7 | **7/7** | — (`PUBLIC_*` 7키 README 표에 전부) |
+| `agent-ball`·`damon-chat-desk`·`agent-eye` | 4·4·1 | — | 전부 | — |
+
+`ballroom`이 눈에 띕니다 — README의 환경변수 표(README.md:82–90)가 `PORT`·`BALLROOM_DB`·`BALLROOM_ROOM`·`BALLROOM_OWNER_TOKEN`·`BALLROOM_DAILY_BUDGET_TOKENS`·`BALLROOM_UNATTENDED`·`BALLROOM_KEEPER_MS` 7개를 적었지만, 코드는 21개를 읽습니다. `BALLROOM_AUTODISPATCH`(`src/main.ts:12`, 기본 켜짐)·`BALLROOM_OWNER`(`:14`) 같은 서버 동작 스위치와 훅 쪽 `BALLROOM_HOOK_FAIL_OPEN`·`BALLROOM_GATE_FILE`(훅 설정)이 문서 밖입니다. `ksponco-goldentime`은 README가 시크릿 2개(`KSPONCO_ENTRY_API_KEY`·`KSPONCO_LINK_API_KEY`)·`DRY_RUN_PAGES`만 적고, 집산 스크립트의 손잡이 9개(`CONCURRENCY`·`TIME_BUDGET_MIN`·`RESET`…)를 안 적었습니다.
+
+### 7.4 누락 시 실패 모드 — 명시적 오류 8키가 모범
+
+필수 키 8개는 전부 **사람이 읽을 수 있는 오류 메시지 + exit 1/throw**입니다: `agent-lounge/src/cli.ts:15-16`("ACR_ADMIN_KEY 환경변수가 필요합니다")·`agent-ui-guard/examples/streamscope-chaos/adapter.mjs:41`(`STREAMSCOPE_ENTRY`를 세팅하라는 Error)·`agent-ball/src/core/linear-adapter.ts:8`(`LINEAR_API_KEY is missing or invalid`)·`agent-ball/src/cli/run.ts:319`·`:343`(`UsageError`)·`ksponco-goldentime/scripts/aggregate-008.mjs:31`·`aggregate-2025.mjs:9`("… 시크릿이 없습니다"). **조용한 기본값으로 넘어가는 키가 대다수**이고, 유일하게 추적이 안 되는 실패는 `spec-studio/test/e2e/*.py` 3키의 Python `KeyError`(테스트 하네스 내부라 영향 제한)입니다.
+
+문서→코드 방향의 "죽은 변수"는 실질적으로 0입니다. 코드가 안 읽는데 문서에 적힌 대문자 토큰은 **외부 소비자**뿐이었습니다 — `damon-chat-desk` README:271의 `CHROME`(Bombadil CLI가 Chromium 경로로 소비), `notify-action-hub` README:45의 `SLACK_WEBHOOK_URL`·`DISCORD_WEBHOOK_URL`·`TELEGRAM_BOT_TOKEN`(GitHub Secrets 이름 — 코드는 `@actions/core` 입력으로 읽음), `plugin-tools`가 말하는 `CLAUDE_PLUGIN_ROOT`(호스트가 주입).
+
+## 8. 런타임 핀 — `.nvmrc` 11 · engines 16 · packageManager 3 · rust-toolchain 2, README 요구 문장 17/30
+
+### 8.1 로컬 핀 지도 (읽는 워크플로 0·Node 드리프트 7은 EP 88 기준선)
+
+| 리포 | `.nvmrc` | `engines.node` | `packageManager` | 기타 | CI 노드 토큰 |
+| --- | --- | --- | --- | --- | --- |
+| `agent-ball` | 22.12.0 | >=22.12.0 | pnpm@10.26.1 | — | 22.12.0, 22.x |
+| `agent-eye` | 22.12.0 | >=20 | — | — | 20.19.0, 22.12.0, 22.x |
+| `agent-ui-guard` | 22.12.0 | >=20 | — | — | 20.19.0, 22.12.0, 22.18.0, 22.x |
+| `agentleak` | 22.12.0 | >=20 | — | — | 20.19.0, 22.12.0, 22.x |
+| `harness-bench` | 22.12.0 | >=20 | — | — | 20.19.0, 22.12.0, 22.x |
+| `livesay` | 22.12.0 | >=20 | — | — | 20.19.0, 22, 22.12.0, 22.x |
+| `mcp-dual` | 22.12.0 | >=20.0.0 | — | — | 20.19.0, 22.12.0, 22.x |
+| `proofshot` | 22.12.0 | >=20 | — | — | 22.12.0, 22.x (+runtime 20.0.0·20.19.0) |
+| `sqlite-graph-mcp` | 22.12.0 | >=20.0.0 | — | — | 20.19.0, 20.x, 22.12.0, 22.x |
+| `ballroom` | **22** | >=22 | — | — | 22 |
+| `streamscope` | **22.18.0** | >=20 | — | — | 22.18.0, 22.x (+runtime 20.0.0·20.19.0) |
+| `agent-lounge` | — | >=22.13 | — | — | 22 |
+| `notify-action-hub` | — | >=24 (8개 매니페스트) | — | — | 24 |
+| `plugin-tools` | — | >=20 (3개 매니페스트) | — | — | 22 |
+| `spec-studio` | — | >=22.14 | pnpm@9.15.4 | — | 22 |
+| `developjik.dev` | — | — | pnpm@10.26.1 | — | 22 |
+| `damon-agent-core` | — | >=22(npm) | — | rust-toolchain 1.95.0 · `rust-version = "1.95"` · requires-python >=3.11 | 22, 20(발행 잡) · 3.13 |
+| `cairn` | — | — | — | rust-toolchain 1.99.1 | Rust 1.99.1 |
+| `confluence-export-desktop` | — | — | — | `rust-version = "1.94"`(src-tauri) · requires-python >=3.11 | 22 · 3.12 |
+| `confluence-studio` | — | — | — | Rust stable(CI) | 22 |
+| `damon-chat-desk`·`ksponco-goldentime`·`assignment-map`·`skelekit`·`Classy` | — | — | — | — | 22·20/22·20·20·— |
+
+핀 요약: **`.nvmrc` 11리포**(22.12.0 9·22 1·22.18.0 1)·`engines.node` 16리포·`packageManager` 3리포·`rust-toolchain` 2리포·`requires-python` 2리포·`.python-version` **0**·`Makefile` 0. 실행 매니페스트가 있는 25리포 중 **런타임 핀이 하나도 없는 리포가 6곳**(`Classy`·`assignment-map`·`confluence-studio`·`damon-chat-desk`·`ksponco-goldentime`·`skelekit`)이고, 핀이 있는 리포는 **19곳**입니다 — 핀은 `.nvmrc`·`engines.node`·`packageManager`·`rust-toolchain`뿐 아니라 `Cargo.toml`의 `rust-version`과 `requires-python` 선언도 포함합니다(`confluence-export-desktop`은 `rust-version = "1.94"`·`requires-python >=3.11`로 핀 있음).
+
+### 8.2 `.nvmrc` 값은 CI와 11/11 일치한다 — 다만 아무도 읽지 않는다
+
+`.nvmrc` 11개 값이 그 리포의 CI 노드 토큰(리터럴+매트릭스)에 **11/11 그대로 들어 있습니다**(예: `agent-ball/.nvmrc` `22.12.0` ↔ `ci.yml:21` `node: ['22.12.0', '22.x']`). 값 자체는 일관되지만 `node-version-file: .nvmrc`로 읽는 워크플로는 0개(EP 88)라, `.nvmrc`를 바꿔도 CI는 따라오지 않습니다. 반대로 로컬 개발자 쪽에서는 **11리포 중 10리포 README가 `.nvmrc`를 안내**합니다(DEV-128 기준선: "Use Node.js 22.12.0 (`.nvmrc`) for development and CI…"). 유일하게 `.nvmrc`는 있는데 README가 안내하지 않는 곳은 `ballroom`(README:62 "Requirements: Node 22+")입니다.
+
+### 8.3 README가 적은 Node 최소 버전 ↔ engines — 불일치 0, 공백 3
+
+Node 요구 문장이 있는 README는 **17/30**입니다. 값은 모두 `engines.node`와 같거나(=`>=`) 더 엄격하지 않습니다 — `agent-lounge` "Node.js 22.13 or later" ↔ `>=22.13`(README:53), `ballroom` "Node 22+" ↔ `>=22`(README:62), `spec-studio` "Node 22.14+" ↔ `>=22.14`(README:113), `streamscope` "Node ≥ 20" ↔ `>=20`(README:53), `agentleak`·`livesay` 배지 "Node 20+" ↔ `>=20`, `harness-bench` "Published runtime: Node.js 20 or newer. Source development: Node.js22.12.0 via `nvm use`"(README:46). 세 방향의 공백이 있습니다.
+
+- **engines는 있는데 README에 Node 요구 문장이 없는 곳 3**: `damon-agent-core`(npm `>=22`)·`notify-action-hub`(`>=24`, README는 액션 런타임 `runs.using: node24`만 언급)·`plugin-tools`(`>=20`).
+- **README엔 요구가 있는데 engines·`.nvmrc`가 없는 곳 4**: `assignment-map`(README:137 기술 스택 "Node.js 20 (ESM)")·`confluence-export-desktop`(README:44 "Node 20+")·`confluence-studio`(README:140 "Node.js 20.19+")·`damon-chat-desk`(README:136 "Node 22와 npm만 있으면 된다").
+- **README도 engines도 없는 곳**: `ksponco-goldentime`·`skelekit`·`Classy`(엔진 키가 `engines`가 아닌 `engine` 오타, EP 88 기준선)·`developjik.dev` — 전부 CI가 20/22를 하드코딩합니다.
+
+`packageManager` 핀 3곳(`agent-ball`·`developjik.dev` `pnpm@10.26.1`, `spec-studio` `pnpm@9.15.4`) 중 README가 pnpm 버전·corepack을 안내하는 곳은 `spec-studio` 하나(README:113·116 "corepack enable # pnpm 9.15.4")입니다. `confluence-studio`는 CI가 pnpm 10을 고정(ci.yml:29)하는데 `packageManager`가 없고 README는 "pnpm 9+"(README:140)라 로컬 pnpm 버전이 자유롭습니다(EP 88 P3와 같은 줄).
+
+### 8.4 Rust·Python — README 1.82+ ↔ 실제 1.94 (P2), cairn·damon은 3자 일치
+
+- **`confluence-export-desktop` 불일치(P2 C01)**: README:44 "요구 사항: Rust 1.82+, Node 20+"인데 `src-tauri/Cargo.toml:7`이 **`rust-version = "1.94"`**이고 `converter-tests/Cargo.toml:4`는 `edition = "2024"`입니다. Rust 1.82–1.93을 깐 새 머신에서 README를 따라 `npm run tauri:dev`를 넣으면 cargo가 `requires rustc 1.94 or newer`로 거부합니다. README를 1.94+로 고치거나 Cargo를 낮춰야 합니다.
+- **`cairn`은 모범**: README:142 "Rust 1.99.1(edition 2024)" ↔ `rust-toolchain.toml:2` `1.99.1` ↔ CI `toolchain: "1.99.1"` 3자 일치.
+- **`damon-agent-core`는 자동 검증**: `Cargo.toml:5` `rust-version = "1.95"` ↔ `rust-toolchain.toml` `1.95.0`을 CI가 `ci.yml:43-51`에서 비교해 다르면 실패시킵니다. `confluence-studio`는 Rust 핀·`rust-version` 없이 CI가 stable을 씁니다(EP 88 기준선).
+- **Python**: `pyproject` 2곳(`confluence-export-desktop`·`damon-agent-core/python`)이 `requires-python = ">=3.11"`이고 CI는 각각 3.12·3.13을 씁니다. `.python-version`은 0개, `spec-studio` CI는 pyproject 없이 3.12를 씁니다. Python 스크립트를 쓰는 곳(`assignment-map` collector/shorts, `spec-studio` e2e, `cairn` ui-smoke, `confluence-export-desktop` scripts) 중 Python 핀을 선언한 곳은 2곳뿐입니다.
+
+### 8.5 Playwright 안내 — 로컬은 `--with-deps` 없이, CI는 `--with-deps`
+
+README에 실제 명령으로 적힌 `playwright install`은 8줄입니다 — **`--with-deps` 없음 5줄/4리포**(`agent-eye/README.md:53`·`agentleak/README.md:54`·`livesay/README.md:18`·`:55`·`proofshot/README.md:270`) vs **있음 3줄**(`agent-ui-guard/README.md:273`·`agentleak/README.md:142`·`livesay/README.md:172` — 전부 README 안 CI YAML 스니펫). 각 리포 CI는 `npx playwright install --with-deps chromium`을 씁니다(`agent-eye/.github/workflows/ci.yml:33`·`agentleak/.github/workflows/ci.yml:30`·`livesay/.github/workflows/ci.yml:39`·`proofshot/.github/workflows/ci.yml:33`·`agent-ui-guard/.github/workflows/ci.yml:39`). 맨 리눅스 컨테이너·새 노트북에서 README대로 `npx playwright install chromium`만 하면 Chromium 바이너리는 받아도 시스템 라이브러리가 없어 첫 테스트가 launch 단계에서 실패할 수 있습니다(P3 C06). `streamscope`는 README:249에 이 차이와 `LD_LIBRARY_PATH`·`libnspr4`까지 적어 두었습니다.
+
+
+## 9. 판정 — P1 0 · P2 3 · P3 12 · 정당 7 · 오탐 8
+
+스크립트 `[CAND] 30`과 1:1입니다. 이번 글의 P1은 0입니다 — 새 클론의 퀵스타트를 **지금** 막는 경우는 없고(퀵스타트 필수 env 0·배선 실존 100%), P2 세 건은 문서가 약속한 첫 실행 경로가 실제 요구와 어긋나는 지점입니다.
+
+### P2 3
+
+1. **confluence-export-desktop — README "Rust 1.82+" ↔ `src-tauri/Cargo.toml:7` `rust-version = "1.94"`.** README.md:44가 "요구 사항: Rust 1.82+, Node 20+"라고 적는데 `src-tauri/Cargo.toml:7`은 `1.94`, `converter-tests/Cargo.toml:4`는 `edition = "2024"`(Rust 1.85+)입니다. Rust 1.82–1.93을 깐 머신에서 README를 그대로 따라 `npm run tauri:dev`·`cargo test`를 넣으면 cargo가 `requires rustc 1.94 or newer`로 거부합니다(P2 C01). 1.94는 EP 88이 "선언만 있고 CI는 stable float"로 이미 적은 값이지만, **README와 맞대 보면 최소 버전 약속 자체가 틀렸다**는 것이 이번의 새 발견입니다. 고치기: README.md:44를 `Rust 1.94+`로. ★
+2. **agent-ui-guard — 60초 퀵스타트에 Playwright 브라우저 설치가 없다.** README.md:42–44는 `npm install` → `npm run demo` → `npm run fuzz:demo healthy 20 1337` 세 줄인데, `scripts/fuzz-demo.ts:1`이 `@playwright/test`의 `chromium`을 import하고 `:23`에서 `chromium.launch()`합니다. `@playwright/test`는 설치 시 브라우저를 내려받지 않으므로 새 클론에서 `npm run fuzz:demo`는 "Executable doesn't exist"로 첫 줄부터 실패합니다. 같은 README의 CI YAML 스니펫(README.md:273)과 실제 ci.yml:39에는 `npx playwright install --with-deps chromium`가 있습니다 — CI만 아는 단계입니다(P2 C02). 고치기: README.md:42 아래에 `npx playwright install chromium` 한 줄. ★
+3. **assignment-map — 루트 `npm test`가 Pillow 없이 실패한다.** `package.json:10`의 `test`가 `python3 -m unittest discover -s pipeline/shorts/tests`를 돌리고, 그 테스트가 `pipeline/shorts/tests/test_freshness.py:29`에서 `renderer.py`를 로드하며, `renderer.py:29`가 모듈 최상단에서 `from PIL import Image, ImageDraw, ImageFont`를 실행합니다. CI는 `.github/workflows/ci.yml:20-21`에서 `/tmp/tv` venv에 `pillow`를 설치하고 `PATH=/tmp/tv/bin:$PATH npm test`로 돌립니다. 그런데 **루트 README에는 `npm test`도, 테스트용 Pillow 설치도 없습니다**(README-TEST-NONE). 새 클론에서 자연스럽게 `npm test`를 부르면 `ModuleNotFoundError: No module named 'PIL'`입니다(P2 C03). 고치기: 루트 README에 Testing 절(`python3 -m pip install pillow && npm test`)을 넣거나, 테스트가 renderer를 import하는 시점을 늦춥니다. ★
+
+### P3 12
+
+1. **agent-lounge Quick Start의 호스트 문구가 코드와 반대** — README.md:58 주석은 `default http://127.0.0.1:8787`인데 `runtime/node.ts:289`의 기본 host는 `0.0.0.0`이고 같은 README의 환경변수 표(README.md:47)도 `0.0.0.0`으로 적습니다. 바인드 사실 자체는 EP 87 기준선이고, 여기서는 **Quick Start 주석만 틀린 것**입니다(C04). `127.0.0.1`만 원하면 `ACR_HOST=127.0.0.1 npm start`로 적거나 주석을 고칩니다.
+2. **ksponco-goldentime의 `test:browser`가 README 밖** — `package.json:13`에 `test:browser: playwright test`가 있고 CI `check.yml:18-19`·`recent-check.yml:18-19`가 `npx playwright install --with-deps chromium` 후 실행하는데, README 개발 절(README.md:41–49) 6개 명령엔 없고 `playwright`라는 단어도 README 전체에 0회입니다(C05). 로컬 `npm test`(vitest)만 돌고 PR을 올리면 브라우저 테스트에서 실패할 수 있습니다.
+3. **Playwright 로컬 설치 명령 5줄(4리포)에 `--with-deps` 없음** — `agent-eye/README.md:53`·`agentleak/README.md:54`·`livesay/README.md:18`·`:55`·`proofshot/README.md:270`이 `npx playwright install chromium`, 각 CI(`agent-eye/.github/workflows/ci.yml:33`·`agentleak/.github/workflows/ci.yml:30`·`livesay/.github/workflows/ci.yml:39`·`proofshot/.github/workflows/ci.yml:33`)는 `--with-deps chromium`입니다(C06). 맨 리눅스에서 시스템 라이브러리 부족으로 launch 실패. `streamscope/README.md:249`처럼 "`--with-deps` 또는 `LD_LIBRARY_PATH`"를 적으면 됩니다.
+4. **confluence-studio에 `test`·`typecheck` 스크립트 없음** — `package.json:7–13`은 `dev`·`dev:demo`·`build`·`build:demo`·`preview`·`tauri` 6개뿐이고 CI가 `pnpm exec tsc --noEmit`(ci.yml:40)과 `cargo test --manifest-path src-tauri/Cargo.toml`(ci.yml:75)을 직접 돕니다. README.md:183–190도 수동 명령을 적습니다(C07). `pnpm test`는 "Missing script"입니다.
+5. **confluence-export-desktop 표준 어휘 0/11** — `package.json:7` 이하가 `dev:ui`·`build:ui`·`tauri`·`tauri:dev`·`tauri:build` 다섯 개이고 CI build-v2.yml:30이 `cargo test`를 직접 돕니다(C08). `npm test`·`npm run typecheck` 불가.
+6. **spec-studio README:502 "Everything CI runs"는 e2e를 뺀다** — `package.json:18`의 `check`는 `typecheck → typecheck:eval → test → build → dep:check → test:contract`이고 CI는 `pnpm e2e`(ci.yml:80)와 `python3 test/contract/test_schema.py`(ci.yml:45)를 별도 잡에서 더 돕니다(C09). `pnpm check` 초록이 CI 전체 초록을 뜻하지 않습니다.
+7. **damon-chat-desk CI가 typecheck 스크립트 대신 다른 명령** — 로컬 `typecheck`는 `tsc -b --noEmit`(package.json:11), CI는 `npx tsc --noEmit`(ci.yml:48)입니다(C10). 같은 의도인데 플래그가 달라 CI가 로컬 `npm run typecheck`를 검증하지 않습니다.
+8. **plugin-tools `validate:claude`는 외부 `claude` CLI 필요** — `package.json:19`이 `claude plugin validate …`를 부르는데 루트 매니페스트에는 의존성이 하나도 없고 README.md:38은 명령만 나열합니다(C11). Claude Code CLI가 없는 머신에선 command not found.
+9. **Classy `test`가 npm init 자리표시자** — `package.json:12` `echo "Error: no test specified" && exit 1`, 테스트·CI 0(C12).
+10. **환경변수 문서 드리프트 75/148(51%)** — `ballroom` 14(`BALLROOM_AUTODISPATCH`·`BALLROOM_OWNER`·훅 변수 5 등)·`spec-studio` 11(e2e 8 포함)·`ksponco-goldentime` 9·`damon-agent-core` 8·`cairn` 6·`assignment-map` 5·`agent-lounge` 4·`confluence-export-desktop` 4·`proofshot` 3·`plugin-tools` 2·`harness-bench` 2·`streamscope` 2·단건 5(C13). 특히 서버 동작을 바꾸는 `BALLROOM_AUTODISPATCH`·`BALLROOM_OWNER`, 집산 스크립트 손잡이 `CONCURRENCY`·`TIME_BUDGET_MIN`, 스튜디오 세션 토큰 `SPEC_STUDIO_TOKEN`이 문서 밖입니다.
+11. **env 템플릿 3파일뿐, `.env.example` 0** — `agent-lounge/.dev.vars.example`(`ACR_ADMIN_KEY` 1키)·`confluence-studio/.env.demo`(`VITE_DEMO` 1키)·`damon-agent-core/src/relay_deploy/relay.env`(2키)가 전부(C14). 키를 읽는 21리포 중 19리포에 템플릿이 없습니다.
+12. **고아 스크립트 30개** — README·CI·체인 어디에도 안 나오는 이름 `test:watch` 8·`test:coverage` 12·기타 10(C15). 기능은 있으나 "발견 경로"가 없습니다.
+
+### 정당 7
+
+① **`.env.example` 부재는 정당** — 필수 env 8키가 전부 선택 기능(Linear 추적·집산 스크립트·chaos 스모크)에만 있고 모두 명시적 오류로 안내하며, 일반 퀵스타트는 키 0개로 부팅합니다(C01 아님·J01). ② **`skelekit` 루트 매니페스트 없음** — 독립 패키지 3개(`template`+앱 2)이고 README:25가 `cd template`을, CI가 매트릭스 3개를 명시합니다(J02). ③ **실행 비트 없는 셸 5개** — 전부 `bash <path>` 호출(run_all.sh·setup.sh), 비트 있는 16개는 shebang·비트 모두 정상(J03). ④ **cairn Rust 1.99.1 3자 일치·damon MSRV 자동 검증** — README:142 ↔ `rust-toolchain.toml:2` ↔ CI, damon은 ci.yml:43–51이 `Cargo.toml` `rust-version`과 툴체인을 비교(J04). ⑤ **`.nvmrc` 값이 CI 토큰에 11/11 포함**(읽는 워크플로 0은 EP 88 기준선, J05). ⑥ **코드가 안 읽는 문서 토큰은 외부 소비자** — `CHROME`(Bombadil)·`SLACK_WEBHOOK_URL`류(GitHub Secrets/액션 input)·`CLAUDE_PLUGIN_ROOT`(호스트)(J06). ⑦ **ballroom `verify-phase0-mac.sh`는 이름만 mac** — macOS 전용 API가 없어 어디서나 돕니다(J07).
+
+### 오탐 8
+
+① **assignment-map `npm run guides`·`feeds`·`preview`가 루트에 없음** → README.md:93 `cd web` 뒤 `web/package.json` 스크립트(오탐 F01). ② **plugin-tools `node --test tests/**/*.test.js`가 POSIX sh에서 안 펼쳐질 것** → 셸이 리터럴로 넘겨도 Node 22 테스트 러너가 직접 글로브를 확장합니다(`tests/a.test.js` 실험에서 1파일 매칭, 오탐 F02). ③ **spec-studio·streamscope 테스트의 `/workspace/.tools/chromium/...` 기본 경로** → `Path(CHROMIUM).exists()`가 거짓이면 `None`으로 Playwright 기본 브라우저를 씁니다(`w_e1.py:115`, 오탐 F03). ④ **워크플로 경로 스캔 5건**(`.jsonl`이 `.json`으로 잘린 것·형제 체크아웃 `../livesay/dist/index.js`·워크플로가 만드는 `.tmp/streamscope/…`·`livesay-pack-out/rerun-config.json`) → 제외 후 61/61 실존(오탐 F04). ⑤ **`test:coverage` 12곳이 커버리지 제공자 없이 실패할 것** → 12/12가 `@vitest/coverage-v8`을 선언(오탐 F05). ⑥ **Classy clone URL 소문자** `classy.git` → GitHub 대소문자 무관(오탐 F06). ⑦ **damon-agent-core README의 `python3 tools/mock-daemon.py`** → 바로 앞에서 `git clone`하는 `damon-chat-desk/tools/mock-daemon.py`에 실존(오탐 F07). ⑧ **sqlite-graph-mcp `pretest`가 `npm test`마다 빌드를 다시 함**(CI가 `npm run build` → `npm test` 순서라 두 번 빌드) → 중복이지 실패 아님(오탐 F08).
+
+## 10. 긍정 사례 — 이번에도 자동 대조가 가능한 것은 0건이다
+
+- **배선 실존 100%** — 스크립트 정적 경로 71/71·스크립트 간 호출 65/65·바이너리 의존성 173/173·워크플로 스크립트 호출 104/104·워크플로 파일 경로 61/61·README 코드블록 명령 168/168. EP 40의 "기계적 대조 항목 불일치 0"이 유지됩니다.
+- **`--coverage` 12/12**가 `@vitest/coverage-v8`을 선언.
+- **셸 shebang 21/21**, 비트 있는 16개는 직접 실행 가능.
+- **DEV-128 기준선 10개 README**(`agent-ball`·`agent-eye`·`agent-ui-guard`·`agentleak`·`harness-bench`·`livesay`·`mcp-dual`·`proofshot`·`sqlite-graph-mcp`·`streamscope`)이 "Use Node.js 22.12.0 (`.nvmrc`)"을 명시.
+- **환경변수 완전 문서화 4리포** — `developjik.dev` 7/7(gated 0바이트 `PUBLIC_*`), `agent-ball` 4/4, `damon-chat-desk` 4/4, `agent-eye` 1/1.
+- **필수 env 8/8이 명시적 오류 + exit 1/throw**.
+- **cairn Rust 1.99.1 3자 일치**(README ↔ rust-toolchain ↔ CI), **damon MSRV 자동 검증**(ci.yml:43–51).
+- **`streamscope/README.md:249`**가 로컬 Chromium의 `--with-deps`·`LD_LIBRARY_PATH`·`libnspr4` 차이를 정확히 문서화.
+- **README 테스트 명령 22/30**(실행 리포 25곳 중 23곳), 설치 명령 24/30.
+
+## 11. 재발 방지 12줄
+
+1. `confluence-export-desktop/README.md:44`의 `Rust 1.82+`를 **`Rust 1.94+`**로 고칩니다 — `src-tauri/Cargo.toml:7` `rust-version = "1.94"`·`converter-tests/Cargo.toml:4` edition 2024가 실제 최소입니다.
+2. `agent-ui-guard/README.md:42` 아래에 **`npx playwright install chromium`** 한 줄을 넣습니다(60초 퀵스타트→fuzz:demo 사이). 다른 Playwright 리포 README 4곳의 설치 명령은 `--with-deps`로 올립니다.
+3. `assignment-map` 루트 README에 **Testing 절**(`python3 -m pip install pillow && npm test`)을 넣거나, `test_freshness.py`가 renderer를 import하는 시점을 늦춥니다.
+4. `agent-lounge/README.md:58` 주석을 `0.0.0.0` 기준으로 고치거나 Quick Start를 `ACR_HOST=127.0.0.1 npm start`로 바꿉니다.
+5. `ksponco-goldentime/README.md` 개발 절에 **`npx playwright install --with-deps chromium`·`npm run test:browser`**를 추가하고, `test`에 브라우저 테스트를 포함할지 정합니다.
+6. `confluence-studio`·`confluence-export-desktop/package.json`에 **`typecheck`·`test` 별칭**을 추가합니다(`tsc --noEmit`, `cargo test --manifest-path …`). CI도 그 스크립트를 부릅니다.
+7. `spec-studio/README.md:502`의 `pnpm check` 문구를 "CI의 e2e·계약 잡 제외"로 고치거나 `check`에 `test:contract`처럼 `e2e`를 넣을지 정합니다. `damon-chat-desk/.github/workflows/ci.yml:48`은 `npm run typecheck`로 바꿉니다.
+8. README 개발 절에 **`test:watch`·`test:coverage` 한 줄**을 넣거나 고아 스크립트 30개 중 안 쓰는 것을 지웁니다. `plugin-tools/README.md`엔 `validate:claude`의 `claude` CLI 전제를 적습니다.
+9. **env 표를 코드에 맞춥니다** — 최소 `ballroom`(14키)·`ksponco-goldentime`(9키)·`agent-lounge`(4키: `ACR_PURGE_INTERVAL_MS`·`ACR_PUBLIC_DIR`·`ACR_PG_POOL_MAX`·`ACR_RUNTIME`)·`cairn`(6키: `CAIRN_OLLAMA_URL`·`CAIRN_CONFIG_DIR` 등)의 README/문서에 미문서 키를 추가합니다.
+10. env를 읽는 21리포에 **`.env.example` 한 장**(키 이름 + 기본값 + "필수/선택")을 둡니다 — 현재 3파일(`.dev.vars.example`·`.env.demo`·`relay.env`)뿐입니다.
+11. **CI가 로컬 스크립트 이름을 부르게** 맞춥니다 — `damon-chat-desk` `typecheck`, `confluence-studio` `typecheck`, `ksponco-goldentime`의 `test:browser`를 README·package.json·CI 세 곳에 같은 이름으로 둡니다(현재 CI가 README에 없는 이름을 부르는 리포 5곳).
+12. Python 핀을 추가합니다 — `requires-python` 2리포뿐이고 `.python-version` 0입니다. Python 스크립트가 있는 리포(assignment-map·spec-studio e2e·cairn ui-smoke)에 3.12를 명시하고, `Classy/package.json:12`의 자리표시자 `test`는 지웁니다.
+
+## 12. 검증 방법과 한계
+
+- **스크립트**: `ep91_audit.py` **1,339줄**(69,287B), 표준 라이브러리만. `PYTHONHASHSEED` 0·1·42·12345에서 출력 sha256이 모두 `8bbc2aa4128037ea80a1b544a38e4dec0919ad644fae34c40de8b19b9d002e4e`(329줄). 스크립트 sha256 `540392a694af8821e44fc982b34e026922bbf46c7c1060b3ccee3f0e4ab8acc1`. 본문 python 블록 추출본 = 원본 바이트 동일, 재실행 출력 동일.
+- **내장 검증**: `[EVIDENCE]` **80/80** · `[CAND]` **30/30**(P1 0·P2 3·P3 12·정당 7·오탐 8) · `[CHECK]` **25/25 True**. `[SCOPE] repos 30 head_mismatch 0 status_fail 0 dirty 0 measured_at 2026-12-29 12:14 KST`.
+- **인용 검증**: `cite_check.py`로 `/posts` 링크 7개 실존, 태그 5개(`개발환경`·`DX`·`자동화`·`환경변수`·`품질`)와 `vercel.json` 187·`astro.config.mjs` 187 리다이렉트 소스 충돌 **0**(`DX`가 부분 문자열로 `/tags/MDX`에 걸리는 것뿐 — 정확 일치 아님), 본문 `repo/path:line` 토큰 26개(고유) 실존 bad 0.
+- **MDX·빌드**: `@mdx-js/mdx` 3.1.1 컴파일 OK(217,633B), 표 9개 컬럼 일관, h1 = title, 리터럴 `**`･`~` 0, 예상 밖 HTML 태그 0, `biome check .` exit 0(기존 경고 8·정보 7, 이 글 지적 0)·`astro check` exit 0(0 errors·0 warnings·2 hints), `astro dev` 스모크(시리즈 200 `91 / 91`·이 글 200·표 9개·OG `200` 1200×630 69,669B). 로컬 `astro build`는 4GB 환경 OOM이라 생략하고 PR 빌드·`main` CI로 확인합니다(`package.json`·`vercel.json`·`astro.config.mjs`·`.github/workflows/*`·`VERCEL_DEPLOY_HOOK_URL` 미변경).
+- **한계**: ① **정적 실측**입니다 — `npm ci`·`npm test`를 실제로 돌려 실패를 재현하지 않았습니다. P2 세 건은 코드·문서·매니페스트·CI의 대조로 판정했고, 각각의 실패 메시지는 도구의 알려진 동작(cargo `rust-version` 검사, Playwright 브라우저 미설치, Python `ModuleNotFoundError`)에 근거합니다. ② 환경변수 추출은 문서화한 패턴 기반이라 동적 키(`env[expr]`)·프레임워크 내부 읽기(`import.meta.env.PUBLIC_*`는 포함) 일부를 놓칠 수 있고, 반대로 환경 객체와 같은 이름의 일반 필드를 잡을 수 있어 표준 변수 52개를 명시적으로 뺐습니다. ③ 문서화 판정은 토큰 존재 여부라 "설명의 정확성"은 별개입니다. ④ CI 표면 비교는 스크립트 이름·명령 문자열 기준이며, 같은 명령이 실제로 같은 테스트 파일을 도는지는 실행해 봐야 압니다.
