@@ -1,0 +1,1164 @@
+---
+title: '빌드 로그 100편 횡단 메타 실측기 — 30개 리포에서 아직 살아 있는 P1·P2 결함 지도와 수리 우선순위'
+date: '2026-12-30'
+description: '2026-12-30 21:20 KST, developjik 공개·비포크 리포 30개(HEAD 21:20 KST 핀, developjik.dev 7e094d4)와 build-logs 포스트 EP 1~99를 전수로 읽었습니다. 99편은 2026-10-25~12-30(67일, 글 쓴 날 17일)에 줄 93,116·9,256,227바이트, 태그 고유 107종·슬롯 488개(5태그 95편)이고 횡단 실측기 62편 vs 단일 구축기·운영기 37편입니다. EP 61~99의 등급 판정 36편이 P1 22건(9편)·P2 180건(33편)=202건을 남겼고, 30개 리포 중 EP 61(12-24) 뒤 커밋한 곳은 5곳(developjik.dev·ksponco-goldentime·developjik·assignment-map·cairn)뿐이며 25곳은 동결(18곳은 마지막 커밋이 2026-12-12)입니다. 202건을 HEAD에서 전수 재대조(구조화 줄 인용 155/155 같은 줄, 증거 내장 9편 27건 129/129 인용 일치, 수동 30건 30/30)한 결과 STILL_OPEN 202·FIXED 0·MOVED 0·OBSOLETE 0입니다. 라이브 RSS는 169편(EP 1~48) 그대로라 미배포가 39→51편(EP 49~99 전부)으로 늘었고 vercel.json:4 deploymentEnabled false·daily-vercel-deploy.yml:31 시크릿 빈 값 스킵(최근 run 52650150025 경고 후 exit 0)이 계속됩니다. 리포별 부채는 damon-agent-core 32·spec-studio 29·confluence-export-desktop 24·confluence-studio 18·ballroom 12 순이고, [EVIDENCE] 23/23·[CAND] 202/202·[CHECK] 19/19 True, PYTHONHASHSEED 0·1·42·12345 출력 sha256이 동일합니다.'
+tags: ['아키텍처', '유지보수', '분석', '안정성', '품질']
+series: 'build-logs'
+seriesPart: 100
+---
+
+# 빌드 로그 100편 횡단 메타 실측기 — 30개 리포에서 아직 살아 있는 P1·P2 결함 지도와 수리 우선순위
+
+100편이다. EP 1(2026-10-25)이 Nextra에서 Astro로 블로그를 옮긴 기록이었고, EP 2~33이 프로젝트 하나하나의 구축기였으며, EP 34부터는 30개 리포를 가로지르는 횡단 실측기가 됐다. 99편은 전부 **"이 코드는 지금 어떤가"**를 쟀지만, 그 99편이 지적한 결함이 **지금도 그 자리에 있는가**를 전수로 되묻는 글은 없었다. EP 100은 그래서 새 주제를 재지 않는다 — 이미 쓴 99편을 코퍼스로 삼아 ① 99편 자체의 규모와 갈래 ② EP 61~99가 등급(P1/P2/P3)으로 판정한 202건의 P1/P2 원장 ③ 30개 리포 HEAD가 그 뒤 얼마나 움직였는지 ④ 202건 하나하나의 현재 생존 여부를 잰다.
+
+결론부터 말하면 **"100편, 93,116줄, P1 22·P2 180 — 그런데 그중 고쳐진 것은 0건이다."** 30개 리포 중 EP 61(2026-12-24, 첫 등급 판정) 이후 커밋한 곳은 5곳뿐이고 25곳은 동결 상태(18곳은 마지막 커밋이 2026-12-12)라서, 코드 결함 202건은 HEAD에서 한 줄도 변하지 않았고 전부 **STILL_OPEN**이다. ① **99편의 규모** — 2026-10-25~12-30(67일)에 글을 쓴 날은 17일뿐이었고(최근 12일에 94편), 합계 **93,116줄·9,256,227바이트**(평균 940줄·중앙값 827줄, 최대 2,355줄 EP 60)다. 태그는 고유 107종·슬롯 488개(95편이 정확히 5개)이고, 횡단 실측기(`*-cross-repo-audit`) **62편**(EP 34~99) 대 단일 구축기·운영기 37편이다. ② **P1/P2 원장 202건** — 등급 판정이 붙은 포스트는 **36편**(EP 61~99, 76·83·85 제외)이고 그중 P1 22건(9편)·P2 180건(33편)이다. P1 22건 중 7건이 `confluence-studio` 한 리포에 몰려 있고(EP 69의 ScheduleKind 대소문자 5 + EP 62의 flaky 테스트 1 + EP 61의 정적 import 1), 다음이 `ballroom` 4건(EP 68 2·EP 71 hook 1·EP 74 가입 1)이다. ③ **HEAD 동결** — 30개 리포의 마지막 커밋은 18곳이 2026-12-12, 1곳 12-01, 3곳 11월, 2곳 5월이고, EP 61 뒤에 움직인 5곳은 전부 자동화 커밋(3D 잔디·주차 스냅샷·queue 후보·release prepare) 또는 블로그 포스트다. ④ **전수 재판정 STILL_OPEN 202 / FIXED 0 / MOVED 0 / OBSOLETE 0** — 구조화 후보(EP 61~72) 145건의 줄 인용 **155/155**가 HEAD의 **같은 줄**에 그대로 있고, 증거를 내장한 9편(EP 73·74·75·77·78·79·80·89·90) 27건의 인용 **129/129**가 일치하며, 나머지 13편 30건도 파일·줄·값을 HEAD에서 직접 확인해 30/30 살아 있다. ⑤ **라이브 갭은 더 벌어졌다** — 라이브 RSS는 EP 88(12-28) 때와 같은 **169편**(EP 1~48)이고 리포는 208→220편이 돼 미배포가 39→**51편**(EP 49~99 전부)으로 늘었다. `vercel.json:4`의 `deploymentEnabled: false`, `daily-vercel-deploy.yml:31-45`의 시크릿 빈 값 스킵은 그대로고 최근 run `52650150025`도 경고 한 줄 뒤 `exit 0`이다.
+
+## 1. 한눈에 — 100편 메타 실측 30개 지표
+
+| 항목 | 실측값 (HEAD 핀 2026-12-30 21:20 KST) |
+| --- | --- |
+| 스냅샷 | `developjik` 공개·비포크 리포 **30** · HEAD 핀 일치 **30/30** · dirty 0 · `developjik.dev` HEAD `7e094d4`(EP 99 머지) |
+| 코퍼스 | 전체 포스트 **220** · build-logs **99**(seriesPart 1~99 연속·중복 0) |
+| 기간 | **2026-10-25 ~ 2026-12-30**(67일) · 글 쓴 날 **17일** · 월별 10월 2 · 11월 3 · **12월 94** |
+| 규모 | 줄 합계 **93,116** · 평균 **940** · 중앙값 **827** · 최소 97(EP 1) · 최대 **2,355**(EP 60) |
+| 바이트 | 합계 **9,256,227** · 평균 93,497 · 중앙값 88,885 · 최소 5,626 · 최대 184,341 |
+| 태그 | 고유 **107**종 · 슬롯 **488**개 · 5개 95편·4개 2편·3개 1편·2개 1편 · 상위 `품질` 50·`TypeScript` 42·`아키텍처` 31·`Rust` 28·`에이전트` 24 |
+| 갈래 | 횡단 실측기(`*-cross-repo-audit`) **62편**(EP 34~99) · 단일 구축기·운영기 **37편**(1~33, 35, 36, 83, 85) |
+| 이정표 | EP 1 `10-25` · EP 10 `12-18` · EP 20 `12-19` · EP 33 `12-20` · EP 34 `12-20` · EP 42 `12-21` · EP 50 `12-22` · EP 61 `12-24` · EP 70 `12-25` · EP 80 `12-27` · EP 90 `12-29` · EP 99 `12-30` |
+| 등급 판정 시작 | **EP 61**(2026-12-24) — EP 34~60의 27편에는 결함 등급 판정이 없음(EP 36만 Codex 리뷰 지적 등급 인용) |
+| 등급 판정 포스트 | **36편**(EP 61~99 중 76·83·85 제외) |
+| P1 원장 | **22건 · 9편** — EP 61(2)·62(2)·67(5)·68(4)·69(5)·71(1)·74(1)·88(1)·92(1) |
+| P2 원장 | **180건 · 33편** — 최다 EP 67(19)·63·64·66·68(16)·65(15)·88(2)·91·92·93·94(3) |
+| P1+P2 | **202건** — 구조화 145 + 증거 내장 27 + 수동 30 |
+| HEAD 동결 | EP 61(12-24) 뒤 커밋 **5곳**(developjik.dev·ksponco-goldentime·developjik·assignment-map·cairn) · 동결 **25곳** · 마지막 커밋 **12-12가 18곳** |
+| 이동 5곳의 커밋 | developjik.dev `7e094d4`(EP 99 글) · ksponco `0fc6884`(주차 스냅샷) · developjik `20460d8`(3D 잔디) · assignment-map `41ea373`(queue 후보) · cairn `78e3f57`(release prepare v0.6.1) |
+| 재판정 결과 | **STILL_OPEN 202 · FIXED 0 · MOVED 0 · OBSOLETE 0** |
+| 구조화 대조(EP 61~72) | 줄 인용 **155/155 같은 줄** (EP 61 7 · EP 62~72 148) · 145건(P1 19·P2 126) |
+| 증거 내장 대조(EP 73~90) | 9편 27건 · 인용 **129/129 HEAD 일치** |
+| 수동 대조(EP 82~99) | 13편 30건 · **30/30 STILL_OPEN** (그중 5건은 GitHub API·라이브 RSS) |
+| 리포별 부채 상위 | **damon-agent-core 32**(P1 3) · **spec-studio 29**(P1 2) · **confluence-export-desktop 24** · **confluence-studio 18**(P1 7) · **ballroom 12**(P1 4) · sqlite-graph-mcp 11 · damon-chat-desk 10 |
+| 라이브 RSS | **169편 · build-logs 48**(EP 1~48) ↔ 리포 **220편 · 99편** → 미배포 **51편**(전부 EP 49~99) |
+| EP 88 대비 | 라이브 169 그대로 · 리포 208→220(+12) → 미배포 39→**51** |
+| 배포 파이프 | `vercel.json:4` `deploymentEnabled: false` · `daily-vercel-deploy.yml:26` 시크릿 · `:31-:45` 빈 값 스킵 `exit 0` · 최근 run `52650150025` `success`(경고) · 12-22~12-30 예약 실행 8회 |
+| 외부 상태 | cairn release run 3/3 `failure`(최근 `52113381942` macos cancelled) · confluence-export-desktop Release·태그 `v0.1.0` 그대로 · damon-agent-core 태그 7개에 `0.4.0`·`0.7.0` 없음 |
+| 판정(이 글의 CHECK) | `[EVIDENCE]` **23/23** · `[CAND]` **202/202** · `[CHECK]` **19/19** True |
+| 검증 | `PYTHONHASHSEED` 0·1·42·12345 출력 sha256 동일(`9108995f…`) · 출력 **368줄·54,401B** · 스크립트 **788줄·47,726B**(sha256 `f6eba979…`) |
+
+표에서 먼저 읽히는 다섯 가지입니다. 첫째, **99편의 절반 이상(62편)이 횡단 실측기**이고 그 시작은 EP 34(12-20)입니다 — 서른세 편의 단일 구축기가 12-18~12-20 사흘에 몰려 쏟아진 뒤 곧바로 30개 리포를 가로지르는 형식으로 바뀌었습니다. 둘째, **등급(P1/P2/P3)은 EP 61부터** 붙기 시작했습니다 — 그 전 27편의 횡단 실측기(EP 34~60)는 결함을 세었지만 P1·P2 라벨이 없어 "생존 여부를 물을 원장"이 없었습니다. 셋째, **P1 22건 중 15건이 confluence-studio(7)·ballroom(4)·spec-studio(2)·agentleak(2)에** 몰려 있습니다. 넷째, **202건 전부가 살아 있습니다** — 동결된 25개 리포는 바뀔 수가 없었고, 움직인 5개 리포의 커밋도 결함 자리를 건드리지 않았습니다. 다섯째, **배포는 12-22 이후 멈춰** 있습니다 — 글이 51편 쌓였는데 라이브에는 한 편도 나가지 않았습니다.
+
+## 2. 수집 범위와 재현 명령 — 30개 SHA 핀, 코퍼스 99편, P1/P2 202건
+
+출발점은 2026-12-30 21시 20분경 KST의 `developjik` 공개·비포크 리포 **30개**(아카이브 `Classy` 포함)와 `developjik.dev` HEAD `7e094d4`(EP 99 머지 커밋)입니다. 30개 리포는 기본 브랜치 HEAD SHA로 고정해 얕게 클론했고 작업 트리는 30/30 깨끗하며, 모든 읽기는 읽기 전용입니다. `developjik.dev`를 뺀 29개 리포의 HEAD는 EP 99 스냅샷(같은 날 18:40 KST)과 **바이트 단위로 같습니다**.
+
+집계 범위는 다섯 겹입니다 — ① **코퍼스**: `developjik.dev/src/content/posts/*.mdx` 220편 중 frontmatter `series: 'build-logs'`가 붙은 99편을 `seriesPart` 순으로 정렬해 날짜·줄·바이트·태그·제목을 셉니다(frontmatter는 `\n---\n` 경계로 자릅니다 — `description` 안의 `---`에 흔들리지 않게) ② **P1/P2 원장**: EP 61~99의 36편에서 P1·P2 건수를 모아 33편은 `description`의 수치와 기계 대조하고, EP 61(8튜플 후보)·EP 71·72(줄 단위 표기)는 후보 목록에서 건 단위로 환산합니다 ③ **HEAD 동결**: 30개 리포의 `git log -1 --format=%cI`로 마지막 커밋 시각을 읽어 EP 61 날짜(12-24 00:00 KST)와 비교합니다 ④ **전수 재판정**: EP 61~72의 구조화 후보 155줄(145건)은 `(repo, path, line, snippet)`을 HEAD의 같은 줄에서 찾고, 증거를 내장한 EP 73~90의 9편 27건은 후보마다 붙은 증거 인용 129개(E·ev·4튜플)를 HEAD 파일에서 찾고, EP 82~99의 나머지 13편 30건은 파일·줄·값을 직접 확인합니다 ⑤ **외부 상태**: 라이브 RSS 169편(2026-12-30 21:24 KST curl), `vercel.json`·`daily-vercel-deploy.yml`, GitHub API(릴리스·태그·워크플로 실행)와 `gh run view` 로그를 대조합니다.
+
+```bash
+# 1) 이 글의 스냅샷: 리포별 기본 브랜치와 HEAD SHA (2026-12-30 21:20 KST)
+cat > pinned-repos.txt <<'EOF'
+Classy master eb87864ca6ac9245e21f66ce30be55574907812a
+agent-ball main 95bc496820801ec09b66890451dd5ca69dd845a2
+agent-eye main dc86884796a2bc700fdcee531bc48e3a5dd9f428
+agent-lounge main 8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f
+agent-ui-guard main 86d511f219573bf60c3946746cb930a47098bf9c
+agentleak main e6c19f5e38950470107a8584e334a4fc46bf0cc8
+assignment-map main 41ea373ee2a25d9638c9136f429cb4c7d22c1e89
+ballroom main a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486
+cairn main 78e3f573c6330723c73515c749b48ce56fdf8821
+confluence-export-desktop main 4b1e054d894281c0a0098aa41b4836e5b43a53cc
+confluence-studio master f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20
+damon-agent-core main 236f04186b986d283585db09288968d367953dd5
+damon-chat-desk main bbf0d746a28b3aeb8925fae174d55ff51c48997b
+developjik main 20460d80753c41c0bfbb29fcb18dfe40cf88df88
+developjik-bootcamp-archives main adce651737807d20fd973931be7f5a5a320e80c1
+developjik-examy-archives main 99fe03bb430bee29222ee3af284561ef5e8d2a97
+developjik.dev main 7e094d4617d44cdc2629c8dba0ac808370da90be
+harness-bench main 00d4c266b490ed4900c60e0fb61ec9e845d934de
+homebrew-tap main a12e9e9f382df2e3af51620fac792b7544095235
+ksponco-goldentime main 0fc68841c30db7766d3ac71ed1303aa72e5e988c
+livesay main d2d3ccf2a4b350097196e2e6d6f66266467a39cd
+mcp-dual main 04d2c82d3374d8e19588130e871ff0944d3db3af
+notify-action-hub main 59c230fc39b71edbba17ea3800c38bc52fd1b87b
+plugin main 8ce937efe84e85e741d9947b37480fae8a8eda41
+plugin-tools main 824245d8aa4b634caedb933992c80880eb2647a9
+proofshot main f5bb449570780ffe76531b7006af9396404b9800
+skelekit main 97435800281597b24ca860157dd8777244178c52
+spec-studio main 6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396
+sqlite-graph-mcp main 45db35bb83edd02b7fc74304a685ffc55417d4f6
+streamscope main cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1
+EOF
+
+# 2) 각 리포를 핀한 SHA로 얕게 클론 (repos/<이름>/)
+while read -r name branch sha; do
+  git init -q "repos/$name"
+  git -C "repos/$name" remote add origin "https://github.com/developjik/$name.git"
+  git -C "repos/$name" fetch -q --depth 1 origin "$sha"
+  git -C "repos/$name" checkout -q "$sha"
+done < pinned-repos.txt
+
+# 3) 라이브 RSS 스냅샷 (2026-12-30 21:24 KST) — 스크립트의 LIVE_RSS 상수와 대조
+curl -sSL https://developjik-nextra-blog.vercel.app/rss.xml -o rss.xml
+grep -o '<item>' rss.xml | wc -l   # 169
+
+# 4) 단일 Python 감사 스크립트 — 아래 python 블록을 ep100_audit.py로 저장
+python3 ep100_audit.py > audit_out.txt
+# PYTHONHASHSEED 0·1·42·12345 로 다시 돌려 출력 sha256 이 같은지 확인한다.
+```
+
+아래가 이 글의 모든 수치를 만든 감사 스크립트(788줄, 표준 라이브러리만 사용)입니다. 구조는 ① 코퍼스 99편 통계(frontmatter `\n---\n` 경계 파서) ② 라이브 RSS 상수 대조와 `vercel.json`·워크플로 줄 확인 ③ P1/P2 원장 36편(202건)과 description 기계 대조 ④ 30개 리포 마지막 커밋 시각과 동결 지도 ⑤ 구조화 후보 155줄 파서(리터럴 튜플 → 같은 줄 검색) ⑥ 산문형 후보 증거 인용 129개 파서(E·ev·4튜플)와 수동 대조표 30건 ⑦ 202건 `[CAND]` 원장 출력 ⑧ 리포별 부채 귀속 ⑨ `[EVIDENCE]` 23개·`[CHECK]` 19개 자기검증입니다.
+
+```python
+#!/usr/bin/env python3
+"""EP 100 — 빌드 로그 100편 횡단 메타 실측기.
+
+developjik 공개·비포크 리포 30개의 기본 브랜치 HEAD SHA를 PINNED에 고정해
+클론한 repos/<이름>/ 과 developjik.dev의 build-logs 포스트 EP 1~99를 읽는다
+(Python 3.12 표준 라이브러리만, PYTHONHASHSEED 무관).
+
+실행: python3 ep100_audit.py > audit_out.txt
+
+이 글은 새 주제를 재는 대신, 이미 쓴 **빌드 로그 99편(EP 1~99)** 을 코퍼스로 삼아
+① 99편의 규모·날짜·태그·갈래(횡단 실측기 62 vs 단일 구축기 37)를 세고
+② EP 61~99에서 등급(P1/P2/P3)을 붙여 판정한 **P1 22·P2 180 = 202건**을 원장으로 삼아
+③ 30개 리포의 현재 HEAD가 EP 61(2026-12-24) 이후 얼마나 움직였는지(동결 지도)를 재고
+④ 202건 하나하나를 HEAD에서 다시 대조해 STILL_OPEN / FIXED / MOVED / OBSOLETE로 재판정하며
+⑤ 라이브 RSS(169) vs 리포(220) 배포 갭과 외부 상태(릴리스·CI)를 다시 잰다.
+마지막으로 살아 있는 결함을 비용(즉시/단기/설계/운영)으로 나눠 수리 우선순위를 매긴다.
+"""
+import ast
+import collections
+import datetime
+import hashlib
+import json
+import re
+import statistics
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+sys.stdout.reconfigure(encoding='utf-8', newline='\n')
+
+ROOT = Path(__file__).resolve().parent
+REPOS_DIR = ROOT / 'repos'
+MEASURED_AT = '2026-12-30 21:20 KST'
+
+# 2026-12-30 21:20 KST, developjik 공개·비포크 리포 30개 기본 브랜치 HEAD SHA
+PINNED = {
+    'Classy': ('master', 'eb87864ca6ac9245e21f66ce30be55574907812a'),
+    'agent-ball': ('main', '95bc496820801ec09b66890451dd5ca69dd845a2'),
+    'agent-eye': ('main', 'dc86884796a2bc700fdcee531bc48e3a5dd9f428'),
+    'agent-lounge': ('main', '8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f'),
+    'agent-ui-guard': ('main', '86d511f219573bf60c3946746cb930a47098bf9c'),
+    'agentleak': ('main', 'e6c19f5e38950470107a8584e334a4fc46bf0cc8'),
+    'assignment-map': ('main', '41ea373ee2a25d9638c9136f429cb4c7d22c1e89'),
+    'ballroom': ('main', 'a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486'),
+    'cairn': ('main', '78e3f573c6330723c73515c749b48ce56fdf8821'),
+    'confluence-export-desktop': ('main', '4b1e054d894281c0a0098aa41b4836e5b43a53cc'),
+    'confluence-studio': ('master', 'f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20'),
+    'damon-agent-core': ('main', '236f04186b986d283585db09288968d367953dd5'),
+    'damon-chat-desk': ('main', 'bbf0d746a28b3aeb8925fae174d55ff51c48997b'),
+    'developjik': ('main', '20460d80753c41c0bfbb29fcb18dfe40cf88df88'),
+    'developjik-bootcamp-archives': ('main', 'adce651737807d20fd973931be7f5a5a320e80c1'),
+    'developjik-examy-archives': ('main', '99fe03bb430bee29222ee3af284561ef5e8d2a97'),
+    'developjik.dev': ('main', '7e094d4617d44cdc2629c8dba0ac808370da90be'),
+    'harness-bench': ('main', '00d4c266b490ed4900c60e0fb61ec9e845d934de'),
+    'homebrew-tap': ('main', 'a12e9e9f382df2e3af51620fac792b7544095235'),
+    'ksponco-goldentime': ('main', '0fc68841c30db7766d3ac71ed1303aa72e5e988c'),
+    'livesay': ('main', 'd2d3ccf2a4b350097196e2e6d6f66266467a39cd'),
+    'mcp-dual': ('main', '04d2c82d3374d8e19588130e871ff0944d3db3af'),
+    'notify-action-hub': ('main', '59c230fc39b71edbba17ea3800c38bc52fd1b87b'),
+    'plugin': ('main', '8ce937efe84e85e741d9947b37480fae8a8eda41'),
+    'plugin-tools': ('main', '824245d8aa4b634caedb933992c80880eb2647a9'),
+    'proofshot': ('main', 'f5bb449570780ffe76531b7006af9396404b9800'),
+    'skelekit': ('main', '97435800281597b24ca860157dd8777244178c52'),
+    'spec-studio': ('main', '6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396'),
+    'sqlite-graph-mcp': ('main', '45db35bb83edd02b7fc74304a685ffc55417d4f6'),
+    'streamscope': ('main', 'cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1'),
+}
+REPOS = sorted(PINNED)
+
+# 라이브 RSS 스냅샷 (2026-12-30 21:24 KST, curl https://developjik-nextra-blog.vercel.app/rss.xml)
+LIVE_RSS = {'fetched_at': '2026-12-30 21:24 KST', 'total': 169, 'build_logs': 48, 'max_ep': 48}
+# EP 88 (2026-12-28)이 적은 라이브 RSS 값
+EP88_LIVE = {'total': 169, 'repo': 208, 'missing': 39}
+
+# GitHub API 스냅샷 (2026-12-30 21:35 KST, gh api / gh run view)
+EXT = {
+    'ced_releases': [('v0.1.0', False, '2026-05-05T03:56:50Z'), ('v0.1.0', True, None)],
+    'ced_tags': ['v0.1.0'],
+    'damon_tags': ['v0.9.0', 'v0.8.0', 'v0.6.0', 'v0.5.0', 'v0.3.0', 'v0.2.0', 'v0.1.0'],
+    'cairn_release_runs': [('52113381942', '2026-12-27T13:09:37Z', 'failure', 'win success · linux success · macos cancelled'),
+                           ('52102543728', '2026-12-27T11:35:57Z', 'failure', ''),
+                           ('52093875025', '2026-12-27T10:18:56Z', 'failure', '')],
+    'deploy_last_run': ('52650150025', '2026-12-30T00:56:16Z', 'success', 'warning: VERCEL_DEPLOY_HOOK_URL 시크릿이 없어 배포를 건너뜁니다 → exit 0'),
+    'deploy_runs_since_1223': 8,
+}
+
+# ---------------------------------------------------------------------------
+# helpers
+# ---------------------------------------------------------------------------
+EVID = []
+CAND = []
+CHK = []
+
+
+def ev(eid, ok, detail):
+    EVID.append((eid, bool(ok), detail))
+    print(f'  [EVIDENCE] {eid} {"True" if ok else "False"} — {detail}')
+
+
+def cand(cid, sev, repo, title, verdict, where):
+    CAND.append((cid, sev, repo, title, verdict, where))
+    print(f'  [CAND] {cid} [{sev}] {repo} — {title} → {verdict} ({where})')
+
+
+def chk(kid, ok, detail):
+    CHK.append((kid, bool(ok), detail))
+    print(f'  [CHECK] {kid} {"True" if ok else "False"} — {detail}')
+
+
+def git(repo, *args):
+    r = subprocess.run(['git', '-C', str(REPOS_DIR / repo), *args], capture_output=True, text=True)
+    return r.stdout.strip()
+
+
+def read_text(repo, rel):
+    p = REPOS_DIR / repo / rel
+    if not p.is_file():
+        return None
+    return p.read_text(encoding='utf-8-sig', errors='replace')
+
+
+def read_bytes(repo, rel):
+    p = REPOS_DIR / repo / rel
+    return p.read_bytes() if p.is_file() else None
+
+
+def lines_of(repo, rel):
+    t = read_text(repo, rel)
+    return t.split('\n') if t is not None else []
+
+
+def parse_fm(text):
+    """frontmatter 를 '\n---\n' 경계로 자른다(description 안의 '---' 에 흔들리지 않게)."""
+    i = text.find('\n---\n', 4)
+    return text[4:i], text[i + 5:]
+
+
+# ---------------------------------------------------------------------------
+print('=' * 78)
+print(f'EP 100 — 빌드 로그 100편 횡단 메타 실측기  ({MEASURED_AT})')
+print('=' * 78)
+print()
+
+# [0] 스냅샷
+print('[0] 스냅샷 — 30개 리포 SHA 핀')
+HEAD = {r: git(r, 'rev-parse', 'HEAD') for r in REPOS}
+bad_head = [r for r in REPOS if HEAD[r] != PINNED[r][1]]
+DIRTY = [r for r in REPOS if git(r, 'status', '--porcelain', '--untracked-files=all')]
+print(f'  리포 {len(REPOS)} · HEAD 핀 일치 {len(REPOS) - len(bad_head)}/{len(REPOS)} · dirty {len(DIRTY)}')
+KST = datetime.timezone(datetime.timedelta(hours=9))
+LAST = {}
+for r in REPOS:
+    iso = git(r, 'log', '-1', '--format=%cI')
+    subj = git(r, 'log', '-1', '--format=%s')
+    iso_kst = datetime.datetime.fromisoformat(iso.replace('Z', '+00:00')).astimezone(KST).isoformat(timespec='seconds')
+    LAST[r] = (iso_kst, HEAD[r][:7], subj)
+print('  developjik.dev HEAD =', HEAD['developjik.dev'][:7], '(EP 99 머지 커밋)')
+ev('E01', len(bad_head) == 0 and len(DIRTY) == 0, '30/30 HEAD 핀 일치·작업 트리 깨끗')
+print()
+
+# [1] build-logs 코퍼스 EP 1~99
+print('[1] build-logs 코퍼스 — developjik.dev/src/content/posts/*.mdx')
+POSTS_DIR = REPOS_DIR / 'developjik.dev' / 'src' / 'content' / 'posts'
+all_posts = sorted(POSTS_DIR.glob('*.mdx'))
+BL = []
+for p in all_posts:
+    t = p.read_text(encoding='utf-8')
+    if not t.startswith('---'):
+        continue
+    fm, body = parse_fm(t)
+    if "series: 'build-logs'" not in fm:
+        continue
+    sp = int(re.search(r'seriesPart:\s*(\d+)', fm).group(1))
+    dt = re.search(r"^date: '([^']+)'", fm, re.M).group(1)
+    tags = ast.literal_eval(re.search(r'^tags: (\[.*\])$', fm, re.M).group(1))
+    title = re.search(r"^title: '(.*)'$", fm, re.M).group(1)
+    BL.append(dict(ep=sp, slug=p.stem, date=dt, tags=tags, title=title,
+                   lines=t.count('\n') + 1, bytes=len(t.encode('utf-8')), text=t, body=body))
+BL.sort(key=lambda r: r['ep'])
+EPS = [r['ep'] for r in BL]
+print(f'  전체 포스트 {len(all_posts)}편 · build-logs {len(BL)}편 · seriesPart 연속 1~99: {EPS == list(range(1, 100))}')
+lines = [r['lines'] for r in BL]
+bytess = [r['bytes'] for r in BL]
+dates = [r['date'] for r in BL]
+date_c = collections.Counter(dates)
+tag_c = collections.Counter(t for r in BL for t in r['tags'])
+cross = [r for r in BL if r['slug'].endswith('cross-repo-audit')]
+single = [r for r in BL if not r['slug'].endswith('cross-repo-audit')]
+print(f'  날짜 {min(dates)} ~ {max(dates)} · 글 쓴 날 {len(date_c)}일 · 월별 ' +
+      ' · '.join(f'{k} {v}' for k, v in sorted(collections.Counter(d[:7] for d in dates).items())))
+print(f'  줄 합계 {sum(lines):,} · 평균 {sum(lines)//len(lines):,} · 중앙값 {int(statistics.median(lines)):,} · '
+      f'최소 {min(lines):,}(EP {BL[lines.index(min(lines))]["ep"]}) · 최대 {max(lines):,}(EP {BL[lines.index(max(lines))]["ep"]})')
+print(f'  바이트 합계 {sum(bytess):,} · 평균 {sum(bytess)//len(bytess):,} · 중앙값 {int(statistics.median(bytess)):,} · '
+      f'최소 {min(bytess):,} · 최대 {max(bytess):,}')
+print(f'  태그: 고유 {len(tag_c)}종 · 슬롯 {sum(tag_c.values())} · 글당 ' +
+      ' · '.join(f'{k}개 {v}편' for k, v in sorted(collections.Counter(len(r["tags"]) for r in BL).items())))
+print('  태그 상위 15: ' + ' · '.join(f'{k} {v}' for k, v in tag_c.most_common(15)))
+print(f'  갈래: 횡단 실측기(*-cross-repo-audit) {len(cross)}편(EP {min(r["ep"] for r in cross)}~{max(r["ep"] for r in cross)}) · '
+      f'단일 구축기·운영기 {len(single)}편')
+print('  단일 구축기·운영기 EP: ' + ', '.join(str(r['ep']) for r in single))
+milestones = [1, 10, 20, 33, 34, 42, 50, 61, 70, 80, 90, 99]
+print('  이정표: ' + ' · '.join(f'EP {r["ep"]}({r["date"]})' for r in BL if r['ep'] in milestones))
+ev('E02', len(BL) == 99 and EPS == list(range(1, 100)), 'build-logs 99편 · seriesPart 1~99 연속 · 중복 0')
+ev('E03', sum(lines) == 93116 and sum(bytess) == 9256227, f'줄 {sum(lines):,} · 바이트 {sum(bytess):,}')
+ev('E04', len(tag_c) == 107 and sum(tag_c.values()) == 488, '태그 고유 107 · 슬롯 488 (EP 마다 5개 95편)')
+ev('E05', len(cross) == 62 and len(single) == 37, '횡단 실측기 62편 vs 단일 구축기·운영기 37편')
+ev('E06', min(dates) == '2026-10-25' and max(dates) == '2026-12-30' and len(date_c) == 17,
+   '기간 2026-10-25~12-30(67일) · 글 쓴 날 17일 · 12월에 94편')
+print()
+
+# [2] 라이브 RSS vs 리포
+print('[2] 라이브 RSS(169) vs 리포(220) — VERCEL_DEPLOY_HOOK_URL 미등록 갭')
+repo_total = len(all_posts)
+repo_bl = len(BL)
+gap_total = repo_total - LIVE_RSS['total']
+gap_bl = repo_bl - LIVE_RSS['build_logs']
+print(f'  라이브 RSS {LIVE_RSS["fetched_at"]}: 아이템 {LIVE_RSS["total"]} · build-logs {LIVE_RSS["build_logs"]}(EP 1~{LIVE_RSS["max_ep"]})')
+print(f'  리포 developjik.dev: 포스트 {repo_total} · build-logs {repo_bl}')
+print(f'  미배포 {gap_total}편 = 전부 build-logs(EP {LIVE_RSS["max_ep"] + 1}~99, {gap_bl}편) · 비 build-logs 미배포 {gap_total - gap_bl}편')
+print(f'  EP 88(2026-12-28): 라이브 {EP88_LIVE["total"]} vs 리포 {EP88_LIVE["repo"]} → {EP88_LIVE["missing"]}편 미배포 · '
+      f'그 뒤 {repo_total - EP88_LIVE["repo"]:+d}편 늘어 라이브는 그대로(+)')
+vj = json.loads((REPOS_DIR / 'developjik.dev' / 'vercel.json').read_text(encoding='utf-8'))
+wfl = (REPOS_DIR / 'developjik.dev' / '.github' / 'workflows' / 'daily-vercel-deploy.yml').read_text(encoding='utf-8').split('\n')
+vlines = (REPOS_DIR / 'developjik.dev' / 'vercel.json').read_text(encoding='utf-8').split('\n')
+print(f'  vercel.json: git.deploymentEnabled = {vj["git"]["deploymentEnabled"]} (:4 {vlines[3].strip()})')
+print(f'  daily-vercel-deploy.yml: :26 {wfl[25].strip()[:60]} · :31 {wfl[30].strip()[:52]} · :45 {wfl[44].strip()}')
+print(f'  최근 Daily Vercel Deploy run {EXT["deploy_last_run"][0]} ({EXT["deploy_last_run"][1]}) {EXT["deploy_last_run"][2]} — {EXT["deploy_last_run"][3]}')
+ev('E07', gap_total == 51 and gap_bl == 51, f'미배포 {gap_total}편 전부 build-logs(EP 49~99) — 라이브는 EP {LIVE_RSS["max_ep"]}에서 멈춤')
+ev('E08', LIVE_RSS['total'] == EP88_LIVE['total'] == 169, 'EP 88 이후 라이브 RSS 169 그대로 — 2일 새 리포 +12편 모두 미반영')
+ev('E09', vj['git']['deploymentEnabled'] is False and 'VERCEL_DEPLOY_HOOK_URL' in wfl[25] and 'exit 0' in wfl[44],
+   'vercel deploymentEnabled false · 훅 시크릿 빈 값이면 스킵 후 exit 0 (:31-:45)')
+print()
+
+# [3] 판정 원장 — EP 61~99
+print('[3] P1·P2 판정 원장 — EP 61~99(등급 판정이 시작된 회차)')
+# ep -> (P1, P2, P3)  — 각 포스트 description 또는 후보 목록에서 확인한 값(EP 61·71·72는 줄→건 환산)
+VERDICTS = {
+    61: (2, 5, None), 62: (2, 11, 20), 63: (0, 16, 27), 64: (0, 16, 36), 65: (0, 15, 20),
+    66: (0, 16, 43), 67: (5, 19, 29), 68: (4, 16, 36), 69: (5, 8, 16), 70: (0, 0, 31),
+    71: (1, 2, 30), 72: (0, 2, 9), 73: (0, 2, 17), 74: (1, 1, 11), 75: (0, 2, 12),
+    77: (0, 6, 19), 78: (0, 7, 17), 79: (0, 2, 15), 80: (0, 2, 11), 81: (0, 0, 16),
+    82: (0, 2, 15), 84: (0, 2, 8), 86: (0, 2, 8), 87: (0, 1, 7), 88: (1, 2, 14),
+    89: (0, 2, 14), 90: (0, 2, 22), 91: (0, 3, 12), 92: (1, 3, 6), 93: (0, 3, 9),
+    94: (0, 3, 11), 95: (0, 2, 11), 96: (0, 2, 16), 97: (0, 2, 16), 98: (0, 0, 19), 99: (0, 1, 11),
+}
+BY_EP = {r['ep']: r for r in BL}
+graded = sorted(VERDICTS)
+p1_total = sum(v[0] for v in VERDICTS.values())
+p2_total = sum(v[1] for v in VERDICTS.values())
+p1_posts = [e for e in graded if VERDICTS[e][0] > 0]
+p2_posts = [e for e in graded if VERDICTS[e][1] > 0]
+print(f'  등급 판정 포스트 {len(graded)}편(EP {graded[0]}~{graded[-1]}) — P1·P2·P3 를 붙이지 않은 76·83·85 제외')
+print(f'  P1 {p1_total}건({len(p1_posts)}편: {", ".join("EP " + str(e) for e in p1_posts)}) · '
+      f'P2 {p2_total}건({len(p2_posts)}편) · 합계 {p1_total + p2_total}건')
+# description 대조 (기계 파싱 가능한 포스트만)
+desc_ok = 0
+desc_checked = 0
+for e in graded:
+    desc = re.search(r"^description: '(.*)'$", BY_EP[e]['text'], re.M).group(1)
+    if e in (61, 71, 72):
+        continue
+    desc_checked += 1
+    m1 = re.findall(r'P1\s*(\d+)', desc)
+    m2 = re.findall(r'P2\s*(\d+)', desc)
+    ok1 = (not m1) and VERDICTS[e][0] == 0 or (m1 and int(m1[-1]) == VERDICTS[e][0])
+    ok2 = (not m2) and VERDICTS[e][1] == 0 or (m2 and int(m2[-1]) == VERDICTS[e][1])
+    if ok1 and ok2:
+        desc_ok += 1
+    else:
+        print(f'    desc mismatch EP {e}: desc P1 {m1} P2 {m2} vs 표 {VERDICTS[e]}')
+print(f'  description 기계 대조 {desc_ok}/{desc_checked} 일치 (EP 61·71·72 는 줄 단위 표기라 제외)')
+by_ep_table = ' | '.join(f'EP {e}: {VERDICTS[e][0]}/{VERDICTS[e][1]}' for e in graded)
+print(f'  EP별 P1/P2: {by_ep_table}')
+ev('E10', p1_total == 22 and p2_total == 180, f'P1 {p1_total} · P2 {p2_total} = {p1_total + p2_total}건 (33편)')
+ev('E11', len(p1_posts) == 9, 'P1 이 있는 포스트 9편 — 61·62·67·68·69·71·74·88·92')
+ev('E12', desc_ok == desc_checked, f'description 의 P1/P2 수치와 원장 {desc_ok}/{desc_checked} 일치')
+print()
+
+# [4] HEAD 동결 지도
+print('[4] 30개 리포 HEAD 동결 지도 — 마지막 커밋이 언제인가')
+EP61_DATE = BY_EP[61]['date']  # 2026-12-24
+freeze_cut = '2026-12-24T00:00:00+09:00'
+frozen = [r for r in REPOS if LAST[r][0] < freeze_cut]
+moved = [r for r in REPOS if LAST[r][0] >= freeze_cut]
+print(f'  EP 61(첫 등급 판정, {EP61_DATE}) 이후 커밋이 있는 리포: {len(moved)}곳 · 없는 리포(동결): {len(frozen)}곳')
+for r in sorted(REPOS, key=lambda x: (-len(x), x)):
+    pass
+for r in sorted(REPOS, key=lambda x: LAST[x][0], reverse=True):
+    print(f'    {r:30s} {LAST[r][0][:16]} {LAST[r][1]} {"동결" if r in frozen else "이동"} {LAST[r][2][:48]}')
+dec12 = [r for r in REPOS if LAST[r][0].startswith('2026-12-12')]
+print(f'  마지막 커밋이 2026-12-12 인 리포 {len(dec12)}곳')
+ev('E13', len(moved) == 5 and len(frozen) == 25, 'P1/P2 등급 감사(EP 61) 뒤 커밋한 리포 5곳 · 동결 25곳')
+ev('E14', sorted(moved) == ['assignment-map', 'cairn', 'developjik', 'developjik.dev', 'ksponco-goldentime'],
+   '이동 5곳 = assignment-map·cairn·developjik·developjik.dev·ksponco-goldentime')
+print()
+
+# ---------------------------------------------------------------------------
+# [5] 구조화 후보(EP 61~72) HEAD 재대조
+# ---------------------------------------------------------------------------
+print('[5] EP 61~72 구조화 후보 P1/P2 재대조 — (sev, repo, path, line, snippet) 를 HEAD 에서 그 줄 그대로 찾는다')
+
+
+def literal_tuples(text):
+    out = []
+    for m in re.finditer(r"\(\s*'(P1|P2)'\s*,", text):
+        i = m.start()
+        depth = 0
+        j = i
+        q = None
+        esc = False
+        while j < len(text):
+            c = text[j]
+            if q:
+                if esc:
+                    esc = False
+                elif c == '\\':
+                    esc = True
+                elif c == q:
+                    q = None
+            else:
+                if c in "'\"":
+                    q = c
+                elif c == '(':
+                    depth += 1
+                elif c == ')':
+                    depth -= 1
+                    if depth == 0:
+                        break
+            j += 1
+        try:
+            v = ast.literal_eval(text[i:j + 1])
+        except Exception:
+            continue
+        if isinstance(v, tuple):
+            out.append(v)
+    return out
+
+
+# EP 61 은 ('id','real'|'fp','P1',repo,rel,line,token,memo) 8튜플 형식
+EP61_RE = re.compile(r"\('([a-z0-9-]+)',\s*'(real|fp)',\s*'(P1|P2)',\s*'([^']+)',\s*'([^']+)',\s*(\d+),\s*'((?:[^'\\]|\\.)*)'")
+ep61_items = []
+for m in EP61_RE.finditer(BY_EP[61]['text']):
+    cid, vf, sev, repo, rel, line, tok = m.groups()
+    if vf != 'real':
+        continue
+    ep61_items.append((sev, repo, rel, int(line), tok.replace("\\'", "'"), ''))
+
+STRUCT = []  # (ep, sev, repo, path, line, snippet, reason)
+for r in BL:
+    if r['ep'] < 62 or r['ep'] > 72 or r['ep'] not in VERDICTS:
+        continue
+    seen = set()
+    for v in literal_tuples(r['text']):
+        if len(v) < 5 or not isinstance(v[2], str) or not isinstance(v[3], int):
+            continue
+        if v[0] not in ('P1', 'P2'):
+            continue
+        key = (v[0], v[1], v[2], v[3], v[4])
+        if key in seen:
+            continue
+        seen.add(key)
+        STRUCT.append((r['ep'], v[0], v[1], v[2], v[3], v[4], v[5] if len(v) > 5 else ''))
+# EP 71·72 는 한 건이 여러 줄로 흩어져 있다(EP 71: P1 5줄=1건·P2 6줄=2건, EP 72: P2 4줄=2건)
+# → 원장의 건수는 줄이 아니라 건(declared)으로 센다. 줄 인용은 citations 로 따로 센다.
+print(f'  구조화 튜플에서 뽑은 P1/P2 줄 인용: EP 61 {len(ep61_items)} · EP 62~72 {len(STRUCT)} · 합계 {len(ep61_items) + len(STRUCT)}')
+SAME = MOVED = GONE = 0
+struct_items = []   # (ep, sev, repo, path, line, title, verdict_text)
+bad_struct = []
+for (sev, repo, rel, line, tok, memo) in ep61_items:
+    fp = REPOS_DIR / repo / rel
+    ls = lines_of(repo, rel)
+    ok = fp.is_file() and line <= len(ls) and tok in ls[line - 1]
+    if ok:
+        SAME += 1
+    else:
+        GONE += 1
+        bad_struct.append(('EP61', sev, repo, rel, line, tok))
+    struct_items.append((61, sev, repo, rel, line, memo or tok, 'STILL_OPEN' if ok else 'REVIEW'))
+# EP 62~69: 1줄 = 1건. EP 71: 5+4+2=11줄→3건. EP 72: 2+2=4줄→2건.
+GROUP71 = [0] * 5 + [1] * 4 + [2] * 2
+GROUP72 = [0] * 2 + [1] * 2
+i71 = i72 = 0
+per_ep_lines = collections.defaultdict(list)
+for (ep, sev, repo, path, line, snip, reason) in STRUCT:
+    ls = lines_of(repo, path)
+    ok = (REPOS_DIR / repo / path).is_file() and line <= len(ls) and snip in ls[line - 1]
+    if ok:
+        SAME += 1
+    else:
+        GONE += 1
+        bad_struct.append((f'EP{ep}', sev, repo, path, line, snip))
+    per_ep_lines[ep].append((sev, repo, path, line, snip, reason, ok))
+for ep in sorted(per_ep_lines):
+    rows = per_ep_lines[ep]
+    if ep in (71, 72):
+        groups = GROUP71 if ep == 71 else GROUP72
+        gi = 0
+        for g in range(max(groups) + 1):
+            gs = [x for x, k in zip(rows, groups) if k == g]
+            okall = all(x[6] for x in gs)
+            sev = gs[0][0]
+            repo = gs[0][1]
+            struct_items.append((ep, sev, repo, gs[0][2], gs[0][3], gs[0][5][:60], 'STILL_OPEN' if okall else 'REVIEW'))
+    else:
+        for x in rows:
+            struct_items.append((ep, x[0], x[1], x[2], x[3], x[5][:60], 'STILL_OPEN' if x[6] else 'REVIEW'))
+print(f'  줄 인용 대조: 같은 줄 그대로 {SAME} · 다른 줄로 이동 {MOVED} · 사라짐 {GONE} (전수 {SAME + MOVED + GONE})')
+if bad_struct:
+    for b in bad_struct[:10]:
+        print('    MISS', b)
+struct_p1 = sum(1 for it in struct_items if it[1] == 'P1')
+struct_p2 = sum(1 for it in struct_items if it[1] == 'P2')
+print(f'  구조화 후보 건수: {len(struct_items)}건 (P1 {struct_p1} · P2 {struct_p2}) — EP 61~72')
+ev('E15', SAME == 155 and GONE == 0 and MOVED == 0, f'구조화 줄 인용 {SAME}/155 가 HEAD 의 같은 줄에 그대로 (GONE 0 · MOVED 0)')
+ev('E16', len(struct_items) == 145 and struct_p1 + struct_p2 == 145, f'구조화 P1/P2 건수 {len(struct_items)}건 (P1 {struct_p1}·P2 {struct_p2})')
+print()
+
+# ---------------------------------------------------------------------------
+# [6] 산문형 후보(EP 73~99) — 증거 내장 포스트 자동 대조 + 수동 대조표
+# ---------------------------------------------------------------------------
+print('[6] EP 73~99 산문형 후보 P1/P2 재대조 — 후보마다 붙은 증거 인용을 HEAD 에서 찾는다')
+
+CAND_START = re.compile(r"(?m)^[ \t]*(?:C\(|cand\()?\(?'(P1|P2)',")
+CAND_ANY = re.compile(r"(?m)^[ \t]*(?:C\(|cand\()?\(?'(?:P1|P2|P3|정당|오탐|FP|정상)',")
+
+
+def cand_blocks(text):
+    starts = [(m.start(), m.group(1)) for m in CAND_START.finditer(text)]
+    out = []
+    for k, (s, sev) in enumerate(starts):
+        m = CAND_ANY.search(text, s + 5)
+        e = m.start() if m else len(text)
+        for pat in (r"(?m)^\]", r"(?m)^# ----", r"(?m)^CANDIDATES\s*="):
+            m2 = re.search(pat, text[s:e])
+            if m2:
+                e = min(e, s + m2.start())
+        out.append((sev, text[s:e]))
+    return out
+
+
+def unesc(s):
+    try:
+        return ast.literal_eval("'" + s + "'")
+    except Exception:
+        return s.replace("\\\\", "\\").replace("\\'", "'")
+
+
+def evidence_in(block):
+    evs = []
+    for m in re.finditer(r"\bE\('([^']+)',\s*'([^']+)',\s*'((?:[^'\\]|\\.)*)',\s*'((?:[^'\\]|\\.)*)'", block):
+        repo, path, full, snip = m.groups()
+        evs.append((repo, path, unesc(full), unesc(snip)))
+    for m in re.finditer(r"\bev\('([^']+)',\s*'([^']+)',\s*(\d+),\s*'((?:[^'\\]|\\.)*)'", block):
+        repo, path, ln, snip = m.groups()
+        evs.append((repo, path, int(ln), unesc(snip)))
+    for m in re.finditer(r"\('([A-Za-z0-9._-]+)',\s*'([^']+)',\s*(\d+),\s*'((?:[^'\\]|\\.)*)'\)", block):
+        repo, path, ln, snip = m.groups()
+        evs.append((repo, path, int(ln), unesc(snip)))
+    seen = set()
+    out = []
+    for e in evs:
+        k = str(e)
+        if k not in seen:
+            seen.add(k)
+            out.append(e)
+    return out
+
+
+AUTO_EPS = [73, 74, 75, 77, 78, 79, 80, 89, 90]
+auto_items = []
+auto_ev_refs = 0
+auto_ev_ok = 0
+for ep in AUTO_EPS:
+    r = BY_EP[ep]
+    blocks = cand_blocks(r['text'])
+    for sev, b in blocks:
+        evs = evidence_in(b)
+        ok_n = 0
+        for (repo, path, ln_or_full, snip) in evs:
+            txt = read_text(repo, path)
+            if txt is None:
+                continue
+            needle = ln_or_full if isinstance(ln_or_full, str) else snip
+            if needle in txt:
+                ok_n += 1
+        auto_ev_refs += len(evs)
+        auto_ev_ok += ok_n
+        verdict = 'STILL_OPEN' if (evs and ok_n == len(evs)) else ('REVIEW' if evs else 'NO_EVIDENCE')
+        auto_items.append((ep, sev, evs[0][0] if evs else '?', evs[0][1] if evs else '', str(evs[0][2])[:40] if evs else '', verdict))
+print(f'  증거 내장 포스트 {len(AUTO_EPS)}편({", ".join("EP " + str(e) for e in AUTO_EPS)}): 후보 {len(auto_items)}건 · '
+      f'증거 인용 {auto_ev_ok}/{auto_ev_refs} HEAD 일치')
+ev('E17', len(auto_items) == 27, f'증거 내장 포스트의 P1/P2 후보 {len(auto_items)}건 (EP 73·74·75·77·78·79·80·89·90)')
+ev('E18', auto_ev_ok == auto_ev_refs and auto_ev_refs > 0, f'증거 인용 {auto_ev_ok}/{auto_ev_refs} 모두 HEAD 에 있음')
+
+# ---- 수동 대조표: 증거가 repo/path:line 문자열 참조이거나 외부 상태인 30건 (EP 82·84·86·87·88·91·92·93·94·95·96·97·99)
+MANUAL = []
+
+
+def add_manual(cid, ep, sev, repo, title, ok, where):
+    MANUAL.append((cid, ep, sev, repo, title, 'STILL_OPEN' if ok else 'REVIEW', where))
+
+
+# EP 82
+ui_tsx = read_text('confluence-export-desktop', 'ui/src/components/ui.tsx') or ''
+chat_tsx = read_text('confluence-studio', 'src/components/ChatPanel.tsx') or ''
+ok82a = ('export function Field({' in ui_tsx) and ('htmlFor' not in ui_tsx)
+ok82b = ('isComposing' not in chat_tsx) and ('onKeyDown' in chat_tsx) and ('e.key === "Enter"' in chat_tsx)
+add_manual('EP82-C01', 82, 'P2', 'confluence-export-desktop', 'Field/Toggle 라벨 미연결 — ui.tsx 에 htmlFor 0 · 공개 폼 컨트롤 23개 무이름', ok82a, 'confluence-export-desktop/ui/src/components/ui.tsx:75 htmlFor 0')
+add_manual('EP82-C02', 82, 'P2', 'confluence-studio', 'ChatPanel Enter 전송에 isComposing 가드 없음', ok82b, 'confluence-studio/src/components/ChatPanel.tsx:452 isComposing 0')
+
+# EP 84
+vercel_txt = (REPOS_DIR / 'developjik.dev' / 'vercel.json').read_text(encoding='utf-8')
+ok84a = all(f'"source": "{t}"' in vercel_txt for t in ('/tags/Playwright', '/tags/GitHub', '/tags/Tauri'))
+ksp_html = read_text('ksponco-goldentime', 'index.html') or ''
+ok84b = ('content="/og-image.png"' in ksp_html) and ('og:url' not in ksp_html) and ('twitter:' not in ksp_html)
+add_manual('EP84-C01', 84, 'P2', 'developjik.dev', '활성 태그 Playwright·GitHub·Tauri 3개가 vercel.json 301 소스와 충돌(글 5편 태그 링크 오방향)', ok84a, 'developjik.dev/vercel.json:194·409·519 301 소스 유지')
+add_manual('EP84-C02', 84, 'P2', 'ksponco-goldentime', '공개 랜딩 og:image 상대경로 /og-image.png · og:url·twitter:* 0', ok84b, 'ksponco-goldentime/index.html:11 og:image="/og-image.png"')
+
+# EP 86
+reg = read_text('cairn', 'crates/cairn-core/src/registry.rs') or ''
+pipe = read_text('cairn', 'crates/cairn-core/src/pipeline.rs') or ''
+ok86a = ('env::var_os("HOME")' in reg) and ('PathBuf::from(".config").join("cairn")' in reg) and ('var_os("HOME")' in pipe)
+pypaths = read_text('confluence-export-desktop', 'src/confluence_sync_tool/paths.py') or ''
+rspaths = read_text('confluence-export-desktop', 'src-tauri/src/paths.rs') or ''
+ok86b = ('return Path.home() / ".config" / APP_NAME / "app"' in pypaths) and ('dirs::config_dir()' in rspaths) and ('v1_app_data_dir' in rspaths)
+add_manual('EP86-C01', 86, 'P2', 'cairn', 'Windows 경로가 HOME·POSIX 고정 — registry.rs:131 HOME, pipeline.rs:302 HOME', ok86a, 'cairn/crates/cairn-core/src/registry.rs:131 · pipeline.rs:302')
+add_manual('EP86-C02', 86, 'P2', 'confluence-export-desktop', 'macOS v1→v2 설정 이관 경로 불일치 — paths.py:15 ~/.config ↔ paths.rs:6 dirs::config_dir()', ok86b, 'confluence-export-desktop/src/confluence_sync_tool/paths.py:15 · src-tauri/src/paths.rs:6')
+
+# EP 87
+ports = []
+for repo, rel, needle in [('agent-lounge', 'runtime/node.ts', 'ACR_PORT ?? 8787'),
+                          ('ballroom', 'src/main.ts', "?? 8787"),
+                          ('spec-studio', 'apps/daemon/src/server.ts', 'DEFAULT_PORT = 8787'),
+                          ('streamscope', 'src/serve.ts', 'options.port??8787')]:
+    t = read_text(repo, rel) or ''
+    ports.append(needle in t)
+ok87 = all(ports)
+add_manual('EP87-C01', 87, 'P2', 'agent-lounge·ballroom·spec-studio·streamscope', '기본 포트 8787 이 4개 리포에서 겹침', ok87, '4/4 리포 8787 기본값 유지')
+
+# EP 88
+ok88a = (vj['git']['deploymentEnabled'] is False and 'if [ -z "${VERCEL_DEPLOY_HOOK_URL:-}" ]; then' in '\n'.join(wfl)
+         and LIVE_RSS['total'] == 169 and repo_total == 220)
+dock = (REPOS_DIR / 'agent-lounge' / 'Dockerfile').read_text(encoding='utf-8')
+node_ts = read_text('agent-lounge', 'runtime/node.ts') or ''
+ok88b = ('EXPOSE 8080' in dock) and ('ACR_PORT ?? 8787' in node_ts)
+rel_yml = read_text('cairn', '.github/workflows/release.yml') or ''
+ok88c = ('upload-artifact@v4' in rel_yml) and ('gh release' not in rel_yml) and \
+        all(r[2] == 'failure' for r in EXT['cairn_release_runs'])
+add_manual('EP88-C01', 88, 'P1', 'developjik.dev', '블로그 배포 파이프라인 정지 — 자동 배포 꺼짐 + 훅 시크릿 빈 값 스킵 · 라이브 RSS 169 vs 리포 220(51편 미배포)', ok88a, 'vercel.json:4 · daily-vercel-deploy.yml:31 · 라이브 RSS 169')
+add_manual('EP88-C02', 88, 'P2', 'agent-lounge', 'Dockerfile EXPOSE 8080 ↔ 서버 기본 8787', ok88b, 'agent-lounge/Dockerfile:25 · runtime/node.ts:290')
+add_manual('EP88-C03', 88, 'P2', 'cairn', '릴리스 워크플로 실패(3/3) — macOS 잡 cancelled, Release 생성 없음', ok88c, 'cairn/.github/workflows/release.yml:19·39·58 · run 52113381942 failure')
+
+# EP 91
+ced_readme = read_text('confluence-export-desktop', 'README.md') or ''
+ced_cargo = read_text('confluence-export-desktop', 'src-tauri/Cargo.toml') or ''
+ok91a = ('Rust 1.82+' in ced_readme) and ('rust-version = "1.94"' in ced_cargo)
+auig_readme = read_text('agent-ui-guard', 'README.md') or ''
+auig_pkg = read_text('agent-ui-guard', 'package.json') or ''
+qs = auig_readme.split('## 60-second quickstart', 1)[-1].split('\n## ', 1)[0]
+ok91b = ('## 60-second quickstart' in auig_readme) and ('playwright install' not in qs) and ('fuzz:demo' in qs) and ('fuzz:demo' in auig_pkg)
+am_pkg = read_text('assignment-map', 'package.json') or ''
+am_readme = read_text('assignment-map', 'README.md') or ''
+am_ci = read_text('assignment-map', '.github/workflows/ci.yml') or ''
+ok91c = ('python3 -m unittest' in am_pkg) and ('pip install --quiet pillow' in am_ci) and ('npm test' not in am_readme)
+add_manual('EP91-C01', 91, 'P2', 'confluence-export-desktop', 'README "Rust 1.82+" ↔ Cargo.toml rust-version 1.94', ok91a, 'confluence-export-desktop/README.md:44 · src-tauri/Cargo.toml:7')
+add_manual('EP91-C02', 91, 'P2', 'agent-ui-guard', '60초 퀵스타트에 Playwright 브라우저 설치 누락', ok91b, 'agent-ui-guard/README.md:37 · package.json:53')
+add_manual('EP91-C03', 91, 'P2', 'assignment-map', '루트 npm test 가 Pillow 없이 실패 — CI 만 venv 에 pillow 설치', ok91c, 'assignment-map/package.json:10 · ci.yml:20')
+
+# EP 92
+mk = json.loads((REPOS_DIR / 'plugin' / '.claude-plugin' / 'marketplace.json').read_text(encoding='utf-8'))
+mk_items = mk.get('plugins') or mk.get('items') or []
+ok92a = len(mk_items) == 6 and all(i.get('source') == 'local' for i in mk_items)
+pt_agents = (REPOS_DIR / 'plugin-tools' / 'AGENTS.md').read_text(encoding='utf-8').strip()
+ok92b = pt_agents == '@RTK.md' and len((REPOS_DIR / 'plugin-tools' / 'AGENTS.md').read_bytes()) == 8
+ss_agents = read_text('spec-studio', 'AGENTS.md') or ''
+ok92c = 'apps/desktop` — Tauri desktop shell' in ss_agents
+cur = read_text('plugin', 'continuous-learning-kit/hooks/cursor.json') or ''
+cl = read_text('plugin', 'continuous-learning-kit/hooks/claude.json') or ''
+ok92d = ('"sessionStart"' in cur) and ("printf '%s\\\\n'" in cur) and ('SessionStart' in cl) and ('additional_context' not in cur)
+add_manual('EP92-C01', 92, 'P1', 'plugin', 'marketplace.json 6항목 source "local" — Claude Code 설치 불가 6/6', ok92a, 'plugin/.claude-plugin/marketplace.json 6/6 source=local')
+add_manual('EP92-C02', 92, 'P2', 'plugin-tools', 'AGENTS.md = 8B "@/RTK.md" — Codex 는 @path 확장 안 함', ok92b, 'plugin-tools/AGENTS.md:1')
+add_manual('EP92-C03', 92, 'P2', 'spec-studio', 'AGENTS.md:15 "Tauri desktop shell" ↔ 실물 Electron', ok92c, 'spec-studio/AGENTS.md:15')
+add_manual('EP92-C04', 92, 'P2', 'plugin', 'continuous-learning-kit Cursor 훅 sessionStart·beforeSubmitPrompt 가 평문 stdout', ok92d, 'plugin/continuous-learning-kit/hooks/cursor.json:3')
+
+# EP 93
+ced_pkg = read_text('confluence-export-desktop', 'package.json') or ''
+ced_tauri = read_text('confluence-export-desktop', 'src-tauri/tauri.conf.json') or ''
+ced_pyproj = read_text('confluence-export-desktop', 'pyproject.toml') or ''
+ced_init = read_text('confluence-export-desktop', 'src/confluence_sync_tool/__init__.py') or ''
+ced_verify = read_text('confluence-export-desktop', 'scripts/verify_release.py') or ''
+ok93a = [r[0] for r in EXT['ced_releases']] == ['v0.1.0', 'v0.1.0'] and EXT['ced_tags'] == ['v0.1.0']
+ok93b = ('"version": "2.0.0"' in ced_pkg and 'version = "2.0.0"' in ced_cargo and '"version": "2.0.0"' in ced_tauri
+         and 'version = "0.1.0"' in ced_pyproj and '__version__ = "0.1.0"' in ced_init and '0.1.0.exe' in ced_verify)
+chr_txt = read_text('damon-agent-core', 'CHANGELOG.md') or ''
+ok93c = ('## 0.4.0' in chr_txt) and ('## 0.7.0' in chr_txt) and ('0.4.0' not in ' '.join(EXT['damon_tags'])) and ('0.7.0' not in ' '.join(EXT['damon_tags']))
+add_manual('EP93-C01', 93, 'P2', 'confluence-export-desktop', '최신 Release·태그가 v0.1.0(2026-05-05) 그대로 — 매니페스트 2.0.0', ok93a, 'GitHub releases v0.1.0×2(1 draft) · tags v0.1.0')
+add_manual('EP93-C02', 93, 'P2', 'confluence-export-desktop', '버전 표기 6곳이 3:3 — 2.0.0 vs 0.1.0', ok93b, 'package.json:4·Cargo.toml:3·tauri.conf:5 ↔ pyproject:3·__init__:3·verify_release.py:34')
+add_manual('EP93-C03', 93, 'P2', 'damon-agent-core', 'CHANGELOG 에만 있는 유령 버전 0.4.0·0.7.0 — 태그 7개에 없음', ok93c, 'damon-agent-core/CHANGELOG.md:333·1286 · Git tags 7개')
+
+# EP 94
+dcss = read_text('damon-chat-desk', 'src/styles.css') or ''
+scss = read_text('spec-studio', 'apps/web/src/styles.css') or ''
+acss = read_text('agent-lounge', 'web/src/index.css') or ''
+ccss = read_text('confluence-studio', 'src/styles.css') or ''
+ok94a = ('.plan-revise textarea {\n  width: 100%;\n  min-height: 46px;\n  padding: 7px 9px;\n  border: 1px solid var(--line);\n  border-radius: 5px;\n  background: #08080a;\n  font-size: 12px;' in dcss) \
+        and ('font-size: 11.5px;' in dcss)
+no_reduce = []
+for rr in ['agent-ui-guard', 'cairn', 'confluence-export-desktop', 'confluence-studio', 'ksponco-goldentime', 'livesay', 'skelekit']:
+    hit = False
+    for pth in (REPOS_DIR / rr).rglob('*'):
+        if not pth.is_file() or pth.suffix not in ('.css', '.html', '.tsx', '.ts', '.rs'):
+            continue
+        rel = pth.relative_to(REPOS_DIR / rr).as_posix()
+        if rel.startswith('docs/') or '/test' in rel or rel.startswith('test') or rel.startswith('tests/'):
+            continue
+        try:
+            if 'prefers-reduced-motion' in pth.read_text(encoding='utf-8', errors='ignore'):
+                hit = True
+                break
+        except Exception:
+            pass
+    no_reduce.append(not hit)
+ok94b = all(no_reduce)
+ok94c = ('.ghost-btn {\n  height: 22px;' in dcss) and ('.chip-x {\n  width: 18px;\n  height: 18px;' in scss) \
+        and ('.composer-image-x {' in acss and '  width: 20px;\n  height: 20px;' in acss) and ('.tree-add { opacity: 0; width: 20px; height: 20px; }' in ccss)
+add_manual('EP94-C01', 94, 'P2', '9리포', 'iOS 입력 확대 — input/textarea/select 16px 미만 규칙 25개(9리포)', ok94a, 'damon-chat-desk/src/styles.css:1942 12px · 11.5px 다수')
+add_manual('EP94-C02', 94, 'P2', '7리포', 'prefers-reduced-motion 미대응 — 7개 리포 앱 CSS reduce 블록 0', ok94b, 'agent-ui-guard·cairn·ced·confluence-studio·ksponco·livesay·skelekit 앱 소스 0')
+add_manual('EP94-C03', 94, 'P2', '4리포', '터치 타깃 24px 미만 16규칙 — damon-chat-desk 9·spec-studio 4·agent-lounge 2·confluence-studio 1', ok94c, 'damon-chat-desk .ghost-btn height 22px · spec-studio .chip-x 18px · agent-lounge .composer-image-x 20px · confluence-studio .tree-add 20px')
+
+# EP 95
+manifest = json.loads((REPOS_DIR / 'assignment-map' / 'pipeline' / 'shorts' / 'manifest.json').read_text(encoding='utf-8'))
+miss_paths = [it for it in manifest['items'] if not (REPOS_DIR / 'assignment-map' / it.get('script_path', '')).exists()]
+ok95a = len(manifest['items']) == 14 and len(miss_paths) == 10 and manifest.get('updated_at', '').startswith('2026-11-16')
+vdir = REPOS_DIR / 'confluence-export-desktop' / 'docs' / 'verification'
+vfiles = sorted(vdir.glob('*.json'))
+vbom = [f.name for f in vfiles if f.read_bytes().startswith(b'\xef\xbb\xbf')]
+vdated = [f for f in vfiles if '2026-05-05' in f.read_text(encoding='utf-8-sig')]
+ok95b = len(vfiles) == 5 and len(vbom) == 2 and len(vdated) == 5
+add_manual('EP95-C01', 95, 'P2', 'assignment-map', 'shorts/manifest.json 14항목 중 10개 script_path 가 없는 파일', ok95a, 'assignment-map/pipeline/shorts/manifest.json script_path 실존 4/14 · updated_at 2026-11-16')
+add_manual('EP95-C02', 95, 'P2', 'confluence-export-desktop', 'docs/verification JSON 5건이 2026-05-05 정지 — 2건 BOM', ok95b, 'docs/verification/*.json 5건 · BOM 2(requirement_audit·verification_report)')
+
+# EP 96
+qt = read_text('sqlite-graph-mcp', 'src/query.ts') or ''
+pt = read_text('damon-chat-desk', 'src/lib/plan.ts') or ''
+ok96a = "re = new RegExp(predicate.nameMatches, 'i');" in qt
+ok96b = r"META_LINE = /^(?:변경|수정|예상|파일|리스크|위험|주의|files?|changes?|risks?|notes?)\b/i;" in pt
+add_manual('EP96-C01', 96, 'P2', 'sqlite-graph-mcp', 'MCP 인자 nameMatches 를 무상한 new RegExp 로 컴파일 — ReDoS', ok96a, 'sqlite-graph-mcp/src/query.ts:293')
+add_manual('EP96-C02', 96, 'P2', 'damon-chat-desk', 'META_LINE 한글 대안 7개 뒤 ASCII \\b — 한글 제목 줄이 매치되지 않음', ok96b, 'damon-chat-desk/src/lib/plan.ts:18')
+
+# EP 97
+hb_cli = read_text('harness-bench', 'src/cli.ts') or ''
+hb_lines = hb_cli.split('\n')
+ok97a = any('saveResults(dataDir, results);' in l for l in hb_lines[455:462])
+ced_exp = read_text('confluence-export-desktop', 'src-tauri/src/exporter/mod.rs') or ''
+ok97b = ('fn delete_file_safely(target_dir: &std::path::Path, rel_path: &str, stats: &mut RunStats) {' in ced_exp) \
+        and ('let path = target_dir.join(rel_path);' in ced_exp)
+add_manual('EP97-C01', 97, 'P2', 'harness-bench', 'run --dry-run 이 saveResults·실제 git worktree·테스트 실행까지 함', ok97a, 'harness-bench/src/cli.ts:459 saveResults(dataDir, results)')
+add_manual('EP97-C02', 97, 'P2', 'confluence-export-desktop', 'delete_file_safely 가 lockfile entry.path 를 target_dir.join 으로 그대로 삭제', ok97b, 'confluence-export-desktop/src-tauri/src/exporter/mod.rs:516·520')
+
+# EP 99
+ced_py_bytes = read_bytes('confluence-export-desktop', 'pyproject.toml')
+bom99 = ced_py_bytes.startswith(b'\xef\xbb\xbf')
+try:
+    tomllib.loads(ced_py_bytes.decode('utf-8'))
+    toml_fail = False
+except Exception as e:
+    toml_fail = 'TOMLDecodeError' in type(e).__name__
+ok99a = bom99 and toml_fail
+add_manual('EP99-C01', 99, 'P2', 'confluence-export-desktop', 'pyproject.toml BOM 종료 — 표준 tomllib 가 TOMLDecodeError', ok99a, 'confluence-export-desktop/pyproject.toml:1 EF BB BF · tomllib TOMLDecodeError')
+
+manual_ok = sum(1 for m in MANUAL if m[5] == 'STILL_OPEN')
+print(f'  수동 대조 {len(MANUAL)}건 중 STILL_OPEN {manual_ok} · REVIEW {len(MANUAL) - manual_ok}')
+for m in MANUAL:
+    if m[5] != 'STILL_OPEN':
+        print('    REVIEW', m[:5])
+ev('E19', len(MANUAL) == 30, f'수동 대조 P1/P2 {len(MANUAL)}건 (EP 82·84·86·87·88·91·92·93·94·95·96·97·99)')
+ev('E20', manual_ok == 30, f'수동 대조 {manual_ok}/30 STILL_OPEN')
+print()
+
+# [7] CAND 출력 (202건 전수)
+print('[7] P1/P2 202건 재판정 원장 (EP 61~99 전수)')
+print()
+cand_seq = collections.defaultdict(int)
+for (ep, sev, repo, path, line, title, verdict) in struct_items:
+    cand_seq[ep] += 1
+    cid = f'EP{ep}-C{cand_seq[ep]:02d}'
+    cand(cid, sev, repo, f'{path}:{line} {title}', verdict, f'{repo}/{path}:{line} 같은 줄')
+for i, (ep, sev, repo, path, ln, verdict) in enumerate(auto_items):
+    cand_seq[ep] += 1
+    cid = f'EP{ep}-C{cand_seq[ep]:02d}'
+    cand(cid, sev, repo, f'{path} 증거 인용', verdict, '증거 인용 HEAD 일치')
+for (cid, ep, sev, repo, title, verdict, where) in MANUAL:
+    cand(cid, sev, repo, title, verdict, where)
+
+vc = collections.Counter(c[4] for c in CAND)
+print()
+print(f'  [CAND-SUM] total {len(CAND)} = ' + ' · '.join(f'{k} {v}' for k, v in sorted(vc.items())))
+sev_c = collections.Counter((c[1], c[4]) for c in CAND)
+print('  [CAND-SEV] ' + ' | '.join(f'{sev}: ' + ', '.join(f'{k} {v}' for k, v in sorted(sev_c.items()) if k[0] == sev) for sev in ('P1', 'P2')))
+print()
+
+# ---------------------------------------------------------------------------
+# [8] 리포별 P1/P2 부채 지도
+# ---------------------------------------------------------------------------
+print('[8] 리포별 살아 있는 P1/P2 부채 (202건 귀속)')
+attr = collections.Counter()
+attr_p1 = collections.Counter()
+for (ep, sev, repo, path, line, title, verdict) in struct_items:
+    r = repo
+    attr[r] += 1
+    if sev == 'P1':
+        attr_p1[r] += 1
+for (ep, sev, repo, path, ln, verdict) in auto_items:
+    attr[repo] += 1
+    if sev == 'P1':
+        attr_p1[repo] += 1
+MANUAL_REPO = {
+    'EP82-C01': 'confluence-export-desktop', 'EP82-C02': 'confluence-studio',
+    'EP84-C01': 'developjik.dev', 'EP84-C02': 'ksponco-goldentime',
+    'EP86-C01': 'cairn', 'EP86-C02': 'confluence-export-desktop',
+    'EP87-C01': '(4리포 공통)', 'EP88-C01': 'developjik.dev', 'EP88-C02': 'agent-lounge', 'EP88-C03': 'cairn',
+    'EP91-C01': 'confluence-export-desktop', 'EP91-C02': 'agent-ui-guard', 'EP91-C03': 'assignment-map',
+    'EP92-C01': 'plugin', 'EP92-C02': 'plugin-tools', 'EP92-C03': 'spec-studio', 'EP92-C04': 'plugin',
+    'EP93-C01': 'confluence-export-desktop', 'EP93-C02': 'confluence-export-desktop', 'EP93-C03': 'damon-agent-core',
+    'EP94-C01': '(9리포 공통)', 'EP94-C02': '(7리포 공통)', 'EP94-C03': '(4리포 공통)',
+    'EP95-C01': 'assignment-map', 'EP95-C02': 'confluence-export-desktop',
+    'EP96-C01': 'sqlite-graph-mcp', 'EP96-C02': 'damon-chat-desk',
+    'EP97-C01': 'harness-bench', 'EP97-C02': 'confluence-export-desktop', 'EP99-C01': 'confluence-export-desktop',
+}
+for (cid, ep, sev, repo, title, verdict, where) in MANUAL:
+    r = MANUAL_REPO.get(cid, repo)
+    attr[r] += 1
+    if sev == 'P1':
+        attr_p1[r] += 1
+for r, v in attr.most_common():
+    print(f'  {r:28s} {v:3d}  (P1 {attr_p1[r]})')
+print(f'  합계 {sum(attr.values())} · 리포 {len(attr)}곳(공통 항목 4건 포함)')
+ev('E21', sum(attr.values()) == 202, '리포별 귀속 합계 202건')
+print()
+
+# [9] 라이브·외부 상태
+print('[9] 외부 상태 재확인')
+print(f'  블로그 배포: 리포 {repo_total}편 vs 라이브 {LIVE_RSS["total"]}편 → 미배포 {gap_total}편(전부 build-logs EP 49~99)')
+print(f'  Daily Vercel Deploy: EP 88 이후 {EXT["deploy_runs_since_1223"]}회 예약 실행 모두 시크릿 빈 값 스킵 — 최근 {EXT["deploy_last_run"][0]}')
+print(f'  cairn release: {len(EXT["cairn_release_runs"])}회 모두 failure — 최근 {EXT["cairn_release_runs"][0][0]} macos cancelled')
+print(f'  confluence-export-desktop Release: {EXT["ced_releases"]} · tags {EXT["ced_tags"]}')
+print(f'  damon-agent-core tags: {EXT["damon_tags"]}')
+ev('E22', EXT['deploy_runs_since_1223'] == 8 and EXT['deploy_last_run'][2] == 'success', 'Daily Vercel Deploy 최근 실행 8회 스킵')
+ev('E23', len(EXT['cairn_release_runs']) == 3 and all(r[2] == 'failure' for r in EXT['cairn_release_runs']), 'cairn release run 3/3 failure')
+print()
+
+# ---------------------------------------------------------------------------
+# [10] CHECK 교차검증
+# ---------------------------------------------------------------------------
+print('[10] CHECK — 서로 다른 경로로 같은 값 확인')
+chk('K01', len(struct_items) + len(auto_items) + len(MANUAL) == 202, '구조화 145 + 증거내장 27 + 수동 30 = 202 = P1 22 + P2 180')
+chk('K02', sum(1 for c in CAND if c[1] == 'P1') == p1_total and sum(1 for c in CAND if c[1] == 'P2') == p2_total,
+    f'CAND P1 {sum(1 for c in CAND if c[1] == "P1")} = 원장 {p1_total} · P2 {sum(1 for c in CAND if c[1] == "P2")} = {p2_total}')
+chk('K03', len(CAND) == 202 and sum(1 for c in CAND if c[4] == 'STILL_OPEN') == 202, 'CAND 202/202 STILL_OPEN · FIXED·MOVED·OBSOLETE 0')
+chk('K04', len(set(c[0] for c in CAND)) == 202, 'CAND ID 202개 중복 0')
+chk('K05', len(moved) == 5 and all(LAST[r][0] >= freeze_cut for r in moved), '이동 5곳 모두 12-24 이후 커밋')
+chk('K06', len(frozen) == 25, '동결 25곳 — EP 61(12-24) 이후 커밋 없음')
+chk('K07', sum(lines) == sum(r['lines'] for r in BL) and sum(bytess) == sum(r['bytes'] for r in BL), '줄·바이트 합 재계산 일치')
+chk('K08', len(cross) + len(single) == 99 and len(cross) == 62, '횡단 62 + 단일 37 = 99')
+chk('K09', sum(v[0] for v in VERDICTS.values()) == 22 and sum(v[1] for v in VERDICTS.values()) == 180, '원장 재합산 P1 22 · P2 180')
+chk('K10', len(BL) - LIVE_RSS['build_logs'] == gap_total == 51 and repo_total - LIVE_RSS['total'] == 51, '미배포 51 = build-logs 99-48 = 포스트 220-169')
+chk('K11', EP88_LIVE['repo'] - EP88_LIVE['total'] == 39 and repo_total - LIVE_RSS['total'] == 51, 'EP 88 39편 → 지금 51편 (+12)')
+chk('K12', 'deploymentEnabled' in vercel_txt and '"deploymentEnabled": false' in vercel_txt, 'vercel.json deploymentEnabled false 실존')
+chk('K13', 'exit 0' in wfl[44] and 'VERCEL_DEPLOY_HOOK_URL' in wfl[25] and 'if [ -z' in wfl[30], 'workflow :26·:31·:45 줄 대조')
+chk('K14', len(vbom) == 2 and tomllib and bom99, 'pyproject BOM ↔ verification JSON BOM 2건 같은 인코딩 결함')
+chk('K15', len(miss_paths) == 10 and len(manifest['items']) == 14, 'manifest 14항목 중 10개 경로 없음')
+chk('K16', ok92a and len(mk_items) == 6, 'marketplace.json 6항목 source local')
+chk('K17', len([1 for r in REPOS if LAST[r][0].startswith('2026-12-12')]) == 18, '마지막 커밋 12-12 인 리포 18곳')
+chk('K18', len(auto_items) == 27 and len(MANUAL) == 30 and len(AUTO_EPS) == 9, '증거내장 9편 27건 · 수동 13편 30건')
+new_tags = ['아키텍처', '유지보수', '분석', '안정성', '품질']
+vsrc = {r['source'] for r in vj['redirects']}
+astro_txt = (REPOS_DIR / 'developjik.dev' / 'astro.config.mjs').read_text(encoding='utf-8')
+akeys = set(re.findall(r"'(/tags/[^']+)':", astro_txt))
+coll = [t for t in new_tags if ('/tags/' + t) in vsrc or ('/tags/' + t) in akeys]
+chk('K19', coll == [], f'새 태그 5개({", ".join(new_tags)}) 리다이렉트 {len(vsrc)}개·astro 키 {len(akeys)}개와 충돌 {len(coll)}')
+
+print()
+s_ok = sum(1 for _, ok, _ in EVID if ok)
+c_ok = sum(1 for _, ok, _ in CHK if ok)
+print(f'[SUMMARY] EVIDENCE {s_ok}/{len(EVID)} True · CAND {len(CAND)}건 (' +
+      ', '.join(f'{k} {v}' for k, v in sorted(vc.items())) + ') · ' +
+      f'CHECK {c_ok}/{len(CHK)} True')
+```
+
+## 3. 99편 코퍼스 — 사흘에 33편, 그리고 12월의 94편
+
+99편이 어떤 모양인지부터 봅니다. `seriesPart` 1~99가 빈틈없이 차 있고, 슬러그·날짜가 겹치지 않습니다. 날짜를 세면 **글이 쓴 날은 17일뿐**입니다.
+
+| 날짜 | 편수 | 그날 나온 EP |
+| --- | --- | --- |
+| 10-25 | 2 | EP 1~2 |
+| 11-17 · 11-18 · 11-21 | 1 · 1 · 1 | EP 3·4·5 |
+| 12-18 | 7 | EP 6~12 |
+| 12-19 | 16 | EP 13~28 |
+| 12-20 | 12 | EP 29~40 |
+| 12-21 | 6 | EP 41~46 |
+| 12-22 | 6 | EP 47~52 |
+| 12-23 | 6 | EP 53~58 |
+| 12-24 | 6 | EP 59~64 |
+| 12-25 | 6 | EP 65~70 |
+| 12-26 | 6 | EP 71~76 |
+| 12-27 | 6 | EP 77~82 |
+| 12-28 | 6 | EP 83~88 |
+| 12-29 | 6 | EP 89~94 |
+| 12-30 | 5 | EP 95~99 |
+
+세대를 나누면 셋입니다 — **① EP 1~33(33편) 단일 구축기**: 프로젝트 하나의 구축기·운영기(블로그 이전, spec-studio, ksponco, damon-chat-desk, agent-ball …). **② EP 34~99(66편) 횡단 실측기 체제**: 그중 62편이 `*-cross-repo-audit` 슬러그를 단 횡단 실측기(EP 34~99, 35·36·83·85 제외)이고, 4편(EP 35 ksponco 운영기, EP 36 AI 코드 리뷰어 리포트, EP 83 cairn 구축기, EP 85 외부 OSS PR 후속)이 단일·운영기로 남습니다. 즉 **99편 중 62편(62.6%)이 30개 리포를 가로지르는 실측기**입니다.
+
+규모는 이렇습니다 — 합계 **93,116줄 · 9,256,227바이트**, 평균 940줄(93,497B), 중앙값 827줄(88,885B). 가장 긴 글은 **EP 60(2,355줄)**, 그 뒤 EP 70(2,331)·EP 64(2,196)·EP 67(2,160)·EP 82(2,081)이고 2,000줄 넘는 글이 6편, 1,000줄 넘는 글이 **46편**입니다. 가장 짧은 글은 EP 1(97줄)이고 EP 3(101줄)이 그 뒤를 잇습니다 — 초기 구축기는 짧았고, 횡단 실측기는 길어졌습니다. 바이트 최대는 EP 60(184,341B)·EP 76(183,588B)·EP 70(183,299B)으로 줄 순서와 조금 다릅니다(표·표가 많으면 줄은 적어도 바이트가 큽니다).
+
+태그는 **고유 107종 · 슬롯 488개**입니다. 95편이 정확히 5개, 4개 2편, 3개 1편, 2개 1편(초기 글)입니다. 상위 15개는 `품질` 50 · `TypeScript` 42 · `아키텍처` 31 · `Rust` 28 · `에이전트` 24 · `AI` 21 · `CI/CD` 19 · `테스트` 19 · `Node.js` 16 · `보안` 14 · `운영` 14 · `안정성` 13 · `프론트엔드` 9 · `웹 플랫폼` 8 · `DX` 7입니다. 107종 중 30회 이상 나온 건 3종(`품질`·`TypeScript`·`아키텍처`)뿐이고, 나머지 100종 넘는 태그는 한두 번 쓰였습니다 — 편마다 그 주제의 낱개 태그를 새로 만들기 때문입니다(그래서 이 글의 새 태그 5개도 리다이렉트 187개·astro 키 163개와 충돌 0을 `[CHECK]` K19로 확인합니다).
+
+## 4. P1·P2 원장 — EP 61~99 36편이 남긴 202건
+
+EP 34~60의 27편에는 결함 등급 판정이 없습니다 — 예외는 EP 36(AI 코드 리뷰어 리포트)이 Codex 리뷰 지적을 `P1` 11·`P2` 126·`P3` 4로 센 것뿐이고, 그건 이 시리즈의 실측 판정 등급이 아닙니다. 등급 판정은 **EP 61(2026-12-24)**부터 시작돼 EP 99까지 39편 중 36편에 붙습니다(등급을 쓰지 않은 76·83·85 제외). 그 36편이 남긴 원장이 **P1 22건 · P2 180건 = 202건**입니다.
+
+| EP | 날짜 | P1 | P2 |
+| --- | --- | --- | --- |
+| EP 61 | 12-24 | **2** | 5 |
+| EP 62 | 12-24 | **2** | 11 |
+| EP 63 | 12-24 | 0 | 16 |
+| EP 64 | 12-24 | 0 | 16 |
+| EP 65 | 12-25 | 0 | 15 |
+| EP 66 | 12-25 | 0 | 16 |
+| EP 67 | 12-25 | **5** | 19 |
+| EP 68 | 12-25 | **4** | 16 |
+| EP 69 | 12-25 | **5** | 8 |
+| EP 70 | 12-25 | 0 | 0 |
+| EP 71 | 12-26 | **1** | 2 |
+| EP 72 | 12-26 | 0 | 2 |
+| EP 73 | 12-26 | 0 | 2 |
+| EP 74 | 12-26 | **1** | 1 |
+| EP 75 | 12-26 | 0 | 2 |
+| EP 77 | 12-27 | 0 | 6 |
+| EP 78 | 12-27 | 0 | 7 |
+| EP 79 | 12-27 | 0 | 2 |
+| EP 80 | 12-27 | 0 | 2 |
+| EP 81 | 12-27 | 0 | 0 |
+| EP 82 | 12-27 | 0 | 2 |
+| EP 84 | 12-28 | 0 | 2 |
+| EP 86 | 12-28 | 0 | 2 |
+| EP 87 | 12-28 | 0 | 1 |
+| EP 88 | 12-28 | **1** | 2 |
+| EP 89 | 12-29 | 0 | 2 |
+| EP 90 | 12-29 | 0 | 2 |
+| EP 91 | 12-29 | 0 | 3 |
+| EP 92 | 12-29 | **1** | 3 |
+| EP 93 | 12-29 | 0 | 3 |
+| EP 94 | 12-29 | 0 | 3 |
+| EP 95 | 12-30 | 0 | 2 |
+| EP 96 | 12-30 | 0 | 2 |
+| EP 97 | 12-30 | 0 | 2 |
+| EP 98 | 12-30 | 0 | 0 |
+| EP 99 | 12-30 | 0 | 1 |
+
+이 표의 36편 중 33편은 `description`에 적힌 P1/P2 수치와 기계 대조해 **33/33 일치**했습니다(EP 61·71·72는 설명이 "P1 5줄(1건)·P2 6줄(2건)"처럼 줄 단위로 적혀 있어 후보 목록에서 건 단위로 환산했습니다: EP 71 P1 1·P2 2, EP 72 P2 2). P1이 하나라도 있는 포스트는 **9편**(61·62·67·68·69·71·74·88·92)이고, P1을 가장 많이 낸 회차는 EP 67·69(각 5건)입니다.
+
+P1 22건의 분포는 한쪽으로 쏠려 있습니다 — `confluence-studio` **7**(EP 69의 ScheduleKind 5·EP 62의 flaky 1·EP 61의 정적 import 1), `ballroom` **4**(EP 68 2·EP 71 1·EP 74 1), `spec-studio` 2(EP 67 O(V) 루프 2), `agentleak` 2(EP 67 2), `damon-agent-core` 3(EP 61 `initScene()` 1 + EP 68 바이트 슬라이스 2), `agent-lounge` 1(EP 62 flake), `sqlite-graph-mcp` 1(EP 67), `developjik.dev` 1(EP 88 배포 정지), `plugin` 1(EP 92 마켓플레이스)입니다.
+
+## 5. 30개 리포 HEAD 동결 지도 — 12-24 이후 커밋은 5곳뿐
+
+그래서 202건이 살아 있는지 묻기 전에, 30개 리포가 **그 뒤에 움직였는지**부터 봅니다. 리포마다 마지막 커밋 시각(KST)을 읽었습니다.
+
+| 리포 | 마지막 커밋 | 상태 | 마지막 커밋 |
+| --- | --- | --- | --- |
+| developjik.dev | 12-30 19:04 | 이동 | post: 빌드·번들러·린터·포매터 설정 위생 횡단 실측기 (EP 99) |
+| ksponco-goldentime | 12-30 16:08 | 이동 | chore: 실시간 주차현황 스냅샷 갱신 |
+| developjik | 12-30 15:58 | 이동 | chore: 3D contribution graph 갱신 |
+| assignment-map | 12-30 08:58 | 이동 | chore(queue): cold-standby candidates 2026-12-29 |
+| cairn | 12-27 22:08 | 이동 | chore(release): prepare v0.6.1 |
+| mcp-dual | 12-12 19:05 | 동결 | Merge pull request #13 (codeops) |
+| sqlite-graph-mcp | 12-12 13:05 | 동결 | Merge pull request #24 (dependabot) |
+| spec-studio | 12-12 13:05 | 동결 | Merge pull request #45 (dependabot) |
+| damon-agent-core | 12-12 13:00 | 동결 | Merge pull request #71 (dependabot) |
+| confluence-studio | 12-12 13:00 | 동결 | Merge pull request #27 (dependabot) |
+| agentleak | 12-12 13:00 | 동결 | Merge pull request #20 (dependabot) |
+| agent-ui-guard | 12-12 12:59 | 동결 | Merge pull request #16 (dependabot) |
+| agent-ball | 12-12 12:59 | 동결 | Merge pull request #11 (dependabot) |
+| streamscope | 12-12 12:59 | 동결 | Merge pull request #20 (dependabot) |
+| skelekit | 12-12 12:59 | 동결 | Merge pull request #7 (dependabot) |
+| proofshot | 12-12 12:59 | 동결 | Merge pull request #32 (dependabot) |
+| plugin-tools | 12-12 12:59 | 동결 | Merge pull request #3 (dependabot) |
+| notify-action-hub | 12-12 12:58 | 동결 | Merge pull request #71 (dependabot) |
+| livesay | 12-12 12:58 | 동결 | Merge pull request #21 (dependabot) |
+| harness-bench | 12-12 12:58 | 동결 | Merge pull request #22 (dependabot) |
+| damon-chat-desk | 12-12 12:58 | 동결 | Merge pull request #22 (dependabot) |
+| confluence-export-desktop | 12-12 12:58 | 동결 | Merge pull request #27 (dependabot) |
+| agent-eye | 12-12 12:58 | 동결 | Merge pull request #17 (dependabot) |
+| agent-lounge | 12-01 08:42 | 동결 | Merge pull request #39 (feat/multiroom) |
+| ballroom | 11-24 18:41 | 동결 | docs: Phase 2 status, the hook exit-code contract |
+| homebrew-tap | 11-23 02:45 | 동결 | damon 0.9.0 |
+| plugin | 11-22 20:25 | 동결 | chore: dependabot.yml 추가 |
+| Classy | 11-22 17:35 | 동결 | chore: add .gitignore |
+| developjik-examy-archives | 05-16 17:43 | 동결 | docs: clarify archive purpose |
+| developjik-bootcamp-archives | 05-16 17:43 | 동결 | docs: clarify archive purpose |
+
+읽히는 것 네 가지입니다.
+
+1. **EP 61(12-24) 이후 커밋이 있는 리포는 5곳, 25곳은 동결**입니다. 25곳 중 **18곳은 마지막 커밋이 정확히 2026-12-12**이고, `agent-lounge`는 12-01, `ballroom`·`homebrew-tap`·`plugin`·`Classy`는 11월, 아카이브 2곳은 5-16입니다. 즉 EP 61~99의 횡단 실측기가 읽은 코드는 **지금 HEAD와 같은 커밋**입니다 — 동결된 25곳에서는 코드가 바뀔 수가 없었습니다.
+2. **이동한 5곳의 커밋도 결함 자리를 건드리지 않았습니다** — developjik.dev는 EP 99 글 추가, ksponco-goldentime은 실시간 주차 스냅샷, developjik은 3D 잔디 갱신, assignment-map은 queue 후보 데이터, cairn은 release prepare(v0.6.1). 자동화·릴리스 커밋이지 수리 커밋이 아닙니다.
+3. **마지막 커밋 12-12의 정체는 Dependabot 머지 무더기**입니다. 18곳이 같은 날 같은 시간대(12:58~13:05, mcp-dual만 19:05)에 "Merge pull request (dependabot)"로 멈췄습니다 — 그 뒤로 이 30개 리포에 손으로 넣은 커밋은 작은 자동화 커밋뿐입니다.
+4. **그래서 "살아 있는 결함"은 "고치지 않은 결함"과 거의 같은 말**이 됩니다. 동결 25곳의 결함은 EP 61~99가 잴 때와 바이트 단위로 같은 파일에 있고, 이동 5곳은 아래 §6에서 직접 대조합니다.
+
+## 6. 전수 재판정 — 202/202 STILL_OPEN, FIXED 0 · MOVED 0 · OBSOLETE 0
+
+202건을 세 갈래로 나눠 HEAD에서 다시 봤습니다. **판정 결과는 단순합니다 — 202건 전부 STILL_OPEN입니다.** 다른 줄로 밀린 것(MOVED)도, 사라진 것(FIXED·OBSOLETE)도 0입니다.
+
+**① 구조화 후보 — EP 61~72, 145건 · 줄 인용 155개.** 이 시대의 후보는 `(등급, repo, path, line, snippet)` 튜플이라 기계적으로 대조할 수 있습니다. 155개 인용(EP 61 7 + EP 62~72 148)을 HEAD의 같은 경로·같은 줄에서 찾았고 **155/155가 같은 줄에 같은 문자열**로 있었습니다(다른 줄 이동 0 · 사라짐 0). EP 71·72는 한 건이 여러 줄 인용으로 흩어져 있어(EP 71 P1 5줄=1건·P2 6줄=2건, EP 72 P2 4줄=2건) 원장 건수는 **145건(P1 19·P2 126)**입니다. 예를 들어 `confluence-studio/src/types.ts:51`의 `ScheduleKind`, `ballroom/src/hook/protocol.ts:94`의 `export function classifyCommand`, `spec-studio/apps/web/src/App.tsx:1313`의 배열 펼침이 12-25 작성 때와 같은 줄에 그대로 있습니다.
+
+**② 증거 내장 포스트 — EP 73·74·75·77·78·79·80·89·90, 27건 · 증거 인용 129개.** 이 시대 후보는 `E(repo, path, '줄 전문', '스니펫')`·`ev(repo, path, line, '스니펫')`·4튜플 `(repo, path, line, '스니펫')` 형태로 증거를 품고 있습니다. 후보 블록마다 붙은 증거를 모아 HEAD 파일에서 찾았더니 **129/129가 일치**했습니다 — 예: EP 78 `confluence-studio/src-tauri/src/confluence/convert.rs:729`의 ``if t.starts_with("```")``, EP 80 `damon-chat-desk/src/lib/desk.ts:561`의 `listSessions(80, …)`, EP 89 `spec-studio/apps/desktop/src/main/keychain.ts:46`의 "A corrupt file reads as empty", EP 90 `confluence-export-desktop/.github/workflows/converter-tests.yml:30`의 `python3 scripts/test-converter-coverage.py`.
+
+**③ 수동 대조 — EP 82·84·86·87·88·91·92·93·94·95·96·97·99, 13편 30건.** 이 포스트들은 증거를 `repo/path:line` 문자열로만 인용하거나 GitHub API·라이브 RSS 같은 외부 값이라, 30건 각각에 HEAD 확인 조건을 손으로 적어 돌렸습니다. **30/30 STILL_OPEN**입니다. 대표적으로:
+
+| EP | 등급 | 위치 | HEAD에서 확인한 것 |
+| --- | --- | --- | --- |
+| EP 82 | P2 | `confluence-export-desktop/ui/src/components/ui.tsx:75` | `export function Field({`가 `<label className="label">{label}</label>`만 쓰고 파일 전체에 `htmlFor` **0회** |
+| EP 82 | P2 | `confluence-studio/src/components/ChatPanel.tsx:452` | `onKeyDown`의 `if (e.key === "Enter" && !e.shiftKey)`에 `isComposing` 가드 0회 |
+| EP 84 | P2 | `developjik.dev/vercel.json:194·409·519` | `/tags/Playwright`→`/tags/테스트`, `/tags/GitHub`→`/tags/Git`, `/tags/Tauri`→`/tags/Rust` 301 소스가 그대로 |
+| EP 84 | P2 | `ksponco-goldentime/index.html:11` | `og:image`가 여전히 상대경로 `/og-image.png`, `og:url`·`twitter:` 0회 |
+| EP 86 | P2 | `cairn/crates/cairn-core/src/registry.rs:131` | `env::var_os("HOME")` 의존 + `PathBuf::from(".config")` 폴백 그대로 |
+| EP 88 | P1 | `developjik.dev/vercel.json:4` · `daily-vercel-deploy.yml:31` | `deploymentEnabled: false` · 시크릿 빈 값 `exit 0` · 라이브 RSS 169 vs 리포 220 |
+| EP 91 | P2 | `confluence-export-desktop/README.md:44` ↔ `src-tauri/Cargo.toml:7` | "Rust 1.82+" ↔ `rust-version = "1.94"` |
+| EP 92 | P1 | `plugin/.claude-plugin/marketplace.json` | 6개 항목 전부 `"source": "local"` |
+| EP 96 | P2 | `sqlite-graph-mcp/src/query.ts:293` | `re = new RegExp(predicate.nameMatches, 'i');` |
+| EP 96 | P2 | `damon-chat-desk/src/lib/plan.ts:18` | `META_LINE` 한글 7개 대안 뒤에 `\b` 그대로 |
+| EP 95 | P2 | `assignment-map/pipeline/shorts/manifest.json` | 14항목 중 `script_path` 실존 4·없음 **10** · `updated_at` 2026-11-16 |
+| EP 99 | P2 | `confluence-export-desktop/pyproject.toml:1` | BOM `EF BB BF` → `tomllib` `TOMLDecodeError` 재현 |
+
+그 30건 중 5건은 외부 상태라 GitHub API·RSS로 확인했습니다: EP 88 C01(라이브 RSS 169 vs 리포 220), EP 88 C03(cairn release run 3/3 failure), EP 93 C01(Release·태그 `v0.1.0` 그대로), EP 93 C03(damon 태그 7개에 `0.4.0`·`0.7.0` 없음), EP 84는 로컬 vercel.json·index.html로 확인했습니다.
+
+**왜 0건 수리인가 — 세 겹으로 확인됩니다.** ① 동결 25곳은 코드가 그대로, ② 이동 5곳은 결함 자리 밖 커밋, ③ EP 83이 "EP 79가 지적한 `valid_until` UTC 판정은 HEAD에 그대로"(pipeline.rs:271-272·1993, agent.rs:637)라고 적었던 선례처럼, 이 시리즈는 자기 결함을 다시 확인해도 고치지 않고 다음 주제로 넘어갔습니다. 정직하게 덧붙이면 **STILL_OPEN 202건이 "당장 고쳐야 하는 버그 202건"은 아닙니다** — 그중 82건이 복잡도(EP 64, 16)·중복(EP 66, 16)·문서 부채(EP 65, 15)·타입 탈출구(EP 63, 16)·O(n²) 핫스팟(EP 67, 19) 같은 **품질 부채**이고, 런타임 오작동을 만드는 것은 P1 22건과 P2 일부입니다. 하지만 "품질 부채"도 2주가 지나도록 한 줄도 바뀌지 않았다는 사실은 변하지 않습니다.
+
+## 7. P1 22건 지도 — 어디에 무엇이 아직 있는가
+
+| # | EP | 리포 | 위치 | 한 줄 |
+| --- | --- | --- | --- | --- |
+| 1 | EP 61 | damon-agent-core | `sites/assets/js/main.mjs:1342` | three@0.170 CDN import 부팅 시 `initScene()` 무조건 실행 — WebGL·reduced-motion 가드 없음 |
+| 2 | EP 61 | confluence-studio | `src/App.tsx:7` | `PageEditor`(CodeMirror+react-markdown) 정적 체인 — 초기 번들에 실림 |
+| 3 | EP 62 | agent-lounge | `test/v5-multiroom.test.ts:672` | `elapsed >= 1800` 하한 단언 + :676 `setTimeout 700` 인터리브 — flake |
+| 4 | EP 62 | confluence-studio | `src-tauri/tests/jobs.rs:437` | `from_millis(400)` 점유 전제 고정 sleep(100·100·700ms) 뒤 단언 — flake |
+| 5 | EP 67 | spec-studio | `apps/web/src/App.tsx:1313` | `while(changed)` 루프에서 링크마다 세 배열 펼쳐 `some` O(V) |
+| 6 | EP 67 | spec-studio | `apps/web/src/App.tsx:1314` | 같은 링크 반대 방향(`src`)도 같은 O(V) — `Set` 하나면 O(1) |
+| 7 | EP 67 | sqlite-graph-mcp | `src/indexer.ts:1004` | 전역 `pendingLinks` 를 파일마다 선형 `find` — 파일 수×링크 수 |
+| 8 | EP 67 | agentleak | `src/crawl.ts:226` | `diff.addedPages` 루프 안 `pages.find` + 비교마다 `new URL()` |
+| 9 | EP 67 | agentleak | `src/crawl.ts:257` | 같은 탐색 두 번째 — 한 벌 `Map` 이면 둘 다 사라짐 |
+| 10 | EP 68 | damon-agent-core | `examples/backend_probe.rs:52` | `&text[..text.len().min(80)]` 바이트 슬라이스 — 한글 27자에서 panic |
+| 11 | EP 68 | damon-agent-core | `examples/backend_probe.rs:55` | reasoning 원문 60바이트 슬라이스 — 한글 20자에서 panic |
+| 12 | EP 68 | ballroom | `src/http.ts:279` | `read_seq: Number(body['read_seq'])` — 문자열이면 NaN |
+| 13 | EP 68 | ballroom | `src/http.ts:389` | `turns: Number(body['turns'] ?? 0)` — NaN 이 `reportUsage()` 로 흐름 |
+| 14 | EP 69 | confluence-studio | `src/types.ts:51` | TS 미러 PascalCase(`"Daily"`) ↔ Rust `ScheduleKind` camelCase |
+| 15 | EP 69 | confluence-studio | `src-tauri/src/jobs/models.rs:51` | `#[serde(rename_all = "camelCase")]` — `MultipleDaily`→`multipleDaily` |
+| 16 | EP 69 | confluence-studio | `src-tauri/src/jobs/models.rs:60` | 미지의 kind 는 `Daily` 로 폴백 — UI 의 `"Weekly"`·`"Monthly"` 가 덮임 |
+| 17 | EP 69 | confluence-studio | `src/components/JobsPanel.tsx:429` | select 값 PascalCase 그대로 `saveJob` 에 전달 |
+| 18 | EP 69 | confluence-studio | `src/demo/index.ts:444` | 데모 트랜스포트는 PascalCase `"Weekly"` — 브라우저에서만 정상 |
+| 19 | EP 71 | ballroom | `src/hook/protocol.ts:94` | `classifyCommand` `^` 앵커 규칙 28개가 `" ; "` 로 이은 연쇄 명령의 두 번째 세그먼트를 못 잡음 → `action null` → `hook/cli.ts:115` `exit 0` 통과 |
+| 20 | EP 74 | ballroom | `src/http.ts` | 자가 confirm 가입 + 전면 바인드 — 미인증 네트워크 피어가 아무 방에나 활성 에이전트로 입장 |
+| 21 | EP 88 | developjik.dev | `vercel.json:4` · `daily-vercel-deploy.yml:31` | 자동 배포 꺼짐 + 훅 시크릿 빈 값 스킵 — 라이브 169 vs 리포 220(51편 미배포) |
+| 22 | EP 92 | plugin | `.claude-plugin/marketplace.json` | 6개 항목 `source: "local"` — Claude Code 는 `"./"` 상대경로만 허용, 6/6 설치 불가 |
+
+이 표에서 세 가지가 보입니다. 첫째, **confluence-studio 의 P1 7건 중 5건은 한 뿌리**(EP 69, `ScheduleKind` 직렬화 casing)입니다 — Rust serde 가 camelCase 로 내보내는데 TS·UI·데모는 PascalCase 를 쓰고, 미지 값은 `Daily` 로 조용히 폴백해 "잘못 저장됐는데 오류는 없는" 상태가 됩니다. 고치려면 한쪽을 정하고 5곳을 맞추는 PR 하나면 됩니다. 둘째, **EP 67의 O(V) 루프 5건은 같은 병**(배열 `find`/`some`을 루프 안에서 호출)이라 `Map`/`Set` 5줄로 줄일 수 있습니다. 셋째, **EP 88 P1은 코드가 아니라 파이프라인**입니다 — `vercel.json:4`의 `deploymentEnabled: false`와 시크릿 미등록으로 12-22 이후 51편이 리포에만 쌓였습니다.
+
+## 8. P2 180건 지도 — 리포별 부채와 주제별 분포
+
+리포별로 202건을 귀속하면(공통 항목 4건 포함 28개 귀속) 상위가 이렇습니다.
+
+| 리포 | P1/P2 | P1 | 대표 항목 |
+| --- | --- | --- | --- |
+| damon-agent-core | **32** | 3 | dispatch 1,909줄(EP 64)·rpc_methods 1,177자 한 줄(EP 64)·ui.html 6,033줄·opencode SSE 리더(EP 75)·Lagged 누락(EP 75)·어댑터 복제 3,466줄(EP 66) |
+| spec-studio | **29** | 2 | App.tsx 1,628줄(EP 64)·executeActive 864줄·App.tsx 원소 3중 펼침(EP 67)·keychain.json 비원자 쓰기(EP 89)·AGENTS.md Tauri 오기(EP 92) |
+| confluence-export-desktop | **24** | 0 | pyproject.toml BOM(EP 99)·gui.py 1,867줄 주석 0(EP 65)·delete_file_safely 경로(EP 97)·v2 jobs.json 덮어쓰기(EP 89)·버전 3:3(EP 93) |
+| confluence-studio | **18** | 7 | ScheduleKind 5(EP 69)·flaky 1(EP 62)·정적 import 1(EP 61)·ChatPanel 447줄(EP 64)·parse_fence/parse_linkish/문단 마커(EP 78) |
+| ballroom | **12** | 4 | hook `^` 앵커(EP 71)·자가 confirm(EP 74)·Number() NaN 2(EP 68)·mutate/keeper 비트랜잭션(EP 73)·mkdtemp 누적(EP 62) |
+| sqlite-graph-mcp | **11** | 1 | indexer.ts:1004 선형 find(EP 67)·펜스 안 # 색인(EP 78)·중복 앵커 `-2`(EP 78)·nameMatches ReDoS(EP 96) |
+| damon-chat-desk | **10** | 0 | master/OpenAI 토큰 공유(EP 71)·applyFrame skip(EP 71)·session.list 80개 상한(EP 80)·META_LINE `\b`(EP 96) |
+| assignment-map | 8 | 0 | manifest 10/14 경로 없음(EP 95)·훅 파일 규약(EP 90)·Pillow 누락(EP 91)·Opportunities 586줄(EP 64) |
+| agent-lounge | 7 | 1 | v5-multiroom flake(EP 62)·handleFetch 366줄(EP 64)·Dockerfile EXPOSE 8080(EP 88) |
+| agentleak | 6 | 2 | crawl.ts 226·257 O(V)(EP 67)·decodeXml 구버전 사본(EP 66) |
+| plugin-tools | 6 | 0 | AGENTS.md `@RTK.md`(EP 92)·어댑터 훅 39줄 복제(EP 66)·benchmark.js 614줄 무주석(EP 65) |
+| agent-ball | 6 | 0 | linear-adapter `any` 3(EP 63)·npm tarball 252KB 번들 MIT 고지 없음(EP 77)·클립보드 실패에도 copied(EP 72) |
+| ksponco-goldentime | 4 | 0 | og:image 상대경로(EP 84)·Pretendard CDN 차단 link(EP 61)·width 전환(EP 61) |
+| harness-bench | 4 | 0 | run --dry-run 누수(EP 97)·diff.ts `+++ ` 오인(EP 78)·nowIso 무문서(EP 65) |
+| agent-eye | 3 | 0 | decodeXml 드리프트(EP 66)·action-truth 매직 2_500(EP 64) |
+| cairn | 3 | 0 | Windows HOME(EP 86)·today_ymd UTC(EP 79)·릴리스 워크플로 실패(EP 88) |
+| plugin | 2 | 1 | marketplace `source: local`(EP 92)·Cursor 훅 평문 stdout(EP 92) |
+| developjik.dev | 2 | 1 | 배포 파이프라인 정지(EP 88)·태그 301 충돌(EP 84) |
+| agent-ui-guard / streamscope / proofshot / Classy / mcp-dual / livesay / skelekit | 각 1~2 | 0 | (EP 63·65·66·67·77·84 등) |
+| 공통(4리포·7리포·9리포) | 4 | 0 | 포트 8787 겹침(EP 87)·모바일 3건(EP 94) |
+
+주제별로 보면 180건 P2 의 절반 이상이 세 덩어리입니다 — **복잡도·중복·문서·타입 탈출구**(EP 63~66, 합계 63건: 타입 탈출구 16·복잡도 16·문서 15·중복 16), **경계값·성능 핫스팟**(EP 67~69 P2 43건: O(V) 19·경계 16·상태 8), **테스트·파서·플랫폼**(EP 62 11·EP 78 7·EP 94 3·EP 86 2·EP 92 3·EP 96 2 …). 나머지는 라이선스 고지(EP 77, 6), 배포·릴리스 메타(EP 84·93, 5), 온보딩(EP 91, 3) 등입니다.
+
+## 9. 외부 상태 — 배포는 12-22에서 멈춰 있고, 릴리스는 v0.1.0에 머물러 있다
+
+**① 블로그 배포 갭 51편.** 2026-12-30 21:24 KST 라이브 RSS(`https://developjik-nextra-blog.vercel.app/rss.xml`)는 **169편**이고 build-logs는 **48편(EP 1~48)**뿐입니다. 리포에는 **220편·99편**이 있어 **51편 전부가 build-logs EP 49~99**입니다(비 build-logs 미배포 0). EP 88(12-28)이 잰 값은 "라이브 169 vs 리포 208 → 39편"이었으니, 그 뒤 리포에 12편이 더 쌓였는데 라이브는 **한 편도 안 늘었습니다**. 원인은 그대로입니다 — `vercel.json:4`가 `"deploymentEnabled": false`, `daily-vercel-deploy.yml:26`이 `secrets.VERCEL_DEPLOY_HOOK_URL`을 읽고 `:31`의 `if [ -z "${VERCEL_DEPLOY_HOOK_URL:-}" ]`에서 빈 값이면 경고 한 줄 쓰고 `:45`의 `exit 0`으로 끝냅니다. 최근 예약 실행 `52650150025`(2026-12-30T00:56Z)의 로그에도 `::warning VERCEL_DEPLOY_HOOK_URL 시크릿이 없어 배포를 건너뜁니다`가 찍히고 success로 끝났습니다. 12-22~12-30 사이 예약 실행은 8회(EP 88이 6회 스킵을 확인한 것 + 12-29·12-30 두 번)입니다.
+
+**② cairn 릴리스 워크플로 3/3 실패.** `cairn/.github/workflows/release.yml`은 `upload-artifact@v4` 세 곳(:19·:39·:58)에서 아티팩트만 올리고 Release를 만들지 않습니다. 최근 실행 `52113381942`(12-27 22:09 KST)는 windows·linux 잡은 success였는데 macOS 잡이 15분 뒤 cancelled로 끝나 전체 `failure`입니다. 그 앞 두 실행(`52102543728`, `52093875025`)도 failure입니다.
+
+**③ confluence-export-desktop Release·태그는 v0.1.0 그대로.** GitHub Release는 `v0.1.0`(게시 2026-05-05) 하나와 같은 이름의 초안 하나뿐이고 태그도 `v0.1.0`뿐입니다. 매니페스트는 `package.json`·`src-tauri/Cargo.toml`·`tauri.conf.json`이 2.0.0, `pyproject.toml`·`__init__.py`·`scripts/verify_release.py`(:34 `ConfluenceExportDesktopSetup-0.1.0.exe`)가 0.1.0으로 3:3입니다(EP 93 C02).
+
+**④ damon-agent-core 릴리스 태그 7개** — `v0.9.0`·`v0.8.0`·`v0.6.0`·`v0.5.0`·`v0.3.0`·`v0.2.0`·`v0.1.0`. CHANGELOG에는 `## 0.7.0`(:333)·`## 0.4.0`(:1286) 섹션이 있지만 태그·Release가 없습니다(EP 93 C03).
+
+## 10. 수리 우선순위 매트릭스 — 즉시 10 · 단기 24 · 설계 52 · 운영 10
+
+202건 전부를 비용으로 나누지는 않았습니다. 살아 있는 결함 중 **대표 96건**을 비용과 영향으로 나눴고, 나머지 106건은 §8의 리포별 지도와 `[CAND]` 원장(§6)에 그대로 남아 있습니다(주로 복잡도·문서 말고도 EP 65 문서 15·EP 67 O(V) P2 19·EP 68 경계 P2 16·EP 69 상태 8·EP 78 파서 7 등입니다).
+
+| | **비용 낮음(1~3줄·파일 1개)** | **비용 높음(PR·설계)** |
+| --- | --- | --- |
+| **영향 높음(런타임·보안·배포)** | **즉시 10건** — 아래 ①표 | **설계 52건** — EP 74 가입·confirm 1, EP 75 Lagged 1, EP 73 트랜잭션 2, EP 64 복잡도 16, EP 66 중복 16, EP 63 타입 탈출구 16 |
+| **영향 낮음·운영** | **운영 10건** — 배포 훅 시크릿·deploymentEnabled(EP 88 C01), cairn release(EP 88 C03), Releases·태그 2(EP 93 C01·C03), npm 라이선스 고지 6(EP 77) | **단기 24건** — P1 19건(6묶음) + P2 5건 (PR 1개 규모) |
+
+**① 즉시(5분 안 1~3줄) 10건 — 파일 하나, 되돌리기 쉬움**
+
+| # | 원장 | 위치 | 고치는 법 | 재현 |
+| --- | --- | --- | --- | --- |
+| 1 | EP 99 C01 (P2) | `confluence-export-desktop/pyproject.toml:1` | BOM 3바이트 삭제 + `[build-system]` 3줄 | ✓ `tomllib` `TOMLDecodeError` |
+| 2 | EP 92 C01 (P1) | `plugin/.claude-plugin/marketplace.json` | 6개 `"source": "local"` → `"./…"` 상대경로 | ✓ 6/6 `local` |
+| 3 | EP 92 C02 (P2) | `plugin-tools/AGENTS.md:1` (+2파일) | `@RTK.md` 8B → 실제 import 경로 | ✓ 8B `@RTK.md\n` |
+| 4 | EP 92 C03 (P2) | `spec-studio/AGENTS.md:15` | "Tauri desktop shell" → Electron | ✓ 줄 그대로 |
+| 5 | EP 96 C02 (P2) | `damon-chat-desk/src/lib/plan.ts:18` | `META_LINE` 의 `\b` → `(?![가-힣])` 등 | ✓ 줄 그대로 |
+| 6 | EP 88 C02 (P2) | `agent-lounge/Dockerfile:25` | `EXPOSE 8080` → `8787` | ✓ `runtime/node.ts:290` 8787 |
+| 7 | EP 91 C01 (P2) | `confluence-export-desktop/README.md:44` | "Rust 1.82+" → "1.94" | ✓ `Cargo.toml:7` 1.94 |
+| 8 | EP 91 C02 (P2) | `agent-ui-guard/README.md:37` | 60초 퀵스타트에 `npx playwright install chromium` 한 줄 | ✓ 퀵스타트 블록에 0회 |
+| 9 | EP 84 C01 (P2) | `developjik.dev/vercel.json:194·409·519` | 활성 태그 3개 301 소스 제거(또는 글 태그 개명) | ✓ 3소스 그대로 |
+| 10 | EP 84 C02 (P2) | `ksponco-goldentime/index.html:11` | `og:image` 절대 URL + `og:url`·`twitter:*` | ✓ 상대경로 그대로 |
+
+**② 단기(PR 1개) 24건 — P1 19건(6묶음) + P2 5건.** P1 22건 중 즉시 1건(EP 92 C01)·설계 1건(EP 74)·운영 1건(EP 88)을 뺀 **나머지 19건**이 이 묶음입니다: ① EP 71 ballroom hook 세그먼트 분류 1건(`commands.ts`의 `" ; "` 결합을 세그먼트별 `classifyCommand`로) ② EP 67 `Set`/`Map` 치환 5건(spec-studio 2·sqlite-graph-mcp 1·agentleak 2) ③ EP 68 경계·숫자 4건(`backend_probe.rs` `char_indices`/`floor_char_boundary` 2, ballroom `Number.isFinite` 2) ④ EP 69 confluence-studio ScheduleKind 5건(camelCase↔PascalCase 한쪽 통일 + 미지 값 오류) ⑤ EP 62 flaky 2건(고정 sleep 하한 단언 제거) ⑥ EP 61 2건(`main.mjs` `initScene()` 가드, `PageEditor` 지연 import). P2 5건은 EP 97 C02 `delete_file_safely` 경로 가드, EP 95 C01 manifest 경로 정리, EP 89 C01·C02 keychain.json·jobs.json 원자 쓰기, EP 96 C01 `nameMatches` 길이 상한입니다.
+
+**③ 설계 변경 52건 — 6묶음** — EP 74 C01 ballroom 자가 confirm·전면 바인드 1건(보안 모델), EP 75 C02 Lagged 프레임 누락 보고 1건(6곳 pump), EP 73 C01·C02 트랜잭션 경계 2건, EP 64 복잡도 16건(대표 `App.tsx` 1,628줄·`dispatch` 1,909줄), EP 66 중복 16건(대표 `dependabot-impact.mjs` 513줄 쌍둥이), EP 63 타입 탈출구 16건.
+
+**④ 운영 10건 — 4묶음** — EP 88 C01(Vercel Deploy Hook 시크릿 등록 + `deploymentEnabled: true`) 1건, EP 88 C03(cairn macOS 러너·Release) 1건, EP 93 C01·C03(Release·태그 정리) 2건, EP 77 npm tarball 라이선스 고지 6건입니다.
+
+## 11. 검증 — EVIDENCE 23/23, CAND 202/202, CHECK 19/19, 결정성 4종 동일
+
+- **자기검증**: `[EVIDENCE]` **23/23 True** · `[CAND]` **202/202**(전부 STILL_OPEN, P1 22·P2 180) · `[CHECK]` **19/19 True**. CHECK는 서로 다른 경로로 같은 값을 확인한 항목입니다 — 구조화 145+증거내장 27+수동 30=202=원장 P1 22+P2 180(`K01`), CAND P1 22·P2 180 이 원장과 같음(`K02`), ID 중복 0(`K04`), 이동 5·동결 25(`K05`·`K06`), 줄·바이트 합 재계산(`K07`), 횡단 62+단일 37=99(`K08`), 미배포 51 = build-logs 99-48 = 포스트 220-169(`K10`), EP 88 39→51(`K11`), 워크플로 줄 대조(`K13`), 마지막 커밋 12-12가 18곳(`K17`), 새 태그 5개 충돌 0(`K19`).
+- **결정성**: `PYTHONHASHSEED` **0·1·42·12345** 로 네 번 돌린 출력의 sha256이 모두 같습니다(`9108995f…`, 368줄·54,401B). 스크립트는 **788줄·47,726B**(sha256 `f6eba979…`)이고, 이 글의 python 블록을 그대로 추출해 다시 돌려도 같은 출력이 나옵니다.
+- **실존 대조**: 본문이 인용한 `repo/path:line`(예: `confluence-studio/src/types.ts:51`, `ballroom/src/hook/protocol.ts:94`, `spec-studio/apps/web/src/App.tsx:1313`, `damon-chat-desk/src/lib/plan.ts:18`, `sqlite-graph-mcp/src/query.ts:293`, `confluence-export-desktop/pyproject.toml:1`)을 전부 HEAD 파일에서 확인했습니다.
+- **실험 — `tomllib` BOM**: `confluence-export-desktop/pyproject.toml`을 Python 3.12 `tomllib.loads`에 넣어 `TOMLDecodeError: Invalid statement (at line 1, column 1)`을 재현했습니다(EP 99 실험 재현).
+- **실험 — manifest 경로**: `assignment-map/pipeline/shorts/manifest.json` 14항목 중 `script_path`가 실제로 없는 것이 10개, `updated_at`이 2026-11-16 그대로임을 계산으로 확인했습니다.
+- **실험 — GitHub API**: `gh api`로 confluence-export-desktop releases `v0.1.0`(draft 1 + published 1)·tags `v0.1.0`, damon-agent-core tags 7개, cairn release run `52113381942`의 windows·linux success / macos cancelled를 확인했습니다.
+- **실험 — 라이브 RSS**: 2026-12-30 21:24 KST `curl` 결과 169 아이템, 최신 글이 EP 47(12-22)이고 build-logs는 EP 1~48(48편)만 있습니다.
+- **한계**: ① 정적 스캔이라 repo의 테스트·빌드를 실제로 돌려 "그 결함이 지금 실패를 내는가"는 보지 않았습니다(그건 실패 재현 로그의 몫입니다) ② 202건의 등급(P1/P2)은 각 포스트의 원래 판정을 그대로 쓴 것이고, 이 글에서 재심하지 않았습니다 — 이 글이 다시 판정한 것은 **생존 여부**뿐입니다 ③ 리포별 귀속에서 4건(EP 87·EP 94 3건)은 여러 리포 공통이라 `공통`으로 묶었습니다 ④ 코퍼스 통계는 `developjik.dev` `7e094d4` 스냅샷 기준이라 이후 글 수정은 반영하지 않습니다.
+
+## 12. 다음에 할 일 — 측정은 99편 쌓였고, 수리는 0편이다
+
+이 글의 결과로 바로 할 수 있는 일은 네 가지입니다.
+
+1. **즉시 10건을 한 PR로** — BOM·`@RTK.md`·`EXPOSE 8787`·`Rust 1.94`·`Tauri→Electron`·`META_LINE`·`og:image`·태그 301 3줄·quickstart 한 줄·marketplace `"./"`. 파일 10개, 합쳐도 30줄이 안 됩니다. 이 글이 유일하게 "5분"이라고 붙인 묶음입니다.
+2. **P1 클러스터 4개를 PR 4개로** — confluence-studio `ScheduleKind` 5곳(가장 큰 P1 덩어리), ballroom hook 세그먼트 분류, `Set`/`Map` 치환 5건, 경계·숫자 4건. 즉시 1건(EP 92 C01)과 합치면 P1 22건 중 20건이 닫힙니다.
+3. **배포 파이프라인을 살리기** — Vercel Deploy Hook을 만들고 `VERCEL_DEPLOY_HOOK_URL` 시크릿을 등록한 뒤 `vercel.json:4`의 `deploymentEnabled: false`를 되돌립니다. 이 한 가지로 라이브와 리포의 51편 갭과 EP 88의 P1이 함께 닫힙니다(시크릿 등록은 사람이 직접 해야 합니다).
+4. **그리고 이 글을 100편째로 남기며** — EP 34~99의 66편이 202건을 쟀지만 그 202건을 닫은 편은 하나도 없었습니다. 다음 100편은 "또 무엇을 재는가"가 아니라 **"지난 202건 중 몇 건을 닫았는가"**를 재는 쪽이 낫겠습니다. 빌드 로그 100편의 값은 실측 그 자체보다, 실측이 가리킨 자리를 다음 글이 고치게 만드는 데 있습니다.
