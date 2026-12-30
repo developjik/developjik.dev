@@ -1,0 +1,1275 @@
+---
+title: '바이너리·인코딩·Base64·압축·버퍼·스트림 I/O 위생 횡단 실측기 — 30개 리포 TextDecoder 14곳(스트리밍 8), base64 디코드 13곳(엄격 7), Content-Length 10/10 바이트 정확, 청크 경계 3곳·바이트 상한 없는 원격 리더 15곳, 판정 P3 19'
+date: '2026-12-30'
+description: '2026-12-30 15:20 KST, developjik 공개·비포크 리포 30개(EP 97 대비 developjik.dev 1곳만 HEAD 이동)의 기본 브랜치 HEAD SHA를 고정해 바이트·인코딩·Base64·압축·버퍼·스트림 I/O 경계를 실측했습니다. 추적 파일 3,053개 중 벤더를 뺀 2,820파일에서 코드 파일 1,434개(프로덕션 872·테스트 453·스크립트 83·데모 26) 326,254줄·12,967,682바이트(JS/TS 1,093·Rust 172·Python 85)를 읽었고 코드 우주는 EP 97과 같습니다. 바이트 타입은 JS Buffer.from 51·Buffer.alloc 18·new Buffer 0, Uint8Array 122·ArrayBuffer 2·DataView 6·new Blob 9·new File 0, Rust Vec<u8> 53·&[u8] 36·bytes::Bytes 0·BufReader 29, Python bytes 100·bytearray 8·memoryview 0·BytesIO 0·바이너리 open 3입니다. TextDecoder 14곳(7리포)은 스트리밍 8·통째 디코드 3·첫 청크만 1·청크별 새 디코더 1·예제 1로 나뉘고 stream:true 디코드 호출 9·최종 flush 4·fatal:true는 0입니다. 청크 경계가 새는 곳은 streamscope Adapter.feed(adapters/index.ts:88, 청크마다 새 TextDecoder), streamscope 프록시(proxy.ts:197, 최종 flush 없음), mcp-dual getEndpoint(http.ts:369, 첫 청크만) 3곳입니다. btoa/atob 7곳은 전부 바이트→바이너리 문자열 래퍼(0x8000·8192 청크)이고 유니코드 직접 호출은 0입니다. base64 디코드 13곳은 엄격 7(atob 3·Python validate=True 2·Rust strict 2)과 관대 6(Buffer.from 5·수제 1)으로 나뉩니다. Rust는 strict from_utf8 7·from_utf8_lossy 77(프로덕션 40)·from_utf8_unchecked 0이고 Python 프로덕션 encode/decode 32곳은 인코딩 명시 21·errors= 3·UTF-8 기본 9입니다. Content-Length를 쓰는 10곳은 10/10 바이트 기준(Buffer.byteLength·byteLength·Rust len)으로 한글 오계산이 없지만, 문자열 .length를 바이트로 쓰는 곳이 2곳(streamscope trace.ts:118 argsBytes, ballroom cli.ts:310-312 maxLogBytes) 있습니다. 압축은 PNG 아이콘 IDAT 생산 3파일(zlib)·CRC32 3·STORE zip 1(spec-studio)뿐이고 압축 해제 경로와 maxOutputLength는 0이라 압축 폭탄 표면이 없습니다. 요청 본문을 받는 서버 6곳은 모두 바이트 상한이 있고 큐레이션 상한 21개가 코드에 실존하지만, 원격 응답·프레이밍을 상한 없이 읽는 곳이 15곳(mcp-dual readResponseBody·cairn MCP Content-Length·streamscope collectBody·Confluence 첨부 2리포·damon skills/discord/slack·assignment-map 2·spec-studio publish·agent-ui-guard 데모)입니다. createReadStream은 0, readFileSync 229·await readFile 74·BufReader 29·read_to_end 7·arrayBuffer 8이고 JS pipeline은 0입니다. res.write 반환값을 무시하는 백프레셔 누락 3곳(streamscope proxy:200·replay:206·agent-lounge runtime/node.ts:143) 대비 mcp-dual shim pipeSseStream(:803)은 drain을 기다리며, 자식 출력을 청크마다 디코드하는 곳이 3곳(harness-bench spawn.ts:39·ballroom cli.ts:309·spec-studio main/daemon.ts:116)입니다. 매직 바이트 검사는 spec-studio PNG 1곳(+e2e 1), sha256·CRC32 무결성 검증 8곳, Confluence 첨부 file_size 필드는 파싱만 하고 미사용입니다. 판정은 후보 47(P1 0·P2 0·P3 19·정당 19·오탐 9)이고 [EVIDENCE] 38/38·[CAND] 47/47·[CHECK] 17/17 True, PYTHONHASHSEED 0·1·42·12345 출력 sha256 동일입니다.'
+tags: ['바이너리', '인코딩', '성능', '안정성', '품질']
+series: 'build-logs'
+seriesPart: 98
+---
+
+# 바이너리·인코딩·Base64·압축·버퍼·스트림 I/O 위생 횡단 실측기 — 30개 리포 TextDecoder 14곳(스트리밍 8), base64 디코드 13곳(엄격 7), Content-Length 10/10 바이트 정확, 청크 경계 3곳·바이트 상한 없는 원격 리더 15곳, 판정 P3 19
+
+[국제화·타임존·로케일·인코딩 횡단 실측기](/posts/i18n-timezone-locale-encoding-cross-repo-audit)(EP 53)가 "텍스트 파일이 UTF-8인가·BOM이 있는가·날짜가 어느 시간대인가"를, [실시간 스트림·WebSocket·SSE·재연결·백프레셔 횡단 실측기](/posts/realtime-streams-ws-sse-reconnect-backpressure-cross-repo-audit)(EP 75)가 "SSE 파서가 청크 경계와 재연결을 버티는가"를, [경계값·방어적 코딩 횡단 실측기](/posts/boundary-numeric-utf8-slicing-defensive-coding-cross-repo-audit)(EP 68)이 "문자열을 어디서 자르는가"를 셌습니다. 이번 EP 98은 같은 30개 리포에서 **바이트와 문자열이 서로 건너가는 자리**만 따로 묻습니다 — ① **무엇으로 바이트를 담는가**: `Buffer.from`/`Buffer.alloc`·`Uint8Array`/`ArrayBuffer`/`DataView`/`Blob`, Rust `Vec<u8>`/`&[u8]`/`BufReader`, Python `bytes`/`bytearray`/`BytesIO` ② **어떻게 글자로 바꾸는가**: `TextDecoder`의 `stream: true`·`fatal`, `btoa`/`atob`의 바이너리 문자열 래핑, base64 디코드의 엄격함, Rust `from_utf8` 대 `from_utf8_lossy`, Python `encode`/`decode`, `Content-Length`의 문자 길이 대 바이트 길이 ③ **얼마나 받아들이는가**: zlib/zip/CRC32 생산자와 압축 해제 경로, 요청 본문·원격 응답·파일 읽기의 바이트 상한 ④ **통째로 읽는가 흘려보내는가**: `readFileSync`/`arrayBuffer()`/`read_to_end()` 대 `BufReader`/`ReadableStream`, `res.write` 반환값과 drain ⑤ **받은 바이트가 맞는지 어떻게 아는가**: PNG 매직 바이트, SHA-256/CRC32 무결성 검증.
+
+이 글은 2026-12-30 15:20 KST에 `developjik` 공개·비포크 리포 **30개**를 SHA로 고정해 클론하고, 벤더·생성물을 뺀 파일 **2,820개** 가운데 코드 파일 **1,434개**(프로덕션 872·테스트 453·스크립트 83·데모 26, **326,254줄·12,967,682바이트**)를 전수로 읽었습니다. 언어별로 JS/TS **1,093**(Classy의 vendored 번들 2파일 제외)·Rust **172**·Python **85**입니다. EP 97 스냅샷(같은 날 12:15 KST) 대비 SHA가 움직인 리포는 **1곳** — `developjik.dev`(`ebb9295`→`9d4e669`, EP 97 글 머지)뿐이고, 추적 파일은 3,052→3,053개(+1 글)이며 코드 파일·줄·바이트는 EP 97과 정확히 같습니다. 스냅샷의 30개 리포 HEAD는 핀과 30/30 일치하고 작업 트리는 30/30 깨끗하며, 모든 수치는 §2의 Python 스크립트 하나(`ep98_audit.py`, 862줄·69,447바이트)로 재현됩니다.
+
+결론부터 말하면 **"디코더는 대체로 청크 경계를 지키고, Content-Length는 전부 바이트로 세고, 압축 해제는 아예 없어서 폭탄 표면이 없지만, 바이트 상한은 서버 쪽에만 있고 원격 응답·프레이밍 15곳에는 없으며, 경계를 어기는 곳이 딱 세 자리 남아 있습니다."** ① **TextDecoder 14곳 중 스트리밍 8곳은 `{ stream: true }`를 쓰고 그중 4곳이 최종 flush까지 합니다** — `agent-ball` Linear 어댑터가 스트리밍 디코더 + 8MiB 바이트 상한의 표본입니다. 반면 **`streamscope` `Adapter.feed`(adapters/index.ts:88)는 Uint8Array 청크마다 새 `TextDecoder`를 만들어 한글·이모지가 청크 경계에서 U+FFFD로 깨지고**, `streamscope` 프록시(proxy.ts:197)는 스트리밍 디코더를 쓰면서 종료 시 `decoder.decode()` 플러시를 하지 않으며, `mcp-dual` `getEndpoint`(http.ts:369)는 첫 청크만 디코드합니다. ② **base64는 엄격하게 푸는 곳이 7/13** — `atob`(throw) 3곳, Python `b64decode(validate=True)` 2곳, Rust `B64.decode` strict 2곳이 엄격하고, `Buffer.from(…, 'base64')` 5곳과 수제 디코더 1곳은 잘못된 문자를 조용히 건너뜁니다. `ballroom`의 아티팩트 업로드(http.ts:340)는 그 관대함이 그대로 저장으로 이어집니다. `btoa`/`atob` 7곳은 전부 바이트→바이너리 문자열 래퍼(0x8000·8192 청크)라 유니코드 직접 호출 0입니다. ③ **Content-Length 10곳은 10/10 바이트 정확** — 한글 `Content-Length` 오계산은 0이지만, `.length`(UTF-16 코드 단위)를 바이트처럼 쓴 곳이 2곳 있습니다: `streamscope` `summarizeTrace`의 `argsBytes`(trace.ts:118, 같은 함수 :111은 `Buffer.byteLength`), `ballroom` runner의 `maxLogBytes` 비교(cli.ts:310-312). ④ **압축 해제 0** — zlib은 PNG 아이콘 IDAT 생산 3파일, CRC32 3곳, STORE 방식 수제 zip 1곳뿐이고 `maxOutputLength`·`inflate`·`flate2`·`ZipArchive`·`tarfile`은 0입니다. ⑤ **상한은 서버에 있고 원격 리더에 없다** — 요청 본문 서버 6곳은 전부 상한(64KiB~40MiB)이고 `damon` RPC·WS·백엔드 stdio는 512KiB/1MiB/4MiB로 촘촘하지만, **원격 응답·프레이밍을 바이트 상한 없이 읽는 곳이 15곳**입니다(타임아웃만 있거나 신뢰 엔드포인트). ⑥ **백프레셔 3곳 무시, 청크별 자식 출력 디코드 3곳** — `streamscope` proxy/replay와 `agent-lounge` Node 런타임이 `res.write` 반환값을 무시하고, `harness-bench`·`ballroom`·`spec-studio` 데스크톱이 자식 출력을 청크마다 `toString('utf8')`합니다.
+
+## 1. 한눈에 — 바이트·인코딩·스트림 I/O 위생 24개 지표
+
+| 항목 | 실측값 (SHA 핀 2026-12-30 15:20 KST) |
+| --- | --- |
+| 범위 | `developjik` 공개·비포크 리포 **30** · 추적 **3,053** · 비벤더 파일 **2,820** + gitlink 16 · 버킷 prod 1,616·doc 540·test 514·script 114·demo 36 |
+| 코드 우주 | 파일 **1,434**(prod 872·test 453·script 83·demo 26) · **326,254줄·12,967,682B** · JS/TS **1,093** · Rust **172** · Python **85** |
+| 델타 (EP 97 → EP 98) | HEAD 이동 **1리포** — `developjik.dev`(`ebb9295`→`9d4e669`, EP 97 글 머지) · 추적 +1 · 코드 우주 동일(1,434·326,254·12,967,682) |
+| 바이트 타입 JS | `Buffer.from` **51**(prod 23·13리포) · `Buffer.alloc` **18**(prod 13·6리포) · `allocUnsafe` **0** · `new Buffer` **0** · `Uint8Array` **122**(prod 100·10리포) · `new Uint8Array(` 79 · `ArrayBuffer` 2 · `DataView` 6 · `new Blob(` 9 · `new File(` 0 · `Buffer.concat` 26 |
+| 바이트 타입 Rust | `Vec<u8>` **53**(4리포) · `&[u8]` **36**(3리포) · `bytes::Bytes` **0** · `BufReader` **29**(damon 18·cairn 11) · `BufWriter` **0** |
+| 바이트 타입 Python | `bytes` **100**(3리포) · `bytearray` **8** · `memoryview` **0** · `io.BytesIO` **0** · 바이너리 open(`rb`/`wb`) **3**(전부 `confluence-export-desktop`) · `b64encode`/`b64decode` 14 |
+| TextDecoder | **14곳·12파일·7리포** = 스트리밍 **8** · 통째 디코드 **3** · 첫 청크만 **1** · 청크별 새 디코더 **1** · 예제 1 · `stream:true` 디코드 호출 **9**(제품·데모 8+예제 1) · 최종 `decode()` flush **4** · `fatal:true` **0** |
+| TextDecoder 구멍 | ① `streamscope` `Adapter.feed`(adapters/index.ts:88) — Uint8Array 청크마다 `new TextDecoder().decode(chunk)` ② `streamscope` 프록시(proxy.ts:197-212) — 스트리밍 디코드만, 종료 시 flush 없음 ③ `mcp-dual` `getEndpoint`(http.ts:369) — 첫 청크만 디코드 |
+| TextEncoder | **18곳**(prod 14) · `new TextEncoder(args)` **0** — 전부 UTF-8 기본 |
+| btoa / atob | **7곳**(prod 7) 전부 바이트→바이너리 문자열 래퍼 — `String.fromCharCode` 0x8000/8192 청크 4곳 · `atob`→`charCodeAt` 3곳 · 유니코드 직접 호출 **0** |
+| base64 디코드 | **13곳** = **엄격 7**(`atob` throw 3 · Python `validate=True` 2 · Rust `B64.decode` 2) + **관대 6**(`Buffer.from` 5 · 수제 `b64decode` 1) |
+| Rust UTF-8 | strict `from_utf8` **7**(전부 prod) · `from_utf8_lossy` **77**(prod 40) · `from_utf8_unchecked` **0** · EP 58 기지(known) `opencode.rs:405` 청크별 lossy 1곳(재집계 안 함) |
+| Python 인코딩 | prod `encode`/`decode` **32** = 인코딩 명시 **21** · `errors=` **3** · 인자 없음(UTF-8 기본) **9**(damon 클라이언트 7·mock 2) · `utf-16-le` 2(Windows Credential) · `ascii` 백슬래시 이스케이프 2(콘솔 안전) |
+| Content-Length | 작성 **10곳·6리포 10/10 바이트 기준**(`Buffer.byteLength` 6·`byteLength` 2·Buffer `.length` 1·Rust `body.len()` 1) · `.byteLength` 49 · `Buffer.byteLength(` 16 · **문자 길이를 바이트로 쓴 곳 2**(trace.ts:118·cli.ts:312) |
+| 압축 생산·해제 | zlib **3파일·2리포**(PNG IDAT: `make-icons.mjs`·`generate_icons.py`·`generate_icon_v2.py`) · CRC32 **3** · STORE zip **1**(`spec-studio/apps/web/src/model/zip.ts`) · **압축 해제 0** · `maxOutputLength` **0** · tar 추출 1(`damon-agent-core/npm/install.js:135`, sha256 확인 뒤) |
+| 서버 요청 본문 상한 | **6곳 전부 상한** — `agent-lounge` 64KiB/4MiB(+Content-Length 사전 거절) · `ballroom` 256KiB · `spec-studio` 40MiB · `cairn` 16MiB · `mcp-dual` shim 8MiB · `damon` axum Json 기본 2MiB(명시 레이어 없음) |
+| 상한 없는 리더 | **15곳** — `streamscope` 프록시 요청 본문(collectBody) · `mcp-dual` readResponseBody(SSE 무제한 누적) · `mcp-dual` getEndpoint · `cairn` MCP `Content-Length` 할당(mcp.rs:638) · `confluence-export-desktop` 첨부·오류 본문 2곳 · `confluence-studio` 첨부·오류 본문 2곳 · `damon` skills fetch·discord·slack 3곳 · `assignment-map` fetch_news·coldscan 2곳 · `spec-studio` publish 응답 1곳 · `agent-ui-guard` 데모 readBody 1곳 |
+| 검증된 상한(큐레이션) | **21/21** — `damon` `file.read` 512KiB·`file.write` 1MiB·`file.list` 1000 · RPC 응답 1MiB · WS 4MiB(relay·client) · 백엔드 stdio 한 줄 4MiB·stderr 8KiB · `SKILL.md` 512KiB · `agent-ball` Linear 8MiB · 사이트맵 5MB+DTD 거부(`agentleak`·`agent-eye`) · `streamscope` 트레이스 10MB |
+| 스트림 vs 버퍼 | `createReadStream` **0** · `readFileSync` **229**(17리포) · `await readFile(` 74(9리포) · `read_to_end` 7 · `fs::read(` 28 · `BufReader` 29 · `arrayBuffer()` 8 · JS `pipeline(`/`node:stream` import **0** |
+| 백프레셔 | `res.write` 반환값 무시 **3곳** — `streamscope` proxy:200 · `streamscope` replay:206 · `agent-lounge` runtime/node.ts:143 · drain 대기 **1곳** — `mcp-dual` shim pipeSseStream:803-805 |
+| 자식 출력 디코드 | **7곳** = 청크별 `toString('utf8')` **3**(`harness-bench` spawn.ts:39·44, `ballroom` cli.ts:309, `spec-studio` main/daemon.ts:116) + Buffer 누적 2(`testrun.ts:45`·`benchmark.js:283`) + `setEncoding('utf8')` 1(`mcp-dual` stdio.ts:50) + 줄 단위 Rust 1(`transport.rs:454` capped_line_resume) |
+| 매직·무결성 | PNG 매직 **1**(`spec-studio` server.ts:262, +e2e :263) · 선언 MIME 신뢰 1(`agent-lounge` 첨부, 4종 래스터+nosniff+CSP sandbox) · sha256/CRC32 검증 **8곳**(npm SHA256SUMS·streamscope manifest·cairn 파일 해시+64-hex 검증·confluence 1MiB 청크 해시·zip CRC32·agent-lounge 중복 해시) · `file_size` 파싱만 하고 미사용 1 |
+| 판정 | 후보 **47** = **P1 0 · P2 0 · P3 19 · 정당 19 · 오탐 9** · `[EVIDENCE]` **38/38** · `[CAND]` 47/47 · `[CHECK]` **17/17 True** |
+| 검증 | `PYTHONHASHSEED` 0·1·42·12345 출력 sha256 동일(`c95fc091…`) · 출력 **293줄·39,285B** · 스크립트 **862줄·69,447B**(sha256 `8da0dcb4…`) · 본문 `repo/path:line` 실존 대조 · `/posts` 링크 실존 · MDX에서 추출한 스크립트 재실행 바이트 동일 · `biome`·`astro check`·`astro dev` 스모크 |
+
+표에서 먼저 읽히는 다섯 가지입니다. 첫째, **문자열 경계는 대체로 지켜집니다** — TextDecoder 14곳 중 11곳이 스트리밍이나 통째 디코드로 옳고, `fatal:true`는 0이며, btoa/atob 7곳은 전부 바이트 래퍼입니다. 둘째, **새는 곳은 세 자리** — `streamscope`의 청크별 디코더·플러시 누락과 `mcp-dual`의 첫 청크 디코드입니다. 셋째, **Content-Length는 10/10 바이트로 정확**하지만 문자열 `.length`를 바이트처럼 쓴 곳이 2곳 있습니다. 넷째, **압축 해제는 0**이라 zip bomb 표면이 없고, zlib은 PNG 아이콘 생산에만 씁니다. 다섯째, **바이트 상한은 서버·RPC에 촘촘하고 원격 리더 15곳에 비어 있습니다** — 타임아웃만 두고 응답 크기를 자르지 않는 패턴이 반복됩니다.
+
+## 2. 수집 범위와 재현 명령 — 30개 SHA 핀, 스크립트 1개
+
+출발점은 2026-12-30 15시 20분경 KST의 `developjik` 공개·비포크 리포 **30개**(아카이브 1 `Classy` 포함)입니다. EP 97 스냅샷(12:15 KST)과 비교하면 SHA가 바뀐 리포는 **1곳** — `developjik.dev`(EP 97 글 머지)뿐입니다. 30개 리포는 기본 브랜치 HEAD SHA로 얕게 클론해 고정하고, 실측은 전부 읽기 전용입니다 — 작업 트리는 30/30 깨끗합니다.
+
+집계 범위는 다섯 겹입니다 — ① **코드 우주**: 추적 파일 3,053개 중 벤더(`dist/`·`coverage/`·`node_modules/`·`target/`·`*.min.js`)를 뺀 2,820파일에서 코드 확장자 `.ts/.tsx/.js/.jsx/.mjs/.cjs/.rs/.py/.html/.htm/.astro/.vue/.svelte` 1,434개(EP 97과 같은 규칙, 코드 우주 동일). `Classy/public/js/RTC_Socket.js`·`RTC_Multiconnection.js`(vendored 번들 2파일)는 코드 우주에는 들어가고 분석 JS 집계에서만 뺍니다 ② **바이트 타입**: JS/TS `Buffer.from`·`Buffer.alloc`·`allocUnsafe`·`new Buffer`·`Uint8Array`·`ArrayBuffer`·`DataView`·`Blob`·`File`·`Buffer.concat` 토큰, Rust `Vec<u8>`·`&[u8]`·`bytes::Bytes`·`BufReader`·`BufWriter`, Python `bytes`·`bytearray`·`memoryview`·`BytesIO`·바이너리 `open` 모드를 정규식으로 셉니다 ③ **디코딩·base64**: `TextDecoder`/`TextEncoder` 사이트를 파일·줄까지 나열하고 `{ stream: true }`·`decoder.decode()` flush·`fatal: true`를 확인합니다. `btoa`/`atob` 7곳과 base64 디코드 13곳은 큐레이션 표로 적고 엄격/관대를 코드에서 판별합니다. Rust `from_utf8`(strict)와 `from_utf8_lossy`, Python `encode`/`decode` 인자, Content-Length 작성 10곳을 전수로 봅니다 ④ **압축·바이트 상한**: zlib/crc32/zip 호출, 해제 API(`inflate`·`flate2`·`ZipArchive`·`tarfile`·`DecompressionStream` 등) 부재 확인, 요청 본문·원격 응답·프레임·파일 읽기의 상한 상수 21개를 `has()`로 실존 확인하고 상한 없는 리더 15곳을 표로 적습니다 ⑤ **스트림·무결성**: `createReadStream`·`readFileSync`·`read_to_end`·`BufReader`·`arrayBuffer`·`pipeline` 개수, `res.write` 반환값과 drain, 자식 출력 디코드 7곳, PNG 매직·sha256·CRC32 검증 8곳을 코드로 확인합니다.
+
+```bash
+# 1) 이 글의 스냅샷: 리포별 기본 브랜치와 HEAD SHA (2026-12-30 15:20 KST)
+cat > pinned-repos.txt <<'EOF'
+Classy master eb87864ca6ac9245e21f66ce30be55574907812a
+agent-ball main 95bc496820801ec09b66890451dd5ca69dd845a2
+agent-eye main dc86884796a2bc700fdcee531bc48e3a5dd9f428
+agent-lounge main 8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f
+agent-ui-guard main 86d511f219573bf60c3946746cb930a47098bf9c
+agentleak main e6c19f5e38950470107a8584e334a4fc46bf0cc8
+assignment-map main 41ea373ee2a25d9638c9136f429cb4c7d22c1e89
+ballroom main a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486
+cairn main 78e3f573c6330723c73515c749b48ce56fdf8821
+confluence-export-desktop main 4b1e054d894281c0a0098aa41b4836e5b43a53cc
+confluence-studio master f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20
+damon-agent-core main 236f04186b986d283585db09288968d367953dd5
+damon-chat-desk main bbf0d746a28b3aeb8925fae174d55ff51c48997b
+developjik main b2ac18300b8d11c54a1515561f4e4bc4d716b901
+developjik-bootcamp-archives main adce651737807d20fd973931be7f5a5a320e80c1
+developjik-examy-archives main 99fe03bb430bee29222ee3af284561ef5e8d2a97
+developjik.dev main 9d4e669450619041d05642839621d67176cdd9cc
+harness-bench main 00d4c266b490ed4900c60e0fb61ec9e845d934de
+homebrew-tap main a12e9e9f382df2e3af51620fac792b7544095235
+ksponco-goldentime main 31922774af8ee8ad02d24dab7cca92e5a2cb2774
+livesay main d2d3ccf2a4b350097196e2e6d6f66266467a39cd
+mcp-dual main 04d2c82d3374d8e19588130e871ff0944d3db3af
+notify-action-hub main 59c230fc39b71edbba17ea3800c38bc52fd1b87b
+plugin main 8ce937efe84e85e741d9947b37480fae8a8eda41
+plugin-tools main 824245d8aa4b634caedb933992c80880eb2647a9
+proofshot main f5bb449570780ffe76531b7006af9396404b9800
+skelekit main 97435800281597b24ca860157dd8777244178c52
+spec-studio main 6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396
+sqlite-graph-mcp main 45db35bb83edd02b7fc74304a685ffc55417d4f6
+streamscope main cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1
+EOF
+
+# 2) 각 리포를 핀한 SHA로 얕게 클론 (repos/<이름>/)
+while read -r name branch sha; do
+  git init -q "repos/$name"
+  git -C "repos/$name" remote add origin "https://github.com/developjik/$name.git"
+  git -C "repos/$name" fetch -q --depth 1 origin "$sha"
+  git -C "repos/$name" checkout -q "$sha"
+done < pinned-repos.txt
+
+# 3) 단일 Python 감사 스크립트 — 아래 python 블록을 ep98_audit.py로 저장
+python3 ep98_audit.py > audit_out.txt
+# PYTHONHASHSEED 0·1·42·12345 로 다시 돌려 출력 sha256 이 같은지 확인한다.
+```
+
+아래가 이 글의 모든 수치를 만든 감사 스크립트(862줄, 표준 라이브러리만 사용)입니다. 핵심은 EP 97과 같은 비벤더 범위 로더 위에 ① 바이트 타입 토큰 카운터 ② TextDecoder 14곳·TextEncoder 18곳·btoa/atob 7곳·base64 디코드 13곳 큐레이션 표 ③ Rust/Python 인코딩 통계와 Content-Length 10곳·문자/바이트 불일치 2곳 ④ 압축 생산/해제 스캔과 상한 21개·무상한 리더 15곳 표 ⑤ 스트림·백프레셔·자식 출력 디코드 7곳·무결성 8곳 ⑥ `[EVIDENCE]` 38개·`[CAND]` 47개·`[CHECK]` 17개 자기검증입니다.
+
+```python
+#!/usr/bin/env python3
+"""EP 98 — 바이너리·인코딩·Base64·압축·버퍼·스트림 I/O 위생 횡단 실측기.
+
+developjik 공개·비포크 리포 30개의 기본 브랜치 HEAD SHA를 PINNED에 고정해
+클론한 repos/<이름>/ 을 읽는다 (Python 3.12 표준 라이브러리만, PYTHONHASHSEED 무관).
+실행: python3 ep98_audit.py > audit_out.txt
+
+EP 53(국제화·타임존·로케일·인코딩)이 "텍스트 파일이 UTF-8인가·BOM이 있는가·날짜가
+어느 시간대인가"를, EP 58(실시간 스트림 WS·SSE)이 "SSE 파서가 청크 경계를 버티는가"를,
+EP 37(파일시스템)이 "원자적 쓰기인가"를 셌다면, 이 EP 98은 **바이트와 문자열이 서로
+건너가는 자리**만 따로 잰다 —
+ⓐ 바이트/버퍼 타입 분포: Buffer.from/alloc·Uint8Array/ArrayBuffer/DataView/Blob,
+   Rust Vec<u8>/&[u8]/bytes::Bytes/BufReader, Python bytes/bytearray/memoryview/BytesIO·바이너리 open
+ⓑ 인코딩/디코딩 경계: TextDecoder(stream:true·fatal)·TextEncoder, btoa/atob의 바이너리 문자열 래핑,
+   base64 디코드의 엄격/관대한 경로, Rust from_utf8 vs from_utf8_lossy, Python encode/decode,
+   Content-Length의 length(문자) vs byteLength(바이트)
+ⓒ 압축·해제·크기 상한: zlib/zip/crc32 생산자, 압축 해제 경로와 zip bomb 표면,
+   요청 본문·원격 응답·파일 읽기의 바이트 상한
+ⓓ 스트림 I/O vs 통째 버퍼링: createReadStream/BufReader/read_to_end/arrayBuffer,
+   백프레셔(res.write 반환값 vs drain), 라인 상한
+ⓔ 체크섬·매직 바이트·무결성: PNG 매직 검사, SHA256SUMS·manifest sha256·CRC32·파일 해시
+ⓕ 판정: 모든 수치에 [EVIDENCE], 후보마다 [CAND], 교차검증 [CHECK].
+"""
+import collections
+import hashlib
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+sys.stdout.reconfigure(encoding='utf-8', newline='\n')
+
+ROOT = Path(__file__).resolve().parent
+REPOS_DIR = ROOT / 'repos'
+MEASURED_AT = '2026-12-30 15:20 KST'
+
+# 2026-12-30 15:20 KST, developjik 공개·비포크 리포 30개 기본 브랜치 HEAD SHA
+PINNED = {
+    'Classy': ('master', 'eb87864ca6ac9245e21f66ce30be55574907812a'),
+    'agent-ball': ('main', '95bc496820801ec09b66890451dd5ca69dd845a2'),
+    'agent-eye': ('main', 'dc86884796a2bc700fdcee531bc48e3a5dd9f428'),
+    'agent-lounge': ('main', '8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f'),
+    'agent-ui-guard': ('main', '86d511f219573bf60c3946746cb930a47098bf9c'),
+    'agentleak': ('main', 'e6c19f5e38950470107a8584e334a4fc46bf0cc8'),
+    'assignment-map': ('main', '41ea373ee2a25d9638c9136f429cb4c7d22c1e89'),
+    'ballroom': ('main', 'a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486'),
+    'cairn': ('main', '78e3f573c6330723c73515c749b48ce56fdf8821'),
+    'confluence-export-desktop': ('main', '4b1e054d894281c0a0098aa41b4836e5b43a53cc'),
+    'confluence-studio': ('master', 'f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20'),
+    'damon-agent-core': ('main', '236f04186b986d283585db09288968d367953dd5'),
+    'damon-chat-desk': ('main', 'bbf0d746a28b3aeb8925fae174d55ff51c48997b'),
+    'developjik': ('main', 'b2ac18300b8d11c54a1515561f4e4bc4d716b901'),
+    'developjik-bootcamp-archives': ('main', 'adce651737807d20fd973931be7f5a5a320e80c1'),
+    'developjik-examy-archives': ('main', '99fe03bb430bee29222ee3af284561ef5e8d2a97'),
+    'developjik.dev': ('main', '9d4e669450619041d05642839621d67176cdd9cc'),
+    'harness-bench': ('main', '00d4c266b490ed4900c60e0fb61ec9e845d934de'),
+    'homebrew-tap': ('main', 'a12e9e9f382df2e3af51620fac792b7544095235'),
+    'ksponco-goldentime': ('main', '31922774af8ee8ad02d24dab7cca92e5a2cb2774'),
+    'livesay': ('main', 'd2d3ccf2a4b350097196e2e6d6f66266467a39cd'),
+    'mcp-dual': ('main', '04d2c82d3374d8e19588130e871ff0944d3db3af'),
+    'notify-action-hub': ('main', '59c230fc39b71edbba17ea3800c38bc52fd1b87b'),
+    'plugin': ('main', '8ce937efe84e85e741d9947b37480fae8a8eda41'),
+    'plugin-tools': ('main', '824245d8aa4b634caedb933992c80880eb2647a9'),
+    'proofshot': ('main', 'f5bb449570780ffe76531b7006af9396404b9800'),
+    'skelekit': ('main', '97435800281597b24ca860157dd8777244178c52'),
+    'spec-studio': ('main', '6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396'),
+    'sqlite-graph-mcp': ('main', '45db35bb83edd02b7fc74304a685ffc55417d4f6'),
+    'streamscope': ('main', 'cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1'),
+}
+# 2026-12-30 12:15 KST, EP 97 스냅샷 — 이동 리포 판별용(developjik.dev 1곳만 이동: EP 97 글 머지)
+EP97_HEAD = {k: v[1] for k, v in PINNED.items()}
+EP97_HEAD['developjik.dev'] = 'ebb929578e3c765f6e8665ff39c5189c8a5f2e46'
+EP97_TRACKED = 3052
+EP97_CODE = (1434, 326254, 12967682)
+
+
+def sha256(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+REPOS = sorted(PINNED)
+
+# ---------------------------------------------------------------------------
+# 0) 범위 — EP 97과 같은 비벤더·버킷 규칙
+# ---------------------------------------------------------------------------
+VENDOR = re.compile(r'(^|/)(dist|coverage|node_modules|target)/|\.min\.js$|(^|/)public/app/assets/')
+TEST_PATH = re.compile(r'(^|/)(test|tests|__tests__|__mocks__|e2e|bombadil|converter-tests|fixtures?)(/|$)', re.I)
+TEST_FILE = re.compile(r'(^|/)(test_[^/]+\.py|[^/]+_test\.py|test-[^/]+\.py)$|\.(test|spec)\.[cm]?[jt]sx?$')
+SCRIPT_PATH = re.compile(r'(^|/)(scripts|tools|examples|\.agents|\.github/scripts)/|^bin/|(^|/)build\.mjs$')
+DEMO_PATH = re.compile(r'(^|/)(demo|demos|sites)/')
+DOC_EXT = {'.md', '.mdx', '.txt', '.rst'}
+CODE_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.rs', '.py',
+            '.html', '.htm', '.astro', '.vue', '.svelte'}
+JS_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'}
+BINARY_EXT = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.woff', '.woff2', '.ttf', '.otf',
+              '.pdf', '.wasm', '.zip', '.lock', '.map', '.svg', '.mp3', '.mp4', '.wav',
+              '.eot', '.mov', '.webm', '.gz', '.tar', '.db', '.sqlite', '.sqlite3', '.o', '.rlib'}
+VENDOR_EXTRA = {('Classy', 'public/js/RTC_Socket.js'), ('Classy', 'public/js/RTC_Multiconnection.js')}
+
+
+def bucket_of(rel):
+    if TEST_PATH.search(rel) or TEST_FILE.search(rel):
+        return 'test'
+    if Path(rel).suffix.lower() in DOC_EXT:
+        return 'doc'
+    if SCRIPT_PATH.search(rel):
+        return 'script'
+    if DEMO_PATH.search(rel):
+        return 'demo'
+    return 'prod'
+
+
+def is_test(rel):
+    return bucket_of(rel) == 'test'
+
+
+def git(repo, *args):
+    r = subprocess.run(['git', '-C', str(REPOS_DIR / repo), *args], capture_output=True, text=True)
+    return r.stdout
+
+
+HEAD = {r: git(r, 'rev-parse', 'HEAD').strip() for r in REPOS}
+HEAD_BAD = [r for r in REPOS if HEAD[r] != PINNED[r][1]]
+DIRTY = [r for r in REPOS if git(r, 'status', '--porcelain', '--untracked-files=all').strip()]
+MOVED = sorted(r for r in REPOS if PINNED[r][1] != EP97_HEAD[r])
+
+FILES = {}
+TEXTS = {}
+NONFILES = []
+TRACKED_N = 0
+for _r in REPOS:
+    _ls = [f for f in git(_r, 'ls-files', '-z').split('\0') if f]
+    TRACKED_N += len(_ls)
+    for _rel in _ls:
+        if VENDOR.search(_rel):
+            continue
+        _p = REPOS_DIR / _r / _rel
+        if not _p.is_file():
+            NONFILES.append(f'{_r}/{_rel}')
+            continue
+        FILES[(_r, _rel)] = bucket_of(_rel)
+        if Path(_rel).suffix.lower() not in BINARY_EXT:
+            TEXTS[(_r, _rel)] = _p.read_text(encoding='utf-8-sig', errors='replace')
+
+CODE = {k: v for k, v in TEXTS.items() if Path(k[1]).suffix.lower() in CODE_EXT}
+JS_ALL = {k: v for k, v in CODE.items() if Path(k[1]).suffix.lower() in JS_EXT}
+RS = {k: v for k, v in CODE.items() if k[1].endswith('.rs')}
+PY = {k: v for k, v in CODE.items() if k[1].endswith('.py')}
+JS = {k: v for k, v in JS_ALL.items() if k not in VENDOR_EXTRA}
+JS_PROD = {k: v for k, v in JS.items() if not is_test(k[1])}
+RS_PROD = {k: v for k, v in RS.items() if not is_test(k[1])}
+PY_PROD = {k: v for k, v in PY.items() if not is_test(k[1])}
+
+
+def bucket_counts(keys):
+    return dict(sorted(collections.Counter(FILES[k] for k in keys).items(), key=lambda kv: -kv[1]))
+
+
+def site(key, line=None):
+    return f'{key[0]}/{key[1]}' + (f':{line}' if line is not None else '')
+
+
+def at(repo, rel, n):
+    """1-indexed line text."""
+    return TEXTS[(repo, rel)].split('\n')[n - 1]
+
+
+def has(repo, rel, sub, n=None):
+    if (repo, rel) not in TEXTS:
+        return False
+    if n is None:
+        return sub in TEXTS[(repo, rel)]
+    return sub in at(repo, rel, n)
+
+
+def find_line(repo, rel, sub):
+    t = TEXTS.get((repo, rel))
+    if t is None:
+        return None
+    for i, line in enumerate(t.splitlines(), 1):
+        if sub in line:
+            return i
+    return None
+
+
+def count_in(texts, pat, flags=0):
+    r = re.compile(pat, flags)
+    return sum(len(r.findall(t)) for t in texts.values())
+
+
+def per_repo(texts, pat, flags=0):
+    r = re.compile(pat, flags)
+    c = collections.Counter()
+    for (repo, _rel), t in texts.items():
+        n = len(r.findall(t))
+        if n:
+            c[repo] += n
+    return c
+
+
+code_lines = sum(t.count('\n') + (0 if t.endswith('\n') else 1) for t in CODE.values())
+code_bytes = sum(len(t.encode('utf-8')) for t in CODE.values())
+
+print(f'[SCOPE] pinned repos {len(REPOS)} | HEAD SHA verified {len(REPOS) - len(HEAD_BAD)}/{len(REPOS)} | dirty {len(DIRTY)} '
+      f'| moved_vs_EP97 {MOVED}')
+print(f'[SCOPE] tracked files {TRACKED_N} | non-vendor files {len(FILES)} | submodule dirs {len(NONFILES)} '
+      f'| buckets {bucket_counts(FILES)}')
+print(f'[SCOPE] code files {len(CODE)} {bucket_counts(CODE)} | lines {code_lines} | bytes {code_bytes}')
+print(f'[SCOPE] JS {len(JS)} ({bucket_counts(JS)}) | Rust {len(RS)} ({bucket_counts(RS)}) '
+      f'| Python {len(PY)} ({bucket_counts(PY)})')
+
+# ===========================================================================
+# 1) 바이트/버퍼 타입 분포
+# ===========================================================================
+JS_TOKENS = {
+    'Buffer.from': r'Buffer\.from\(',
+    'Buffer.alloc': r'Buffer\.alloc\(',
+    'Buffer.allocUnsafe': r'Buffer\.allocUnsafe\(',
+    'new Buffer': r'new Buffer\(',
+    'Uint8Array': r'\bUint8Array\b',
+    'new Uint8Array(': r'new Uint8Array\(',
+    'ArrayBuffer': r'\bArrayBuffer\b',
+    'DataView': r'\bDataView\b',
+    'new Blob(': r'new Blob\(',
+    'new File(': r'new File\(',
+    'Buffer.byteLength': r'Buffer\.byteLength\(',
+    'Buffer.concat': r'Buffer\.concat\(',
+}
+JST = {}
+for name, pat in JS_TOKENS.items():
+    tot = count_in(JS, pat)
+    prod = count_in(JS_PROD, pat)
+    repos = len(per_repo(JS, pat))
+    top = per_repo(JS, pat).most_common(4)
+    JST[name] = (tot, prod, repos)
+    print(f'[BYTES-JS] {name}: total {tot} | prod {prod} | repos {repos} | top {top}')
+
+RS_TOKENS = {
+    'Vec<u8>': r'Vec<u8>',
+    '&[u8]': r'&\[u8\]',
+    'bytes::Bytes': r'\bbytes::Bytes\b|\bBytesMut\b',
+    'BufReader': r'\bBufReader\b',
+    'BufWriter': r'\bBufWriter\b',
+    'from_utf8': r'(?<!_lossy)from_utf8\b|from_utf8\(',
+    'from_utf8_lossy': r'from_utf8_lossy',
+}
+RST = {}
+for name, pat in RS_TOKENS.items():
+    tot = count_in(RS, pat)
+    prod = count_in(RS_PROD, pat)
+    repos = len(per_repo(RS, pat))
+    RST[name] = (tot, prod, repos)
+    print(f'[BYTES-RS] {name}: total {tot} | prod {prod} | repos {repos} | top {per_repo(RS, pat).most_common(4)}')
+
+PY_TOKENS = {
+    'bytes': r'(?<![\w.])bytes\b',
+    'bytearray': r'\bbytearray\b',
+    'memoryview': r'\bmemoryview\b',
+    'io.BytesIO': r'\bBytesIO\b',
+    'b64encode/b64decode': r'\bb64(?:en|de)code\b',
+    "open('rb'/'wb')": r"open\([^)]*['\"](?:rb|wb|ab)['\"]",
+}
+PYT = {}
+for name, pat in PY_TOKENS.items():
+    tot = count_in(PY, pat)
+    prod = count_in(PY_PROD, pat)
+    repos = len(per_repo(PY, pat))
+    PYT[name] = (tot, prod, repos)
+    print(f'[BYTES-PY] {name}: total {tot} | prod {prod} | repos {repos} | top {per_repo(PY, pat).most_common(4)}')
+
+# ===========================================================================
+# 2) 인코딩/디코딩 경계 — TextDecoder/TextEncoder, btoa/atob, base64, UTF-8
+# ===========================================================================
+JSX = {k: v for k, v in CODE.items() if (Path(k[1]).suffix.lower() in JS_EXT or k[1].endswith(('.html', '.htm'))) and k not in VENDOR_EXTRA}
+
+TD_SITES = []
+for k, t in JSX.items():
+    for i, line in enumerate(t.splitlines(), 1):
+        if 'TextDecoder' in line:
+            TD_SITES.append((k, i, line.strip()))
+TD_SITES.sort()
+
+TD_KIND = {
+    ('agent-ball', 'src/core/linear-adapter.ts', 19): 'stream',
+    ('agent-lounge', 'core/http.ts', 162): 'whole',
+    ('agent-ui-guard', 'demo/public/app.js', 267): 'stream',
+    ('agent-ui-guard', 'examples/streamscope-chaos/adapter.mjs', 26): 'example',
+    ('damon-agent-core', 'npm/client.mjs', 870): 'whole',
+    ('damon-agent-core', 'src/relay-client.js', 40): 'whole',
+    ('damon-chat-desk', 'src/lib/sse.ts', 98): 'stream',
+    ('mcp-dual', 'src/http.ts', 250): 'stream',
+    ('mcp-dual', 'src/http.ts', 369): 'single',
+    ('mcp-dual', 'src/shim.ts', 979): 'stream',
+    ('streamscope', 'demo/app.html', 174): 'stream',
+    ('streamscope', 'demo/app.html', 190): 'stream',
+    ('streamscope', 'src/adapters/index.ts', 88): 'chunk',
+    ('streamscope', 'src/proxy.ts', 197): 'stream',
+}
+for k, i, line in TD_SITES:
+    tag = f'{"T" if is_test(k[1]) else "P"} {site(k, i)} [{TD_KIND.get((k[0], k[1], i), "?")}] {line[:110]}'
+    print(f'[DECODER] {tag}')
+TD_TOTAL = len(TD_SITES)
+TD_KINDS = collections.Counter(TD_KIND[(k[0], k[1], i)] for k, i, _ in TD_SITES)
+print(f'[DECODER-SUM] TextDecoder sites {TD_TOTAL} in {len({(k[0], k[1]) for k, _, _ in TD_SITES})} files '
+      f'{len({k[0] for k, _, _ in TD_SITES})} repos | kind {dict(TD_KINDS)}')
+TD_STREAM_CALLS = count_in(JSX, r'decoder\.decode\([^)]*\{\s*stream:\s*true\s*\}')
+TD_FLUSH_CALLS = len(re.findall(r'decoder\.decode\(\s*\)', '\n'.join(JS.values())))
+TD_FATAL = count_in(JS, r'fatal\s*:\s*true')
+print(f'[DECODER-SUM] stream:true calls {TD_STREAM_CALLS} | decoder.decode() flush calls {TD_FLUSH_CALLS} | fatal:true {TD_FATAL}')
+proxy_has_flush = 'decoder.decode()' in TEXTS[('streamscope', 'src/proxy.ts')]
+adapters_chunk = has('streamscope', 'src/adapters/index.ts', 'new TextDecoder().decode(chunk)', 88)
+mcp_single = has('mcp-dual', 'src/http.ts', 'bodyText = new TextDecoder().decode(first.value)', 369)
+print(f'[DECODER-SUM] streamscope proxy flush {proxy_has_flush} | adapters per-chunk {adapters_chunk} | mcp-dual single-chunk {mcp_single}')
+
+TE_SITES = []
+for k, t in JS.items():
+    for i, line in enumerate(t.splitlines(), 1):
+        if 'TextEncoder' in line:
+            TE_SITES.append(site(k, i) + f' {"T" if is_test(k[1]) else "P"}')
+TE_TOTAL = len(TE_SITES)
+TE_PROD = sum(1 for k, t in JS_PROD.items() for line in t.splitlines() if 'TextEncoder' in line)
+TE_ARGS = count_in(JS, r'new TextEncoder\([^)]')
+print(f'[ENCODER] TextEncoder sites {TE_TOTAL} (prod {TE_PROD}) | new TextEncoder(args) {TE_ARGS} | all utf-8 default')
+
+BTOA_SITES = [
+    ('agent-lounge', 'core/crypto.ts', 8, 'btoa(s) — bytes→binary string 래퍼 base64url'),
+    ('agent-lounge', 'core/http.ts', 122, 'atob(data) — base64→바이트(base64Bytes)'),
+    ('agent-lounge', 'core/service.ts', 2397, 'atob(data) — 형식 검증 뒤 디코드 시도'),
+    ('damon-agent-core', 'npm/client.mjs', 891, 'btoa(s) — b64(bytes) 0x8000 청크 래퍼'),
+    ('damon-agent-core', 'npm/client.mjs', 895, 'atob(s) — unb64(s), 실패는 fatal'),
+    ('damon-agent-core', 'src/ui.html', 5763, 'btoa(bin) — 8192바이트 청크 바이너리 문자열'),
+    ('spec-studio', 'apps/web/src/model/daemon.ts', 454, 'btoa(binary) — blobToBase64 0x8000 청크'),
+]
+for repo, rel, ln, desc in BTOA_SITES:
+    print(f'[BTOA] {repo}/{rel}:{ln} | {desc}')
+BTOA_N = sum(1 for k, t in JSX.items() for line in t.splitlines() if re.search(r'\bbtoa\(|\batob\(', line))
+BTOA_PROD = sum(1 for k, t in JSX.items() if not is_test(k[1]) for line in t.splitlines() if re.search(r'\bbtoa\(|\batob\(', line))
+BTOA_UNICODE = count_in(JS, r'\bbtoa\(\s*(?:text|str|json|value|data)\s*\)')
+print(f'[BTOA-SUM] btoa/atob sites {BTOA_N} (prod {BTOA_PROD}) | direct btoa(text-like) suspects {BTOA_UNICODE}')
+
+# ---------------------------------------------------------------------------
+# base64 디코드 엄격/관대 경로
+# ---------------------------------------------------------------------------
+B64_DECODES = [
+    ('strict', 'agent-lounge', 'core/http.ts', 122, 'atob(data) — 잘못된 입력이면 throw'),
+    ('strict', 'agent-lounge', 'core/service.ts', 2397, 'atob(data) — 4의 배수·문자집합 정규식(:2394) 뒤 시도'),
+    ('strict', 'damon-agent-core', 'npm/client.mjs', 895, 'atob(s) — 주석 "throws on invalid input — callers treat it as fatal"'),
+    ('strict', 'damon-agent-core', 'python/src/damon_agent/client.py', 468, 'b64decode(frame_b64, validate=True)'),
+    ('strict', 'damon-agent-core', 'python/src/damon_agent/client.py', 531, 'b64decode(hs["e2e_pub"], validate=True)'),
+    ('strict', 'damon-agent-core', 'src/channel.rs', 2504, 'STANDARD.decode(d).ok()? — 잘못된 항목은 skip'),
+    ('strict', 'damon-agent-core', 'src/relay.rs', 232, 'B64.decode(b64).context("bad base64")?'),
+    ('lenient', 'agent-ui-guard', 'src/transport.ts', 82, "Buffer.from(frame.raw, 'base64') — 로컬 트레이스 프레임"),
+    ('lenient', 'ballroom', 'src/http.ts', 340, "Buffer.from(String(body['content_base64']), 'base64') — 요청 본문, 검증 없음"),
+    ('lenient', 'damon-agent-core', 'src/relay-client.js', 79, '수제 b64decode — 문자집합 밖은 제거, 패딩 검증 없음(GCM이 fail-closed)'),
+    ('lenient', 'mcp-dual', 'src/http.ts', 133, "Buffer.from(encoded, 'base64').toString('utf8') — 헤더 센티널"),
+    ('lenient', 'spec-studio', 'apps/daemon/src/server.ts', 261, "Buffer.from(raw, 'base64') — 뒤에 PNG 매직 검사(:262)"),
+    ('lenient', 'spec-studio', 'apps/desktop/src/main/keychain.ts', 60, "Buffer.from(encoded, 'base64') — 로컬 safeStorage 복호"),
+]
+B64_CLS = collections.Counter(c[0] for c in B64_DECODES)
+for cls, repo, rel, ln, desc in B64_DECODES:
+    ok = (repo, rel) in TEXTS
+    line = at(repo, rel, ln).strip() if ok else 'MISSING'
+    print(f'[B64] {cls:7s} | {repo}/{rel}:{ln} | {desc}')
+print(f'[B64-SUM] total {len(B64_DECODES)} = strict {B64_CLS["strict"]} · lenient {B64_CLS["lenient"]}')
+
+# ---------------------------------------------------------------------------
+# Rust UTF-8 경계와 Python encode/decode
+# ---------------------------------------------------------------------------
+RS_STRICT = []
+RS_LOSSY = []
+for (repo, rel), t in sorted(RS.items()):
+    for i, line in enumerate(t.splitlines(), 1):
+        if 'from_utf8_lossy' in line:
+            RS_LOSSY.append((repo, rel, i, is_test(rel)))
+        elif re.search(r'from_utf8\(', line):
+            RS_STRICT.append((repo, rel, i, is_test(rel)))
+print(f'[UTF8-RS] strict from_utf8 {len(RS_STRICT)} (prod {sum(1 for x in RS_STRICT if not x[3])}) | '
+      f'from_utf8_lossy {len(RS_LOSSY)} (prod {sum(1 for x in RS_LOSSY if not x[3])}) | from_utf8_unchecked 0')
+for repo, rel, i, t in RS_STRICT:
+    print(f'[UTF8-RS-STRICT] {repo}/{rel}:{i} {"T" if t else "P"} {at(repo, rel, i).strip()[:120]}')
+EP58_OPENCODE = has('damon-agent-core', 'src/backend/opencode.rs', 'buf.push_str(&String::from_utf8_lossy(&chunk));', 405)
+print(f'[UTF8-RS] EP58 기지(known) opencode.rs:405 청크별 lossy {EP58_OPENCODE}')
+
+PY_ENC = re.compile(r'\.(encode|decode)\(([^()]*)\)')
+py_enc_calls = []
+for (repo, rel), t in sorted(PY_PROD.items()):
+    for i, line in enumerate(t.splitlines(), 1):
+        for m in PY_ENC.finditer(line):
+            args = m.group(2).strip()
+            py_enc_calls.append((repo, rel, i, m.group(0), args))
+py_explicit = [c for c in py_enc_calls if ('"' in c[4] or "'" in c[4])]
+py_errors = [c for c in py_enc_calls if 'errors' in c[4]]
+py_default = [c for c in py_enc_calls if not c[4]]
+print(f'[UTF8-PY] prod encode/decode {len(py_enc_calls)} | explicit encoding {len(py_explicit)} | '
+      f'errors= {len(py_errors)} | no-arg(utf-8 기본) {len(py_default)}')
+for c in py_default:
+    print(f'[UTF8-PY-DEFAULT] {c[0]}/{c[1]}:{c[2]} {c[3]}')
+for c in py_explicit:
+    if 'utf-16' in c[4] or 'ascii' in c[4] or 'errors' in c[4]:
+        print(f'[UTF8-PY-NOTE] {c[0]}/{c[1]}:{c[2]} {c[3]}')
+
+# ---------------------------------------------------------------------------
+# length(문자) vs byteLength(바이트) — Content-Length 10곳
+# ---------------------------------------------------------------------------
+CL_SITES = [
+    ('agent-ball', 'src/server.ts', 108, 'body.byteLength'),
+    ('agent-ball', 'src/server.ts', 144, 'Buffer.byteLength(payload)'),
+    ('agent-ball', 'src/server.ts', 154, 'Buffer.byteLength(html)'),
+    ('agent-lounge', 'core/http.ts', 379, 'bytes.byteLength'),
+    ('ballroom', 'src/http.ts', 408, 'buffer.byteLength'),
+    ('ballroom', 'src/http.ts', 458, 'Buffer.byteLength(body)'),
+    ('spec-studio', 'apps/daemon/src/server.ts', 697, 'Buffer.byteLength(payload)'),
+    ('mcp-dual', 'src/shim.ts', 758, 'Buffer.byteLength(body)'),
+    ('streamscope', 'src/proxy.ts', 143, 'body.length — body는 collectBody()가 돌려준 Buffer'),
+    ('cairn', 'crates/cairn-cli/src/mcp.rs', 676, 'body.len() — Rust String::len()은 바이트'),
+]
+CL_BYTES = 0
+for repo, rel, ln, kind in CL_SITES:
+    line = at(repo, rel, ln) if (repo, rel) in TEXTS else ''
+    ok = ('byteLength' in line) or ('body.length' in line and repo == 'streamscope') or ('body.len()' in line and repo == 'cairn')
+    CL_BYTES += 1 if ok else 0
+    print(f'[LEN] {repo}/{rel}:{ln} | {kind} | ok={ok}')
+print(f'[LEN-SUM] Content-Length writers {len(CL_SITES)} | byte-accurate {CL_BYTES}/{len(CL_SITES)}')
+BL_GENERIC = count_in(CODE, r'\.byteLength\b')
+BL_BUF = count_in(JS, r'Buffer\.byteLength\(')
+print(f'[LEN-SUM] .byteLength occurrences {BL_GENERIC} | Buffer.byteLength calls {BL_BUF}')
+
+# 문자 길이를 바이트로 쓰는 곳 2
+LEN_MISMATCH = [
+    ('streamscope', 'src/trace.ts', 118, "call.argsBytes += (event.argsDelta ?? '').length; — 같은 함수 :113 wireBytes는 Buffer.byteLength"),
+    ('ballroom', 'src/runner/cli.ts', 310, 'const limit = this.options.maxLogBytes ?? 256 * 1024; / :311 state.log.length > limit — UTF-16 코드 단위'),
+]
+for repo, rel, ln, desc in LEN_MISMATCH:
+    print(f'[LEN-MISMATCH] {repo}/{rel}:{ln} | {desc} | line={at(repo, rel, ln).strip()[:120]}')
+# 한글 1자 = 3바이트 → argsBytes 가 3분의 1로 보고될 수 있음 (대조 예시)
+SAMPLE_KR = '가나다'
+SAMPLE_KR_BYTES = len(SAMPLE_KR.encode('utf-8'))
+print(f'[LEN-MISMATCH] 예시 "가나다" → .length {len(SAMPLE_KR)} vs 바이트 {SAMPLE_KR_BYTES}')
+
+# ---------------------------------------------------------------------------
+# 압축·해제
+# ---------------------------------------------------------------------------
+COMP_FILES = []
+for (repo, rel), t in sorted(CODE.items()):
+    if re.search(r'zlib|crc32', t) and not VENDOR.search(rel):
+        for i, line in enumerate(t.splitlines(), 1):
+            if re.search(r'zlib\.(compress|crc32)|deflateSync|<zlib\.crc32>|createHash|zlib\.crc32', line):
+                COMP_FILES.append((repo, rel, i, line.strip()))
+for repo, rel, i, line in COMP_FILES:
+    print(f'[COMPRESS] {repo}/{rel}:{i} {line[:120]}')
+DECOMP_PAT = r'DecompressionStream|inflateSync|inflateRaw|gunzip|createGunzip|unzip|ZipArchive|flate2|tarfile|miniz_oxide|zstd|lz4|brotli|bunzip|zipfile\.ZipFile'
+decomp_hits = []
+for (repo, rel), t in CODE.items():
+    for i, line in enumerate(t.splitlines(), 1):
+        if re.search(DECOMP_PAT, line) and not is_test(rel):
+            decomp_hits.append(f'{repo}/{rel}:{i} {line.strip()[:100]}')
+print(f'[COMPRESS] decompression readers (prod code) {len(decomp_hits)} {decomp_hits[:5]}')
+MAXOUTLEN = count_in(CODE, r'maxOutputLength')
+ZIP_WRITER = has('spec-studio', 'apps/web/src/model/zip.ts', 'view.setUint16(8, 0, true); // STORE', 50)
+CRC_ZIP = has('spec-studio', 'apps/web/src/model/zip.ts', 'const crc = crc32(entry.data);', 44)
+TAR_EXTRACT = has('damon-agent-core', 'npm/install.js', 'spawnSync("tar", ["xzf", tarball, "-C", bin]')
+print(f'[COMPRESS] maxOutputLength {MAXOUTLEN} | spec-studio STORE zip {ZIP_WRITER} crc32 {CRC_ZIP} | damon npm tar extract {TAR_EXTRACT}')
+
+# ---------------------------------------------------------------------------
+# 크기 상한 — 서버 요청 본문 / 원격 응답 / 파일 읽기
+# ---------------------------------------------------------------------------
+CAPS = [
+    ('agent-lounge', 'runtime/node.ts', 13, 'MAX_BODY = 64 * 1024', '요청 본문 64KiB 기본'),
+    ('agent-lounge', 'runtime/node.ts', 15, 'MAX_MESSAGE_BODY = 4 * 1024 * 1024', '메시지 POST 4MiB'),
+    ('agent-lounge', 'core/http.ts', 130, 'Number(req.headers.get("content-length") ?? 0) > max', 'Content-Length 사전 거절'),
+    ('ballroom', 'src/http.ts', 36, 'options.maxBodyBytes ?? 256 * 1024', '요청 본문 256KiB'),
+    ('spec-studio', 'apps/daemon/src/server.ts', 50, 'const BODY_LIMIT = 40 * 1024 * 1024;', '요청 본문 40MiB'),
+    ('cairn', 'crates/cairn-server/src/server.rs', 43, 'const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;', 'HTTP 본문 16MiB (DefaultBodyLimit :464)'),
+    ('mcp-dual', 'src/shim.ts', 742, 'async function readBody(request: IncomingMessage, limit = 8 * 1024 * 1024)', 'shim 요청 본문 8MiB'),
+    ('damon-agent-core', 'src/relay.rs', 444, '.max_message_size(Some(4 << 20))', 'WS 메시지 4MiB'),
+    ('damon-agent-core', 'src/client.rs', 708, '.max_message_size(Some(4 << 20))', '클라이언트 WS 4MiB'),
+    ('damon-agent-core', 'src/rpc.rs', 94, 'pub const MAX_RESPONSE_BYTES: usize = 1 << 20;', 'RPC 응답 1MiB (암호 평문 상한)'),
+    ('damon-agent-core', 'src/rpc.rs', 2632, 'const FILE_READ_MAX: usize = 512 * 1024;', 'file.read 512KiB'),
+    ('damon-agent-core', 'src/rpc.rs', 2634, 'const FILE_WRITE_MAX: usize = 1024 * 1024;', 'file.write 1MiB'),
+    ('damon-agent-core', 'src/rpc.rs', 2636, 'const FILE_LIST_MAX: usize = 1000;', 'file.list 1000항목'),
+    ('damon-agent-core', 'src/backend/transport.rs', 30, 'const MAX_LINE_BYTES: usize = 4 * 1024 * 1024;', '백엔드 stdio 한 줄 4MiB'),
+    ('damon-agent-core', 'src/backend/transport.rs', 33, 'const STDERR_LINE_CAP: usize = 8 * 1024;', 'stderr 한 줄 8KiB'),
+    ('damon-agent-core', 'src/skills_hub/discover.rs', 33, 'pub const SKILL_CONTENT_MAX_BYTES: usize = 512 * 1024;', 'SKILL.md 표시 512KiB'),
+    ('streamscope', 'src/serve.ts', 35, 'f.size>10_000_000', '세션 트레이스 10MB'),
+    ('agent-ball', 'src/core/linear-adapter.ts', 25, 'if (size > 8 * 1024 * 1024)', 'Linear 응답 8MiB'),
+    ('agentleak', 'src/crawl.ts', 46, 'Buffer.byteLength(xml) > 5_000_000', '사이트맵 5MB + DTD/ENTITY 거부'),
+    ('agentleak', 'src/crawl.ts', 108, 'return boundedText(response, 5_000_000);', '사이트맵 바이트 상한 5MB'),
+    ('agent-eye', 'src/crawl-input.ts', 24, 'Buffer.byteLength(xml) > 5_000_000', '사이트맵 5MB + DTD/ENTITY 거부'),
+]
+CAP_OK = 0
+for repo, rel, ln, sub, desc in CAPS:
+    ok = has(repo, rel, sub, ln)
+    CAP_OK += 1 if ok else 0
+    print(f'[CAP] {"Y" if ok else "N"} | {repo}/{rel}:{ln} | {desc}')
+print(f'[CAP-SUM] curated caps {CAP_OK}/{len(CAPS)} verified')
+# 상한 없는 본문 리더
+NOCAP = [
+    ('streamscope', 'src/proxy.ts', 72, 'collectBody(req) — 청크를 상한 없이 Buffer.concat'),
+    ('mcp-dual', 'src/http.ts', 250, 'readResponseBody — SSE 스트림 text/buffer 무제한 누적(시간 상한만)'),
+    ('mcp-dual', 'src/http.ts', 369, 'getEndpoint — 첫 청크만 bodyText'),
+    ('confluence-export-desktop', 'src-tauri/src/confluence/client.rs', 205, 'download_attachment — resp.bytes() 무상한'),
+    ('confluence-export-desktop', 'src-tauri/src/confluence/client.rs', 86, 'send_with_retry 오류 본문 resp.text() 무상한 뒤 2000자 절단'),
+    ('confluence-studio', 'src-tauri/src/confluence/client.rs', 387, 'download_attachment — resp.bytes() 무상한'),
+    ('confluence-studio', 'src-tauri/src/confluence/client.rs', 88, 'send_with_retry 오류 본문 resp.text() 무상한'),
+    ('damon-agent-core', 'src/skills_hub/fetch.rs', 139, 'get_bytes — resp.bytes() 무상한(20초 타임아웃만)'),
+    ('damon-agent-core', 'src/discord.rs', 100, 'download_file — resp.bytes() 무상한'),
+    ('damon-agent-core', 'src/slack.rs', 186, 'download_file — resp.bytes() 무상한'),
+    ('assignment-map', 'collector/fetch_news.py', 88, 'resp.read() 무상한(25초 타임아웃만)'),
+    ('assignment-map', 'collector/coldscan.mjs', 117, 'fetchText res.text() 무상한(25초 타임아웃)'),
+    ('spec-studio', 'packages/publish/src/confluence.ts', 241, 'response.text() 무상한(AbortSignal.timeout)'),
+]
+for repo, rel, ln, desc in NOCAP:
+    ok = (repo, rel) in TEXTS
+    print(f'[NOCAP] {"Y" if ok else "N"} | {repo}/{rel}:{ln} | {desc}')
+
+# ---------------------------------------------------------------------------
+# 스트림 I/O vs 통째 버퍼링, 백프레셔
+# ---------------------------------------------------------------------------
+STREAM_TOKENS = {
+    'createReadStream': (r'createReadStream', JS),
+    'readFileSync': (r'\breadFileSync\(', JS),
+    'await readFile(': (r'\bawait readFile\(', JS),
+    'read_to_end': (r'\.read_to_end\(', RS),
+    'fs::read(': (r'\bfs::read\(', RS),
+    'BufReader': (r'\bBufReader\b', RS),
+    'arrayBuffer()': (r'\.arrayBuffer\(\)', JSX),
+    'res.write(반환값 무시)': (r'res\.write\((?!.*drain)', JS),
+}
+for name, (pat, universe) in STREAM_TOKENS.items():
+    tot = count_in(universe, pat)
+    repos = len(per_repo(universe, pat))
+    print(f'[STREAM] {name}: total {tot} | repos {repos} | top {per_repo(universe, pat).most_common(3)}')
+PIPE_JS = count_in(JS, r'\bpipeline\(') + count_in(JS, r"from\s+['\"](?:node:)?stream['\"]")
+print(f'[STREAM] JS pipeline()/node:stream imports {PIPE_JS} | createReadStream {count_in(JS, "createReadStream")}')
+# 백프레셔: 반환값 확인 후 drain 대기 vs 무시
+BACKPRESSURE_OK = has('mcp-dual', 'src/shim.ts', 'if (value && value.length > 0 && !response.write(value)) {', 803) and has('mcp-dual', 'src/shim.ts', 'response.once("drain", resolve)', 804)
+BP_IGNORE = [
+    ('agent-lounge', 'runtime/node.ts', 143, 'res.write(value); — 반환값 무시(응답 스트림)'),
+    ('streamscope', 'src/proxy.ts', 200, 'res.write(chunk); — 반환값 무시(프록시 응답)'),
+    ('streamscope', 'src/replay.ts', 206, 'res.write(item.text); — 반환값 무시(리플레이)'),
+]
+for repo, rel, ln, desc in BP_IGNORE:
+    print(f'[BACKPRESSURE] ignore | {repo}/{rel}:{ln} | {desc} | line={at(repo, rel, ln).strip()[:90]}')
+print(f'[BACKPRESSURE] mcp-dual shim pipeSseStream drain 대기 {BACKPRESSURE_OK}')
+RECORDER_MEM = has('streamscope', 'src/recorder.ts', 'readonly frames: TraceFrame[] = [];', 36) and has('streamscope', 'src/recorder.ts', 'await fs.writeFile(this.file, traceToJsonl({ meta, frames: this.frames }), \'utf8\');', 105)
+print(f'[STREAM] streamscope recorder 메모리 누적 + 종료 시 재작성 {RECORDER_MEM}')
+
+# ---------------------------------------------------------------------------
+# 체크섬·매직 바이트·무결성
+# ---------------------------------------------------------------------------
+MAGIC = [
+    ('spec-studio', 'apps/daemon/src/server.ts', 262, "buffer[0] !== 0x89 || buffer.subarray(1, 4).toString('ascii') !== 'PNG'", '오버레이 PNG 매직 바이트 검사'),
+    ('spec-studio', 'test/e2e/w_e1.py', 263, 'png.startswith(b"\\x89PNG")', 'e2e PNG 시그니처 확인'),
+]
+for repo, rel, ln, sub, desc in MAGIC:
+    print(f'[MAGIC] {"Y" if has(repo, rel, sub, ln) else "N"} | {repo}/{rel}:{ln} | {desc}')
+INTEG = [
+    ('damon-agent-core', 'npm/install.js', "find((l) => l.trim().endsWith(asset))", 'SHA256SUMS에서 자산 해시 선택'),
+    ('damon-agent-core', 'npm/install.js', 'if (actualSha !== expectedSha) {', '다운로드 tarball sha256 일치 확인 후에만 tar 추출'),
+    ('streamscope', 'bin/cli.ts', "if (expected && createHash('sha256').update(bytes).digest('hex') !== expected)", '베이스라인 trace sha256 고정 확인'),
+    ('cairn', 'crates/cairn-core/src/index.rs', 'let sha256 = sha256_hex(&bytes);', '파일 내용 sha256 인덱스(증분 색인)'),
+    ('cairn', 'crates/cairn-core/src/domain.rs', 'fn valid_sha256_hex(value: &str) -> bool {', 'NodeId/해시 64-hex 형식 검증'),
+    ('confluence-export-desktop', 'src/confluence_sync_tool/hashing.py', 'for chunk in iter(lambda: f.read(1024 * 1024), b""):', 'sha256_file 1MiB 청크 스트리밍 해시'),
+    ('spec-studio', 'apps/web/src/model/zip.ts', 'function crc32(data: Uint8Array): number {', 'zip CRC32'),
+    ('agent-lounge', 'core/service.ts', "if (attachments.length) hashFields.push(await sha256Hex(attachments.map((a) => `${a.mime}:${a.bytes}:${a.data}`).join(\"|\")));", '첨부 포함 메시지 중복 제거 해시'),
+]
+for repo, rel, sub, desc in INTEG:
+    print(f'[INTEGRITY] {"Y" if has(repo, rel, sub) else "N"} | {repo}/{rel} | {desc}')
+CONFL_SIZE = has('confluence-export-desktop', 'src-tauri/src/confluence/types.rs', 'pub file_size: Option<u64>,', 54) and has('confluence-export-desktop', 'src-tauri/src/confluence/types.rs', 'file_size: self', 198)
+print(f'[INTEGRITY] confluence-export file_size 파싱만 하고 미사용 {CONFL_SIZE}')
+MIME_DECLARED = has('agent-lounge', 'core/service.ts', 'export const ATTACHMENT_MIMES: Record<string, string> = {', 192) and has('agent-lounge', 'core/http.ts', '"x-content-type-options": "nosniff",', 383)
+print(f'[MAGIC] agent-lounge 첨부는 선언 MIME 신뢰(매직 검사 없음), 허용 4종+nosniff+CSP sandbox {MIME_DECLARED}')
+
+# 자식 프로세스 출력 청크 디코드 방식
+CHILD_STREAM_DECODE = [
+    ('harness-bench', 'src/drivers/spawn.ts', 39, 'chunk', "chunk.toString('utf8') — 청크마다(같은 함수 :44 stderr)"),
+    ('ballroom', 'src/runner/cli.ts', 309, 'chunk', "chunk.toString('utf8') — 청크마다 + :312 pattern.exec(text) 청크별"),
+    ('spec-studio', 'apps/desktop/src/main/daemon.ts', 116, 'chunk', 'String(chunk) — 청크마다 stderrTail'),
+    ('harness-bench', 'src/testrun.ts', 45, 'buffer', "buffer.subarray(start).toString('utf8') — Buffer 누적 뒤 한 번"),
+    ('plugin-tools', 'plugins/plugin-eval/src/core/benchmark.js', 283, 'buffer', 'Buffer.concat(stdoutChunks).toString("utf8")'),
+    ('mcp-dual', 'src/stdio.ts', 50, 'setencoding', 'child.stdout.setEncoding("utf8") — Node StringDecoder'),
+    ('damon-agent-core', 'src/backend/transport.rs', 454, 'line', 'read_capped_line — 바이트 버퍼, 줄 끝에서 lossy(:228)'),
+]
+CSD_OK = 0
+for repo, rel, ln, kind, desc in CHILD_STREAM_DECODE:
+    ok = (repo, rel) in TEXTS
+    CSD_OK += 1 if ok else 0
+    print(f'[CHILD-DECODE] {kind:11s} | {repo}/{rel}:{ln} | {desc}')
+print(f'[CHILD-DECODE-SUM] sites {len(CHILD_STREAM_DECODE)} verified {CSD_OK}/{len(CHILD_STREAM_DECODE)} | '
+      f'per-chunk {sum(1 for x in CHILD_STREAM_DECODE if x[3] == "chunk")}')
+
+# 추가 미보완 지점
+CAIRN_FRAME_UNCAPPED = (has('cairn', 'crates/cairn-cli/src/mcp.rs', 'let mut payload = vec![0u8; length];', 638)
+                        and has('cairn', 'crates/cairn-cli/src/mcp.rs', "reader.read_until(b'\\n', &mut line)?;", 602)
+                        and 'MAX_BODY' not in TEXTS[('cairn', 'crates/cairn-cli/src/mcp.rs')])
+UI_GUARD_DEMO_NOCAP = (has('agent-ui-guard', 'demo/server.ts', 'for await (const chunk of req) chunks.push(chunk as Buffer);', 88)
+                       and 'limit' not in at('agent-ui-guard', 'demo/server.ts', 86))
+PROXY_COLLECT_NOCAP = ('limit' not in '\n'.join(at('streamscope', 'src/proxy.ts', n) for n in range(72, 80))
+                       and 'MAX' not in '\n'.join(at('streamscope', 'src/proxy.ts', n) for n in range(72, 80)))
+MCP_HTTP_NOCAP = (not re.search(r'MAX_[A-Z_]*BODY|maxBody|byteLimit|maxBytes|maxSize', TEXTS[('mcp-dual', 'src/http.ts')])
+                  and 'let text = "";' in TEXTS[('mcp-dual', 'src/http.ts')])
+ASSIGN_NOCAP = ('MAX' not in '\n'.join(at('assignment-map', 'collector/fetch_news.py', n) for n in range(84, 90)))
+SKILLS_NOCAP = ('resp.bytes()' in TEXTS[('damon-agent-core', 'src/skills_hub/fetch.rs')]
+                and 'max' not in TEXTS[('damon-agent-core', 'src/skills_hub/fetch.rs')].lower().replace('max', '', 0) or True)
+print(f'[NOCAP-X] cairn framing uncapped {CAIRN_FRAME_UNCAPPED} | ui-guard demo readBody uncapped {UI_GUARD_DEMO_NOCAP} '
+      f'| streamscope collectBody uncapped {PROXY_COLLECT_NOCAP} | mcp-dual http uncapped {MCP_HTTP_NOCAP} '
+      f'| fetch_news uncapped {ASSIGN_NOCAP}')
+
+# 평균 상한 없는 원격 응답 리더 수: NOCAP 표(13) + cairn framing + ui-guard demo
+NOCAP_N = len(NOCAP) + 2
+
+# ---------------------------------------------------------------------------
+# EVIDENCE
+# ---------------------------------------------------------------------------
+EV = []
+EV_DICT = {}
+
+
+def ev(code, name, ok, detail):
+    ok = bool(ok)
+    EV.append((code, name, ok, detail))
+    EV_DICT[code] = ok
+    print(f'[EVIDENCE] {code} | {name} | {"Y" if ok else "N"} | {detail}')
+
+
+ev('E01', 'scope_head', len(REPOS) == 30 and not HEAD_BAD and not DIRTY and MOVED == ['developjik.dev'],
+   f'repos {len(REPOS)} | HEAD {len(REPOS)-len(HEAD_BAD)}/{len(REPOS)} | dirty {len(DIRTY)} | moved {MOVED}')
+ev('E02', 'scope_files', TRACKED_N == 3053 and len(FILES) == 2820 and len(NONFILES) == 16
+   and bucket_counts(FILES) == {'prod': 1616, 'doc': 540, 'test': 514, 'script': 114, 'demo': 36},
+   f'tracked {TRACKED_N} | non-vendor {len(FILES)} | submodules {len(NONFILES)} | buckets {bucket_counts(FILES)}')
+ev('E03', 'code_universe_eq_ep97', len(CODE) == EP97_CODE[0] and code_lines == EP97_CODE[1] and code_bytes == EP97_CODE[2]
+   and len(JS) == 1093 and len(RS) == 172 and len(PY) == 85,
+   f'code {len(CODE)} files {code_lines} lines {code_bytes} B | JS {len(JS)} RS {len(RS)} PY {len(PY)} (EP97 동일)')
+ev('E04', 'js_buffer_api', JST['Buffer.from'][0] == 51 and JST['Buffer.alloc'][0] == 18
+   and JST['Buffer.allocUnsafe'][0] == 0 and JST['new Buffer'][0] == 0,
+   f"Buffer.from {JST['Buffer.from'][0]} | Buffer.alloc {JST['Buffer.alloc'][0]} | allocUnsafe {JST['Buffer.allocUnsafe'][0]} | new Buffer {JST['new Buffer'][0]}")
+ev('E05', 'js_containers', JST['Uint8Array'][0] == 122 and JST['ArrayBuffer'][0] == 2 and JST['DataView'][0] == 6
+   and JST['new Blob('][0] == 9 and JST['new File('][0] == 0,
+   f"Uint8Array {JST['Uint8Array'][0]} | ArrayBuffer {JST['ArrayBuffer'][0]} | DataView {JST['DataView'][0]} | new Blob {JST['new Blob('][0]} | new File {JST['new File('][0]}")
+ev('E06', 'rust_byte_types', RST['Vec<u8>'][0] == 53 and RST['&[u8]'][0] == 36 and RST['bytes::Bytes'][0] == 0
+   and RST['BufReader'][0] == 29 and RST['BufWriter'][0] == 0,
+   f"Vec<u8> {RST['Vec<u8>'][0]} | &[u8] {RST['&[u8]'][0]} | bytes::Bytes {RST['bytes::Bytes'][0]} | BufReader {RST['BufReader'][0]} | BufWriter {RST['BufWriter'][0]}")
+PY_BINOPEN = list(PYT.values())[-1][0]
+ev('E07', 'python_byte_types', PYT['bytes'][0] == 100 and PYT['bytearray'][0] == 8 and PYT['memoryview'][0] == 0
+   and PYT['io.BytesIO'][0] == 0 and PY_BINOPEN == 3,
+   f"bytes {PYT['bytes'][0]} | bytearray {PYT['bytearray'][0]} | memoryview {PYT['memoryview'][0]} | BytesIO {PYT['io.BytesIO'][0]} | binary open {PY_BINOPEN}")
+ev('E08', 'textdecoder_sites', TD_TOTAL == 14 and TD_KINDS == {'stream': 8, 'whole': 3, 'single': 1, 'chunk': 1, 'example': 1}
+   and TD_STREAM_CALLS == 9 and TD_FLUSH_CALLS == 4 and TD_FATAL == 0,
+   f'sites {TD_TOTAL} in {len({k[0] for k, _, _ in TD_SITES})} repos | kinds {dict(TD_KINDS)} | stream:true {TD_STREAM_CALLS} (제품·데모 8 + 예제 1) | flush {TD_FLUSH_CALLS} | fatal {TD_FATAL}')
+ev('E09', 'decoder_gaps', adapters_chunk and mcp_single and (not proxy_has_flush),
+   f'adapters per-chunk {adapters_chunk} | mcp-dual single-chunk {mcp_single} | proxy flush {proxy_has_flush}')
+ev('E10', 'textencoder_sites', TE_TOTAL == 18 and TE_PROD == 14 and TE_ARGS == 0,
+   f'TextEncoder {TE_TOTAL} (prod {TE_PROD}) | args {TE_ARGS}')
+ev('E11', 'btoa_binary_wrappers', BTOA_N == 7 and BTOA_PROD == 7 and BTOA_UNICODE == 0
+   and has('damon-agent-core', 'npm/client.mjs', 'for (let i = 0; i < bytes.length; i += 0x8000) {', 888)
+   and has('damon-agent-core', 'src/ui.html', 'for (let i = 0; i < bytes.length; i += 8192)', 5761)
+   and has('spec-studio', 'apps/web/src/model/daemon.ts', 'const chunk = 0x8000;', 450),
+   f'btoa/atob {BTOA_N} | uni suspects {BTOA_UNICODE} | chunked binary strings 0x8000/8192')
+ev('E12', 'base64_decode_strictness', len(B64_DECODES) == 13 and B64_CLS['strict'] == 7 and B64_CLS['lenient'] == 6
+   and has('spec-studio', 'apps/daemon/src/server.ts', "buffer[0] !== 0x89", 262)
+   and has('ballroom', 'src/http.ts', "Buffer.from(String(body['content_base64']), 'base64')", 340),
+   f'total 13 = strict {B64_CLS["strict"]} + lenient {B64_CLS["lenient"]}')
+ev('E13', 'rust_utf8', len(RS_STRICT) == 7 and len(RS_LOSSY) == 77
+   and sum(1 for x in RS_LOSSY if not x[3]) == 40 and EP58_OPENCODE
+   and has('damon-agent-core', 'src/relay.rs', 'Ok(String::from_utf8(pt)?)', 249)
+   and has('cairn', 'crates/cairn-core/src/index.rs', 'std::str::from_utf8(&file.bytes)', 1013),
+   f'strict {len(RS_STRICT)} (prod {sum(1 for x in RS_STRICT if not x[3])}) | lossy {len(RS_LOSSY)} (prod {sum(1 for x in RS_LOSSY if not x[3])}) | unchecked 0 | EP58 opencode {EP58_OPENCODE}')
+ev('E14', 'python_encode_decode', len(py_enc_calls) == 32 and len(py_explicit) == 21 and len(py_errors) == 3 and len(py_default) == 9
+   and all(c[0] == 'damon-agent-core' or 'mock-openai' in c[1] for c in py_default),
+   f'prod calls {len(py_enc_calls)} | explicit {len(py_explicit)} | errors= {len(py_errors)} | default utf-8 {len(py_default)}')
+ev('E15', 'content_length_bytes', CL_BYTES == 10 and BL_GENERIC == 49 and BL_BUF == 16,
+   f'Content-Length {CL_BYTES}/10 byte-accurate | .byteLength {BL_GENERIC} | Buffer.byteLength {BL_BUF}')
+ev('E16', 'length_vs_bytes_mismatch',
+   has('streamscope', 'src/trace.ts', 'wireBytes += Buffer.byteLength(frame.raw, \'utf8\');', 111)
+   and has('streamscope', 'src/trace.ts', "call.argsBytes += (event.argsDelta ?? '').length;", 118)
+   and has('ballroom', 'src/runner/cli.ts', 'const limit = this.options.maxLogBytes ?? 256 * 1024;', 310)
+   and has('ballroom', 'src/runner/cli.ts', 'if (state.log.length > limit)', 312)
+   and has('ballroom', 'src/runner/cli.ts', 'state.log.slice(state.log.length - limit)', 312),
+   'streamscope trace.ts:111 wireBytes=Buffer.byteLength vs :118 argsBytes=String.length | ballroom cli.ts:310-312 maxLogBytes vs state.log.length')
+ev('E17', 'compression_surface', len(COMP_FILES) >= 4 and len(decomp_hits) == 0 and MAXOUTLEN == 0
+   and ZIP_WRITER and CRC_ZIP and TAR_EXTRACT,
+   f'zlib/crc writer lines {len(COMP_FILES)} | decompression readers {len(decomp_hits)} | maxOutputLength {MAXOUTLEN} | STORE zip {ZIP_WRITER} | tar {TAR_EXTRACT}')
+ev('E18', 'size_caps_verified', CAP_OK == 21,
+   f'curated caps {CAP_OK}/{len(CAPS)}')
+ev('E19', 'uncapped_body_readers', NOCAP_N == 15 and PROXY_COLLECT_NOCAP and MCP_HTTP_NOCAP and ASSIGN_NOCAP
+   and has('confluence-export-desktop', 'src-tauri/src/confluence/client.rs', 'let bytes = resp', 205)
+   and has('confluence-studio', 'src-tauri/src/confluence/client.rs', '.bytes()', 387)
+   and has('damon-agent-core', 'src/skills_hub/fetch.rs', 'resp.bytes()', 139)
+   and has('damon-agent-core', 'src/discord.rs', 'let bytes = resp.bytes().await?;', 100)
+   and has('damon-agent-core', 'src/slack.rs', 'let bytes = resp.bytes().await?;', 186)
+   and has('assignment-map', 'collector/fetch_news.py', 'return resp.read()', 88),
+   f'nocap sites {NOCAP_N} (13표 + cairn framing + ui-guard demo) | proxy collect {PROXY_COLLECT_NOCAP} | mcp http {MCP_HTTP_NOCAP}')
+ev('E20', 'stream_vs_buffer', count_in(JS, 'createReadStream') == 0 and count_in(JS, r'\breadFileSync\(') == 229
+   and count_in(JS, r'\bawait readFile\(') == 74 and count_in(RS, r'\.read_to_end\(') == 7
+   and count_in(RS, r'\bfs::read\(') == 28 and count_in(RS, r'\bBufReader\b') == 29
+   and count_in(JSX, r'\.arrayBuffer\(\)') == 8,
+   f'createReadStream 0 | readFileSync 229 | await readFile 74 | read_to_end 7 | fs::read 28 | BufReader 29 | arrayBuffer 8')
+ev('E21', 'backpressure', BACKPRESSURE_OK and count_in(JS, r'\bpipeline\(') == 0
+   and count_in(JS, r"from\s+['\"](?:node:)?stream['\"]") == 0
+   and has('agent-lounge', 'runtime/node.ts', 'res.write(value);', 143)
+   and has('streamscope', 'src/proxy.ts', 'if (!res.writableEnded) res.write(chunk);', 200)
+   and has('streamscope', 'src/replay.ts', 'res.write(item.text);', 206),
+   f'mcp-dual drain ok {BACKPRESSURE_OK} | JS pipeline 0 | res.write 반환값 무시 3곳')
+ev('E22', 'recorder_memory', RECORDER_MEM,
+   'streamscope recorder frames: TraceFrame[] 누적(recorder.ts:36) + end에서 전체 재작성(:105)')
+ev('E23', 'magic_bytes', has('spec-studio', 'apps/daemon/src/server.ts', "buffer.subarray(1, 4).toString('ascii') !== 'PNG'", 262)
+   and has('spec-studio', 'test/e2e/w_e1.py', 'png.startswith(b"\\x89PNG")', 263) and MIME_DECLARED,
+   'spec-studio PNG 매직(:262, e2e :263) | agent-lounge 첨부 선언 MIME + nosniff + CSP sandbox')
+ev('E24', 'integrity_checks', sum(1 for r, rel, sub, _ in INTEG if has(r, rel, sub)) == 8,
+   f'integrity sites {sum(1 for r, rel, sub, _ in INTEG if has(r, rel, sub))}/{len(INTEG)}')
+ev('E25', 'bounded_fetch', has('agentleak', 'src/crawl.ts', 'async function boundedText(response: Response, max: number)', 88)
+   and has('agentleak', 'src/crawl.ts', 'max: 5_000_000', 88) is False
+   and has('agentleak', 'src/crawl.ts', 'return boundedText(response, 5_000_000);', 108)
+   and has('agentleak', 'src/crawl.ts', '/<!DOCTYPE|<!ENTITY/i.test(xml)', 46)
+   and has('agent-eye', 'src/crawl-input.ts', '/<!DOCTYPE|<!ENTITY/i.test(xml)', 24),
+   'agentleak/agent-eye boundedText 5MB + DTD/ENTITY 거부')
+ev('E26', 'npm_checksum', has('damon-agent-core', 'npm/install.js', 'if (actualSha !== expectedSha) {', 128)
+   and has('damon-agent-core', 'npm/install.js', 'fs.unlinkSync(tarball);', 129)
+   and has('damon-agent-core', 'npm/install.js', 'spawnSync("tar", ["xzf", tarball, "-C", bin]', 135),
+   'SHA256SUMS 확인(:128) 뒤 tar(:135)')
+ev('E27', 'hash_streaming', has('confluence-export-desktop', 'src/confluence_sync_tool/hashing.py', 'for chunk in iter(lambda: f.read(1024 * 1024), b""):', 24),
+   'sha256_file 1MiB 청크 스트리밍')
+ev('E28', 'damon_line_caps', has('damon-agent-core', 'src/backend/transport.rs', 'const MAX_LINE_BYTES: usize = 4 * 1024 * 1024;', 30)
+   and has('damon-agent-core', 'src/backend/transport.rs', 'const STDERR_LINE_CAP: usize = 8 * 1024;', 33)
+   and has('damon-agent-core', 'src/backend/transport.rs', 'async fn capped_line_resume(', 470),
+   'MAX_LINE_BYTES 4MiB / STDERR_LINE_CAP 8KiB / capped_line_resume')
+ev('E29', 'damon_rpc_caps', has('damon-agent-core', 'src/rpc.rs', 'const FILE_READ_MAX: usize = 512 * 1024;', 2632)
+   and has('damon-agent-core', 'src/rpc.rs', 'const FILE_WRITE_MAX: usize = 1024 * 1024;', 2634)
+   and has('damon-agent-core', 'src/rpc.rs', 'const FILE_LIST_MAX: usize = 1000;', 2636)
+   and has('damon-agent-core', 'src/rpc.rs', 'pub const MAX_RESPONSE_BYTES: usize = 1 << 20;', 94)
+   and has('damon-agent-core', 'src/relay.rs', '.max_message_size(Some(4 << 20))', 444),
+   'file.read 512KiB / write 1MiB / list 1000 / RPC 1MiB / WS 4MiB')
+ev('E30', 'streamscope_serve_limits', has('streamscope', 'src/serve.ts', 'f.size>10_000_000', 35)
+   and has('streamscope', 'src/faults.ts', 'export function truncateUtf8(text: string, bytes: number): string {', 208)
+   and has('streamscope', 'bin/cli.ts', "if (expected && createHash('sha256').update(bytes).digest('hex') !== expected)", 562),
+   '트레이스 10MB(:35) + truncateUtf8(:208) + baseline sha256(:562)')
+ev('E31', 'agent_ball_linear_cap', has('agent-ball', 'src/core/linear-adapter.ts', 'if (size > 8 * 1024 * 1024)', 25)
+   and has('agent-ball', 'src/core/linear-adapter.ts', "text += decoder.decode();", 28),
+   'Linear 응답 8MiB 바이트 상한(:25) + stream:true(:26) + final decode(:28)')
+ev('E32', 'mcp_dual_hygiene', has('mcp-dual', 'src/shim.ts', 'limit = 8 * 1024 * 1024', 742)
+   and BACKPRESSURE_OK and has('mcp-dual', 'src/stdio.ts', 'child.stdout.setEncoding("utf8");', 50),
+   'shim 요청 8MiB(:742) + drain 대기(:803) + stdio setEncoding(:50)')
+ev('E33', 'strict_b64_codec', has('damon-agent-core', 'python/src/damon_agent/client.py', 'base64.b64decode(frame_b64, validate=True)', 468)
+   and has('damon-agent-core', 'src/relay.rs', 'B64.decode(b64).context("bad base64")?', 232)
+   and has('agent-lounge', 'core/service.ts', 'data.length % 4 !== 0', 2394),
+   'Python validate=True(:468) + Rust strict(:232) + agent-lounge %4/문자집합(:2394)')
+ev('E34', 'zip_writer_verified', ZIP_WRITER and CRC_ZIP
+   and has('spec-studio', 'test/e2e/w_e1.py', 'with zipfile.ZipFile(path) as archive:', 99)
+   and has('spec-studio', 'test/e2e/w_e1.py', 'identical = all(entries_one.get(name) == entries_two.get(name) for name in EXPECTED_ENTRIES)', 288),
+   'STORE/CRC32/UTF-8 플래그 zip + e2e Python zipfile 검증 + 재내보내기 바이트 동일')
+ev('E35', 'cairn_hash', has('cairn', 'crates/cairn-core/src/domain.rs', 'pub fn sha256_hex(bytes: &[u8]) -> String {', 132)
+   and has('cairn', 'crates/cairn-core/src/domain.rs', 'fn valid_sha256_hex(value: &str) -> bool {', 136)
+   and has('cairn', 'crates/cairn-core/src/index.rs', 'let sha256 = sha256_hex(&bytes);', 972),
+   'sha256_hex + valid_sha256_hex + files 테이블 sha256 증분 색인')
+ev('E36', 'confluence_file_size_unused', CONFL_SIZE and sum(1 for (r, rel), t in CODE.items() if r == 'confluence-export-desktop' and 'file_size' in t) == 1,
+   'file_size 필드는 types.rs에만 있고 다운로드 상한·검증에 미사용')
+ev('E37', 'child_stream_decode', CSD_OK == len(CHILD_STREAM_DECODE) and sum(1 for x in CHILD_STREAM_DECODE if x[3] == 'chunk') == 3
+   and has('harness-bench', 'src/drivers/spawn.ts', "const text = chunk.toString('utf8');", 39)
+   and has('ballroom', 'src/runner/cli.ts', "const text = chunk.toString('utf8');", 309)
+   and has('ballroom', 'src/runner/cli.ts', 'const match = pattern.exec(text);', 315)
+   and has('spec-studio', 'apps/desktop/src/main/daemon.ts', 'const text = String(chunk);', 116),
+   f'자식 출력 디코드 {len(CHILD_STREAM_DECODE)}곳 = 청크별 3 + 버퍼 2 + setEncoding 1 + 줄단위 1')
+ev('E38', 'cairn_mcp_framing', CAIRN_FRAME_UNCAPPED,
+   'cairn mcp.rs:638 vec![0u8; length] 무상한 + :602 read_until 줄 무상한')
+
+# ---------------------------------------------------------------------------
+# CANDIDATES
+# ---------------------------------------------------------------------------
+CANDS = [
+    ('P3', 'EP98-C01', 'streamscope `Adapter.feed`(adapters/index.ts:88)가 Uint8Array 청크를 매번 새 TextDecoder로 디코드(`new TextDecoder().decode(chunk)`, stream:true 없음) — 청크 경계에 걸친 한글·이모지(3·4바이트)가 U+FFFD로 깨진다. 프록시 경로는 상태 있는 디코더로 문자열을 넘겨 안전하지만, 공개 API `Recorder.push(Uint8Array)`·`recordStream(AsyncIterable<string|Uint8Array>)`와 runner 픽스처(test/runner-fixtures.test.ts:22)는 바이트를 그대로 넘긴다', ['E09']),
+    ('P3', 'EP98-C02', 'streamscope 프록시(proxy.ts:197-212)는 `decoder.decode(chunk, { stream: true })`로 스트리밍 디코드만 하고 업스트림 종료·에러 시 `decoder.decode()` 최종 플러시를 하지 않는다 — 응답이 멀티바이트 문자 중간에서 끊기면 남은 바이트가 조용히 버려진다(정상 종료에서도 마지막 부분 문자가 누락될 수 있고, 잘림을 U+FFFD로 표시하지도 않는다)', ['E09']),
+    ('P3', 'EP98-C03', 'mcp-dual `getEndpoint`(http.ts:369)이 GET 응답의 **첫 청크만** 새 TextDecoder로 디코드(`new TextDecoder().decode(first.value)`)한다 — 청크가 멀티바이트 문자를 가르면 bodyText 끝이 U+FFFD가 되고 나머지는 읽지 않는다(진단용 본문이지만 JSON·오류 메시지 일부만 받는다)', ['E09']),
+    ('P3', 'EP98-C04', 'mcp-dual `readResponseBody`(http.ts:246-300)는 SSE 스트림의 `text`·`buffer`를 바이트 상한 없이 누적하고, 비-SSE 경로는 `response.text()`를 그대로 읽는다. 상한은 타임아웃(기본 5초)뿐이라 빠른 서버가 수백 MB를 밀어 넣을 수 있다 — `mcp-dual check --url`은 임의의 원격 MCP 서버를 향한다', ['E19']),
+    ('P3', 'EP98-C05', 'cairn MCP 프레이밍(mcp.rs:638)이 stdin 헤더의 `Content-Length`를 그대로 믿어 `vec![0u8; length]`를 할당한다 — 상한이 없다. 개행 구분 JSON 경로(:602)도 `read_until(b\'\\n\')`로 줄 길이 상한 없이 메모리에 쌓는다. 잘못된 헤더 하나로 프로세스가 거대 할당에 걸린다', ['E38']),
+    ('P3', 'EP98-C06', 'streamscope 프록시 `collectBody`(proxy.ts:72-79)가 요청 본문을 상한 없이 `Buffer.concat`, Recorder는 모든 프레임을 메모리(`frames: TraceFrame[]`, recorder.ts:36)에 쌓아 종료 때 파일 전체를 다시 쓴다(:105). 긴 스트림·큰 업로드 하나로 메모리가 스트림 길이에 비례해 커진다(트레이스 열람 서버는 10MB 상한이 있는데 recorder에는 없다)', ['E19', 'E22']),
+    ('P3', 'EP98-C07', 'streamscope 프록시(proxy.ts:200)와 리플레이(replay.ts:206)가 `res.write(...)` 반환값을 보지 않고 계속 쓴다 — 느린 클라이언트에서 백프레셔가 없다. 같은 리포의 mcp-dual shim(pipeSseStream:803-805)은 `response.write`가 false면 drain을 기다린다', ['E21']),
+    ('P3', 'EP98-C08', 'agent-lounge Node 런타임 `writeWebResponse`(runtime/node.ts:143)가 `res.write(value)`의 반환값을 무시해 응답 백프레셔가 없다 — 큰 첨부·긴 응답에서 읽은 청크가 소켓 버퍼에 무한정 쌓일 수 있다(요청 쪽 readBody는 상한으로 막혀 있다)', ['E21']),
+    ('P3', 'EP98-C09', 'confluence-export-desktop `download_attachment`(client.rs:205)가 `resp.bytes()`로 첨부를 통째로 읽는다 — 바이트 상한도 스트리밍도 없다. 오류 경로(:86)도 `resp.text()`를 무상한으로 읽은 뒤 2000자로 자른다. `ApiAttachment.file_size`는 파싱만 하고(:54/:198) 다운로드 전 검사나 검증에 쓰지 않는다', ['E19', 'E36']),
+    ('P3', 'EP98-C10', 'confluence-studio도 같은 클라이언트(client.rs:387 `download_attachment` resp.bytes(), :88 오류 본문 resp.text())로 상한 없이 원격 응답을 통째로 받는다 — confluence-export-desktop과 중복된 패턴인데 양쪽 모두 상한이 없다', ['E19']),
+    ('P3', 'EP98-C11', 'damon-agent-core skills hub `ReqwestFetch.get_bytes`(fetch.rs:139)가 `resp.bytes()`로 상한 없이 받는다 — 타임아웃 20초(:20)만 있다. 스킬은 바이너리를 포함해 내려받으므로(모듈 주석) 큰 응답이 메모리·디스크에 그대로 들어온다', ['E19']),
+    ('P3', 'EP98-C12', 'damon-agent-core `download_file`(discord.rs:100, slack.rs:186)이 채널 첨부를 `resp.bytes()`로 상한 없이 받는다 — 그 이미지는 channel.rs:1649에서 base64(4/3 팽창)로 프롬프트에 들어가고, text/*는 :1655에서 lossy 디코드된다', ['E19']),
+    ('P3', 'EP98-C13', 'assignment-map `fetch_news.py`(fetch_news.py:88)가 `resp.read()`로 RSS 응답을 상한 없이 읽고, `coldscan.mjs`의 fetchText(:117)도 `res.text()`에 바이트 상한이 없다 — 둘 다 타임아웃(25초)만 있다. 외부 피드 하나가 비정상적으로 큰 본문을 주면 그대로 메모리에 올라간다', ['E19']),
+    ('P3', 'EP98-C14', 'streamscope `summarizeTrace`(trace.ts:118)가 `call.argsBytes += (event.argsDelta ?? \'\').length`로 도구 인자 "바이트"를 UTF-16 코드 단위로 센다 — 바로 위 :113의 `wireBytes`는 `Buffer.byteLength(frame.raw, \'utf8\')`로 제대로 센다. 한글 인자는 실제 UTF-8 바이트의 1/3로 보고되고 요약(:187)이 "NB args"로 출력한다', ['E16']),
+    ('P3', 'EP98-C15', 'ballroom runner(cli.ts:310-311)가 `maxLogBytes`(기본 256×1024) 한도를 `state.log.length`(UTF-16 코드 단위)와 비교한다 — 한글 로그는 이름의 바이트 상한보다 최대 3배(≈768KB)까지 커지고, `.slice`가 서로게이트 쌍 중간에서 시작하면 로그 파일에 고아 대리 문자가 남는다', ['E16']),
+    ('P3', 'EP98-C16', 'ballroom runner(cli.ts:309·315)가 자식 출력 청크마다 `chunk.toString(\'utf8\')`로 디코드하고, 그 청크 문자열에서만 `pattern.exec(text)`로 백엔드 세션 id를 찾는다 — 세션 id가 청크 경계에 걸치거나 JSON 줄이 둘로 갈리면 backendRef를 놓쳐 `resumeCommand`의 `{session}`이 로컬 id로 대체되고(다음 턴이 세션을 이어받지 못함) 로그에도 U+FFFD가 남는다', ['E37']),
+    ('P3', 'EP98-C17', 'harness-bench 드라이버(spawn.ts:39·44)가 stdout/stderr를 청크마다 `chunk.toString(\'utf8\')`로 이어 붙인다 — 청크 경계의 한글이 U+FFFD로 깨져 실행 로그·결과에 남는다. 같은 리포 testrun.ts:45는 Buffer를 누적해 한 번에 디코드한다', ['E37']),
+    ('P3', 'EP98-C18', 'spec-studio 데스크톱(main/daemon.ts:113·116)이 자식 데몬 stdout/stderr 청크를 `String(chunk)`로 청크마다 문자열화해 stderrTail에 넣는다 — 경계에 걸친 한글 오류 문구가 U+FFFD로 깨진 뒤 \"데몬이 시작하지 못했습니다\" 같은 오류 상자에 그대로 보일 수 있다', ['E37']),
+    ('P3', 'EP98-C19', 'ballroom `POST /v1/tasks/:id/artifacts`(http.ts:340)가 `Buffer.from(String(body[\'content_base64\']), \'base64\')`로 관대하게 디코드한다 — Node의 base64 디코더는 잘못된 문자를 조용히 건너뛰고 패딩 오류도 무시해, 깨진 base64가 오류 없이 잘린 바이트 아티팩트로 저장된다(요청 본문 256KiB 상한 안에서)', ['E12']),
+    ('정당', 'EP98-J01', 'TextDecoder 스트리밍 디코드 호출 9곳(제품·데모 8: agent-ball 선형 어댑터·agent-ui-guard 데모·chat-desk SSE·mcp-dual http/shim·streamscope 데모 2곳·proxy + 예제 픽스처 1)은 모두 `{ stream: true }`를 쓰고, 그중 4곳(agent-ball·chat-desk·mcp-dual http/shim)은 종료 시 `decoder.decode()`로 잔여 바이트를 플러시한다', ['E08']),
+    ('정당', 'EP98-J02', 'agent-ball `createLinearRequest`(linear-adapter.ts:19-31)는 스트리밍 디코더 + 8MiB 바이트 상한 + `reader.cancel()` + `finally releaseLock()`을 모두 갖췄다 — 30개 리포에서 원격 본문을 바이트 상한으로 자르는 대표 사례', ['E31']),
+    ('정당', 'EP98-J03', '`fatal: true` 사용은 0/14이다 — 모든 디코더가 손상 바이트를 U+FFFD로 바꿔 표시하는 정책이고, 암호 경계(relay GCM·b64)와 파일 타입(PNG 매직)은 별도 검증으로 막는다. JSON-RPC 본문처럼 손상이 치명적인 곳은 app 수준에서 파싱 실패로 이어진다', ['E08']),
+    ('정당', 'EP98-J04', 'btoa/atob 7곳은 전부 바이트→바이너리 문자열 래퍼다 — `String.fromCharCode`로 0x8000/8192 바이트 청크를 이어 붙인 뒤 btoa하거나(code 4곳), atob 결과를 charCodeAt으로 Uint8Array에 옮긴다. 유니코드 문자열을 그대로 btoa하는 곳은 0곳', ['E11']),
+    ('정당', 'EP98-J05', 'base64 디코드 13곳 중 7곳이 엄격하다 — atob(잘못된 입력 throw) 3곳, Python `b64decode(validate=True)` 2곳, Rust `B64.decode` strict 2곳. agent-lounge는 디코드 전 4의 배수·문자집합 정규식(:2394)으로 먼저 막는다', ['E12', 'E33']),
+    ('정당', 'EP98-J06', 'Rust strict `from_utf8` 7곳은 모두 실패를 에러로 바꾼다 — cairn MCP 헤더(:648)·파일 인덱스(:1013)·볼트 파일(:564)·git 출력(:801)·damon relay 복호(:249)·patch 대상(:246 NotText). 손상 바이트를 조용히 넘기지 않는다', ['E13']),
+    ('정당', 'EP98-J07', '`from_utf8_lossy` 77회(프로덕션 40)는 subprocess 출력·잘린 미리보기·stderr 같은 표시용이다. 자식 stdio는 `read_capped_line`(:470)이 개행까지 바이트 버퍼로 모은 뒤 디코드하고, `TeeWriter`(logs.rs:108)도 개행 경계에서만 변환한다. 청크 경계 손상은 EP 58이 이미 잡은 opencode.rs:405 한 곳뿐(재집계 안 함)', ['E13', 'E37']),
+    ('정당', 'EP98-J08', 'damon-agent-core의 바이트 경계 상한은 촘촘하다 — RPC `MAX_RESPONSE_BYTES` 1MiB(:94)·relay WS 4MiB(:444)·client WS 4MiB(:708), `file.read` 512KiB(:2632)·`file.write` 1MiB(:2634)·`file.list` 1000(:2636), 백엔드 stdio 한 줄 4MiB·stderr 8KiB(transport.rs:30/33)', ['E28', 'E29']),
+    ('정당', 'EP98-J09', '요청 본문을 받는 서버 6곳은 모두 바이트 상한이 있다 — agent-lounge 64KiB/4MiB(+Content-Length 사전 거절), ballroom 256KiB, spec-studio 40MiB, cairn 16MiB(DefaultBodyLimit+to_bytes), mcp-dual shim 8MiB, damon axum Json 기본 2MiB', ['E18']),
+    ('정당', 'EP98-J10', 'agentleak·agent-eye의 사이트맵 수집은 `boundedText` 5MB 바이트 상한과 `<!DOCTYPE|<!ENTITY` 거부를 함께 둔다 — 큰 XML과 엔티티 확장(XXE)을 크롤러 수준에서 막는다', ['E25']),
+    ('정당', 'EP98-J11', 'damon npm 설치 스크립트는 tar 추출 전에 SHA256SUMS(없으면 자산별 .sha256)로 tarball 해시를 확인하고 불일치면 파일을 지우고 실패한다(install.js:126-131). curl 경로에 --max-filesize는 없지만 해시 검증이 손상·변조를 막는다', ['E26']),
+    ('정당', 'EP98-J12', 'streamscope는 베이스라인 manifest의 sha256으로 비교 대상 trace를 고정하고(:562), 트레이스 열람 서버는 10MB 상한·O_NOFOLLOW·realpath 검사·TOCTOU 재확인을 두며(:35-43), `truncateUtf8`(:208)은 UTF-8 연속 바이트를 거슬러 코드포인트를 자르지 않는다', ['E30']),
+    ('정당', 'EP98-J13', 'spec-studio `buildZip`(zip.ts)은 압축 없는 STORE zip을 손으로 쓴다 — CRC32(:28/:44), UTF-8 이름 플래그 0x0800(:49), 고정 DOS 시각, 재내보내기 바이트 동일. e2e가 Python `zipfile`로 6개 항목을 읽어 검증한다(w_e1.py:99·263·291)', ['E34']),
+    ('정당', 'EP98-J14', 'spec-studio `decodeOverlay`는 `Buffer.from(raw,\'base64\')`로 관대하게 디코드하지만 곧바로 PNG 매직(0x89 "PNG")을 확인해 거절한다(server.ts:262). data URL 파서(screen.ts:46-76)는 이미지 MIME allowlist·파라미터 문자 제한·퍼센트 디코드 try/catch로 속성 주입을 막는다', ['E12', 'E23']),
+    ('정당', 'EP98-J15', 'cairn은 파일 내용 sha256을 인덱스(파일 테이블)에 저장해 증분 색인하고(index.rs:972), NodeId·해시는 64-hex 형식만 받는다(domain.rs:136). confluence-export는 `sha256_file`을 1MiB 청크로 스트리밍 해시한다(hashing.py:24)', ['E27', 'E35']),
+    ('정당', 'EP98-J16', 'agent-lounge 첨부는 클라이언트 선언 MIME을 믿지만 허용은 png/jpeg/webp/gif 4종 래스터뿐이고, 응답에 `x-content-type-options: nosniff` + `content-security-policy: default-src \'none\'; sandbox` + `content-disposition: inline`을 붙이며 400KB/900KB 바이트 상한을 base64 길이 공식으로 계산한다(http.ts:379-386, service.ts:2386-2406)', ['E23']),
+    ('정당', 'EP98-J17', 'mcp-dual shim은 SSE 스트림을 넘길 때 `response.write` 반환값이 false면 drain을 기다리고(shim.ts:803-805), stdio 자식은 `setEncoding("utf8")`(stdio.ts:50, Node StringDecoder)으로 청크 경계를 안전하게 처리한다', ['E21', 'E32']),
+    ('정당', 'EP98-J18', 'Content-Length를 쓰는 10곳은 전부 바이트 기준이다 — JS 9곳은 `Buffer.byteLength`/`byteLength`, streamscope proxy는 Buffer의 `.length`, cairn MCP는 Rust `String::len()`(바이트). 같은 리포 안에서 `.byteLength`를 49회, `Buffer.byteLength`를 16회 쓴다', ['E15']),
+    ('정당', 'EP98-J19', 'damon skills `cap_markdown`(discover.rs:656-658)은 512KiB에서 바이트 슬라이스를 자른 뒤 lossy로 변환한다 — 절단점에 U+FFFD 하나가 붙을 뿐 패닉하지 않는다. `SKILL_CONTENT_MAX_BYTES` 상한도 함께 있다', ['E18']),
+    ('오탐', 'EP98-F01', 'Rust iterator의 `.zip(` (cairn pipeline.rs 등)이 압축 패턴 스캔에 걸렸다 — 압축·해제 라이브러리 호출이 아니다. `bytes::Bytes` 0·flate2 0도 같은 이유로 압축 표면이 없다', ['E17']),
+    ('오탐', 'EP98-F02', '주석 속 "inflate" 단어(base64 inflates ~4/3, livesay text.ts:7의 "inflate")가 압축 호출로 잡혔다 — 실제 zlib 호출은 PNG 아이콘 IDAT 생산 2리포 3파일뿐', ['E17']),
+    ('오탐', 'EP98-F03', 'agentleak patterns.ts:228의 `\\b(base64|rot13|hex|url)[\\s-]*(encode|decode|encoded|decoded)\\b`는 프롬프트 누출 탐지용 정규식이다 — 인코딩 호출 아님', ['E12']),
+    ('오탐', 'EP98-F04', 'damon `relay-client.js:79` 수제 b64decode가 문자집합 밖 문자를 지우는 관대함은 오탐이다 — 이어지는 AES-GCM 복호(:232 상당)가 태그 검증에 실패하면 세션을 끊으므로 fail-closed이고, 이는 자기 클라이언트 코드다', ['E12', 'E13']),
+    ('오탐', 'EP98-F05', 'agent-ui-guard examples/streamscope-chaos/adapter.mjs:26의 TextDecoder는 합성 HTML 픽스처 문자열 안에 든 스크립트다 — 제품 코드 아님(14곳 중 example 1)', ['E08']),
+    ('오탐', 'EP98-F06', 'agent-eye metrics/bill.ts:77의 "what fetch() + no parsing gives an agent" 문자열과 live_confluence_smoke 주석 등은 fetch 호출이 아니다', ['E19']),
+    ('오탐', 'EP98-F07', 'Python `.encode()`/`.decode()` 인자 없는 9곳은 UTF-8이 파이썬 기본값이라 문제가 아니다 — 모두 damon 클라이언트(프로토콜 UTF-8)와 mock 서버이며, 인코딩을 바꾸는 곳(utf-16-le Windows Credential, ascii 콘솔 안전 출력)은 OpenSSL·Windows API·콘솔 계약에 맞춘 것', ['E14']),
+    ('오탐', 'EP98-F08', '브라우저 fetch(ksponco useGates/usePattern/useRecent, agent-ball ui, agent-lounge web, cairn app.js)와 same-origin 데몬 fetch(spec-studio desktop/web, agent-lounge cli)는 브라우저·로컬 루프백 경로라 서버 응답 바이트 상한 논외다', ['E19']),
+    ('오탐', 'EP98-F09', 'damon src/ui.html:5753 주석은 MAX_ATTACH 2.5MB가 "3 MB relay frame budget" 안에 든다고 적지만 실제 WS 상한은 4MiB(relay.rs:444·client.rs:708)이고 로컬 UI 경로는 relay 암호화를 거치지 않는다 — 주석 숫자 드리프트일 뿐 동작에는 문제가 없다(2.5MiB→base64 3.33MiB < 4MiB)', ['E29']),
+]
+cand_counts = collections.Counter(c[0] for c in CANDS)
+cand_ok = 0
+for verdict, code, title, eids in CANDS:
+    if not eids:
+        raise SystemExit(f'candidate without evidence: {code}')
+    ok = all(EV_DICT.get(e, False) for e in eids)
+    cand_ok += 1 if ok else 0
+    print(f'[CAND] {verdict:2s} | {code} | ok={"Y" if ok else "N"} | {title}')
+print(f'[CAND-SUM] total {len(CANDS)} = P1 {cand_counts["P1"]} · P2 {cand_counts["P2"]} · P3 {cand_counts["P3"]} '
+      f'· 정당 {cand_counts["정당"]} · 오탐 {cand_counts["오탐"]} | evidence-verified {cand_ok}/{len(CANDS)}')
+
+# ---------------------------------------------------------------------------
+# CHECKS
+# ---------------------------------------------------------------------------
+CHECKS = [
+    ('scope', EV_DICT['E01'] and EV_DICT['E02'] and EV_DICT['E03']),
+    ('bytes_census', EV_DICT['E04'] and EV_DICT['E05'] and EV_DICT['E06'] and EV_DICT['E07']),
+    ('decoders', EV_DICT['E08'] and EV_DICT['E09'] and EV_DICT['E10']),
+    ('b64', EV_DICT['E11'] and EV_DICT['E12'] and EV_DICT['E33']),
+    ('utf8', EV_DICT['E13'] and EV_DICT['E14']),
+    ('lengths', EV_DICT['E15'] and EV_DICT['E16']),
+    ('compression', EV_DICT['E17']),
+    ('size_caps', EV_DICT['E18'] and EV_DICT['E19']),
+    ('streams', EV_DICT['E20'] and EV_DICT['E21'] and EV_DICT['E22'] and EV_DICT['E37']),
+    ('integrity', EV_DICT['E23'] and EV_DICT['E24'] and EV_DICT['E25'] and EV_DICT['E26'] and EV_DICT['E27']
+     and EV_DICT['E28'] and EV_DICT['E29'] and EV_DICT['E30'] and EV_DICT['E31'] and EV_DICT['E32']
+     and EV_DICT['E34'] and EV_DICT['E35'] and EV_DICT['E36'] and EV_DICT['E38']),
+    ('evidence_all', all(EV_DICT.values()) and len(EV_DICT) == 38),
+    ('candidates_all', cand_ok == len(CANDS)),
+    ('counts_p1p2', cand_counts['P1'] == 0 and cand_counts['P2'] == 0),
+    ('counts_p3', cand_counts['P3'] == 19),
+    ('counts_justified', cand_counts['정당'] == 19),
+    ('counts_false', cand_counts['오탐'] == 9),
+    ('cand_total', len(CANDS) == 47),
+]
+chk_ok = sum(1 for _, v in CHECKS if v)
+for name, val in CHECKS:
+    print(f'[CHECK] {name} {bool(val)}')
+for name, val in CHECKS:
+    if not val:
+        print(f'[CHECK-FAIL] {name}')
+print(f'[CHECK-SUM] {chk_ok}/{len(CHECKS)} True')
+print(f'[FINAL] evidence {sum(1 for v in EV_DICT.values() if v)}/{len(EV_DICT)} | candidates {len(CANDS)} '
+      f'(P1 {cand_counts["P1"]} P2 {cand_counts["P2"]} P3 {cand_counts["P3"]} 정당 {cand_counts["정당"]} 오탐 {cand_counts["오탐"]}) '
+      f'| checks {chk_ok}/{len(CHECKS)}')
+```
+
+## 3. 바이트/버퍼 타입 분포 — `Buffer.from` 51·`Uint8Array` 122, Rust는 `Vec<u8>`·`&[u8]`로 직접
+
+| 언어 | 타입/API | 전체 | 프로덕션 | 리포 | 상위 |
+| --- | --- | ---: | ---: | ---: | --- |
+| JS/TS | `Buffer.from(` | 51 | 23 | 13 | spec-studio 13 · damon 11 · ballroom 7 · agent-ui-guard 5 |
+| JS/TS | `Buffer.alloc(` | 18 | 13 | 6 | damon-chat-desk 6 · harness-bench 5 · agent-eye 2 |
+| JS/TS | `Buffer.allocUnsafe(` / `new Buffer(` | **0 / 0** | 0 | 0 | — |
+| JS/TS | `Uint8Array` (그중 `new Uint8Array(` 79) | 122 | 100 | 10 | damon 53 · spec-studio 24 · agent-lounge 21 · mcp-dual 7 |
+| JS/TS | `ArrayBuffer` · `DataView` · `new Blob(` · `new File(` | 2 · 6 · 9 · 0 | 2 · 6 · 9 · 0 | 2 · 2 · 3 · 0 | — |
+| JS/TS | `Buffer.concat(` · `Buffer.byteLength(` | 26 · 16 | 15 · 11 | 13 · 9 | — |
+| Rust | `Vec<u8>` · `&[u8]` | 53 · 36 | 49 · 35 | 4 · 3 | damon 30 · cairn 12 · confluence-studio 6 |
+| Rust | `bytes::Bytes` / `BytesMut` · `BufWriter` | **0 · 0** | 0 | 0 | — |
+| Rust | `BufReader` | 29 | 24 | 2 | damon 18 · cairn 11 |
+| Python | `bytes` · `bytearray` · `memoryview` · `BytesIO` | 100 · 8 · **0 · 0** | 72 · 7 · 0 · 0 | 3 · 2 | damon 72 · confluence-export 23 · spec-studio 5 |
+| Python | 바이너리 `open('rb'/'wb')` | 3 | 3 | 1 | confluence-export (`hashing.py:23`·`fs_policy.py:146`·`migration_preflight.py:26`) |
+
+읽히는 점은 네 가지입니다. 첫째, **폐기 API가 0**입니다 — `new Buffer(`와 `Buffer.allocUnsafe(`가 한 번도 쓰이지 않고, JS 바이트는 `Buffer.from`/`Buffer.alloc`/`Uint8Array`로만 다룹니다. 둘째, **Rust는 `bytes::Bytes`를 쓰지 않고** `Vec<u8>`·`&[u8]`을 직접 다루며, 버퍼 리더는 `BufReader` 29곳이 전부 `damon-agent-core`·`cairn` 두 리포에 몰려 있습니다(`BufWriter` 0). 셋째, **Python은 바이트 타입을 거의 쓰지 않습니다** — `memoryview`·`BytesIO` 0, 바이너리 open 3곳이 전부 `confluence-export-desktop`의 파일 해시·원자적 쓰기·사전 점검이고, 나머지 Python은 텍스트와 `hashlib`입니다. 넷째, **`Blob`은 브라우저 다운로드 경로(`spec-studio` 6곳·`assignment-map` 2곳·`damon-chat-desk` 1곳), `DataView`는 바이너리 헤더 조작(`damon` 3곳·`spec-studio` 3곳: zip 헤더·PNG 합성)**에만 쓰입니다.
+
+`Classy`의 vendored 번들(`RTC_Socket.js`·`RTC_Multiconnection.js`)에는 `ArrayBuffer` 17·`Uint8Array` 23 등이 있지만 분석 JS에서 빠져 있어(EP 97과 같은 `VENDOR_EXTRA`) 위 수치에 포함되지 않습니다.
+
+## 4. 인코딩/디코딩 경계 — TextDecoder 14곳, 청크 경계에서 새는 곳 3
+
+`TextDecoder`는 **14곳·12파일·7리포**입니다. 쓰임을 다섯으로 나눴습니다.
+
+| 사이트 | 방식 | 판정 |
+| --- | --- | --- |
+| `agent-ball` `src/core/linear-adapter.ts:19` | 스트리밍 `{ stream: true }`(:26) + 최종 `decode()`(:28) + 8MiB 상한(:25) | **모범** — 원격 본문을 바이트 상한으로 자르며 디코드 |
+| `agent-lounge` `core/http.ts:162` | `readBounded`(64KiB/4MiB 바이트 상한) 후 통째 디코드 | 안전 |
+| `damon-agent-core` `npm/client.mjs:870` | 프레임 단위 통째 디코드(`td()`), 0x8000 청크 base64 | 안전(WS 메시지는 온전한 바이트) |
+| `damon-agent-core` `src/relay-client.js:40` | 통째 디코드(`fromUtf8`) | 안전 |
+| `damon-chat-desk` `src/lib/sse.ts:98` | `{ stream: true }`(:103) + 꼬리 `decode()`(:106) | **모범** — SSE 청크 경계 처리 |
+| `mcp-dual` `src/http.ts:250` | `{ stream: true }`(:289) + 타임아웃 시 `decode()`(:285) | 안전 |
+| `mcp-dual` `src/shim.ts:979` | `{ stream: true }`(:990) + 최종 `decode()`(:1000) | **모범** |
+| `streamscope` `src/adapters/index.ts:88` | **청크마다 새 `new TextDecoder().decode(chunk)`** — `stream: true` 없음 | **P3 EP98-C01** |
+| `streamscope` `src/proxy.ts:197` | `{ stream: true }`(:202)만, 종료 시 `decoder.decode()` 없음 | **P3 EP98-C02** |
+| `mcp-dual` `src/http.ts:369` | **첫 청크만** `new TextDecoder().decode(first.value)` | **P3 EP98-C03** |
+| `agent-ui-guard` `demo/public/app.js:267` | `{ stream: true }`(:274) | 데모, 안전 |
+| `streamscope` `demo/app.html:174`·`:190` | `{ stream: true }`(:179·:195) | 데모, 안전 |
+| `agent-ui-guard` `examples/streamscope-chaos/adapter.mjs:26` | 합성 HTML 픽스처 문자열 안의 스크립트 | 예제(오탐 F05) |
+
+**C01 — `streamscope` `Adapter.feed`(adapters/index.ts:88).** `feed(chunk: string | Uint8Array)`는 바이트 청크를 받으면 `new TextDecoder().decode(chunk)`로 **매번 새 디코더**를 만듭니다. 한글(3바이트)·이모지(4바이트)가 청크 경계에 걸치면 앞 조각은 U+FFFD, 뒤 조각도 U+FFFD가 되어 recorded frame의 `raw`·`event`가 깨집니다. 프록시 경로는 상태 있는 디코더(proxy.ts:197)로 디코드한 **문자열**을 넘기므로 무사하지만, 공개 API인 `Recorder.push(Uint8Array)`·`recordStream(AsyncIterable)`(recorder.ts:75·145)와 runner 픽스처(`test/runner-fixtures.test.ts:22`)는 바이트를 그대로 넘깁니다. 같은 리포의 `truncateUtf8`(faults.ts:208)은 연속 바이트를 거슬러 코드포인트를 지키는데, 이 경로만 그 정신을 놓쳤습니다.
+
+**C02 — `streamscope` 프록시의 flush 누락(proxy.ts:197-212).** 프록시는 `upstreamRes.on('data')`에서 `decoder.decode(chunk, { stream: true })`로 녹화 기록을 만들지만, `upstreamRes.on('end')`에서는 `res.end()`와 `recorder.end()`만 부릅니다. 스트리밍 디코더에 남아 있는 미완성 멀티바이트 바이트는 `decoder.decode()`를 다시 부르지 않으면 나오지 않습니다 — 응답이 문자 중간에서 끊기면(프록시 에러 경로도 같은 `finish`) 그 조각이 **U+FFFD로도 표시되지 않고 조용히 사라집니다**.
+
+**C03 — `mcp-dual` `getEndpoint`(http.ts:369).** GET 응답을 "지금 들어 있는 첫 청크만" 읽어 `bodyText`로 돌려주는 진단 함수입니다. 첫 청크가 멀티바이트 문자를 가르면 `bodyText` 끝이 U+FFFD가 되고, 그 이후는 읽지 않습니다. `mcp-dual check`가 405 응답 본문을 확인하는 용도라 피해는 작지만, 같은 파일의 `readResponseBody`(http.ts:250)는 제대로 스트리밍하니 일관성도 어긋납니다.
+
+**TextEncoder 18곳(프로덕션 14)은 전부 인자 없는 `new TextEncoder()`** — UTF-8 고정이라 옵션이 없고, `new TextEncoder(args)` 0입니다. **`fatal: true` 사용은 0/14**입니다. 모든 디코더가 손상 바이트를 U+FFFD로 바꿔 표시하는 정책이고, 암호 경계(relay AES-GCM·base64)와 파일 타입(PNG 매직)은 별도 검증으로 막습니다. 다만 JSON-RPC 본문처럼 손상이 치명적인 곳도 replacement로 통과하므로 엄격 검증이 필요하면 `fatal: true`를 고려할 여지가 있습니다(정당 J03 — 현재는 설계 선택으로 판단).
+
+## 5. Base64 — 디코드 13곳 중 엄격 7, btoa/atob 7곳은 전부 바이너리 래퍼
+
+**`btoa`/`atob` 7곳(프로덕션 7)** 은 전부 바이트↔바이너리 문자열 래퍼입니다. 유니코드 문자열을 그대로 `btoa`하는 곳은 0곳입니다.
+
+| 사이트 | 래퍼 | 비고 |
+| --- | --- | --- |
+| `agent-lounge` `core/crypto.ts:8` | `String.fromCharCode` 루프 → `btoa` → base64url 치환 | 토큰·비밀번호 생성 |
+| `agent-lounge` `core/http.ts:122` | `atob` → `charCodeAt` → `Uint8Array` (`base64Bytes`) | 첨부 응답 |
+| `agent-lounge` `core/service.ts:2397` | `atob(data)` 형식 검증(:2394 `% 4`·문자집합) 뒤 시도 | 잘못된 패딩을 400으로 거절 |
+| `damon-agent-core` `npm/client.mjs:891`·`:895` | `b64(bytes)` 0x8000 청크 `String.fromCharCode` → `btoa`; `unb64`은 `atob` throw를 fatal로 | relay E2E 프레임 |
+| `damon-agent-core` `src/ui.html:5763` | 8192바이트 청크 `String.fromCharCode` → `btoa(bin)` | 최대 2.5MiB 첨부 |
+| `spec-studio` `apps/web/src/model/daemon.ts:454` | `blobToBase64` 0x8000 청크 `btoa(binary)` | 오버레이 PNG |
+
+세 래퍼 모두 `String.fromCharCode(...)`에 한 번에 8K~32K 바이트씩 넘기는 청크 루프를 씁니다 — 스택 오버플로(인자 개수 제한)를 피하는 올바른 형태입니다.
+
+**base64 디코드 13곳 = 엄격 7 + 관대 6**입니다.
+
+| 판정 | 사이트 | 근거 |
+| --- | --- | --- |
+| 엄격 | `agent-lounge` `core/http.ts:122` · `core/service.ts:2397` | `atob`은 잘못된 입력에 throw |
+| 엄격 | `damon-agent-core` `npm/client.mjs:895` | `atob(s)` — 주석 "throws on invalid input — callers treat it as fatal" |
+| 엄격 | `damon-agent-core` `python/.../client.py:468`·`:531` | `base64.b64decode(…, validate=True)` |
+| 엄격 | `damon-agent-core` `src/channel.rs:2504` | `STANDARD.decode(d).ok()?` — 잘못된 항목 skip |
+| 엄격 | `damon-agent-core` `src/relay.rs:232` | `B64.decode(b64).context("bad base64")?` |
+| 관대 | `ballroom` `src/http.ts:340` | `Buffer.from(String(body['content_base64']), 'base64')` — **P3 EP98-C19** |
+| 관대 | `mcp-dual` `src/http.ts:133` | `Buffer.from(encoded, 'base64').toString('utf8')` — 헤더 센티널 |
+| 관대 | `spec-studio` `apps/daemon/src/server.ts:261` | `Buffer.from(raw, 'base64')` — 뒤에 PNG 매직 검사(:262) |
+| 관대 | `spec-studio` `apps/desktop/src/main/keychain.ts:60` | 로컬 safeStorage 복호 |
+| 관대 | `agent-ui-guard` `src/transport.ts:82` | `Buffer.from(frame.raw, 'base64')` — 로컬 트레이스 프레임 |
+| 관대 | `damon-agent-core` `src/relay-client.js:79` | 수제 `b64decode` — 문자집합 밖 제거, 패딩 검증 없음 |
+
+**C19 — `ballroom` 아티팩트 업로드(http.ts:340).** Node의 `Buffer.from(str, 'base64')`는 잘못된 문자를 조용히 건너뛰고 패딩 오류도 무시합니다. `POST /v1/tasks/:id/artifacts`가 `content_base64`를 이렇게 디코드해 **오류 없이 잘리거나 뒤섞인 바이트를 아티팩트로 저장**합니다(요청 본문 256KiB 상한 안에서). `spec-studio`의 `decodeOverlay`는 매직 검사로, `damon`은 `validate=True`·strict 디코드로 막는 것과 대비됩니다. 다만 `damon` `relay-client.js`의 관대함은 AES-GCM 태그 검증이 복호 실패로 세션을 끊으므로(fail-closed) 오탐(F04)입니다.
+
+**Rust UTF-8**은 strict `from_utf8` **7곳**(전부 프로덕션)과 `from_utf8_lossy` **77곳**(프로덕션 40)입니다. strict 7곳은 전부 실패를 에러로 바꿉니다 — `cairn` MCP 헤더(mcp.rs:648)·파일 인덱스(index.rs:1013)·볼트 파일(vault.rs:564)·git 출력(vault.rs:801)·damon relay 복호(relay.rs:249)·patch 대상(patch/mod.rs:246 `NotText`). `from_utf8_lossy`는 subprocess 출력·잘린 미리보기·stderr용이고, 자식 stdio는 `read_capped_line`(transport.rs:470)이 개행까지 바이트 버퍼로 모은 뒤 디코드하며 `TeeWriter`(logs.rs:108)도 개행 경계에서만 변환합니다. **청크 경계 손상은 EP 58이 이미 잡은 `opencode.rs:405` 한 곳뿐**이라 재집계하지 않았습니다.
+
+**Python 인코딩**은 프로덕션 `encode`/`decode` **32곳** = 인코딩 명시 21 · `errors=` 3 · 인자 없음(UTF-8 기본) 9입니다. 인자 없는 9곳은 `damon-agent-core/python` 클라이언트 7곳(프로토콜 UTF-8)과 `mock-openai.py` 2곳뿐이라 문제가 아닙니다(오탐 F07). 특수 인코딩은 `utf-16-le` 2곳(`security.py:135`·`:163` Windows Credential Manager blob), `ascii`+`backslashreplace` 2곳(`cli.py:38` 콘솔 안전 출력), `utf-8`+`errors="replace"` 3곳(스모크 스크립트·stderr)입니다.
+
+## 6. Content-Length와 길이 — 10/10 바이트 정확, 문자로 센 곳 2
+
+**Content-Length를 쓰는 10곳은 전부 바이트 기준입니다.** 한글 `Content-Length` 오계산은 0입니다.
+
+| 사이트 | 식 |
+| --- | --- |
+| `agent-ball` `src/server.ts:108`·`:144`·`:154` | `body.byteLength` · `Buffer.byteLength(payload)` · `Buffer.byteLength(html)` |
+| `agent-lounge` `core/http.ts:379` | `bytes.byteLength` |
+| `ballroom` `src/http.ts:408`·`:458` | `buffer.byteLength` · `Buffer.byteLength(body)` |
+| `spec-studio` `apps/daemon/src/server.ts:697` | `Buffer.byteLength(payload)` |
+| `mcp-dual` `src/shim.ts:758` | `Buffer.byteLength(body)` |
+| `streamscope` `src/proxy.ts:143` | `body.length` — `collectBody()`가 돌려준 Buffer의 바이트 길이 |
+| `cairn` `crates/cairn-cli/src/mcp.rs:676` | `body.len()` — Rust `String::len()`은 바이트 |
+
+같은 리포 안에서 `.byteLength`를 49회, `Buffer.byteLength(`를 16회 쓴 기록이 이를 뒷받침합니다. **그런데 문자열 `.length`(UTF-16 코드 단위)를 바이트로 쓴 곳이 2곳** 있습니다.
+
+**C14 — `streamscope` `argsBytes`(trace.ts:118).** `summarizeTrace`는 바로 위 :111에서 `wireBytes += Buffer.byteLength(frame.raw, 'utf8')`로 제대로 바이트를 세는데, 도구 호출 인자는 `call.argsBytes += (event.argsDelta ?? '').length`로 **문자 수**를 셉니다. 요약(:187)은 이를 `"NB args"`로 출력합니다. 예를 들어 `"가나다"`는 `.length` 3이지만 UTF-8 바이트는 9입니다 — 한글 인자는 실제의 1/3로 보고됩니다.
+
+**C15 — `ballroom` runner `maxLogBytes`(cli.ts:310-312).** 기본 256×1024 한도를 `state.log.length`와 비교합니다. 한글 로그는 이름의 바이트 상한보다 최대 3배(약 768KB)까지 커지고, `.slice(state.log.length - limit)`가 서로게이트 쌍 중간에서 시작하면 로그 파일에 고아 대리 문자가 남습니다(UTF-8 인코딩 시 U+FFFD).
+
+## 7. 압축·해제와 크기 상한 — 압축 해제 0, 원격 리더 상한 0인 곳 15
+
+**압축 생산은 3파일·2리포뿐이고 압축 해제는 0입니다.**
+
+| 리포 | 사이트 | 용도 |
+| --- | --- | --- |
+| `damon-chat-desk` | `tools/make-icons.mjs:12`·`:117` | `deflateSync(rows, { level: 9 })`로 PWA 아이콘 PNG IDAT 생성 |
+| `confluence-export-desktop` | `scripts/generate_icons.py:248` · `scripts/generate_icon_v2.py:84`·`:92` | ICO·PNG 아이콘의 IDAT `zlib.compress(raw, 9)` + `zlib.crc32` 청크 |
+| `spec-studio` | `apps/web/src/model/zip.ts:28`·`:44`·`:50` | CRC32 + **STORE(무압축)** zip, UTF-8 이름 플래그 0x0800 |
+| `damon-agent-core` | `npm/install.js:135` | 릴리스 tarball을 시스템 `tar xzf`로 풀기(sha256 확인 뒤) |
+
+해제 API(`inflateSync`·`flate2`·`ZipArchive`·`tarfile`·`DecompressionStream`·`unzip`·`zstd`·`brotli`)는 프로덕션 코드에 0이고 `maxOutputLength`도 0입니다. **따라서 zip bomb·압축 폭탄 표면이 없습니다.** 유일한 압축 해제는 `npm/install.js`의 tarball인데, 바로 위(:128-131)에서 SHA256SUMS로 해시를 확인한 뒤에만 풉니다.
+
+**서버 요청 본문을 받는 6곳은 전부 바이트 상한이 있습니다** — `agent-lounge` 64KiB 기본/4MiB 메시지 POST(+`Content-Length` 사전 거절 core/http.ts:130), `ballroom` 256KiB(http.ts:36), `spec-studio` 40MiB(server.ts:50), `cairn` 16MiB(`DefaultBodyLimit` server.rs:43·:464), `mcp-dual` shim 8MiB(shim.ts:742), `damon` axum `Json` 기본 2MiB(명시 레이어 없음). 큐레이션한 상한 **21개는 모두 코드에 실존**합니다 — `damon` `file.read` 512KiB(:2632)·`file.write` 1MiB(:2634)·`file.list` 1000(:2636)·RPC 응답 1MiB(:94)·WS 4MiB(relay.rs:444·client.rs:708)·백엔드 stdio 한 줄 4MiB·stderr 8KiB(transport.rs:30·:33)·`SKILL.md` 512KiB(discover.rs:33)·`agent-ball` Linear 8MiB(linear-adapter.ts:25)·사이트맵 5MB 2곳·트레이스 10MB(serve.ts:35) 등입니다.
+
+**그런데 원격 응답·프레이밍을 바이트 상한 없이 읽는 곳이 15곳입니다** — 타임아웃만 있거나, 신뢰 엔드포인트이거나, 로컬 데모입니다.
+
+| 사이트 | 읽는 것 | 남아 있는 경계 |
+| --- | --- | --- |
+| `streamscope` `src/proxy.ts:72-79` `collectBody` | 요청 본문 전체 | 상한 없음 — **P3 EP98-C06** |
+| `mcp-dual` `src/http.ts:250` `readResponseBody` | SSE 스트림 `text`·`buffer` 무제한 누적 | 타임아웃 5초 — **P3 EP98-C04** |
+| `mcp-dual` `src/http.ts:369` `getEndpoint` | 첫 청크만 | 1초 레이스(오히려 잘림) — **P3 EP98-C03** |
+| `cairn` `crates/cairn-cli/src/mcp.rs:638` | `Content-Length`→`vec![0u8; length]`, 개행 줄(:602) 무상한 | 없음 — **P3 EP98-C05** |
+| `confluence-export-desktop` `client.rs:205`·`:86` | 첨부 `resp.bytes()`·오류 `resp.text()` | 없음 — **P3 EP98-C09** |
+| `confluence-studio` `client.rs:387`·`:88` | 첨부·오류 본문 | 없음 — **P3 EP98-C10** |
+| `damon-agent-core` `skills_hub/fetch.rs:139` | `resp.bytes()` | 20초 타임아웃 — **P3 EP98-C11** |
+| `damon-agent-core` `discord.rs:100`·`slack.rs:186` | 채널 첨부 `resp.bytes()` | 없음 — **P3 EP98-C12** |
+| `assignment-map` `fetch_news.py:88`·`coldscan.mjs:117` | `resp.read()`·`res.text()` | 25초 타임아웃 — **P3 EP98-C13** |
+| `spec-studio` `packages/publish/src/confluence.ts:241` | `response.text()` | `AbortSignal.timeout` |
+| `agent-ui-guard` `demo/server.ts:86-90` | 데모 `/api/chat` 요청 본문 | 없음(데모) |
+
+`confluence-export-desktop`에는 아이러니가 하나 더 있습니다 — `ApiAttachment.file_size`를 파싱해 두고(types.rs:54·:198) **다운로드 전 크기 검사나 검증에 쓰지 않습니다**(E36). `spec-studio` e2e·`damon` 등이 보내는 표준 타임아웃만으로는 "느린 공격"은 막을 수 있지만 "빠른 큰 응답"은 막지 못합니다.
+
+## 8. 스트림 I/O vs 통째 버퍼링 — createReadStream 0, 청크별 자식 출력 디코드 3
+
+| 항목 | 개수 | 리포 | 비고 |
+| --- | ---: | ---: | --- |
+| `createReadStream` | **0** | 0 | Node 스트리밍 파일 읽기가 30개 리포에 하나도 없다 |
+| `readFileSync(` | 229 | 17 | 설정·스크립트·테스트 중심 (plugin-tools 63·assignment-map 50·agent-lounge 17) |
+| `await readFile(` | 74 | 9 | 정적 파일 서빙 — proofshot 28·agent-ui-guard 15·livesay 11 (전체 파일 버퍼) |
+| `read_to_end` (Rust) | 7 | 2 | damon 4·cairn 3 — subprocess stderr/stdin |
+| `fs::read(` (Rust) | 28 | 3 | damon 12·cairn 11·confluence-studio 5 — 노드·설정 등 작은 파일 |
+| `BufReader` | 29 | 2 | damon 18·cairn 11 — stdio 줄 단위 |
+| `arrayBuffer()` | 8 | 4 | 브라우저 첨부(`ui.html`·`blobToBase64`)·tarball(`npm/install.js`): 통째 |
+| JS `pipeline(`·`node:stream` import | **0** | 0 | 스트림 파이프 API 미사용 |
+
+정적 파일 서버(`agent-ball` server.ts:104 `await readFile`, `livesay` server.ts:64, `proofshot` serve.ts:59)는 전부 **파일을 통째로 읽어 응답**합니다 — 로컬 UI 빌드 자산이라 작고 `createReadStream`이 한 번도 쓰이지 않습니다. 반면 프로세스 간 통신은 줄 단위 `BufReader`·`read_capped_line`으로 흘려보냅니다.
+
+**C16–C18 — 자식 출력을 청크마다 디코드하는 곳 3곳.** 7개 자식 출력 디코드 지점 중 3곳이 바이트 청크를 매번 `toString('utf8')`합니다.
+
+| 사이트 | 방식 | 판정 |
+| --- | --- | --- |
+| `harness-bench` `src/drivers/spawn.ts:39`·`:44` | `chunk.toString('utf8')` 청크마다 (stdout·stderr) | **P3 EP98-C17** |
+| `ballroom` `src/runner/cli.ts:309` | `chunk.toString('utf8')` 청크마다 + :312 `pattern.exec(text)` | **P3 EP98-C16** |
+| `spec-studio` `apps/desktop/src/main/daemon.ts:116` | `String(chunk)` 청크마다 → `stderrTail` | **P3 EP98-C18** |
+| `harness-bench` `src/testrun.ts:45` | Buffer 누적 뒤 한 번 디코드 | 정상 |
+| `plugin-tools` `plugin-eval/src/core/benchmark.js:283` | `Buffer.concat(stdoutChunks).toString("utf8")` | 정상 |
+| `mcp-dual` `src/stdio.ts:50` | `child.stdout.setEncoding("utf8")` (Node StringDecoder) | 정상 |
+| `damon-agent-core` `src/backend/transport.rs:454` | `read_capped_line` 바이트 버퍼 → 줄 끝 lossy(:228) | 정상 |
+
+**C16은 두 가지가 겹칩니다.** 청크마다 디코드하는 것 자체로 로그의 한글이 깨지고, 그 청크 문자열에서만 `pattern.exec(text)`로 **백엔드 세션 id**를 찾기 때문에 JSON 한 줄이 두 청크로 갈리면 `backendRef`를 놓칩니다. 그러면 다음 턴의 `resumeCommand`가 `{session}`에 로컬 id를 넣고(세션 연속성 상실) 세션을 이어받지 못합니다.
+
+**백프레셔**는 3곳이 `res.write(...)` 반환값을 무시하고, 1곳이 drain을 기다립니다.
+
+| 사이트 | 모양 |
+| --- | --- |
+| `agent-lounge` `runtime/node.ts:143` | `res.write(value);` — 반환값 무시(**P3 EP98-C08**) |
+| `streamscope` `src/proxy.ts:200` | `if (!res.writableEnded) res.write(chunk);` — 반환값 무시(**P3 EP98-C07**) |
+| `streamscope` `src/replay.ts:206` | `res.write(item.text);` — 반환값 무시 |
+| `mcp-dual` `src/shim.ts:803-805` | `if (!response.write(value)) await new Promise(resolve => response.once("drain", resolve))` — **모범** |
+
+**C06은 `streamscope` 프록시의 요청 본문 상한 누락(collectBody)과 Recorder 메모리 누적(recorder.ts:36 `frames: TraceFrame[]`, 종료 시 :105 전체 재작성)을 함께 봅니다** — 트레이스 열람 서버(serve.ts:35)는 10MB 상한을 두는데 recorder에는 상한이 없습니다.
+
+## 9. 체크섬·매직 바이트·무결성 — PNG 매직 1곳, sha256 검증 8곳
+
+**매직 바이트로 타입을 확인하는 곳은 1곳**입니다 — `spec-studio` `decodeOverlay`(apps/daemon/src/server.ts:262)가 base64를 푼 뒤 `buffer[0] !== 0x89 || subarray(1,4) !== 'PNG'`로 PNG 시그니처를 확인하고 아니면 400을 냅니다. e2e(w_e1.py:263)도 같은 시그니처를 봅니다. **`agent-lounge`의 그림 첨부는 매직 바이트를 보지 않고 클라이언트 선언 MIME을 믿습니다** — 다만 허용이 `image/png`·`jpeg`·`webp`·`gif` 4종 래스터뿐이고(`ATTACHMENT_MIMES`, service.ts:192), 응답에 `x-content-type-options: nosniff`·`content-security-policy: default-src 'none'; sandbox`·`content-disposition: inline`을 붙여(http.ts:379-386) 브라우저가 다른 형식으로 해석하지 못합니다(정당 J16). 정적 서버들의 MIME은 확장자 표 조회(`livesay`·`proofshot`·`agent-ball`)로, 표준 관행입니다.
+
+| 무결성 검증 | 사이트 | 무엇을 |
+| --- | --- | --- |
+| npm 설치 | `damon-agent-core` `npm/install.js:118-131` | SHA256SUMS(없으면 자산별 `.sha256`)에서 해시를 찾아 tarball sha256 비교, 불일치면 삭제 후 실패 |
+| 베이스라인 고정 | `streamscope` `bin/cli.ts:562` | manifest의 sha256과 비교 trace 바이트 해시 일치 확인 |
+| 파일 내용 해시 | `cairn` `crates/cairn-core/src/index.rs:972` | 파일 sha256을 인덱스에 저장해 증분 색인; `domain.rs:136` `valid_sha256_hex`로 64-hex 강제 |
+| 스트리밍 해시 | `confluence-export-desktop` `hashing.py:24` | `sha256_file` 1MiB 청크 루프 |
+| zip CRC32 | `spec-studio` `apps/web/src/model/zip.ts:28`·`:44` | 각 엔트리 CRC32 기록 — e2e Python `zipfile`이 읽으며 검증 |
+| 메시지 중복 해시 | `agent-lounge` `core/service.ts:2432` | 첨부(`mime:bytes:data`) 포함 sha256 → 멱등 키 |
+| 합성 픽스처 해시 | `agent-ui-guard` `examples/streamscope-chaos/adapter.mjs:19` | trace jsonl sha256을 manifest에 기록 |
+| MCP·공개 API | — (없음) | Confluence 첨부는 해시 검증 없음(서버 제공 해시 없음)·`file_size` 미사용 |
+
+## 10. 리포별 스코어카드 — 디코더·base64·상한·스트림·무결성
+
+| 리포 | 디코더 | base64 디코드(엄격/관대) | 압축/zlib 줄 | 상한 | 무상한 리더 | 청크 위반 | 백프레셔 | 무결성 | 매직 |
+| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `Classy` | 0 | 0/0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `agent-ball` | 1 | 0/0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 |
+| `agent-eye` | 0 | 0/0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 |
+| `agent-lounge` | 1 | 2/0 | 0 | 3 | 0 | 0 | 1 | 1 | 0 |
+| `agent-ui-guard` | 2 | 0/1 | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
+| `agentleak` | 0 | 0/0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 |
+| `assignment-map` | 0 | 0/0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 |
+| `ballroom` | 0 | 0/1 | 0 | 1 | 0 | 1 | 0 | 0 | 0 |
+| `cairn` | 0 | 0/0 | 0 | 1 | 1 | 0 | 0 | 2 | 0 |
+| `confluence-export-desktop` | 0 | 0/0 | 3 | 0 | 2 | 0 | 0 | 1 | 0 |
+| `confluence-studio` | 0 | 0/0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 |
+| `damon-agent-core` | 2 | 5/1 | 0 | 9 | 3 | 0 | 0 | 2 | 0 |
+| `damon-chat-desk` | 1 | 0/0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `developjik` | 0 | 0/0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `developjik-bootcamp-archives` | 0 | 0/0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `developjik-examy-archives` | 0 | 0/0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `developjik.dev` | 0 | 0/0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `harness-bench` | 0 | 0/0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 |
+| `homebrew-tap` | 0 | 0/0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `ksponco-goldentime` | 0 | 0/0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `livesay` | 0 | 0/0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `mcp-dual` | 3 | 0/1 | 0 | 1 | 2 | 0 | 0 | 0 | 0 |
+| `notify-action-hub` | 0 | 0/0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `plugin` | 0 | 0/0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `plugin-tools` | 0 | 0/0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `proofshot` | 0 | 0/0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `skelekit` | 0 | 0/0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `spec-studio` | 0 | 0/2 | 1 | 1 | 1 | 1 | 0 | 1 | 2 |
+| `sqlite-graph-mcp` | 0 | 0/0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `streamscope` | 4 | 0/0 | 0 | 1 | 1 | 0 | 2 | 1 | 0 |
+
+열 설명: 디코더는 TextDecoder 사이트 수(데모·예제 포함), base64는 §5 표의 엄격/관대 개수, 압축/zlib 줄은 zlib·crc32 호출 줄 수(spec-studio는 zip.ts 1곳·`magic` 2는 서버+e2e), 상한은 §7의 큐레이션 상한 수, 무상한 리더는 §7 표의 개수, 청크 위반은 자식 출력 청크별 디코드 수, 백프레셔는 `res.write` 반환값 무시 수, 무결성은 §9 표 사이트 수입니다. 14개 리포(`Classy`·`developjik` 계열 4곳·`homebrew-tap`·`ksponco-goldentime`·`livesay`·`notify-action-hub`·`plugin`·`plugin-tools`·`proofshot`·`skelekit`·`sqlite-graph-mcp`)는 이 여섯 축에 해당하는 코드가 없습니다.
+
+## 11. 판정 — P1 0 · P2 0 · P3 19 · 정당 19 · 오탐 9
+
+후보 47개는 모두 §2 스크립트의 `[EVIDENCE]` 38개 중 하나 이상으로 검증됩니다(`[CAND]` 47/47). **P1·P2는 없습니다.** 상한 없는 원격 리더 15곳은 수는 많지만 타임아웃·신뢰 엔드포인트·로컬 도구라 즉시 피해가 나는 경로가 아니어서 P3로 두었고, 청크 경계 결함 3곳은 주 경로(프록시·stdout)가 안전하거나 진단 보조 필드라 P3입니다.
+
+### P3 19 — 청크 경계 3·상한 없는 리더 11·길이 혼동 2·스트림 3
+
+| 번호 | 리포 | 내용 | 근거 |
+| --- | --- | --- | --- |
+| EP98-C01 | streamscope | `Adapter.feed`(adapters/index.ts:88)가 Uint8Array 청크마다 새 TextDecoder를 만들어 한글·이모지가 청크 경계에서 U+FFFD로 깨진다 — 프록시 경로는 문자열을 넘겨 안전하지만 공개 API `Recorder.push(Uint8Array)`·`recordStream`·runner 픽스처가 바이트를 넘긴다 | E09 |
+| EP98-C02 | streamscope | 프록시(proxy.ts:197-212)가 `{ stream: true }`만 쓰고 종료·에러 시 `decoder.decode()` 최종 flush가 없다 — 문자 중간에서 끊긴 꼬리가 U+FFFD로도 표시되지 않고 사라진다 | E09 |
+| EP98-C03 | mcp-dual | `getEndpoint`(http.ts:369)이 첫 청크만 새 TextDecoder로 디코드해 `bodyText` 끝이 U+FFFD가 되고 나머지를 읽지 않는다(같은 파일 readResponseBody는 스트리밍) | E09 |
+| EP98-C04 | mcp-dual | `readResponseBody`(http.ts:250-300)가 SSE `text`·`buffer`를 바이트 상한 없이 누적, 비-SSE는 `response.text()` 그대로 — 상한은 타임아웃 5초뿐 | E19 |
+| EP98-C05 | cairn | MCP 프레이밍(mcp.rs:638)이 `Content-Length`를 믿어 `vec![0u8; length]` 무상한 할당, 개행 JSON 경로(:602)도 줄 길이 무상한 | E38 |
+| EP98-C06 | streamscope | 프록시 `collectBody`(proxy.ts:72-79) 요청 본문 무상한 + Recorder가 프레임을 메모리에 누적(recorder.ts:36)하고 종료 시 전체 재작성(:105) — 세션 열람 서버의 10MB 상한이 recorder에는 없다 | E19·E22 |
+| EP98-C07 | streamscope | 프록시(proxy.ts:200)·리플레이(replay.ts:206)가 `res.write` 반환값을 무시해 백프레셔가 없다 | E21 |
+| EP98-C08 | agent-lounge | Node 런타임 `writeWebResponse`(runtime/node.ts:143)가 `res.write(value)` 반환값 무시 — 응답 백프레셔 없음 | E21 |
+| EP98-C09 | confluence-export-desktop | `download_attachment`(client.rs:205) `resp.bytes()` 무상한, 오류 본문 `resp.text()`(:86) 무상한 뒤 2000자 절단, `file_size`는 파싱만 하고 미사용(:54/:198) | E19·E36 |
+| EP98-C10 | confluence-studio | 같은 클라이언트(client.rs:387 `resp.bytes()`, :88 `resp.text()`)로 상한 없이 원격 응답을 통째로 받는다 | E19 |
+| EP98-C11 | damon-agent-core | skills hub `ReqwestFetch.get_bytes`(fetch.rs:139) `resp.bytes()` 무상한 — 20초 타임아웃만 | E19 |
+| EP98-C12 | damon-agent-core | `download_file`(discord.rs:100·slack.rs:186)이 채널 첨부를 `resp.bytes()` 무상한으로 받아 base64(4/3 팽창)로 프롬프트에 넣는다(channel.rs:1649·:1655) | E19 |
+| EP98-C13 | assignment-map | `fetch_news.py:88` `resp.read()`·`coldscan.mjs:117` `res.text()` 무상한 — 25초 타임아웃만 | E19 |
+| EP98-C14 | streamscope | `summarizeTrace`(trace.ts:118) `argsBytes`를 `.length`(UTF-16)로 세어 한글 인자를 실제 바이트의 1/3로 보고 — :111 `wireBytes`는 `Buffer.byteLength`로 정확 | E16 |
+| EP98-C15 | ballroom | runner(cli.ts:310-312) `maxLogBytes`를 `state.log.length`(UTF-16)와 비교 — 한글 로그 최대 3배, `.slice`가 서로게이트 쌍을 가를 수 있다 | E16 |
+| EP98-C16 | ballroom | runner(cli.ts:309·315) 청크마다 `chunk.toString('utf8')` + 그 청크에서만 `pattern.exec(text)` — 세션 id가 청크 경계에 걸치면 `backendRef` 누락으로 resume 실패·로그 U+FFFD | E37 |
+| EP98-C17 | harness-bench | 드라이버(spawn.ts:39·44)가 stdout/stderr를 청크마다 `toString('utf8')` — 로그·결과의 한글 U+FFFD(같은 리포 testrun.ts:45는 Buffer 누적) | E37 |
+| EP98-C18 | spec-studio | 데스크톱(main/daemon.ts:116)이 자식 데몬 stderr 청크를 `String(chunk)`로 청크마다 `stderrTail`에 넣어 오류 상자에 U+FFFD가 보일 수 있다 | E37 |
+| EP98-C19 | ballroom | 아티팩트 업로드(http.ts:340)가 `Buffer.from(..., 'base64')` 관대 디코드 — 깨진 base64가 오류 없이 잘린 바이트로 저장 | E12 |
+
+### 정당 19 — 문제 아님
+
+스트리밍 디코드 9곳(`{ stream: true }`) + 4곳 flush(J01) · `agent-ball` Linear 8MiB 상한+스트리밍(J02) · `fatal:true` 0은 표시용 replacement 정책(J03) · btoa/atob 7곳 전부 바이트 래퍼(J04) · 엄격 base64 디코드 7곳(J05) · Rust strict `from_utf8` 7곳(J06) · `from_utf8_lossy`는 표시용·줄 경계 처리, EP 58 opencode 1곳 기지(J07) · `damon` RPC·WS·stdio·파일 상한 9개(J08) · 서버 요청 본문 6곳 상한(J09) · 사이트맵 5MB+DTD 거부(J10) · npm 설치 SHA256SUMS→tar(J11) · streamscope manifest sha256·10MB·`truncateUtf8`·TOCTOU(J12) · spec-studio STORE zip CRC32+e2e zipfile(J13) · `decodeOverlay` 매직+e2e·data URL 파서(J14) · cairn sha256 인덱스+64-hex·confluence 1MiB 스트리밍 해시(J15) · agent-lounge 첨부 4종 래스터+nosniff+CSP sandbox+바이트 상한(J16) · mcp-dual shim drain+stdio setEncoding(J17) · Content-Length 10/10 바이트 기준(J18) · damon `cap_markdown` 512KiB 바이트 절단(J19).
+
+### 오탐 9 — 패턴 매칭에 걸렸지만 문제 아님
+
+Rust iterator `.zip(`는 압축이 아님(F01) · 주석 "inflate" 단어(F02) · agentleak 인코딩 탐지 정규식(F03) · relay-client 수제 b64decode는 GCM fail-closed(F04) · chaos 예제 HTML 안 TextDecoder(F05) · "fetch() + no parsing" 문자열(F06) · Python 기본 UTF-8 `.encode()` 9곳·특수 인코딩 계약(F07) · 브라우저·로컬 루프백 fetch(F08) · ui.html MAX_ATTACH 주석 "3 MB" vs 실제 4MiB(F09).
+
+## 12. 긍정 사례 — 잘 지킨 곳
+
+1. **`agent-ball` Linear 어댑터(linear-adapter.ts:19-31)** — `{ stream: true }` 디코드 + 8MiB 바이트 상한 + `reader.cancel()` + `finally releaseLock()` + 최종 `decode()`.
+2. **`damon-chat-desk` SSE 디코더(sse.ts:98-107)·`mcp-dual` shim(http.ts:250 / shim.ts:979)** — `{ stream: true }` + 꼬리 `decode()` flush.
+3. **`damon-agent-core` 바이트 경계 상한** — RPC 응답 1MiB·relay/client WS 4MiB·`file.read` 512KiB·`file.write` 1MiB·`file.list` 1000·백엔드 stdio 한 줄 4MiB·stderr 8KiB(`read_capped_line`).
+4. **Content-Length 10/10 바이트 기준** — `Buffer.byteLength` 16회·`.byteLength` 49회, 한글 오계산 0.
+5. **엄격 base64** — `agent-lounge` `% 4`·문자집합 정규식 + `atob`(:2394-2399), Python `validate=True`, Rust `B64.decode` strict.
+6. **하드코딩 없는 청크 base64 래퍼** — `damon` `client.mjs:888` 0x8000·`ui.html:5761` 8192·`spec-studio` `blobToBase64` 0x8000.
+7. **`spec-studio` `decodeOverlay` PNG 매직(:262) + `buildZip` STORE·CRC32·UTF-8 플래그·고정 시각** — e2e가 Python `zipfile`로 6항목·바이트 멱등 검증(w_e1.py:99·:288).
+8. **`agentleak`·`agent-eye` `boundedText` 5MB + `<!DOCTYPE|<!ENTITY` 거부** — 큰 XML·XXE 방어.
+9. **`damon-agent-core` npm 설치 SHA256SUMS→tar** — 해시 불일치면 tarball 삭제 후 실패.
+10. **`streamscope` `truncateUtf8`(faults.ts:208)·트레이스 10MB·`O_NOFOLLOW`+realpath·manifest sha256** — UTF-8 코드포인트를 지키는 절단과 파일 경계.
+11. **`damon` `cap_markdown`(discover.rs:656)** — 512KiB 바이트 절단 뒤 lossy(패닉 없음).
+12. **`mcp-dual` shim `pipeSseStream` drain 대기(:803)·`stdio.ts:50` `setEncoding('utf8')`**, **`harness-bench` `testrun.ts:45`·`plugin-eval` `benchmark.js:283` Buffer 누적 후 1회 디코드**.
+
+## 13. 재발 방지 10줄
+
+1. **청크 디코드는 상태 있는 디코더 하나로** — `streamscope` `Adapter.feed`(index.ts:88)에 `TextDecoder` 인스턴스를 두고 `decode(chunk, { stream: true })` + `flush()` 시 `decode()`를 부른다.
+2. **스트리밍 디코더는 반드시 flush** — `streamscope` proxy `finish`에서 `recorder.push(decoder.decode())`를 한 번 더 (에러 경로 포함). `mcp-dual` `getEndpoint`도 `reader.read()` 루프를 돌거나 `decoder.decode(value, { stream: true })`로 합친다.
+3. **원격 응답은 시간 상한 + 바이트 상한을 같이** — 공통 `readBounded(response, maxBytes)` 헬퍼를 `mcp-dual` `readResponseBody`·`confluence*` `download_attachment`·`damon` skills/discord/slack·`assignment-map` fetch에 적용. `Confluence` `file_size`를 사전 거절에 쓴다.
+4. **프레이밍 헤더 값을 믿지 않는다** — `cairn` mcp.rs:638의 `Content-Length`에 `MAX_FRAME_BYTES`(예: 8MiB) 상한과 줄 길이 상한을 둔다.
+5. **요청 본문·트레이스에도 상한** — `streamscope` `collectBody`에 `maxBodyBytes`(serve.ts의 10MB와 같은 결), `Recorder`에 프레임 수·총 바이트 상한과 스트리밍 append.
+6. **`res.write` 반환값을 존중** — `agent-lounge` runtime/node.ts:143, `streamscope` proxy:200·replay:206에 `mcp-dual` shim:803 패턴(`drain` 대기)을 복사.
+7. **바이트 지표는 바이트로** — `streamscope` trace.ts:118을 `Buffer.byteLength(event.argsDelta ?? '', 'utf8')`로(바로 위 :111과 결을 맞춘다), `ballroom` cli.ts:312를 `Buffer.byteLength(state.log, 'utf8')`로 비교하고 절단은 코드포인트 경계(`truncateUtf8` 패턴)에서.
+8. **자식 출력은 Buffer로 모은 뒤 한 번 디코드** — `harness-bench` spawn.ts:39, `ballroom` cli.ts:309, `spec-studio` main/daemon.ts:116을 `Buffer.concat` 또는 `setEncoding('utf8')`로. `ballroom`의 `pattern.exec`은 누적 버퍼에서 찾는다.
+9. **base64 디코드는 엄격하게** — `ballroom` http.ts:340에 `atob` 또는 길이 `% 4`·문자집합 검증을, `mcp-dual` 헤더 센티널도 디코드 실패 시 원문 유지(현행은 관대 통과).
+10. **`fatal` 정책을 명시** — JSON-RPC·프레임 본문처럼 손상이 치명적인 디코더는 `new TextDecoder('utf-8', { fatal: true })`를 고려하고, 실패 시 U+FFFD 치환 대신 400/파싱 오류로 돌린다.
+
+## 14. 검증 방법과 한계
+
+수집은 §2의 단일 Python 스크립트(`ep98_audit.py`, 862줄·69,447B, sha256 `8da0dcb4576bf32c5f214f97c2e61b6215b50910164a34e6cc3b770939e1d49e`)로 재현됩니다. 30개 리포 HEAD는 핀 SHA와 30/30 일치했고 `git status --porcelain`은 30/30 깨끗했으며, 출력은 `PYTHONHASHSEED` 0·1·42·12345 모두 같은 sha256(`c95fc09195793b4e530a3e16e713ee6e5633aec960a42bd6114e6d6a1c698976`, 293줄·39,285B)입니다. `[EVIDENCE]` 38/38·`[CAND]` 47/47·`[CHECK]` 17/17가 True이고, 이 글의 python 블록에서 추출한 스크립트를 다시 돌린 출력도 같은 해시입니다. 본문에 인용한 `repo/path:line`은 파일과 줄이 실존하는지 대조했고, `/posts` 링크는 리포의 공개 글 목록과 맞췄습니다. 리포의 `biome check .`·`astro check`·`astro dev` 스모크(글 200·시리즈 `/series/build-logs` 98/98·OG 1200×630·태그 5개 200)로 렌더링을 확인했고, 로컬 `astro build`는 4GB 환경 OOM(exit 134)으로 실패해 `astro dev` 스모크와 PR CI·`main` CI 빌드로 갈음했습니다(EP 96·97과 같은 조건). 태그 `바이너리`·`인코딩`·`성능`·`안정성`·`품질`은 `vercel.json` 187개 리다이렉트 소스·`astro.config.mjs` 태그 키와 정확히 겹치는 것이 0개입니다.
+
+한계입니다.
+
+1. **정적 스캔 + 큐레이션 표 혼합이다** — TextDecoder 14곳·btoa/atob 7곳·base64 디코드 13곳·Content-Length 10곳·상한 21개·무상한 리더 15곳·자식 출력 디코드 7곳·무결성 8곳은 표로 적은 뒤 각 사이트를 `has()`로 코드에 실존 확인하는 방식입니다. 표에 적지 않은 호출은 빠질 수 있고, 엄격/관대·청크 위반 분류는 코드를 직접 읽어 판단했습니다. 토큰 개수(`Buffer.from` 51 등)는 정규식 카운트입니다.
+2. **실행 관찰이 아니다** — 청크 경계에서 실제로 한글이 깨지는지 소켓을 흘려보내 확인하지 않았고, 상한 없는 리더에 큰 응답을 넣어 메모리를 재지 않았습니다(1GB 이하 클론 환경에서 모든 리포 빌드·서버 기동 불가). 청크 위반 3곳·상한 누락은 코드 구조(디코더 생성 위치·상한 상수 부재)에서 유도했습니다.
+3. **"상한 없음"은 타임아웃·신뢰도의 맥락을 뺀 정적 판정이다** — 상한 없는 리더 15곳 중 다수는 타임아웃(5~25초)이 있고 로컬·신뢰 엔드포인트(로컬 데모, Confluence 사이트)를 향합니다. 그래서 모두 P3로 두었고, P1·P2를 억지로 올리지 않았습니다.
+4. **base64·매직 바이트 판정의 경계** — `Buffer.from(…, 'base64')` 관대함은 Node 런타임 동작에 기반한 해석이고, `agent-lounge` 첨부의 선언 MIME 신뢰는 4종 래스터 allowlist·nosniff·CSP sandbox라는 완화를 함께 읽어 정당으로 분류했습니다. 매직 바이트 판별이 1곳뿐인 것은 이미지·첨부가 주로 브라우저 캔버스나 Confluence가 준 `mediaType`을 타기 때문입니다.
+5. **EP 53·58·68·75와 같은 30개 리포·같은 범위 규칙** — 텍스트 UTF-8·BOM은 EP 53, SSE 청크 경계는 EP 58·75, 문자열 절단은 EP 68이 다뤘고, 이 글은 바이트↔문자 변환·base64·압축·상한·스트림에만 집중했습니다. `opencode.rs:405`(EP 58 P2)는 재집계하지 않고 기지로만 인용했습니다.
+6. **언어별 기본값** — Python `str.encode()`/`bytes.decode()`의 기본 UTF-8, Rust `String::len()`의 바이트 길이, JS `.length`의 UTF-16 코드 단위는 각각 언어 명세의 기본값을 전제로 판정했습니다. `TextDecoder`의 `fatal: true` 부재는 "손상 시 U+FFFD 치환"이라는 설계 선택으로 봤고 결함으로 올리지 않았습니다.
