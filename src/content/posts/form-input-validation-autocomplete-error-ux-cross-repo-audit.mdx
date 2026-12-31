@@ -1,0 +1,1449 @@
+---
+title: '폼 입력·검증·자동완성·오류 안내 위생 횡단 실측기 — 13개 입력 UI 리포 47파일 172개 컨트롤(폼 14·제출 15), autocomplete 20/172·name 6·required 1·aria-invalid 0, 판정 P2 4·P3 12'
+date: '2026-12-31'
+description: '2026-12-31 21:14 KST, developjik 공개·비포크 리포 30개(EP 105 대비 HEAD 이동 2곳 — developjik.dev 34b3d67→ab166fe, ksponco-goldentime be3a714→92825ce)의 기본 브랜치 HEAD SHA를 고정해 얕게 클론하고, 파일 2,776개(prod 1,992·test 498·content 226·demo 43·generated 12·vendored 5) 중 입력 UI 소스 47파일 22,585줄(13리포)을 단일 Python 스크립트로 잽니다. 컨트롤 172개 = input 117·select 34·textarea 21, <form> 14개(5리포 — spec-studio 7·agent-lounge 4·Classy·damon-agent-core·damon-chat-desk 1), 폼 없는 입력 리포 8곳, 폼 처리는 React onSubmit 12·submit 리스너 1·네이티브 POST 1로 JS 핸들러 13/13이 preventDefault, 제출 컨트롤 15개 중 disabled 11(73.3%)입니다. input type은 text(기본) 45·text 15·checkbox 14·password 10·file 7·number 7·search 5·url 5·radio 4·email 1·time 1·range 1·submit 1·동적 1이고, name 6(3.5%, 텍스트류 0/90)·id 45(26.2%)·autocomplete 20(11.6%: off 16·username 2·current-password 1·new-password 1, 의미 토큰 0)·inputMode 1·enterKeyHint 0·autoCapitalize 0·autoCorrect 0·spellCheck 24, 비밀번호 11개 중 autoComplete 7·없음 4, 이메일 2개 중 type=email 1·autoComplete=email 0입니다. HTML 제약은 required 1·pattern 0·minLength 0·maxLength 13·noValidate 0, 폼 라이브러리 0리포, zod 4리포(agent-eye·agent-lounge·spec-studio·sqlite-graph-mcp — 프로토콜·MCP·스펙 경계, 입력 UI import 0), JS 수제 검증 가드 22곳, onBlur 8줄. 오류 안내는 role=alert 10줄(7파일)·aria-live 8줄(5파일)인데 aria-invalid·aria-describedby·aria-errormessage·aria-busy는 모두 0이고, 오류 컨테이너 19곳 중 role 없음 8·toast 2입니다. 서버 경계는 agent-lounge 본문 64KB(메시지 4MB)·spec-studio 데몬 40MB+zod·cairn 16MB·ballroom 256KB·mcp-dual 8MB·damon WS 프레임 4MB입니다. 판정은 후보 35건(P1 0·P2 4·P3 12·정당 13·오탐 6)이고 [EVIDENCE] 212/212·[CHECK] 27/27 True, PYTHONHASHSEED 0·1·42·12345 출력 sha256(0046c80c…)이 동일합니다.'
+tags: ['UI', 'UX', '폼', '웹 플랫폼', '품질']
+series: 'build-logs'
+seriesPart: 106
+---
+
+# 폼 입력·검증·자동완성·오류 안내 위생 횡단 실측기 — 13개 입력 UI 리포 47파일 172개 컨트롤(폼 14·제출 15), autocomplete 20/172·name 6·required 1·aria-invalid 0, 판정 P2 4·P3 12
+
+[프론트엔드 복원력·비동기 UI 상태 횡단 실측기](/posts/frontend-resilience-error-boundaries-async-ui-states-cross-repo-audit)(EP 105)가 **요청이 실패했을 때 화면이 어떻게 버티는가**를, [접근성(a11y) 정밀 구조 감사](/posts/accessibility-a11y-aria-keyboard-focus-cross-repo-audit)(EP 82)가 **라벨·IDREF·역할 연결이 맞는가**를, [반응형·모바일·터치·safe-area·reduced-motion 횡단 실측기](/posts/responsive-mobile-touch-safe-area-reduced-motion-cross-repo-audit)(EP 94)가 **작은 화면에서 레이아웃이 버티는가**를 쟀다면, 이번 EP 106은 그 화면이 **사용자 입력을 어떻게 받고, 검증하고, 자동완성을 돕고, 오류를 알려주는가**를 잽니다 — `<form>`과 제출 처리, `<input>`의 type·name·id, autocomplete·inputMode·enterKeyHint·autoCapitalize, HTML 제약 검증과 JS 수제 검증과 검증 라이브러리, `aria-invalid`·`aria-describedby`·`role="alert"`로 오류가 필드에 묶이는가, 제출 중 잠금(disabled·재진입 가드·`aria-busy`), 그리고 그 입력을 받는 서버 경계의 본문 상한·스키마·길이 검증입니다.
+
+이 글은 2026-12-31 21:14 KST에 `developjik` 공개·비포크 리포 **30개**를 SHA로 고정해 얕게 클론(`--depth 1`)하고, 파일 **2,776개**(제외 `.git`·`node_modules`·`dist`·`build`·`target`·`coverage`) 중 `<form>`·`<input>`·`<textarea>`·`<select>`·`onSubmit`·`submit` 리스너를 가진 **입력 UI 소스 47파일 22,585줄(13리포)**을 정적 분석한 기록입니다. EP 105 스냅샷(18:14 KST) 대비 HEAD가 움직인 리포는 **2곳** — `developjik.dev`(34b3d67→ab166fe, EP 105 머지)와 `ksponco-goldentime`(be3a714→92825ce, 주차현황 스냅샷 갱신) — 이고 나머지 28곳은 SHA가 그대로입니다. `ksponco-goldentime`은 이동 전후 모두 입력 컨트롤이 0개라 이 글의 수치에는 영향이 없습니다. 클론 위치는 `/workspace/.tmp/ep106/repos`입니다.
+
+결론부터 말하면 이렇습니다. **"폼은 다섯 리포에만 있고, 검증은 JS trim-empty가 전부다. 자동완성·이름·오류 연결은 거의 비어 있다."** ① **`<form>` 14개가 5리포에만** — `spec-studio` 7 · `agent-lounge` 4 · `Classy`(아카이브, 네이티브 POST) · `damon-agent-core` · `damon-chat-desk` 각 1개이고, 나머지 **8리포는 컨트롤만 있고 `<form>`이 없습니다**(`agent-ball`·`assignment-map`·`ballroom`·`cairn`·`confluence-export-desktop`·`confluence-studio`·`developjik.dev`·`streamscope`). 있는 폼은 깔끔합니다 — JS 핸들러 **13/13이 `preventDefault`**, 제출 컨트롤 15개 중 **11개(73.3%)가 disabled**. ② **속성 위생은 172개 컨트롤 중 name 6(3.5%)·id 45(26.2%)·autocomplete 20(11.6%)** — autocomplete 20개도 `off` 16 · `username` 2 · `current-password` 1 · `new-password` 1뿐이고 **이메일·전화·이름·일회용 코드 같은 의미 토큰은 0**입니다. `inputMode` 1(`EntryGate` url) · `enterKeyHint` 0 · `autoCapitalize` 0 · `autoCorrect` 0. ③ **검증은 HTML 제약이 아니라 JS다** — `required` **1**(`spec-studio` 그림 대체 텍스트) · `pattern` 0 · `minLength` 0, 폼 라이브러리 **0리포**, zod는 4리포에 있지만 프로토콜·MCP·스펙 경계뿐이고 입력 UI가 import하는 곳은 **0**입니다. 대신 JS 수제 검증 가드 22곳이 trim-empty·정규식·길이를 봅니다. ④ **오류는 말하되 필드에는 안 묶는다** — `role="alert"` 10줄(7파일) · `aria-live` 8줄(5파일)은 있지만 **`aria-invalid`·`aria-describedby`·`aria-errormessage`는 172개 컨트롤 전체에서 0**이고, 오류 컨테이너 19곳 중 8곳은 role 없이, 2곳은 toast로만 알립니다. ⑤ **P2 4건이 실제로 사람을 물어뜯는 자리** — `confluence-export-desktop`·`confluence-studio`의 **스케줄 입력을 조용히 보정**(`9:30`은 버리고 09:00, 잘못된 타임존은 기본값), `damon-agent-core` 권한 폼의 **오류가 `input.title` 툴팁에만**, 비밀번호 11개 중 **4개에 autoComplete 없음**, `confluence-export-desktop` 공용 `ErrorBanner`에 **`role="alert"` 없음**입니다.
+
+- 코드·증거: 감사 스크립트 1개(`ep106_audit.py` 1,057줄 · 66,035B, 표준 라이브러리만) · 출력 340줄 · 리포 30곳 SHA 핀 · 네트워크 요청 0
+- 함께 보기: [접근성(a11y) 정밀 구조 감사](/posts/accessibility-a11y-aria-keyboard-focus-cross-repo-audit)(EP 82) · [프론트엔드 복원력·비동기 UI 상태 횡단 실측기](/posts/frontend-resilience-error-boundaries-async-ui-states-cross-repo-audit)(EP 105) · [반응형·모바일·터치·safe-area·reduced-motion 횡단 실측기](/posts/responsive-mobile-touch-safe-area-reduced-motion-cross-repo-audit)(EP 94) · [에러 처리·로깅·관측성 횡단 실측기](/posts/error-handling-logging-cross-repo-audit)(EP 46) · [React 19 Actions와 폼](/posts/react-19-actions-forms)
+
+이 글을 올리면 시리즈 `build-logs`는 EP 105에서 EP 106이 되고, 블로그 포스트는 226편에서 227편이 됩니다.
+
+이 글의 순서는 ① 한눈에 — 폼 위생 지표 24개 ② 수집 범위와 재현 명령 ③ 인벤토리와 리포별 스코어카드 — 47파일 13리포 172컨트롤·14폼 ④ 컨트롤 타입 분포 ⑤ 이름·자동완성·모바일 힌트 ⑥ 검증 — HTML 제약 1·pattern 0, 라이브러리 0, JS 수제 22 ⑦ 오류 안내 — role=alert 10·aria-live 8·aria-invalid 0 ⑧ 제출 중 잠금 — submit 15·disabled 11 ⑨ 서버 측 입력 경계 — 64KB부터 16MB까지 ⑩ 입력 표면 지도 — 폼 14개 + 폼 없는 입력 군 9개 ⑪ 판정 — P2 4·P3 12·정당 13·오탐 6 ⑫ 검증 — EVIDENCE 212/212·CHECK 27/27·결정성 4종 ⑬ 다음에 할 일, 태그입니다.
+
+## 1. 한눈에 — 폼 위생 지표 24개
+
+| 항목 | 실측값 (SHA 핀 2026-12-31 21:14 KST) |
+| --- | --- |
+| 리포 · HEAD 핀 | **30** · 일치 30/30 · EP 105 대비 이동 **2곳**(`developjik.dev` 34b3d67→ab166fe · `ksponco-goldentime` be3a714→92825ce) |
+| 파일 | **2,776** — prod 1,992 · test 498 · content 226 · demo 43 · generated 12 · vendored 5 |
+| 입력 UI 소스 | **47파일 22,585줄** · **13리포** (`spec-studio` 12파일 · `damon-chat-desk` 6 · `agent-lounge` 5 · `assignment-map` 5 · `confluence-export-desktop` 4 · `confluence-studio` 4 · `developjik.dev` 3 · `cairn` 2 · `damon-agent-core` 2 · 나머지 4리포 1파일씩) |
+| 컨트롤 | **172** = `<input>` **117** · `<select>` 34 · `<textarea>` 21 |
+| 텍스트류 vs 기타 | 텍스트류 **90** · 비텍스트 `<input>` 27 · select+textarea 55 |
+| `<form>` | **14개 · 5리포** — `spec-studio` 7 · `agent-lounge` 4 · `Classy` 1 · `damon-agent-core` 1 · `damon-chat-desk` 1 |
+| 폼 없는 입력 리포 | **8/13** — `agent-ball` · `assignment-map` · `ballroom` · `cairn` · `confluence-export-desktop` · `confluence-studio` · `developjik.dev` · `streamscope` |
+| 폼 처리 | React `onSubmit` **12** · `addEventListener("submit")` **1** · 네이티브 POST **1** · JS 핸들러 preventDefault **13/13** |
+| 제출 컨트롤 | **15** = `<button type="submit">` 14 + `<input type="submit">` 1 · disabled **11 (73.3%)** · 없음 4 |
+| input type | text(기본) **45** · text 15 · checkbox 14 · password 10 · file 7 · number 7 · search 5 · url 5 · radio 4 · email **1** · time 1 · range 1 · submit 1 · 동적 password/text 1 |
+| name · id | name **6 (3.5%) — 텍스트류 0/90** · id 45 (26.2%) |
+| autocomplete | **20/172 (11.6%)** — off 16 · username 2 · current-password 1 · new-password 1 · 의미 토큰 **0** |
+| 비밀번호 필드 | **11** (정적 10 + 동적 표시전환 1) — autoComplete 7 · **없음 4** |
+| 이메일 필드 | **2** — type=email 1 · autoComplete=email **0** |
+| 모바일·입력 힌트 | inputMode **1** · enterKeyHint **0** · autoCapitalize **0** · autoCorrect **0** · spellCheck 24 |
+| HTML 제약 | required **1** · pattern **0** · minLength **0** · maxLength 13 · min/max 8 · step 0 · noValidate **0** |
+| 폼 라이브러리 | form 라이브러리 **0리포** · zod **4리포**(프로토콜·MCP·스펙, 입력 UI import **0**) |
+| JS 수제 검증 | 가드 **22곳** 확인(trim-empty·정규식·길이) · onBlur 8줄 |
+| 오류 접근성 | role="alert" **10줄(7파일)** · aria-live 8줄(5파일) · aria-invalid **0** · aria-describedby **0** · aria-errormessage **0** · aria-busy **0** |
+| 오류 컨테이너 | **19곳** — role="alert" 9 · role 없음 8 · toast 2 |
+| 제출 잠금 | submit 15 중 disabled **11** · 핸들러 재진입 가드 3 · aria-busy **0** |
+| 서버 본문 상한 | 64KB/4MB(`agent-lounge`) · 40MB(`spec-studio` 데몬) · 16MB(`cairn`) · 256KB(`ballroom`) · 8MB(`mcp-dual`) · 4MB WS 프레임(`damon-agent-core`) |
+| 판정 | 후보 **35** — P1 0 · **P2 4** · P3 12 · 정당 13 · 오탐 6 · `[EVIDENCE]` 212/212 · `[CHECK]` 27/27 |
+
+표에서 먼저 읽히는 다섯 가지입니다. 첫째, **입력 UI는 13리포에 있지만 `<form>`은 5리포에만** 있습니다. React 앱 대부분은 `<button onClick>`으로 저장하는 구조이고, `<form>`이 있는 곳은 `spec-studio`(7개)와 `agent-lounge`(4개)가 거의 전부입니다. `<form>`이 없으면 Enter 제출·브라우저 제약 검증·암묵적 라벨 연결을 공짜로 받지 못합니다. 둘째, **autocomplete 20개는 전부 "저장하지 마라(`off`)" 아니면 로그인 3종(`username`·`current-password`·`new-password`)** 입니다 — 이메일·전화·이름을 채워 주는 의미 토큰은 하나도 없습니다. 셋째, **검증은 JS가 전부**입니다 — `required` 1개(`spec-studio` 그림 대체 텍스트)를 빼면 `pattern`·`minLength`는 0이고, 폼 라이브러리도 0이며, zod는 UI가 아니라 데몬·MCP·프로토콜에서 씁니다. 넷째, **오류는 `role="alert"`로 말하지만 필드와 이어지지 않습니다** — `aria-invalid`·`aria-describedby`·`aria-errormessage`가 모두 0입니다(EP 82가 `aria-describedby` 0을 이미 기록). 다섯째, **제출 잠금은 있는 것들이 잘 돼 있고 비어 있는 폼들이 비어 있습니다** — 비동기 제출에 묶인 제출 버튼 10개는 제출 중 모두 잠기지만(9개 `disabled` + `grantForm` 1개 수동), 폼이 없는 리포는 핸들러 안 가드가 3곳뿐입니다.
+
+## 2. 수집 범위와 재현 명령 — 30개 SHA 핀, 파일 2,776, 스크립트 1개
+
+기준 시각은 **2026-12-31 21:14 KST**입니다. developjik 공개·비포크 리포 30곳의 기본 브랜치(`Classy`·`confluence-studio`는 `master`, 나머지 28곳은 `main`) HEAD SHA를 `pinned-repos.txt`로 고정하고, 그 SHA로 **얕게 클론**(`--depth 1`, 139MB)했습니다. 스크립트는 `repos/` 30곳만 읽고 네트워크 요청은 0입니다. `PINNED`과 체크아웃 HEAD가 하나라도 다르면 수치를 내지 않고 종료코드 2로 멈춥니다.
+
+코퍼스는 파일을 **6범주**로 가릅니다 — `prod`(1,992, 앱·사이트·문자열 HTML 템플릿) · `test`(498, 테스트·픽스처·`spec-studio/eval`) · `content`(226, developjik.dev 블로그 본문 `.mdx` — 이번 글 기준 226편) · `demo`(43) · `generated`(12, 커밋된 빌드 산출물·3D 잔디 `.svg`) · `vendored`(5, Classy 서드파티 번들). **입력 UI 소스**는 `prod` 범주에서 테스트·생성물·벤더를 뺀 파일 중 `<form>`·`<input>`·`<textarea>`·`<select>`·`onSubmit`·`addEventListener("submit")`를 가진 47파일(13리포, 22,585줄)입니다. 이 글의 모든 수치는 별도 표기가 없으면 이 47파일의 **172개 컨트롤**을 모집단으로 합니다.
+
+```bash
+# 1) 이 글의 스냅샷 — 2026-12-31 21:14 KST 기본 브랜치 HEAD SHA 30개 (ep106_audit.py의 PINNED와 같은 값)
+cat > pinned-repos.txt <<'EOF'
+Classy master eb87864ca6ac9245e21f66ce30be55574907812a
+agent-ball main 95bc496820801ec09b66890451dd5ca69dd845a2
+agent-eye main dc86884796a2bc700fdcee531bc48e3a5dd9f428
+agent-lounge main 8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f
+agent-ui-guard main 86d511f219573bf60c3946746cb930a47098bf9c
+agentleak main e6c19f5e38950470107a8584e334a4fc46bf0cc8
+assignment-map main 76f5d2695c3602cbb091fa62cba9470c18413404
+ballroom main a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486
+cairn main 78e3f573c6330723c73515c749b48ce56fdf8821
+confluence-export-desktop main 4b1e054d894281c0a0098aa41b4836e5b43a53cc
+confluence-studio master f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20
+damon-agent-core main 236f04186b986d283585db09288968d367953dd5
+damon-chat-desk main bbf0d746a28b3aeb8925fae174d55ff51c48997b
+developjik main 4683469ebf934cbe75505fda341dc8137bcf8e33
+developjik-bootcamp-archives main adce651737807d20fd973931be7f5a5a320e80c1
+developjik-examy-archives main 99fe03bb430bee29222ee3af284561ef5e8d2a97
+developjik.dev main ab166fe57ade5bb0df07f81601ea6f7a2afc33b1
+harness-bench main 00d4c266b490ed4900c60e0fb61ec9e845d934de
+homebrew-tap main a12e9e9f382df2e3af51620fac792b7544095235
+ksponco-goldentime main 92825ce0232df971ae6f3e34d29706efdeea209d
+livesay main d2d3ccf2a4b350097196e2e6d6f66266467a39cd
+mcp-dual main 04d2c82d3374d8e19588130e871ff0944d3db3af
+notify-action-hub main 59c230fc39b71edbba17ea3800c38bc52fd1b87b
+plugin main 8ce937efe84e85e741d9947b37480fae8a8eda41
+plugin-tools main 824245d8aa4b634caedb933992c80880eb2647a9
+proofshot main f5bb449570780ffe76531b7006af9396404b9800
+skelekit main 97435800281597b24ca860157dd8777244178c52
+spec-studio main 6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396
+sqlite-graph-mcp main 45db35bb83edd02b7fc74304a685ffc55417d4f6
+streamscope main cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1
+EOF
+
+# 2) 각 리포를 적힌 SHA로 얕게 클론 (repos/<이름>/) — 재현은 이 매니페스트만 쓴다
+while read -r name br sha; do
+  mkdir -p "repos/$name" && git -C "repos/$name" init -q
+  git -C "repos/$name" remote add origin "https://github.com/developjik/$name.git"
+  git -C "repos/$name" fetch -q --depth 1 origin "$sha" && git -C "repos/$name" checkout -q FETCH_HEAD
+done < pinned-repos.txt
+
+# 3) 단일 Python 감사 스크립트 — 아래 python 블록을 ep106_audit.py로 저장
+python3 ep106_audit.py > audit_out.txt    # 표준 라이브러리만, 네트워크 요청 0
+# PINNED과 체크아웃 HEAD가 하나라도 다르면 멈춘다(exit 2).
+# PYTHONHASHSEED 0·1·42·12345 로 다시 돌려 출력 sha256 이 같은지 확인한다.
+
+# (참고) 새 스냅샷을 뜰 때만 — 이 글 재현용이 아니다: 기본 브랜치 SHA를 다시 조회한다
+#   gh repo list developjik --limit 100 --json name,isPrivate,isFork,defaultBranchRef --jq '.[] | select(.isPrivate==false and .isFork==false) | [.name, .defaultBranchRef.name] | @tsv' | sort #   | while IFS=$'	' read -r name br; do
+#       sha=$(git ls-remote "https://github.com/developjik/$name.git" "refs/heads/$br" | awk '{print $1}')
+#       echo "$name $br $sha"
+#     done
+```
+
+**읽는 법 — 컨트롤 스캐너.** 스크립트는 JSX/HTML 태그를 직접 훑습니다 — `<input`·`<textarea`·`<select`·`<form`·`<button`을 찾고, 따옴표와 중괄호(`{…}`) 중첩을 존중해 태그가 끝나는 `>`까지 속성을 읽습니다. JSX의 `autoComplete={...}`·`disabled={busy}` 같은 식도 문자열로 남겨 `autocomplete`/`autoComplete`를 같은 속성으로 셉니다. `<button type="submit">`과 `<input type="submit">`을 제출 컨트롤로 셉니다. 정규식으로 센 `<input`·`<form` 개수와 스캐너 개수가 파일마다 같은지 확인했고(불일치 0), `[CHECK]`에서 합계를 교차 검증합니다.
+
+**읽는 법 — 판정 니들.** 판정 35건의 근거는 손으로 적은 줄 번호가 아니라 **파일 안에서 문자열을 찾아 해석**합니다(`[EVIDENCE]` 212개 — 찾지 못하면 출력에 `[MISS]`가 찍히고 `EVIDENCE`가 줄어듭니다). 자동 카운트가 아닌 손 분류(검증 종류·오류 UI·잠금)는 표에 근거 위치를 함께 적었습니다.
+
+```python
+#!/usr/bin/env python3
+"""EP 106 — 폼 입력·검증·자동완성·오류 안내 위생 횡단 실측기.
+
+developjik 공개·비포크 리포 30개의 기본 브랜치 HEAD SHA를 PINNED에 고정해 얕게 클론한
+repos/<이름>/ 만 읽는다(네트워크 요청 0, Python 3.12 표준 라이브러리, PYTHONHASHSEED 무관).
+실행: python3 ep106_audit.py > audit_out.txt
+
+EP 82(a11y 라벨 연결)·EP 94(반응형·터치)·EP 105(비동기 UI 상태)가 다른 층을 쟀다면,
+이 글은 같은 30개 리포의 **사용자 입력·폼 처리 계층**을 잰다 —
+ⓐ 폼·입력 컨트롤 인벤토리(<form>·<input>·<textarea>·<select>·제출 버튼)
+ⓑ input type 분포, name/id, 자동완성 토큰, inputMode·enterKeyHint·autoCapitalize·spellCheck
+ⓒ 검증: HTML 제약 속성(required·pattern·minLength·type) vs JS 수제 검증 vs 검증 라이브러리
+ⓓ 오류 안내: role="alert"·aria-live·aria-invalid·aria-describedby·aria-errormessage
+ⓔ 제출 중 잠금(disabled·aria-busy·재진입 가드)과 preventDefault
+ⓕ 서버 측 입력 경계(본문 상한·스키마·필드 길이)
+ⓖ 판정: 모든 수치 [EVIDENCE], 후보 [CAND], 교차검증 [CHECK].
+"""
+import collections
+import json
+import re
+import sys
+from pathlib import Path
+
+sys.stdout.reconfigure(encoding='utf-8', newline='\n')
+
+ROOT = Path(__file__).resolve().parent
+REPOS = ROOT / 'repos'
+MEASURED_AT = '2026-12-31 21:14 KST'
+
+# 2026-12-31 21:14 KST, developjik 공개·비포크 리포 30개 기본 브랜치 HEAD SHA (pinned-repos.txt)
+PINNED = {
+    'Classy': ('master', 'eb87864ca6ac9245e21f66ce30be55574907812a'),
+    'agent-ball': ('main', '95bc496820801ec09b66890451dd5ca69dd845a2'),
+    'agent-eye': ('main', 'dc86884796a2bc700fdcee531bc48e3a5dd9f428'),
+    'agent-lounge': ('main', '8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f'),
+    'agent-ui-guard': ('main', '86d511f219573bf60c3946746cb930a47098bf9c'),
+    'agentleak': ('main', 'e6c19f5e38950470107a8584e334a4fc46bf0cc8'),
+    'assignment-map': ('main', '76f5d2695c3602cbb091fa62cba9470c18413404'),
+    'ballroom': ('main', 'a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486'),
+    'cairn': ('main', '78e3f573c6330723c73515c749b48ce56fdf8821'),
+    'confluence-export-desktop': ('main', '4b1e054d894281c0a0098aa41b4836e5b43a53cc'),
+    'confluence-studio': ('master', 'f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20'),
+    'damon-agent-core': ('main', '236f04186b986d283585db09288968d367953dd5'),
+    'damon-chat-desk': ('main', 'bbf0d746a28b3aeb8925fae174d55ff51c48997b'),
+    'developjik': ('main', '4683469ebf934cbe75505fda341dc8137bcf8e33'),
+    'developjik-bootcamp-archives': ('main', 'adce651737807d20fd973931be7f5a5a320e80c1'),
+    'developjik-examy-archives': ('main', '99fe03bb430bee29222ee3af284561ef5e8d2a97'),
+    'developjik.dev': ('main', 'ab166fe57ade5bb0df07f81601ea6f7a2afc33b1'),
+    'harness-bench': ('main', '00d4c266b490ed4900c60e0fb61ec9e845d934de'),
+    'homebrew-tap': ('main', 'a12e9e9f382df2e3af51620fac792b7544095235'),
+    'ksponco-goldentime': ('main', '92825ce0232df971ae6f3e34d29706efdeea209d'),
+    'livesay': ('main', 'd2d3ccf2a4b350097196e2e6d6f66266467a39cd'),
+    'mcp-dual': ('main', '04d2c82d3374d8e19588130e871ff0944d3db3af'),
+    'notify-action-hub': ('main', '59c230fc39b71edbba17ea3800c38bc52fd1b87b'),
+    'plugin': ('main', '8ce937efe84e85e741d9947b37480fae8a8eda41'),
+    'plugin-tools': ('main', '824245d8aa4b634caedb933992c80880eb2647a9'),
+    'proofshot': ('main', 'f5bb449570780ffe76531b7006af9396404b9800'),
+    'skelekit': ('main', '97435800281597b24ca860157dd8777244178c52'),
+    'spec-studio': ('main', '6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396'),
+    'sqlite-graph-mcp': ('main', '45db35bb83edd02b7fc74304a685ffc55417d4f6'),
+    'streamscope': ('main', 'cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1'),
+}
+
+# EP 105 스냅샷(2026-12-31 18:14 KST)의 핀 — 이동한 리포를 세는 데만 쓴다
+EP105_PINNED = {
+    'Classy': ('master', 'eb87864ca6ac9245e21f66ce30be55574907812a'),
+    'agent-ball': ('main', '95bc496820801ec09b66890451dd5ca69dd845a2'),
+    'agent-eye': ('main', 'dc86884796a2bc700fdcee531bc48e3a5dd9f428'),
+    'agent-lounge': ('main', '8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f'),
+    'agent-ui-guard': ('main', '86d511f219573bf60c3946746cb930a47098bf9c'),
+    'agentleak': ('main', 'e6c19f5e38950470107a8584e334a4fc46bf0cc8'),
+    'assignment-map': ('main', '76f5d2695c3602cbb091fa62cba9470c18413404'),
+    'ballroom': ('main', 'a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486'),
+    'cairn': ('main', '78e3f573c6330723c73515c749b48ce56fdf8821'),
+    'confluence-export-desktop': ('main', '4b1e054d894281c0a0098aa41b4836e5b43a53cc'),
+    'confluence-studio': ('master', 'f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20'),
+    'damon-agent-core': ('main', '236f04186b986d283585db09288968d367953dd5'),
+    'damon-chat-desk': ('main', 'bbf0d746a28b3aeb8925fae174d55ff51c48997b'),
+    'developjik': ('main', '4683469ebf934cbe75505fda341dc8137bcf8e33'),
+    'developjik-bootcamp-archives': ('main', 'adce651737807d20fd973931be7f5a5a320e80c1'),
+    'developjik-examy-archives': ('main', '99fe03bb430bee29222ee3af284561ef5e8d2a97'),
+    'developjik.dev': ('main', '34b3d67e64878116c9bb40dd8a7626fd4bd9166f'),
+    'harness-bench': ('main', '00d4c266b490ed4900c60e0fb61ec9e845d934de'),
+    'homebrew-tap': ('main', 'a12e9e9f382df2e3af51620fac792b7544095235'),
+    'ksponco-goldentime': ('main', 'be3a7143f3dd4a90f60e4f06671bac481ea56d7b'),
+    'livesay': ('main', 'd2d3ccf2a4b350097196e2e6d6f66266467a39cd'),
+    'mcp-dual': ('main', '04d2c82d3374d8e19588130e871ff0944d3db3af'),
+    'notify-action-hub': ('main', '59c230fc39b71edbba17ea3800c38bc52fd1b87b'),
+    'plugin': ('main', '8ce937efe84e85e741d9947b37480fae8a8eda41'),
+    'plugin-tools': ('main', '824245d8aa4b634caedb933992c80880eb2647a9'),
+    'proofshot': ('main', 'f5bb449570780ffe76531b7006af9396404b9800'),
+    'skelekit': ('main', '97435800281597b24ca860157dd8777244178c52'),
+    'spec-studio': ('main', '6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396'),
+    'sqlite-graph-mcp': ('main', '45db35bb83edd02b7fc74304a685ffc55417d4f6'),
+    'streamscope': ('main', 'cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1'),
+}
+
+SKIP_DIRS = {'.git', 'node_modules', 'dist', 'build', 'target', 'coverage'}
+
+# 손수 작성한 파일 중 생성·번들·벤더로 나눌 것 (EP 104·105와 동일)
+VENDORED = {
+    'Classy/public/js/face-api.min.js',
+    'Classy/public/js/RTC_Multiconnection.js',
+    'Classy/public/js/RTC_Socket.js',
+    'Classy/public/js/toKorChars.js',
+    'Classy/public/js/index.js',
+}
+
+UI_EXTS = {'.tsx', '.jsx', '.ts', '.js', '.mjs', '.astro', '.html'}
+FORM_HINT = re.compile(r"<form\b|<input\b|<textarea\b|<select\b|onSubmit|addEventListener\(\s*['\"]submit", re.I)
+
+
+def read(rel):
+    return (REPOS / rel).read_text(encoding='utf-8')
+
+
+def lines_of(rel):
+    text = read(rel)
+    return text.removesuffix('\n').split('\n') if text else []
+
+
+def git_sha(repo):
+    h = (REPOS / repo / '.git' / 'HEAD').read_text().strip()
+    if h.startswith('ref:'):
+        return (REPOS / repo / '.git' / h.split(':', 1)[1].strip()).read_text().strip()
+    return h
+
+
+def all_files():
+    out = []
+    for p in sorted(REPOS.rglob('*')):
+        if not p.is_file():
+            continue
+        rel = p.relative_to(REPOS)
+        if any(part in SKIP_DIRS for part in rel.parts):
+            continue
+        out.append(rel)
+    return out
+
+
+def is_test_rel(s):
+    p = '/' + s
+    return ('/tests/' in p or '/test/' in p or '/e2e/' in p
+            or '.test.' in s or '.spec.' in s or 'fixture' in s.lower())
+
+
+def category(rel):
+    s = rel.as_posix()
+    if s.startswith('developjik.dev/src/content/'):
+        return 'content'
+    p = '/' + s
+    if '/tests/' in p or '/test/' in p or '/e2e/' in p or '.test.' in s or '.spec.' in s:
+        return 'test'
+    if 'fixture' in s.lower():
+        return 'test'
+    if '/demo/' in p or s.startswith('proofshot/examples/') or s.startswith('agent-eye/src/demo/'):
+        return 'demo'
+    if s.startswith('developjik/profile-3d-contrib/'):
+        return 'generated'
+    if '/public/app/assets/' in p:
+        return 'generated'
+    if s in VENDORED:
+        return 'vendored'
+    if s.startswith('spec-studio/eval/'):
+        return 'test'
+    return 'prod'
+
+
+# ---------------------------------------------------------------------------
+# JSX/HTML 태그 스캐너 — <input>/<textarea>/<select>/<form>/<button>의 속성을
+# 중괄호·따옴표 중첩을 존중해 읽는다(외부 패키지 없음).
+# ---------------------------------------------------------------------------
+TAG_RX = re.compile(r'<(input|textarea|select|form|button)\b', re.I)
+
+
+def scan_tags(text):
+    out = []
+    i = 0
+    n = len(text)
+    while True:
+        m = TAG_RX.search(text, i)
+        if not m:
+            break
+        tag = m.group(1).lower()
+        j = m.end()
+        depth = 0
+        quote = None
+        end = None
+        while j < n:
+            c = text[j]
+            if quote:
+                if c == quote:
+                    quote = None
+            else:
+                if c in '"\'`':
+                    quote = c
+                elif c == '{':
+                    depth += 1
+                elif c == '}':
+                    depth = max(0, depth - 1)
+                elif c == '>' and depth == 0:
+                    end = j
+                    break
+            j += 1
+        if end is None:
+            break
+        attrs = text[m.end():end]
+        sl = text.count('\n', 0, m.start()) + 1
+        el = text.count('\n', 0, end) + 1
+        out.append((tag, attrs, sl, el))
+        i = end + 1
+    return out
+
+
+def parse_attrs(attrs):
+    """(name, value|None) 목록. JSX 식 {…}은 '{…}' 문자열로 유지한다."""
+    res = []
+    i = 0
+    n = len(attrs)
+    while i < n:
+        while i < n and attrs[i] in ' \t\r\n/':
+            i += 1
+        if i >= n:
+            break
+        m = re.match(r'[A-Za-z_][\w:.-]*', attrs[i:])
+        if not m:
+            i += 1
+            continue
+        name = m.group(0)
+        i += len(name)
+        while i < n and attrs[i] in ' \t\r\n':
+            i += 1
+        if i < n and attrs[i] == '=':
+            i += 1
+            while i < n and attrs[i] in ' \t\r\n':
+                i += 1
+            if i < n and attrs[i] in '"\'':
+                q = attrs[i]
+                i += 1
+                st = i
+                while i < n and attrs[i] != q:
+                    i += 1
+                val = attrs[st:i]
+                i += 1
+            elif i < n and attrs[i] == '{':
+                depth = 1
+                i += 1
+                st = i
+                while i < n and depth > 0:
+                    if attrs[i] == '{':
+                        depth += 1
+                    elif attrs[i] == '}':
+                        depth -= 1
+                    i += 1
+                val = '{' + attrs[st:i - 1] + '}'
+            else:
+                st = i
+                while i < n and attrs[i] not in ' \t\r\n':
+                    i += 1
+                val = attrs[st:i]
+            res.append((name, val))
+        else:
+            res.append((name, None))
+    return res
+
+
+EVIDENCE = []
+
+
+def line_of(rel, needle, nth=1):
+    hits = 0
+    for i, l in enumerate(lines_of(rel), 1):
+        if needle in l:
+            hits += 1
+            if hits == nth:
+                return i
+    return 0
+
+
+def ev(rel, needle, nth=1):
+    """[EVIDENCE] 한 줄 — 파일에 해당 문자열이 실제로 있는지 확인한다."""
+    n = line_of(rel, needle, nth)
+    EVIDENCE.append((rel, needle, n > 0))
+    return n
+
+
+def loc(rel, needle, nth=1):
+    n = line_of(rel, needle, nth)
+    if n == 0:
+        raise AssertionError('needle not found: %s :: %r' % (rel, needle))
+    EVIDENCE.append((rel, needle, True))
+    return '%s:%d' % (rel, n)
+
+
+def safe_loc(rel, needle, nth=1):
+    n = line_of(rel, needle, nth)
+    EVIDENCE.append((rel, needle, n > 0))
+    return '%s:%d' % (rel, n) if n else '%s:?' % rel
+
+
+# ---------------------------------------------------------------------------
+# 코퍼스·입력 파일
+# ---------------------------------------------------------------------------
+FILES = all_files()
+CAT = collections.Counter(category(f) for f in FILES)
+
+UI_FILES = []
+for f in FILES:
+    s = f.as_posix()
+    if f.suffix not in UI_EXTS:
+        continue
+    if category(f) != 'prod' or is_test_rel(s):
+        continue
+    try:
+        text = read(s)
+    except (UnicodeDecodeError, OSError):
+        continue
+    if FORM_HINT.search(text):
+        UI_FILES.append(s)
+
+
+def ctrls_of(rel):
+    text = read(rel)
+    out = []
+    for tag, attrs, sl, el in scan_tags(text):
+        if tag in ('input', 'textarea', 'select', 'form', 'button'):
+            pa = parse_attrs(attrs)
+            d = {}
+            for k, v in pa:
+                if k not in d:
+                    d[k] = v
+            out.append({'file': rel, 'tag': tag, 'line': sl, 'attrs': pa, 'd': d})
+    return out
+
+
+ALL_TAGS = []
+for rel in UI_FILES:
+    ALL_TAGS.extend(ctrls_of(rel))
+
+CONTROLS = [r for r in ALL_TAGS if r['tag'] in ('input', 'textarea', 'select')]
+FORMS = [r for r in ALL_TAGS if r['tag'] == 'form']
+BUTTON_SUBMITS = [r for r in ALL_TAGS if r['tag'] == 'button' and r['d'].get('type', '').strip('"\'') == 'submit']
+INPUT_SUBMITS = [r for r in ALL_TAGS if r['tag'] == 'input' and r['d'].get('type', '') == 'submit']
+SUBMITS = BUTTON_SUBMITS + INPUT_SUBMITS
+
+
+def has(r, name):
+    return name in r['d']
+
+
+def val(r, name):
+    return r['d'].get(name)
+
+
+def pct(n, d):
+    return (100.0 * n / d) if d else 0.0
+
+
+# ---------------------------------------------------------------------------
+# [0] 스냅샷·범위
+# ---------------------------------------------------------------------------
+print('=' * 78)
+print('EP 106 — 폼 입력·검증·자동완성·오류 안내 위생 횡단 실측기')
+print('=' * 78)
+
+head_ok = sum(1 for r, (br, sha) in PINNED.items() if git_sha(r) == sha)
+moved = sorted(r for r in PINNED if EP105_PINNED[r][1] != PINNED[r][1])
+ui_lines = sum(len(lines_of(s)) for s in UI_FILES)
+ui_repos = sorted({s.split('/')[0] for s in UI_FILES})
+
+print('\n[0] 스냅샷·범위')
+print('  시각 %s · 리포 %d · HEAD 핀 일치 %d/%d' % (MEASURED_AT, len(PINNED), head_ok, len(PINNED)))
+print('  EP 105(12-31 18:14 KST) 대비 HEAD 이동 %d곳:' % len(moved))
+for r in moved:
+    print('    %-24s %s -> %s' % (r, EP105_PINNED[r][1][:7], PINNED[r][1][:7]))
+print('  파일 %d개 (제외 .git·node_modules·dist·build·target·coverage) — %s' % (
+    len(FILES), ' · '.join('%s %d' % kv for kv in sorted(CAT.items(), key=lambda x: (-x[1], x[0])))))
+print('  입력 UI 소스(prod, <form>/<input>/<textarea>/<select>/onSubmit/submit 리스너 보유) %d파일 %d줄 · %d리포' % (
+    len(UI_FILES), ui_lines, len(ui_repos)))
+print('  리포: %s' % ', '.join(ui_repos))
+if head_ok != len(PINNED):
+    print('[ERROR] HEAD 핀 불일치 %d/%d — 스냅샷이 달라 측정을 중단합니다' % (head_ok, len(PINNED)))
+    sys.exit(2)
+
+# ---------------------------------------------------------------------------
+# [1] 컨트롤 인벤토리
+# ---------------------------------------------------------------------------
+tag_count = collections.Counter(r['tag'] for r in CONTROLS)
+form_repos = sorted({r['file'].split('/')[0] for r in FORMS})
+ctrl_repos = sorted({r['file'].split('/')[0] for r in CONTROLS})
+norepo = [r for r in ctrl_repos if r not in form_repos]
+
+print('\n[1] 폼·입력 컨트롤 인벤토리')
+print('  컨트롤 %d개 = <input> %d + <select> %d + <textarea> %d · %d리포' % (
+    len(CONTROLS), tag_count['input'], tag_count['select'], tag_count['textarea'], len(ctrl_repos)))
+print('  <form> %d개 · %d리포 (%s)' % (len(FORMS), len(form_repos), ', '.join(form_repos)))
+print('  컨트롤은 있는데 <form>이 없는 리포 %d곳: %s' % (len(norepo), ', '.join(norepo)))
+form_by_repo = collections.Counter(r['file'].split('/')[0] for r in FORMS)
+print('  폼 리포별: ' + ' · '.join('%s %d' % kv for kv in sorted(form_by_repo.items(), key=lambda x: (-x[1], x[0]))))
+
+# 제출 처리 — <form>의 onSubmit 속성 / addEventListener("submit") / 네이티브 POST
+on_submit_forms = [f for f in FORMS if 'onSubmit' in f['d']]
+submit_listener_lines = []
+for rel in UI_FILES:
+    for i, l in enumerate(lines_of(rel), 1):
+        if re.search(r"addEventListener\(\s*['\"]submit", l):
+            submit_listener_lines.append((rel, i, l.strip()))
+native_forms = [f for f in FORMS if 'onSubmit' not in f['d'] and 'action' in f['d']]
+print('  <form> 처리: React onSubmit %d · addEventListener("submit") %d · 네이티브 POST %d' % (
+    len(on_submit_forms), len(submit_listener_lines), len(native_forms)))
+for rel, i, l in submit_listener_lines:
+    print('    submit 리스너 %s:%d  %s' % (rel, i, l[:100]))
+for f in native_forms:
+    print('    네이티브 폼 %s:%d  method=%s action=%s encType=%s' % (
+        f['file'], f['line'], f['d'].get('method'), f['d'].get('action'), f['d'].get('encType')))
+print('  제출 컨트롤 %d개 = <button type="submit"> %d + <input type="submit"> %d' % (
+    len(SUBMITS), len(BUTTON_SUBMITS), len(INPUT_SUBMITS)))
+print('  폼당 제출 컨트롤: ' + ' · '.join(
+    '%s %d폼/%d제출' % (repo, form_by_repo[repo],
+                      sum(1 for s in SUBMITS if s['file'].split('/')[0] == repo))
+    for repo in sorted(form_repos)))
+print('  컨트롤 리포별: ' + ' · '.join(
+    '%s %d' % kv for kv in sorted(collections.Counter(r['file'].split('/')[0] for r in CONTROLS).items(),
+                                  key=lambda x: (-x[1], x[0]))))
+
+# ---------------------------------------------------------------------------
+# [2] 타입 분포
+# ---------------------------------------------------------------------------
+TYPES = collections.Counter()
+for r in CONTROLS:
+    if r['tag'] == 'input':
+        t = r['d'].get('type')
+        t = 'text(기본)' if t is None else t.strip('"\'')
+        raw = r['d'].get('type', '')
+        if raw.startswith('{'):
+            t = '동적(password/text)'
+        TYPES[t] += 1
+    else:
+        TYPES[r['tag']] += 1
+
+print('\n[2] 컨트롤 타입 분포 — %d개' % len(CONTROLS))
+for t, c in TYPES.most_common():
+    print('  %-18s %3d  (%5.1f%%)' % (t, c, pct(c, len(CONTROLS))))
+
+TEXT_LIKE = {'text(기본)', 'text', 'email', 'search', 'url', 'password', 'number', 'time', '동적(password/text)'}
+text_like_n = sum(c for t, c in TYPES.items() if t in TEXT_LIKE)
+non_text = {t: c for t, c in TYPES.items() if t not in TEXT_LIKE}
+print('  텍스트류 %d · 비텍스트 %d (%s)' % (
+    text_like_n, sum(non_text.values()), ' · '.join('%s %d' % kv for kv in sorted(non_text.items()))))
+
+# ---------------------------------------------------------------------------
+# [3] 속성 커버리지
+# ---------------------------------------------------------------------------
+ATTRS = ['name', 'id', 'autocomplete', 'inputMode', 'enterKeyHint', 'autoCapitalize', 'autoCorrect',
+         'spellCheck', 'required', 'pattern', 'minLength', 'maxLength', 'min', 'max', 'step',
+         'aria-invalid', 'aria-describedby', 'aria-errormessage', 'aria-label', 'placeholder',
+         'disabled', 'accept', 'multiple', 'hidden', 'noValidate']
+
+
+def has_attr(r, name):
+    if name == 'autocomplete':
+        return has(r, 'autoComplete') or has(r, 'autocomplete')
+    return has(r, name)
+
+
+print('\n[3] 컨트롤 속성 커버리지 — %d개 기준' % len(CONTROLS))
+for a in ATTRS:
+    c = sum(1 for r in CONTROLS if has_attr(r, a))
+    print('  %-20s %3d  (%5.1f%%)' % (a, c, pct(c, len(CONTROLS))))
+
+# name 값을 가진 컨트롤
+named = [r for r in CONTROLS if has(r, 'name')]
+print('  name 보유 %d개:' % len(named))
+for r in named:
+    print('    %s:%d <%s> type=%s name=%s' % (r['file'], r['line'], r['tag'], r['d'].get('type'), r['d'].get('name')))
+name_text_like = sum(1 for r in named if r['tag'] == 'input' and (r['d'].get('type') or 'text').strip('"\'') in TEXT_LIKE)
+print('  그중 텍스트류 name: %d' % name_text_like)
+
+# ---------------------------------------------------------------------------
+# [4] 자동완성·비밀번호·모바일 힌트
+# ---------------------------------------------------------------------------
+AC = collections.Counter()
+ac_controls = []
+for r in CONTROLS:
+    v = r['d'].get('autoComplete', r['d'].get('autocomplete'))
+    if v is not None:
+        tok = v.strip('"\'')
+        AC[tok] += 1
+        ac_controls.append((r, tok))
+print('\n[4] 자동완성·비밀번호·모바일 힌트')
+print('  autocomplete 보유 %d/%d (%.1f%%)' % (len(ac_controls), len(CONTROLS), pct(len(ac_controls), len(CONTROLS))))
+for tok, c in AC.most_common():
+    print('    %-16s %2d' % (tok, c))
+SEMANTIC = ['email', 'tel', 'name', 'given-name', 'family-name', 'one-time-code', 'organization',
+            'street-address', 'postal-code', 'cc-number', 'cc-exp', 'bday']
+print('  의미 토큰(email·tel·name·one-time-code 등) 0인지: %s' % (
+    all(tok not in AC for tok in SEMANTIC)))
+
+pw = [r for r in CONTROLS if r['tag'] == 'input' and ('password' in str(r['d'].get('type', '')))]
+print('  비밀번호 필드 %d개 (type="password" %d + 동적 표시전환 %d)' % (
+    len(pw),
+    sum(1 for r in pw if r['d'].get('type') == 'password'),
+    sum(1 for r in pw if str(r['d'].get('type', '')).startswith('{'))))
+for r in pw:
+    ac = r['d'].get('autoComplete', r['d'].get('autocomplete'))
+    print('    %s:%d type=%s autoComplete=%s' % (r['file'], r['line'], str(r['d'].get('type'))[:30], ac))
+pw_none = [r for r in pw if not (has(r, 'autoComplete') or has(r, 'autocomplete'))]
+print('  비밀번호 중 autoComplete 없음 %d개' % len(pw_none))
+
+# 이메일·아이디 힌트를 가진 컨트롤
+emailish = []
+for r in CONTROLS:
+    blob = ' '.join(str(v) for v in r['d'].values()).lower()
+    if 'you@' in blob or ('이메일' in blob and r['tag'] == 'input') or str(r['d'].get('type', '')) == 'email':
+        emailish.append(r)
+print('  이메일류 입력 %d개: %s' % (len(emailish), ', '.join('%s:%d' % (r['file'], r['line']) for r in emailish)))
+for r in emailish:
+    print('    %s:%d type=%s autoComplete=%s' % (
+        r['file'], r['line'], r['d'].get('type'), r['d'].get('autoComplete', r['d'].get('autocomplete'))))
+usernameish = [r for r in CONTROLS if str(r['d'].get('autoComplete', '')).strip('"\'') == 'username']
+print('  username 토큰 %d개: %s' % (len(usernameish), ', '.join('%s:%d' % (r['file'], r['line']) for r in usernameish)))
+
+hints = collections.Counter()
+for r in CONTROLS:
+    for k in ('inputMode', 'enterKeyHint', 'autoCapitalize', 'autoCorrect', 'spellCheck'):
+        if has(r, k):
+            hints[k] += 1
+print('  모바일·입력 힌트: ' + ' · '.join('%s %d' % (k, hints.get(k, 0)) for k in
+                                     ('inputMode', 'enterKeyHint', 'autoCapitalize', 'autoCorrect', 'spellCheck')))
+for r in CONTROLS:
+    if has(r, 'inputMode'):
+        print('    inputMode %s:%d %s' % (r['file'], r['line'], r['d'].get('inputMode')))
+print('  type=url %d · type=email %d · type=tel %d · type=number %d · type=search %d' % (
+    TYPES.get('url', 0), TYPES.get('email', 0), TYPES.get('tel', 0), TYPES.get('number', 0), TYPES.get('search', 0)))
+
+# ---------------------------------------------------------------------------
+# [5] 검증 — HTML 제약·라이브러리·JS 검증
+# ---------------------------------------------------------------------------
+print('\n[5] 검증 — HTML 제약·라이브러리·JS 수제 검증')
+print('  HTML 제약 속성: required %d · pattern %d · minLength %d · maxLength %d · min %d · max %d · step %d · noValidate %d' % (
+    sum(1 for r in CONTROLS if has(r, 'required')),
+    sum(1 for r in CONTROLS if has(r, 'pattern')),
+    sum(1 for r in CONTROLS if has(r, 'minLength')),
+    sum(1 for r in CONTROLS if has(r, 'maxLength')),
+    sum(1 for r in CONTROLS if has(r, 'min')),
+    sum(1 for r in CONTROLS if has(r, 'max')),
+    sum(1 for r in CONTROLS if has(r, 'step')),
+    sum(1 for r in CONTROLS if has(r, 'noValidate') or has(r, 'formNoValidate'))))
+print('  type=email %d · type=url %d · type=number %d (브라우저 제약 검증 대상)' % (
+    TYPES.get('email', 0), TYPES.get('url', 0), TYPES.get('number', 0)))
+for r in CONTROLS:
+    if has(r, 'required') or has(r, 'pattern') or has(r, 'minLength'):
+        print('    제약 %s:%d <%s> required=%s pattern=%s minLength=%s' % (
+            r['file'], r['line'], r['tag'], r['d'].get('required'), r['d'].get('pattern'), r['d'].get('minLength')))
+for r in CONTROLS:
+    if has(r, 'maxLength'):
+        print('    maxLength %s:%d %s' % (r['file'], r['line'], r['d'].get('maxLength')))
+
+# package.json 의존성 — 폼/검증 라이브러리
+FORM_LIBS = ['react-hook-form', 'formik', 'yup', 'valibot', 'joi', 'ajv', '@tanstack/react-form', 'superstruct']
+lib_repos = collections.defaultdict(list)
+for p in sorted(REPOS.rglob('package.json')):
+    if 'node_modules' in p.parts or len(p.relative_to(REPOS).parts) > 4:
+        continue
+    try:
+        d = json.loads(p.read_text(encoding='utf-8'))
+    except json.JSONDecodeError:
+        continue
+    deps = {**d.get('dependencies', {}), **d.get('devDependencies', {})}
+    repo = p.relative_to(REPOS).parts[0]
+    for lib in FORM_LIBS + ['zod']:
+        if lib in deps:
+            lib_repos[lib].append(repo)
+print('  폼/검증 라이브러리: form 라이브러리 %d리포 · zod %d리포 (%s)' % (
+    sum(len(lib_repos[l]) for l in FORM_LIBS),
+    len(lib_repos['zod']), ', '.join(sorted(lib_repos['zod']))))
+for lib in FORM_LIBS:
+    if lib_repos[lib]:
+        print('    %s: %s' % (lib, lib_repos[lib]))
+
+# UI 파일에서 검증 라이브러리 import — 0인지 확인
+ui_imports = []
+for rel in UI_FILES:
+    t = read(rel)
+    if re.search(r"from ['\"](react-hook-form|formik|yup|valibot|zod)['\"]", t):
+        ui_imports.append(rel)
+print('  입력 UI 파일에서 폼/검증 라이브러리 import: %d파일 %s' % (len(ui_imports), ui_imports))
+
+# zod 사용처(프로토콜·MCP·스펙) — [EVIDENCE]
+zod_hits = []
+for rel in ['spec-studio/packages/protocol/src/command.ts',
+            'agent-lounge/core/mcp.ts',
+            'sqlite-graph-mcp/src/mcp.ts',
+            'agent-eye/src/run/spec.ts']:
+    zod_hits.append(safe_loc(rel, 'zod'))
+print('  zod 사용처: %s' % ' · '.join(zod_hits))
+
+# JS 수제 검증 — 서브밋 핸들러의 trim-empty/정규식/길이 가드
+JS_GUARDS = [
+    ('spec-studio/apps/web/src/components/PinEditor.tsx', "if (title.trim() === '') return;"),
+    ('spec-studio/apps/web/src/components/EvidencePanel.tsx', 'if (cleanUrl === \'\') return;'),
+    ('spec-studio/apps/web/src/components/DocPanel.tsx', 'if (trimmed === \'\') return;'),
+    ('spec-studio/apps/web/src/components/IdeaInboxPanel.tsx', 'if (trimmed === \'\') return;'),
+    ('spec-studio/apps/web/src/components/EntryGate.tsx', "if (figmaUrl.trim() === '') return;"),
+    ('agent-lounge/web/src/components/AuthScreen.tsx', 'if (busy) return;'),
+    ('agent-lounge/web/src/components/RoomsView.tsx', 'if (!wanted || busy) return;'),
+    ('agent-lounge/web/src/lib/views.ts', 'if (!LOGIN_ID_RE.test(v)) return'),
+    ('agent-lounge/web/src/lib/views.ts', 'if (raw.length < PASSWORD_MIN) return'),
+    ('damon-agent-core/src/ui.html', 'if (!path) return;'),
+    ('damon-agent-core/src/ui.html', 'if (!t) { $("authErr").textContent = "token required"; return; }'),
+    ('damon-chat-desk/src/components/SessionList.tsx', 'if (next && next !== item.title) onRename(item, next);'),
+    ('cairn/crates/cairn-server/web/app.js', "if (!text.trim()) {"),
+    ('cairn/crates/cairn-server/web/app.js', 'if (!/^https?:\\/\\//i.test(url)) {'),
+    ('cairn/crates/cairn-server/web/app.js', "if (!question) {"),
+    ('confluence-studio/src/components/JobsPanel.tsx', "setFormError(\"잡 이름을 입력하세요.\");"),
+    ('confluence-studio/src/components/PageEditor.tsx', 'setError("제목을 입력하세요.");'),
+    ('confluence-studio/src/components/SettingsPanel.tsx', 'setError("Base URL, 이메일, API 토큰을 모두 입력하세요.");'),
+    ('confluence-export-desktop/ui/src/screens/JobEditor.tsx', 'disabled={saving || !draft.name.trim()}'),
+    ('spec-studio/apps/web/src/components/PublishModal.tsx', "setError('Base URL, Space, 이메일을 모두 입력해 주세요.');"),
+    ('spec-studio/apps/web/src/components/FigmaBar.tsx', 'if (!/(^|\\.)figma\\.com$/.test(url.hostname)) {'),
+    ('spec-studio/apps/web/src/App.tsx', "if(title.trim().length>120)"),
+]
+js_ok = 0
+for rel, needle in JS_GUARDS:
+    n = line_of(rel, needle)
+    EVIDENCE.append((rel, needle, n > 0))
+    if n:
+        js_ok += 1
+    else:
+        print('  [MISS] JS 가드 %s :: %r' % (rel, needle))
+print('  JS 수제 검증/가드 %d/%d 확인' % (js_ok, len(JS_GUARDS)))
+
+# 검증 시점 — onBlur / onChange 기반
+onblur = []
+for rel in UI_FILES:
+    for i, l in enumerate(lines_of(rel), 1):
+        if 'onBlur' in l:
+            onblur.append((rel, i))
+print('  onBlur 사용 %d줄 (검증 시점 후보): %s' % (
+    len(onblur), ', '.join('%s:%d' % x for x in onblur)))
+
+# ---------------------------------------------------------------------------
+# [6] 오류 안내
+# ---------------------------------------------------------------------------
+ERR_PATS = {
+    'aria-invalid': r'aria-invalid',
+    'aria-describedby': r'aria-describedby',
+    'aria-errormessage': r'aria-errormessage',
+    'role=alert': r'role="alert"|role=\'alert\'|role=\{[\'"]alert[\'"]\}',
+    'aria-live': r'aria-live',
+    'aria-busy': r'aria-busy',
+    'aria-atomic': r'aria-atomic',
+}
+errcount = {k: 0 for k in ERR_PATS}
+errlines = collections.defaultdict(list)
+for rel in UI_FILES:
+    t = read(rel)
+    for k, p in ERR_PATS.items():
+        n = len(re.findall(p, t))
+        errcount[k] += n
+        if n:
+            errlines[k].append((rel, n))
+print('\n[6] 오류 안내 — 접근성 속성')
+for k in ERR_PATS:
+    print('  %-18s %d줄  %s' % (k, errcount[k], ', '.join('%s %d' % x for x in errlines[k])))
+print('  role=alert 줄 위치:')
+for rel in UI_FILES:
+    for i, l in enumerate(lines_of(rel), 1):
+        if re.search(ERR_PATS['role=alert'], l):
+            print('    %s:%d  %s' % (rel, i, l.strip()[:90]))
+
+# 오류 컨테이너 — role 없음 / 툴팁 / 토스트 (수동 목록, needle 확인)
+ERROR_UI = [
+    ('role=alert', 'agent-lounge/web/src/components/AuthScreen.tsx', '<p role="alert" className="auth-error">', '로그인·온보딩 폼 전역 오류 2개'),
+    ('role=alert', 'agent-lounge/web/src/components/AgentsView.tsx', 'role="alert"', '참여 요청 이름 충돌 문구'),
+    ('role=alert', 'spec-studio/apps/web/src/components/EntryGate.tsx', '<p className="gate-error" role="alert">', 'Figma URL 오류'),
+    ('role=alert', 'spec-studio/apps/web/src/components/PublishModal.tsx', '<p className="publish-error" role="alert" data-testid="publish-error">', '발행 오류'),
+    ('role=alert', 'spec-studio/apps/web/src/components/DocPanel.tsx', '대체 텍스트를 입력해야 저장됩니다.', '그림 대체 텍스트 오류'),
+    ('role=alert', 'confluence-studio/src/components/common.tsx', '<div className="banner error" role="alert">', 'ErrorBanner 공용'),
+    ('role=alert', 'assignment-map/web/src/components/BackupPanel.jsx', 'role="alert"', '백업 복원 오류'),
+    ('role=alert', 'cairn/crates/cairn-server/web/index.html', 'id="ingest-error" class="error-banner hidden" role="alert"', '수집 오류 배너'),
+    ('role=alert', 'cairn/crates/cairn-server/web/index.html', 'id="ask-error" class="error-banner hidden" role="alert"', '질문 오류 배너'),
+    ('role 없음', 'confluence-export-desktop/ui/src/components/ui.tsx', '<div className="rounded-lg border border-err/40 bg-err/10 px-4 py-2.5 text-sm text-err">', 'ErrorBanner에 role 없음'),
+    ('role 없음', 'damon-chat-desk/src/components/ConnectPanel.tsx', '<p className="panel-error">{state.pairing.error}</p>', '페어링 오류'),
+    ('role 없음', 'damon-chat-desk/src/components/MemoryPanel.tsx', '<div className="mem-error">{memory.error}</div>', '메모리 오류'),
+    ('role 없음', 'damon-agent-core/src/ui.html', '<div id="authErr"></div>', '인증 오류'),
+    ('role 없음', 'damon-agent-core/src/ui.html', 'input.title = String(err && err.message || err);', '권한 폼 오류를 title 툴팁으로만'),
+    ('role 없음', 'cairn/crates/cairn-server/web/index.html', '<p id="setup-hint" class="muted small"></p>', '설정 오류/성공 문구'),
+    ('role 없음', 'spec-studio/apps/web/src/components/FigmaBar.tsx', '<span className="figma-error">{error}</span>', 'FigmaBar 오류'),
+    ('role 없음', 'spec-studio/apps/web/src/components/AiSettingsModal.tsx', 'className={`ai-status ai-status--${result === null ? \'idle\' : result.tone}`}', 'AI 연결 확인 상태'),
+    ('toast', 'cairn/crates/cairn-server/web/app.js', "toast('붙여넣을 텍스트를 입력하세요.', 'error');", 'cairn 검증 오류 토스트'),
+    ('toast', 'agent-lounge/web/src/components/RoomsView.tsx', 'notify(e instanceof Error ? e.message : "방을 만들지 못했습니다.");', '방 생성 오류 토스트'),
+]
+print('  오류 UI 컨테이너 (%d곳):' % len(ERROR_UI))
+err_ok = 0
+for kind, rel, needle, desc in ERROR_UI:
+    n = line_of(rel, needle)
+    EVIDENCE.append((rel, needle, n > 0))
+    if n:
+        err_ok += 1
+    else:
+        print('    [MISS] %s :: %r' % (rel, needle))
+    print('    %-8s %-70s %s' % (kind, safe_loc(rel, needle) + ' ' + desc, ''))
+print('  오류 UI 니들 확인 %d/%d' % (err_ok, len(ERROR_UI)))
+
+# ---------------------------------------------------------------------------
+# [7] 제출 컨트롤·잠금
+# ---------------------------------------------------------------------------
+print('\n[7] 제출 컨트롤·제출 중 잠금')
+sub_disabled = [s for s in SUBMITS if has(s, 'disabled')]
+print('  제출 컨트롤 %d개 중 disabled 속성 있음 %d (%.1f%%) · 없음 %d' % (
+    len(SUBMITS), len(sub_disabled), pct(len(sub_disabled), len(SUBMITS)), len(SUBMITS) - len(sub_disabled)))
+for s in SUBMITS:
+    print('    %s:%d disabled=%s text=%s' % (
+        s['file'], s['line'], (s['d'].get('disabled') or '없음'),
+        ' '.join(read(s['file']).splitlines()[s['line'] - 1].split())[:60] if False else ''))
+print('  aria-busy: %d줄' % errcount['aria-busy'])
+
+# 재진입 가드 — 핸들러 안의 busy 검사
+REENTRY = [
+    ('agent-lounge/web/src/components/AuthScreen.tsx', 'if (busy) return;', 2),
+    ('agent-lounge/web/src/components/RoomsView.tsx', 'if (!wanted || busy) return;', 1),
+    ('damon-agent-core/src/ui.html', 'add.disabled = true;', 1),
+]
+re_ok = 0
+for rel, needle, nth in REENTRY:
+    n = line_of(rel, needle, nth)
+    EVIDENCE.append((rel, needle, n > 0))
+    if n:
+        re_ok += 1
+    print('  재진입 가드 %s :: %r → %s:%d' % (rel, needle, rel, n))
+print('  재진입 가드 확인 %d/%d' % (re_ok, len(REENTRY)))
+# Composer submit 의 sending 검사 유무 — EP105 C15 와 같은 자리
+comp = 'agent-lounge/web/src/components/Composer.tsx'
+has_sending_guard = 'if (sending' in read(comp) or 'sending) return' in read(comp)
+print('  agent-lounge Composer submit() 의 sending 조기반환: %s' % ('있음' if has_sending_guard else '없음'))
+
+# ---------------------------------------------------------------------------
+# [8] 서버 측 입력 경계
+# ---------------------------------------------------------------------------
+print('\n[8] 서버 측 입력 경계 — 본문 상한·스키마·길이')
+SERVER_LIMITS = [
+    ('agent-lounge/core/http.ts', 'const MAX_BODY = 64 * 1024;', '본문 64KB'),
+    ('agent-lounge/core/http.ts', 'const MAX_MESSAGE_BODY = 4 * 1024 * 1024;', '메시지 4MB'),
+    ('agent-lounge/core/service.ts', 'export const PASSWORD_MIN = 12;', '비밀번호 12~200'),
+    ('agent-lounge/core/service.ts', 'const PASSWORD_MAX = 200;', '비밀번호 상한'),
+    ('agent-lounge/core/service.ts', 'const LOGIN_ID_RE = /^[\\p{L}\\p{N}][\\p{L}\\p{N}._-]{2,39}$/u;', '아이디 3~40 정규식'),
+    ('agent-lounge/core/service.ts', 'if (content.length > 4000)', '메시지 4000자'),
+    ('agent-lounge/core/service.ts', 'MAX_ATTACHMENT_BYTES = 400_000', '첨부 400KB'),
+    ('agent-lounge/core/service.ts', 'MAX_ATTACHMENTS_TOTAL_BYTES = 900_000', '첨부 합계 900KB'),
+    ('spec-studio/apps/daemon/src/server.ts', 'const BODY_LIMIT = 40 * 1024 * 1024;', '본문 40MB'),
+    ('spec-studio/apps/daemon/src/server.ts', 'CommandSchema.safeParse(body.command)', 'zod 명령 스키마'),
+    ('spec-studio/apps/daemon/src/server.ts', 'ProjectBundleSchema.safeParse(body.bundle)', 'zod 가져오기 스키마'),
+    ('spec-studio/apps/daemon/src/server.ts', 'function requireString(', '필수 문자열 헬퍼'),
+    ('cairn/crates/cairn-server/src/server.rs', 'const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;', '본문 16MB'),
+    ('cairn/crates/cairn-server/src/server.rs', 'if language.is_empty()', '언어 검증'),
+    ('cairn/crates/cairn-server/src/server.rs', 'return Err(ApiError::bad_request("unsupported primary_adapter"));', '어댑터 enum'),
+    ('ballroom/src/http.ts', 'const maxBody = options.maxBodyBytes ?? 256 * 1024;', '본문 256KB'),
+    ('mcp-dual/src/shim.ts', 'async function readBody(request: IncomingMessage, limit = 8 * 1024 * 1024)', 'MCP HTTP 본문 8MB'),
+    ('damon-agent-core/src/client.rs', '.max_message_size(Some(4 << 20))', 'WS 프레임 4MB'),
+    ('damon-agent-core/src/rpc.rs', 'pub const MAX_RESPONSE_BYTES: usize = 1 << 20;', '응답 1MB 상한'),
+    ('damon-agent-core/src/rpc.rs', 'format!("{key} required")', '필수 파라미터 헬퍼'),
+    ('confluence-export-desktop/src-tauri/src/commands.rs', 'if job.name.trim().is_empty() {', '작업 이름 검증'),
+    ('confluence-export-desktop/src-tauri/src/commands.rs', 'if email.trim().is_empty() {', '이메일 검증'),
+    ('confluence-export-desktop/src-tauri/src/commands.rs', 'serde_json::from_str::<serde_json::Value>', 'config_json 파싱'),
+    ('confluence-studio/src-tauri/src/commands.rs', 'pub async fn save_job(', '작업 저장'),
+    ('sqlite-graph-mcp/src/mcp.ts', 'z.object({ steps: z.array(z.record(z.string(), z.unknown())), limit: z.number().optional() })', 'zod MCP 스키마'),
+]
+srv_ok = 0
+for rel, needle, desc in SERVER_LIMITS:
+    n = line_of(rel, needle)
+    EVIDENCE.append((rel, needle, n > 0))
+    if n:
+        srv_ok += 1
+    else:
+        print('  [MISS] 서버 경계 %s :: %r' % (rel, needle))
+    print('  %-52s %-22s %s' % (desc, safe_loc(rel, needle), ''))
+print('  서버 경계 니들 확인 %d/%d' % (srv_ok, len(SERVER_LIMITS)))
+
+# 서버 측 스키마 검증 호출 수 (zod safeParse/parse) — spec-studio daemon
+daemon = lines_of('spec-studio/apps/daemon/src/server.ts')
+zod_calls = [l for l in daemon if 'safeParse(' in l or '.parse(' in l]
+print('  spec-studio daemon zod 호출 %d줄' % len(zod_calls))
+for l in zod_calls:
+    print('    %s' % l.strip()[:120])
+
+# ---------------------------------------------------------------------------
+# [9] 리포별 스코어카드
+# ---------------------------------------------------------------------------
+print('\n[9] 리포별 스코어카드 — 입력 컨트롤 13리포')
+hdr = '%-26s %4s %4s %4s %5s %5s %6s %7s %7s %6s' % (
+    '리포', '파일', '컨트롤', '폼', 'AC', 'req', 'aria-al', 'aria-inv', 'submit', 'disabled')
+print(hdr)
+score_rows = []
+for repo in ctrl_repos:
+    rf = [s for s in UI_FILES if s.split('/')[0] == repo]
+    rc = [r for r in CONTROLS if r['file'].split('/')[0] == repo]
+    rforms = [f for f in FORMS if f['file'].split('/')[0] == repo]
+    rac = sum(1 for r in rc if has_attr(r, 'autocomplete'))
+    rreq = sum(1 for r in rc if has(r, 'required'))
+    ralert = sum(len(re.findall(ERR_PATS['role=alert'], read(s))) for s in rf)
+    rinv = sum(len(re.findall(r'aria-invalid', read(s))) for s in rf)
+    rsub = [s for s in SUBMITS if s['file'].split('/')[0] == repo]
+    rdis = sum(1 for s in rsub if has(s, 'disabled'))
+    print('%-26s %4d %4d %4d %5d %5d %6d %7d %7s %6s' % (
+        repo, len(rf), len(rc), len(rforms), rac, rreq, ralert, rinv,
+        '%d' % len(rsub) if rsub else '—', '%d/%d' % (rdis, len(rsub)) if rsub else '—'))
+    score_rows.append((repo, len(rf), len(rc), len(rforms), rac, rreq, ralert, rinv, len(rsub), rdis))
+
+# ---------------------------------------------------------------------------
+# [10] 입력 표면 — 폼 14개 + 폼 없는 입력 군
+# ---------------------------------------------------------------------------
+SURFACES = [
+    # (id, repo, 이름, 위치, 폼?, preventDefault, 검증, 오류 UI, 제출 잠금, AC)
+    ('S01', 'agent-lounge', '로그인 폼', loc('agent-lounge/web/src/components/AuthScreen.tsx', '<form className="mt-4 space-y-3" onSubmit={submitLogin}>'), 'Y', 'Y', 'JS(아이디 3~40 정규식·비번 12~200)', 'role=alert(폼 전역)', 'Y(busy)', '2/2'),
+    ('S02', 'agent-lounge', '오너 온보딩 폼', loc('agent-lounge/web/src/components/AuthScreen.tsx', '<form className="mt-4 space-y-3" onSubmit={submitOwner}>'), 'Y', 'Y', 'JS(관리자 키·아이디·비번)', 'role=alert(폼 전역)', 'Y(busy)', '3/5'),
+    ('S03', 'agent-lounge', '메시지 작성 폼', loc('agent-lounge/web/src/components/Composer.tsx', 'onSubmit={(e) => {'), 'Y', 'Y', 'JS(빈값 disabled, maxLength 4000)', 'toast', 'Y(sending·preparing)', '0/1'),
+    ('S04', 'agent-lounge', '새 방 만들기 폼', loc('agent-lounge/web/src/components/RoomsView.tsx', 'e.preventDefault();\n            void create();' if False else 'void create();'), 'Y', 'Y', 'JS(trim + busy 가드, maxLength 80)', 'toast', 'Y(busy)', '0/1'),
+    ('S05', 'damon-chat-desk', '세션 이름 변경 폼', loc('damon-chat-desk/src/components/SessionList.tsx', 'className="rename-form"'), 'Y', 'Y', 'JS(빈값이면 no-op, maxLength 120)', '없음', 'N(로컬)', '0/1'),
+    ('S06', 'damon-agent-core', '디렉터리 권한 폼', loc('damon-agent-core/src/ui.html', '<form class="grantForm" id="grantForm">'), 'Y', 'Y', 'JS(trim 가드, 요청 중 disabled)', 'title 툴팁만', 'Y(수동 disabled)', '1/1'),
+    ('S07', 'spec-studio', 'Figma URL 폼', loc('spec-studio/apps/web/src/components/EntryGate.tsx', '<form className="entry" onSubmit={submitFigma}>'), 'Y', 'Y', 'JS(trim) + type=url', 'role=alert', 'N', '0/1'),
+    ('S08', 'spec-studio', '새 핀 작성 폼', loc('spec-studio/apps/web/src/components/PinComposer.tsx', 'aria-label="새 핀 작성"'), 'Y', 'Y', 'JS(trim, maxLength 120/4000)', '없음', 'N(로컬)', '0/2'),
+    ('S09', 'spec-studio', '핀 편집 폼', loc('spec-studio/apps/web/src/components/PinEditor.tsx', 'className="editor" onSubmit={submit}'), 'Y', 'Y', 'JS(trim··dirty, maxLength)', '없음', 'N(로컬)', '0/2'),
+    ('S10', 'spec-studio', '근거 추가 폼', loc('spec-studio/apps/web/src/components/EvidencePanel.tsx', '<form className="evidence-add" onSubmit={submit} data-testid="evidence-add">'), 'Y', 'Y', 'JS(trim) + type=url', '없음', 'Y(busy)', '0/4'),
+    ('S11', 'spec-studio', '문서 만들기 폼', loc('spec-studio/apps/web/src/components/DocPanel.tsx', '<form className="doc-create-form" onSubmit={submit}>'), 'Y', 'Y', 'JS(trim)', '없음', 'Y(props.busy)', '0/2'),
+    ('S12', 'spec-studio', '아이디어 빠른 추가 폼', loc('spec-studio/apps/web/src/components/IdeaInboxPanel.tsx', '<form className="inbox-add" onSubmit={submitQuickAdd} data-testid="idea-add">'), 'Y', 'Y', 'JS(trim) + type=url', '없음', 'Y(busy)', '0/2'),
+    ('S13', 'spec-studio', '아이디어 캡처 모달 폼', loc('spec-studio/apps/web/src/components/IdeaInboxPanel.tsx', '<form className="inbox-capture-form" onSubmit={submitModal}>'), 'Y', 'Y', 'JS(trim) + type=url', '없음', 'Y(busy)', '0/2'),
+    ('S14', 'Classy', '이미지 업로드 폼(아카이브)', loc('Classy/public/html/capture.html', '<form method="post" id="formtag"'), 'Y', 'N(네이티브 POST)', '없음', '브라우저 기본', 'N', '0/2'),
+    ('N01', 'spec-studio', '발행 모달', loc('spec-studio/apps/web/src/components/PublishModal.tsx', 'data-testid="publish-email"'), 'N', '-', 'JS(빈값 검사, 이메일 형식 없음)', 'role=alert', '부분(발행 버튼·select만)', '1/5'),
+    ('N02', 'spec-studio', 'AI 설정·FigmaBar·그래프 객체', loc('spec-studio/apps/web/src/components/AiSettingsModal.tsx', 'data-testid="ai-key"'), 'N', '-', 'JS(URL·host 정규식, trim) + disabled', 'role 없음(span)', 'Y(busy)', '1/6'),
+    ('N03', 'agent-lounge', '방 이름 변경·참여 요청 이름', loc('agent-lounge/web/src/components/AgentsView.tsx', 'id={`n-${q.id}`}'), 'N', '-', 'JS(trim·충돌 확인, maxLength 40)', 'role=alert(충돌)', 'Y(busy)', '0/2'),
+    ('N04', 'damon-chat-desk', '연결 설정·메모리·작성기', loc('damon-chat-desk/src/components/ConnectPanel.tsx', 'placeholder="loopback에서는 비워두세요"'), 'N', '-', 'JS(일부 trim, 페어링 busy)', 'role 없음(panel-error)', '부분', '0/7'),
+    ('N05', 'damon-agent-core', '인증 카드·작성기', loc('damon-agent-core/src/ui.html', '<div id="authErr"></div>'), 'N', '-', 'JS(필수값 검사, [name=connMode] 라디오)', 'role 없음(authErr)', 'N(authBtn)', '3/5'),
+    ('N06', 'cairn', '수집·질문·AI 설정', loc('cairn/crates/cairn-server/web/index.html', 'id="paste-name" class="input"'), 'N', '-', 'JS(trim·http 정규식→toast) + 서버 검증', 'role=alert(수집·질문) · role 없음(setup-hint)', 'Y(버튼 disabled)', '0/13'),
+    ('N07', 'confluence-export-desktop', '연결·작업 편집', loc('confluence-export-desktop/ui/src/screens/Connections.tsx', 'placeholder="user@team.io"'), 'N', '-', 'JS(비활성 조건·times 정규식) + Rust 검증', 'role 없음(ErrorBanner)', 'Y(testing·saving)', '1/23'),
+    ('N08', 'confluence-studio', '설정·작업·페이지·채팅', loc('confluence-studio/src/components/SettingsPanel.tsx', 'type="email"'), 'N', '-', 'JS(빈값 검사) + Rust 저장', 'role=alert(ErrorBanner)', 'Y(saving)', '0/23'),
+    ('N09', 'assignment-map·developjik.dev·ballroom·agent-ball·streamscope', '검색·필터·토큰·슬라이더', loc('ballroom/public/index.html', '<input id="token" type="text"'), 'N', '-', '없음(검색·필터)', 'role=alert(백업만)', '—', '3/15'),
+]
+print('\n[10] 입력 표면 — 폼 %d개 + 폼 없는 입력 군 %d개' % (len(FORMS), len(SURFACES) - len(FORMS)))
+for sid, repo, name, where, form, prev, valids, err, lock, ac in SURFACES:
+    print('  %-4s %-18s %-22s 폼=%-2s prevent=%-14s 검증=%-28s 오류=%-24s 잠금=%-18s AC=%s  @%s' % (
+        sid, repo, name, form, prev, valids, err, lock, ac, where))
+
+# ---------------------------------------------------------------------------
+# [11] 판정 — 후보와 분류
+# ---------------------------------------------------------------------------
+VERDICTS = [
+    # (id, 판정, 대상, 한 줄, 근거 needles)
+    ('C01', 'P2', 'confluence-export-desktop JobEditor.tsx:60-68 · confluence-studio jobs/models.rs:46-136',
+     '스케줄 입력을 조용히 보정 — "9:30"·"25:00" 같은 시간은 filter로 버리고 남는 게 없으면 09:00, 잘못된 타임존은 기본값으로 리셋. 사용자에게 알리지 않음',
+     [('confluence-export-desktop/ui/src/screens/JobEditor.tsx', '.filter((t) => /^([01]\\d|2[0-3]):[0-5]\\d$/.test(t)),'),
+      ('confluence-export-desktop/ui/src/screens/JobEditor.tsx', 'normalized.schedule.times = ["09:00"];'),
+      ('confluence-studio/src-tauri/src/jobs/models.rs', 'fn valid_timezone(tz: &str) -> bool {'),
+      ('confluence-studio/src-tauri/src/jobs/models.rs', 'DEFAULT_TIMEZONE.to_string()'),
+      ('confluence-studio/src-tauri/src/jobs/models.rs', 'vec![(9, 0)]')]),
+    ('C02', 'P2', 'damon-agent-core ui.html:3868 grantForm',
+     '디렉터리 권한 요청 실패가 input.title 툴팁에만 남음 — 화면에 오류 문구가 보이지 않음',
+     [('damon-agent-core/src/ui.html', 'input.title = String(err && err.message || err);')]),
+    ('C03', 'P2', 'confluence-studio SettingsPanel.tsx:163 · damon-chat-desk ConnectPanel.tsx:90,195,225',
+     '비밀번호 11개 중 4개에 autoComplete가 없음(Confluence API 토큰·마스터 토큰·기기 토큰·API 키) — 브라우저가 저장된 사이트 비밀번호를 자동으로 채울 수 있음',
+     [('confluence-studio/src/components/SettingsPanel.tsx', 'type="password"'),
+      ('damon-chat-desk/src/components/ConnectPanel.tsx', 'placeholder="loopback에서는 비워두세요"'),
+      ('damon-chat-desk/src/components/ConnectPanel.tsx', 'placeholder="승인된 기기의 토큰"'),
+      ('damon-chat-desk/src/components/ConnectPanel.tsx', 'placeholder="로컬 서버는 비워두세요"')]),
+    ('C04', 'P2', 'confluence-export-desktop ui.tsx:205-210 ErrorBanner',
+     '연결 테스트·저장·작업 저장 오류를 띄우는 공용 ErrorBanner에 role="alert"가 없음 — Connections·JobEditor 두 화면의 오류가 스크린리더에 안 읽힘',
+     [('confluence-export-desktop/ui/src/components/ui.tsx', 'export function ErrorBanner({ message }: { message: string })'),
+      ('confluence-export-desktop/ui/src/screens/Connections.tsx', '<ErrorBanner message={error} />'),
+      ('confluence-export-desktop/ui/src/screens/JobEditor.tsx', '<ErrorBanner message={error} />')]),
+    ('C05', 'P3', '검증 오류가 나오는 폼 전역',
+     'aria-invalid·aria-describedby·aria-errormessage 0 — 오류는 폼 전역 role=alert 문구로만 나와 어느 필드가 틀렸는지 필드에 묶이지 않음(EP 82가 aria-describedby 0을 이미 기록)',
+     [('agent-lounge/web/src/components/AuthScreen.tsx', '<p role="alert" className="auth-error">'),
+      ('agent-lounge/web/src/lib/views.ts', 'if (!LOGIN_ID_RE.test(v)) return')]),
+    ('C06', 'P3', 'spec-studio PublishModal.tsx:293 · confluence-studio SettingsPanel.tsx:153',
+     '이메일 입력 2개 중 type=email은 1개뿐이고 autoComplete="email"은 0/2 — 이메일 자동완성·모바일 키보드 없음',
+     [('spec-studio/apps/web/src/components/PublishModal.tsx', 'placeholder="you@example.com"'),
+      ('confluence-studio/src/components/SettingsPanel.tsx', 'type="email"')]),
+    ('C07', 'P3', '전 UI 파일',
+     '모바일 입력 힌트: inputMode 1개(url) · enterKeyHint 0 · autoCapitalize 0 · autoCorrect 0 — 아이디·URL·검색 필드가 iOS에서 첫 글자를 대문자로 바꿈',
+     [('agent-lounge/web/src/components/AuthScreen.tsx', 'autoComplete="username"'),
+      ('spec-studio/apps/web/src/components/EntryGate.tsx', 'inputMode="url"')]),
+    ('C08', 'P3', '전 UI 파일',
+     'name 속성 6/172, 그중 텍스트류는 0/90 — name 있는 6개는 라디오·체크박스·파일·제출뿐',
+     [('spec-studio/apps/web/src/components/PublishModal.tsx', 'name="publish-mode"'),
+      ('damon-agent-core/src/ui.html', 'name="connMode"')]),
+    ('C09', 'P3', '전 UI 파일',
+     'HTML 제약 검증은 required 1 · pattern 0 · minLength 0 — 검증은 JS trim-empty와 disabled에만 의존',
+     [('spec-studio/apps/web/src/components/DocPanel.tsx', 'aria-label="그림 대체 텍스트" required disabled={!editable}')]),
+    ('C10', 'P3', 'ConnectPanel.tsx:191 · ui.html:1258 · index.html:304 · AiSettingsModal.tsx:274 · FigmaBar.tsx:73',
+     '오류·상태 문구에 role/aria-live 없음 5곳(페어링 오류·인증 오류·AI 설정 안내·AI 연결 확인 상태·FigmaBar 오류)',
+     [('damon-chat-desk/src/components/ConnectPanel.tsx', '<p className="panel-error">{state.pairing.error}</p>'),
+      ('damon-agent-core/src/ui.html', '<div id="authErr"></div>'),
+      ('cairn/crates/cairn-server/web/index.html', '<p id="setup-hint" class="muted small"></p>'),
+      ('spec-studio/apps/web/src/components/AiSettingsModal.tsx', 'className={`ai-status ai-status--${result === null ? \'idle\' : result.tone}`}'),
+      ('spec-studio/apps/web/src/components/FigmaBar.tsx', '<span className="figma-error">{error}</span>')]),
+    ('C11', 'P3', 'cairn index.html:99,106,187',
+     'cairn 입력은 <form>이 아니라 Enter로 제출되지 않고(질문만 Ctrl+Enter), paste-name·조건 입력에는 라벨·aria-label이 없음',
+     [('cairn/crates/cairn-server/web/index.html', '<input id="paste-name" class="input" type="text"'),
+      ('cairn/crates/cairn-server/web/app.js', "if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {")]),
+    ('C12', 'P3', 'ballroom public/index.html:112',
+     'owner token 입력이 type="text"(평문 표시)이고 라벨·aria-label이 없음 — autocomplete=off만 있음',
+     [('ballroom/public/index.html', '<input id="token" type="text" placeholder="owner token (stored locally)" autocomplete="off" />')]),
+    ('C13', 'P3', 'spec-studio PinComposer.tsx:83 · GraphView.tsx:358 · FigmaBar.tsx:45',
+     'spec-studio 입력 3곳이 placeholder만 있고 aria-label이 없음(PinEditor·EvidencePanel은 aria-label 있음) — EP 82의 placeholder만 44곳과 같은 결',
+     [('spec-studio/apps/web/src/components/PinComposer.tsx', 'placeholder="한 줄 제목 — 예: 배송 전에만 취소 가능"'),
+      ('spec-studio/apps/web/src/components/GraphView.tsx', 'placeholder="제목"'),
+      ('spec-studio/apps/web/src/components/FigmaBar.tsx', 'placeholder="https://www.figma.com/design/…?node-id=12-34"')]),
+    ('C14', 'P3', 'developjik.dev posts/index.astro:25 · CommandPalette.astro:5 · assignment-map App.jsx:85',
+     '검색처럼 쓰는 입력 3개가 type=text(검색 의미 없음) — tags 필터(type=search)와 불일치',
+     [('developjik.dev/src/pages/posts/index.astro', 'id="posts-filter"'),
+      ('developjik.dev/src/components/CommandPalette.astro', 'id="palette-input"'),
+      ('assignment-map/web/src/App.jsx', 'id="q"')]),
+    ('C15', 'P3', 'agent-lounge Composer.tsx:306',
+     'submit()이 sending을 검사하지 않고 disabled에만 의존(EP 105 C15와 같은 자리) — Enter 연타 시 이중 제출 여지',
+     [('agent-lounge/web/src/components/Composer.tsx', 'onSubmit={(e) => {')]),
+    ('C16', 'P3', 'spec-studio App.tsx:1476',
+     '화면 이름 변경이 window.prompt 네이티브 입력이고 120자 검사만 toast(role=status)로 알림',
+     [('spec-studio/apps/web/src/App.tsx', "const title = window.prompt('새 화면 이름');"),
+      ('spec-studio/apps/web/src/App.tsx', "if(title.trim().length>120)")]),
+    ('J01', '정당', 'agent-lounge AuthScreen + views.ts + service.ts',
+     '클라이언트 검증이 서버 상수와 같은 값(LOGIN_ID_RE 3~40, PASSWORD_MIN 12·MAX 200), username/current-password/new-password 자동완성, role=alert, busy 잠금',
+     [('agent-lounge/web/src/lib/views.ts', 'export function loginIdProblem(raw: string): string | null {'),
+      ('agent-lounge/web/src/components/AuthScreen.tsx', 'autoComplete="current-password"'),
+      ('agent-lounge/web/src/components/AuthScreen.tsx', 'autoComplete="new-password"'),
+      ('agent-lounge/core/service.ts', 'export const PASSWORD_MIN = 12;')]),
+    ('J02', '정당', 'agent-lounge AgentsView.tsx:316',
+     '참여 요청 이름 입력: htmlFor 라벨 + maxLength 40 + 충돌 role=alert + 승인 버튼 disabled(busy·conflict·빈값)',
+     [('agent-lounge/web/src/components/AgentsView.tsx', 'id={`n-${q.id}`}'),
+      ('agent-lounge/web/src/components/AgentsView.tsx', 'role="alert"')]),
+    ('J03', '정당', 'spec-studio 폼 7개 + DocPanel 그림 대체 텍스트',
+     '모든 폼이 onSubmit+preventDefault, trim-empty 조기반환, busy prop으로 제출 버튼 disabled · 그림 대체 텍스트는 유일한 required + role=alert',
+     [('spec-studio/apps/web/src/components/EvidencePanel.tsx', 'event.preventDefault();'),
+      ('spec-studio/apps/web/src/components/DocPanel.tsx', '대체 텍스트를 입력해야 저장됩니다.'),
+      ('spec-studio/apps/web/src/components/EvidencePanel.tsx', 'disabled={busy || url.trim() === \'\'}')]),
+    ('J04', '정당', 'spec-studio EvidencePanel.tsx:85',
+     '발췌는 EVIDENCE_EXCERPT_MAX로 잘라 저장하고 카운터(길이/상한)를 화면에 표시 · zod 스키마도 title 200·url 2048·excerpt 상한',
+     [('spec-studio/apps/web/src/components/EvidencePanel.tsx', 'excerpt: excerpt.slice(0, EVIDENCE_EXCERPT_MAX),'),
+      ('spec-studio/packages/protocol/src/evidence.ts', 'url: z.string().url().max(2048),')]),
+    ('J05', '정당', 'damon-chat-desk SessionList.tsx:89',
+     '빈 이름으로 제출하면 rename을 호출하지 않아 빈 이름이 저장되지 않음(maxLength 120)',
+     [('damon-chat-desk/src/components/SessionList.tsx', 'if (next && next !== item.title) onRename(item, next);')]),
+    ('J06', '정당', 'cairn app.js:960,970,1214',
+     '수집·질문 제출이 trim·http(s) 정규식으로 막고 role=alert 배너 + toast로 오류 표시, 요청 중 버튼 disabled',
+     [('cairn/crates/cairn-server/web/app.js', "toast('붙여넣을 텍스트를 입력하세요.', 'error');"),
+      ('cairn/crates/cairn-server/web/app.js', "if (!/^https?:\\/\\//i.test(url)) {"),
+      ('cairn/crates/cairn-server/web/app.js', 'if (button) button.disabled = true;')]),
+    ('J07', '정당', 'confluence-studio JobsPanel.tsx:205 + common.tsx:23',
+     '이름·스페이스·폴더 검증 뒤 ErrorBanner(role=alert) 표시, 저장 중 disabled; 실행 시간은 type=time, 월간 일수는 min/max',
+     [('confluence-studio/src/components/JobsPanel.tsx', 'if (!form.name.trim()) {'),
+      ('confluence-studio/src/components/common.tsx', '<div className="banner error" role="alert">'),
+      ('confluence-studio/src/components/JobsPanel.tsx', 'type="time"')]),
+    ('J08', '정당', 'confluence-export-desktop Connections.tsx:159',
+     '연결 테스트·저장 버튼이 세 값이 다 차기 전까지 disabled, testing/saving 중 disabled, 토큰 표시 전환 버튼',
+     [('confluence-export-desktop/ui/src/screens/Connections.tsx', 'disabled={testing || !baseUrl || !email || !token}'),
+      ('confluence-export-desktop/ui/src/screens/Connections.tsx', 'disabled={saving || !baseUrl || !email || !token}'),
+      ('confluence-export-desktop/ui/src/screens/Connections.tsx', 'aria-label="토큰 표시"')]),
+    ('J09', '정당', 'assignment-map NoteField.jsx:66',
+     '메모 textarea가 maxLength NOTE_MAX_LENGTH·aria-label·spellCheck false, 저장 상태 aria-live, 백업 오류 role=alert',
+     [('assignment-map/web/src/components/NoteField.jsx', 'maxLength={NOTE_MAX_LENGTH}'),
+      ('assignment-map/web/src/components/NoteField.jsx', 'aria-live="polite"'),
+      ('assignment-map/web/src/components/BackupPanel.jsx', 'role="alert"')]),
+    ('J10', '정당', 'agent-lounge core/http.ts + service.ts',
+     '서버 본문 상한 64KB(메시지 4MB), 아이디 정규식·비밀번호 12~200·방 1~80·메시지 4000자·첨부 3장/400KB/900KB',
+     [('agent-lounge/core/http.ts', 'const MAX_BODY = 64 * 1024;'),
+      ('agent-lounge/core/service.ts', 'if (content.length > 4000)')]),
+    ('J11', '정당', 'spec-studio daemon server.ts:485 + protocol zod',
+     '데몬이 CommandSchema.safeParse·ProjectBundleSchema.safeParse·requireString로 검증, 본문 40MB 상한, host/origin 검사',
+     [('spec-studio/apps/daemon/src/server.ts', 'CommandSchema.safeParse(body.command)'),
+      ('spec-studio/apps/daemon/src/server.ts', 'const BODY_LIMIT = 40 * 1024 * 1024;')]),
+    ('J12', '정당', 'cairn server.rs:767',
+     'AI 설정 API가 어댑터 enum·언어 정규식(≤20)·config.validate 검증, 본문 16MB 상한',
+     [('cairn/crates/cairn-server/src/server.rs', 'return Err(ApiError::bad_request("unsupported primary_adapter"));'),
+      ('cairn/crates/cairn-server/src/server.rs', 'const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;')]),
+    ('J13', '정당', 'ballroom http.ts:36 · damon rpc.rs · mcp-dual shim.ts:742',
+     'ballroom 본문 256KB(413), damon WS 프레임 4MB, mcp-dual HTTP 본문 8MB, damon RPC 필수 파라미터 INVALID_PARAMS',
+     [('ballroom/src/http.ts', 'const maxBody = options.maxBodyBytes ?? 256 * 1024;'),
+      ('damon-agent-core/src/client.rs', '.max_message_size(Some(4 << 20))'),
+      ('mcp-dual/src/shim.ts', 'async function readBody(request: IncomingMessage, limit = 8 * 1024 * 1024)')]),
+    ('F01', '오탐', 'Classy capture.html:32',
+     '2022 아카이브의 네이티브 multipart 업로드 폼 — preventDefault 없음이 정상, 현역 코드 아님', []),
+    ('F02', '오탐', 'spec-studio DocPanel.tsx:735-743',
+     '리치 에디터 표 셀·그림 alt 입력 — 폼 제출 대상이 아닌 문서 편집 필드(required 1건이 여기)', []),
+    ('F03', '오탐', 'streamscope panel.ts:207-213 · damon-chat-desk MemoryPanel.tsx:205',
+     '리플레이 슬라이더·select, 메모리 토글 스위치 — 검증 대상 텍스트 입력이 아님', []),
+    ('F04', '오탐', 'developjik.dev palette-input · agent-ball 검색',
+     '검색·필터 전용 입력 — 검증이 필요 없는 자리', []),
+    ('F05', '오탐', 'spec-studio PublishModal.tsx:303 · AiSettingsModal.tsx:213',
+     'API 토큰·API 키에 autoComplete="off"인 것은 비밀번호 관리자 저장을 막는 의도된 설정', []),
+    ('F06', '오탐', 'agent-lounge AuthScreen.tsx:266 admin-key',
+     '관리자 키(type=password, autoComplete=off) — 로그인 비밀번호가 아니라 저장 대상이 아님', []),
+]
+print('\n[11] 판정 — 후보 %d건' % len(VERDICTS))
+vc = collections.Counter(v[1] for v in VERDICTS)
+print('  집계: ' + ' · '.join('%s %d' % (k, vc.get(k, 0)) for k in ('P1', 'P2', 'P3', '정당', '오탐')))
+v_ok = 0
+v_total = 0
+for vid, verdict, target, line, needles in VERDICTS:
+    for rel, needle in needles:
+        v_total += 1
+        ok = line_of(rel, needle) > 0
+        EVIDENCE.append((rel, needle, ok))
+        if ok:
+            v_ok += 1
+        else:
+            print('  [MISS] %s %s :: %r' % (vid, rel, needle))
+    print('  %-4s %-4s %-52s %s' % (vid, verdict, target[:52], line[:110]))
+print('  판정 근거 니들 %d/%d' % (v_ok, v_total))
+
+# ---------------------------------------------------------------------------
+# [12] 검증 — EVIDENCE·CHECK
+# ---------------------------------------------------------------------------
+print('\n[12] 검증 — EVIDENCE·CHECK')
+ev_ok = sum(1 for _, _, ok in EVIDENCE if ok)
+print('  [EVIDENCE] %d/%d True' % (ev_ok, len(EVIDENCE)))
+print('  [CAND] %d건 (P1 %d · P2 %d · P3 %d · 정당 %d · 오탐 %d)' % (
+    len(VERDICTS), vc.get('P1', 0), vc.get('P2', 0), vc.get('P3', 0), vc.get('정당', 0), vc.get('오탐', 0)))
+
+CHECKS = []
+
+
+def check(name, cond):
+    CHECKS.append((name, bool(cond)))
+
+
+check('컨트롤 합 172 = input+select+textarea', len(CONTROLS) == tag_count['input'] + tag_count['select'] + tag_count['textarea'])
+check('input 타입 분포 합 = input 수', sum(c for t, c in TYPES.items() if t != 'select' and t != 'textarea') == tag_count['input'])
+check('리포별 컨트롤 합 = 172', sum(r[2] for r in score_rows) == len(CONTROLS))
+check('폼 14 = 리포별 합', len(FORMS) == sum(form_by_repo.values()))
+check('제출 컨트롤 15 = 버튼 14 + input 1', len(SUBMITS) == len(BUTTON_SUBMITS) + len(INPUT_SUBMITS))
+check('폼 처리 14 = onSubmit 12 + 리스너 1 + 네이티브 1', len(on_submit_forms) + len(submit_listener_lines) + len(native_forms) == len(FORMS))
+check('preventDefault 리스너 13 = onSubmit 12 + 리스너 1', len(on_submit_forms) + len(submit_listener_lines) == 13)
+check('비밀번호 11 = 10 정적 + 1 동적', len(pw) == 10 + 1)
+check('비밀번호 AC 7 + 없음 4 = 11', sum(1 for r in pw if has_attr(r, 'autocomplete')) + len(pw_none) == len(pw))
+check('autocomplete 합 20 = off 16 + username 2 + 현재 1 + 새 1', sum(AC.values()) == 20 and AC.get('off') == 16 and AC.get('username') == 2 and AC.get('current-password') == 1 and AC.get('new-password') == 1)
+check('의미 토큰 0', all(tok not in AC for tok in SEMANTIC))
+check('name 6 = 텍스트류 0 + 기타 6', len(named) == 6 and name_text_like == 0)
+check('제출 disabled 11 + 없음 4 = 15', len(sub_disabled) == 11 and len(SUBMITS) == 15)
+check('aria-invalid 0 · aria-describedby 0 · aria-errormessage 0 · aria-busy 0', errcount['aria-invalid'] == 0 and errcount['aria-describedby'] == 0 and errcount['aria-errormessage'] == 0 and errcount['aria-busy'] == 0)
+check('role=alert 10줄 = 파일별 합', errcount['role=alert'] == sum(n for _, n in errlines['role=alert']))
+check('aria-live 8줄 = 파일별 합', errcount['aria-live'] == sum(n for _, n in errlines['aria-live']))
+check('입력 UI 파일 47 = 리포별 합', len(UI_FILES) == sum(r[1] for r in score_rows))
+non_text_inputs = sum(c for t, c in TYPES.items() if t not in TEXT_LIKE and t not in ('select', 'textarea'))
+check('텍스트류 90 = 117 - 비텍스트 input 27', text_like_n == 90 and non_text_inputs == 27)
+check('select+textarea 55 = 34+21', TYPES.get('select') + TYPES.get('textarea') == 55)
+check('required 1 · pattern 0 · minLength 0', sum(1 for r in CONTROLS if has(r, 'required')) == 1 and sum(1 for r in CONTROLS if has(r, 'pattern')) == 0 and sum(1 for r in CONTROLS if has(r, 'minLength')) == 0)
+check('type=url 5 · inputMode 1', TYPES.get('url', 0) == 5 and hints.get('inputMode', 0) == 1)
+check('form 리포 5 + 폼 없는 리포 8 = 13', len(form_repos) == 5 and len(norepo) == 8)
+check('스냅샷 HEAD 핀 30/30', head_ok == 30)
+check('EP105 대비 이동 2곳', len(moved) == 2)
+check('zod 4리포 · 폼 라이브러리 0리포 · UI import 0', len(lib_repos['zod']) == 4 and sum(len(lib_repos[l]) for l in FORM_LIBS) == 0 and len(ui_imports) == 0)
+check('판정 합 = 후보 수', sum(vc.values()) == len(VERDICTS))
+check('P1 0', vc.get('P1', 0) == 0)
+
+ch_ok = sum(1 for _, ok in CHECKS if ok)
+for name, ok in CHECKS:
+    print('  [CHECK] %-52s %s' % (name, 'True' if ok else 'False'))
+print('  [CHECK] %d/%d True' % (ch_ok, len(CHECKS)))
+```
+
+## 3. 인벤토리와 리포별 스코어카드 — 47파일 13리포, 172컨트롤·14폼
+
+입력 UI 소스 47파일 22,585줄이 **172개 컨트롤**(`<input>` 117 · `<select>` 34 · `<textarea>` 21)을 담고 있습니다. 리포별로는 `spec-studio`가 52개(30.2%)로 가장 많고, `confluence-export-desktop` 23 · `confluence-studio` 23 · `damon-agent-core` 17 · `damon-chat-desk` 17 · `cairn` 13 · `agent-lounge` 12이 뒤를 잇습니다.
+
+| 리포 | 파일 | 컨트롤 | `<form>` | AC | required | role=alert | 제출 disabled | 메모 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `spec-studio` | 12 | 52 | **7** | 2 | **1** | 4 | 6/7 | 폼 7개 전부 onSubmit+preventDefault · 그림 alt가 유일한 required |
+| `confluence-export-desktop` | 4 | 23 | 0 | 1 | 0 | 0 | — | ErrorBanner에 role 없음 · times 정규식 필터가 유일한 검증 |
+| `confluence-studio` | 4 | 23 | 0 | 0 | 0 | 0 | — | ErrorBanner role=alert · type=email 1 · type=time |
+| `damon-agent-core` | 2 | 17 | 1 | 6 | 0 | 0 | 0/1 | 폼 1개는 addEventListener · radio `name="connMode"` |
+| `damon-chat-desk` | 6 | 17 | 1 | 1 | 0 | 0 | 0/1 | 세션 이름 변경 폼 1개 · 비밀번호 3개 autoComplete 없음 |
+| `cairn` | 2 | 13 | 0 | 0 | 0 | 2 | — | 폼 없음(Enter 제출 없음) · ingest/ask에 role=alert |
+| `agent-lounge` | 5 | 12 | **4** | 5 | 0 | 3 | 5/5 | 로그인·온보딩·작성기·새 방 폼 · 전부 busy 잠금 |
+| `assignment-map` | 5 | 6 | 0 | 1 | 0 | 1 | — | 검색 `id="q"` · 메모 textarea maxLength · 백업 role=alert |
+| `developjik.dev` | 3 | 3 | 0 | 3 | 0 | 0 | — | 검색 3개 전부 autocomplete=off |
+| `Classy` | 1 | 2 | 1 | 0 | 0 | 0 | 0/1 | 2022 아카이브의 네이티브 multipart POST 폼 |
+| `streamscope` | 1 | 2 | 0 | 0 | 0 | 0 | — | 데모 select·range 슬라이더 |
+| `agent-ball` | 1 | 1 | 0 | 0 | 0 | 0 | — | 검색 input type=search |
+| `ballroom` | 1 | 1 | 0 | 1 | 0 | 0 | — | owner token input(라벨 없음, type=text) |
+| **합계** | **47** | **172** | **14** | **20** | **1** | **10** | **11/15** | 13리포 |
+
+폼 14개의 처리를 보면 **React `onSubmit` 12 · `addEventListener("submit")` 1 · 네이티브 POST 1**입니다. JS 핸들러 13개는 **전부 `preventDefault()`를 부릅니다**(13/13). `agent-lounge` `Composer`는 반응형 레이아웃에 따라 제출 버튼이 2개(compact/full)라 폼 4개에 제출 버튼 5개입니다. `Classy/public/html/capture.html`은 2022년 아카이브의 `<form method="post" action="/uploads/" encType="multipart/form-data">`로, 파일 1개(`name="img_file"`)와 제출 1개(`name="submit"`)뿐인 네이티브 폼이라 preventDefault가 없는 것이 정상입니다(F01).
+
+폼의 **절반 이상(8/13 리포)은 폼 없이 컨트롤만** 둡니다. `cairn`은 `<input id="paste-name">`·`<textarea id="paste-text">`·`<input id="url-input" type="url">`·`<textarea id="ask-input">`이 있지만 감싸는 `<form>`이 없어 **Enter를 눌러도 제출되지 않습니다**(질문만 Ctrl/Cmd+Enter). `confluence-studio`·`confluence-export-desktop`은 저장 버튼(`onClick`)이 제출을 맡고, `spec-studio`의 발행 모달·AI 설정·그래프 추가도 폼 없이 `button` onClick입니다. 이 구조에서는 브라우저의 제약 검증(`type="url"`·`required`)이 자동으로 돌지 않고, `autocomplete`·암묵적 라벨·Enter 제출도 공짜로 오지 않습니다.
+
+## 4. 컨트롤 타입 분포 — 무엇을 입력받는가
+
+172개 컨트롤의 타입 분포입니다. `<input>` 117개 중 **45개(38.5%)가 `type`을 아예 적지 않아** 기본값 `text`로 동작하고, 명시적 `type="text"` 15개까지 합치면 **텍스트 입력이 60개(컨트롤의 34.9%)** 입니다.
+
+| 타입 | 개수 | 비중 | 주로 쓰는 곳 |
+| --- | --- | --- | --- |
+| text(기본 — type 없음) | **45** | 26.2% | 검색·이름·URL·경로 입력 대부분 |
+| `<select>` | 34 | 19.8% | spec-studio 17 · confluence-export-desktop 8 · confluence-studio 3 · damon-agent-core 3 · cairn 2 · streamscope 1 |
+| `<textarea>` | 21 | 12.2% | 메시지·메모·발췌·아이디어·질문 |
+| text (명시) | 15 | 8.7% | 세션 이름·방 이름·대화 제목 |
+| checkbox | 14 | 8.1% | 옵션 체크(confluence-studio 9·damon-chat-desk 1·spec-studio 4) |
+| password | **10** | 5.8% | 로그인 2 · 관리자 키 1 · API 토큰/키 4 · 기기 토큰 3 |
+| file | 7 | 4.1% | 스크린샷·백업 JSON·첨부 |
+| number | 7 | 4.1% | 스케줄러 간격·일수·워커 수 |
+| search | 5 | 2.9% | 세션/메모리 검색, 태그 필터, 보드 필터 |
+| url | 5 | 2.9% | Figma URL·출처 URL·링크(선택) |
+| radio | 4 | 2.3% | 연결 모드(`connMode`)·백업 모드·발행 방식 |
+| email | **1** | 0.6% | confluence-studio 설정의 이메일 |
+| time | 1 | 0.6% | confluence-studio 실행 시간 |
+| range | 1 | 0.6% | streamscope 리플레이 슬라이더 |
+| submit | 1 | 0.6% | Classy 아카이브 파일 제출 |
+| 동적(password/text) | 1 | 0.6% | confluence-export-desktop 토큰 표시 전환 |
+
+`type="tel"`·`type="date"`·`type="datetime-local"`·`type="month"`는 0개입니다. 눈에 띄는 쏠림은 **`type="email"`이 172개 중 1개**라는 점입니다 — `confluence-studio` 설정의 이메일만 `type="email"`이고, `spec-studio` 발행 모달의 이메일(`placeholder="you@example.com"`)은 `type` 없는 기본 `text`입니다. `type="url"`은 5개(Figma URL·출처 URL·수집 URL·링크 선택)로 조금 더 낫습니다.
+
+## 5. 이름·자동완성·모바일 힌트 — name 6, autocomplete 20, inputMode 1
+
+172개 컨트롤을 속성별로 세면 다음과 같습니다.
+
+| 속성 | 보유 | 비율 | 해석 |
+| --- | --- | --- | --- |
+| `placeholder` | 90 | 52.3% | 절반 이상이 placeholder로 이름표를 대신함 |
+| `id` | 45 | 26.2% | htmlFor 라벨·`aria-labelledby`가 붙을 수 있는 토대 |
+| `aria-label` | 43 | 25.0% | EP 82가 센 접근 이름 연결의 대부분 |
+| `spellCheck` | 24 | 14.0% | false 24 — ID·URL·토큰·채팅 입력 |
+| `disabled` | 24 | 14.0% | busy·권한·빈값 조건 |
+| `maxLength` | 13 | 7.6% | 메시지 4000·제목 120·방 이름 80·이름 40 |
+| `name` | **6** | **3.5%** | 전부 radio·checkbox·file·submit — **텍스트류 0/90** |
+| `autocomplete` | **20** | **11.6%** | off 16 · username 2 · current-password 1 · new-password 1 |
+| `accept` | 6 | 3.5% | 이미지·JSON 파일 필터 |
+| `hidden` | 4 | 2.3% | 커스텀 버튼으로 대체한 file input |
+| `required` | **1** | 0.6% | spec-studio 그림 대체 텍스트 |
+| `minLength` · `pattern` · `step` · `noValidate` | **0** | 0% | — |
+| `inputMode` | **1** | 0.6% | spec-studio EntryGate `url` |
+| `enterKeyHint` · `autoCapitalize` · `autoCorrect` | **0** | 0% | — |
+| `aria-invalid` · `aria-describedby` · `aria-errormessage` | **0** | 0% | 오류-필드 연결 없음 |
+
+**name 6개의 정체**는 `Classy`의 `img_file`·`submit`, `assignment-map`의 `bk-mode`, `damon-agent-core`의 `connMode` 2개, `spec-studio`의 `publish-mode`입니다. 즉 **라디오·체크박스그룹·파일·제출 6개를 빼면, 텍스트·이메일·비밀번호 입력 90개에는 name 속성이 하나도 없습니다.** React Controlled Component에서 `name`은 폼 직렬화에는 필요 없지만, 브라우저 비밀번호 관리자·자동완성은 `autocomplete`와 함께 `name`·`id`를 단서로 씁니다.
+
+**autocomplete 20개**를 값별로 보면 `off`가 16개로 압도적입니다 — dumb 사이트가 아니라 "저장하지 마라"를 일부러 적은 곳이 많습니다(`admin-key`, `token`, API 토큰·키, relay URL, 검색 입력). 로그인 자동완성 3종은 `agent-lounge`가 유일하게 제대로 답니다: `username`(로그인 아이디·소유자 아이디) 2, `current-password` 1, `new-password` 1. 반면 **`email`·`tel`·`name`·`one-time-code`·`organization`·`street-address`·`cc-number` 같은 의미 토큰은 0**입니다. 이메일 필드 2개 중 `type="email"`은 1개, `autoComplete="email"`은 **0/2**입니다.
+
+**비밀번호 필드 11개**를 따로 보면 이렇습니다 — 정적 `type="password"` 10개 + 표시 전환(`type={showToken ? "text" : "password"}`) 1개.
+
+| 위치 | 필드 | autoComplete | 판정 |
+| --- | --- | --- | --- |
+| `agent-lounge` AuthScreen 로그인 | 비밀번호 | `current-password` | 정당 |
+| `agent-lounge` AuthScreen 온보딩 | 새 비밀번호 | `new-password` | 정당 |
+| `agent-lounge` AuthScreen 온보딩 | 관리자 키 | `off` | 정당 |
+| `confluence-export-desktop` Connections | API 토큰(표시 전환) | `off` | 정당 |
+| `confluence-studio` SettingsPanel | API 토큰 | **없음** | **C03** |
+| `damon-chat-desk` ConnectPanel | master auth token | **없음** | **C03** |
+| `damon-chat-desk` ConnectPanel | device token | **없음** | **C03** |
+| `damon-chat-desk` ConnectPanel | OpenAI api key | **없음** | **C03** |
+| `damon-agent-core` ui.html | auth token | `off` | 정당 |
+| `spec-studio` AiSettingsModal | API 키 | `off` | 정당 |
+| `spec-studio` PublishModal | Confluence API 토큰 | `off` | 정당 |
+
+비밀번호 11개 중 **autoComplete가 있는 것 7개(current-password 1·new-password 1·off 5), 없는 것 4개**입니다. 없는 4개는 모두 "로그인 비밀번호가 아니라 토큰"이라는 이유로 `off`를 안 적은 것이고, 브라우저가 사이트에 저장된 비밀번호를 그 필드에 채워 넣을 수 있는 자리입니다(C03). 반대로 토큰에 일부러 `off`를 적은 5곳은 의도된 설정으로 봤습니다(F05·F06).
+
+**모바일 키보드 힌트**는 사실상 없습니다 — `inputMode` 1개(`spec-studio` EntryGate의 `url`), `enterKeyHint` 0, `autoCapitalize` 0, `autoCorrect` 0. `spellCheck`는 24개로 `false`가 붙어 있지만, **iOS의 자동 대문자(초성 자동 대문자화)는 `autoCapitalize="none"`이 없으면 꺼지지 않습니다**. `agent-lounge` 로그인 아이디 필드는 `autoComplete="username"`·`spellCheck={false}`를 잘 달았지만 `autoCapitalize`가 없어, iOS에서 첫 글자가 대문자로 시작될 수 있습니다(`autoComplete="username"`만으로 iOS가 자동 대문자를 끄는지는 브라우저 구현에 따라 다르므로 C07은 예방적 P3로 분류했습니다).
+
+## 6. 검증 — HTML 제약 1·pattern 0, 라이브러리 0, JS 수제 22
+
+**HTML 제약 검증은 사실상 안 씁니다.** 172개 컨트롤에서 `required` **1개**(`spec-studio` DocPanel.jsx:743 그림 대체 텍스트 `<input aria-label="그림 대체 텍스트" required disabled={!editable}>`), `pattern` **0**, `minLength` **0**, `step` **0**, `formNoValidate/nValidate` **0**입니다. `maxLength` 13개(메시지 4000·제목 120·방 이름 80·표시 이름 40·pairing key 12·메모 `NOTE_MAX_LENGTH`)와 `min`/`max` 8개(숫자 스케줄러·월간 일수 1–31)는 있습니다. `type="url"` 5 · `type="email"` 1 · `type="number"` 7은 브라우저 제약 검증 대상이지만, **`<form>` 안에 있을 때만** 제출 시 검증이 돕니다 — 폼 밖 `confluence-studio`의 이메일(`type="email"`)과 `spec-studio` 발행 모달의 이메일(`type` 없음)은 제출 검증을 받지 못합니다. `<form>` 안의 `type="url"` 3개(`spec-studio` EntryGate·EvidencePanel·IdeaInbox×2)는 브라우저의 기본 URL 검증 버블을 띄웁니다.
+
+**검증 라이브러리는 UI에 0입니다.** 30개 리포의 `package.json`을 뒤져 `react-hook-form`·`formik`·`yup`·`valibot`·`joi`·`ajv`·`@tanstack/react-form`·`superstruct`를 찾으면 **0리포**입니다. `zod`는 4리포(`agent-eye`·`agent-lounge`·`spec-studio`·`sqlite-graph-mcp`)에 있지만 — `spec-studio` 프로토콜 스키마(`packages/protocol/src/command.ts`·`evidence.ts` 등), `agent-lounge` MCP 도구 스키마(`core/mcp.ts`), `sqlite-graph-mcp` MCP 도구 스키마(`src/mcp.ts`), `agent-eye` 실행 스펙(`src/run/spec.ts`) — **입력 UI 47파일이 zod를 import하는 곳은 0**입니다. 폼 검증은 전부 손으로 쓴 `if`입니다.
+
+**JS 수제 검증 22곳**의 분포입니다(스크립트가 22개 니들을 모두 확인).
+
+| 종류 | 예 | 위치 |
+| --- | --- | --- |
+| trim-empty + 조기반환 | `if (title.trim() === '') return;` | `spec-studio` PinEditor · EvidencePanel · DocPanel · IdeaInbox(2) · EntryGate |
+| 정규식 | `LOGIN_ID_RE` 3~40 · `passwordProblem` 12~200 | `agent-lounge` views.ts(107·115) — 서버 상수와 같은 값 |
+| 정규식 | `/^https?:\/\//i` · `figma.com` host | `cairn` app.js:970 · `spec-studio` FigmaBar.tsx:32 |
+| 정규식 | `^([01]\d|2[0-3]):[0-5]\d$` (조용히 버림) | `confluence-export-desktop` JobEditor.tsx:62 |
+| 길이 | `title.trim().length>120` | `spec-studio` App.tsx:1479 |
+| 빈값 메시지 | "잡 이름을 입력하세요." · "제목을 입력하세요." · "Base URL, 이메일, API 토큰을 모두 입력하세요." | `confluence-studio` JobsPanel:207 · PageEditor:108 · SettingsPanel:49 |
+| 빈값 메시지 | "Base URL, Space, 이메일을 모두 입력해 주세요." | `spec-studio` PublishModal:153 |
+| 빈값 메시지 | "token required" · "relay url and daemon name required" | `damon-agent-core` ui.html:3474·3478 |
+| busy 가드 | `if (busy) return;` · `if (!wanted || busy) return;` | `agent-lounge` AuthScreen:63·102 · RoomsView:48 |
+| 빈값이면 no-op | `if (next && next !== item.title) onRename(...)` | `damon-chat-desk` SessionList:93 |
+
+**검증 시점**은 `onSubmit`/클릭 한 번이고, `onBlur`는 8줄뿐입니다 — 대부분 저장 트리거(메모·에디터·소유자 입력)이고, "검증 후 오류 표시"에 `onBlur`를 쓰는 곳은 없습니다. `onChange`는 전부 Controlled 상태 갱신이고, 실시간 검증(타이핑 중 오류)은 `spec-studio` Form 필드 비활성(`title.trim() === ''`) 조건이 전부입니다. 즉 **오류 메시지는 제출(또는 클릭) 시점에야 한 번 나옵니다**.
+
+## 7. 오류 안내 — role="alert" 10·aria-live 8·aria-invalid 0
+
+47개 입력 UI 파일에서 오류·상태 안내에 쓰는 접근성 속성을 세면 이렇습니다.
+
+| 속성 | 줄 수 | 파일 |
+| --- | --- | --- |
+| `role="alert"` | **10** | `agent-lounge` AuthScreen 2 · AgentsView 1 · `assignment-map` BackupPanel 1 · `cairn` index.html 2 · `spec-studio` DocPanel 2 · EntryGate 1 · PublishModal 1 (7파일) |
+| `aria-live` | **8** | `assignment-map` NoteField 1 · Opportunities 2 · `cairn` index.html 2 · `damon-agent-core` sites/index.html 1 · ui.html 2 (5파일) |
+| `aria-invalid` | **0** | — |
+| `aria-describedby` | **0** | — |
+| `aria-errormessage` | **0** | — |
+| `aria-busy` | **0** | — |
+| `aria-atomic` | **0** | — |
+
+**오류 컨테이너 19곳**을 세밀하게 보면 — `role="alert"` 9곳(AuthScreen 2줄을 1곳으로 세면 9) · **role 없음 8곳** · **toast 2곳**입니다. role 없는 8곳은 `confluence-export-desktop` `ErrorBanner`(ui.tsx:208, Connections·JobEditor 두 화면이 씀), `damon-chat-desk` ConnectPanel `panel-error`(:191) · MemoryPanel `mem-error`(:288), `damon-agent-core` `authErr`(:1258)과 grantForm의 `input.title`(:3868), `cairn` `setup-hint`(:304), `spec-studio` FigmaBar `figma-error`(:73)입니다. toast 2곳은 `cairn` app.js:960("붙여넣을 텍스트를 입력하세요." → toast, aria-live 있는 `toast-root`로 가긴 함)과 `agent-lounge` RoomsView:57입니다.
+
+- **검증 오류가 필드에 안 붙습니다(C05).** `agent-lounge` 로그인은 아이디 오류("아이디는 3~40자…")와 비밀번호 오류("비밀번호는 12자 이상이어야 합니다.")를 구분해 만들지만, 화면에는 `<p role="alert" className="auth-error">{error}</p>` 하나로만 나옵니다. `aria-invalid`도 `aria-describedby`도 없어 스크린리더는 "오류 문구가 떴다"만 알고 **어느 필드가 문제인지**는 알지 못합니다. EP 82가 전 코퍼스에서 `aria-describedby` 0을 이미 기록했고, 이번엔 검증 오류가 실제로 뜨는 폼에서 `aria-invalid`도 0임을 확인했습니다.
+- **보이는 오류가 스크린리더에 안 읽히는 곳이 8곳(C04·C10).** 가장 아픈 곳은 `confluence-export-desktop`의 공용 `ErrorBanner`입니다. `Connections`의 연결 테스트·저장 오류와 `JobEditor`의 저장 오류가 모두 이 배너로 뜨는데 `role="alert"`도 `aria-live`도 없습니다. `cairn`은 수집·질문 오류에는 `role="alert"` 배너를 쓰면서 설정 모달 오류(`setup-hint`)만 일반 `<p>`입니다.
+- **성공·오류가 한 줄에 섞이는 곳.** `damon-agent-core` `authErr`는 "token required"를 빨간 글씨로만 보여 주고 role이 없습니다. `spec-studio` `AiSettingsModal`의 연결 확인 결과(`ai-status`)도 `data-state="fail"`만 바뀌고 `aria-live`가 없습니다.
+
+## 8. 제출 중 잠금 — submit 15·disabled 11
+
+제출 컨트롤 15개(`<button type="submit">` 14 + `<input type="submit">` 1) 중 **11개(73.3%)가 `disabled` 속성**을 갖고 있습니다. 나머지 4개는 `grantForm`(요청 중 JS로 `add.disabled = true`), 세션 이름 변경 폼(로컬), Figma URL 폼(즉시 fire-and-forget), Classy 아카이브 파일 제출입니다.
+
+비동기 제출과 묶인 제출 버튼 10개(`agent-lounge` 5 = 로그인·온보딩·작성기 2·새 방, `spec-studio` 4 = 문서 만들기·근거 추가·아이디어 2, `damon-agent-core` 1 = 권한 폼)는 **제출 중 전부 잠깁니다** — 9개는 `disabled={… busy / sending …}`이고 `grantForm` 1개는 핸들러가 직접 `add.disabled = true`를 넣습니다. 다만 `aria-busy`는 **0줄**이라, 잠금이 스크린리더에는 전달되지 않고 버튼 문구("확인 중…" · "만드는 중…" · "발행 중…" 등)에만 의존합니다.
+
+핸들러 안의 **재진입 가드**는 3곳입니다 — `agent-lounge` AuthScreen `if (busy) return;`(로그인·온보딩 2곳), `agent-lounge` RoomsView `if (!wanted || busy) return;`, `damon-agent-core` grantForm의 trim 가드. `spec-studio` 폼 7개는 핸들러 안 가드 없이 버튼 `disabled={busy || …}`에만 기대고, `agent-lounge` `Composer`의 `submit()`도 `sending`을 검사하지 않습니다(EP 105 C15와 같은 자리 — C15).
+
+제출 중 잠금과 별개로 **폼이 없는 8리포는 제출 잠금의 개념이 버튼 `disabled`뿐**입니다. `cairn`은 수집·질문·설정 저장에서 버튼을 `disabled`하고 끝에 되돌립니다(요청 실패 시 해제). `confluence-export-desktop` Connections는 세 값이 다 차기 전까지 테스트·저장 버튼을 비활성화하고 testing/saving 중 잠급니다(J08). `confluence-studio` SettingsPanel·JobsPanel도 `saving`/`testing` 중 잠급니다(J07).
+
+## 9. 서버 측 입력 경계 — 64KB부터 16MB까지
+
+브라우저를 떠나 서버·IPC·RPC 경계에서 본문 크기와 필드 검증을 어디까지 거는지도 쟀습니다. 입력 UI 13리포 중 서버를 가진 곳(별도 데몬·Tauri·Worker 포함)과 MCP/도구 리포의 상한입니다.
+
+| 경계 | 본문 상한 | 필드·스키마 검증 | 근거 |
+| --- | --- | --- | --- |
+| `agent-lounge` (Vercel·Node·Workers 공용 `core/http.ts`) | **64KB** 기본 · 메시지 **4MB** | 수동: 아이디 `LOGIN_ID_RE` 3~40 · 비밀번호 12~200 · 방 이름 1~80 · 설명 500 · 메시지 4000자 · 첨부 3장/400KB/900KB · 표시 이름 40 | `core/http.ts:55`·`:60`, `core/service.ts:74`·`:76`·`:2420` |
+| `spec-studio` 데몬 (`apps/daemon/src/server.ts`) | **40MB** | **zod** `CommandSchema.safeParse` · `ProjectBundleSchema.safeParse` · `AiKeychainRequestSchema.parse` + `requireString` | `server.ts:50`·`:485`·`:427` |
+| `cairn` 서버 (`crates/cairn-server/src/server.rs`) | **16MB** (`DefaultBodyLimit`) | 수동: 어댑터 enum 6종 · 기본 언어 `≤20` 정규식 · `config.validate()` | `server.rs:43`·`:779`·`:786` |
+| `ballroom` (`src/http.ts`) | **256KB** | owner token 확인 · 413 `payload_too_large` | `http.ts:36`·`:488` |
+| `damon-agent-core` (WebSocket RPC) | WS 프레임 **4MB** (`max_message_size`) · 응답 1MB 상한 | 수동 `required` 헬퍼 → `INVALID_PARAMS` · `enabled must be a boolean` 등 | `client.rs:708`, `rpc.rs:94`·`:284` |
+| `confluence-export-desktop` (Tauri IPC) | — (IPC) | 수동: 이름·폴더·이메일 `trim().is_empty()` · `config_json` JSON 파싱 | `src-tauri/src/commands.rs:90`·`:115`·`:125` |
+| `confluence-studio` (Tauri IPC) | — (IPC) | `save_job` DTO 정규화 · 스케줄 `normalized()`(times·timezone 보정) | `src-tauri/src/commands.rs:626`, `jobs/models.rs:103` |
+| `mcp-dual` (HTTP shim) | **8MB** | JSON-RPC 메시지 파싱 | `src/shim.ts:742` |
+| `sqlite-graph-mcp` (MCP stdio) | — | **zod** 도구 입력 스키마(`z.object({ steps… })`) | `src/mcp.ts:243` |
+
+- **본문 상한을 둔 곳은 9개 경계 중 6곳**이고, 가장 조이는 기본값은 `agent-lounge` 64KB, 가장 느슨한 곳은 `spec-studio` 데몬 40MB(스크린샷·프로젝트 번들)입니다. `agent-lounge`는 413 `body_too_large`와 한국어 메시지("요청 본문이 너무 큽니다 (최대 64KB).")를 돌려줍니다.
+- **스키마 라이브러리를 쓰는 곳은 `spec-studio` 데몬(zod `CommandSchema`·`ProjectBundleSchema`·`AiKeychainRequestSchema`)과 MCP 계열(`sqlite-graph-mcp`·`agent-lounge` MCP·`agent-eye` 스펙)** 입니다. 폼 UI는 zod를 쓰지 않지만, `spec-studio`는 UI가 보낸 명령을 데몬에서 zod로 다시 검증하는 2중 구조입니다 — `evidence.ts`의 `url: z.string().url().max(2048)`·`title: z.string().min(1).max(200)`·`excerpt: z.string().max(EVIDENCE_EXCERPT_MAX)`, `idea.ts`의 `text: z.string().min(1).max(8000)`처럼 UI에 없는 상한을 서버가 갖습니다(J04·J11).
+- **수동 필드 검증이 없는 경계**도 있습니다. `ballroom`은 본문 상한과 owner token만 보고 명령 payload는 별도 검증이 없습니다. `confluence-export-desktop`은 Tauri IPC라 본문 상한이 없고 `trim().is_empty()` 수준입니다.
+
+## 10. 입력 표면 지도 — 폼 14개 + 폼 없는 입력 군 9개
+
+폼 14개와 폼 없는 입력 군 9개를 표면(surface)으로 묶어 검증·오류 UI·잠금·autocomplete를 정리했습니다. (근거 문자열은 스크립트의 `SURFACES` 표에 있고 `[EVIDENCE]`로 확인됩니다.)
+
+| ID | 리포 | 표면 | 폼/preventDefault | 검증 | 오류 UI | 제출 잠금 | AC |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| S01 | agent-lounge | 로그인 폼 | Y / Y | JS(아이디 3~40·비번 12~200) | role=alert(전역) | Y(busy) | 2/2 |
+| S02 | agent-lounge | 오너 온보딩 폼 | Y / Y | JS(관리자 키·아이디·비번) | role=alert(전역) | Y(busy) | 3/5 |
+| S03 | agent-lounge | 메시지 작성 폼 | Y / Y | JS(빈값 disabled·maxLength 4000) | toast | Y(sending·preparing) | 0/1 |
+| S04 | agent-lounge | 새 방 만들기 폼 | Y / Y | JS(trim + busy 가드) | toast | Y(busy) | 0/1 |
+| S05 | damon-chat-desk | 세션 이름 변경 폼 | Y / Y | JS(빈값 no-op·maxLength 120) | 없음 | N(로컬) | 0/1 |
+| S06 | damon-agent-core | 디렉터리 권한 폼 | Y / Y(`addEventListener`) | JS(trim 가드·요청 중 disabled) | **title 툴팁만(C02)** | Y(수동) | 1/1 |
+| S07 | spec-studio | Figma URL 폼 | Y / Y | JS(trim) + type=url | role=alert | N(fire-and-forget) | 0/1 |
+| S08 | spec-studio | 새 핀 작성 폼 | Y / Y | JS(trim·maxLength 120/4000) | 없음 | N(로컬) | 0/2 |
+| S09 | spec-studio | 핀 편집 폼 | Y / Y | JS(trim·dirty·maxLength) | 없음 | N(로컬) | 0/2 |
+| S10 | spec-studio | 근거 추가 폼 | Y / Y | JS(trim) + type=url | 없음 | Y(busy) | 0/4 |
+| S11 | spec-studio | 문서 만들기 폼 | Y / Y | JS(trim) | 없음 | Y(props.busy) | 0/2 |
+| S12 | spec-studio | 아이디어 빠른 추가 폼 | Y / Y | JS(trim) + type=url | 없음 | Y(busy) | 0/2 |
+| S13 | spec-studio | 아이디어 캡처 모달 폼 | Y / Y | JS(trim) + type=url | 없음 | Y(busy) | 0/2 |
+| S14 | Classy | 이미지 업로드 폼(아카이브) | Y / **N(네이티브 POST)** | 없음 | 브라우저 기본 | N | 0/2 |
+| N01 | spec-studio | 발행 모달 | N / — | JS(빈값 검사, 이메일 형식 없음) | role=alert | 부분(버튼·select만) | 1/5 |
+| N02 | spec-studio | AI 설정·FigmaBar·그래프 객체 | N / — | JS(URL·host 정규식, trim) + disabled | **role 없음(span)** | Y(busy) | 1/6 |
+| N03 | agent-lounge | 방 이름 변경·참여 요청 이름 | N / — | JS(trim·충돌 확인·maxLength 40) | role=alert(충돌) | Y(busy) | 0/2 |
+| N04 | damon-chat-desk | 연결 설정·메모리·작성기 | N / — | JS(일부 trim·페어링 busy) | **role 없음(panel-error)** | 부분 | 0/7 |
+| N05 | damon-agent-core | 인증 카드·작성기 | N / — | JS(필수값 검사·라디오 name) | **role 없음(authErr)** | N(authBtn) | 3/5 |
+| N06 | cairn | 수집·질문·AI 설정 | N / — | JS(trim·http 정규식→toast) + 서버 검증 | role=alert(수집·질문) · **role 없음(setup-hint)** | Y(버튼 disabled) | 0/13 |
+| N07 | confluence-export-desktop | 연결·작업 편집 | N / — | JS(비활성 조건·times 정규식→조용히 버림) + Rust | **role 없음(ErrorBanner)** | Y(testing·saving) | 1/23 |
+| N08 | confluence-studio | 설정·작업·페이지·채팅 | N / — | JS(빈값 검사) + Rust | role=alert(ErrorBanner) | Y(saving) | 0/23 |
+| N09 | assignment-map·developjik.dev·ballroom·agent-ball·streamscope | 검색·필터·토큰·슬라이더 | N / — | 없음(검색·필터) | role=alert(백업만) | — | 3/15 |
+
+표가 말하는 바는 분명합니다. **폼이 있는 5리포(14폼)는 preventDefault·trim 가드·busy 잠금이라는 최소 규율을 지킵니다** — 대신 오류가 폼 전역이거나(role=alert 3곳) 아예 없고, autocomplete·aria-invalid는 0입니다. **폼이 없는 8리포는 검증·잠금을 버튼 onClick과 JS 안에 각자 다르게** 구현했고, `confluence-export-desktop`의 `ErrorBanner`처럼 "오류는 보이지만 스크린리더에는 안 읽히는" 자리가 남았습니다.
+
+## 11. 판정 — P2 4·P3 12·정당 13·오탐 6 (P1 0)
+
+후보 35건을 다섯으로 나눴습니다 — **지금 사용자에게 잘못 보이거나 잘못 동작하는 것(P2·P3)**, **의도가 코드에 남은 정당한 선택(정당)**, **기계적 스캔이 오해할 것(오탐)**. P1이 없는 이유는, 지금 실제로 데이터를 잃거나 결제·발송이 중복되는 자리는 없기 때문입니다.
+
+| ID | 판정 | 대상 | 한 줄 | 고치는 법 |
+| --- | --- | --- | --- | --- |
+| C01 | **P2** | `confluence-export-desktop/ui/src/screens/JobEditor.tsx:62-66` · `confluence-studio/src-tauri/src/jobs/models.rs:46-136` | 스케줄 입력을 조용히 보정 — `"9:30"`·`"25:00"` 같은 시간은 `filter`로 버리고 남는 게 없으면 09:00, 잘못된 타임존은 기본값으로 리셋. 사용자에게 알리지 않음 | 남은 시간이 0이면 오류 표시(또는 조용한 09:00 대체 제거) · 타임존 오타는 저장 전에 "알 수 없는 시간대" 메시지 |
+| C02 | **P2** | `damon-agent-core/src/ui.html:3868` grantForm | 디렉터리 권한 요청 실패가 `input.title` 툴팁에만 남음 — 화면에 오류 문구가 보이지 않음 | `#grantHint` 같은 role="alert" 문구로 노출 |
+| C03 | **P2** | `confluence-studio/src/components/SettingsPanel.tsx:163` · `damon-chat-desk/src/components/ConnectPanel.tsx:90,195,225` | 비밀번호 11개 중 4개에 autoComplete가 없음(Confluence API 토큰·마스터 토큰·기기 토큰·API 키) — 브라우저가 저장된 사이트 비밀번호를 자동으로 채울 수 있음 | `autoComplete="off"`(토큰) · 키체인 저장이면 `new-password` |
+| C04 | **P2** | `confluence-export-desktop/ui/src/components/ui.tsx:208` ErrorBanner | 연결 테스트·저장·작업 저장 오류를 띄우는 공용 ErrorBanner에 `role="alert"`가 없음 — Connections·JobEditor 두 화면의 오류가 스크린리더에 안 읽힘 | `<div role="alert">` 한 줄 |
+| C05 | P3 | 검증 오류가 나오는 폼 전역 | `aria-invalid`·`aria-describedby`·`aria-errormessage` 0 — 오류는 폼 전역 role=alert 문구로만 나와 어느 필드가 틀렸는지 필드에 묶이지 않음(EP 82가 aria-describedby 0을 이미 기록) | 오류가 있는 필드에 `aria-invalid` + `aria-describedby`로 메시지 id 연결 |
+| C06 | P3 | `spec-studio` PublishModal.tsx:293 · `confluence-studio` SettingsPanel.tsx:153 | 이메일 입력 2개 중 `type="email"`은 1개뿐이고 `autoComplete="email"`은 0/2 — 이메일 자동완성·모바일 키보드 없음 | PublishModal 이메일을 `type="email" autoComplete="email"`로 |
+| C07 | P3 | 전 UI 파일 | 모바일 입력 힌트: `inputMode` 1개(url) · `enterKeyHint` 0 · `autoCapitalize` 0 · `autoCorrect` 0 — 아이디·URL·검색 필드가 iOS에서 첫 글자를 대문자로 바꿈 | 아이디·URL·검색에 `autoCapitalize="none"` `autoCorrect="off"` `enterKeyHint="search\|go"` |
+| C08 | P3 | 전 UI 파일 | `name` 속성 6/172, 그중 텍스트류는 0/90 — name 있는 6개는 라디오·체크박스·파일·제출뿐 | 텍스트·이메일·비밀번호 입력에 `name` 부여 |
+| C09 | P3 | 전 UI 파일 | HTML 제약 검증은 required 1 · pattern 0 · minLength 0 — 검증은 JS trim-empty와 disabled에만 의존 | 이메일·URL·길이에는 `type`·`required`·`minLength` 또는 명시적 JS 검사 |
+| C10 | P3 | ConnectPanel:191 · ui.html:1258 · index.html:304 · AiSettingsModal:274 · FigmaBar:73 | 오류·상태 문구에 role/aria-live 없음 5곳(페어링 오류·인증 오류·AI 설정 안내·AI 연결 확인 상태·FigmaBar 오류) | 해당 컨테이너에 role="alert" / aria-live="polite" |
+| C11 | P3 | `cairn` index.html:99,106,187 | cairn 입력은 `<form>`이 아니라 Enter로 제출되지 않고(질문만 Ctrl+Enter), paste-name·조건 입력에는 라벨·aria-label이 없음 | 수집·질문을 `<form>`으로 감싸기, 조건 입력에 aria-label |
+| C12 | P3 | `ballroom` public/index.html:112 | owner token 입력이 `type="text"`(평문 표시)이고 라벨·aria-label이 없음 — autocomplete=off만 있음 | `type="password"`(표시 전환 버튼) + aria-label |
+| C13 | P3 | `spec-studio` PinComposer:86 · GraphView:361 · FigmaBar:45 | spec-studio 입력 3곳이 placeholder만 있고 aria-label이 없음(PinEditor·EvidencePanel은 aria-label 있음) — EP 82의 placeholder만 44곳과 같은 결 | PinEditor처럼 aria-label 추가 |
+| C14 | P3 | `developjik.dev` posts/index.astro:26 · CommandPalette.astro:6 · `assignment-map` App.jsx:85 | 검색처럼 쓰는 입력 3개가 `type="text"`(검색 의미 없음) — tags 필터(type=search)와 불일치 | `type="search"` + `enterKeyHint="search"` |
+| C15 | P3 | `agent-lounge` Composer.tsx:306 | `submit()`이 `sending`을 검사하지 않고 disabled에만 의존(EP 105 C15와 같은 자리) — Enter 연타 시 이중 제출 여지 | `submit()` 첫 줄에 `if (sending) return;` |
+| C16 | P3 | `spec-studio` App.tsx:1477 | 화면 이름 변경이 `window.prompt` 네이티브 입력이고 120자 검사만 toast(role=status)로 알림 | 전용 이름 입력 폼 + 인라인 오류 |
+| J01 | 정당 | `agent-lounge` AuthScreen + views.ts + service.ts | 클라이언트 검증이 서버 상수와 같은 값(LOGIN_ID_RE 3~40, PASSWORD_MIN 12·MAX 200), username/current-password/new-password 자동완성, role=alert, busy 잠금 | 그대로 |
+| J02 | 정당 | `agent-lounge` AgentsView.tsx:316 | 참여 요청 이름 입력: htmlFor 라벨 + maxLength 40 + 충돌 role=alert + 승인 버튼 disabled(busy·conflict·빈값) | 그대로 |
+| J03 | 정당 | `spec-studio` 폼 7개 + DocPanel 그림 대체 텍스트 | 모든 폼이 onSubmit+preventDefault, trim-empty 조기반환, busy prop으로 제출 버튼 disabled · 그림 대체 텍스트는 유일한 required + role=alert | 그대로 |
+| J04 | 정당 | `spec-studio` EvidencePanel.tsx:85 | 발췌는 `EVIDENCE_EXCERPT_MAX`로 잘라 저장하고 카운터(길이/상한)를 화면에 표시 · zod 스키마도 title 200·url 2048·excerpt 상한 | 그대로 |
+| J05 | 정당 | `damon-chat-desk` SessionList.tsx:93 | 빈 이름으로 제출하면 rename을 호출하지 않아 빈 이름이 저장되지 않음(maxLength 120) | 그대로 |
+| J06 | 정당 | `cairn` app.js:960,970,1214 | 수집·질문 제출이 trim·http(s) 정규식으로 막고 role=alert 배너 + toast로 오류 표시, 요청 중 버튼 disabled | 그대로 |
+| J07 | 정당 | `confluence-studio` JobsPanel.tsx:207 + common.tsx:23 | 이름·스페이스·폴더 검증 뒤 ErrorBanner(role=alert) 표시, 저장 중 disabled; 실행 시간은 type=time, 월간 일수는 min/max | 그대로 |
+| J08 | 정당 | `confluence-export-desktop` Connections.tsx:159 | 연결 테스트·저장 버튼이 세 값이 다 차기 전까지 disabled, testing/saving 중 disabled, 토큰 표시 전환 버튼 | 그대로 |
+| J09 | 정당 | `assignment-map` NoteField.jsx:71 | 메모 textarea가 `maxLength={NOTE_MAX_LENGTH}`·aria-label·spellCheck false, 저장 상태 aria-live, 백업 오류 role=alert | 그대로 |
+| J10 | 정당 | `agent-lounge` core/http.ts + service.ts | 서버 본문 상한 64KB(메시지 4MB), 아이디 정규식·비밀번호 12~200·방 1~80·메시지 4000자·첨부 3장/400KB/900KB | 그대로 |
+| J11 | 정당 | `spec-studio` daemon server.ts:485 + protocol zod | 데몬이 `CommandSchema.safeParse`·`ProjectBundleSchema.safeParse`·`requireString`로 검증, 본문 40MB 상한, host/origin 검사 | 그대로 |
+| J12 | 정당 | `cairn` server.rs:767 | AI 설정 API가 어댑터 enum·언어 정규식(≤20)·`config.validate` 검증, 본문 16MB 상한 | 그대로 |
+| J13 | 정당 | `ballroom` http.ts:36 · `damon-agent-core` rpc.rs · `mcp-dual` shim.ts:742 | ballroom 본문 256KB(413), damon WS 프레임 4MB, mcp-dual HTTP 본문 8MB, damon RPC 필수 파라미터 INVALID_PARAMS | 그대로 |
+| F01 | 오탐 | `Classy` capture.html:32 | 2022 아카이브의 네이티브 multipart 업로드 폼 — preventDefault 없음이 정상, 현역 코드 아님 | — |
+| F02 | 오탐 | `spec-studio` DocPanel.tsx:735-743 | 리치 에디터 표 셀·그림 alt 입력 — 폼 제출 대상이 아닌 문서 편집 필드(required 1건이 여기) | — |
+| F03 | 오탐 | `streamscope` panel.ts:207-213 · `damon-chat-desk` MemoryPanel.tsx:205 | 리플레이 슬라이더·select, 메모리 토글 스위치 — 검증 대상 텍스트 입력이 아님 | — |
+| F04 | 오탐 | `developjik.dev` palette-input · `agent-ball` 검색 | 검색·필터 전용 입력 — 검증이 필요 없는 자리 | — |
+| F05 | 오탐 | `spec-studio` PublishModal.tsx:303 · AiSettingsModal.tsx:213 | API 토큰·API 키에 `autoComplete="off"`인 것은 비밀번호 관리자 저장을 막는 의도된 설정 | — |
+| F06 | 오탐 | `agent-lounge` AuthScreen.tsx:266 admin-key | 관리자 키(type=password, autoComplete=off) — 로그인 비밀번호가 아니라 저장 대상이 아님 | — |
+
+P2 4건을 순서대로 보면 이렇습니다.
+
+- **C01 — 조용한 스케줄 보정.** `JobEditor`는 실행 시간을 `"09:00, 13:00"` 같은 자유 텍스트로 받아 `^([01]\d|2[0-3]):[0-5]\d$` 정규식에 맞는 것만 남기고, 하나도 없으면 `["09:00"]`으로 채웁니다(JobEditor.tsx:62–66). 즉 `"9:30"`(앞 0 없음)이나 `"25:00"`을 넣으면 **아무 메시지 없이 사라지거나 09:00이 됩니다**. `confluence-studio`의 Rust `normalized()`도 같은 철학입니다 — 유효하지 않은 time은 `vec![(9, 0)]`, 알 수 없는 타임존은 `DEFAULT_TIMEZONE`으로 리셋합니다(models.rs:46–136). `confluence-studio` UI는 실행 시간을 `type="time"`으로 받지만(`JobsPanel.tsx`) 타임존은 `Asia/Seoul`을 placeholder로 둔 자유 텍스트라, 오타(`Asia/Seul` 등)가 조용히 기본값(Asia/Seoul)으로 바뀝니다.
+- **C02 — 툴팁에만 남는 오류.** `damon-agent-core`의 `grantForm` 제출 핸들러는 실패 시 `input.title = String(err && err.message || err);`만 합니다. 마우스를 올려야 보이는 `title` 말고는 화면에 아무것도 남지 않습니다.
+- **C03 — autoComplete 없는 비밀번호 4개.** `confluence-studio` SettingsPanel의 Confluence API 토큰(:163), `damon-chat-desk` ConnectPanel의 master auth token(:90)·device token(:195)·api key(:225)입니다. 같은 성격의 토큰 5곳은 `autoComplete="off"`를 적었는데 이 4곳만 빠졌습니다. 브라우저가 사이트에 저장된 비밀번호를 이 필드에 채우면 사용자가 그대로 "연결"을 눌러 **로그인 비밀번호가 로컬 데몬 설정으로 들어갈 수 있습니다**.
+- **C04 — role 없는 ErrorBanner.** `confluence-export-desktop` `ui.tsx:208`의 배너는 `Connections`(연결 테스트·저장)와 `JobEditor`(작업 저장)의 오류를 띄우는데 `role="alert"`가 없습니다. 같은 코퍼스의 `confluence-studio` `common.tsx:33` 배너는 `role="alert"`를 달고 있어 대조됩니다.
+
+## 12. 검증 — EVIDENCE 212/212, CHECK 27/27, 결정성 4종 동일
+
+- **자기검증**: `[EVIDENCE]` **212/212 True** · `[CAND]` **35건**(P1 0 · P2 4 · P3 12 · 정당 13 · 오탐 6) · `[CHECK]` **27/27 True**. CHECK는 서로 다른 경로로 같은 값을 확인한 항목입니다 — 컨트롤 합 172 = input 117 + select 34 + textarea 21, input 타입 분포 합 = 117, 리포별 컨트롤 합 = 172, 폼 14 = 리포별 합(7+4+1+1+1), 제출 15 = 버튼 14 + input 1, 폼 처리 14 = onSubmit 12 + 리스너 1 + 네이티브 1, preventDefault 13 = 12+1, 비밀번호 11 = 정적 10 + 동적 1, 비밀번호 AC 7 + 없음 4 = 11, autocomplete 합 20 = off 16 + username 2 + 현재 1 + 새 1, 의미 토큰 0, name 6 = 텍스트류 0 + 기타 6, 제출 disabled 11 + 없음 4 = 15, aria-invalid·aria-describedby·aria-errormessage·aria-busy 0, role=alert 10줄 = 파일별 합, aria-live 8줄 = 파일별 합, 입력 UI 파일 47 = 리포별 합, 텍스트류 90 = 117 − 비텍스트 input 27, select+textarea 55 = 34+21, required 1·pattern 0·minLength 0, type=url 5·inputMode 1, 폼 리포 5 + 폼 없는 리포 8 = 13, HEAD 핀 30/30, EP 105 대비 이동 2곳, zod 4리포·폼 라이브러리 0·UI import 0, 판정 합 35, P1 0 등 27개입니다.
+- **결정성**: `PYTHONHASHSEED` **0·1·42·12345**로 네 번 돌린 출력의 sha256이 모두 같습니다(`0046c80c…`, 340줄·34,811B). 스크립트는 `1,057줄·66,035B`(sha256 `5b924359…`)이고, 이 글의 python 블록을 그대로 추출해 돌려도 같은 결과가 나옵니다.
+- **한계**: ① 정적 분석입니다 — 브라우저에서 자동완성·비밀번호 관리자·스크린리더를 실제로 붙여 측정하지 않았습니다(C03의 "브라우저가 채울 수 있다"는 `autoComplete` 부재에서 온 추론). ② 컨트롤 172개는 태그 스캐너가 찾은 것이지만, "검증 종류·오류 UI·잠금"은 코드를 읽은 사람이 분류한 손 표면 23행(S01~S14·N01~N09)입니다. ③ JS 수제 검증 22곳은 니들 목록으로 확인한 것이고, 코퍼스의 모든 `if`를 전수 기계 분류한 것은 아닙니다. ④ `<form>`·`<input>`을 담은 `.html`/`.ts` 템플릿(예: `streamscope/src/ui/panel.ts`의 HTML 문자열)도 UI 소스로 함께 셉니다 — 데모·리플레이 UI도 정직한 입력 UI 표면이기 때문입니다. ⑤ `Classy`는 2022 아카이브로 판정(F01)에서 빼고 읽었습니다. ⑥ EP 82가 이미 `aria-describedby` 0을 측정했으므로, C05의 겹치는 부분은 "이미 알려진 것"으로 표기했습니다.
+
+## 13. 다음에 할 일 — 조용한 보정을 멈추고, 오류를 필드에 묶고, 이름을 달자
+
+이 글의 결과로 바로 할 수 있는 일은 다섯 가지입니다.
+
+1. **조용한 스케줄 보정을 멈춥니다(C01).** `JobEditor.tsx`의 times 파싱에서 정규식에 안 맞는 토큰이 있으면 `setError("실행 시간은 09:00 형식(HH:MM)으로 적어 주세요.")`를 띄우고 저장을 막습니다. `confluence-studio` `normalized()`의 타임존 리셋도 저장 전에 "알 수 없는 시간대입니다"로 표시하거나, `valid_timezone`을 저장 명령에서 검사해 400으로 거절합니다.
+2. **ErrorBanner 한 줄과 오류 컨테이너 8곳(C04·C10).** `confluence-export-desktop` `ui.tsx:208` 배너에 `role="alert"`를 붙이고, `ConnectPanel` `panel-error`·`damon-agent-core` `authErr`·`cairn` `setup-hint`·`AiSettingsModal` `ai-status`·`FigmaBar` `figma-error`에 `role="alert"`(또는 `aria-live="polite"`)를 다는 것으로 8곳 중 6곳이 해결됩니다. `grantForm`은 `input.title` 대신 화면 문구로(C02).
+3. **비밀번호 4곳에 autoComplete(C03).** `confluence-studio` SettingsPanel API 토큰, `damon-chat-desk` ConnectPanel 3개에 `autoComplete="off"` — 로그인 비밀번호가 자동으로 채워지지 않게 합니다.
+4. **오류를 필드에 묶습니다(C05).** `agent-lounge` AuthScreen의 `idProblem`/`pwProblem`을 따로 내려 각 입력에 `aria-invalid={pwError ? true : undefined}` + `aria-describedby="login-pw-error"`를 붙입니다. `spec-studio` PublishModal·`confluence-studio` SettingsPanel/JobsPanel도 같은 방식으로 폼 전역 오류를 필드별로 내려보냅니다.
+5. **모바일·검색·name 위생(C06·C07·C08·C14).** 아이디·URL·검색 입력에 `autoCapitalize="none"`·`autoCorrect="off"`·`enterKeyHint="search|go"`, 이메일 2곳에 `type="email"`+`autoComplete="email"`, 텍스트류 90개에 `name`을 달고, `developjik.dev` `posts-filter`·`palette-input`과 `assignment-map` `#q`를 `type="search"`로 바꿉니다. `cairn`의 4개 입력은 `<form>`으로 감싸 Enter 제출을 살립니다(C11). `ballroom` token은 `type="password"`+라벨(C12).
+
+이 생태계의 입력 처리는 **"폼이 있는 다섯 리포는 예의 바르고, 나머지 여덟 리포는 각자 손으로 한다"** 로 요약됩니다 — 172개 컨트롤 중 `<form>` 안에 있는 것은 14개 폼에 담긴 일부뿐이고, JS 검증은 trim-empty가 전부이며, autocomplete 20개는 전부 "끄기 아니면 로그인 3종", 오류는 `role="alert"` 10줄로 말하지만 `aria-invalid`·`aria-describedby`는 0입니다. 비어 있는 것은 세 가지입니다: **검증 결과를 필드에 묶는 연결(aria-invalid 0)**, **의미 있는 자동완성·모바일 힌트(inputMode 1·enterKeyHint 0)**, 그리고 **속성이 아니라 조용히 삼키는 보정(C01)**. 셋 다 파일당 한 줄~한 함수짜리 수정이고, 고치면 P2/P3 16건 중 12건(C01~C07·C10·C11·C13·C14·C15)이 그 자리에서 사라집니다.
+
+---
+
+*태그: 이 글의 태그 5개(UI · UX · 폼 · 웹 플랫폼 · 품질)는 `vercel.json` 리다이렉트 소스 187개(태그 163 + 포스트 24)와 `astro.config.mjs` 태그 리다이렉트 163쌍의 소스와 대소문자까지 대조해 **충돌 0**입니다. `폼`은 새 태그로 생성됩니다.*
