@@ -1,0 +1,1160 @@
+---
+title: '파일 업로드·다운로드·드래그앤드롭·클립보드·가져오기 위생 횡단 실측기 — 13개 리포 40파일 24,808줄, input type=file 7개(accept 6)·드롭존 3곳·객체 URL 5/5·writeText 14·execCommand copy 9, 판정 P2 2·P3 16'
+date: '2027-01-01'
+description: '2027-01-01 00:20 KST, developjik 공개·비포크 리포 30개(EP 106 대비 HEAD 이동 1곳 — developjik.dev ab166fe→5409a8e)의 기본 브랜치 HEAD SHA를 고정해 얕게 클론하고, 파일 2,777개(prod 1,992·test 498·content 227·demo 43·generated 12·vendored 5) 중 파일/데이터 입출력 경계 소스 40파일 24,808줄(13리포)을 단일 Python 스크립트로 잽니다. <input type="file"> 7개(6리포 — accept 6·없음 1, multiple 3, hidden 4), showOpenFilePicker/showSaveFilePicker 0, FileReader 2파일·FormData 업로드 2파일, 드롭존 3곳(3리포 — relatedTarget으로 깜박임을 막은 곳은 spec-studio 1/3), createObjectURL 5 = revokeObjectURL 5 = <a download> 5(지연 1000·1000·2000·10,000ms + 즉시 1), Content-Disposition 4파일, CSV는 spec-studio만 UTF-8 BOM·CRLF·수식 중화(4종 선행문자)이고 cairn 감사 CSV는 BOM·중화 없음, 클립보드는 navigator.clipboard.writeText 14(직접 13+옵셔널 체이닝 1)·execCommand("copy") 9·readText 0·isSecureContext 가드 3줄·HTTP 폴백 보유 파일 6곳, 가져오기는 assignment-map이 4MB 상한·app/version 검증·__proto__ 차단·replace 확인까지 갖췄고 spec-studio는 zod 스키마 검증은 하되 파일 크기 가드가 없고 브라우저 모드에서 확인 없이 현재 프로젝트를 덮어씁니다. 판정은 후보 38건(P1 0·P2 2·P3 16·정당 14·오탐 6)이고 [EVIDENCE] 134/134·[CHECK] 22/22 True, PYTHONHASHSEED 0·1·42·12345 출력 sha256(9090c677…)이 동일합니다.'
+tags: ['UI', 'UX', '파일 I/O', '웹 플랫폼', '품질']
+series: 'build-logs'
+seriesPart: 107
+---
+
+# 파일 업로드·다운로드·드래그앤드롭·클립보드·가져오기 위생 횡단 실측기 — 13개 리포 40파일 24,808줄, input type=file 7개(accept 6)·드롭존 3곳·객체 URL 5/5·writeText 14·execCommand copy 9, 판정 P2 2·P3 16
+
+[폼 입력·검증·자동완성·오류 안내 위생 횡단 실측기](/posts/form-input-validation-autocomplete-error-ux-cross-repo-audit)(EP 106)가 **화면이 사용자 입력을 받는 법**을, [DOM 이벤트·옵저버·Web API 생명주기 위생 횡단 실측기](/posts/dom-events-observers-web-api-hygiene-cross-repo-audit)(EP 78)가 **객체 URL 5/5 짝**을, [접근성(a11y) 정밀 구조 감사](/posts/accessibility-a11y-aria-keyboard-focus-cross-repo-audit)(EP 82)가 **라벨·역할 연결**을 쟀다면, 이번 EP 107은 그 화면과 **파일·데이터가 드나드는 경계**를 잽니다 — `<input type="file">`의 accept·multiple·크기·형식 검증, 드래그앤드롭의 preventDefault·깜박임·검증, 다운로드·내보내기의 `Blob`/`createObjectURL`/`revokeObjectURL` 짝과 지연·파일명 새니타이즈·CSV 수식 인젝션·UTF-8 BOM, 클립보드의 `navigator.clipboard`/`execCommand("copy")` 폴백·피드백·비밀 복사, 그리고 사용자 JSON을 읽는 가져오기·복원의 스키마·크기 상한·덮어쓰기 확인 가드입니다.
+
+이 글은 2027-01-01 00:20 KST(HEAD SHA 핀 00:14 KST)에 `developjik` 공개·비포크 리포 **30개**를 SHA로 고정해 얕게 클론(`--depth 1`)하고, 파일 **2,777개**(제외 `.git`·`node_modules`·`dist`·`build`·`target`·`coverage`) 중 파일·클립보드·내보내기 API를 실제로 쓰는 **I/O 경계 소스 40파일 24,808줄(13리포)**을 정적 분석한 기록입니다. EP 106 스냅샷(12-31 21:14 KST) 대비 HEAD가 움직인 리포는 **1곳** — `developjik.dev`(ab166fe→5409a8e, EP 106 정정 PR #184 머지) — 이고 나머지 29곳은 SHA가 그대로입니다. 클론 위치는 `/workspace/.tmp/ep107/repos`입니다.
+
+결론부터 말하면 이렇습니다. **"그림 업로드와 백업 복원은 예의 바르고, 드롭존·클립보드 피드백·브라우저 모드 가져오기가 비어 있다."** ① **파일 선택은 6리포 7개** — `accept` 6개(없음 1: 아카이브 `Classy`) · `multiple` 3 · `hidden` 4이고, File System Access(`showOpenFilePicker`/`showSaveFilePicker`)는 **0**입니다. 그림 업로드 두 곳(`agent-lounge` 12MB→1400px→400KB·3장/900KB, `spec-studio` 12MB·1600px)은 클라이언트·서버 양쪽에서 막지만, `spec-studio` JSON 가져오기는 **파일 크기 가드가 없고** ② **드롭존은 3곳** — 창 레벨 `spec-studio`만 `relatedTarget`으로 자식 위 깜박임을 막고(`relatedTarget` 1/3), `cairn`·`damon-agent-core`는 자식 위를 지날 때 `dragleave`가 class를 지웁니다. ③ **다운로드는 객체 URL 5/5 짝은 다 맞지만** revoke 지연이 1초·1초·2초·10초 그리고 **즉시 1곳**(`spec-studio` `downloadBundle`)으로 갈립니다. ④ **CSV는 `spec-studio`만 BOM·CRLF·수식 중화**, `cairn` 감사 번들 CSV는 utf-8(BOM 없음)·수식 중화 없음. ⑤ **클립보드는 `writeText` 14 · `execCommand("copy")` 9 · `readText` 0** — 폴백 헬퍼 5개가 비보안 컨텍스트를 받쳐 주지만, 실패해도 "copied"를 띄우는 곳 3(C09·C10·C11), 결과를 버리는 폴백 버튼 3(C13), 그리고 **1회용 페어링 키를 말없이 클립보드로 옮기는 곳**(C02)이 있습니다. ⑥ **가져오기는 `assignment-map`이 모범**(4MB·app/version·`__proto__` 차단·replace 확인)이고, `spec-studio`는 데몬 모드에서는 새 프로젝트로 가져오지만 **브라우저(데몬 없음) 모드에서는 확인 없이 현재 프로젝트를 덮어씁니다**(C01).
+
+- 코드·증거: 감사 스크립트 1개(`ep107_audit.py` 816줄 · 54,398B, 표준 라이브러리만) · 출력 185줄 · 리포 30곳 SHA 핀 · 네트워크 요청 0
+- 함께 보기: [폼 입력·검증·자동완성·오류 안내 위생 횡단 실측기](/posts/form-input-validation-autocomplete-error-ux-cross-repo-audit)(EP 106) · [DOM 이벤트·옵저버·Web API 생명주기 위생 횡단 실측기](/posts/dom-events-observers-web-api-hygiene-cross-repo-audit)(EP 78) · [프론트엔드 복원력·비동기 UI 상태 횡단 실측기](/posts/frontend-resilience-error-boundaries-async-ui-states-cross-repo-audit)(EP 105) · [API 에러 계약·HTTP 상태 코드·응답 엔벨로프 횡단 실측기](/posts/api-error-contracts-status-codes-envelopes-cross-repo-audit)(EP 80)
+
+이 글을 올리면 시리즈 `build-logs`는 EP 106에서 EP 107이 되고, 블로그 포스트는 227편에서 228편이 됩니다.
+
+이 글의 순서는 ① 한눈에 — 파일 I/O 위생 지표 24개 ② 수집 범위와 재현 명령 ③ 리포별 스코어카드 — 40파일 13리포 24,808줄 ④ 파일 선택·업로드 — input type=file 7개 ⑤ 크기 상한과 서버 업로드 경계 ⑥ 드래그앤드롭 — 3곳, relatedTarget 1/3 ⑦ 다운로드 — 객체 URL 5/5와 revoke 지연 ⑧ 파일명 새니타이즈·CSV·ICS 내보내기 ⑨ 클립보드 — writeText 14·execCommand 9·비밀 복사 ⑩ 가져오기·복원 — 4MB·zod·덮어쓰기 확인 ⑪ 판정 — P2 2·P3 16·정당 14·오탐 6 ⑫ 검증 — EVIDENCE 134/134·CHECK 22/22·결정성 4종 ⑬ 다음에 할 일, 태그입니다.
+
+## 1. 한눈에 — 파일 I/O 위생 지표 24개
+
+| 항목 | 실측값 (SHA 핀 2027-01-01 00:20 KST) |
+| --- | --- |
+| 리포 · HEAD 핀 | **30** · 일치 30/30 · EP 106 대비 이동 **1곳**(`developjik.dev` ab166fe→5409a8e) |
+| 파일 | **2,777** — prod 1,992 · test 498 · content 227 · demo 43 · generated 12 · vendored 5 |
+| I/O 경계 소스 | **40파일 24,808줄** · **13리포** (`damon-agent-core` 3파일 10,396줄 · `cairn` 4파일 3,979 · `spec-studio` 8파일 3,388 · `agent-lounge` 8파일 2,804 · `damon-chat-desk` 4파일 1,053 · `assignment-map` 6파일 874 · 나머지 7리포 1파일씩) |
+| 분류별 파일 | input **7** · dnd **3** · blob/download **8** · clipboard **19** · Content-Disposition **4** · import **5** |
+| `<input type="file">` | **7개 · 6리포** (`Classy`·`agent-lounge`·`assignment-map`·`cairn`·`damon-agent-core`·`spec-studio`×2) · accept **6** · 없음 **1** · multiple **3** · hidden **4** |
+| 파일 선택 API | `showOpenFilePicker` **0** · `showSaveFilePicker` **0** · `FileReader` 2파일 (`agent-lounge`·`spec-studio` image.ts) · `FormData` 업로드 2파일 (`cairn` app.js·`spec-studio` confluence.ts) |
+| 클라이언트 크기 상한 | 12MB→1400px→400KB·3장·900KB(`agent-lounge`) · 12MB→1600px(`spec-studio`) · 2.5MB 파일당(`damon-agent-core`) · JSON 4MB(`assignment-map`) · `cairn` 클라 가드 없음 |
+| 서버 업로드 상한 | `cairn` 몸체 **16MB**(확장자 ASCII 영숫자·해시 디렉터리 `raw.<ext>`) · `spec-studio` 데몬 **40MB** · `ballroom` **256KB** · `damon` WS 프레임 **4MB**(`4 << 20`) · `agent-lounge` 장당 400KB·합계 900KB·3장 |
+| 드래그앤드롭 | **3곳 · 3리포** (`spec-studio` 창 레벨 · `cairn` dropzone · `damon-agent-core` inputWrap) · Files 타입 가드 **1/3** · `relatedTarget` 깜박임 방지 **1/3** · preventDefault **3/3** |
+| 붙여넣기(paste) | **3곳** — 전부 이미지 붙여넣기 · preventDefault 2/3(`agent-lounge` 없음) |
+| 겹침 보기 | 이미지 붙여넣기·드롭을 모두 받는 곳은 `spec-studio`·`damon-agent-core`, `agent-lounge`은 붙여넣기+파일 선택만 |
+| 객체 URL | `URL.createObjectURL` **5** = `URL.revokeObjectURL` **5** = `<a download>` **5** (5파일) · `rel=noopener` 1곳(`spec-studio`) |
+| revoke 지연 | 1000ms ×2(`assignment-map`), 2000ms(`damon-chat-desk`), 10,000ms(`spec-studio` downloadBlob) · **즉시 1곳**(`spec-studio` storage.ts downloadBundle) |
+| 파일명 새니타이즈 | `confluence-export-desktop`·`confluence-studio`(Windows 예약어·금지문자·끝 점/공백·120자·중복 `-2`) · `spec-studio` slug(ASCII만) · `damon-chat-desk`·`assignment-map` ics · `cairn` CLI `safe_name` |
+| CSV 내보내기 | `spec-studio` csv.ts — UTF-8 **BOM**·**CRLF**·수식 선행문자 `= + - @ \t \r \n` **아포스트로피 중화** · `cairn` 감사 CSV — utf-8 BOM 없음·중화 없음 |
+| Content-Disposition | **4파일** — `agent-lounge`(inline·nosniff·CSP sandbox·no-store) · `ballroom`(attachment·`encodeURIComponent`) · `cairn` CLI(multipart `safe_name`) · `damon` channel.rs(multipart filename 이스케이프 없음) |
+| 클립보드 API | `navigator.clipboard.writeText` **14**(직접 13 + 옵셔널 체이닝 1) · `execCommand("copy")` **9** · `readText` **0** · `isSecureContext` 가드 **3줄**(2파일) |
+| 클립보드 폴백 | `copyText()` 헬퍼 **5개**(`agent-lounge` 2·`assignment-map`·`damon-chat-desk`·`notify-action-hub`) · 비보안 컨텍스트 폴백 보유 **6파일** · 피드백 타이머 정리 구현 2곳(`agent-ball`·`developjik.dev` post) |
+| 비밀·민감값 복사 | 1회용 `device.pairing_key` 공개 시 **자동 복사**(`damon-agent-core` ui.html:3779) · 초대 토큰·관리자 키는 **버튼 클릭 시에만** 복사(`agent-lounge`) |
+| 가져오기(Import) | `assignment-map` JSON **4MB·app/version·`__proto__` 차단·replace 확인** · `spec-studio` zod `ProjectBundleSchema` · 파일 크기 가드 **없음** · 브라우저 모드 덮어쓰기 확인 **없음** |
+| 판정 | 후보 **38** — P1 0 · **P2 2** · P3 16 · 정당 14 · 오탐 6 · `[EVIDENCE]` 134/134 · `[CHECK]` 22/22 |
+
+표에서 먼저 읽히는 다섯 가지입니다. 첫째, **파일을 고르는 UI는 6리포 7개뿐이고 File System Access API는 0** — 모든 저장·내보내기가 `Blob`+`<a download>`이고 객체 URL 5개가 revoke와 5/5로 짝을 이룹니다(EP 78의 5/5와 같은 수). 둘째, **그림 경로는 두 겹으로 막혀 있습니다** — `agent-lounge`은 원본 12MB를 받아 1400px로 줄여 400KB 아래로 만들고(3장·900KB), 서버가 MIME 화이트리스트·base64 정규식·`atob` 디코드·413으로 다시 막습니다. 셋째, **드래그앤드롭은 3곳 모두 preventDefault는 하지만 깜박임을 막은 곳은 1곳뿐**이고, `spec-studio`의 창 레벨 `drop`은 텍스트 드롭까지 가로채며 첫 파일만 씁니다. 넷째, **클립보드 폴백 5개는 있지만 피드백은 거짓말과 침묵으로 갈립니다** — `execCommand`가 `false`를 돌려줘도 "copied"를 띄우는 곳 2곳(`damon` ui·`developjik.dev`), 권한 거부를 삼키고 "copied"를 띄우는 `agent-ball`, 반대로 성공·실패를 아무도 말하지 않는 폴백 버튼 3곳(`agent-lounge`). 다섯째, **가져오기는 `assignment-map` 수준과 그 아래 사이의 격차가 가장 큽니다** — `spec-studio`는 zod로 스키마를 검증하지만 파일 크기 가드가 없고, 데몬 없이 브라우저 모드로 돌 때 `importProject`가 `setProject(bundle.project)` 한 줄로 현재 프로젝트를 교체하고 자동 저장 effect가 localStorage를 곧바로 덮어씁니다(C01).
+
+## 2. 수집 범위와 재현 명령 — 30개 SHA 핀, 파일 2,777, 스크립트 1개
+
+기준 시각은 **2027-01-01 00:20 KST**(SHA 핀 00:14 KST)입니다. developjik 공개·비포크 리포 30곳의 기본 브랜치(`Classy`·`confluence-studio`는 `master`, 나머지 28곳은 `main`) HEAD SHA를 `pinned-repos.txt`로 고정하고, 그 SHA로 **얕게 클론**(`--depth 1`)했습니다. 스크립트는 `repos/` 30곳만 읽고 네트워크 요청은 0입니다. `PINNED`과 체크아웃 HEAD가 하나라도 다르면 수치를 내지 않고 **종료코드 2**로 멈춥니다(핀 하나를 0으로 바꿔 넣은 사본으로 실제 `exit 2`·`[ERROR] HEAD 핀 불일치 29/30` 확인).
+
+코퍼스는 파일을 **6범주**로 가릅니다 — `prod`(1,992, 앱·사이트·문자열 HTML 템플릿) · `test`(498, 테스트·픽스처·`spec-studio/eval`) · `content`(227, developjik.dev 블로그 본문 `.mdx` — 이번 글 기준 227편) · `demo`(43) · `generated`(12, 커밋된 빌드 산출물·3D 잔디 `.svg`) · `vendored`(5, Classy 서드파티 번들). **I/O 경계 소스**는 `prod` 범주에서 `type="file"`·`dataTransfer`·`new Blob`/`createObjectURL`/`.download=`·`navigator.clipboard`/`execCommand("copy")`/`copyText(`·`Content-Disposition`를 가진 파일과 가져오기·내보내기 경로 새니타이저(수동 확정 7파일)의 합집합 **40파일(13리포, 24,808줄)**입니다. 이 글의 모든 수치는 별도 표기가 없으면 이 40파일을 모집단으로 합니다.
+
+```bash
+# 1) 이 글의 스냅샷 — 2027-01-01 00:20 KST 기본 브랜치 HEAD SHA 30개 (ep107_audit.py의 PINNED와 같은 값)
+cat > pinned-repos.txt <<'EOF'
+Classy master eb87864ca6ac9245e21f66ce30be55574907812a
+agent-ball main 95bc496820801ec09b66890451dd5ca69dd845a2
+agent-eye main dc86884796a2bc700fdcee531bc48e3a5dd9f428
+agent-lounge main 8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f
+agent-ui-guard main 86d511f219573bf60c3946746cb930a47098bf9c
+agentleak main e6c19f5e38950470107a8584e334a4fc46bf0cc8
+assignment-map main 76f5d2695c3602cbb091fa62cba9470c18413404
+ballroom main a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486
+cairn main 78e3f573c6330723c73515c749b48ce56fdf8821
+confluence-export-desktop main 4b1e054d894281c0a0098aa41b4836e5b43a53cc
+confluence-studio master f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20
+damon-agent-core main 236f04186b986d283585db09288968d367953dd5
+damon-chat-desk main bbf0d746a28b3aeb8925fae174d55ff51c48997b
+developjik main 4683469ebf934cbe75505fda341dc8137bcf8e33
+developjik-bootcamp-archives main adce651737807d20fd973931be7f5a5a320e80c1
+developjik-examy-archives main 99fe03bb430bee29222ee3af284561ef5e8d2a97
+developjik.dev main 5409a8ed324f466e2be42758171e39479429b89e
+harness-bench main 00d4c266b490ed4900c60e0fb61ec9e845d934de
+homebrew-tap main a12e9e9f382df2e3af51620fac792b7544095235
+ksponco-goldentime main 92825ce0232df971ae6f3e34d29706efdeea209d
+livesay main d2d3ccf2a4b350097196e2e6d6f66266467a39cd
+mcp-dual main 04d2c82d3374d8e19588130e871ff0944d3db3af
+notify-action-hub main 59c230fc39b71edbba17ea3800c38bc52fd1b87b
+plugin main 8ce937efe84e85e741d9947b37480fae8a8eda41
+plugin-tools main 824245d8aa4b634caedb933992c80880eb2647a9
+proofshot main f5bb449570780ffe76531b7006af9396404b9800
+skelekit main 97435800281597b24ca860157dd8777244178c52
+spec-studio main 6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396
+sqlite-graph-mcp main 45db35bb83edd02b7fc74304a685ffc55417d4f6
+streamscope main cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1
+EOF
+
+# 2) 각 리포를 적힌 SHA로 얕게 클론 (repos/<이름>/) — 재현은 이 매니페스트만 쓴다
+while read -r name br sha; do
+  mkdir -p "repos/$name" && git -C "repos/$name" init -q
+  git -C "repos/$name" remote add origin "https://github.com/developjik/$name.git"
+  git -C "repos/$name" fetch -q --depth 1 origin "$sha" && git -C "repos/$name" checkout -q FETCH_HEAD
+done < pinned-repos.txt
+
+# 3) 단일 Python 감사 스크립트 — 아래 python 블록을 ep107_audit.py로 저장
+python3 ep107_audit.py > audit_out.txt    # 표준 라이브러리만, 네트워크 요청 0
+# PINNED과 체크아웃 HEAD가 하나라도 다르면 멈춘다(exit 2).
+# PYTHONHASHSEED 0·1·42·12345 로 다시 돌려 출력 sha256 이 같은지 확인한다.
+
+# (참고) 새 스냅샷을 뜰 때만 — 이 글 재현용이 아니다: 기본 브랜치 SHA를 다시 조회한다
+#   gh repo list developjik --limit 100 --json name,isPrivate,isFork,defaultBranchRef --jq '.[] | select(.isPrivate==false and .isFork==false) | [.name, .defaultBranchRef.name] | @tsv' | sort #   | while IFS=$'\t' read -r name br; do
+#       sha=$(git ls-remote "https://github.com/developjik/$name.git" "refs/heads/$br" | awk '{print $1}')
+#       echo "$name $br $sha"
+#     done
+```
+
+**읽는 법 — 태그·속성 스캐너.** `<input …>`은 따옴표와 JSX 중괄호(`{…}`) 중첩을 존중해 `>`까지 읽고 `type`·`accept`·`multiple`·`hidden`을 뽑습니다. 파일 선택 7개의 줄 번호·accept 문자열은 그렇게 얻은 값입니다.
+
+**읽는 법 — 판정 니들.** 판정 38건의 근거는 손으로 적은 줄 번호가 아니라 **파일 안에서 문자열을 찾아 해석**합니다(`[EVIDENCE]` 134개 — 찾지 못하면 출력에 `[MISS]`가 찍히고 `EVIDENCE`가 줄어듭니다). 자동 카운트가 아닌 손 분류(위생 판정·드롭존 특성·리포별 역할)는 표에 근거 위치를 함께 적었습니다.
+
+```python
+#!/usr/bin/env python3
+"""EP 107 — 파일 업로드·다운로드·드래그앤드롭·클립보드·가져오기/내보내기 위생 횡단 실측기.
+
+developjik 공개·비포크 리포 30개의 기본 브랜치 HEAD SHA를 PINNED에 고정해 얕게 클론한
+repos/<이름>/ 만 읽는다(네트워크 요청 0, Python 3.12 표준 라이브러리, PYTHONHASHSEED 무관).
+실행: python3 ep107_audit.py > audit_out.txt
+
+EP 78(DOM 이벤트·객체 URL 5/5)이 생명주기 한 줄을 쟀다면, 이 글은 같은 30개 리포의
+**파일/데이터 입출력 사용자 경계**를 잰다 —
+ⓐ 파일 선택·업로드(<input type="file">·accept·multiple·FileReader·FormData·크기·형식 검증)
+ⓑ 드래그앤드롭(dragenter/dragover/dragleave/drop·dataTransfer·preventDefault·깜박임·검증)
+ⓒ 다운로드·내보내기(Blob·createObjectURL/revokeObjectURL 지연·<a download>·Content-Disposition·
+  파일명 새니타이즈·CSV 수식 인젝션/UTF-8 BOM)
+ⓓ 클립보드(navigator.clipboard·execCommand('copy')·권한 거부/비보안 컨텍스트 폴백·피드백·비밀 복사)
+ⓔ 가져오기·복원(JSON 파일 파싱·스키마/버전·크기 상한·덮어쓰기 확인 가드)
+ⓕ 판정: 모든 수치 [EVIDENCE], 후보 [CAND], 교차검증 [CHECK].
+"""
+import collections
+import hashlib
+import json
+import re
+import sys
+from pathlib import Path
+
+sys.stdout.reconfigure(encoding='utf-8', newline='\n')
+
+ROOT = Path(__file__).resolve().parent
+REPOS = ROOT / 'repos'
+MEASURED_AT = '2027-01-01 00:20 KST'
+
+# 2027-01-01 00:14 KST, developjik 공개·비포크 리포 30개 기본 브랜치 HEAD SHA (pinned-repos.txt)
+PINNED = {
+    'Classy': ('master', 'eb87864ca6ac9245e21f66ce30be55574907812a'),
+    'agent-ball': ('main', '95bc496820801ec09b66890451dd5ca69dd845a2'),
+    'agent-eye': ('main', 'dc86884796a2bc700fdcee531bc48e3a5dd9f428'),
+    'agent-lounge': ('main', '8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f'),
+    'agent-ui-guard': ('main', '86d511f219573bf60c3946746cb930a47098bf9c'),
+    'agentleak': ('main', 'e6c19f5e38950470107a8584e334a4fc46bf0cc8'),
+    'assignment-map': ('main', '76f5d2695c3602cbb091fa62cba9470c18413404'),
+    'ballroom': ('main', 'a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486'),
+    'cairn': ('main', '78e3f573c6330723c73515c749b48ce56fdf8821'),
+    'confluence-export-desktop': ('main', '4b1e054d894281c0a0098aa41b4836e5b43a53cc'),
+    'confluence-studio': ('master', 'f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20'),
+    'damon-agent-core': ('main', '236f04186b986d283585db09288968d367953dd5'),
+    'damon-chat-desk': ('main', 'bbf0d746a28b3aeb8925fae174d55ff51c48997b'),
+    'developjik': ('main', '4683469ebf934cbe75505fda341dc8137bcf8e33'),
+    'developjik-bootcamp-archives': ('main', 'adce651737807d20fd973931be7f5a5a320e80c1'),
+    'developjik-examy-archives': ('main', '99fe03bb430bee29222ee3af284561ef5e8d2a97'),
+    'developjik.dev': ('main', '5409a8ed324f466e2be42758171e39479429b89e'),
+    'harness-bench': ('main', '00d4c266b490ed4900c60e0fb61ec9e845d934de'),
+    'homebrew-tap': ('main', 'a12e9e9f382df2e3af51620fac792b7544095235'),
+    'ksponco-goldentime': ('main', '92825ce0232df971ae6f3e34d29706efdeea209d'),
+    'livesay': ('main', 'd2d3ccf2a4b350097196e2e6d6f66266467a39cd'),
+    'mcp-dual': ('main', '04d2c82d3374d8e19588130e871ff0944d3db3af'),
+    'notify-action-hub': ('main', '59c230fc39b71edbba17ea3800c38bc52fd1b87b'),
+    'plugin': ('main', '8ce937efe84e85e741d9947b37480fae8a8eda41'),
+    'plugin-tools': ('main', '824245d8aa4b634caedb933992c80880eb2647a9'),
+    'proofshot': ('main', 'f5bb449570780ffe76531b7006af9396404b9800'),
+    'skelekit': ('main', '97435800281597b24ca860157dd8777244178c52'),
+    'spec-studio': ('main', '6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396'),
+    'sqlite-graph-mcp': ('main', '45db35bb83edd02b7fc74304a685ffc55417d4f6'),
+    'streamscope': ('main', 'cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1'),
+}
+
+# EP 106 스냅샷(2026-12-31 21:14 KST)의 핀 — 이동한 리포를 세는 데만 쓴다
+EP106_PINNED = {
+    'Classy': ('master', 'eb87864ca6ac9245e21f66ce30be55574907812a'),
+    'agent-ball': ('main', '95bc496820801ec09b66890451dd5ca69dd845a2'),
+    'agent-eye': ('main', 'dc86884796a2bc700fdcee531bc48e3a5dd9f428'),
+    'agent-lounge': ('main', '8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f'),
+    'agent-ui-guard': ('main', '86d511f219573bf60c3946746cb930a47098bf9c'),
+    'agentleak': ('main', 'e6c19f5e38950470107a8584e334a4fc46bf0cc8'),
+    'assignment-map': ('main', '76f5d2695c3602cbb091fa62cba9470c18413404'),
+    'ballroom': ('main', 'a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486'),
+    'cairn': ('main', '78e3f573c6330723c73515c749b48ce56fdf8821'),
+    'confluence-export-desktop': ('main', '4b1e054d894281c0a0098aa41b4836e5b43a53cc'),
+    'confluence-studio': ('master', 'f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20'),
+    'damon-agent-core': ('main', '236f04186b986d283585db09288968d367953dd5'),
+    'damon-chat-desk': ('main', 'bbf0d746a28b3aeb8925fae174d55ff51c48997b'),
+    'developjik': ('main', '4683469ebf934cbe75505fda341dc8137bcf8e33'),
+    'developjik-bootcamp-archives': ('main', 'adce651737807d20fd973931be7f5a5a320e80c1'),
+    'developjik-examy-archives': ('main', '99fe03bb430bee29222ee3af284561ef5e8d2a97'),
+    'developjik.dev': ('main', 'ab166fe57ade5bb0df07f81601ea6f7a2afc33b1'),
+    'harness-bench': ('main', '00d4c266b490ed4900c60e0fb61ec9e845d934de'),
+    'homebrew-tap': ('main', 'a12e9e9f382df2e3af51620fac792b7544095235'),
+    'ksponco-goldentime': ('main', '92825ce0232df971ae6f3e34d29706efdeea209d'),
+    'livesay': ('main', 'd2d3ccf2a4b350097196e2e6d6f66266467a39cd'),
+    'mcp-dual': ('main', '04d2c82d3374d8e19588130e871ff0944d3db3af'),
+    'notify-action-hub': ('main', '59c230fc39b71edbba17ea3800c38bc52fd1b87b'),
+    'plugin': ('main', '8ce937efe84e85e741d9947b37480fae8a8eda41'),
+    'plugin-tools': ('main', '824245d8aa4b634caedb933992c80880eb2647a9'),
+    'proofshot': ('main', 'f5bb449570780ffe76531b7006af9396404b9800'),
+    'skelekit': ('main', '97435800281597b24ca860157dd8777244178c52'),
+    'spec-studio': ('main', '6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396'),
+    'sqlite-graph-mcp': ('main', '45db35bb83edd02b7fc74304a685ffc55417d4f6'),
+    'streamscope': ('main', 'cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1'),
+}
+
+SKIP_DIRS = {'.git', 'node_modules', 'dist', 'build', 'target', 'coverage'}
+
+# 손수 작성한 파일 중 생성·번들·벤더로 나눌 것 (EP 104~106과 동일)
+VENDORED = {
+    'Classy/public/js/face-api.min.js',
+    'Classy/public/js/RTC_Multiconnection.js',
+    'Classy/public/js/RTC_Socket.js',
+    'Classy/public/js/toKorChars.js',
+    'Classy/public/js/index.js',
+}
+
+TEXT_EXTS = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.astro', '.html', '.rs', '.py'}
+WEB_EXTS = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.astro', '.html'}
+
+# 표면 분류 정규식 (prod·비벤더 파일에서만 센다)
+RX_INPUT = re.compile(r'type=["\']file["\']')
+RX_DND = re.compile(r'dataTransfer|dragover|dragenter|dragleave|onDrop\b|onDragOver|onDragEnter|onDragLeave')
+RX_BLOB = re.compile(r'new Blob\b|createObjectURL|revokeObjectURL|\.download\s*=|showSaveFilePicker')
+RX_CLIP = re.compile(r'navigator\.clipboard|execCommand\(\s*[\'"]copy|copyText\(|clipboard\.writeText')
+RX_CD = re.compile(r'Content-Disposition|content-disposition')
+
+
+def read(rel):
+    return (REPOS / rel).read_text(encoding='utf-8')
+
+
+def lines_of(rel):
+    text = read(rel)
+    return text.removesuffix('\n').split('\n') if text else []
+
+
+def git_sha(repo):
+    h = (REPOS / repo / '.git' / 'HEAD').read_text().strip()
+    if h.startswith('ref:'):
+        return (REPOS / repo / '.git' / h.split(':', 1)[1].strip()).read_text().strip()
+    return h
+
+
+def all_files():
+    out = []
+    for p in sorted(REPOS.rglob('*')):
+        if not p.is_file():
+            continue
+        rel = p.relative_to(REPOS)
+        if any(part in SKIP_DIRS for part in rel.parts):
+            continue
+        out.append(rel)
+    return out
+
+
+def is_test_rel(s):
+    p = '/' + s
+    return ('/tests/' in p or '/test/' in p or '/e2e/' in p
+            or '.test.' in s or '.spec.' in s or 'fixture' in s.lower())
+
+
+def category(rel):
+    s = rel.as_posix()
+    if s.startswith('developjik.dev/src/content/'):
+        return 'content'
+    p = '/' + s
+    if '/tests/' in p or '/test/' in p or '/e2e/' in p or '.test.' in s or '.spec.' in s:
+        return 'test'
+    if 'fixture' in s.lower():
+        return 'test'
+    if '/demo/' in p or s.startswith('proofshot/examples/') or s.startswith('agent-eye/src/demo/'):
+        return 'demo'
+    if s.startswith('developjik/profile-3d-contrib/'):
+        return 'generated'
+    if '/public/app/assets/' in p:
+        return 'generated'
+    if s in VENDORED:
+        return 'vendored'
+    if s.startswith('spec-studio/eval/'):
+        return 'test'
+    return 'prod'
+
+
+FILES = all_files()
+CAT = collections.Counter(category(f) for f in FILES)
+
+PROD_WEB = []
+PROD_TEXT = []
+for f in FILES:
+    s = f.as_posix()
+    if category(f) != 'prod':
+        continue
+    if f.suffix in WEB_EXTS:
+        PROD_WEB.append(s)
+    if f.suffix in TEXT_EXTS:
+        PROD_TEXT.append(s)
+
+
+def prod_text(rel):
+    try:
+        return read(rel)
+    except (UnicodeDecodeError, OSError):
+        return ''
+
+
+def code_lines(rel, strip_comments=True):
+    """줄 번호(1-based)와 코드만 남긴 줄. 주석 줄(//, *, /*, #)은 뺀다."""
+    out = []
+    for i, l in enumerate(lines_of(rel), 1):
+        s = l.strip()
+        if strip_comments and (s.startswith('//') or s.startswith('*') or s.startswith('/*')
+                               or s.startswith('#') or s.startswith('<!--')):
+            continue
+        out.append((i, l))
+    return out
+
+
+EVIDENCE = []
+
+
+def line_of(rel, needle, nth=1):
+    hits = 0
+    for i, l in enumerate(lines_of(rel), 1):
+        if needle in l:
+            hits += 1
+            if hits == nth:
+                return i
+    return 0
+
+
+def ev(rel, needle, nth=1):
+    n = line_of(rel, needle, nth)
+    EVIDENCE.append((rel, needle, n > 0))
+    return n
+
+
+def loc(rel, needle, nth=1):
+    n = line_of(rel, needle, nth)
+    if n == 0:
+        raise AssertionError('needle not found: %s :: %r' % (rel, needle))
+    EVIDENCE.append((rel, needle, True))
+    return '%s:%d' % (rel, n)
+
+
+def pct(n, d):
+    return (100.0 * n / d) if d else 0.0
+
+
+# ---------------------------------------------------------------------------
+# 표면 파일 집합
+# ---------------------------------------------------------------------------
+SURF = {'input': [], 'dnd': [], 'blob': [], 'clip': [], 'cd': [], 'import': []}
+for rel in PROD_TEXT:
+    try:
+        t = read(rel)
+    except (UnicodeDecodeError, OSError):
+        continue
+    if RX_INPUT.search(t):
+        SURF['input'].append(rel)
+    if RX_DND.search(t):
+        SURF['dnd'].append(rel)
+    if RX_BLOB.search(t):
+        SURF['blob'].append(rel)
+    if RX_CLIP.search(t) and not rel.startswith('plugin-tools/'):
+        SURF['clip'].append(rel)
+    if RX_CD.search(t):
+        SURF['cd'].append(rel)
+
+# 가져오기/복원: 사용자 파일을 파싱하는 함수가 있는 파일 (수동 확정, 니들로 확인)
+IMPORT_FILES = [
+    ('assignment-map/web/src/lib/backup.js', 'export function parseBackup'),
+    ('assignment-map/web/src/components/BackupPanel.jsx', 'const onFile = async (e) =>'),
+    ('spec-studio/apps/web/src/model/storage.ts', 'export function parseBundleFile'),
+    ('spec-studio/apps/web/src/App.tsx', 'const importProject = async (file: File)'),
+    ('cairn/crates/cairn-server/src/server.rs', 'async fn parse_multipart_inputs'),
+]
+for rel, needle in IMPORT_FILES:
+    assert line_of(rel, needle) > 0, (rel, needle)
+    SURF['import'].append(rel)
+
+EXTRA_SURFACE = [
+    'confluence-export-desktop/src-tauri/src/exporter/paths.rs',
+    'confluence-studio/src-tauri/src/jobs/export.rs',
+]
+SURFACE_FILES = sorted(set(SURF['input']) | set(SURF['dnd']) | set(SURF['blob'])
+                       | set(SURF['clip']) | set(SURF['cd']) | set(SURF['import'])
+                       | set(EXTRA_SURFACE))
+
+
+def surface_repos():
+    return sorted({s.split('/')[0] for s in SURFACE_FILES})
+
+
+# ---------------------------------------------------------------------------
+# [0] 스냅샷·범위
+# ---------------------------------------------------------------------------
+print('=' * 78)
+print('EP 107 — 파일 업로드·다운로드·드래그앤드롭·클립보드·가져오기/내보내기 위생 횡단 실측기')
+print('=' * 78)
+
+head_ok = sum(1 for r, (br, sha) in PINNED.items() if git_sha(r) == sha)
+moved = sorted(r for r in PINNED if EP106_PINNED[r][1] != PINNED[r][1])
+surface_lines = sum(len(lines_of(s)) for s in SURFACE_FILES)
+repos = surface_repos()
+
+print('\n[0] 스냅샷·범위')
+print('  시각 %s · 리포 %d · HEAD 핀 일치 %d/%d' % (MEASURED_AT, len(PINNED), head_ok, len(PINNED)))
+print('  EP 106(12-31 21:14 KST) 대비 HEAD 이동 %d곳:' % len(moved))
+for r in moved:
+    print('    %-24s %s -> %s' % (r, EP106_PINNED[r][1][:7], PINNED[r][1][:7]))
+print('  파일 %d개 (제외 .git·node_modules·dist·build·target·coverage) — %s' % (
+    len(FILES), ' · '.join('%s %d' % kv for kv in sorted(CAT.items(), key=lambda x: (-x[1], x[0])))))
+print('  I/O 경계 소스(prod·비벤더) %d파일 %d줄 · %d리포' % (len(SURFACE_FILES), surface_lines, len(repos)))
+print('  리포: %s' % ', '.join(repos))
+print('  분류별 파일: input %d · dnd %d · blob/download %d · clipboard %d · Content-Disposition %d · import %d' % (
+    len(SURF['input']), len(SURF['dnd']), len(SURF['blob']), len(SURF['clip']), len(SURF['cd']), len(SURF['import'])))
+if head_ok != len(PINNED):
+    print('[ERROR] HEAD 핀 불일치 %d/%d — 스냅샷이 달라 측정을 중단합니다' % (head_ok, len(PINNED)))
+    sys.exit(2)
+
+# ---------------------------------------------------------------------------
+# [1] 파일 선택·업로드
+# ---------------------------------------------------------------------------
+TAG_RX = re.compile(r'<input\b', re.I)
+
+
+def scan_inputs(text):
+    out = []
+    i = 0
+    n = len(text)
+    while True:
+        m = TAG_RX.search(text, i)
+        if not m:
+            break
+        j = m.end()
+        depth = 0
+        quote = None
+        end = None
+        while j < n:
+            c = text[j]
+            if quote:
+                if c == quote:
+                    quote = None
+            else:
+                if c in '"\'':
+                    quote = c
+                elif c == '{':
+                    depth += 1
+                elif c == '}':
+                    depth = max(0, depth - 1)
+                elif c == '>' and depth == 0:
+                    end = j
+                    break
+            j += 1
+        if end is None:
+            break
+        attrs = text[m.end():end]
+        sl = text.count('\n', 0, m.start()) + 1
+        out.append((attrs, sl))
+        i = end + 1
+    return out
+
+
+def attr(attrs, name):
+    m = re.search(r'(?:^|\s)' + re.escape(name) + r'\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|\{([^}]*)\})', attrs)
+    if not m:
+        return None
+    return next(g for g in m.groups() if g is not None)
+
+
+def has_bool(attrs, name):
+    return re.search(r'(?:^|\s)' + re.escape(name) + r'(?=[\s/>]|$)', attrs) is not None
+
+
+FILE_INPUTS = []
+for rel in SURF['input']:
+    text = read(rel)
+    for attrs, ln in scan_inputs(text):
+        t = attr(attrs, 'type')
+        if t is not None and t.strip().strip('{}').strip('"\'') == 'file':
+            FILE_INPUTS.append({
+                'file': rel, 'line': ln,
+                'accept': attr(attrs, 'accept'), 'multiple': has_bool(attrs, 'multiple'),
+                'hidden': has_bool(attrs, 'hidden'),
+            })
+
+print('\n[1] 파일 선택·업로드 — input type="file" %d개 · %d리포' % (
+    len(FILE_INPUTS), len({f['file'].split('/')[0] for f in FILE_INPUTS})))
+for f in FILE_INPUTS:
+    acc = f['accept']
+    acc_s = '(없음)' if acc is None else (acc if len(acc) <= 60 else acc[:57] + '…')
+    print('  %-64s:%d  accept=%s multiple=%s hidden=%s' % (
+        f['file'], f['line'], acc_s, f['multiple'], f['hidden']))
+for f in FILE_INPUTS:
+    if f['accept'] and f['accept'].startswith('.'):
+        print('    accept 확장자 %d개: %s' % (len(f['accept'].split(',')), f['file']))
+print('  accept 있음 %d · 없음 %d · multiple %d · hidden %d' % (
+    sum(1 for f in FILE_INPUTS if f['accept']), sum(1 for f in FILE_INPUTS if not f['accept']),
+    sum(1 for f in FILE_INPUTS if f['multiple']), sum(1 for f in FILE_INPUTS if f['hidden'])))
+print('  showOpenFilePicker %d · showSaveFilePicker %d' % (
+    sum(1 for r in PROD_TEXT if 'showOpenFilePicker' in prod_text(r)),
+    sum(1 for r in PROD_TEXT if 'showSaveFilePicker' in prod_text(r))))
+
+# 클라이언트 검증·FileReader·FormData
+print('  FileReader 사용 파일 %d: %s' % (
+    sum(1 for r in PROD_TEXT if 'FileReader' in prod_text(r) and 'new FileReader' in prod_text(r)),
+    ', '.join(r.split('/')[-1] + ' (' + r.split('/')[0] + ')' for r in PROD_TEXT if 'new FileReader' in prod_text(r))))
+print('  FormData 업로드 파일 %d: %s' % (
+    sum(1 for r in PROD_TEXT if 'new FormData' in prod_text(r)),
+    ', '.join(r.split('/')[-1] + ' (' + r.split('/')[0] + ')' for r in PROD_TEXT if 'new FormData' in prod_text(r))))
+
+# 클라이언트 크기 상한 리터럴 (수동 분류)
+UPLOAD_LIMITS = [
+    ('agent-lounge/web/src/lib/image.ts', 'MAX_SOURCE_BYTES = 12_000_000', '원본 12MB'),
+    ('agent-lounge/web/src/lib/image.ts', 'MAX_IMAGE_BYTES = 400_000', '장당 400KB'),
+    ('agent-lounge/web/src/lib/image.ts', 'MAX_IMAGES_TOTAL_BYTES = 900_000', '합계 900KB'),
+    ('agent-lounge/web/src/lib/image.ts', 'MAX_IMAGES = 3', '3장'),
+    ('spec-studio/apps/web/src/model/image.ts', 'MAX_BYTES = 12 * 1024 * 1024', '원본 12MB'),
+    ('spec-studio/apps/web/src/model/image.ts', 'MAX_EDGE = 1600', '긴 변 1600px'),
+    ('damon-agent-core/src/ui.html', 'MAX_ATTACH = 2.5 * 1024 * 1024', '파일당 2.5MB'),
+    ('assignment-map/web/src/components/BackupPanel.jsx', 'file.size > 4 * 1024 * 1024', 'JSON 4MB'),
+    ('cairn/crates/cairn-server/src/server.rs', 'MAX_BODY_BYTES: usize = 16 * 1024 * 1024', '서버 몸체 16MB'),
+    ('spec-studio/apps/daemon/src/server.ts', 'BODY_LIMIT = 40 * 1024 * 1024', '데몬 몸체 40MB'),
+    ('ballroom/src/http.ts', 'maxBodyBytes ?? 256 * 1024', '서버 몸체 256KB'),
+    ('damon-agent-core/src/client.rs', '.max_frame_size(Some(4 << 20))', 'WS 프레임 4MB'),
+]
+print('  크기 상한: ' + ' · '.join('%s %s' % (lab, loc(rel, needle)) for rel, needle, lab in UPLOAD_LIMITS))
+
+# 서버 업로드 경계 (3개 업로드 서버)
+print('  업로드 서버 경계:')
+print('    cairn server.rs: %s (multipart→Bytes/Text/Url, 확장자 ASCII 영숫자만, 해시 디렉터리 raw.<ext>)' % loc('cairn/crates/cairn-server/src/server.rs', 'MAX_BODY_BYTES: usize = 16 * 1024 * 1024'))
+print('    cairn vault.rs: %s' % loc('cairn/crates/cairn-core/src/vault.rs', 'byte.is_ascii_alphanumeric()'))
+print('    agent-lounge service.ts: %s · %s · %s' % (
+    loc('agent-lounge/core/service.ts', 'if (!ATTACHMENT_MIMES[mime])'),
+    loc('agent-lounge/core/service.ts', 'if (bytes > MAX_ATTACHMENT_BYTES)'),
+    loc('agent-lounge/core/service.ts', 'if (total > MAX_ATTACHMENTS_TOTAL_BYTES)')))
+print('    agent-lounge http.ts: %s · %s' % (
+    loc('agent-lounge/core/http.ts', '"x-content-type-options": "nosniff"'),
+    loc('agent-lounge/core/http.ts', '"content-security-policy": "default-src \'none\'; sandbox"')))
+print('    Classy index.js: %s (multer diskStorage 원본 파일명·필터/한도 없음, 아카이브)' % loc('Classy/index.js', 'cb(null, file.originalname)'))
+
+# ---------------------------------------------------------------------------
+# [2] 드래그앤드롭
+# ---------------------------------------------------------------------------
+print('\n[2] 드래그앤드롭 — %d파일 3리포' % len(SURF['dnd']))
+DND_ROWS = [
+    ('spec-studio/apps/web/src/App.tsx', '창 레벨(window)',
+     "window.addEventListener('dragover', onDragOver)"),
+    ('cairn/crates/cairn-server/web/app.js', 'dropzone 요소',
+     "dropzone?.addEventListener('dragover', (event) => {"),
+    ('damon-agent-core/src/ui.html', 'inputWrap',
+     '["dragenter", "dragover"].forEach(ev => dropZone.addEventListener(ev, e => {'),
+]
+for rel, where, reg in DND_ROWS:
+    txt = read(rel)
+    has_type_check = 'dataTransfer?.types' in txt
+    has_related = 'relatedTarget' in txt
+    first_only = 'files?.[0]' in txt
+    print('  %-46s %-14s 타입(Files)가드 %s · relatedTarget %s · preventDefault %s · files[0]만 %s' % (
+        rel, where, has_type_check, has_related, '예' if 'preventDefault' in txt else '아니오', first_only))
+print('  드롭존 구현 3곳(리포 3):')
+print('    spec-studio App.tsx — 창 레벨, dragover는 Files일 때만 preventDefault·setDragging(true), dragleave는 relatedTarget===null일 때만 해제(깜박임 방지), drop 첫 파일만')
+print('    cairn app.js         — dropzone 한 요소에 dragover/dragleave/drop, 자식(아이콘·문구) 위로 지나면 dragleave로 class 제거(깜박임)')
+print('    damon ui.html        — inputWrap에 dragenter/dragover/dragleave/drop, dragleave는 무조건 class 제거(깜박임), 모든 드래그에 class')
+print('  paste 핸들러 3곳(전부 이미지 붙여넣기): spec-studio(window, preventDefault)·agent-lounge(Composer, preventDefault 없음)·damon ui(Composer, preventDefault)')
+
+# ---------------------------------------------------------------------------
+# [3] 다운로드·내보내기
+# ---------------------------------------------------------------------------
+print('\n[3] 다운로드·내보내기')
+co = collections.Counter()
+for rel in PROD_TEXT:
+    t = prod_text(rel)
+    if 'new Blob(' not in t and 'createObjectURL' not in t:
+        continue
+    c = len(re.findall(r'URL\.createObjectURL', t))
+    r = len(re.findall(r'URL\.revokeObjectURL', t))
+    dl = len(re.findall(r'\.download\s*=', t))
+    if c or r or dl:
+        co['create'] += c
+        co['revoke'] += r
+        co['download'] += dl
+        print('  %-52s createObjectURL %d · revokeObjectURL %d · .download= %d' % (rel, c, r, dl))
+print('  합계: createObjectURL %d · revokeObjectURL %d · .download= %d' % (co['create'], co['revoke'], co['download']))
+
+print('  revoke 지연:')
+print('    assignment-map BackupPanel.jsx: %s (1000ms)' % loc('assignment-map/web/src/components/BackupPanel.jsx', 'setTimeout(() => URL.revokeObjectURL(url), 1000)'))
+print('    assignment-map ics.js: %s (1000ms)' % loc('assignment-map/web/src/lib/ics.js', 'setTimeout(() => URL.revokeObjectURL(url), 1000)'))
+print('    damon-chat-desk download.ts: %s (2000ms)' % loc('damon-chat-desk/src/lib/download.ts', 'setTimeout(() => URL.revokeObjectURL(url), 2000)'))
+print('    spec-studio downloads.ts: %s (10_000ms)' % loc('spec-studio/apps/web/src/model/downloads.ts', 'window.setTimeout(() => URL.revokeObjectURL(url), 10_000)'))
+print('    spec-studio storage.ts: %s (즉시 — 같은 리포 downloadBlob과 불일치)' % loc('spec-studio/apps/web/src/model/storage.ts', 'URL.revokeObjectURL(url);'))
+
+print('  파일명 빌더·새니타이즈:')
+print('    spec-studio outputFileName→slug: %s · %s' % (
+    loc('spec-studio/packages/core/src/outputs/index.ts', 'const base = `spec-studio-${slug(screen.code)}`'),
+    loc('spec-studio/packages/core/src/outputs/base64.ts', "replace(/[^a-z0-9]+/g, '-')")))
+print('    spec-studio downloadBundle(즉시 revoke 경로): %s (screen.code를 slug 없이 파일명에)' % loc('spec-studio/apps/web/src/model/storage.ts', 'anchor.download = `spec-studio-${code.toLowerCase()}-bundle.json`'))
+print('    damon-chat-desk exportFileName: %s · %s' % (
+    loc('damon-chat-desk/src/lib/export.ts', ".replace(/[\\\\/:*?\"<>|]+/g, ' ')"),
+    loc('damon-chat-desk/src/lib/export.ts', '.slice(0, 40)')))
+print('    assignment-map icsFileName: %s' % loc('assignment-map/web/src/lib/ics.js', "replace(/[\\\\/:*?\"<>|\\s]+/g, '-')"))
+print('    confluence-export-desktop sanitize_segment: %s · %s' % (
+    loc('confluence-export-desktop/src-tauri/src/exporter/paths.rs', "'\\\\' | '/' | ':' | '*' | '?' | '\"' | '<' | '>' | '|' => out.push('_')"),
+    loc('confluence-export-desktop/src-tauri/src/exporter/paths.rs', 'if RESERVED.contains(&result.to_uppercase().as_str())')))
+print('    confluence-studio sanitize_component: %s' % loc('confluence-studio/src-tauri/src/jobs/export.rs', 'pub fn sanitize_component(value: &str) -> String'))
+print('    cairn CLI multipart safe_name: %s' % loc('cairn/crates/cairn-cli/src/client.rs', "let safe_name = name.replace(['\\r', '\\n', '\"'], \"_\");"))
+
+print('  CSV 내보내기:')
+print('    spec-studio csv.ts BOM: %s · CRLF: %s · 수식 중화: %s' % (
+    loc('spec-studio/packages/core/src/outputs/csv.ts', "const BOM = '\\uFEFF';"),
+    loc('spec-studio/packages/core/src/outputs/csv.ts', "const EOL = '\\r\\n';"),
+    loc('spec-studio/packages/core/src/outputs/csv.ts', "const CSV_FORMULA_LEAD = /^[=+\\-@\\t\\r\\n]/;")))
+print('    cairn eval-audit-bundle.py: %s (utf-8, BOM·수식 중화 없음)' % loc('cairn/scripts/eval-audit-bundle.py', 'with Path(path).open("w", encoding="utf-8", newline="") as handle:'))
+print('  Content-Disposition(서버·아웃바운드 multipart) %d파일:' % len(SURF['cd']))
+print('    agent-lounge http.ts: %s (inline) · %s (nosniff) · %s (CSP sandbox) · %s (no-store)' % (
+    loc('agent-lounge/core/http.ts', '"content-disposition": "inline",'),
+    loc('agent-lounge/core/http.ts', '"x-content-type-options": "nosniff",', 3),
+    loc('agent-lounge/core/http.ts', '"content-security-policy": "default-src \'none\'; sandbox"'),
+    loc('agent-lounge/core/http.ts', '"cache-control": "private, no-store",')))
+print('    ballroom http.ts: %s (encodeURIComponent)' % loc('ballroom/src/http.ts', "'content-disposition': `attachment; filename=\"${encodeURIComponent(artifact.name)}\"`,"))
+print('    cairn cli client.rs: %s' % loc('cairn/crates/cairn-cli/src/client.rs', 'filename=\\"{safe_name}\\"'))
+print('    damon channel.rs: %s (filename 이스케이프 없음)' % loc('damon-agent-core/src/channel.rs', 'format!("Content-Disposition: form-data; name=\\"{name}\\"; filename=\\"{f}\\"\\r\\n")'))
+print('  File System Access API(showSaveFilePicker) 0 · 스트리밍 파일 저장 0 · 대용량은 Blob 전체 메모리' )
+
+# ---------------------------------------------------------------------------
+# [4] 클립보드
+# ---------------------------------------------------------------------------
+print('\n[4] 클립보드 — %d파일' % len(SURF['clip']))
+clip_writes = 0
+clip_exec = 0
+for rel in SURF['clip']:
+    t = read(rel)
+    wt = len(re.findall(r'navigator\.clipboard\s*(\?)?\s*\.\s*writeText\s*\(', t))
+    rd = len(re.findall(r'navigator\.clipboard\??\.readText\(', t))
+    ex = sum(1 for _, l in code_lines(rel) if re.search(r'execCommand\(\s*[\'"]copy[\'"]', l))
+    sec = len(re.findall(r'isSecureContext', t))
+    if wt or rd or ex:
+        clip_writes += wt
+        clip_exec += ex
+        print('  %-56s writeText %d · execCommand copy %d · readText %d · isSecureContext %d' % (rel, wt, ex, rd, sec))
+print('  합계: navigator.clipboard.writeText %d · execCommand("copy") %d · readText %d' % (
+    clip_writes, clip_exec, sum(len(re.findall(r'clipboard\??\.readText\(', read(r))) for r in SURF['clip'])))
+print('  copyText() 헬퍼: %s' % ', '.join(
+    r + ':' + str(line_of(r, 'function copyText'))
+    for r in SURF['clip'] if line_of(r, 'function copyText')))
+print('  비보안 컨텍스트(HTTP) 폴백 보유: assignment-map clipboard.js, agent-lounge browserClipboard.ts·join.js, damon-chat-desk download.ts, notify-action-hub site.js, damon ui.html(fallbackCopy)')
+print('  isSecureContext 가드: %s · %s' % (loc('notify-action-hub/site/assets/site.js', 'if (navigator.clipboard && window.isSecureContext)'),
+                                           loc('damon-agent-core/src/ui.html', 'if (navigator.clipboard && window.isSecureContext)')))
+print('  홈 밖 자동 비밀 복사: %s (device.pairing_key 1회용 키, 실패 promise 삼킴)' % loc('damon-agent-core/src/ui.html', 'try { navigator.clipboard.writeText(key); } catch { /* clipboard is a nicety */ }'))
+
+# ---------------------------------------------------------------------------
+# [5] 가져오기·복원
+# ---------------------------------------------------------------------------
+print('\n[5] 가져오기·복원 — %d파일' % len(SURF['import']))
+print('  assignment-map backup.js: %s (size>4MB 가드) · %s (app 확인) · %s (version) · %s (__proto__ 차단)' % (
+    loc('assignment-map/web/src/components/BackupPanel.jsx', 'if (file.size > 4 * 1024 * 1024)'),
+    loc('assignment-map/web/src/lib/backup.js', 'if (raw.app !== undefined && raw.app !== BACKUP_APP)'),
+    loc('assignment-map/web/src/lib/backup.js', 'if (typeof raw.version === \'number\' && raw.version > BACKUP_VERSION)'),
+    loc('assignment-map/web/src/lib/backup.js', "const BAD_KEYS = new Set(['__proto__', 'constructor', 'prototype'])")))
+print('  assignment-map 덮어쓰기 확인: %s (replace만 pending 후 실행)' % loc('assignment-map/web/src/components/BackupPanel.jsx', "if (mode === 'replace') { setPending(payload); setMsg(''); setErr(''); return }"))
+print('  spec-studio storage.ts parseBundleFile: %s · %s (zod safeParse, 파일 크기 가드 없음)' % (
+    loc('spec-studio/apps/web/src/model/storage.ts', 'export function parseBundleFile(text: string): ProjectBundle {'),
+    loc('spec-studio/apps/web/src/model/storage.ts', 'const asBundle = ProjectBundleSchema.safeParse(raw);')))
+print('  spec-studio App.tsx import: %s (브라우저 모드에서 setProject로 교체 — 확인 없음)' % loc('spec-studio/apps/web/src/App.tsx', 'setProject(bundle.project);'))
+print('  spec-studio 자동 저장: %s (localStorage 덮어쓰기)' % loc('spec-studio/apps/web/src/App.tsx', 'const outcome = saveProject(project);'))
+print('  cairn ingest: %s · %s (multipart→Bytes/Text/Url, 16MB, 해시 주소라 덮어쓰기 없음)' % (
+    loc('cairn/crates/cairn-server/src/server.rs', 'async fn post_ingest('),
+    loc('cairn/crates/cairn-server/src/server.rs', 'let inputs = if content_type.starts_with("multipart/form-data") {')))
+
+# ---------------------------------------------------------------------------
+# [6] 리포별 스코어카드
+# ---------------------------------------------------------------------------
+print('\n[6] 리포별 스코어카드')
+score_repos = sorted({s.split('/')[0] for s in SURFACE_FILES} | {'confluence-export-desktop', 'confluence-studio'})
+score_rows = []
+for repo in score_repos:
+    fs = [s for s in SURFACE_FILES if s.split('/')[0] == repo]
+    ln = sum(len(lines_of(s)) for s in fs)
+    kinds = []
+    if any(s in SURF['input'] for s in fs):
+        kinds.append('input')
+    if any(s in SURF['dnd'] for s in fs):
+        kinds.append('dnd')
+    if any(s in SURF['blob'] for s in fs):
+        kinds.append('blob')
+    if any(s in SURF['clip'] for s in fs):
+        kinds.append('clip')
+    if any(s in SURF['cd'] for s in fs):
+        kinds.append('cd')
+    if any(s in SURF['import'] for s in fs):
+        kinds.append('import')
+    if any(s in EXTRA_SURFACE for s in fs):
+        kinds.append('path-sanitize')
+    score_rows.append((repo, len(fs), ln, ','.join(kinds)))
+    print('  %-28s 파일 %2d · %5d줄 · %s' % (repo, len(fs), ln, ','.join(kinds)))
+print('  합계: 파일 %d = 리포별 합 %d · 줄 %d' % (
+    len(SURFACE_FILES), sum(r[1] for r in score_rows), sum(r[2] for r in score_rows)))
+
+# ---------------------------------------------------------------------------
+# [7] 판정 — 후보와 분류
+# ---------------------------------------------------------------------------
+VERDICTS = [
+    # ---- P2 ----
+    ('C01', 'P2', 'spec-studio apps/web/src/App.tsx:823-848 · 243-248',
+     '브라우저(데몬 없음) 모드에서 JSON 번들 가져오기가 현재 프로젝트를 확인 없이 덮어쓴다 — 주석은 "the one on screen is never overwritten"이라는데 실제로는 setProject(bundle.project) 후 자동 저장 effect가 localStorage spec-studio.project.v1을 즉시 덮어쓴다(되돌리기 버튼 없음)',
+     [('spec-studio/apps/web/src/App.tsx', '/** Import always becomes a new project; the one on screen is never overwritten. */'),
+      ('spec-studio/apps/web/src/App.tsx', 'setProject(bundle.project);'),
+      ('spec-studio/apps/web/src/App.tsx', 'const outcome = saveProject(project);')]),
+    ('C02', 'P2', 'damon-agent-core src/ui.html:3767-3783',
+     '페어링 키 공개(revealPairingKey)가 1회용 비밀(device.pairing_key)을 사용자 요청 없이 클립보드에 자동 복사한다. try/catch는 동기 예외만 잡고 writeText가 돌려준 Promise 거부는 삼키지 못해(unhandled rejection) 권한 거부 시 콘솔 오류만 남는다',
+     [('damon-agent-core/src/ui.html', 'async function revealPairingKey(btn) {'),
+      ('damon-agent-core/src/ui.html', 'try { navigator.clipboard.writeText(key); } catch { /* clipboard is a nicety */ }'),
+      ('damon-agent-core/src/rpc.rs', '"device.pairing_key" => {')]),
+    # ---- P3 ----
+    ('C03', 'P3', 'spec-studio apps/web/src/model/storage.ts:65-75',
+     'downloadBundle이 anchor.click() 직후 같은 태스크에서 URL.revokeObjectURL(url)을 호출한다 — 같은 리포 downloads.ts는 10초 뒤 revoke로 다운로드 취소를 막는데 이 경로만 즉시 해제(브라우저·타이밍에 따라 다운로드가 취소될 수 있음)',
+     [('spec-studio/apps/web/src/model/storage.ts', 'URL.revokeObjectURL(url);'),
+      ('spec-studio/apps/web/src/model/downloads.ts', 'window.setTimeout(() => URL.revokeObjectURL(url), 10_000);')]),
+    ('C04', 'P3', 'damon-chat-desk src/components/Markdown.tsx:190',
+     '코드 블록 복사 버튼이 공용 copyText 헬퍼를 건너뛰고 navigator.clipboard?.writeText(code).then(...)을 직접 호출한다 — 비보안 컨텍스트에서 clipboard가 없으면 옵셔널 체이닝 결과 undefined의 .then에서 TypeError가 나고 execCommand 폴백이 없다(같은 앱 App.tsx·Inspector.tsx는 폴백 헬퍼 사용)',
+     [('damon-chat-desk/src/components/Markdown.tsx', 'void navigator.clipboard?.writeText(code).then('),
+      ('damon-chat-desk/src/lib/download.ts', 'export async function copyText(text: string): Promise<boolean> {')]),
+    ('C05', 'P3', 'damon-agent-core src/ui.html:5753-5765',
+     '이미지 첨부가 파일당 2.5MB만 막고 장수·합계 상한이 없다 — 2.5MB 두 장이면 base64로 약 6.7MB가 되어 4MB WS 프레임 상한(client.rs·relay.rs 4<<20)을 넘겨 전송이 실패한다(주석은 "3 MB relay frame budget"이라 잘못 적음)',
+     [('damon-agent-core/src/ui.html', 'const MAX_ATTACH = 2.5 * 1024 * 1024; // base64 inflates ~4/3 — stays inside the daemon\'s 3 MB relay frame budget'),
+      ('damon-agent-core/src/ui.html', 'attachments.push({ data: btoa(bin), mimeType: f.type || "image/png", name: f.name });'),
+      ('damon-agent-core/src/client.rs', '.max_frame_size(Some(4 << 20))'),
+      ('damon-agent-core/src/relay.rs', '.max_frame_size(Some(4 << 20))')]),
+    ('C06', 'P3', 'damon-agent-core src/ui.html:5778-5789',
+     '드롭존(inputWrap)의 dragleave가 relatedTarget 확인 없이 class를 제거해 안쪽 자식(입력창·버튼) 위를 지날 때 dropping 표시가 깜박인다. 모든 드래그(텍스트·링크)에 class를 붙이고, 이미지가 아닌 파일은 addFiles에서 메시지 없이 continue로 버린다',
+     [('damon-agent-core/src/ui.html', 'const dropZone = $("inputWrap");'),
+      ('damon-agent-core/src/ui.html', '["dragleave", "drop"].forEach(ev => dropZone.addEventListener(ev, e => {'),
+      ('damon-agent-core/src/ui.html', 'if (!f.type || !f.type.startsWith("image/")) continue;')]),
+    ('C07', 'P3', 'cairn crates/cairn-server/web/app.js:1559-1579',
+     'dropzone에 자식(아이콘·문구)이 있는데 dragleave가 무조건 dragover class를 빼서 자식 위로 지날 때 깜박인다. dragenter가 없고, 파일 크기는 클라이언트에서 안 보고 16MB 서버 상한에 맡긴다(초과 시 서버 오류 토스트)',
+     [('cairn/crates/cairn-server/web/app.js', "dropzone?.addEventListener('dragleave', () => dropzone.classList.remove('dragover'));"),
+      ('cairn/crates/cairn-server/web/app.js', "dropzone?.addEventListener('dragover', (event) => {"),
+      ('cairn/crates/cairn-server/web/index.html', '<div class="drop-icon">⇧</div>')]),
+    ('C08', 'P3', 'spec-studio apps/web/src/App.tsx:300-314',
+     '창 레벨 onDrop이 Files 타입을 확인하지 않고 preventDefault를 호출해, 텍스트·링크를 입력창에 끌어다 놓는 기본 동작까지 막는다. 여러 파일을 떨어뜨려도 files[0] 하나만 등록하고 나머지는 조용히 버린다',
+     [('spec-studio/apps/web/src/App.tsx', "const file = event.dataTransfer?.files?.[0];"),
+      ('spec-studio/apps/web/src/App.tsx', 'if (file !== undefined) fileHandler.current(file);')]),
+    ('C09', 'P3', 'developjik.dev src/pages/posts/[...slug].astro:278-301',
+     '코드 복사 버튼의 execCommand 폴백이 반환값을 무시하고(실패해도 false만 돌아옴) 항상 COPIED로 바꾼다 — 실제로 복사되지 않아도 성공 표시. 같은 스크립트의 링크 복사 버튼은 실패 시 prompt 폴백으로 안내',
+     [('developjik.dev/src/pages/posts/[...slug].astro', "document.execCommand('copy');"),
+      ('developjik.dev/src/pages/posts/[...slug].astro', "btn.textContent = 'COPIED';")]),
+    ('C10', 'P3', 'damon-agent-core src/ui.html:5400-5418',
+     'fallbackCopy가 document.execCommand("copy") 반환값을 보지 않고 try 블록 끝에서 무조건 done()을 불러 false(실패)일 때도 "copied"로 표시한다',
+     [('damon-agent-core/src/ui.html', 'try { document.execCommand("copy"); done(); } catch { /* best effort */ }')]),
+    ('C11', 'P3', 'agent-ball src/ui/components.tsx:176-190',
+     'CommandBox 복사가 clipboard 권한 거부를 catch로 삼킨 뒤에도 setCopied(true)로 "copied"를 표시한다. 비보안 컨텍스트 폴백도 없고, 성공/실패를 구분하지 않는다',
+     [('agent-ball/src/ui/components.tsx', 'await navigator.clipboard.writeText(command);'),
+      ('agent-ball/src/ui/components.tsx', 'setCopied(true);')]),
+    ('C12', 'P3', 'spec-studio apps/web/src/components/DocPanel.tsx:740',
+     '코드 블록 복사 버튼이 navigator.clipboard.writeText(...).then().catch() 직접 호출 — clipboard가 없는 비보안 컨텍스트에서 TypeError가 동기로 던져 catch에도 안 잡히고 execCommand 폴백이 없다',
+     [('spec-studio/apps/web/src/components/DocPanel.tsx', 'navigator.clipboard.writeText(block.text).then(')]),
+    ('C13', 'P3', 'agent-lounge RoomView.tsx:312 · AgentsView.tsx:98 · RoomPanel.tsx:334',
+     '초대 폴백 바의 "복사" 버튼들이 copyText 반환값을 버리고(void copyText(...)) 성공/실패를 알리지 않는다 — 본 흐름(invite)은 ok로 분기해 토스트를 띄우는데 폴백 버튼만 무반응',
+     [('agent-lounge/web/src/components/RoomView.tsx', 'onClick={() => void copyText(fallbackLink)}'),
+      ('agent-lounge/web/src/components/AgentsView.tsx', 'onClick={() => void copyText(fallback.text)}'),
+      ('agent-lounge/web/src/components/RoomPanel.tsx', 'onClick={() => void copyText(fallbackLink)}')]),
+    ('C14', 'P3', 'damon-agent-core src/channel.rs:2707-2717',
+     '아웃바운드 multipart Content-Disposition에 filename을 이스케이프 없이 넣는다 — filename은 media_from_event가 mime.rsplit(\'/\')에서 뽑은 확장자로 만든 image-{i}.{ext}라, 이벤트의 mime 문자열에 따옴표·CRLF가 있으면 헤더가 깨진다(cairn CLI는 safe_name으로 \\r\\n"를 _로 치환)',
+     [('damon-agent-core/src/channel.rs', 'format!("Content-Disposition: form-data; name=\\"{name}\\"; filename=\\"{f}\\"\\r\\n")'),
+      ('damon-agent-core/src/channel.rs', 'let ext = mime.rsplit(\'/\').next().unwrap_or("bin").to_string();'),
+      ('cairn/crates/cairn-cli/src/client.rs', "let safe_name = name.replace(['\\r', '\\n', '\"'], \"_\");")]),
+    ('C15', 'P3', 'cairn scripts/eval-audit-bundle.py:226-230',
+     '사람 검토용 감사 번들 CSV(nodes/answers/gaps-audit.csv)를 utf-8(BOM 없음)·csv.DictWriter 기본값으로 쓴다 — Excel에서 한글이 깨질 수 있고, 노드 제목·주장이 =,+,-,@로 시작해도 수식이 중화되지 않는다(spec-studio csv.ts는 BOM·CRLF·수식 중화)',
+     [('cairn/scripts/eval-audit-bundle.py', 'with Path(path).open("w", encoding="utf-8", newline="") as handle:'),
+      ('cairn/scripts/eval-audit-bundle.py', 'writer = csv.DictWriter(handle, fieldnames=fieldnames)'),
+      ('spec-studio/packages/core/src/outputs/csv.ts', "const CSV_FORMULA_LEAD = /^[=+\\-@\\t\\r\\n]/;")]),
+    ('C16', 'P3', 'Classy index.js:14-23 (아카이브)',
+     '2020년 아카이브 서버가 multer diskStorage로 원본 파일명 그대로 public/uploads/에 저장 — 형식 필터·크기 상한·이름 새니타이즈가 없고 정적 서빙된다(배열 1장 제한만, 운영 종료 아카이브라 위험은 낮음)',
+     [('Classy/index.js', 'const upload = multer({'),
+      ('Classy/index.js', 'cb(null, file.originalname);'),
+      ('Classy/index.js', 'upload.array("img_file", 1)')]),
+    ('C17', 'P3', 'agent-lounge web/src/components/Composer.tsx:228-231',
+     '이미지 붙여넣기 onPaste가 preventDefault를 부르지 않는다 — 이미지와 텍스트가 함께 담긴 클립보드(웹페이지 이미지 복사 등)에서 파일은 첨부되고 텍스트도 입력창에 붙을 수 있다(spec-studio·damon은 preventDefault)',
+     [('agent-lounge/web/src/components/Composer.tsx', 'function onPaste(e: ClipboardEvent<HTMLTextAreaElement>) {'),
+      ('spec-studio/apps/web/src/App.tsx', 'event.preventDefault();'),
+      ('damon-agent-core/src/ui.html', 'if (files.length) { e.preventDefault(); addFiles(files); }')]),
+    ('C18', 'P3', 'assignment-map web/src/lib/clipboard.js:19-34',
+     'fallbackCopy에서 document.execCommand("copy")가 예외를 던지면 catch로 빠지며 ta.remove()를 건너뛰어 숨김 textarea가 DOM에 남는다(성공·false 반환 경로는 제거함)',
+     [('assignment-map/web/src/lib/clipboard.js', "const ok = document.execCommand('copy')"),
+      ('assignment-map/web/src/lib/clipboard.js', 'ta.remove()')]),
+    # ---- 정당 ----
+    ('J01', '정당', 'spec-studio packages/core/src/outputs/csv.ts:44-50,83-105',
+     'QA CSV: UTF-8 BOM·CRLF·수식 선행문자(=+\\-@\\t\\r\\n) 아포스트로피 중화·따옴표 이중화 — 스프레드시트로 열어도 수식이 실행되지 않는다',
+     [('spec-studio/packages/core/src/outputs/csv.ts', "const BOM = '\\uFEFF';"),
+      ('spec-studio/packages/core/src/outputs/csv.ts', "const neutralized = CSV_FORMULA_LEAD.test(value) ? `'${value}` : value;")]),
+    ('J02', '정당', 'assignment-map web/src/lib/backup.js · BackupPanel.jsx',
+     'JSON 백업 복원: 4MB 상한·app/version 검증·__proto__ 차단·필드별 화이트리스트 정규화·replace 모드만 카운트 미리보기 후 확인·merge 기본 — 가져오기 위생의 모범',
+     [('assignment-map/web/src/lib/backup.js', "const BAD_KEYS = new Set(['__proto__', 'constructor', 'prototype'])"),
+      ('assignment-map/web/src/components/BackupPanel.jsx', "if (mode === 'replace') { setPending(payload); setMsg(''); setErr(''); return }")]),
+    ('J03', '정당', 'agent-lounge web/src/lib/image.ts · core/service.ts · core/http.ts',
+     '그림 첨부: 클라 12MB 원본→1400px 리사이즈→400KB, 3장·900KB 상한, 서버 MIME 화이트리스트·base64 정규식·atob 검증·413, 응답 nosniff·CSP sandbox·no-store',
+     [('agent-lounge/web/src/lib/image.ts', 'export const MAX_SOURCE_BYTES = 12_000_000;'),
+      ('agent-lounge/core/service.ts', 'if (!ATTACHMENT_MIMES[mime])'),
+      ('agent-lounge/core/http.ts', '"content-security-policy": "default-src \'none\'; sandbox"')]),
+    ('J04', '정당', 'cairn crates/cairn-server/src/server.rs · cairn-core/src/vault.rs',
+     '업로드 원본은 해시 주소 디렉터리에 raw.<ascii-ext>로만 저장하고 original_name은 메타데이터에만 — 확장자 ASCII 영숫자 필터, 몸체 16MB 상한, 비UTF-8 문서 거부',
+     [('cairn/crates/cairn-server/src/server.rs', 'const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;'),
+      ('cairn/crates/cairn-core/src/vault.rs', 'let raw_path = directory.join(format!("raw.{extension}"));')]),
+    ('J05', '정당', 'confluence-export-desktop paths.rs:101-130 · confluence-studio jobs/export.rs:190',
+     '내보내기 경로 새니타이즈: 예약어(CON·PRN·AUX·NUL·COM1~9·LPT1~9), 금지문자, 제어문자, 끝 점/공백 제거, 120자 상한, 중복 시 -2/-3 — Windows/macOS 모두 안전',
+     [('confluence-export-desktop/src-tauri/src/exporter/paths.rs', 'if RESERVED.contains(&result.to_uppercase().as_str())'),
+      ('confluence-export-desktop/src-tauri/src/exporter/paths.rs', 'pub fn sanitize_segment(segment: &str, max_chars: usize) -> String'),
+      ('confluence-studio/src-tauri/src/jobs/export.rs', 'pub fn sanitize_component(value: &str) -> String')]),
+    ('J06', '정당', 'assignment-map web/src/lib/ics.js',
+     'ICS 내보내기: RFC 5545 TEXT 이스케이프(\\ ; , 개행)·75옥텟 폴딩(멀티바이트 중간 절단 없음)·파일명 금지문자 치환·1초 뒤 revoke',
+     [('assignment-map/web/src/lib/ics.js', r".replace(/\\/g, '\\\\')"),
+      ('assignment-map/web/src/lib/ics.js', 'export function fold(line) {'),
+      ('assignment-map/web/src/lib/ics.js', "setTimeout(() => URL.revokeObjectURL(url), 1000)")]),
+    ('J07', '정당', 'spec-studio apps/web/src/model/downloads.ts:11-32',
+     'downloadBlob: rel=noopener, 10초 뒤 revoke; downloadMany는 180ms 간격으로 한 번에 하나씩 클릭해 브라우저 팝업 차단을 피한다',
+     [('spec-studio/apps/web/src/model/downloads.ts', "anchor.rel = 'noopener';"),
+      ('spec-studio/apps/web/src/model/downloads.ts', 'export async function downloadMany(files: readonly DownloadFile[], gapMs = 180)')]),
+    ('J08', '정당', 'damon-chat-desk src/lib/export.ts · download.ts',
+     '대화 내보내기: 파일명 금지문자 제거·40자 상한, 마크다운 코드펜스 길이 자동(fenceFor)·표 셀 파이프 이스케이프·80자 클립, Blob 다운로드 2초 revoke, 클립보드는 공용 copyText 폴백',
+     [('damon-chat-desk/src/lib/export.ts', 'export function fenceFor(text: string): string {'),
+      ('damon-chat-desk/src/lib/export.ts', ".replace(/\\|/g, '\\\\|')"),
+      ('damon-chat-desk/src/lib/download.ts', 'setTimeout(() => URL.revokeObjectURL(url), 2000)')]),
+    ('J09', '정당', 'notify-action-hub site/assets/site.js:11-70',
+     '복사 버튼: isSecureContext 확인 후 clipboard, 실패 시 textarea+execCommand 폴백, busy 상태로 중복 클릭 방지, 1.6초 뒤 라벨 복원',
+     [('notify-action-hub/site/assets/site.js', 'if (navigator.clipboard && window.isSecureContext) {'),
+      ('notify-action-hub/site/assets/site.js', "if (button.dataset.copyState === 'busy') {")]),
+    ('J10', '정당', 'damon-agent-core src/ui.html:5405-5418 · main.mjs:318-344',
+     '복사 버튼 대부분은 isSecureContext 분기 + writeText().then(done, fallbackCopy) + fallback, 실패 시 조용히 아무 표시도 안 함(다만 C10의 반환값 무시)',
+     [('damon-agent-core/src/ui.html', 'navigator.clipboard.writeText(text).then(done, () => fallbackCopy(text, done));'),
+      ('damon-agent-core/sites/assets/js/main.mjs', 'if (ok) {')]),
+    ('J11', '정당', 'agent-lounge web/src/lib/browserClipboard.ts · public/join-assets/join.js',
+     '공용 copyText: clipboard 권한 예외를 잡아 textarea+execCommand 폴백, join.js는 성공/실패 문구를 버튼에 표시',
+     [('agent-lounge/web/src/lib/browserClipboard.ts', 'if (navigator.clipboard?.writeText) {'),
+      ('agent-lounge/public/join-assets/join.js', 'flash(btn, ok ? "복사했습니다" : "복사 실패 · 직접 선택하세요");')]),
+    ('J12', '정당', 'ballroom src/http.ts:405-410',
+     '아티팩트 다운로드 Content-Disposition attachment + encodeURIComponent(artifact.name) — 헤더 주입 문자를 인코딩',
+     [('ballroom/src/http.ts', "'content-disposition': `attachment; filename=\"${encodeURIComponent(artifact.name)}\"`,")]),
+    ('J13', '정당', 'spec-studio apps/web/src/components/OutputModal.tsx:152-157',
+     '내보낸 정적 HTML 미리보기는 sandbox="" iframe + referrerPolicy=no-referrer로 격리(가져온 번들이 데몬·창에 닿지 못함)',
+     [('spec-studio/apps/web/src/components/OutputModal.tsx', 'sandbox=""')]),
+    ('J14', '정당', 'spec-studio apps/web/src/model/image.ts · EntryGate.tsx',
+     '이미지 선택: accept="image/*" + JS MIME/12MB 검증 + createImageBitmap 1600px 리사이즈(실패 시 data URL 폴백)·input.value 초기화로 같은 파일 재선택 가능',
+     [('spec-studio/apps/web/src/model/image.ts', "if (!file.type.startsWith('image/')) {"),
+      ('spec-studio/apps/web/src/components/EntryGate.tsx', "event.target.value = '';")]),
+    # ---- 오탐 ----
+    ('F01', '오탐', 'Classy public/js/face-api.min.js · RTC_Multiconnection.js · RTC_Socket.js',
+     'FileReader·createObjectURL·download=·innerHTML 히트는 2019년 서드파티 벤더 번들(face-api, RTCMultiConnection) — 우리 코드가 아님(벤더 제외)',
+     [('Classy/public/js/face-api.min.js', 'faceapi'),
+      ('Classy/public/js/RTC_Multiconnection.js', 'RTCMultiConnection v3.6.9')]),
+    ('F02', '오탐', 'notify-action-hub notify-on-branch-delete/dist/index.js',
+     'FormData·FileReader·Blob 히트는 ncc가 번들한 의존성(dist — 코퍼스 제외)', []),
+    ('F03', '오탐', 'damon-agent-core src/channel.rs 테스트 · cairn tests/pr07.rs',
+     'Content-Disposition 문자열 리터럴은 multipart 모양을 확인하는 테스트 픽스처', []),
+    ('F04', '오탐', 'plugin-tools plugin-eval/lib/files.js readText/writeText',
+     'Node 파일 읽기·쓰기 헬퍼 이름이 클립보드 writeText와 겹친 것 — 클립보드 아님', []),
+    ('F05', '오탐', 'spec-studio test/e2e/w_v1.py set_input_files',
+     'e2e 테스트가 input[type=file]을 조작하는 코드 — 사용자 경계 아님', []),
+    ('F06', '오탐', 'spec-studio apps/web/src/App.tsx:1120-1126 주석',
+     '"image paste"라는 주석·문자열 히트 — 실제 paste 핸들러는 별도(285-298)', []),
+]
+
+print('\n[7] 판정 — 후보 %d건' % len(VERDICTS))
+vc = collections.Counter(v[1] for v in VERDICTS)
+print('  집계: ' + ' · '.join('%s %d' % (k, vc.get(k, 0)) for k in ('P1', 'P2', 'P3', '정당', '오탐')))
+v_ok = 0
+v_total = 0
+for vid, verdict, target, line, needles in VERDICTS:
+    for rel, needle in needles:
+        v_total += 1
+        ok = line_of(rel, needle) > 0
+        EVIDENCE.append((rel, needle, ok))
+        if ok:
+            v_ok += 1
+        else:
+            print('  [MISS] %s %s :: %r' % (vid, rel, needle))
+    print('  %-4s %-4s %-58s %s' % (vid, verdict, target[:58], line[:104]))
+print('  판정 근거 니들 %d/%d' % (v_ok, v_total))
+
+# ---------------------------------------------------------------------------
+# [8] 검증 — EVIDENCE·CHECK
+# ---------------------------------------------------------------------------
+print('\n[8] 검증 — EVIDENCE·CHECK')
+ev_ok = sum(1 for _, _, ok in EVIDENCE if ok)
+print('  [EVIDENCE] %d/%d True' % (ev_ok, len(EVIDENCE)))
+print('  [CAND] %d건 (P1 %d · P2 %d · P3 %d · 정당 %d · 오탐 %d)' % (
+    len(VERDICTS), vc.get('P1', 0), vc.get('P2', 0), vc.get('P3', 0), vc.get('정당', 0), vc.get('오탐', 0)))
+
+CHECKS = []
+
+
+def check(name, cond):
+    CHECKS.append((name, bool(cond)))
+
+
+check('스냅샷 HEAD 핀 30/30', head_ok == 30)
+check('EP106 대비 HEAD 이동 1곳 (developjik.dev)', len(moved) == 1 and moved[0] == 'developjik.dev')
+check('파일 input 7 = 6리포', len(FILE_INPUTS) == 7 and len({f['file'].split('/')[0] for f in FILE_INPUTS}) == 6)
+check('accept 있음 6 + 없음 1 = 7', sum(1 for f in FILE_INPUTS if f['accept']) == 6 and sum(1 for f in FILE_INPUTS if not f['accept']) == 1)
+check('multiple 3 (Classy·cairn·agent-lounge)', sum(1 for f in FILE_INPUTS if f['multiple']) == 3)
+check('hidden 4 (Composer·cairn·spec-studio×2)', sum(1 for f in FILE_INPUTS if f['hidden']) == 4)
+check('showOpenFilePicker 0 · showSaveFilePicker 0', all('showOpenFilePicker' not in prod_text(r) and 'showSaveFilePicker' not in prod_text(r) for r in PROD_TEXT))
+check('dnd 파일 3 = 3리포', len(SURF['dnd']) == 3 and len({s.split('/')[0] for s in SURF['dnd']}) == 3)
+check('createObjectURL 5 = revokeObjectURL 5', co['create'] == 5 and co['revoke'] == 5)
+check('download= 5 = createObjectURL 5', co['download'] == 5)
+check('Content-Disposition 파일 4', len(SURF['cd']) == 4)
+check('clipboard 파일 19', len(SURF['clip']) == 19 and all(not s.startswith('plugin-tools/') for s in SURF['clip']))
+check('writeText 14 = 13 + 옵셔널 1', clip_writes == 14)
+check('execCommand copy 9', clip_exec == 9)
+check('readText 0', sum(len(re.findall(r'clipboard\??\.readText\(', read(r))) for r in SURF['clip']) == 0)
+check('isSecureContext 3 (damon 2·notify 1)', sum(len(re.findall(r'isSecureContext', read(r))) for r in SURF['clip']) == 3)
+check('표면 파일 40 = 리포별 합 40', len(SURFACE_FILES) == 40 and sum(r[1] for r in score_rows) == 40)
+check('표면 리포 13곳', len(repos) == 13)
+check('판정 합 = 후보 수', sum(vc.values()) == len(VERDICTS))
+check('P1 0', vc.get('P1', 0) == 0)
+check('P2 2 · P3 16 · 정당 14 · 오탐 6', vc.get('P2', 0) == 2 and vc.get('P3', 0) == 16 and vc.get('정당', 0) == 14 and vc.get('오탐', 0) == 6)
+check('판정 니들 전부 통과', v_ok == v_total)
+
+ch_ok = sum(1 for _, ok in CHECKS if ok)
+for name, ok in CHECKS:
+    print('  [CHECK] %-54s %s' % (name, 'True' if ok else 'False'))
+print('  [CHECK] %d/%d True' % (ch_ok, len(CHECKS)))
+
+# 출력 결정성 확인용 해시 (실행 후 PYTHONHASHSEED 4종 비교에 쓴다)
+```
+
+## 3. 리포별 스코어카드 — 40파일 13리포, 24,808줄
+
+| 리포 | 파일 | 줄 | 표면 | 핵심 |
+| --- | ---: | ---: | --- | --- |
+| `damon-agent-core` | 3 | 10,396 | input,dnd,clip,cd | ui.html 이미지 첨부(2.5MB)·드롭존·클립보드 3·페어링 키 자동 복사, channel.rs multipart |
+| `cairn` | 4 | 3,979 | input,dnd,cd,import | 드롭존+파일 입력(accept 24)·multipart 서버·CLI `safe_name` |
+| `spec-studio` | 8 | 3,388 | input,dnd,blob,clip,import | 파일 선택 2곳·창 레벨 드롭·CSV·객체 URL 5·가져오기·publish 업로드 |
+| `agent-lounge` | 8 | 2,804 | input,clip,cd | 그림 첨부(3장·900KB)·copyText 헬퍼 2·첨부 응답 헤더 |
+| `damon-chat-desk` | 4 | 1,053 | blob,clip | 대화 export·Blob 다운로드·copyText 헬퍼·Markdown 코드 복사 |
+| `assignment-map` | 6 | 874 | input,blob,clip,import | JSON 백업/복원·ICS·클립보드 헬퍼 |
+| `confluence-studio` | 1 | 640 | path-sanitize | 내보내기 파일명 `sanitize_component` |
+| `ballroom` | 1 | 557 | cd | 아티팩트 다운로드 Content-Disposition |
+| `agent-ball` | 1 | 385 | clip | CommandBox 복사 |
+| `developjik.dev` | 1 | 333 | clip | 코드 복사·링크 복사 버튼 |
+| `confluence-export-desktop` | 1 | 224 | path-sanitize | 페이지/첨부 경로 템플릿·`sanitize_segment`·PathAllocator |
+| `notify-action-hub` | 1 | 128 | clip | 복사 버튼(isSecureContext·폴백·busy) |
+| `Classy` | 1 | 47 | input | 아카이브 캡처 폼 |
+
+합계 **40파일 = 리포별 합 40**, 24,808줄, 13리포입니다. 나머지 17리포에는 이 다섯 API(`type="file"`·드래그 이벤트·Blob/객체 URL·클립보드·Content-Disposition)를 쓰는 `prod` 코드가 없습니다 — `developjik`·`harness-bench`·`plugin-tools`·`proofshot`·`sqlite-graph-mcp`·`mcp-dual` 같은 CLI는 Node `fs`로 파일을 읽고 쓸 뿐 브라우저 경계가 없어 이 글의 모집단에서 빠졌습니다(EP 77 파일시스템 실측기가 다룬 층).
+
+## 4. 파일 선택·업로드 — `<input type="file">` 7개 · 6리포
+
+| 리포 · 파일:줄 | accept | multiple | hidden | 클라이언트 검증 | 크기 상한 |
+| --- | --- | :---: | :---: | --- | --- |
+| `Classy` capture.html:33 | **(없음)** | ✓ | — | 없음(네이티브 POST `/uploads/`) | 없음 |
+| `agent-lounge` Composer.tsx:424 | `image/png,image/jpeg,image/webp,image/gif` | ✓ | ✓ | MIME 4종·빈 파일·12MB | 원본 12MB→1400px→400KB, 3장·900KB |
+| `assignment-map` BackupPanel.jsx:130 | `application/json,.json` | — | — | 4MB·JSON 파싱·app/version·필드 정규화 | 4MB |
+| `cairn` index.html:92 | 확장자 **24개**(`.md`…`.xlsx`) | ✓ | ✓ | 없음(서버에 위임) | 없음(서버 16MB) |
+| `damon-agent-core` ui.html:1235 | `image/*` | — | — | MIME `image/`만 통과·비이미지 무시·2.5MB | 파일당 2.5MB(합계 없음) |
+| `spec-studio` App.tsx:1515 | `application/json,.json` | — | ✓ | zod 스키마(크기 가드 없음) | **없음** |
+| `spec-studio` EntryGate.tsx:62 | `image/*` | — | ✓ | `image/`·12MB·`createImageBitmap` 실패 시 data URL 폴백 | 원본 12MB→1600px |
+
+**공통 패턴 — 선택 후 `value` 비우기.** 같은 파일을 다시 고를 수 있도록 `input.value = ''`를 하는 곳이 **6/7**(`EntryGate` 69 · `App` 1523 · `Composer` 434 · `cairn` app.js 1578 · `BackupPanel` 60 · `damon` ui.html 5770)입니다. 파일 선택을 취소했을 때 다음 선택이 안 먹는 흔한 버그는 이 코퍼스에 없습니다.
+
+**`accept`는 힌트다.** `cairn`의 accept 24개는 드롭·선택 양쪽에서 파일 대화상자 필터로만 쓰이고, JS 검증은 없습니다 — 서버가 UTF-8 여부(텍스트 소스)와 확장자 ASCII 여부로 거릅니다. 반대로 `damon-agent-core`는 `accept="image/*"`를 브라우저 필터로 두고 `addFiles`에서 `f.type.startsWith("image/")`를 다시 확인하지만, **이미지가 아닌 파일은 메시지 없이 `continue`**로 버려집니다(ui.html:5756) — PDF를 떨어뜨리면 아무 일도 안 일어납니다.
+
+**읽기.** `FileReader`를 쓰는 곳은 그림 두 곳뿐 — `agent-lounge` `readAsDataUrl`(image.ts:89-96)과 `spec-studio` `readAsDataUrl`(image.ts:11-18)이 둘 다 `onerror`를 달아 실패를 문장으로 바꿉니다. `spec-studio`는 `createImageBitmap`→`<canvas>.toDataURL('image/webp', 0.92)`를 먼저 시도하고 실패하면 data URL 폴백(60-64). `File System Access API`(`showOpenFilePicker`/`showSaveFilePicker`)는 **30리포 전체에서 0회**입니다.
+
+**그림의 두 겹 검증.** `agent-lounge`은 클라이언트가 원본 12MB를 받아 긴 변 1400px로 줄이고 PNG→JPEG 품질을 내려가며 400KB 아래로 만든 뒤, 서버 `core/service.ts`가 `ATTACHMENT_MIMES`(png/jpg/webp/gif) 화이트리스트(2393) · data URL 타입 일치(2389) · base64 정규식(2394) · `atob` 디코드(2397) · 장당 400KB 413(2403) · 합계 900KB 413(2405)으로 다시 막습니다. `spec-studio`는 클라이언트 `imageFromFile`이 `image/`·12MB를 보고 1600px로 줄이며, 저장 실패(localStorage 할당량)를 `saveProject`가 이유 문장으로 돌려줍니다(storage.ts:32-42).
+
+## 5. 크기 상한과 서버 업로드 경계 — 12MB부터 16MB까지
+
+| 경계 | 값 | 위치 |
+| --- | --- | --- |
+| `agent-lounge` 클라 원본·장당·합계·장수 | 12MB · 400KB · 900KB · 3장 | `web/src/lib/image.ts:6-11` |
+| `spec-studio` 클라 원본·긴 변 | 12MB · 1600px | `apps/web/src/model/image.ts:8-9` |
+| `damon-agent-core` 클라 파일당 | 2.5MB (합계·장수 없음 → C05) | `src/ui.html:5753` |
+| `assignment-map` JSON 가져오기 | 4MB | `BackupPanel.jsx:62` |
+| `cairn` 서버 몸체 | **16MB** (`DefaultBodyLimit`) | `cairn-server/src/server.rs:43,464` |
+| `spec-studio` 데몬 몸체 | 40MB | `apps/daemon/src/server.ts:50` |
+| `ballroom` 서버 몸체 | 256KB | `src/http.ts:36` |
+| `damon-agent-core` WS 프레임 | 4MB (`4 << 20`) | `client.rs:708-709` · `relay.rs:443-445` |
+| `Classy` multer | 없음(아카이브 → C16) | `index.js:14-23` |
+
+**`cairn` — 해시 주소 저장.** 업로드는 `post_ingest`(server.rs:885)가 `multipart/form-data`면 `parse_multipart_inputs`(959)로 `file/files` 필드를 `IngestInput::Bytes`로 옮기고, 아니면 JSON(`text`/`name`/`url`)으로 받습니다. 몸체 상한은 라우터의 `DefaultBodyLimit::max(MAX_BODY_BYTES)` 16MB. `vault.ingest_source`는 원본 이름에서 확장자만 뽑아 **ASCII 영숫자만** 허용(`byte.is_ascii_alphanumeric()`, vault.rs:539)하고 저장 경로는 `source_dir(해시 id)/raw.<ext>`(542)입니다 — `original_name`은 `meta.json`에만 들어가고 파일 경로에는 닿지 않습니다. 텍스트 소스는 UTF-8이 아니면 거절(564)하고 HTML은 텍스트만 추출(570)합니다. `.pdf`·`.doc(x)`·`.pptx`·`.xlsx`는 `[ingest].doc_converter`가 설정돼 있어야 하고 없으면 "converter를 설정하세요" 오류로 거절(548-551)합니다 — `Command::new(converter)`로 셸 없이 실행합니다(783).
+
+**`agent-lounge` — 첨부 응답 헤더.** 서버가 첨부를 내려줄 때 `content-type`(row.mime) · `cache-control: private, no-store`(381) · `content-disposition: inline`(382) · `x-content-type-options: nosniff`(383) · `content-security-policy: default-src 'none'; sandbox`(384) · `referrer-policy: no-referrer`(385)를 붙입니다. 같은 오리진에서 사용자가 올린 이미지를 열어도 스크립트가 돌 수 없는 조합입니다.
+
+**`damon-agent-core` — 합계가 빠진 2.5MB.** `MAX_ATTACH` 주석은 "base64 inflates ~4/3 — stays inside the daemon's 3 MB relay frame budget"이라지만, 실제 릴레이·클라이언트 WS 상한은 **4MB**(`4 << 20`)이고 **장수·합계 제한이 없습니다**. 2.5MB 파일 두 장이면 base64만 약 6.7MB — 프레임 상한을 넘겨 전송이 실패합니다(C05).
+
+**`Classy` — 아카이브의 무방비 업로드.** 2020년 공모전 아카이브 서버 `index.js`는 multer `diskStorage`의 `filename` 콜백에서 `file.originalname`을 그대로 씁니다(20). `fileFilter`도 `limits`도 없고, `public/uploads/`는 정적 서빙됩니다(11). `upload.array("img_file", 1)`로 한 요청 1장만 받지만 형식·크기·이름 새니타이즈는 없습니다(C16, 아카이브).
+
+## 6. 드래그앤드롭 — 3곳, `relatedTarget` 1/3
+
+| 리포 · 파일 | 붙는 곳 | Files 타입 가드 | `relatedTarget` | preventDefault | 여러 파일 |
+| --- | --- | :---: | :---: | :---: | --- |
+| `spec-studio` App.tsx:300-314 | `window` | ✓ (`dataTransfer?.types.includes('Files')`) | ✓ (`=== null`일 때만 해제) | ✓ | ✗ `files?.[0]`만 |
+| `cairn` app.js:1566-1579 | `#dropzone` | ✗ | ✗ | ✓ | ✓ 전부 |
+| `damon-agent-core` ui.html:5778-5789 | `#inputWrap` | ✗ | ✗ | ✓ | ✓ 전부 |
+
+**잘한 곳 — `spec-studio`.** `dragover`는 `File` 타입일 때만 `preventDefault`하고 `setDragging(true)`로 안내 베일(`drop-veil`, 1717)을 띄웁니다. `dragleave`는 **`event.relatedTarget === null`일 때만** 끄므로 창 안의 자식 요소 위를 지날 때 베일이 깜박이지 않습니다 — 이 코퍼스에서 유일한 깜박임 방지입니다. 다만 `onDrop`이 타입 확인 없이 `preventDefault`를 불러(309-311) 이미지가 아닌 텍스트·링크를 입력창에 끌어다 놓는 기본 동작까지 막고, `dataTransfer?.files?.[0]` 하나만 꺼내 씁니다(C08).
+
+**깜박이는 두 곳.** `cairn`의 `#dropzone`에는 `<div class="drop-icon">⇧</div>`와 문구가 자식으로 있는데 `dragleave`가 `() => dropzone.classList.remove('dragover')`입니다(app.js:1570). `damon-agent-core`의 `#inputWrap`도 `dragleave`·`drop`에서 무조건 class를 빼고(5783-5786), `dragenter`/`dragover`는 파일 여부를 안 봅니다 — 텍스트를 끌어도 dropping 테두리가 뜹니다(C06·C07). 대신 `cairn`은 dropzone에 `role="button"`·`tabindex="0"`·Enter/Space 키보드 열기까지 있고(1559-1565), `damon`은 드롭 버튼이 아닌 입력 래퍼 전체를 존으로 씁니다.
+
+**붙여넣기(paste) 3곳.** `spec-studio`(App.tsx:285-298, `window`) · `agent-lounge`(Composer.tsx:228-231) · `damon-agent-core`(ui.html:5773-5777)이 모두 이미지 붙여넣기를 받습니다. `spec-studio`·`damon`은 `preventDefault`를 부르고, `agent-lounge`은 안 부릅니다 — 이미지와 텍스트가 함께 담긴 클립보드에서 파일은 첨부되고 텍스트도 textarea에 붙을 수 있습니다(C17). `spec-studio`는 `item.kind === 'file' && item.type.startsWith('image/')`일 때만 삼킵니다.
+
+## 7. 다운로드 — 객체 URL 5/5와 revoke 지연 5종
+
+| 파일 | createObjectURL | revokeObjectURL | `<a download>` | revoke 지연 |
+| --- | :---: | :---: | :---: | --- |
+| `assignment-map` BackupPanel.jsx:42-49 | 1 | 1 | 1 | 1000ms |
+| `assignment-map` ics.js:148-155 | 1 | 1 | 1 | 1000ms |
+| `damon-chat-desk` download.ts:11-20 | 1 | 1 | 1 | 2000ms |
+| `spec-studio` downloads.ts:12-20 | 1 | 1 | 1 | 10,000ms |
+| `spec-studio` storage.ts:67-75 | 1 | 1 | 1 | **즉시**(click 직후 같은 태스크) |
+
+합계 `createObjectURL` **5** = `revokeObjectURL` **5** = `.download =` **5** — EP 78이 센 5/5 짝과 같은 다섯 곳이고, **누수 0**입니다. 다른 점은 지연입니다. `spec-studio`의 공용 `downloadBlob`(downloads.ts:11-21)은 `rel="noopener"`를 달고 **10초 뒤** revoke하며, `downloadMany`는 파일 사이에 180ms를 쉬어(27-32) 브라우저가 연속 다운로드를 팝업으로 막지 않게 합니다. 그런데 같은 리포의 `downloadBundle`(storage.ts:65-76)은 `anchor.click()` 직후 같은 태스크에서 `URL.revokeObjectURL(url)`을 부릅니다(75) — Firefox·Safari 계열에서 다운로드가 시작되기 전에 URL이 사라질 수 있는 패턴이고, 같은 리포 안에서 두 구현이 갈립니다(C03). 같은 줄 71에서 번들 파일명은 `outputFileName`처럼 `slug()`를 거치지 않고 `screen.code.toLowerCase()`를 그대로 씁니다(번들에서 가져온 코드에 `/`가 있으면 파일명에 들어갑니다 — 브라우저가 치환).
+
+`damon-chat-desk` `downloadPayload`는 `payload.mime`으로 Blob을 만들고 `anchor.download = payload.filename`·`rel='noopener'`·2초 revoke(11-21). 실패(브라우저가 다운로드 불가)는 `false`를 돌려주고 화면이 "클립보드 복사를 쓰세요"로 안내합니다(App.tsx:191-193). `File System Access`의 `showSaveFilePicker`는 **0회** — 큰 파일을 스트리밍 저장하는 경로는 없고 모두 `Blob` 전체를 메모리에 만듭니다.
+
+## 8. 파일명 새니타이즈·CSV·ICS 내보내기 — 파일명 6곳, CSV 2곳
+
+| 새니타이저 | 위치 | 규칙 |
+| --- | --- | --- |
+| `confluence-export-desktop` `sanitize_segment` | `exporter/paths.rs:101-116` | `\ / : * ? " < > \|`·제어문자 → `_`, 앞뒤 점/공백 제거, **Windows 예약어 22개**(CON·PRN·AUX·NUL·COM1~9·LPT1~9) 뒤 `_`, 120자 상한(문자 단위, 끝 점/공백 재제거) |
+| `confluence-export-desktop` `PathAllocator` | `paths.rs:132-162` | 같은 경로 충돌 시 확장자 앞에 `-2`, `-3` … |
+| `confluence-studio` `sanitize_component` | `jobs/export.rs:190` | 같은 규칙의 Rust 포트(예약어·120자) |
+| `spec-studio` `slug` | `outputs/base64.ts:76-79` | `[^a-z0-9]+` → `-`, 비면 `screen` — ASCII만 남아 경로 문자 불가 |
+| `damon-chat-desk` `exportFileName` | `lib/export.ts:49-58` | `\ / : * ? " < > \|` → 공백, 비문자 → `-`, 40자 상한, `damon-<slug>-YYYYMMDD-HHMM.md` |
+| `assignment-map` `icsFileName` | `lib/ics.js:133-142` | `\ / : * ? " < > \|`·공백 → `-`, 40자 |
+| `cairn` CLI `safe_name` | `cairn-cli/src/client.rs:215` | multipart filename에서 `\r` `\n` `"` → `_` |
+| `ballroom` Content-Disposition | `src/http.ts:409` | `attachment; filename="${encodeURIComponent(name)}"` |
+
+`confluence-export-desktop` 둘은 Windows 예약어·끝 점/공백·제어문자까지 본 반면, Python 쪽 `fs_policy.py`는 NFC 정규화까지 합니다(Rust `sanitize_segment`는 NFC 없음 — macOS NFD 제목이면 모양이 갈릴 수 있는 정도). `spec-studio`의 아웃풋 3종은 `spec-studio-<slug>-overlay.png`·`.html`·`-qa.csv`(outputs/index.ts:33-43)로 ASCII만 쓰고, 핸드오프 zip 이름만 `packageZipName`이 `screen.code.toLowerCase()`를 그대로 씁니다(97-99).
+
+**CSV — 한 곳만 제대로.** `spec-studio` `packages/core/src/outputs/csv.ts`는
+- UTF-8 **BOM**(`\uFEFF`, 25)과 **CRLF**(26) — Excel에서 한글 열이 깨지지 않게,
+- `CSV_FORMULA_LEAD = /^[=+\-@\t\r\n]/`(44) 선행문자 **아포스트로피 중화**(47),
+- `["\r\n]` 포함 셀 **따옴표 이중화**(48), 9열·CRLF 행 구성(83-104)
+
+까지 갖췄습니다(J01). 반대로 `cairn` `scripts/eval-audit-bundle.py:226-230`은 사람 검토용 `nodes-audit.csv`·`answers-audit.csv`·`gaps-audit.csv`를 `encoding="utf-8"`(BOM 없음)과 기본 `csv.DictWriter`로 씁니다 — 노드 제목·주장이 `=`로 시작해도 수식이 중화되지 않고, Excel로 열면 한글이 깨질 수 있습니다(C15). 읽는 쪽 `eval-human-audit-prepare.py`는 `utf-8-sig`로 읽어 왕복은 됩니다(17).
+
+**ICS — RFC 5545 그대로.** `assignment-map` `lib/ics.js`는 `\ ; , 개행` 이스케이프(31-37) · UTF-8 바이트 기준 **75옥텟 폴딩**(50-69, 멀티바이트 중간에서 자르지 않음) · `UID` 새니타이즈(72) · 1초 뒤 revoke(155)입니다(J06).
+
+**Content-Disposition 4파일.** `agent-lounge`는 첨부 응답(위 §5), `ballroom`은 아티팩트 다운로드(409, `encodeURIComponent`), `cairn` CLI는 `safe_name`(219), `damon-agent-core` `channel.rs`는 multipart 헤더를 만들면서 `filename="{f}"`에 이스케이프가 없습니다(2712). `f`는 `media_from_event`가 `mime.rsplit('/')` 확장자로 만든 `image-{i}.{ext}`(2509-2513)라서 평소엔 안전하지만, 이벤트의 `mime` 문자열이 통제 밖이면 따옴표·CRLF가 헤더로 들어갑니다(C14) — `cairn` CLI가 같은 자리를 `safe_name`으로 막은 것과 대조됩니다.
+
+## 9. 클립보드 — `writeText` 14 · `execCommand("copy")` 9 · `readText` 0
+
+| 파일 | `navigator.clipboard.writeText` | `execCommand("copy")` | 폴백 | 비고 |
+| --- | ---: | ---: | :---: | --- |
+| `damon-agent-core` ui.html | 3 | 2 | ✓ | 페어링 키 자동 복사(C02)·복사 버튼(fallbackCopy C10)·crash 카드 리포트 |
+| `developjik.dev` [...slug].astro | 2 | 1 | ✓ | 코드 복사(C09)·링크 복사(prompt 폴백) |
+| `damon-chat-desk` download.ts | 1 | 1 | ✓ | 공용 `copyText()` |
+| `assignment-map` clipboard.js | 1 | 1 | ✓ | 공용 `copyText()`(C18) |
+| `agent-lounge` browserClipboard.ts · join.js | 1 + 1 | 1 + 1 | ✓ | 공용 `copyText()`·join 페이지 |
+| `agent-lounge` RoomView·AgentsView·AuthScreen·RoomPanel | — | — | — | 헬퍼 호출만(C13 폴백 버튼 3곳) |
+| `notify-action-hub` site.js | 1(줄바꿈 호출) | 1 | ✓ | `isSecureContext` 가드(31)·busy(47) |
+| `damon-agent-core` main.mjs | 1 | 1 | ✓ | 복사 버튼(성공 시에만 표시) |
+| `agent-ball` components.tsx | 1 | 1 | ✗ | 권한 거부 삼키고 "copied"(C11) |
+| `damon-chat-desk` Markdown.tsx | 1(`?.`) | 0 | ✗ | 비보안 컨텍스트에서 `.then` TypeError(C04) |
+| `spec-studio` DocPanel.tsx | 1 | 0 | ✗ | clipboard 없으면 TypeError(C12) |
+
+합계 `navigator.clipboard.writeText` **14**(직접 13 + 옵셔널 체이닝 1; `notify`는 `navigator.clipboard\n.writeText`로 줄이 나뉘어 있어 공백을 허용해 셌습니다) · 코드 줄 기준 `execCommand("copy")` **9** · `readText` **0** · `isSecureContext` **3줄**(`damon` ui.html:1096·5405, `notify` site.js:31). 클립보드 **읽기**는 아무도 하지 않으므로 붙여넣기 권한 프롬프트 표면은 없습니다.
+
+**폴백 헬퍼 5개.** `agent-lounge` `browserClipboard.ts`/`join.js` · `assignment-map` `clipboard.js` · `damon-chat-desk` `download.ts` · `notify-action-hub` `site.js`(내부 `copyText`)가 모두 "권한 예외/비보안 컨텍스트 → textarea + `execCommand`"로 내려갑니다. 다만 거짓말과 침묵이 갈립니다 —
+
+- **거짓 성공 3곳.** `developjik.dev` 코드 복사(C09): `document.execCommand('copy')`가 `false`를 돌려줘도 그대로 `COPIED`로 바꿉니다(289→293). `damon-agent-core` `fallbackCopy`(C10): `try { document.execCommand("copy"); done(); } catch {}` — `false` 반환은 try를 빠져나가지 않아 `done()`이 그대로 불립니다(5416). `agent-ball` `CommandBox`(C11): `await navigator.clipboard.writeText(command)`이 거부해도 `catch {}` 뒤 `setCopied(true)`(179-183)이고 HTTP 폴백도 없습니다.
+- **침묵 3곳.** `agent-lounge` 초대 폴백 바의 "복사" 버튼 3개(`RoomView.tsx:312`·`AgentsView.tsx:98`·`RoomPanel.tsx:334`)는 `void copyText(...)`로 결과를 버려 성공·실패를 안 알립니다(C13). 본 흐름 `invite()`는 `ok`로 분기해 토스트를 띄우는데 폴백 버튼만 무반응입니다.
+- **TypeError 2곳.** `damon-chat-desk` `Markdown.tsx:190`의 `navigator.clipboard?.writeText(code).then(...)`은 `clipboard`가 없는 비보안 컨텍스트에서 `undefined.then`이 되어 동기 TypeError — 같은 앱이 `copyText()` 폴백 헬퍼를 갖고도 코드 블록만 건너뛰었습니다(C04). `spec-studio` `DocPanel.tsx:740`도 `navigator.clipboard.writeText(...).then(...).catch(...)`로, `.catch`는 Promise 거부만 잡고 clipboard 부재의 동기 TypeError는 잡지 못합니다(C12).
+- **작은 누수 1곳.** `assignment-map` `fallbackCopy`(C18)는 `execCommand`가 예외를 던지면 `ta.remove()`를 건너뜁니다(19-34).
+- **타이머.** `developjik.dev` 링크 복사(309-327)와 `agent-ball` `CommandBox`(171-185, 언마운트 정리)는 표시 타이머를 정리합니다. `notify-action-hub`은 busy 상태로 중복 클릭을 막습니다(47-49).
+
+**비밀 복사.** `damon-agent-core` `revealPairingKey`(ui.html:3767-3783)는 "show"를 누르면 `device.pairing_key`(1회용 페어링 키, 8자)를 화면에 보여 주면서 **같은 줄에서 클립보드에도 넣습니다**(3779). 사용자가 "복사"를 누른 적이 없고, `try/catch`는 `writeText`가 돌려주는 Promise의 거부를 잡지 못해 권한이 거부되면 unhandled rejection만 남습니다(C02, P2). 반대로 `agent-lounge`의 관리자 키(AuthScreen.tsx:232)와 초대 문장은 **버튼을 눌렀을 때만** 복사하고 실패하면 직접 고를 링크를 화면에 남깁니다(RoomView.tsx:165-171).
+
+## 10. 가져오기·복원 — 4MB·zod·덮어쓰기 확인
+
+**`assignment-map` — 이 코퍼스의 모범(J02).** `BackupPanel.onFile`(58-73)은 ① 4MB 초과 거절(62) → ② `file.text()` try/catch(64) → ③ `parseBackup`(backup.js:167-192)이 JSON 파싱·`app==='assignment-map'`(172)·`version` 1 초과 거절(174)·`data`에 아는 키 존재(177)를 보고 → ④ 필드별 정규화 — 문자열 길이 120/160 상한, 상태값 화이트리스트(`in_progress`/`submitted`), `__proto__`·`constructor`·`prototype` 차단(40), 노트 길이·개수 상한(sanitizeNotes 91-102) → ⑤ `mode === 'replace'`일 때만 `pending`에 담아 미리보기(현재 건수 vs 백업 건수, 149-158) 후 "덮어쓰기 실행"으로 두 번째 확인. 기본은 **합치기**(내 기록 유지, 충돌은 내 쪽)이고 `writeState`가 4키를 쓰며 노트는 `writeAllNotes`로 따로 씁니다.
+
+**`spec-studio` — 스키마는 있지만 크기·확인 가드는 비어 있음.** `parseBundleFile`(storage.ts:82-93)은 `ProjectBundleSchema.safeParse` → 실패하면 레거시 `ProjectSchema`로 폴백하고 둘 다 아니면 문장 오류를 던집니다. `App.tsx` `importProject`(824-855)는 `file.text()`를 try/catch로 감싸지만 **크기 확인이 없고**, 데몬 모드(`sqliteMode`)에서는 `client.importBundle(bundle)`로 **새 프로젝트**를 만듭니다. 문제는 데몬이 없는 브라우저 폴백 모드입니다 — `setProject(bundle.project)`(843)로 화면의 프로젝트를 곧바로 바꾸고, 바로 위 주석은 "Import always becomes a new project; the one on screen is never overwritten"(823)이라 말합니다. 이어서 자동 저장 effect(243-248)가 `saveProject(project)`로 localStorage `spec-studio.project.v1`을 즉시 덮어쓰며 되돌리기 버튼은 없습니다(C01, P2). "불러오기" 버튼은 TopBar에 있어 프로젝트를 연 상태에서도 누를 수 있습니다(App.tsx:1389).
+
+**`cairn` — 덮어쓰기 자체가 없다.** 파일·붙여넣기 텍스트·URL 세 길이 모두 `post_ingest`(885)로 들어가 해시 주소 `SourceRecord`가 되므로 기존 지식을 덮어쓰지 않습니다. 상한은 16MB 하나이고, 붙여넣기 텍스트는 이름이 비면 `pasted.txt`입니다(app.js:963).
+
+**JSON 파싱 try/catch.** 사용자 JSON을 읽는 두 곳(`parseBackup`·`parseBundleFile`) 모두 `JSON.parse`가 `try/catch` 안이거나 호출부(`importProject` 825-854, `onFile` 65-72)가 감쌉니다. 파싱 뒤 타입은 `normalizeLegacyProject`와 zod `safeParse`가 좁힙니다.
+
+## 11. 판정 — P2 2·P3 16·정당 14·오탐 6 (P1 0)
+
+| ID | 판정 | 대상 | 근거 · 요지 | 후속 |
+| --- | --- | --- | --- | --- |
+| C01 | **P2** | `spec-studio` App.tsx:823-848 · 243-248 | 브라우저(데몬 없음) 모드 가져오기가 확인 없이 현재 프로젝트를 덮어씀 — 주석은 "never overwritten", 실제는 `setProject`→자동 저장 effect가 localStorage 즉시 덮어씀 | 가져오기 전 확인 다이얼로그 또는 새 프로젝트 슬롯 |
+| C02 | **P2** | `damon-agent-core` ui.html:3767-3783 | 페어링 키 공개 시 1회용 비밀 자동 클립보드 복사 + Promise 거부 unhandled | 복사 버튼 분리·`.catch()` |
+| C03 | P3 | `spec-studio` storage.ts:65-75 | `downloadBundle`이 click 직후 같은 태스크에서 `URL.revokeObjectURL` (같은 리포 downloadBlob은 10초) | `setTimeout(..., 10_000)`로 통일 |
+| C04 | P3 | `damon-chat-desk` Markdown.tsx:190 | `navigator.clipboard?.writeText(code).then` — clipboard 부재 시 `undefined.then` TypeError·폴백 없음 | 공용 `copyText()` 사용 |
+| C05 | P3 | `damon-agent-core` ui.html:5753-5765 | 첨부 2.5MB 파일당 상한만, 합계·장수 없음 → 2장이면 base64 약 6.7MB > WS 프레임 4MB | 합계 상한·다운스케일 추가 |
+| C06 | P3 | `damon-agent-core` ui.html:5778-5789 | `dragleave` 무조건 class 제거(자식 깜박임)·모든 드래그에 class·비이미지 파일 무시 | `relatedTarget` 확인·타입 가드 |
+| C07 | P3 | `cairn` app.js:1559-1579 | dropzone 자식 위 dragleave로 깜박임·dragenter 없음·클라 크기 가드 없음 | `relatedTarget` 확인 |
+| C08 | P3 | `spec-studio` App.tsx:300-314 | `onDrop`이 Files 확인 없이 preventDefault(텍스트 드롭 차단)·`files[0]`만 등록 | 타입 가드·전 파일 처리 |
+| C09 | P3 | `developjik.dev` [...slug].astro:278-301 | `execCommand('copy')` 반환값 무시·무조건 COPIED | 반환값 확인 |
+| C10 | P3 | `damon-agent-core` ui.html:5400-5418 | `fallbackCopy`가 반환값 없이 `done()` 호출 | `if (execCommand('copy')) done()` |
+| C11 | P3 | `agent-ball` components.tsx:176-190 | 권한 거부를 삼키고 "copied" 표시·폴백 없음 | ok 상태 반영 |
+| C12 | P3 | `spec-studio` DocPanel.tsx:740 | `writeText(...).then().catch()` 직접 호출 — clipboard 부재 TypeError·폴백 없음 | 공용 헬퍼 |
+| C13 | P3 | `agent-lounge` RoomView:312·AgentsView:98·RoomPanel:334 | 폴백 복사 버튼 3곳이 결과를 버림(무피드백) | `ok` 토스트 |
+| C14 | P3 | `damon-agent-core` channel.rs:2707-2717 | multipart filename 이스케이프 없음(`image-{i}.{ext}`, mime에서 파생) | `safe_name` 치환 |
+| C15 | P3 | `cairn` eval-audit-bundle.py:226-230 | 감사 CSV utf-8(BOM 없음)·수식 중화 없음 | `utf-8-sig`·선행문자 중화 |
+| C16 | P3 | `Classy` index.js:14-23 (아카이브) | multer 원본 파일명 저장·필터/크기/새니타이즈 없음 | (아카이브)
+| C17 | P3 | `agent-lounge` Composer.tsx:228-231 | 이미지 붙여넣기 `preventDefault` 없음(텍스트 동반 가능) | `e.preventDefault()` |
+| C18 | P3 | `assignment-map` clipboard.js:19-34 | `execCommand` 예외 시 `ta.remove()` 누락 | `finally` 제거 |
+| J01 | 정당 | `spec-studio` csv.ts:44-105 | BOM·CRLF·수식 중화·따옴표 이중화 | 그대로 |
+| J02 | 정당 | `assignment-map` backup.js·BackupPanel.jsx | 4MB·app/version·`__proto__` 차단·정규화·replace 확인·merge 기본 | 그대로 |
+| J03 | 정당 | `agent-lounge` image.ts·service.ts·http.ts | 12MB→1400px→400KB, 3장·900KB, 서버 화이트리스트·413, nosniff·CSP sandbox·no-store | 그대로 |
+| J04 | 정당 | `cairn` server.rs·vault.rs | 16MB·확장자 ASCII·`raw.<ext>` 해시 경로·UTF-8 검증 | 그대로 |
+| J05 | 정당 | `confluence-export-desktop` paths.rs·`confluence-studio` export.rs | Windows 예약어·금지문자·끝 점/공백·120자·`-2` 중복 | 그대로 |
+| J06 | 정당 | `assignment-map` ics.js | RFC 5545 이스케이프·75옥텟 폴딩·파일명 치환·1초 revoke | 그대로 |
+| J07 | 정당 | `spec-studio` downloads.ts:11-32 | `rel=noopener`·10초 revoke·`downloadMany` 180ms 간격 | 그대로 |
+| J08 | 정당 | `damon-chat-desk` export.ts·download.ts | 파일명 40자·`fenceFor`·표 셀 `\|` 이스케이프·2초 revoke | 그대로 |
+| J09 | 정당 | `notify-action-hub` site.js:11-70 | isSecureContext·폴백·busy·1.6초 라벨 복원 | 그대로 |
+| J10 | 정당 | `damon-agent-core` ui.html:5405-5418·main.mjs:318-344 | isSecureContext 분기·`.then(done, fallbackCopy)`·실패 시 무표시(단 C10) | 그대로 |
+| J11 | 정당 | `agent-lounge` browserClipboard.ts·join.js | 공용 `copyText` 폴백·join 성공/실패 문구 | 그대로 |
+| J12 | 정당 | `ballroom` http.ts:405-410 | `attachment` + `encodeURIComponent` | 그대로 |
+| J13 | 정당 | `spec-studio` OutputModal.tsx:152-157 | 정적 HTML 미리보기 `sandbox=""` iframe·`referrerPolicy=no-referrer` | 그대로 |
+| J14 | 정당 | `spec-studio` image.ts·EntryGate.tsx | accept+JS MIME/12MB·1600px 리사이즈·`value=''` | 그대로 |
+| F01 | 오탐 | `Classy` face-api.min.js·RTC_Multiconnection.js·RTC_Socket.js | 2019 서드파티 벤더 번들(FileReader·createObjectURL·download= 히트) | — |
+| F02 | 오탐 | `notify-action-hub` dist/index.js | ncc 번들 의존성(코퍼스 제외) | — |
+| F03 | 오탐 | `damon` channel.rs 테스트·`cairn` tests/pr07.rs | multipart Content-Disposition 테스트 픽스처 | — |
+| F04 | 오탐 | `plugin-tools` files.js readText/writeText | Node 파일 헬퍼 — 클립보드 아님 | — |
+| F05 | 오탐 | `spec-studio` test/e2e/w_v1.py | e2e `set_input_files` — 사용자 경계 아님 | — |
+| F06 | 오탐 | `spec-studio` App.tsx:1120-1126 주석 | "image paste" 주석 히트 — 실제 핸들러는 285-298 | — |
+
+**P2 2건을 순서대로 보면 이렇습니다.**
+
+- **C01 — 브라우저 모드 가져오기의 말없는 덮어쓰기.** `spec-studio`는 데몬(`127.0.0.1`)이 있으면 SQLite에 새 프로젝트를 만들지만, 데몬이 없어 브라우저 모드로 떨어지면 `importProject`의 `setProject(bundle.project)`(App.tsx:843)가 화면을 바꾸고 `useEffect`(243-248)가 즉시 `saveProject(project)`로 `spec-studio.project.v1`을 덮어씁니다. 가져오기 직후 되돌리기(`revertable`)도 없습니다. 같은 함수 위 주석이 "the one on screen is never overwritten"이라 약속하는데 브라우저 모드에서만 그 약속이 깨집니다. 반면 `assignment-map`은 같은 상황을 미리보기 + 두 번째 클릭으로 막습니다(§10). 고치는 방법은 간단합니다 — 브라우저 모드에서도 가져오기를 새 슬롯으로 받거나, 최소한 현재 프로젝트가 있을 때 확인 한 번을 받거나, 덮어쓰기 전 스냅샷을 남기기.
+- **C02 — "show"를 눌렀을 뿐인데 비밀이 클립보드로.** `damon-agent-core` `revealPairingKey`는 `device.pairing_key`를 받아 화면 `#pairKeyVal`에 보여 주면서 `navigator.clipboard.writeText(key)`를 조건 없이 부릅니다(ui.html:3779). 이 키는 다음 기기 페어링에 소비되고 로테이션되는 1회용이지만, 클립보드는 앱·키보드·확장이 읽을 수 있는 공유 자원입니다. 게다가 `try { navigator.clipboard.writeText(key); } catch {}`는 `writeText`가 돌려주는 Promise의 거부를 잡지 못해(동기 `try`는 호출만 감쌈) 권한이 거부되면 unhandled rejection이 콘솔에 남습니다. 클립보드 복사는 "복사" 버튼을 따로 두거나, 적어도 `.catch(() => {})`를 붙여야 합니다.
+
+**P3 16건은 세 무리입니다.** ① 드롭존·붙여넣기(C06·C07·C08·C17) — `relatedTarget` 확인 한 줄, `Files` 가드 한 줄, `preventDefault()` 한 줄로 대부분 사라집니다. ② 클립보드 피드백(C04·C09·C10·C11·C12·C13·C18) — `execCommand('copy')` 반환값과 `ok`를 보이게 하면 거짓 성공 3곳·침묵 3곳이 없어지고, 두 곳은 이미 있는 `copyText()`로 합치면 됩니다. ③ 내보내기·업로드 위생(C03·C05·C14·C15·C16) — revoke 지연 통일·첨부 합계 상한·multipart `safe_name`·CSV BOM/수식 중화·아카이브 multer 정리.
+
+## 12. 검증 — EVIDENCE 134/134, CHECK 22/22, 결정성 4종 동일
+
+- **자기검증**: `[EVIDENCE]` **134/134 True** · `[CAND]` **38건**(P1 0 · P2 2 · P3 16 · 정당 14 · 오탐 6) · `[CHECK]` **22/22 True** · 판정 근거 니들 **77/77**. CHECK는 서로 다른 경로로 같은 값을 확인한 항목입니다 — HEAD 핀 30/30, EP 106 대비 이동 1곳, `input type="file"` 7 = 6리포, accept 6+없음 1 = 7, multiple 3, hidden 4, File System Access 0, 드롭존 3 = 3리포, `createObjectURL` 5 = `revokeObjectURL` 5, `.download=` 5 = createObjectURL 5, Content-Disposition 4파일, 클립보드 19파일, `writeText` 14 = 13 + 옵셔널 1, `execCommand("copy")` 9, `readText` 0, `isSecureContext` 3, 표면 파일 40 = 리포별 합 40, 표면 리포 13곳, 판정 합 38, P1 0, P2 2·P3 16·정당 14·오탐 6, 판정 니들 전부 통과.
+- **결정성**: `PYTHONHASHSEED` **0·1·42·12345**로 네 번 돌린 출력의 sha256이 모두 같습니다(`9090c677…`, 185줄·22,813B). 스크립트는 `816줄·54,398B`(sha256 `427edb5f…`)이고, 이 글의 python 블록을 그대로 추출해 돌려도 같은 결과가 나옵니다. `PINNED` 한 곳을 0으로 바꾼 사본은 `exit 2`와 `[ERROR] HEAD 핀 불일치 29/30`으로 멈춥니다.
+- **한계**: ① 정적 분석입니다 — 브라우저에서 실제로 파일을 끌어다 놓거나 클립보드 권한을 거부해 재현하지 않았습니다(C03·C04·C12의 "TypeError/취소 위험"은 코드 경로에서 온 추론). ② 드래그앤드롭 특성(타입 가드·relatedTarget·깜박임)과 "위생 판정"은 코드를 읽은 사람이 분류한 손 표면입니다(자동 카운트는 파일·개수·지연 숫자뿐). ③ `Classy`는 2020년 아카이브(서버 종료)라 판정에 아카이브 표시를 달았습니다. ④ `developjik.dev/src/pages/posts/[...slug].astro`는 블로그 자체 코드라 `content`(227편)와 별개로 `prod` 표면에 포함했습니다. ⑤ `task`·`dist`·`vendor` 번들은 제외했고, 테스트·e2e의 파일 입력 조작은 F03·F05로 뺐습니다. ⑥ 큰 파일 스트리밍·File System Access는 0이라 "없음"으로만 적었습니다.
+
+## 13. 다음에 할 일 — 덮어쓰기 한 번 묻고, `execCommand` 반환값을 보고, 클립보드 비밀은 버튼으로
+
+이 글의 결과로 바로 할 수 있는 일은 다섯 가지입니다.
+
+1. **`spec-studio` 가져오기에 확인 한 번(C01, P2).** 브라우저 모드 `importProject`에서 `project !== null`이면 `assignment-map`처럼 `pending` 미리보기(현재 핀·화면 수 vs 번들 수)를 띄우고 "덮어쓰기"를 한 번 더 받거나, 덮어쓰기 전 현재 번들을 `spec-studio.project.backup.v1`에 남깁니다. 843행 위 주석과 동작을 맞추는 일이기도 합니다.
+2. **`damon-agent-core` 페어링 키 복사 분리(C02, P2).** `revealPairingKey`에서 복사 줄을 떼어 "복사" 버튼으로 옮기고, 남긴다면 `navigator.clipboard.writeText(key).catch(() => {})`로 Promise 거부를 삼킵니다.
+3. **클립보드 피드백을 정직하게(C09·C10·C11·C12·C13·C18).** `developjik.dev`는 `if (document.execCommand('copy'))`의 참일 때만 COPIED로, `damon` `fallbackCopy`는 `if (document.execCommand("copy")) done()`, `agent-ball`은 `try` 성공 여부를 `setCopied`로, `agent-lounge` 폴백 버튼 3곳은 `copyText(...).then(ok => notify(ok ? … : …))`, `assignment-map`은 `try/finally`로 `ta.remove()`, `spec-studio` `DocPanel`·`damon-chat-desk` `Markdown`은 공용 `copyText()`로 합칩니다.
+4. **드롭존 세 줄 수정(C06·C07·C08·C17).** `cairn`·`damon`의 `dragleave`에 `if (!el.contains(e.relatedTarget))` 확인을 넣고, `damon` `dragover`는 `e.dataTransfer.types.includes("Files")`일 때만 class를 붙이고 비이미지는 `errBubble`로 알립니다. `spec-studio` `onDrop`은 Files가 아닐 때 `return`하고, `files` 전체를 도세요. `agent-lounge` `onPaste`는 이미지일 때 `e.preventDefault()`.
+5. **내보내기·업로드 위생(C03·C05·C14·C15·C16).** `spec-studio` `downloadBundle` revoke를 `setTimeout(..., 10_000)`으로(또는 `downloadBlob` 재사용), `damon` 첨부에 합계 상한(예: 4MB base64 기준 3MB)이나 리사이즈를, `channel.rs` `part_headers`에 `f.replace(['\r','\n','"'], "_")`를, `cairn` 감사 CSV를 `utf-8-sig` + 선행문자 중화로, `Classy` 아카이브 `index.js`에 최소한 `limits`·확장자 필터를.
+
+이 생태계의 파일 I/O는 **"그림 두 곳은 두 겹으로 막고, 나머지는 다섯 가지 다른 손버릇으로 처리한다"** 로 요약됩니다 — 파일 선택 7개 중 5개가 이미지·JSON 두 용도로만 쓰이고, 드롭존 3곳은 서로 다른 방식으로 `dragleave`를 처리하며, 클립보드는 19파일 14+9 호출에 헬퍼가 5개인데도 피드백이 거짓·침묵·TypeError로 갈리고, 가져오기는 `assignment-map`(4MB·확인)과 `spec-studio`(확인 없음) 사이에 격차가 있습니다. 비어 있는 것은 세 가지입니다: **드롭존의 타입·깜박임 가드(1/3)**, **클립보드 성공·실패를 같은 말로 알리는 피드백**, 그리고 **브라우저 모드 가져오기의 확인 한 번(C01)**. 셋 다 함수 몇 줄이면 되는 수정이고, 위 다섯 항목을 그대로 하면 P2/P3 18건 전부가 그 자리에서 사라집니다.
+
+---
+
+*태그: 이 글의 태그 5개(UI · UX · 파일 I/O · 웹 플랫폼 · 품질)는 `vercel.json` 리다이렉트 소스 187개(태그 163 + 포스트 24)와 `astro.config.mjs` 태그 리다이렉트 163쌍의 소스와 대소문자까지 대조해 **충돌 0**입니다. `파일 I/O`는 새 태그로 생성됩니다(태그 슬러그 `/tags/파일-I-O`).*
