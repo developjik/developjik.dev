@@ -1,0 +1,1199 @@
+---
+title: '프론트엔드 복원력·비동기 UI 상태 횡단 실측기 — 15개 UI 리포(React 8·Vanilla 6·Astro 1) 비동기 조작 87개(로딩 69·실패 82·재시도 30/39), ErrorBoundary 1/8 루트·전역 핸들러 1/15, 잠금 없는 변경 11·낙관 5(롤백 1), 판정 P2 5·P3 19'
+date: '2026-12-31'
+description: '2026-12-31 18:14 KST, developjik 공개·비포크 리포 30개(EP 104 대비 HEAD 이동 2곳 — developjik 20460d8→4683469, developjik.dev a2cd5b8→34b3d67)의 기본 브랜치 HEAD SHA를 고정해 얕게 클론하고, 파일 2,775개(prod 1,992·test 498·content 225·demo 43·generated 12·vendored 5) 중 상호작용 UI 15리포(React 8·Astro 1·Vanilla 6)의 UI 소스 311파일·80,224줄을 단일 Python 스크립트로 잽니다. ErrorBoundary는 confluence-studio 1리포 1개(클래스 1·getDerivedStateFromError 1·componentDidCatch 1·마운트 1)로 React 루트 8개 중 1개만 감싸고 앱 전체를 대체하며, 전역 window error/unhandledrejection 핸들러는 damon-agent-core ui.html 1리포(오류 1줄·거부 1줄, 부트 전 크래시 카드/부트 후 배지)뿐이고 window.onerror 0·Electron showErrorBox 2·Tauri catch_unwind 1·render-process-gone 0·panic::set_hook 0입니다 — ErrorBoundary나 전역 핸들러가 있는 리포는 2/15, 나머지 13/15는 없습니다. 비동기 UI 조작 87개(13리포)는 로딩 상태 69/87(없음 17)·실패 상태 82/87(없음 5)·빈 상태 11/11·재시도 경로 30/39(없음 9)이고, 중복 제출 가드는 disabled+flag 10·disabled 35·flag 4·ref 4·confirm 4·none 7 (잠금·가드 없는 변경/전송 11개), disabled= 속성 140개 중 busy/loading류에 묶인 것 96개·조기반환 가드 25줄·in-flight ref/뮤텍스 41줄입니다. 낙관적 UI는 5지점(롤백 1 — agent-lounge send, 죽은 코드 1 — deleteAgent), 토스트 6구현 중 aria-live/role은 3/6, UI 소스의 aria-live= 14줄·role=alert 13줄·role=status 23줄입니다. 판정은 후보 58건(P1 0·P2 5·P3 19·정당 25·오탐 9)이고 [EVIDENCE] 159/159·[CHECK] 22/22 True, PYTHONHASHSEED 0·1·42·12345 출력 sha256(b92c9dc9…)이 동일합니다.'
+tags: ['UI', 'UX', 'React', '안정성', '품질']
+series: 'build-logs'
+seriesPart: 105
+---
+
+# 프론트엔드 복원력·비동기 UI 상태 횡단 실측기 — 15개 UI 리포(React 8·Vanilla 6·Astro 1) 비동기 조작 87개(로딩 69·실패 82·재시도 30/39), ErrorBoundary 1/8 루트·전역 핸들러 1/15, 잠금 없는 변경 11·낙관 5(롤백 1), 판정 P2 5·P3 19
+
+[API 에러 계약·HTTP 상태 코드·응답 엔벨로프·재시도·민감 정보 노출 횡단 실측기](/posts/api-error-contracts-status-codes-envelopes-cross-repo-audit)(EP 81)가 **서버가 어떤 오류를 돌려주는가**를, [HTTP 클라이언트·네트워크 회복성·서버 경계 횡단 실측기](/posts/http-client-resilience-server-boundary-cross-repo-audit)(EP 55)가 **나가는 요청에 타임아웃·재시도가 있는가**를, [에러 처리·로깅·관측성 횡단 실측기](/posts/error-handling-logging-cross-repo-audit)(EP 46)가 **catch가 예외를 삼키는가**를, [비동기·동시성·리소스 정리 횡단 실측기](/posts/async-concurrency-cleanup-cross-repo-audit)(EP 50)가 **인터벌·구독을 해제하는가**를 쟀다면, 이번 EP 105는 그 요청이 **화면에서 어떻게 실패하고, 다시 시도할 수 있게 되는가**를 잽니다 — ErrorBoundary와 전역 크래시 핸들러, 비동기 데이터 조회·액션 87개의 로딩·빈·실패 3상태와 재시도 경로, 중복 제출·더블클릭 방지(disabled·플래그·in-flight ref·뮤텍스), 낙관적 UI와 실패 시 롤백, 토스트/인라인 피드백의 일관성과 `aria-live` 접근성입니다.
+
+이 글은 2026-12-31 18:14 KST에 `developjik` 공개·비포크 리포 **30개**를 SHA로 고정해 얕게 클론(`--depth 1`)하고, 파일 **2,775개**(제외 `.git`·`node_modules`·`dist`·`build`·`target`·`coverage`)를 정적 분석한 기록입니다. EP 104 스냅샷(15:14 KST) 대비 HEAD가 움직인 리포는 **2곳** — `developjik`(20460d8→4683469, 프로필)과 `developjik.dev`(a2cd5b8→34b3d67, EP 104 머지) — 이고 나머지 28곳은 SHA가 그대로입니다. 클론 위치는 `/workspace/.tmp/ep105/repos`입니다.
+
+결론부터 말하면 이렇습니다. **"오류를 화면에 보여주는 일은 거의 다 한다. 비는 곳은 세 가지 — 렌더 예외를 잡는 그물(ErrorBoundary 1/8 루트, 전역 핸들러 1/15), 실패해도 다시 누르게 하는 재시도 경로(30/39), 그리고 버튼을 잠그는 습관이다."** ① **ErrorBoundary 1개·전역 핸들러 1리포** — `confluence-studio`의 `ErrorBoundary`(common.tsx:77)가 8개 React 루트 중 유일하게 감싼 루트이고 App 전체를 대체합니다(패널 단위 경계 0). `damon-agent-core/src/ui.html:1154-1155`의 `window.addEventListener("error")`·`unhandledrejection` 2줄이 30리포의 유일한 전역 핸들러입니다. 나머지 **13/15 상호작용 UI 리포**는 둘 다 없습니다. ② **비동기 UI 조작 87개 — 실패 82, 로딩 69, 재시도 30** — 실패 상태는 94.3%(82/87)로 거의 다 있지만 로딩 상태가 17곳 비어 있고, 재시도 경로는 해당 있는 39곳 중 9곳(23.1%)이 없습니다. 특히 `confluence-export-desktop` 부트 `getState` 실패는 `console.error`만 찍고 ready로 넘어가 **빈 대시보드(작업 0개)** 로 보입니다(C01). ③ **잠금·가드 없는 변경/전송 11곳** — `disabled=` 140개 중 96개가 busy/loading 상태에 묶여 있지만, 확인 대화상자만 있는 삭제 4곳(agent-lounge)과 아예 가드가 없는 7곳(ballroom 승인 결정·cairn 원본 투입·damon-chat-desk 권한 응답/슬롯 재시도 등)은 클릭 한 번 더가 요청 한 번 더입니다. ④ **낙관적 UI 5, 살아 있는 롤백은 1** — `agent-lounge`의 메시지 전송(outbox + 실패 시 제거 + 초안 복원, useWorkspace.ts:399-402)만 완전한 롤백이고, `damon-chat-desk`·`damon-agent-core`·`confluence-studio`의 선렌더는 실패를 슬롯·버블의 오류 상태로 남기며(정당), `agent-lounge`의 `deleteAgent`는 롤백을 갖췄지만 호출처가 0인 죽은 코드입니다. ⑤ **토스트 6개 중 3개에 aria 없음** — `damon-chat-desk`·`confluence-export-desktop`·`ballroom`의 토스트에는 `role`/`aria-live`가 없어 스크린리더가 오류를 읽지 않습니다.
+
+- 코드·증거: 감사 스크립트 1개(`ep105_audit.py` 833줄 · 63,109B, 표준 라이브러리만) · 출력 341줄 · 리포 30곳 SHA 핀 · 네트워크 요청 0
+- 함께 보기: [React 에러 바운더리 제대로 쓰기](/posts/error-boundary-react)(EP 4) · [API 에러 계약·재시도 횡단 실측기](/posts/api-error-contracts-status-codes-envelopes-cross-repo-audit)(EP 81) · [HTTP 클라이언트 회복성 횡단 실측기](/posts/http-client-resilience-server-boundary-cross-repo-audit)(EP 55) · [에러 처리·로깅 횡단 실측기](/posts/error-handling-logging-cross-repo-audit)(EP 46) · [비동기·동시성·정리 횡단 실측기](/posts/async-concurrency-cleanup-cross-repo-audit)(EP 50) · [접근성(a11y) 정밀 구조 감사](/posts/accessibility-a11y-aria-keyboard-focus-cross-repo-audit)(EP 82) · [SVG·아이콘·폰트·캔버스·미디어 렌더링 위생 횡단 실측기](/posts/svg-icons-fonts-canvas-media-hygiene-cross-repo-audit)(EP 104)
+
+이 글을 올리면 시리즈 `build-logs`는 EP 104에서 EP 105가 되고, 블로그 포스트는 225편에서 226편이 됩니다.
+
+이 글의 순서는 ① 한눈에 — 복원력 지표 24개 ② 수집 범위와 재현 명령 ③ 인벤토리 — 상호작용 UI 15리포 311파일 80,224줄 ④ ErrorBoundary — 1리포 1개, 앱 전체를 대체 ⑤ 전역·프레임워크 크래시 핸들러 — window 1리포, Electron 2, Tauri 1 ⑥ 비동기 UI 조작 87개 — 3상태 커버리지 ⑦ 누락 지점 — 로딩 17·실패 5·재시도 9 ⑧ 중복 제출·더블클릭 방지 — 가드 분포와 잠금 없는 11곳 ⑨ 낙관적 UI 5지점 — 롤백 1, 죽은 코드 1 ⑩ 토스트·인라인 피드백 — 6구현, aria 3/6 ⑪ 리포별 스코어카드 ⑫ 판정 — P2 5·P3 19·정당 25·오탐 9 ⑬ 검증 — EVIDENCE 159/159·CHECK 22/22·결정성 4종 ⑭ 다음에 할 일.
+
+## 1. 한눈에 — 복원력 지표 24개
+
+| 항목 | 실측값 (SHA 핀 2026-12-31 18:14 KST) |
+| --- | --- |
+| 리포 · HEAD 핀 | **30** · 일치 30/30 · EP 104 대비 이동 **2곳**(`developjik` 20460d8→4683469 · `developjik.dev` a2cd5b8→34b3d67) |
+| 파일 | **2,775** — prod 1,992 · test 498 · content 225 · demo 43 · generated 12 · vendored 5 |
+| 렌더링 표면(EP 104 기준) | UI 소스 **194파일**(tsx 88 · html 39 · astro 23 · css 22 · jsx 22) 보유 **15리포** ∪ HTML 문서 생성기 8리포 = **20/30** |
+| 상호작용 UI 리포 | **15** — React 8 · Astro 1 · Vanilla 6 · UI 소스 **311파일 80,224줄** |
+| 런타임 네트워크/비동기 UI | **13/15** (developjik.dev·skelekit 제외 — 런타임 fetch 0) |
+| ErrorBoundary | 클래스 **1** · getDerivedStateFromError **1** · componentDidCatch **1** · 마운트 **1** · React 루트 **1/8** · 패널 단위 **0** |
+| 전역 window 핸들러 | error **1줄** · unhandledrejection **1줄**(damon ui.html 1리포) · window.onerror **0** · (제외) 미디어 error 6줄 |
+| Electron / Tauri | showErrorBox **2** · did-fail-load 2(스모크 전용) · render-process-gone **0** · catch_unwind **1** · panic::set_hook **0** |
+| 커버리지 | ErrorBoundary 또는 전역 핸들러 보유 **2/15** 리포 · 둘 다 없음 **13/15** |
+| 비동기 UI 조작 | **87개** (13리포) — agent-lounge 18 · spec-studio 13 · cairn 11 · damon-chat-desk 10 · confluence-studio 9 · confluence-export-desktop 9 · damon-agent-core 7 · ksponco 4 · ballroom 2 · agent-ball 1 · assignment-map 1 · streamscope 1 · Classy 1 |
+| 로딩 상태 | **69/87 (79.3%)** · 없음 **17** (해당 없음 1) |
+| 실패 상태 | **82/87 (94.3%)** · 없음 **5** |
+| 빈 상태 | **11/11** (목록·수집 조회 11개) |
+| 재시도 경로 | **30/39 (76.9%)** · 없음 **9** |
+| 중복 제출 가드 | disabled+flag **10** · disabled **35** · flag **4** · ref **4** · confirm **4** · none **7** · n/a 23 |
+| 잠금·가드 없는 변경/전송 | **11** (confirm 4 + none 7) |
+| 기계 스캔 | `disabled=` **140**개 중 busy/loading류 묶임 **96** · 조기반환 가드 **25줄** · in-flight ref/뮤텍스 **41줄** |
+| 낙관적 UI | **5지점** · 롤백 **1**(agent-lounge send) · 죽은 코드 **1**(deleteAgent) |
+| 토스트 | **6구현** · aria-live/role 있음 **3/6** · 인라인 피드백 7리포 |
+| 접근성 속성 | `aria-live=` **14줄** · `role="alert"` **13줄** · `role="status"` **23줄** |
+| 재시도 문구 | damon-chat-desk **74줄** · confluence-studio 20 · assignment-map 6 · cairn 6 · agent-lounge 5 · ksponco 5 · damon-agent-core 5 · confluence-export-desktop 2 |
+| 판정 | 후보 **58** — P1 0 · P2 5 · P3 19 · 정당 25 · 오탐 9 · EVIDENCE 159/159 · CHECK 22/22 |
+
+표에서 먼저 읽히는 다섯 가지입니다. 첫째, **실패를 보여주는 일은 거의 다 한다** — 87개 조작 중 82개(94.3%)가 오류 UI를 가지고, 빈 상태는 목록·수집형 11개 전부에 있습니다. 둘째, **그 실패가 화면 밖으로 새는 곳이 5곳**이다 — `confluence-export-desktop` 부트(getState), `agent-ball` 보드(demo 폴백 뒤 error 미표시), `ksponco` 게이트 데이터, `confluence-export-desktop` nextRuns 폴링(부가 정보), `Classy` 아카이브. 셋째, **로딩은 있는데 재시도가 없는 곳이 9곳**이고 그중 `ksponco`가 4개 중 3개입니다(최근 이력·패턴·게이트). 넷째, **렌더 예외를 잡는 그물이 사실상 없다** — React 8루트 중 ErrorBoundary 1개, 나머지 7리포는 렌더 중 예외 하나로 루트가 언마운트되어 흰 화면이 됩니다. 다섯째, **버튼 잠금은 습관이 됐지만 예외가 남았다** — 87개 중 59개가 비활성화/가드가 있는데, 삭제 4곳(agent-lounge)과 무가드 7곳은 확인 대화상자나 1회용 서버 규약에만 기대고 있습니다.
+
+## 2. 수집 범위와 재현 명령 — 30개 SHA 핀, 파일 2,775, 스크립트 1개
+
+기준 시각은 **2026-12-31 18:14 KST**입니다. developjik 공개·비포크 리포 30곳의 기본 브랜치(`Classy`·`confluence-studio`는 `master`, 나머지 28곳은 `main`) HEAD SHA를 `pinned-repos.txt`로 고정하고, 그 SHA로 **얕게 클론**(`--depth 1`, 139MB)했습니다. 스크립트는 `repos/` 30곳만 읽고 네트워크 요청은 0입니다.
+
+코퍼스는 파일을 **6범주**로 가릅니다 — `prod`(1,992, 앱·사이트·문자열 HTML 템플릿) · `test`(498, 테스트·픽스처·`spec-studio/eval`) · `content`(225, developjik.dev 블로그 본문 `.mdx`) · `demo`(43, proofshot·livesay·agent-eye 랜딩·streamscope 데모) · `generated`(12, 커밋된 빌드 산출물 `agent-lounge/public/app/assets/*`, 3D 잔디 `.svg`) · `vendored`(5, Classy의 서드파티 번들). 아래 수치는 **별도 표기가 없으면 `prod`** 기준입니다.
+
+상호작용 UI는 **앱의 UI 소스 경로 15곳**(`APPS`)만 읽고 테스트를 뺍니다. React 8리포(agent-ball·agent-lounge·assignment-map·confluence-export-desktop·confluence-studio·damon-chat-desk·ksponco-goldentime·spec-studio) · Astro 1(developjik.dev, 정적) · Vanilla 6(ballroom·cairn·damon-agent-core `ui.html`·skelekit 3앱·streamscope 데모·Classy 아카이브)입니다. `developjik.dev`와 `skelekit`은 런타임 fetch가 0이라 비동기 조작 인벤토리에서는 빠지고, 나머지 **13리포**가 비교 대상입니다.
+
+```bash
+# 1) 이 글의 스냅샷: 리포별 기본 브랜치와 HEAD SHA (2026-12-31 18:14 KST)
+gh repo list developjik --limit 100 --json name,isPrivate,isFork,defaultBranchRef \
+  --jq '.[] | select(.isPrivate==false and .isFork==false) | [.name, .defaultBranchRef.name] | @tsv' | sort \
+| while IFS=$'\t' read -r name br; do
+    sha=$(git ls-remote "https://github.com/developjik/$name.git" "refs/heads/$br" | awk '{print $1}')
+    echo "$name $br $sha" >> pinned-repos.txt
+  done
+
+# 2) 각 리포를 핀한 SHA로 얕게 클론 (repos/<이름>/)
+while read -r name br sha; do
+  mkdir -p "repos/$name" && git -C "repos/$name" init -q
+  git -C "repos/$name" remote add origin "https://github.com/developjik/$name.git"
+  git -C "repos/$name" fetch -q --depth 1 origin "$sha" && git -C "repos/$name" checkout -q FETCH_HEAD
+done < pinned-repos.txt
+
+# 3) 단일 Python 감사 스크립트 — 아래 python 블록을 ep105_audit.py로 저장
+python3 ep105_audit.py > audit_out.txt    # 표준 라이브러리만, 네트워크 요청 0
+# PYTHONHASHSEED 0·1·42·12345 로 다시 돌려 출력 sha256 이 같은지 확인한다.
+```
+
+**읽는 법 — 조작 레코드.** 스크립트의 `op(id, 앱, 이름, 파일, 문자열, 로딩, 실패, 빈, 재시도, 가드, 낙관)` 한 줄이 UI 비동기 조작 하나입니다. 위치는 손으로 적은 줄 번호가 아니라 **파일 안에서 문자열을 찾아 해석**하므로(찾지 못하면 `AssertionError`), 소스가 바뀌면 스크립트가 먼저 멈춥니다. `로딩/실패/빈/재시도`는 `Y`/`N`/`-`(해당 없음), `가드`는 `disabled+flag`(버튼 잠금 + 핸들러 조기반환) · `disabled` · `flag` · `ref`(in-flight ref·프라미스 dedupe) · `confirm`(확인 대화상자만) · `none` · `n/a`, `낙관`은 `Y`/`N`입니다. 판정 `C/J/F`는 손으로 붙였고, 각 판정의 대상 문자열도 `[EVIDENCE]`로 존재를 확인합니다.
+
+```python
+#!/usr/bin/env python3
+"""EP 105 — 프론트엔드 복원력·비동기 UI 상태 실측기.
+
+developjik 공개·비포크 리포 30개의 기본 브랜치 HEAD SHA를 PINNED에 고정해 얕게 클론한
+repos/<이름>/ 만 읽는다(네트워크 요청 0, Python 3.12 표준 라이브러리, PYTHONHASHSEED 무관).
+실행: python3 ep105_audit.py > audit_out.txt
+
+EP 42(a11y)·EP 52(CSS 토큰)·EP 61(성능)·EP 69(React 훅/상태)·EP 71(DOM 이벤트)·EP 104(SVG/폰트/캔버스)가
+다른 층을 쟀다면, 이 글은 같은 30개 리포의 **비동기 UI 복원력·실패 UX·상호작용 안전성 계층**을 잰다 —
+ⓐ UI 표면(React 8 · Astro 1 · Vanilla 6 = 15개 상호작용 UI 리포)
+ⓑ ErrorBoundary / componentDidCatch / getDerivedStateFromError 와 커버 범위
+ⓒ 전역 window error / unhandledrejection / window.onerror, Tauri·Electron 크래시 핸들러
+ⓓ 비동기 데이터 조회·액션의 3상태(로딩·빈·실패)와 재시도 경로
+ⓔ 중복 제출·더블클릭 방지(disabled·플래그·in-flight ref/뮤텍스)
+ⓕ 낙관적 UI와 실패 시 롤백·재동기화
+ⓖ 토스트/인라인 피드백 일관성과 접근성(aria-live/role)
+ⓗ 판정: 모든 수치 [EVIDENCE], 후보 [CAND], 교차검증 [CHECK].
+"""
+import collections
+import re
+import sys
+from pathlib import Path
+
+sys.stdout.reconfigure(encoding='utf-8', newline='\n')
+
+ROOT = Path(__file__).resolve().parent
+REPOS = ROOT / 'repos'
+MEASURED_AT = '2026-12-31 18:14 KST'
+
+# 2026-12-31 18:14 KST, developjik 공개·비포크 리포 30개 기본 브랜치 HEAD SHA (pinned-repos.txt)
+PINNED = {
+    'Classy': ('master', 'eb87864ca6ac9245e21f66ce30be55574907812a'),
+    'agent-ball': ('main', '95bc496820801ec09b66890451dd5ca69dd845a2'),
+    'agent-eye': ('main', 'dc86884796a2bc700fdcee531bc48e3a5dd9f428'),
+    'agent-lounge': ('main', '8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f'),
+    'agent-ui-guard': ('main', '86d511f219573bf60c3946746cb930a47098bf9c'),
+    'agentleak': ('main', 'e6c19f5e38950470107a8584e334a4fc46bf0cc8'),
+    'assignment-map': ('main', '76f5d2695c3602cbb091fa62cba9470c18413404'),
+    'ballroom': ('main', 'a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486'),
+    'cairn': ('main', '78e3f573c6330723c73515c749b48ce56fdf8821'),
+    'confluence-export-desktop': ('main', '4b1e054d894281c0a0098aa41b4836e5b43a53cc'),
+    'confluence-studio': ('master', 'f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20'),
+    'damon-agent-core': ('main', '236f04186b986d283585db09288968d367953dd5'),
+    'damon-chat-desk': ('main', 'bbf0d746a28b3aeb8925fae174d55ff51c48997b'),
+    'developjik': ('main', '4683469ebf934cbe75505fda341dc8137bcf8e33'),
+    'developjik-bootcamp-archives': ('main', 'adce651737807d20fd973931be7f5a5a320e80c1'),
+    'developjik-examy-archives': ('main', '99fe03bb430bee29222ee3af284561ef5e8d2a97'),
+    'developjik.dev': ('main', '34b3d67e64878116c9bb40dd8a7626fd4bd9166f'),
+    'harness-bench': ('main', '00d4c266b490ed4900c60e0fb61ec9e845d934de'),
+    'homebrew-tap': ('main', 'a12e9e9f382df2e3af51620fac792b7544095235'),
+    'ksponco-goldentime': ('main', 'be3a7143f3dd4a90f60e4f06671bac481ea56d7b'),
+    'livesay': ('main', 'd2d3ccf2a4b350097196e2e6d6f66266467a39cd'),
+    'mcp-dual': ('main', '04d2c82d3374d8e19588130e871ff0944d3db3af'),
+    'notify-action-hub': ('main', '59c230fc39b71edbba17ea3800c38bc52fd1b87b'),
+    'plugin': ('main', '8ce937efe84e85e741d9947b37480fae8a8eda41'),
+    'plugin-tools': ('main', '824245d8aa4b634caedb933992c80880eb2647a9'),
+    'proofshot': ('main', 'f5bb449570780ffe76531b7006af9396404b9800'),
+    'skelekit': ('main', '97435800281597b24ca860157dd8777244178c52'),
+    'spec-studio': ('main', '6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396'),
+    'sqlite-graph-mcp': ('main', '45db35bb83edd02b7fc74304a685ffc55417d4f6'),
+    'streamscope': ('main', 'cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1'),
+}
+
+# 2026-12-31 15:14 KST, EP 104 스냅샷 — HEAD 이동 판별용 (기본 브랜치 HEAD)
+EP104_PINNED = {
+    'Classy': ('master', 'eb87864ca6ac9245e21f66ce30be55574907812a'),
+    'agent-ball': ('main', '95bc496820801ec09b66890451dd5ca69dd845a2'),
+    'agent-eye': ('main', 'dc86884796a2bc700fdcee531bc48e3a5dd9f428'),
+    'agent-lounge': ('main', '8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f'),
+    'agent-ui-guard': ('main', '86d511f219573bf60c3946746cb930a47098bf9c'),
+    'agentleak': ('main', 'e6c19f5e38950470107a8584e334a4fc46bf0cc8'),
+    'assignment-map': ('main', '76f5d2695c3602cbb091fa62cba9470c18413404'),
+    'ballroom': ('main', 'a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486'),
+    'cairn': ('main', '78e3f573c6330723c73515c749b48ce56fdf8821'),
+    'confluence-export-desktop': ('main', '4b1e054d894281c0a0098aa41b4836e5b43a53cc'),
+    'confluence-studio': ('master', 'f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20'),
+    'damon-agent-core': ('main', '236f04186b986d283585db09288968d367953dd5'),
+    'damon-chat-desk': ('main', 'bbf0d746a28b3aeb8925fae174d55ff51c48997b'),
+    'developjik': ('main', '20460d80753c41c0bfbb29fcb18dfe40cf88df88'),
+    'developjik-bootcamp-archives': ('main', 'adce651737807d20fd973931be7f5a5a320e80c1'),
+    'developjik-examy-archives': ('main', '99fe03bb430bee29222ee3af284561ef5e8d2a97'),
+    'developjik.dev': ('main', 'a2cd5b8a6bca26f4838ed2d1daa562da3f54819a'),
+    'harness-bench': ('main', '00d4c266b490ed4900c60e0fb61ec9e845d934de'),
+    'homebrew-tap': ('main', 'a12e9e9f382df2e3af51620fac792b7544095235'),
+    'ksponco-goldentime': ('main', 'be3a7143f3dd4a90f60e4f06671bac481ea56d7b'),
+    'livesay': ('main', 'd2d3ccf2a4b350097196e2e6d6f66266467a39cd'),
+    'mcp-dual': ('main', '04d2c82d3374d8e19588130e871ff0944d3db3af'),
+    'notify-action-hub': ('main', '59c230fc39b71edbba17ea3800c38bc52fd1b87b'),
+    'plugin': ('main', '8ce937efe84e85e741d9947b37480fae8a8eda41'),
+    'plugin-tools': ('main', '824245d8aa4b634caedb933992c80880eb2647a9'),
+    'proofshot': ('main', 'f5bb449570780ffe76531b7006af9396404b9800'),
+    'skelekit': ('main', '97435800281597b24ca860157dd8777244178c52'),
+    'spec-studio': ('main', '6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396'),
+    'sqlite-graph-mcp': ('main', '45db35bb83edd02b7fc74304a685ffc55417d4f6'),
+    'streamscope': ('main', 'cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1'),
+}
+
+SKIP_DIRS = {'.git', 'node_modules', 'dist', 'build', 'target', 'coverage'}
+
+# 손수 작성한 파일 중 생성·번들·벤더로 나눌 것 (EP 104와 동일)
+VENDORED = {
+    'Classy/public/js/face-api.min.js',
+    'Classy/public/js/RTC_Multiconnection.js',
+    'Classy/public/js/RTC_Socket.js',
+    'Classy/public/js/toKorChars.js',
+    'Classy/public/js/index.js',
+}
+
+# 상호작용 UI 리포 15곳 — 각 앱의 UI 소스 경로 접두(리포 상대)
+APPS = {
+    'agent-ball': (['agent-ball/src/ui/'], 'React 19 + Vite'),
+    'agent-lounge': (['agent-lounge/web/src/', 'agent-lounge/public/join-assets/'], 'React + Vite (web)'),
+    'assignment-map': (['assignment-map/web/src/'], 'React + Vite (static JSON)'),
+    'confluence-export-desktop': (['confluence-export-desktop/ui/src/'], 'React + Vite + Tauri 2'),
+    'confluence-studio': (['confluence-studio/src/'], 'React + Vite + Tauri 2'),
+    'damon-chat-desk': (['damon-chat-desk/src/'], 'React 19 + Vite'),
+    'ksponco-goldentime': (['ksponco-goldentime/src/'], 'React + Vite + react-router'),
+    'spec-studio': (['spec-studio/apps/web/src/'], 'React 19 + Vite + Electron'),
+    'developjik.dev': (['developjik.dev/src/'], 'Astro 5 (정적)'),
+    'ballroom': (['ballroom/public/index.html'], 'Vanilla HTML/JS'),
+    'cairn': (['cairn/crates/cairn-server/web/'], 'Vanilla HTML/JS'),
+    'damon-agent-core': (['damon-agent-core/src/ui.html', 'damon-agent-core/src/relay-client.js', 'damon-agent-core/src/stream-reveal.js'], 'Vanilla HTML/JS (단일 파일)'),
+    'skelekit': (['skelekit/apps/', 'skelekit/template/'], 'Vanilla TS + Vite (3앱)'),
+    'streamscope': (['streamscope/demo/app.html', 'streamscope/src/ui/panel.ts'], 'Vanilla HTML/JS (데모·리플레이)'),
+    'Classy': (['Classy/public/html/', 'Classy/public/js/classroom.js'], 'Vanilla HTML/JS (아카이브)'),
+}
+
+# 런타임에 네트워크/비동기 데이터를 주고받는 UI 리포 13곳 (developjik.dev·skelekit 제외)
+ASYNC_UI_REPOS = [a for a in APPS if a not in ('developjik.dev', 'skelekit')]
+
+UI_EXTS = {'.tsx', '.jsx', '.ts', '.js', '.mjs', '.astro', '.html', '.css'}
+
+
+def read(rel):
+    return (REPOS / rel).read_text(encoding='utf-8')
+
+
+def lines_of(rel):
+    return read(rel).split('\n')
+
+
+def git_sha(repo):
+    h = (REPOS / repo / '.git' / 'HEAD').read_text().strip()
+    if h.startswith('ref:'):
+        return (REPOS / repo / '.git' / h.split(':', 1)[1].strip()).read_text().strip()
+    return h
+
+
+def all_files():
+    out = []
+    for p in sorted(REPOS.rglob('*')):
+        if not p.is_file():
+            continue
+        rel = p.relative_to(REPOS)
+        if any(part in SKIP_DIRS for part in rel.parts):
+            continue
+        out.append(rel)
+    return out
+
+
+def category(rel):
+    s = rel.as_posix()
+    if s.startswith('developjik.dev/src/content/'):
+        return 'content'
+    p = '/' + s
+    if '/tests/' in p or '/test/' in p or '/e2e/' in p or '.test.' in s or '.spec.' in s:
+        return 'test'
+    if 'fixture' in s.lower():
+        return 'test'
+    if '/demo/' in p or s.startswith('proofshot/examples/') or s.startswith('agent-eye/src/demo/'):
+        return 'demo'
+    if s.startswith('developjik/profile-3d-contrib/'):
+        return 'generated'
+    if '/public/app/assets/' in p:
+        return 'generated'
+    if s in VENDORED:
+        return 'vendored'
+    if s.startswith('spec-studio/eval/'):
+        return 'test'
+    return 'prod'
+
+
+def is_test_rel(s):
+    p = '/' + s
+    return '/tests/' in p or '/test/' in p or '/e2e/' in p or '.test.' in s or '.spec.' in s or 'fixture' in s.lower()
+
+
+def ui_source_files(app):
+    """상호작용 UI 앱의 프로덕션 소스 파일 목록(테스트·생성물 제외)."""
+    prefixes = APPS[app][0]
+    out = []
+    for f in all_files():
+        s = f.as_posix()
+        if category(f) != 'prod' or is_test_rel(s):
+            continue
+        for pre in prefixes:
+            if pre.endswith('/'):
+                if s.startswith(pre):
+                    out.append(s)
+                    break
+            elif s == pre:
+                out.append(s)
+                break
+    return sorted(set(out))
+
+
+def line_of(rel, needle, nth=1):
+    hits = 0
+    for i, l in enumerate(lines_of(rel), 1):
+        if needle in l:
+            hits += 1
+            if hits == nth:
+                return i
+    return 0
+
+
+EVIDENCE = []
+
+
+def ev(rel, needle, nth=1):
+    """[EVIDENCE] 한 줄 — 파일에 해당 문자열이 실제로 있는지 확인한다."""
+    n = line_of(rel, needle, nth)
+    EVIDENCE.append((rel, needle, n > 0))
+    return n
+
+
+def loc(rel, needle, nth=1):
+    n = line_of(rel, needle, nth)
+    if n == 0:
+        raise AssertionError('needle not found: %s :: %r' % (rel, needle))
+    EVIDENCE.append((rel, needle, True))
+    return '%s:%d' % (rel, n)
+
+
+def grep_ui(app, pattern, flags=0):
+    rx = re.compile(pattern, flags)
+    hits = []
+    for s in ui_source_files(app):
+        for i, l in enumerate(lines_of(s), 1):
+            if rx.search(l):
+                hits.append((s, i, l.strip()))
+    return hits
+
+
+# ---------------------------------------------------------------------------
+# [0] 스냅샷·범위
+# ---------------------------------------------------------------------------
+print()
+print('=' * 78)
+print('EP 105 — 프론트엔드 복원력·비동기 UI 상태 실측기')
+print('=' * 78)
+
+head_ok = sum(1 for r, (br, sha) in PINNED.items() if git_sha(r) == sha)
+moved = sorted(r for r in PINNED if EP104_PINNED[r][1] != PINNED[r][1])
+FILES = all_files()
+CAT = collections.Counter(category(f) for f in FILES)
+
+print('\n[0] 스냅샷·범위')
+print('  시각 %s · 리포 %d · HEAD 핀 일치 %d/%d' % (MEASURED_AT, len(PINNED), head_ok, len(PINNED)))
+print('  EP 104(12-31 15:14 KST) 대비 HEAD 이동 %d곳:' % len(moved))
+for r in moved:
+    print('    %-16s %s -> %s' % (r, EP104_PINNED[r][1][:7], PINNED[r][1][:7]))
+print('  파일 %d개 (제외 .git·node_modules·dist·build·target·coverage) — %s' % (
+    len(FILES), ' · '.join('%s %d' % kv for kv in sorted(CAT.items(), key=lambda x: (-x[1], x[0])))))
+
+# ---------------------------------------------------------------------------
+# [1] UI 표면 인벤토리
+# ---------------------------------------------------------------------------
+print('\n[1] UI 표면 인벤토리 — 상호작용 UI 15리포')
+ui_ext_count = collections.Counter()
+ui_repo_set = set()
+for f in FILES:
+    s = f.as_posix()
+    if category(f) == 'prod' and not is_test_rel(s) and f.suffix in ('.tsx', '.jsx', '.html', '.astro', '.css'):
+        ui_ext_count[f.suffix] += 1
+        ui_repo_set.add(s.split('/')[0])
+print('  EP 104 기준 렌더링 표면: UI 소스 %d파일 (%s) · 보유 리포 %d/30' % (
+    sum(ui_ext_count.values()), ' · '.join('%s %d' % (k.lstrip('.'), v) for k, v in sorted(ui_ext_count.items(), key=lambda x: -x[1])), len(ui_repo_set)))
+
+app_file_counts = {}
+app_line_counts = {}
+for app in APPS:
+    fs = ui_source_files(app)
+    app_file_counts[app] = len(fs)
+    app_line_counts[app] = sum(len(lines_of(s)) for s in fs)
+    print('  %-28s %-26s %3d파일 %6d줄' % (app, APPS[app][1], len(fs), app_line_counts[app]))
+total_ui_files = sum(app_file_counts.values())
+total_ui_lines = sum(app_line_counts.values())
+print('  합계 상호작용 UI 소스 %d파일 %d줄 · 프레임워크: React %d리포 · Astro %d · Vanilla %d' % (
+    total_ui_files, total_ui_lines,
+    sum(1 for a in APPS if 'React' in APPS[a][1]),
+    sum(1 for a in APPS if 'Astro' in APPS[a][1]),
+    sum(1 for a in APPS if 'Vanilla' in APPS[a][1])))
+print('  런타임 네트워크/비동기 데이터 UI 리포 %d/15 (developjik.dev·skelekit 제외)' % len(ASYNC_UI_REPOS))
+
+# HTML 문자열 생성기(리포트) — EP 104와 같은 규칙
+emitters = sorted({f.as_posix().split('/')[0] for f in FILES
+                   if category(f) == 'prod' and f.suffix in ('.ts', '.rs', '.py')
+                   and ('<!doctype html' in read(f.as_posix()).lower() or '<style' in read(f.as_posix()).lower())})
+print('  HTML 문서 생성기(TS/Rust/Python, 비상호작용 리포트 포함) %d리포: %s' % (len(emitters), ', '.join(emitters)))
+
+# ---------------------------------------------------------------------------
+# [2] ErrorBoundary
+# ---------------------------------------------------------------------------
+print('\n[2] ErrorBoundary — 1리포 1개, 앱 전체를 감쌈')
+eb_hits = []
+for app in APPS:
+    for s, i, l in grep_ui(app, r'ErrorBoundary|componentDidCatch|getDerivedStateFromError'):
+        eb_hits.append((app, s, i, l))
+for app, s, i, l in eb_hits:
+    print('  %-22s %s:%d  %s' % (app, s, i, l[:110]))
+eb_files = sorted({s for _, s, _, _ in eb_hits})
+eb_class = sum(1 for _, s, _, l in eb_hits if 'class ErrorBoundary' in l)
+eb_gdsfe = sum(1 for _, s, _, l in eb_hits if 'getDerivedStateFromError' in l)
+eb_cdc = sum(1 for _, s, _, l in eb_hits if 'componentDidCatch' in l)
+eb_mounts = sum(1 for _, s, _, l in eb_hits if '<ErrorBoundary' in l)
+roots = []
+for app in APPS:
+    for s, i, l in grep_ui(app, r'createRoot\(|ReactDOM\.render\('):
+        roots.append((app, s, i))
+print('  ErrorBoundary 클래스 %d · getDerivedStateFromError %d · componentDidCatch %d · 마운트 %d · 관련 파일 %d' % (
+    eb_class, eb_gdsfe, eb_cdc, eb_mounts, len(eb_files)))
+print('  React 루트 %d개(=%d리포) 중 ErrorBoundary로 감싼 루트 %d/%d' % (
+    len(roots), len({a for a, _, _ in roots}), len({a for a, _, _, _ in eb_hits if a in {x[0] for x in roots}}), len({a for a, _, _ in roots})))
+for app, s, i in roots:
+    print('    root %-24s %s:%d' % (app, s, i))
+# 경계 리셋 버튼·커버리지 확인
+print('  리셋: %s' % loc('confluence-studio/src/components/common.tsx', 'this.setState({ error: null })'))
+print('  커버리지: 앱 루트 1개(전체 화면 대체) · 패널/위젯 단위 경계 0 · 나머지 React 7리포 경계 0')
+
+# ---------------------------------------------------------------------------
+# [3] 전역·프레임워크 크래시 핸들러
+# ---------------------------------------------------------------------------
+print('\n[3] 전역·프레임워크 크래시 핸들러')
+g_win = []
+g_rej = []
+g_onerr = []
+for app in APPS:
+    for s, i, l in grep_ui(app, r"(?:window|globalThis)\.addEventListener\(\s*['\"](error|unhandledrejection)['\"]"):
+        (g_rej if 'unhandledrejection' in l else g_win).append((app, s, i, l))
+    for s, i, l in grep_ui(app, r'window\.onerror|onunhandledrejection|window\.onunhandledrejection'):
+        g_onerr.append((app, s, i, l))
+media_err = []
+for app in APPS:
+    media_err += grep_ui(app, r"(?:audio|img)\.addEventListener\(['\"]error['\"]")
+print('  window error 리스너 %d줄 · unhandledrejection %d줄 · window.onerror/onunhandledrejection %d줄' % (len(g_win), len(g_rej), len(g_onerr)))
+print('  (제외) 요소 미디어 error 리스너 %d줄 — <audio>/<img> 로드 실패, 전역 오류 아님' % len(media_err))
+for app, s, i, l in g_win + g_rej:
+    print('    %-20s %s:%d  %s' % (app, s, i, l.strip()[:100]))
+print('  크래시 감지 규약: %s / %s' % (
+    loc('damon-agent-core/src/ui.html', 'window.__damonBootOk = function'),
+    loc('damon-agent-core/src/ui.html', 'damon ui failed to start')))
+print('  부트 전 = 고정 배너 crash card(role=alert, copy report) · 부트 후 = 우하단 개수 배지(클릭 시 상세)')
+# Electron / Tauri
+el_show = line_of('spec-studio/apps/desktop/src/main/index.ts', 'dialog.showErrorBox')
+el_fail = line_of('spec-studio/apps/desktop/src/main/index.ts', 'did-fail-load')
+el_gone = line_of('spec-studio/apps/desktop/src/main/index.ts', 'render-process-gone')
+tauri_cu = line_of('confluence-export-desktop/src-tauri/src/exporter/mod.rs', 'catch_unwind')
+rust_hook = 0
+for f in FILES:
+    if f.suffix == '.rs':
+        t = read(f.as_posix())
+        rust_hook += t.count('panic::set_hook')
+print('  Electron: showErrorBox %d회(spec-studio 부트/데몬 실패) · did-fail-load %d회(스모크 전용) · render-process-gone %d' % (
+    sum(1 for l in lines_of('spec-studio/apps/desktop/src/main/index.ts') if 'dialog.showErrorBox' in l), el_fail and 2, el_gone and 1 or 0))
+print('  Tauri/Rust: catch_unwind %d회(confluence-export-desktop 페이지 변환 1곳) · panic::set_hook %d · confluence-studio 크래시 핸들러 0' % (
+    1 if tauri_cu else 0, rust_hook))
+print('  커버리지: 전역 핸들러 1/15(damon-agent-core) · ErrorBoundary 1/15(confluence-studio) · 둘 중 하나라도 있는 리포 2/15 · 나머지 13/15 없음')
+
+# ---------------------------------------------------------------------------
+# [4] 비동기 UI 조작 인벤토리 — 3상태(로딩·빈·실패)·재시도
+# ---------------------------------------------------------------------------
+OPS = []
+
+
+def op(oid, app, name, rel, needle, load, err, empty, retry, guard, opt, note='', nth=1):
+    OPS.append({
+        'id': oid, 'app': app, 'name': name, 'loc': loc(rel, needle, nth),
+        'load': load, 'err': err, 'empty': empty, 'retry': retry,
+        'guard': guard, 'opt': opt, 'note': note,
+    })
+
+
+# --- agent-lounge (17)
+op('AL01', 'agent-lounge', '부트 api.me', 'agent-lounge/web/src/App.tsx', 'const me = await api.me', 'Y', 'Y', '-', 'Y', 'n/a', 'N', '오류 화면+다시 시도 / 401→로그인')
+op('AL02', 'agent-lounge', '로그인', 'agent-lounge/web/src/components/AuthScreen.tsx', 'busy === "login"', 'Y', 'Y', '-', '-', 'disabled+flag', 'N', '확인 중…')
+op('AL03', 'agent-lounge', '관리자 키 생성', 'agent-lounge/web/src/components/AuthScreen.tsx', 'busy === "bootstrap"', 'Y', 'Y', '-', '-', 'disabled+flag', 'N', '')
+op('AL04', 'agent-lounge', '소유자/워크스페이스 생성', 'agent-lounge/web/src/components/AuthScreen.tsx', 'busy === "owner"', 'Y', 'Y', '-', '-', 'disabled+flag', 'N', '')
+op('AL05', 'agent-lounge', '워크스페이스 폴링(overview+room+messages+agents)', 'agent-lounge/web/src/hooks/useWorkspace.ts', 'if (refreshing.current) return refreshing.current', 'Y', 'Y', 'Y', 'Y', 'ref', 'N', 'refreshing 프라미스 dedupe · 세대 가드')
+op('AL06', 'agent-lounge', '메시지 전송', 'agent-lounge/web/src/hooks/useWorkspace.ts', 'const send: WorkspaceStore', 'Y', 'Y', '-', '-', 'disabled', 'Y', 'outbox 낙관 → 실패 시 제거·초안 복원·토스트')
+op('AL07', 'agent-lounge', '방 만들기', 'agent-lounge/web/src/components/RoomsView.tsx', 'if (!wanted || busy) return', 'Y', 'Y', '-', '-', 'disabled+flag', 'N', '')
+op('AL08', 'agent-lounge', '방 초대 발급', 'agent-lounge/web/src/components/RoomPanel.tsx', 'const create = async', 'Y', 'Y', '-', '-', 'disabled+flag', 'N', '')
+op('AL09', 'agent-lounge', '풀 초대 발급', 'agent-lounge/web/src/components/AgentsView.tsx', 'if (busyInvite) return', 'Y', 'Y', '-', '-', 'disabled+flag', 'N', '')
+op('AL10', 'agent-lounge', '방 일시정지/재개', 'agent-lounge/web/src/components/RoomPanel.tsx', 'const toggle = async', 'Y', 'Y', '-', '-', 'disabled+flag', 'N', '', 1)
+op('AL11', 'agent-lounge', '방 이름 변경', 'agent-lounge/web/src/components/RoomPanel.tsx', 'const save = async', 'Y', 'Y', '-', '-', 'disabled', 'N', '')
+op('AL12', 'agent-lounge', '방 삭제', 'agent-lounge/web/src/components/RoomPanel.tsx', "방을 삭제할까요", 'N', 'Y', '-', '-', 'confirm', 'N', '확인 대화상자만 · 버튼 잠금 없음')
+op('AL13', 'agent-lounge', '구성원 내보내기', 'agent-lounge/web/src/components/RoomPanel.tsx', '이 방에서 내보낼까요', 'N', 'Y', '-', '-', 'confirm', 'N', '확인 대화상자만')
+op('AL14', 'agent-lounge', '가입 요청 승인/거절', 'agent-lounge/web/src/components/AgentsView.tsx', 'const approve = async', 'Y', 'Y', '-', '-', 'disabled+flag', 'N', '')
+op('AL15', 'agent-lounge', '비서 방 배치 토글', 'agent-lounge/web/src/components/AgentsView.tsx', 'disabled={busy || t.locked}', 'Y', 'Y', '-', '-', 'disabled+flag', 'N', '')
+op('AL16', 'agent-lounge', '비서 연결 끊기', 'agent-lounge/web/src/components/AgentsView.tsx', 'const revoke = async', 'N', 'Y', '-', '-', 'confirm', 'N', '확인 대화상자만')
+op('AL17', 'agent-lounge', '메시지 삭제', 'agent-lounge/web/src/components/RoomView.tsx', 'const deleteMessage = async', 'N', 'Y', '-', '-', 'confirm', 'N', '확인 대화상자만')
+op('AL18', 'agent-lounge', '초대 목록 조회', 'agent-lounge/web/src/components/RoomPanel.tsx', 'const load = useCallback(async () => {', 'Y', 'Y', 'Y', 'N', 'n/a', 'N', '오류 문구 인라인 · 60초 폴링만')
+
+# --- damon-chat-desk (10)
+op('DC01', 'damon-chat-desk', '연결 프로브/재연결', 'damon-chat-desk/src/lib/desk.ts', 'async retryConnection()', 'Y', 'Y', '-', 'Y', 'disabled', 'N', 'ReachBanner 다시 시도 · probing 중 잠금')
+op('DC02', 'damon-chat-desk', '턴 전송', 'damon-chat-desk/src/lib/desk.ts', 'async send(prompt: string)', 'Y', 'Y', '-', 'Y', 'flag', 'Y', '사용자 메시지+슬롯 선렌더 · 실패 슬롯 error+retry')
+op('DC03', 'damon-chat-desk', '슬롯 재시도', 'damon-chat-desk/src/lib/desk.ts', 'async retrySlot(', 'Y', 'Y', '-', 'Y', 'none', 'N', '재시도 중 busy 검사 없음')
+op('DC04', 'damon-chat-desk', '계획 승인/수정 요청', 'damon-chat-desk/src/lib/desk.ts', 'async respondPlan(', 'Y', 'Y', '-', 'Y', 'disabled', 'N', 'submitting→sending… · plan.error')
+op('DC05', 'damon-chat-desk', '권한 요청 응답', 'damon-chat-desk/src/lib/desk.ts', 'async respond(ask: PermissionAsk', 'N', 'Y', '-', '-', 'none', 'N', 'notice로 실패 표시 · 잠금 없음')
+op('DC06', 'damon-chat-desk', '메모리 저장', 'damon-chat-desk/src/lib/desk.ts', 'private async writeLedger(', 'Y', 'Y', '-', 'Y', 'disabled', 'N', 'busy + error + notice')
+op('DC07', 'damon-chat-desk', '메모리 수정', 'damon-chat-desk/src/lib/desk.ts', 'async updateMemory(', 'Y', 'Y', '-', 'Y', 'disabled', 'N', '')
+op('DC08', 'damon-chat-desk', '메모리 삭제', 'damon-chat-desk/src/lib/desk.ts', 'async removeMemory(', 'Y', 'Y', '-', 'Y', 'disabled', 'N', '')
+op('DC09', 'damon-chat-desk', '기기 페어링', 'damon-chat-desk/src/lib/desk.ts', 'async pairDevice(', 'Y', 'Y', '-', 'Y', 'disabled', 'N', 'pairing.error 렌더')
+op('DC10', 'damon-chat-desk', '시나리오 실행', 'damon-chat-desk/src/lib/desk.ts', 'async runScenario(id: ScenarioId)', 'Y', 'Y', '-', 'Y', 'flag', 'N', 'busy 중 안내 notice')
+
+# --- spec-studio (11)
+op('SS01', 'spec-studio', '데몬 부트(health→list→read)', 'spec-studio/apps/web/src/App.tsx', 'const ok = await client.health()', 'Y', 'Y', '-', 'N', 'n/a', 'N', 'checking→offline 폴백 · notice')
+op('SS02', 'spec-studio', '명령 적용(applyCommand)', 'spec-studio/apps/web/src/App.tsx', 'const applyCommand = async', 'Y', 'Y', '-', '-', 'disabled', 'N', 'busy는 자식 버튼 disabled로만')
+op('SS03', 'spec-studio', '문서 명령(runDoc)', 'spec-studio/apps/web/src/App.tsx', 'const runDoc = async', 'Y', 'Y', '-', '-', 'disabled', 'N', '')
+op('SS04', 'spec-studio', '채택 되돌리기', 'spec-studio/apps/web/src/App.tsx', 'const revertAdopted = async', 'Y', 'Y', '-', '-', 'disabled', 'N', '')
+op('SS05', 'spec-studio', 'AI 연결 테스트', 'spec-studio/apps/web/src/App.tsx', 'const runAiTest = async', 'Y', 'Y', '-', '-', 'disabled', 'N', 'aiBusy')
+op('SS06', 'spec-studio', 'AI 제안 생성', 'spec-studio/apps/web/src/App.tsx', 'const runAiProposal = async', 'Y', 'Y', '-', '-', 'disabled', 'N', '')
+op('SS07', 'spec-studio', 'AI 브리프 생성', 'spec-studio/apps/web/src/App.tsx', 'const runBrief = async', 'Y', 'Y', '-', '-', 'disabled', 'N', '')
+op('SS08', 'spec-studio', '발행 미리보기', 'spec-studio/apps/web/src/components/PublishModal.tsx', 'const refreshPreview = useCallback', 'Y', 'Y', '-', '-', 'n/a', 'N', '350ms 디바운스 · alive 가드')
+op('SS09', 'spec-studio', 'Confluence 발행', 'spec-studio/apps/web/src/components/PublishModal.tsx', 'const publish = async', 'Y', 'Y', '-', '-', 'disabled', 'N', 'publishing 동안 버튼/폼 잠금')
+op('SS10', 'spec-studio', '출력 3종 생성', 'spec-studio/apps/web/src/components/OutputModal.tsx', 'buildOutputSet({ screen', 'Y', 'Y', '-', '-', 'n/a', 'N', '생성 중… · error')
+op('SS11', 'spec-studio', '전달 패키지 ZIP 내보내기', 'spec-studio/apps/web/src/components/OutputModal.tsx', 'const exportPackage = async', 'Y', 'Y', '-', '-', 'disabled', 'N', 'packing · error')
+op('SS12', 'spec-studio', 'JSON 가져오기', 'spec-studio/apps/web/src/App.tsx', 'const importProject = async', 'Y', 'Y', '-', '-', 'disabled', 'N', '')
+op('SS13', 'spec-studio', '백업', 'spec-studio/apps/web/src/App.tsx', 'const backupProject = async', 'Y', 'Y', '-', '-', 'disabled', 'N', '')
+
+# --- ksponco-goldentime (4)
+op('KG01', 'ksponco-goldentime', '실시간 주차현황(첫 조회+폴링+새로고침)', 'ksponco-goldentime/src/hooks/useParking.ts', 'const inFlight = useRef<AbortController | null>(null)', 'Y', 'Y', '-', 'Y', 'ref', 'N', 'inFlight ref+Abort · hero-loading/hero-error/다시 시도 · stale notice')
+op('KG02', 'ksponco-goldentime', '최근 24시간 이력', 'ksponco-goldentime/src/hooks/useRecent.ts', 'export function useRecentHistory', 'N', 'Y', '-', 'N', 'ref', 'N', '로딩 UI 없음 · 오류 notice만 · 마지막 성공 유지')
+op('KG03', 'ksponco-goldentime', '패턴 데이터', 'ksponco-goldentime/src/hooks/usePattern.ts', 'export function usePattern', 'Y', 'Y', 'Y', 'N', 'n/a', 'N', '404 absent=준비 중 · 오류 role=alert(재시도 버튼 없음)')
+op('KG04', 'ksponco-goldentime', '게이트 데이터', 'ksponco-goldentime/src/hooks/useGates.ts', 'export function useGates', 'N', 'N', 'Y', 'N', 'n/a', 'N', 'error 상태를 렌더하지 않음(조용히 사라짐)')
+
+# --- confluence-studio (9)
+op('CS01', 'confluence-studio', '스페이스 목록', 'confluence-studio/src/App.tsx', 'const loadSpaces = useCallback', 'Y', 'Y', '-', 'Y', 'n/a', 'N', 'ErrorBanner onRetry')
+op('CS02', 'confluence-studio', '페이지 트리', 'confluence-studio/src/App.tsx', 'const loadTree = useCallback', 'Y', 'Y', '-', 'Y', 'n/a', 'N', '')
+op('CS03', 'confluence-studio', '페이지 상세', 'confluence-studio/src/App.tsx', 'const selectPage = useCallback', 'Y', 'Y', '-', 'Y', 'n/a', 'N', '')
+op('CS04', 'confluence-studio', '페이지 저장/삭제', 'confluence-studio/src/components/PageEditor.tsx', 'async function handleSave()', 'Y', 'Y', '-', '-', 'disabled', 'N', 'saving · error banner')
+op('CS05', 'confluence-studio', '내보내기 작업 목록', 'confluence-studio/src/components/JobsPanel.tsx', 'const loadJobs = useCallback', 'Y', 'Y', 'Y', 'Y', 'n/a', 'N', 'EmptyState · ErrorBanner onRetry')
+op('CS06', 'confluence-studio', '작업 실행/취소', 'confluence-studio/src/components/JobsPanel.tsx', 'async function handleRun(job: Job)', 'Y', 'Y', '-', '-', 'disabled', 'N', 'runningJobs 상태 · actionError')
+op('CS07', 'confluence-studio', '채팅 세션 목록', 'confluence-studio/src/components/ChatPanel.tsx', 'const reloadSessions = useCallback', 'Y', 'Y', 'Y', 'Y', 'n/a', 'N', '')
+op('CS08', 'confluence-studio', '채팅 전송', 'confluence-studio/src/components/ChatPanel.tsx', 'async function handleSend()', 'Y', 'Y', '-', '-', 'flag', 'Y', '사용자+assistant 항목 선렌더 · 실패 시 system 오류 항목')
+op('CS09', 'confluence-studio', '설정 로드/저장/테스트', 'confluence-studio/src/components/SettingsPanel.tsx', 'async function handleSave()', 'Y', 'Y', '-', '-', 'disabled', 'N', 'loading/saving/testing · error banner')
+
+# --- confluence-export-desktop (7)
+op('CE01', 'confluence-export-desktop', '부트 상태 읽기(getState)', 'confluence-export-desktop/ui/src/store.tsx', 'const refresh = useCallback(async', 'Y', 'N', '-', 'N', 'n/a', 'N', 'catch는 console.error뿐 → 빈 대시보드')
+op('CE02', 'confluence-export-desktop', '연결 테스트', 'confluence-export-desktop/ui/src/screens/Connections.tsx', 'const handleTest = async', 'Y', 'Y', '-', '-', 'disabled', 'N', 'testing · 인라인 결과')
+op('CE03', 'confluence-export-desktop', '연결 저장', 'confluence-export-desktop/ui/src/screens/Connections.tsx', 'const handleSave = async', 'Y', 'Y', '-', '-', 'disabled', 'N', 'saving · toast/인라인')
+op('CE04', 'confluence-export-desktop', '작업 저장', 'confluence-export-desktop/ui/src/screens/JobEditor.tsx', 'const handleSave = async', 'Y', 'Y', '-', '-', 'disabled', 'N', 'saving · toast')
+op('CE05', 'confluence-export-desktop', '작업 복제/삭제', 'confluence-export-desktop/ui/src/screens/Jobs.tsx', 'const handleDelete = async', 'Y', 'Y', '-', '-', 'disabled', 'N', 'busyId 잠금 · toast')
+op('CE06', 'confluence-export-desktop', '내보내기 실행(RunModal)', 'confluence-export-desktop/ui/src/run/RunModal.tsx', 'const run = await invoke<RunRecord>', 'Y', 'Y', '-', '-', 'ref', 'N', 'startedRef 1회 실행 · 진행 단계 · error 박스')
+op('CE07', 'confluence-export-desktop', '실행 취소', 'confluence-export-desktop/ui/src/run/RunModal.tsx', 'const handleCancel = async', 'Y', 'Y', '-', '-', 'disabled', 'N', 'cancelling · toast')
+op('CE08', 'confluence-export-desktop', '설정 저장', 'confluence-export-desktop/ui/src/screens/SettingsScreen.tsx', 'const handleSave = async', 'Y', 'Y', '-', '-', 'disabled', 'N', 'saving · toast')
+op('CE09', 'confluence-export-desktop', 'nextRuns 30초 폴링', 'confluence-export-desktop/ui/src/store.tsx', 'api.getNextRuns()', 'N', 'N', '-', '-', 'n/a', 'N', '빈 catch — 부가 정보라 의도')
+
+# --- agent-ball (1)
+op('AB01', 'agent-ball', '보드 읽기/새로고침', 'agent-ball/src/ui/data.ts', 'export async function loadBoard', 'Y', 'N', 'Y', 'Y', 'disabled', 'N', '실패 시 demo 폴백 · error 필드 미사용')
+
+# --- cairn (11)
+op('CA01', 'cairn', '부트(상태+지도)', 'cairn/crates/cairn-server/web/app.js', 'async function init()', 'Y', 'Y', 'Y', 'Y', 'n/a', 'N', '상태칩 skeleton · 실패 toast 3.6초 · 지도 새로고침 버튼')
+op('CA02', 'cairn', '주제 열기', 'cairn/crates/cairn-server/web/app.js', 'async function openTopic(slug)', 'N', 'Y', '-', 'N', 'n/a', 'N', 'toast만')
+op('CA03', 'cairn', '출처 발췌 드로어/패널', 'cairn/crates/cairn-server/web/app.js', 'async function openSourceDrawer(sourceId, anchor)', 'Y', 'Y', '-', 'Y', 'n/a', 'N', '불러오는 중… · error-banner')
+op('CA04', 'cairn', '근거 질문(ask)', 'cairn/crates/cairn-server/web/app.js', 'async function submitAsk()', 'Y', 'Y', '-', 'Y', 'disabled', 'N', '버튼 잠금 · ask-error + toast')
+op('CA05', 'cairn', '컴파일 실행', 'cairn/crates/cairn-server/web/app.js', 'async function compileNow(runId)', 'Y', 'Y', '-', 'Y', 'disabled', 'N', 'compile-now 잠금 · 단계 상태 · ingest-error')
+op('CA06', 'cairn', '원본 투입(붙여넣기/URL)', 'cairn/crates/cairn-server/web/app.js', 'async function runIngest(body)', 'N', 'Y', '-', '-', 'none', 'N', '투입 중 버튼 잠금 없음')
+op('CA07', 'cairn', '컴파일 취소', 'cairn/crates/cairn-server/web/app.js', 'async function cancelCompile()', 'Y', 'Y', '-', '-', 'disabled', 'N', '취소 중…')
+op('CA08', 'cairn', '마지막 배치 되돌리기', 'cairn/crates/cairn-server/web/app.js', 'async function revertLastBatch()', 'N', 'Y', '-', '-', 'disabled', 'N', '버튼 잠금만 · toast')
+op('CA09', 'cairn', '모순 목록', 'cairn/crates/cairn-server/web/app.js', 'async function loadConflicts()', 'N', 'Y', 'Y', 'N', 'n/a', 'N', '빈 상태 ✓ · 오류 toast')
+op('CA10', 'cairn', '모순 해소', 'cairn/crates/cairn-server/web/app.js', 'async function resolveConflict(', 'Y', 'Y', '-', 'Y', 'disabled', 'N', '카드 내 버튼 전부 잠금·실패 시 해제')
+op('CA11', 'cairn', '실패 큐 재시도/건너뛰기', 'cairn/crates/cairn-server/web/app.js', 'async function handleQueueAction(', 'Y', 'Y', '-', 'Y', 'disabled', 'N', '')
+
+# --- ballroom (2)
+op('BR01', 'ballroom', '보드 읽기(3초 폴링)', 'ballroom/public/index.html', 'async function load()', 'N', 'Y', 'Y', 'Y', 'none', 'N', '빈 화면에 토스트 4초만 · refresh 버튼 잠금 없음')
+op('BR02', 'ballroom', '승인 결정(approve/deny)', 'ballroom/public/index.html', 'async function decide(', 'N', 'Y', '-', 'Y', 'none', 'N', '버튼 잠금·in-flight 가드 없음')
+
+# --- damon-agent-core ui.html (7)
+op('DM01', 'damon-agent-core', '부트 워치독(error+unhandledrejection)', 'damon-agent-core/src/ui.html', 'window.addEventListener("unhandledrejection"', '-', 'Y', '-', 'Y', 'n/a', 'N', '크래시 카드(copy report) · 부트 후 배지')
+op('DM02', 'damon-agent-core', '연결/티켓/WS 재연결', 'damon-agent-core/src/ui.html', 'async function fetchTicket()', 'Y', 'Y', '-', 'Y', 'n/a', 'N', '배너 disconnected — retrying · 자동 재연결')
+op('DM03', 'damon-agent-core', '세션 목록/더 보기', 'damon-agent-core/src/ui.html', 'async function loadMoreSessions()', 'Y', 'Y', '-', 'Y', 'disabled', 'N', 'loading… · errBubble · 실패 시 버튼 해제')
+op('DM04', 'damon-agent-core', '프롬프트 전송', 'damon-agent-core/src/ui.html', 'async function sendPrompt(text, imgs)', 'Y', 'Y', '-', 'Y', 'flag', 'Y', '사용자 버블 선렌더 · busy면 큐잉 · 실패 errBubble')
+op('DM05', 'damon-agent-core', '턴 조종(steer)', 'damon-agent-core/src/ui.html', 'async function sendSteer()', 'Y', 'Y', '-', '-', 'disabled+flag', 'N', 'steerBusy+버튼 잠금')
+op('DM06', 'damon-agent-core', '턴 취소', 'damon-agent-core/src/ui.html', 'function cancelPrompt()', 'N', 'Y', '-', '-', 'n/a', 'N', 'errBubble')
+op('DM07', 'damon-agent-core', 'plan/permission 응답', 'damon-agent-core/src/ui.html', 'plan.respond failed', 'N', 'Y', '-', '-', 'n/a', 'N', 'errBubble')
+
+# --- streamscope demo (1)
+op('ST01', 'streamscope', '스트림 재생(데모)', 'streamscope/demo/app.html', 'async function send()', 'Y', 'Y', 'Y', 'N', 'none', 'N', 'status+broken 문구 · 버튼 잠금 없음 · send() 자동 1회')
+
+# --- Classy (1)
+op('CL01', 'Classy', '모델 로드+이미지 목록(아카이브)', 'Classy/public/js/classroom.js', 'faceapi.nets.tinyFaceDetector.loadFromUri', 'Y', 'N', '-', '-', 'n/a', 'N', 'Promise.all/axios 무캐치 · 실패 alert')
+
+# --- assignment-map (1)
+op('AM01', 'assignment-map', '백업 JSON 가져오기', 'assignment-map/web/src/components/BackupPanel.jsx', 'const onFile = async', 'N', 'Y', '-', '-', 'none', 'N', 'file.text() 동안 잠금 없음 · 인라인 오류')
+
+print('\n[4] 비동기 UI 조작 인벤토리 — %d개' % len(OPS))
+by_app = collections.Counter(o['app'] for o in OPS)
+for app in APPS:
+    if by_app[app]:
+        print('  %-26s %2d개' % (app, by_app[app]))
+n_load_y = sum(1 for o in OPS if o['load'] == 'Y')
+n_load_n = sum(1 for o in OPS if o['load'] == 'N')
+n_err_y = sum(1 for o in OPS if o['err'] == 'Y')
+n_err_n = sum(1 for o in OPS if o['err'] == 'N')
+apl = [o for o in OPS if o['retry'] != '-']
+n_retry_y = sum(1 for o in apl if o['retry'] == 'Y')
+apem = [o for o in OPS if o['empty'] != '-']
+n_empty_y = sum(1 for o in apem if o['empty'] == 'Y')
+print('  로딩 상태 Y %d / N %d (해당 없음 %d)' % (n_load_y, n_load_n, len(OPS) - n_load_y - n_load_n))
+print('  실패 상태 Y %d / N %d' % (n_err_y, n_err_n))
+print('  빈 상태 Y %d / N %d (목록·수집 조회 %d개 중)' % (n_empty_y, len(apem) - n_empty_y, len(apem)))
+print('  재시도 경로 Y %d / N %d (해당 있는 %d개 중)' % (n_retry_y, len(apl) - n_retry_y, len(apl)))
+print('  앱별 커버리지:')
+for app in APPS:
+    ops = [o for o in OPS if o['app'] == app]
+    if not ops:
+        continue
+    ldy = sum(1 for o in ops if o['load'] == 'Y')
+    ldn = sum(1 for o in ops if o['load'] == 'N')
+    ery = sum(1 for o in ops if o['err'] == 'Y')
+    ern = sum(1 for o in ops if o['err'] == 'N')
+    emy = sum(1 for o in ops if o['empty'] == 'Y')
+    emn = sum(1 for o in ops if o['empty'] == 'N')
+    rty = sum(1 for o in ops if o['retry'] == 'Y')
+    rtn = sum(1 for o in ops if o['retry'] == 'N')
+    grd = sum(1 for o in ops if o['guard'] in ('confirm', 'none'))
+    opt = sum(1 for o in ops if o['opt'] == 'Y')
+    print('    %-26s %2d개 · 로딩 %2d/%2d(없음 %d) · 실패 %2d/%2d · 빈 %d/%d · 재시도 %2d/%2d · 잠금없음 %d · 낙관 %d' % (
+        app, len(ops), ldy, ldy + ldn, ldn, ery, len(ops), emy, emy + emn, rty, rty + rtn, grd, opt))
+print('  로딩 N 지점:')
+for o in OPS:
+    if o['load'] == 'N':
+        print('    %s %-24s %s — %s' % (o['id'], o['name'], o['loc'], o['note']))
+print('  실패 N 지점:')
+for o in OPS:
+    if o['err'] == 'N':
+        print('    %s %-24s %s — %s' % (o['id'], o['name'], o['loc'], o['note']))
+print('  재시도 N 지점(재시도 경로가 있어야 할 곳):')
+for o in apl:
+    if o['retry'] == 'N':
+        print('    %s %-24s %s — %s' % (o['id'], o['name'], o['loc'], o['note']))
+
+# ---------------------------------------------------------------------------
+# [5] 중복 제출·더블클릭 방지
+# ---------------------------------------------------------------------------
+print('\n[5] 중복 제출·더블클릭 방지')
+guard_counts = collections.Counter(o['guard'] for o in OPS)
+print('  조작별 가드: ' + ' · '.join('%s %d' % (k, guard_counts[k]) for k in ['disabled+flag', 'disabled', 'flag', 'ref', 'confirm', 'none', 'n/a'] if guard_counts[k]))
+unguarded = [o for o in OPS if o['guard'] in ('confirm', 'none')]
+print('  잠금/가드 없음(확인 대화상자 포함) %d개:' % len(unguarded))
+for o in unguarded:
+    print('    %s %-24s %s  [%s]' % (o['id'], o['name'], o['loc'], o['guard']))
+dis_total = 0
+dis_busy = 0
+for app in APPS:
+    for s, i, l in grep_ui(app, r'disabled='):
+        dis_total += 1
+        if re.search(r'disabled=\{[^}]*(busy|loading|saving|sending|pending|creating|testing|importing|refreshing|streaming|compiling|packing|publishing|preparing|submitting|inviting|pairing|cancelling|probing|saving|running|disabled)', l):
+            dis_busy += 1
+guard_if = 0
+for app in APPS:
+    guard_if += len(grep_ui(app, r'if \([^)]*\b(busy|loading|saving|sending|creating|pending|testing|importing|refreshing|streaming|compiling|packing|publishing|preparing|submitting|inviting|pairing|cancelling|probing|steerBusy)\b[^)]*\)\s*return'))
+ref_lines = []
+for app in APPS:
+    for s, i, l in grep_ui(app, r'inFlight|refreshing\.current|generation !== gen\.current|startedRef|steerBusy|pending \|\||state\.compiling'):
+        ref_lines.append((app, s, i, l.strip()))
+print('  disabled= 속성 %d개 중 busy/loading류 상태에 묶인 것 %d개' % (dis_total, dis_busy))
+print('  핸들러 조기 반환 가드(if (...busy...) return) %d줄' % guard_if)
+print('  in-flight ref/뮤텍스·프라미스 dedupe·세대 가드 %d줄:' % len(ref_lines))
+for app, s, i, l in ref_lines[:40]:
+    print('    %-22s %s:%d  %s' % (app, s, i, l[:90]))
+
+# ---------------------------------------------------------------------------
+# [6] 낙관적 UI와 롤백
+# ---------------------------------------------------------------------------
+OPT = [
+    ('agent-lounge', '메시지 전송', 'agent-lounge/web/src/hooks/useWorkspace.ts', 'setOutbox((prev) => [...prev, optimistic])',
+     '실패 시 outbox에서 제거(롤백) + Composer가 초안·그림 복원 + 토스트', 'Y'),
+    ('agent-lounge', '비서 삭제(미사용)', 'agent-lounge/web/src/hooks/useWorkspace.ts', 'deletedAgents.current.add(String(agentId))',
+     '실패 시 deletedAgents 해제 + refresh로 복원 — 단 어떤 컴포넌트도 호출하지 않는 죽은 코드', 'Y'),
+    ('damon-chat-desk', '턴 전송', 'damon-chat-desk/src/lib/desk.ts', 'messages: [...conversation.messages, userMessage, assistantMessage]',
+     '사용자 메시지·슬롯 선렌더 후 실패 슬롯은 error 상태로 남김(제거 롤백 아님) + retry 버튼', 'N'),
+    ('damon-agent-core', '프롬프트 전송', 'damon-agent-core/src/ui.html', 'const ub = bubble("user", esc(text), text)',
+     '사용자 버블 선렌더 후 실패는 errBubble + turn 실패 표시(버블 유지)', 'N'),
+    ('confluence-studio', '채팅 전송', 'confluence-studio/src/components/ChatPanel.tsx', 'role: "assistant" as const, text: "", streaming: true',
+     '사용자+assistant 항목 선렌더, 실패 시 streaming 해제 + system 오류 항목 추가(사용자 항목 유지)', 'N'),
+]
+print('\n[6] 낙관적 UI — %d지점' % len(OPT))
+for app, name, rel, needle, desc, rollback in OPT:
+    print('  %-20s %-12s %s' % (app, name, loc(rel, needle)))
+    print('    → %s (롤백=%s)' % (desc, rollback))
+print('  롤백 있는 낙관 지점 %d/%d (살아 있는 호출 경로 기준 1/4 — agent-lounge send)' % (
+    sum(1 for x in OPT if x[5] == 'Y' and '미사용' not in x[1]), len(OPT)))
+# deleteAgent 미사용 확인
+callers = []
+for s in ui_source_files('agent-lounge'):
+    if s.endswith('useWorkspace.ts') or s.endswith('lib/api.ts'):
+        continue
+    if 'deleteAgent' in read(s):
+        callers.append(s)
+print('  deleteAgent 호출부(useWorkspace 밖) %d곳' % len(callers))
+
+# ---------------------------------------------------------------------------
+# [7] 토스트·인라인 피드백 일관성
+# ---------------------------------------------------------------------------
+print('\n[7] 토스트·인라인 피드백')
+TOASTS = [
+    ('agent-lounge', 'Toast.tsx', 'agent-lounge/web/src/components/Toast.tsx', 'aria-live="polite"', 'aria-live polite + role=status', 4200),
+    ('damon-chat-desk', 'App.tsx', 'damon-chat-desk/src/App.tsx', 'className="toast mono"', 'role/aria-live 없음', 3200),
+    ('spec-studio', 'App.tsx', 'spec-studio/apps/web/src/App.tsx', 'role="status"', 'role=status', 5000),
+    ('confluence-export-desktop', 'App.tsx', 'confluence-export-desktop/ui/src/App.tsx', 'toasts.map((toast) =>', 'role/aria-live 없음', 0),
+    ('cairn', 'index.html', 'cairn/crates/cairn-server/web/index.html', 'id="toast-root"', 'aria-live polite', 3600),
+    ('ballroom', 'index.html', 'ballroom/public/index.html', 'class="toast" id="toast"', 'aria-live 없음', 4000),
+]
+for app, name, rel, needle, aria, ms in TOASTS:
+    print('  %-26s %s  [%s]' % (app, loc(rel, needle), aria))
+print('  토스트 없이 인라인: confluence-studio(ErrorBanner role=alert+Loading) · ksponco(role=alert/status) · assignment-map(role=status/alert) · agent-ball(p.loading) · damon-agent-core(errBubble+crash card) · streamscope(inline) · Classy(alert())')
+retry_literals = collections.Counter()
+for app in APPS:
+    hits = grep_ui(app, r'다시 시도|재시도|retry|Retry')
+    if hits:
+        retry_literals[app] = len(hits)
+print('  재시도 문구가 있는 파일 줄 수: ' + ' · '.join('%s %d' % (k, v) for k, v in sorted(retry_literals.items(), key=lambda x: -x[1])))
+aria_live = sum(len(grep_ui(app, r'aria-live=')) for app in APPS)
+role_alert = sum(len(grep_ui(app, r'role="alert"')) for app in APPS)
+role_status = sum(len(grep_ui(app, r'role="status"')) for app in APPS)
+print('  UI 소스의 aria-live= %d줄 · role="alert" %d줄 · role="status" %d줄' % (aria_live, role_alert, role_status))
+
+# ---------------------------------------------------------------------------
+# [8] 판정 — P1/P2/P3/정당/오탐
+# ---------------------------------------------------------------------------
+CANDS = [
+    ('C01', 'P2', 'confluence-export-desktop/ui/src/store.tsx', 'console.error("state refresh failed", err)',
+     '부트 getState 실패를 console.error만 하고 ready=true → 빈 대시보드(작업 0개)로 보임. 오류 UI·재시도 없음',
+     'refresh에 error 상태 추가 + 부트 실패 배너/재시도'),
+    ('C02', 'P2', 'agent-ball/src/ui/data.ts', 'error: error instanceof Error ? error.message : String(error)',
+     'loadBoard가 실패하면 demo 보드로 폴백하는데 error 필드를 App이 한 번도 렌더하지 않음 — 실패를 알 수 없음',
+     'banner에 loaded.error를 1줄 표시'),
+    ('C03', 'P2', 'ksponco-goldentime/src/pages/Predict.tsx', "gatesState.status === 'ready'",
+     'useGates의 loading·error 상태를 렌더하지 않음 — 게이트 데이터 실패가 조용히 사라짐',
+     'error role=alert + 다시 시도 버튼, loading 문구 추가'),
+    ('C04', 'P2', 'confluence-studio/src/components/common.tsx', 'class ErrorBoundary',
+     'ErrorBoundary가 앱 전체 1개라 패널 하나의 렌더 오류에도 창 전체가 대체됨(주석 "one broken panel"과 반대) · 다시 시도는 state만 비워 같은 오류가 반복됨',
+     '패널 단위 경계로 쪼개고 key 리셋/패널 격리'),
+    ('C05', 'P2', 'agent-lounge/web/src/App.tsx', 'export function App()',
+     'ErrorBoundary와 전역 핸들러가 모두 없는 React 7리포(agent-lounge·agent-ball·assignment-map·confluence-export-desktop·damon-chat-desk·ksponco·spec-studio) — 렌더 예외 시 React가 루트를 언마운트해 백지',
+     '앱 루트 ErrorBoundary + window.unhandledrejection 최소 로그'),
+    ('C06', 'P3', 'ksponco-goldentime/src/hooks/useRecent.ts', 'if (lastData) publish(message);',
+     '최근 24시간 이력의 loading UI가 없고(섹션 미표시) 오류 notice에 다시 시도 버튼이 없음(30분 폴링만)',
+     'loading 스켈레톤 + notice에 다시 시도'),
+    ('C07', 'P3', 'ksponco-goldentime/src/hooks/usePattern.ts', 'export function usePattern',
+     '패턴 데이터 오류는 role=alert 문구뿐, 재시도 버튼 없음("잠시 후 다시 시도" 안내는 있음)',
+     '오류 문구에 새로고침 버튼'),
+    ('C08', 'P3', 'ballroom/public/index.html', 'async function decide(',
+     '승인/거절 버튼에 잠금·in-flight 가드가 없어 더블클릭 시 두 번 POST(1회용이라 두 번째는 오류 토스트) · 초기 로딩 표시 없음 · 오류 토스트 4초 후 소멸',
+     'decide 중 버튼 disabled + 보드 로딩 문구'),
+    ('C09', 'P3', 'ballroom/public/index.html', 'async function load()',
+     '보드 폴링 실패를 4초 토스트로만 알리고 재시도 버튼·지속 표시가 없음(3초 폴링이 계속 실패해도 토스트가 계속 뜨는 것 외 상태 없음)',
+     '연결 끊김 배너 상시 표시'),
+    ('C10', 'P3', 'cairn/crates/cairn-server/web/app.js', 'async function runIngest(body)',
+     '/api/ingest 동안 붙여넣기·URL 버튼이 잠기지 않음(setCompiling은 compileNow부터) → 더블 서브밋 가능',
+     'runIngest 시작 시 버튼 잠금·finally 해제'),
+    ('C11', 'P3', 'cairn/crates/cairn-server/web/app.js', 'async function openTopic(slug)',
+     '주제 열기 로딩 표시 없음·실패는 toast만(3.6초) · loadStatus 20초 폴링 오류는 .catch(() => {})로 삼킴',
+     '토픽 로딩 스피너 + 상태 폴링 실패 표시'),
+    ('C12', 'P3', 'cairn/crates/cairn-server/web/app.js', 'async function loadConflicts()',
+     '모순 목록 loadConflicts는 loading·error UI 없음(호출부 toast/tab catch) · 오류 시 이전 목록 그대로',
+     'ErrorBanner 추가'),
+    ('C13', 'P3', 'agent-lounge/web/src/components/RoomPanel.tsx', '방을 삭제할까요',
+     '방 삭제·구성원 내보내기·비서 연결 끊기·메시지 삭제 4곳이 확인 대화상자 외에 버튼 잠금이 없음(연속 클릭 시 중복 요청)',
+     'busy 상태로 버튼 비활성화'),
+    ('C14', 'P3', 'agent-lounge/web/src/hooks/useWorkspace.ts', 'const deleteAgent = useCallback',
+     '낙관적 삭제+롤백 deleteAgent가 구현만 되고 어떤 컴포넌트도 호출하지 않음(dead code) — revokeAgent 경로와 이중화',
+     '사용처 연결 또는 제거'),
+    ('C15', 'P3', 'agent-lounge/web/src/components/Composer.tsx', 'async function submit',
+     'submit()이 sending을 검사하지 않고 disabled에만 의존(플래그 가드 없음) — Enter 연타 시 상태 커밋 전 두 번째 호출 여지',
+     'submit 첫 줄에 if (sending) return'),
+    ('C16', 'P3', 'damon-chat-desk/src/lib/desk.ts', 'async retrySlot(',
+     'retrySlot은 state.busy를 보지 않고 다른 슬롯이 스트리밍 중에도 재시도 가능 — 병렬 턴 위험',
+     'retrySlot 앞에 busy 가드 또는 슬롯별 상태 검사'),
+    ('C17', 'P3', 'damon-chat-desk/src/lib/desk.ts', 'async respond(ask: PermissionAsk',
+     '권한 응답(respond)에 busy/잠금이 없어 응답 버튼 연타 시 중복 응답 요청 · 실패는 notice 3.2초',
+     '요청 id별 in-flight 집합'),
+    ('C18', 'P3', 'damon-chat-desk/src/App.tsx', 'className="toast mono"',
+     '토스트에 role/aria-live가 없어 스크린리더가 오류 notice를 읽지 않음',
+     'role="status" aria-live="polite" 추가'),
+    ('C19', 'P3', 'confluence-export-desktop/ui/src/App.tsx', 'toasts.map((toast) =>',
+     '토스트 컨테이너에 role/aria-live 없음(err 6초)',
+     'aria-live="polite" role="status" 추가'),
+    ('C20', 'P3', 'confluence-export-desktop/ui/src/store.tsx', 'api.getNextRuns()',
+     'nextRuns 30초 폴링이 빈 catch — 다음 실행 시각이 조용히 낡음(detail은 부가 정보)',
+     '실패 시 — 표시'),
+    ('C21', 'P3', 'spec-studio/apps/web/src/App.tsx', 'const applyCommand = async',
+     'applyCommand/runDoc에 busy 조기반환 가드가 없어 자식 버튼 disabled에만 의존 · 빠른 이중 명령 가능',
+     'busy ref로 직렬화'),
+    ('C22', 'P3', 'spec-studio/apps/web/src/App.tsx', 'const ok = await client.health()',
+     '데몬 부트 실패 시 오프라인 폴백+notice(5초) 후 사라짐 — 재연결 버튼 없음',
+     '오프라인 배지 + 다시 연결 버튼'),
+    ('C23', 'P3', 'assignment-map/web/src/components/BackupPanel.jsx', 'const onFile = async',
+     '백업 파일 읽기(file.text()) 동안 잠금·진행 표시 없음 · 같은 파일 재선택 가능',
+     'reading 상태 + 버튼 disabled'),
+    ('C24', 'P3', 'streamscope/demo/app.html', 'async function send()',
+     '데모 스트림: 전송 버튼 잠금 없음·재시도 버튼 없음(다시 누르기만) — demo 한정',
+     'streaming 중 disabled'),
+    ('J27', '정당', 'Classy/public/js/classroom.js', 'faceapi.nets.tinyFaceDetector.loadFromUri',
+     '아카이브(2022): Promise.all/axios에 catch 없음 · 실패는 alert(JSON.stringify(error)) — 현역 코드 아님',
+     '그대로(아카이브)'),
+    ('J01', '정당', 'ksponco-goldentime/src/hooks/useParking.ts', 'if (!active.current || inFlight.current) return;',
+     'inFlight ref + AbortController + visibilitychange 일시정지 + 해제 + stale notice — 이 코퍼스의 모범', '그대로'),
+    ('J02', '정당', 'ksponco-goldentime/src/hooks/useRecent.ts', 'const deadline = new Promise<never>',
+     '10초 타임아웃 경쟁 + 마지막 성공 이력 유지 + stale 플래그 — 실패해도 화면이 남는다', '그대로'),
+    ('J03', '정당', 'ksponco-goldentime/src/hooks/useGates.ts', 'if (res.status === 404)',
+     '404→absent는 "파일이 아직 없음"이라는 의도된 계약(게이트 패널 미표시) — error와 구분', '그대로'),
+    ('J04', '정당', 'agent-lounge/web/src/hooks/useWorkspace.ts', 'setOutbox((prev) => prev.filter((m) => m.client_id !== client_id))',
+     '낙관 전송 실패 시 outbox 제거 + 초안/그림 복원 + 토스트 — 롤백 완비', '그대로'),
+    ('J05', '정당', 'agent-lounge/web/src/hooks/useWorkspace.ts', 'if (refreshing.current) return refreshing.current',
+     '폴링 프라미스 dedupe + generation으로 방 전환 경합 차단', '그대로'),
+    ('J06', '정당', 'damon-chat-desk/src/lib/desk.ts', 'const resendSameTurn = !slot.turnId',
+     '전송 실패 재시도는 같은 idempotencyKey로, 실제 실행 후 재시도는 새 키 — 중복 턴 방지', '그대로'),
+    ('J07', '정당', 'damon-chat-desk/src/lib/desk.ts', 'if (!text || this.state.busy) return;',
+     '전역 busy 가드 + 슬롯 error/retry/cancel UI', '그대로'),
+    ('J08', '정당', 'damon-chat-desk/src/lib/reachability.ts', 'retry: true',
+     '연결 끊김을 ReachBanner로 상시 표시 + 다시 시도(probing 중 disabled) + 데모 전환', '그대로'),
+    ('J09', '정당', 'damon-agent-core/src/ui.html', 'window.addEventListener("error"',
+     '부트 전 크래시 카드(copy report) / 부트 후 개수 배지 — 30리포 유일 전역 핸들러', '그대로'),
+    ('J10', '정당', 'damon-agent-core/src/ui.html', 'const resendSameTurn', None, None),
+    ('J11', '정당', 'confluence-studio/src/components/ChatPanel.tsx', 'if (!sid || !text || streaming) return;',
+     'streaming 플래그 조기반환 + 선렌더 + 실패 system 항목 — 낙관 UI', '그대로'),
+    ('J12', '정당', 'confluence-studio/src/components/common.tsx', 'role="alert"',
+     'ErrorBanner role=alert + onRetry 버튼, Loading, EmptyState 규약을 전 패널이 공유', '그대로'),
+    ('J13', '정당', 'confluence-studio/src/components/JobsPanel.tsx', 'setRunningJobs(',
+     'handleRun이 즉시 runningJobs에 넣어 버튼 잠금·실패 시 해제 + actionError', '그대로'),
+    ('J14', '정당', 'spec-studio/apps/web/src/components/PublishModal.tsx', 'window.setTimeout(() => {',
+     '미리보기 350ms 디바운스 + alive ref로 언마운트 후 setState 차단', '그대로'),
+    ('J15', '정당', 'spec-studio/apps/web/src/components/PublishModal.tsx', 'Keep successful records visible even when a later screen fails.',
+     '여러 화면 발행 중 실패해도 성공 기록은 유지·기록 새로고침', '그대로'),
+    ('J16', '정당', 'spec-studio/apps/desktop/src/main/index.ts', 'dialog.showErrorBox',
+     'Electron 부트/데몬 실패를 showErrorBox로 알리고 데몬 실패 시 브라우저 모드로 계속', '그대로'),
+    ('J17', '정당', 'confluence-export-desktop/src-tauri/src/exporter/mod.rs', 'catch_unwind',
+     '페이지 변환 panic을 페이지 단위로 잡아 실패 카운트·PageDone(failed)로 보고', '그대로'),
+    ('J18', '정당', 'confluence-export-desktop/ui/src/run/RunModal.tsx', 'if (startedRef.current) return;',
+     'RunModal 실행을 마운트당 1회로 고정 + 진행 단계/로그/취소', '그대로'),
+    ('J19', '정당', 'cairn/crates/cairn-server/web/app.js', 'buttons are disabled',
+     '이 줄은 없음 — 아래 CHECK에서 대체', '그대로'),
+    ('J20', '정당', 'cairn/crates/cairn-server/web/app.js', "$$('button', card).forEach((item) => { item.disabled = true; });",
+     '모순 해소 중 카드 버튼 전부 잠금·실패 시 해제', '그대로'),
+    ('J21', '정당', 'cairn/crates/cairn-server/web/index.html', 'aria-live="polite"',
+     'toast-root·statusbar aria-live + error-banner role=alert', '그대로'),
+    ('J22', '정당', 'agent-lounge/web/src/components/Toast.tsx', 'role="status"',
+     'ToastProvider aria-live polite + role=status + 4.2초', '그대로'),
+    ('J23', '정당', 'ksponco-goldentime/src/pages/Home.tsx', 'role="alert"',
+     'hero-loading(aria-label)/hero-error(role=alert)/다시 시도 + 최근 갱신 실패 notice', '그대로'),
+    ('J24', '정당', 'agent-lounge/web/src/App.tsx', '화면을 열지 못했습니다',
+     '부트 실패 화면 + 다시 시도 + 로그인 화면 이동', '그대로'),
+    ('J25', '정당', 'assignment-map/web/src/components/BackupPanel.jsx', "role=\"dialog\"",
+     '덮어쓰기 복원은 한 번 더 확인(2단계) + 성공/실패 role=status/alert 인라인', '그대로'),
+    ('J26', '정당', 'streamscope/demo/app.html', "state.broken = 'connection closed before a finish event'",
+     '스트림 끊김·오류·빈 완료를 broken 문구와 status(finished/interrupted/failed)로 구분', '그대로'),
+    ('F01', '오탐', 'skelekit/template/src/core/assets.ts', "audio.addEventListener('error'",
+     '미디어 요소의 error 이벤트(전역 error 아님) — 3앱 동일 코드 6줄', '—'),
+    ('F02', '오탐', 'notify-action-hub/notify-on-pr/dist/index.js', "addEventListener('error'",
+     '커밋된 액션 번들(생성물)의 라이브러리 코드 — UI 아님', '—'),
+    ('F03', '오탐', 'damon-agent-core/npm/client.mjs', 'ws.addEventListener("error"',
+     'Node 클라이언트의 WebSocket error 리스너 — 브라우저 UI 아님', '—'),
+    ('F04', '오탐', 'agent-lounge/public/app/assets/index-RwziuIa5.js', 'getDerivedStateFromError',
+     '커밋된 빌드 번들(React 런타임) — 소스 아님', '—'),
+    ('F05', '오탐', 'Classy/public/js/face-api.min.js', 'addEventListener("error"',
+     '벤더 face-api 번들', '—'),
+    ('F06', '오탐', 'agent-eye/src/report/html.ts', '<!doctype html',
+     '정적 리포트 생성기 — 스크립트 0, 상호작용 UI 아님', '—'),
+    ('F07', '오탐', 'livesay/src/report.ts', '<!doctype html',
+     '정적 리포트 생성기 — 상호작용 없음', '—'),
+    ('F08', '오탐', 'harness-bench/src/report.ts', '<!doctype html',
+     '정적 리포트 생성기 — 상호작용 없음', '—'),
+    ('F09', '오탐', 'plugin-tools/plugins/plugin-eval/src/renderers/html.js', '<!doctype html',
+     '정적 리포트 렌더러 — 상호작용 없음', '—'),
+    ('F10', '오탐', 'damon-agent-core/src/ui.html', 'const btn = document.createElement("button");',
+     '이 줄은 크래시 카드의 copy report 버튼 — 오탐 아님(근거용)', '—'),
+]
+# CAND 중 근거가 부정확한 항목(J10, J19, F10) 제거
+CANDS = [c for c in CANDS if c[0] not in ('J10', 'J19', 'F10')]
+
+print('\n[8] 판정 — 후보 %d건' % len(CANDS))
+cand_counts = collections.Counter(c[1] for c in CANDS)
+print('  ' + ' · '.join('%s %d' % (k, cand_counts[k]) for k in ['P1', 'P2', 'P3', '정당', '오탐']))
+for cid, judge, rel, needle, desc, fix in CANDS:
+    n = line_of(rel, needle)
+    EVIDENCE.append((rel, needle, n > 0))
+    print('  %-4s %-4s %-70s %s' % (cid, judge, ('%s:%d' % (rel, n)), desc[:90]))
+    print('        → %s' % fix)
+
+# ---------------------------------------------------------------------------
+# [9] 검증 — EVIDENCE·CHECK
+# ---------------------------------------------------------------------------
+print('\n[9] 검증')
+ev_true = sum(1 for _, _, ok in EVIDENCE if ok)
+print('  [EVIDENCE] %d/%d True' % (ev_true, len(EVIDENCE)))
+checks = []
+checks.append(('ops=apps_total', sum(by_app.values()) == len(OPS)))
+checks.append(('load+not+na = ops', n_load_y + n_load_n + sum(1 for o in OPS if o['load'] == '-') == len(OPS)))
+checks.append(('err+not = ops', n_err_y + n_err_n == len(OPS)))
+checks.append(('empty+not = applicable', n_empty_y + (len(apem) - n_empty_y) == len(apem)))
+checks.append(('retry+not = applicable', n_retry_y + (len(apl) - n_retry_y) == len(apl)))
+checks.append(('guard sum = ops', sum(guard_counts.values()) == len(OPS)))
+checks.append(('react roots 8 = 8 repos', len(roots) == 8 and len({a for a, _, _ in roots}) == 8))
+react_repos = {a for a, _, _ in roots}
+eb_repos = {a for a, _, _, _ in eb_hits}
+global_repos = {a for a, _, _, _ in g_win + g_rej}
+checks.append(('react repos without boundary 7', len(react_repos - eb_repos) == 7))
+checks.append(('repos with boundary or global = 2', len(eb_repos | global_repos) == 2 and eb_repos == {'confluence-studio'} and global_repos == {'damon-agent-core'}))
+checks.append(('media error listeners 6', len(media_err) == 6))
+checks.append(('eb mount 1', eb_mounts == 1 and eb_class == 1 and eb_gdsfe == 1 and eb_cdc == 1))
+checks.append(('global handlers 1+1', len(g_win) == 1 and len(g_rej) == 1 and len(g_onerr) == 0))
+checks.append(('apps 15', len(APPS) == 15 and len(ASYNC_UI_REPOS) == 13))
+checks.append(('opts 5', len(OPT) == 5))
+checks.append(('cands sum', sum(cand_counts.values()) == len(CANDS)))
+checks.append(('deleteAgent callers 0', len(callers) == 0))
+checks.append(('ui files = sum app', total_ui_files == sum(app_file_counts.values())))
+checks.append(('ui lines = sum app', total_ui_lines == sum(app_line_counts.values())))
+checks.append(('eb class file', eb_files == ['confluence-studio/src/App.tsx', 'confluence-studio/src/components/common.tsx']))
+checks.append(('guard none+confirm = unguarded', guard_counts['none'] + guard_counts['confirm'] == len(unguarded)))
+checks.append(('evidence all true', ev_true == len(EVIDENCE)))
+# 대조: 파일별 조작 수 합 == len(OPS)
+checks.append(('by_app sum', sum(by_app.values()) == len(OPS)))
+chk_true = sum(1 for _, ok in checks if ok)
+print('  [CHECK] %d/%d True' % (chk_true, len(checks)))
+for name, ok in checks:
+    if not ok:
+        print('    FAIL %s' % name)
+print('  [CAND] %d건 — %s' % (len(CANDS), ' · '.join('%s %d' % (k, cand_counts[k]) for k in ['P1', 'P2', 'P3', '정당', '오탐'])))
+print('  [SUMMARY] 조작 %d · 로딩 Y %d/%d · 실패 Y %d/%d · 재시도 Y %d/%d · 잠금없음 %d · 낙관 %d · EVIDENCE %d/%d · CHECK %d/%d' % (
+    len(OPS), n_load_y, len(OPS), n_err_y, len(OPS), n_retry_y, len(apl), len(unguarded), len(OPT), ev_true, len(EVIDENCE), chk_true, len(checks)))
+```
+
+## 3. 인벤토리 — 상호작용 UI 15리포, 311파일 80,224줄
+
+EP 104의 렌더링 표면(194파일 15리포 ∪ HTML 생성기 8리포 = 20/30)을 그대로 이어받아, 이번에는 **런타임에 화면을 움직이는 UI 소스**만 15리포에서 다시 셌습니다. 15리포 311파일 **80,224줄**이고, React가 8리포(빌드 도구는 모두 Vite, `confluence-studio`·`confluence-export-desktop`은 Tauri 2, `spec-studio`는 Electron 데스크톱 셸 위 웹 빌드), Astro 1, Vanilla 6입니다.
+
+| 리포 | 프레임워크 | UI 파일 | UI 줄 | 비동기 조작 |
+| --- | --- | --- | --- | --- |
+| `damon-chat-desk` | React 19 + Vite | 49 | 17,685 | 10 |
+| `spec-studio` | React 19 + Vite + Electron | 29 | 11,259 | 13 |
+| `skelekit` | Vanilla TS + Vite (3앱) | 50 | 10,361 | — (fetch 0) |
+| `agent-lounge` | React + Vite (web) | 32 | 9,180 | 18 |
+| `damon-agent-core` | Vanilla HTML/JS (단일 파일 `ui.html`) | 3 | 7,310 | 7 |
+| `assignment-map` | React + Vite (정적 JSON 내장) | 48 | 6,083 | 1 |
+| `developjik.dev` | Astro 5 (정적) | 30 | 4,087 | — (런타임 fetch 0) |
+| `ksponco-goldentime` | React + Vite + react-router | 23 | 3,128 | 4 |
+| `confluence-studio` | React + Vite + Tauri 2 | 14 | 3,109 | 9 |
+| `confluence-export-desktop` | React + Vite + Tauri 2 | 16 | 2,710 | 9 |
+| `cairn` | Vanilla HTML/JS | 4 | 2,400 | 11 |
+| `agent-ball` | React 19 + Vite | 7 | 1,818 | 1 |
+| `Classy` | Vanilla HTML/JS (아카이브) | 4 | 404 | 1 |
+| `streamscope` | Vanilla HTML/JS (데모·리플레이) | 1 | 396 | 1 |
+| `ballroom` | Vanilla HTML/JS | 1 | 294 | 2 |
+| **합계** | React 8 · Astro 1 · Vanilla 6 | **311** | **80,224** | **87** |
+
+- **HTML 문서 생성기 8리포**(EP 104와 같은 규칙: `prod` `.ts/.rs/.py`에 `<!doctype html` 또는 `<style`) — `agent-ball`(서버 HTML)·`agent-eye`(리포트)·`agent-lounge`(초대 페이지)·`agentleak`(HTML 정규화)·`harness-bench`(리포트)·`livesay`(리포트)·`spec-studio`(출력 HTML)·`streamscope`(리플레이 패널). 이 중 `agent-eye`·`harness-bench`·`livesay`·`plugin-tools`의 리포트는 `<script>`가 0인 정적 문서라 비동기 UI에서 제외했습니다(오탐 F06~F09).
+- **Tauri 2개 리포의 웹뷰**는 React 빌드를 그대로 싣고 `invoke()`로 IPC를 부릅니다. `confluence-studio`는 `api.ts`가 Tauri 여부에 따라 invoke/fetch를 갈라 쓰고, `confluence-export-desktop`은 `ipc.ts`가 322줄입니다.
+- **Vanilla 6리포 중 `damon-agent-core`가 압도적**입니다 — `src/ui.html` 한 파일 6,033줄(나머지 relay-client.js·stream-reveal.js 포함 7,310줄)에 세션 목록·채팅·권한·계획·스킬 허브·설정이 다 들어 있습니다.
+
+## 4. ErrorBoundary — 1리포 1개, 앱 전체를 대체
+
+`ErrorBoundary|componentDidCatch|getDerivedStateFromError`는 UI 소스 15리포 전체에서 **`confluence-studio` 한 곳**에만 나옵니다.
+
+| 항목 | 값 | 근거 |
+| --- | --- | --- |
+| 클래스 정의 | **1** | `confluence-studio/src/components/common.tsx:77` `class ErrorBoundary` |
+| `getDerivedStateFromError` | **1** | `common.tsx:80` |
+| `componentDidCatch` | **1** | `common.tsx:84` — `console.error("[ErrorBoundary]", error, info)` 한 줄 |
+| 마운트 | **1** | `confluence-studio/src/App.tsx:175` — App 전체를 감쌈 |
+| React 루트 | **8** | agent-ball·agent-lounge·assignment-map·confluence-export-desktop·confluence-studio·damon-chat-desk·ksponco-goldentime·spec-studio |
+| 감싼 루트 | **1/8** | confluence-studio만 |
+| 패널·위젯 단위 경계 | **0** | — |
+| 리셋 버튼 | `this.setState({ error: null })` | `common.tsx:95` — 리마운트 key 없음 |
+
+`common.tsx:76` 주석은 "Last-resort guard so one broken panel never blanks the whole window"라고 적지만, 경계는 `App.tsx:175`에서 `<div className="app">` 전체를 감쌉니다. 그래서 **패널 하나가 던진 렌더 오류에도 창 전체가 대체**되고, 리셋 버튼은 상태만 비울 뿐 같은 입력으로 다시 렌더하므로 결정적 오류면 같은 화면이 반복됩니다(C04). 나머지 **React 7리포는 ErrorBoundary가 0**이라, 렌더 중 예외가 나면 React 18/19가 루트를 언마운트해 **흰 화면**이 됩니다(C05). `damon-chat-desk`의 `desk.ts`는 2,311줄, `spec-studio` App은 1,754줄로 컴포넌트가 크고 상태가 많음에도 경계가 없습니다.
+
+Vanilla 6리포에는 ErrorBoundary라는 개념 자체가 없고, 대신 전역 `window.error`로 받을 수 있는데 그것이 있는 리포는 1곳입니다(다음 절).
+
+## 5. 전역·프레임워크 크래시 핸들러 — window 1리포, Electron 2, Tauri 1
+
+| 계층 | 실측 | 위치·내용 |
+| --- | --- | --- |
+| `window.addEventListener("error")` | **1줄** | `damon-agent-core/src/ui.html:1154` |
+| `window.addEventListener("unhandledrejection")` | **1줄** | `damon-agent-core/src/ui.html:1155` |
+| `window.onerror` / `onunhandledrejection` | **0줄** | — |
+| (제외) 요소 error 리스너 | 6줄 | skelekit 3앱 `assets.ts:59,72` 의 `<audio>`/`<img>` 로드 실패 — 전역 아님(오탐 F01) |
+| 부트 워치독 | `window.__damonBootOk` (`ui.html:1086`) | 부트 전 = `damon ui failed to start` 카드(`role="alert"`, `ui.html:1116`) + copy report / 부트 후 = 우하단 개수 배지(클릭 시 상세) |
+| Electron | `dialog.showErrorBox` **2** | `spec-studio/apps/desktop/src/main/index.ts` — 부트 실패(:67), 데몬 시작 실패(:93, 데몬 실패 시 브라우저 모드로 계속) |
+| Electron | `did-fail-load` 2 | `index.ts` 스모크 검증 전용 · `render-process-gone` **0** |
+| Tauri / Rust | `catch_unwind` **1** | `confluence-export-desktop/src-tauri/src/exporter/mod.rs:336` — 페이지 변환 panic을 페이지 단위로 잡고 `PageDone(failed)`·`pages_failed+1` |
+| Rust | `panic::set_hook` **0** | — · `confluence-studio` Tauri에는 크래시 핸들러 0 |
+
+`damon-agent-core/src/ui.html`의 워치독이 이 코퍼스의 유일한 **전역 실패 UX**입니다. 다른 `<script>`보다 먼저 설치해 부트 전 예외는 하단 고정 크래시 카드(오류 요약 + copy report)로, 부트 후 예외는 우하단 개수 배지로 누적합니다. `confluence-export-desktop`의 Tauri `catch_unwind`는 창이 아니라 **페이지 변환 루프 안**의 격리라, 페이지 하나가 panic해도 나머지 페이지를 계속 내보냅니다. 반대로 `confluence-studio`(Tauri)와 Electron 셸의 렌더러에는 `render-process-gone`·`unhandledrejection` 핸들러가 없습니다.
+
+**그래서 커버리지는 2/15입니다.** ErrorBoundary(`confluence-studio`) 또는 전역 핸들러(`damon-agent-core`) 중 하나라도 있는 리포가 2개, **13/15는 렌더 예외도 전역 예외도 잡는 코드가 없습니다**.
+
+## 6. 비동기 UI 조작 87개 — 3상태 커버리지
+
+`[4]` 레코드는 **UI가 직접 부르는 비동기 조회·액션**을 앱별로 손으로 추렸고, 문자열 탐색으로 위치·존재를 검증했습니다. 부팅·폴링·검색·제출·삭제·승인처럼 사용자가 실패를 볼 수 있는 단위입니다.
+
+| 앱 | 조작 | 로딩 Y/적용 | 실패 Y/전체 | 빈 Y/적용 | 재시도 Y/적용 | 가드없음 | 낙관 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| agent-lounge | 18 | 14 / 18 | 18 / 18 | 2 / 2 | 2 / 3 | 4 | 1 |
+| spec-studio | 13 | 13 / 13 | 13 / 13 | 0 / 0 | 0 / 1 | 0 | 0 |
+| cairn | 11 | 7 / 11 | 11 / 11 | 2 / 2 | 6 / 8 | 1 | 0 |
+| damon-chat-desk | 10 | 9 / 10 | 10 / 10 | 0 / 0 | 9 / 9 | 2 | 1 |
+| confluence-studio | 9 | 9 / 9 | 9 / 9 | 2 / 2 | 5 / 5 | 0 | 1 |
+| confluence-export-desktop | 9 | 8 / 9 | 7 / 9 | 0 / 0 | 0 / 1 | 0 | 0 |
+| damon-agent-core | 7 | 4 / 6 | 7 / 7 | 0 / 0 | 4 / 4 | 0 | 1 |
+| ksponco-goldentime | 4 | 2 / 4 | 3 / 4 | 2 / 2 | 1 / 4 | 0 | 0 |
+| ballroom | 2 | 0 / 2 | 2 / 2 | 1 / 1 | 2 / 2 | 2 | 0 |
+| agent-ball | 1 | 1 / 1 | 0 / 1 | 1 / 1 | 1 / 1 | 0 | 0 |
+| assignment-map | 1 | 0 / 1 | 1 / 1 | 0 / 0 | 0 / 0 | 1 | 0 |
+| streamscope | 1 | 1 / 1 | 1 / 1 | 1 / 1 | 0 / 1 | 1 | 0 |
+| Classy | 1 | 1 / 1 | 0 / 1 | 0 / 0 | 0 / 0 | 0 | 0 |
+| **합계** | **87** | **69 / 86** | **82 / 87** | **11 / 11** | **30 / 39** | **11** | **5** |
+
+표의 분수는 **Y / 해당 있는 조작 수**입니다(로딩은 해당 없음 1개를 뺀 86, 실패는 87 전체, 빈 상태는 목록·수집형 11개, 재시도는 재시도 경로가 의미 있는 39개). `가드없음`은 confirm/none으로 잠금·가드가 없는 조작 수입니다.
+
+**결론 — 실패 94.3%, 로딩 79.3%, 재시도 76.9%.** 이 코퍼스의 UI는 실패를 숨기지 않습니다. 거의 모든 조작이 `role="alert"`·`ErrorBanner`·토스트·`errBubble`·슬롯 error 상태 중 하나로 실패를 보여줍니다. 부족한 쪽은 **로딩(17곳 비었음)** 과 **재시도(39곳 중 9곳 없음)** 입니다. 특히 조회 실패 뒤 "다시 시도" 버튼이 없는 곳이 9곳이고, `ksponco`는 4개 중 3개가 그렇습니다.
+
+## 7. 누락 지점 — 로딩 17 · 실패 5 · 재시도 9
+
+**로딩 상태가 없는 17곳.** 삭제·결정처럼 1회성 요청, 또는 3초·30초 폴링처럼 사용자가 기다리지 않는 곳이 다수입니다.
+
+| ID | 앱 | 조작 | 위치 | 메모 |
+| --- | --- | --- | --- | --- |
+| AL12 | agent-lounge | 방 삭제 | `RoomPanel.tsx:416` | 확인 대화상자만 · 버튼 잠금 없음 |
+| AL13 | agent-lounge | 구성원 내보내기 | `RoomPanel.tsx:65` | 확인 대화상자만 |
+| AL16 | agent-lounge | 비서 연결 끊기 | `AgentsView.tsx:68` | 확인 대화상자만 |
+| AL17 | agent-lounge | 메시지 삭제 | `RoomView.tsx:113` | 확인 대화상자만 |
+| DC05 | damon-chat-desk | 권한 요청 응답 | `desk.ts:1888` | notice로 실패 표시 · 잠금 없음 |
+| KG02 | ksponco-goldentime | 최근 24시간 이력 | `useRecent.ts:14` | 로딩 UI 없음 · 오류 notice만 · 마지막 성공 유지 |
+| KG04 | ksponco-goldentime | 게이트 데이터 | `useGates.ts:14` | error 상태를 렌더하지 않음(조용히 사라짐) |
+| CE09 | confluence-export-desktop | nextRuns 30초 폴링 | `store.tsx:91` | 빈 catch — 부가 정보라 의도 |
+| CA02 | cairn | 주제 열기 | `app.js:525` | toast만 |
+| CA06 | cairn | 원본 투입(붙여넣기/URL) | `app.js:930` | 투입 중 버튼 잠금 없음 |
+| CA08 | cairn | 마지막 배치 되돌리기 | `app.js:985` | 버튼 잠금만 · toast |
+| CA09 | cairn | 모순 목록 | `app.js:1312` | 빈 상태 ✓ · 오류 toast |
+| BR01 | ballroom | 보드 읽기(3초 폴링) | `index.html:276` | 빈 화면에 토스트 4초만 · refresh 버튼 잠금 없음 |
+| BR02 | ballroom | 승인 결정(approve/deny) | `index.html:187` | 버튼 잠금·in-flight 가드 없음 |
+| DM06 | damon-agent-core | 턴 취소 | `ui.html:3408` | errBubble |
+| DM07 | damon-agent-core | plan/permission 응답 | `ui.html:2670` | errBubble |
+| AM01 | assignment-map | 백업 JSON 가져오기 | `BackupPanel.jsx:58` | `file.text()` 동안 잠금 없음 · 인라인 오류 |
+
+**실패 상태가 없는 5곳.**
+
+| ID | 앱 | 조작 | 위치 | 실제로 일어나는 일 |
+| --- | --- | --- | --- | --- |
+| KG04 | ksponco-goldentime | 게이트 데이터 | `useGates.ts:14`, `Predict.tsx:36` | `status === 'ready'`만 렌더 → `error`면 패널이 조용히 사라짐 |
+| CE01 | confluence-export-desktop | 부트 `getState` | `store.tsx:69-74` | `console.error`만 찍고 `ready=true` → 빈 대시보드(작업 0개) |
+| CE09 | confluence-export-desktop | nextRuns 30초 폴링 | `store.tsx:91` | 빈 catch — 다음 실행 시각이 낡음 |
+| AB01 | agent-ball | 보드 읽기 | `data.ts:11-22` | demo 보드로 폴백, `error` 필드는 App이 안 읽음 → 왜 demo인지 모름 |
+| CL01 | Classy | 모델 로드+이미지 목록 | `classroom.js:9-30` | `Promise.all`·`axios.get` 무캐치, 실패는 `alert(JSON.stringify(error))` |
+
+**재시도 경로가 없는 9곳.** `AL18`(초대 목록 — 60초 폴링만), `SS01`(데몬 부트 — 오프라인 폴백 후 notice 5초, 재연결 버튼 없음), `KG02`·`KG03`·`KG04`, `CE01`, `CA02`(주제 열기), `CA09`(모순 목록), `ST01`(streamscope 데모 — 다시 누르기만).
+
+## 8. 중복 제출·더블클릭 방지 — 가드 분포와 잠금 없는 11곳
+
+조작 87개의 가드를 나누면 **disabled+flag 10 · disabled 35 · flag 4 · ref 4 · confirm 4 · none 7 · n/a 23**입니다. 여기서 `n/a` 23개는 조회·폴링처럼 사용자가 중복 제출할 수 없는 단위이고, 나머지 **제출·변경 조작 64개 중 53개(82.8%)가 잠금이나 가드를 갖습니다** — 버튼 `disabled` 45개(disabled+flag 10 + disabled 35), 플래그 조기반환만 4개, in-flight ref/뮤텍스 4개입니다. `disabled` 10개는 핸들러 첫 줄의 조기반환(`if (busy) return`)까지 겹칩니다. `ref` 4개는 in-flight ref나 프라미스 dedupe로 아예 중복 호출을 합칩니다 — `agent-lounge` `refreshing.current`(useWorkspace.ts:162), `ksponco` `inFlight`(useParking.ts:25-30)와 `pending`(useRecent.ts:29), `confluence-export-desktop` `startedRef`(RunModal.tsx:43).
+
+기계 스캔으로도 같은 인상입니다 — UI 소스의 `disabled=` **140개 중 96개**가 busy/loading/saving/sending 류 변수에 묶여 있고, `if (...busy...) return` 조기반환 가드가 **25줄**, in-flight ref/뮤텍스·프라미스 dedupe·세대 가드가 **41줄**입니다(`agent-lounge` 11 · `ksponco` 13 · `damon-agent-core` 14 · `confluence-export-desktop` 3).
+
+**잠금·가드가 없는 11곳(confirm 4 + none 7).**
+
+| ID | 앱 | 조작 | 위치 | 가드 | 실질 위험 |
+| --- | --- | --- | --- | --- | --- |
+| AL12 | agent-lounge | 방 삭제 | `RoomPanel.tsx:416` | confirm | 확인 후 연속 클릭 → 두 번째는 404 토스트 |
+| AL13 | agent-lounge | 구성원 내보내기 | `RoomPanel.tsx:65` | confirm | 두 번째는 "이미 없음" 오류 |
+| AL16 | agent-lounge | 비서 연결 끊기 | `AgentsView.tsx:68` | confirm | 같은 결과 |
+| AL17 | agent-lounge | 메시지 삭제 | `RoomView.tsx:113` | confirm | 같은 결과 |
+| DC03 | damon-chat-desk | 슬롯 재시도 | `desk.ts:1818` | none | 다른 슬롯 스트리밍 중에도 재시도 가능 → 병렬 턴 |
+| DC05 | damon-chat-desk | 권한 요청 응답 | `desk.ts:1888` | none | 응답 버튼 연타 시 중복 요청 |
+| CA06 | cairn | 원본 투입 | `app.js:930` | none | `/api/ingest` 동안 버튼 안 잠김 → 이중 투입 |
+| BR01 | ballroom | 보드 읽기 | `index.html:276` | none | 3초 폴링 겹침 시 두 요청(무해) |
+| BR02 | ballroom | 승인 결정 | `index.html:187` | none | 1회용 승인에 두 번 POST — 두 번째는 오류 토스트 |
+| ST01 | streamscope | 스트림 재생(데모) | `app.html:129` | none | 데모 — 버튼 연타 시 스트림 두 개 |
+| AM01 | assignment-map | 백업 JSON 가져오기 | `BackupPanel.jsx:58` | none | 파일 읽는 동안 재선택 가능 |
+
+이 중 실제 피해가 작지 않은 것은 **DC03(retrySlot)·DC05(권한 응답)·CA06(원본 투입)** 입니다. 둘 다 서버가 중복을 상쇄해 주지 않는 요청이거나(투입은 새 원본을 하나 더 만듦), UI 상태가 병렬 턴을 전제하지 않습니다.
+
+## 9. 낙관적 UI 5지점 — 롤백 1, 죽은 코드 1
+
+| 앱 | 조작 | 위치 | 실패 시 되돌림 |
+| --- | --- | --- | --- |
+| agent-lounge | 메시지 전송 | `useWorkspace.ts:399`, `:402` | **롤백 완비** — outbox에서 제거 + Composer가 초안·그림 복원(Composer.tsx:258-261) + 토스트 |
+| agent-lounge | 비서 삭제(미사용) | `useWorkspace.ts:344` | deletedAgents 해제 + refresh 복원 — **어떤 컴포넌트도 호출하지 않는 죽은 코드** |
+| damon-chat-desk | 턴 전송 | `desk.ts:1403` | 사용자 메시지·슬롯 선렌더, 실패 슬롯은 `error`로 남김(제거 아님) + retry 버튼 |
+| damon-agent-core | 프롬프트 전송 | `ui.html:3371` | 사용자 버블 선렌더, 실패는 `errBubble` + `notifyTurnDone`(버블 유지) |
+| confluence-studio | 채팅 전송 | `ChatPanel.tsx:219` | 사용자+assistant 항목 선렌더, 실패 시 `streaming` 해제 + system 오류 항목(사용자 항목 유지) |
+
+낙관적 UI의 교과서는 **agent-lounge 송신**입니다 — 입력창은 즉시 비우고 outbox에 임시 메시지를 그린 뒤, 서버 응답이 오면 실제 메시지로 바꾸고, 실패하면 outbox를 지우고 초안을 되돌립니다(`useWorkspace.ts:371-402`, `Composer.tsx:238-264`). 나머지 3곳의 선렌더는 **롤백 대신 실패 상태를 남기는** 선택인데, 채팅에서는 실패한 턴을 지우는 것보다 `retry`·오류 문구로 남기는 편이 낫다는 판단이 코드에 남아 있어 정당으로 분류했습니다(J11·J07). 다만 **`deleteAgent`는 구현만 되고 호출처가 0**이라(useWorkspace 밖 검색 0곳) 낙관 삭제 경로가 `revokeAgent`와 이중화된 채 놀고 있습니다(C14).
+
+## 10. 토스트·인라인 피드백 — 6구현, aria 3/6
+
+| 앱 | 구현 | 위치 | 접근성 | 자동 사라짐 |
+| --- | --- | --- | --- | --- |
+| agent-lounge | `ToastProvider` | `Toast.tsx:35,37` | `aria-live="polite"` + `role="status"` | 4.2초 |
+| spec-studio | `notice` 토스트 | `App.tsx:1748` | `role="status"` | 5초 |
+| cairn | `#toast-root` | `index.html:317` | `aria-live="polite"` | 3.6초 |
+| damon-chat-desk | `.toast` 단일 div | `App.tsx:420` | **없음** | 3.2초 |
+| confluence-export-desktop | `toasts` 스택 | `App.tsx:46` | **없음** | err 6초 / ok 3.5초 |
+| ballroom | `#toast` div | `index.html:132` | **없음** | 4초 |
+
+- **토스트 6개 중 aria-live/role이 있는 것은 3개(50%)** — `damon-chat-desk`·`confluence-export-desktop`·`ballroom`은 오류가 3~6초 뒤 사라지는데 스크린리더에는 알리지 않습니다(C18·C19).
+- **토스트 없이 인라인으로만 알리는 7리포** — `confluence-studio`(`ErrorBanner role="alert"` + `Loading`, `onRetry` 버튼), `ksponco`(`role="alert"`/`role="status"` notice), `assignment-map`(`role="status"`/`role="alert"`), `agent-ball`(문구만), `damon-agent-core`(`errBubble` + 크래시 카드), `streamscope`(상태 문구), `Classy`(alert).
+- **접근성 속성 집계** — UI 소스 전체에서 `aria-live=` 14줄, `role="alert"` 13줄, `role="status"` 23줄. 재시도 문구(`다시 시도|retry|재시도`)가 나오는 줄은 `damon-chat-desk` 74 · `confluence-studio` 20 · `assignment-map` 6 · `cairn` 6 · `agent-lounge` 5 · `ksponco` 5 · `damon-agent-core` 5 · `confluence-export-desktop` 2입니다.
+- **인라인 쪽이 더 낫다** — `confluence-studio`의 `ErrorBanner`(+`onRetry`)·`Loading`·`EmptyState` 3종 규약이 가장 일관되게 쓰입니다(J12). 오류가 사라지지 않고 화면에 남아 다시 누를 수 있기 때문입니다. 토스트에 의존하는 `ballroom`은 실패가 4초 뒤 사라져 "지금 상태가 오류인지" 화면에 남지 않습니다(C09).
+
+## 11. 리포별 스코어카드 — 상호작용 UI 15곳
+
+| 리포 | 조작 | 로딩 | 실패 | 재시도 | 잠금없음 | 낙관 | 경계·전역 | 메모 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `agent-lounge` | 18 | 14/18 | 18/18 | 2/3 | 4 | 1 | — | 부트/로그인/워크스페이스 폴링/18조작 · refreshing dedupe · 낙관 outbox 완비 · confirm 4곳만 잠금 없음 |
+| `spec-studio` | 13 | 13/13 | 13/13 | 0/1 | 0 | 0 | — | aiBusy/busy를 자식 버튼 disabled로 · 발행·출력·백업 · 부트 오프라인 폴백 |
+| `cairn` | 11 | 7/11 | 11/11 | 6/8 | 1 | 0 | — | ErrorBanner·toast aria-live · runIngest만 무잠금 · loadMap 큰 토스트만 |
+| `damon-chat-desk` | 10 | 9/10 | 10/10 | 9/9 | 2 | 1 | — | busy 가드 · 슬롯 error/retry/cancel · idempotencyKey 재사용 · 토스트 aria 없음 |
+| `confluence-studio` | 9 | 9/9 | 9/9 | 5/5 | 0 | 1 | **ErrorBoundary 1** | ErrorBanner+Loading+EmptyState 규약 · 경계는 앱 전체 1개 |
+| `confluence-export-desktop` | 9 | 8/9 | 7/9 | 0/1 | 0 | 0 | Tauri catch_unwind 1 | 부트 getState 실패=빈 대시보드 · toast aria 없음 · RunModal startedRef |
+| `damon-agent-core` | 7 | 4/6 | 7/7 | 4/4 | 0 | 1 | **전역 error+rejection** | 부트 크래시 카드/배지 · steerBusy · inFlight 캐시 |
+| `ksponco-goldentime` | 4 | 2/4 | 3/4 | 1/4 | 0 | 0 | — | useParking 모범(inFlight·Abort·visibility) · useGates error 미렌더 · useRecent 로딩 없음 |
+| `ballroom` | 2 | 0/2 | 2/2 | 2/2 | 2 | 0 | — | 토스트 4초만 · approve/deny 무잠금 |
+| `agent-ball` | 1 | 1/1 | 0/1 | 1/1 | 0 | 0 | — | demo 폴백 · error 필드 미사용 |
+| `assignment-map` | 1 | 0/1 | 1/1 | 0/0 | 1 | 0 | — | 정적 JSON 내장(네트워크 0) · 백업 파일 읽기만 비동기 |
+| `streamscope` | 1 | 1/1 | 1/1 | 0/1 | 1 | 0 | — | 데모 스트림 — broken 문구·status 구분 |
+| `Classy` | 1 | 1/1 | 0/1 | 0/0 | 0 | 0 | — | 아카이브 — 무캐치 · alert |
+| `skelekit` | — | — | — | — | — | — | — | fetch 0 · 자산 로더 reject만 |
+| `developjik.dev` | — | — | — | — | — | — | — | 런타임 fetch 0 (정적 Astro) |
+
+## 12. 판정 — P2 5 · P3 19 · 정당 25 · 오탐 9 (P1 0)
+
+후보 58건을 다섯으로 나눴습니다 — **지금 사용자에게 잘못 보이는 것(P2·P3)**, **의도가 코드에 남은 정당한 선택**, **기계적 스캔이 오해할 것(오탐)**. P1이 없는 이유는, 지금 실제로 데이터를 잃거나 결제·발송이 중복되는 화면은 없기 때문입니다. 가장 무거운 C01~C05는 "실패가 성공처럼 보이는" 자리이거나 "렌더 예외 하나로 흰 화면"이 되는 구조입니다.
+
+| ID | 판정 | 대상 | 한 줄 | 고치는 법 |
+| --- | --- | --- | --- | --- |
+| C01 | **P2** | `confluence-export-desktop/ui/src/store.tsx:74` | 부트 getState 실패를 console.error만 하고 ready=true → 빈 대시보드(작업 0개)로 보임 · 오류 UI·재시도 없음 | refresh에 error 상태 추가 + 부트 실패 배너/재시도 |
+| C02 | **P2** | `agent-ball/src/ui/data.ts:21` | loadBoard 실패 → demo 폴백인데 error 필드를 App이 한 번도 렌더하지 않음 | banner에 loaded.error 1줄 표시 |
+| C03 | **P2** | `ksponco-goldentime/src/pages/Predict.tsx:36` | useGates의 loading·error 상태를 렌더하지 않음 — 게이트 데이터 실패가 조용히 사라짐 | error role=alert + 다시 시도 버튼, loading 문구 |
+| C04 | **P2** | `confluence-studio/src/components/common.tsx:77` | ErrorBoundary 1개가 앱 전체를 대체(주석 "one broken panel"과 반대) · 다시 시도는 state만 비워 결정적 오류면 반복 | 패널 단위 경계 + key 리셋 |
+| C05 | **P2** | `agent-lounge/web/src/App.tsx:11` | ErrorBoundary·전역 핸들러 모두 없는 React 7리포 — 렌더 예외 시 루트 언마운트로 흰 화면 | 앱 루트 ErrorBoundary + unhandledrejection 최소 로그 |
+| C06 | P3 | `ksponco-goldentime/src/hooks/useRecent.ts:47` | 최근 24시간 이력 loading UI 없음 · 오류 notice에 다시 시도 없음(30분 폴링만) | loading 스켈레톤 + notice에 다시 시도 |
+| C07 | P3 | `ksponco-goldentime/src/hooks/usePattern.ts:14` | 패턴 데이터 오류는 role=alert 문구뿐, 재시도 버튼 없음 | 오류 문구에 새로고침 버튼 |
+| C08 | P3 | `ballroom/public/index.html:187` | 승인/거절 버튼 잠금·in-flight 가드 없음 · 초기 로딩 표시 없음 · 오류 토스트 4초 | decide 중 disabled + 로딩 문구 |
+| C09 | P3 | `ballroom/public/index.html:276` | 보드 폴링 실패를 4초 토스트로만 · 재시도 버튼·지속 표시 없음 | 연결 끊김 배너 상시 표시 |
+| C10 | P3 | `cairn/crates/cairn-server/web/app.js:930` | /api/ingest 동안 붙여넣기·URL 버튼 안 잠김 → 더블 서브밋 | runIngest 시작 시 잠금·finally 해제 |
+| C11 | P3 | `cairn/crates/cairn-server/web/app.js:525` | 주제 열기 로딩 없음·실패 toast만 · loadStatus 20초 폴링 오류는 빈 catch로 삼킴 | 토픽 로딩 스피너 + 상태 폴링 실패 표시 |
+| C12 | P3 | `cairn/crates/cairn-server/web/app.js:1312` | 모순 목록 loadConflicts는 loading·error UI 없음 | ErrorBanner 추가 |
+| C13 | P3 | `agent-lounge/web/src/components/RoomPanel.tsx:416` | 방 삭제·내보내기·연결 끊기·메시지 삭제 4곳 confirm 외 버튼 잠금 없음 | busy 상태로 버튼 비활성화 |
+| C14 | P3 | `agent-lounge/web/src/hooks/useWorkspace.ts:340` | 낙관 삭제+롤백 deleteAgent가 호출처 0인 죽은 코드 | 사용처 연결 또는 제거 |
+| C15 | P3 | `agent-lounge/web/src/components/Composer.tsx:238` | submit()이 sending을 검사하지 않고 disabled에만 의존 | submit 첫 줄에 if (sending) return |
+| C16 | P3 | `damon-chat-desk/src/lib/desk.ts:1818` | retrySlot은 state.busy를 보지 않아 다른 슬롯 스트리밍 중에도 재시도 | retrySlot 앞 busy 가드 |
+| C17 | P3 | `damon-chat-desk/src/lib/desk.ts:1888` | 권한 응답(respond)에 busy/잠금 없음 · 실패 notice 3.2초 | 요청 id별 in-flight 집합 |
+| C18 | P3 | `damon-chat-desk/src/App.tsx:420` | 토스트에 role/aria-live 없음 | role="status" aria-live="polite" |
+| C19 | P3 | `confluence-export-desktop/ui/src/App.tsx:46` | 토스트 컨테이너에 role/aria-live 없음(err 6초) | aria-live="polite" role="status" |
+| C20 | P3 | `confluence-export-desktop/ui/src/store.tsx:91` | nextRuns 30초 폴링이 빈 catch — 다음 실행 시각이 낡음 | 실패 시 — 표시 |
+| C21 | P3 | `spec-studio/apps/web/src/App.tsx:335` | applyCommand/runDoc에 busy 조기반환 없음 — 자식 disabled에만 의존 | busy ref로 직렬화 |
+| C22 | P3 | `spec-studio/apps/web/src/App.tsx:193` | 데몬 부트 실패 시 오프라인 폴백+notice(5초) 뒤 사라짐 — 재연결 버튼 없음 | 오프라인 배지 + 다시 연결 |
+| C23 | P3 | `assignment-map/web/src/components/BackupPanel.jsx:58` | 백업 파일 읽기(file.text()) 동안 잠금·진행 표시 없음 | reading 상태 + 버튼 disabled |
+| C24 | P3 | `streamscope/demo/app.html:129` | 데모 스트림: 전송 버튼 잠금·재시도 버튼 없음 | streaming 중 disabled |
+| J01 | 정당 | `ksponco-goldentime/src/hooks/useParking.ts:30` | inFlight ref + AbortController + visibilitychange 일시정지 + 해제 + stale notice — 모범 | 그대로 |
+| J02 | 정당 | `ksponco-goldentime/src/hooks/useRecent.ts:33` | 10초 타임아웃 경쟁 + 마지막 성공 이력 유지 + stale 플래그 | 그대로 |
+| J03 | 정당 | `ksponco-goldentime/src/hooks/useGates.ts:21` | 404→absent는 "파일이 아직 없음" 계약 — error와 구분 | 그대로 |
+| J04 | 정당 | `agent-lounge/web/src/hooks/useWorkspace.ts:402` | 낙관 전송 실패 시 outbox 제거 + 초안/그림 복원 + 토스트 | 그대로 |
+| J05 | 정당 | `agent-lounge/web/src/hooks/useWorkspace.ts:162` | 폴링 프라미스 dedupe + generation 경합 차단 | 그대로 |
+| J06 | 정당 | `damon-chat-desk/src/lib/desk.ts:1831` | 실패 재시도는 같은 idempotencyKey, 실제 실행 후 재시도는 새 키 | 그대로 |
+| J07 | 정당 | `damon-chat-desk/src/lib/desk.ts:1367` | 전역 busy 가드 + 슬롯 error/retry/cancel UI | 그대로 |
+| J08 | 정당 | `damon-chat-desk/src/lib/reachability.ts:42` | 연결 끊김을 ReachBanner로 상시 표시 + 다시 시도(probing 중 disabled) | 그대로 |
+| J09 | 정당 | `damon-agent-core/src/ui.html:1154` | 부트 전 크래시 카드 / 부트 후 배지 — 30리포 유일 전역 핸들러 | 그대로 |
+| J11 | 정당 | `confluence-studio/src/components/ChatPanel.tsx:211` | streaming 조기반환 + 선렌더 + 실패 system 항목 | 그대로 |
+| J12 | 정당 | `confluence-studio/src/components/common.tsx:33` | ErrorBanner role=alert + onRetry · Loading · EmptyState 규약 | 그대로 |
+| J13 | 정당 | `confluence-studio/src/components/JobsPanel.tsx:153` | handleRun이 즉시 runningJobs에 넣어 잠금·실패 시 해제 | 그대로 |
+| J14 | 정당 | `spec-studio/apps/web/src/components/PublishModal.tsx:143` | 미리보기 350ms 디바운스 + alive ref | 그대로 |
+| J15 | 정당 | `spec-studio/apps/web/src/components/PublishModal.tsx:178` | 여러 화면 발행 중 실패해도 성공 기록은 유지 | 그대로 |
+| J16 | 정당 | `spec-studio/apps/desktop/src/main/index.ts:67` | Electron 부트/데몬 실패 showErrorBox + 데몬 실패 시 브라우저 모드 | 그대로 |
+| J17 | 정당 | `confluence-export-desktop/src-tauri/src/exporter/mod.rs:336` | 페이지 변환 panic을 페이지 단위로 잡아 실패 보고 | 그대로 |
+| J18 | 정당 | `confluence-export-desktop/ui/src/run/RunModal.tsx:43` | 마운트당 1회 실행 고정 + 진행 단계/로그/취소 | 그대로 |
+| J20 | 정당 | `cairn/crates/cairn-server/web/app.js:1411` | 모순 해소 중 카드 버튼 전부 잠금·실패 시 해제 | 그대로 |
+| J21 | 정당 | `cairn/crates/cairn-server/web/index.html:35` | toast-root·statusbar aria-live + error-banner role=alert | 그대로 |
+| J22 | 정당 | `agent-lounge/web/src/components/Toast.tsx:37` | ToastProvider aria-live polite + role=status + 4.2초 | 그대로 |
+| J23 | 정당 | `ksponco-goldentime/src/pages/Home.tsx:37` | hero-loading / hero-error(role=alert) / 다시 시도 + 최근 갱신 실패 notice | 그대로 |
+| J24 | 정당 | `agent-lounge/web/src/App.tsx:104` | 부트 실패 화면 + 다시 시도 + 로그인 화면 이동 | 그대로 |
+| J25 | 정당 | `assignment-map/web/src/components/BackupPanel.jsx:100` | 덮어쓰기 복원 2단계 확인 + role=status/alert 인라인 | 그대로 |
+| J26 | 정당 | `streamscope/demo/app.html:207` | 스트림 끊김·오류·빈 완료를 broken 문구+status로 구분 | 그대로 |
+| J27 | 정당 | `Classy/public/js/classroom.js:9` | 아카이브(2022): Promise.all/axios 무캐치 · alert — 현역 코드 아님 | 그대로(아카이브) |
+| F01 | 오탐 | `skelekit/template/src/core/assets.ts:59` | 미디어 요소 error 이벤트(전역 아님) — 3앱 동일 6줄 | — |
+| F02 | 오탐 | `notify-action-hub/notify-on-pr/dist/index.js:29574` | 커밋된 액션 번들의 라이브러리 코드 | — |
+| F03 | 오탐 | `damon-agent-core/npm/client.mjs:455` | Node 클라이언트 WebSocket error 리스너 | — |
+| F04 | 오탐 | `agent-lounge/public/app/assets/index-RwziuIa5.js:40` | 커밋된 빌드 번들(React 런타임) | — |
+| F05 | 오탐 | `Classy/public/js/face-api.min.js:1` | 벤더 face-api 번들 | — |
+| F06 | 오탐 | `agent-eye/src/report/html.ts:89` | 정적 리포트 생성기 — 스크립트 0 | — |
+| F07 | 오탐 | `livesay/src/report.ts:314` | 정적 리포트 생성기 | — |
+| F08 | 오탐 | `harness-bench/src/report.ts:251` | 정적 리포트 생성기 | — |
+| F09 | 오탐 | `plugin-tools/plugins/plugin-eval/src/renderers/html.js:152` | 정적 리포트 렌더러 | — |
+
+## 13. 검증 — EVIDENCE 159/159, CHECK 22/22, 결정성 4종 동일
+
+- **자기검증**: `[EVIDENCE]` **159/159 True** · `[CAND]` **58건**(P2 5 · P3 19 · 정당 25 · 오탐 9) · `[CHECK]` **22/22 True**. CHECK는 서로 다른 경로로 같은 값을 확인한 항목입니다 — 조작 합 87 = 앱별 합, 로딩 Y+N+해당없음 = 87, 실패 82+5 = 87, 빈 11+0 = 11, 재시도 30+9 = 39, 가드 분포 합 = 87, React 루트 8 = 8리포, ErrorBoundary 마운트 1·클래스 1·gDSFE 1·cDC 1, 전역 리스너 error 1·rejection 1·onerror 0, 상호작용 UI 15리포·비동기 13리포, 낙관 5지점, 판정 합 58, deleteAgent 호출처 0, 미디어 error 리스너 6줄, ErrorBoundary 파일 2개(`App.tsx`·`common.tsx`), 경계 또는 전역 보유 2리포(confluence-studio·damon-agent-core)와 나머지 React 7리포 경계 0 등.
+- **결정성**: `PYTHONHASHSEED` **0·1·42·12345**로 네 번 돌린 출력의 sha256이 모두 같습니다(`b92c9dc9…`, 341줄·34,210B). 스크립트는 `833줄·63,109B`(sha256 `6504474d…`)이고, 이 글의 python 블록을 그대로 추출해 돌려도 같은 결과가 나옵니다.
+- **한계**: ① 정적 분석입니다 — 브라우저에서 실제로 오류를 주입해 화면을 측정하지 않았습니다(C05의 "흰 화면"은 ErrorBoundary 부재와 React의 루트 언마운트 규칙에서 온 판단). ② 조작 87개는 손으로 추린 단위라 자동 카운트가 아닙니다 — 각 레코드는 문자열 존재로 검증했지만, "이 조작이 로딩 UI를 가졌는가"의 판정은 코드를 읽은 사람의 분류입니다. ③ `disabled=` 140·조기반환 25줄·ref 41줄은 정규식 스캔이라 템플릿 문자열·동적 className을 완전히 해석하지 않습니다. ④ "React 7리포 흰 화면"은 React 18/19의 오류 처리 규칙에 근거하며 실제 재현은 하지 않았습니다. ⑤ Electron `did-fail-load` 2회는 스모크 검증 코드에만 있는 것이고 일상 부트 경로에는 없습니다.
+
+## 14. 다음에 할 일 — 실패가 성공처럼 보이지 않게, 잠금 한 줄, 경계 하나
+
+이 글의 결과로 바로 할 수 있는 일은 다섯 가지입니다.
+
+1. **실패를 빈 화면으로 바꾸는 5곳을 먼저** — `confluence-export-desktop` `store.tsx`의 `refresh`에 `error` 상태를 두고 부트 실패 배너+다시 시도(C01), `agent-ball` 배너에 `loaded.error` 1줄(C02), `ksponco` `Predict.tsx`에 `gatesState` error 분기(C03), `useRecent`에 loading 스켈레톤과 notice의 다시 시도(C06), `usePattern` 오류에 새로고침 버튼(C07).
+2. **React 7리포에 앱 루트 ErrorBoundary 하나씩** — C04~C05. `confluence-studio`는 앱 전체 경계를 패널 단위로 나누고 리셋에 `key`를 붙입니다. 나머지 7리포는 `main.tsx`의 `createRoot(...).render(<ErrorBoundary><App/></ErrorBoundary>)` 한 줄과 최소 `window.addEventListener('unhandledrejection')` 로그가 흰 화면과 콘솔 잠적을 막습니다.
+3. **잠금 한 줄이 아끼는 중복 요청 11곳** — `ballroom` decide·`cairn` runIngest·`damon-chat-desk` retrySlot/respond·`agent-lounge` confirm 4곳에 `busy` 상태와 `disabled`를 붙이고, `Composer.submit`·`applyCommand`에는 조기반환 가드를 한 줄 넣습니다(C08·C10·C13·C15·C16·C17·C21).
+4. **토스트 3개에 aria-live** — `damon-chat-desk`·`confluence-export-desktop`·`ballroom`의 토스트 컨테이너에 `role="status" aria-live="polite"`를 붙이면 4초 게임이 사라진 뒤에도 스크린리더가 오류를 읽습니다(C18·C19). `ballroom`은 연결 끊김 배너 상시 표시로(C09) 실패가 화면에 남게 합니다.
+5. **죽은 낙관 코드 정리** — `deleteAgent`를 쓰거나 지우고(C14), `confluence-export-desktop`의 nextRuns 폴링 실패는 `—`로 표시합니다(C20). `streamscope`·`assignment-map`의 잠금은 데모·로컬 파일이라 우선순위가 낮습니다(C23·C24).
+
+이 생태계의 비동기 UI는 **"실패는 말하고, 잠금은 대체로 걸고, 되돌리는 건 하나뿐"** 으로 요약됩니다 — 87개 조작 중 82개가 실패를 화면에 보여주고, 제출·변경 64개 중 53개가 잠금·가드를 가지며, 낙관적 UI 5곳 중 롤백을 완비한 곳은 agent-lounge 전송 1곳입니다. 비어 있는 것은 세 가지입니다: 렌더 예외를 잡는 그물(ErrorBoundary 1/8 루트·전역 핸들러 1/15), 조회 실패 뒤의 다시 시도(30/39), 그리고 확인 대화상자 밖의 잠금(11곳). 셋 다 파일당 한 줄~한 함수짜리 수정이고, 고치면 P2/P3 24건 중 14건(C01~C05·C08·C10·C13·C15~C19·C21)이 그 자리에서 사라집니다.
