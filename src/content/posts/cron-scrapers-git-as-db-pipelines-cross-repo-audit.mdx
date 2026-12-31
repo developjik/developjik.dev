@@ -1,0 +1,1257 @@
+---
+title: '무서버 크론·데이터 수집·Git-as-DB 파이프라인 횡단 실측기 — 30개 리포 워크플로 59·스케줄 7·실행 491, 봇 커밋 895·무변경 실행 6·조용한 성공 9·포크 403 3회, 데이터 21KB→858KB, 판정 P2 3·P3 10'
+date: '2026-12-31'
+description: '2026-12-31 12:15 KST, developjik 공개·비포크 리포 30개(EP 102 대비 3곳 HEAD 이동)의 기본 브랜치 HEAD SHA를 고정해 워크플로 59개(보유 25/30)를 전수로 읽고, schedule 워크플로 7개(4개 리포)와 포크 developjik/opencode의 triage-close-prs 1개의 Actions 실행 495회(30개 리포 491 = 487 schedule + 4 포크)를 GitHub API 응답 스냅샷으로 고정해 쟀습니다. 동시성 4/7·timeout 3/7·uses 12개(SHA 8·태그 4)·git commit 4·gh workflow run 1. 일 1회 크론 6개 370회는 지연 최소 45분·중앙 326.5분(5.4h)·평균 392분·최대 1,412분(23.5h)이고 368/370(99.5%)이 60분을 넘기며 UTC 날짜 기준 누락일은 news 5/44·fetch 5/40·watchdog 7/69·3d 1/106·snake 0/106·deploy 1/10입니다. 30분 크론 refresh-history는 117회(기대 1,968의 5.9%)·12-06 이후 81/1,248(6.5%)·간격 중앙 6.7h·최대 17.8h이고 11-21 21:43~12-05 13:24 수동 dispatch 534회가 30분 주기를 떠받쳤습니다. Git-as-DB: github-actions[bot] 커밋 895개(전체 3,733) 중 ksponco 654·assignment-map 129·developjik 106·damon-agent-core 6, 실행↔커밋은 refresh 651→650·3d 106→106·news 45→44(무변경 1)·fetch 41→35(무변경 6). 데이터: realtime-history 652포인트·21,415B(12-06 이전 570 = 87.4%, 이후 82 = 3.34/일, 상한 2,000까지 404일, 간격 중앙 397분·최대 1,066분), news.json 31건 12,365B, ledger 61,760B(wevityIxs 4,668), queue 추가 31·삭제 30·현존 1, gates 2,411,028+197=2,411,225, changelog 225B→857,927B(×3,813)·events ×11.3·postings ×31.5, 3d-contrib SVG 10개 2,206,019B·커밋 106·파일 변경 1,060, snake output 브랜치 커밋 1. 백테스트 운영시간 112칸 전부 데이터가 있고 슬롯≥2 채점 107칸(슬롯 중앙 4). 스크래퍼 정적: collect-history.mjs fetch 타임아웃 없음+파싱 실패 시 1포인트 리셋, fetch_news.py 재시도 0, aggregate-2025.mjs 실패 페이지 []를 끝으로 오인, coldscan.mjs wevity 160p 무재시도·kaggle signal 없음. 실패 감지: watchdog 실패 23회(10-25~11-16, macOS date -j) 후 44연속 성공, daily-vercel-deploy schedule 9회 전부 success지만 시크릿 없어 배포 0회, 포크 triage-close-prs 4회 중 3회 403. 판정은 후보 25건(P2 3·P3 10·정당 7·오탐 5)이고 [EVIDENCE] 29/29·[CAND] 25/25·[CHECK] 23/23 True, PYTHONHASHSEED 0·1·42·12345 출력 sha256이 동일합니다.'
+tags: ['자동화', 'GitHub Actions', '데이터', '안정성', '품질']
+series: 'build-logs'
+seriesPart: 103
+---
+
+# 무서버 크론·데이터 수집·Git-as-DB 파이프라인 횡단 실측기 — 30개 리포 워크플로 59·스케줄 7·실행 491, 봇 커밋 895·무변경 실행 6·조용한 성공 9·포크 403 3회, 데이터 21KB→858KB, 판정 P2 3·P3 10
+
+[GitHub Actions 워크플로 위생 횡단 실측기](/posts/github-actions-workflow-hygiene-cross-repo-audit)(EP 41)가 12-21에 워크플로 57파일과 `schedule` 6개(일일 5개 지연 중앙값 5.6시간, 30분 크론 1개 5.4% 실행)를 쟀고, [ksponco-goldentime 한 달 무서버 운영기](/posts/ksponco-goldentime-operations-build-log)(EP 35)가 12-20까지의 30분 크론 5.3%와 dispatch 534회를, [AI 과제 지도 한 달 운영기](/posts/assignment-map-operations-build-log)(EP 30)가 assignment-map의 콜드스탠바이 원장과 watchdog 설계를, [배포 타깃·인프라 설정 횡단 실측기](/posts/deploy-targets-infra-configs-cross-repo-audit)(EP 88)가 배포 채널을 다뤘다면, 이번 EP 103은 같은 30개 리포의 **스케줄 자동화가 남기는 데이터 계층**을 잰다 — 봇 커밋 895개가 어느 실행에서 나왔는가, 변하지 않은 날은 정말 커밋하지 않는가, 데이터가 얼마나 빨리 크는가, 스크래퍼는 실패해도 견디는가, 그리고 **실패했다는 사실이 어디에 남는가**.
+
+이 글은 2026-12-31 12:15 KST에 `developjik` 공개·비포크 리포 **30개**를 SHA로 고정해 클론하고, 워크플로 **59개**(워크플로 보유 리포 25/30)를 전수로 읽고, `schedule` 워크플로 **7개**(4개 리포)와 포크 `developjik/opencode`의 `triage-close-prs` 1개의 Actions 실행 이력 **495회**(30개 리포 491회 + 포크 4회; 스냅샷 시각까지의 전체 이력, GitHub API `total_count` 합은 30개 리포 전체 실행 **5,308회**)를 고정해 잰 기록이다. EP 102 스냅샷(12-31 03:40 KST) 대비 HEAD가 움직인 리포는 **3곳** — `assignment-map`(41ea373→76f5d26, 12-31 09:03 KST 루틴 커밋), `developjik.dev`(6ecf965→bc007ef, EP 102 머지), `ksponco-goldentime`(07c5f15→be3a714, 11:28 KST 스냅샷) — 이고 나머지 27곳은 SHA가 그대로다.
+
+결론부터 말하면 이렇다. **"파이프라인은 1:1로 장부가 맞는다 — 스냅샷 650실행은 650커밋과, 3d 그래프 106실행은 106커밋과 같고, 변하지 않은 날은 정말로 커밋하지 않는다(뉴스 1회·후보 5회). 어긋나는 것은 실패를 아무도 보지 않는 곳이다 — 새로 만든 일일 배포 훅은 9회 모두 초록불이고 배포는 0회이며, 업스트림 PR을 건드리는 포크의 자동 정리는 3회 연속 403으로 죽고, 감시자의 실패(23일)는 23일 뒤에야 고쳐졌다."** ① **조용한 성공 9회** — `developjik.dev`의 `daily-vercel-deploy.yml`(12-22 신설)은 `VERCEL_DEPLOY_HOOK_URL` 시크릿이 없으면 예약 실행을 `::warning`만 남기고 `exit 0`으로 끝낸다 — 실행 기록은 success 9/9, 실제 배포 0회. ② **포크 403 3회** — 포크 `developjik/opencode`의 `triage-close-prs`가 12-28·29·30에 후보 3~4건을 찾아 코멘트를 시도한 순간 `403 Resource not accessible by integration`으로 죽었다. 12-31의 success는 후보가 0이어서 코멘트를 하지 않은 것뿐이다. ③ **감시자 부재 23일** — assignment-map의 watchdog은 10-25~11-16 23일 연속 실패했다(macOS `date -j`를 Ubuntu에서 실행해 `AGE_H` 미정의). 11-16 수정(`df169ec`) 뒤 44연속 성공이며, 12-31 기준 다른 스케줄 워크플로 6개를 감시하는 장치는 0개다. ④ **데이터 성장 곡선** — `changelog.json`이 68일 만에 225B→857,927B(×3,813), `postings.json` ×31.5, `events.json` ×11.3, 봇 원장 19,920→61,760B(×3.1), 스냅샷 652포인트·21,415B(12-06 이후 3.34/일). ⑤ **회복성의 비대칭** — 잘 만든 곳(`aggregate-008`: 5회 재시도·전역 간격 2.5초·쿨다운·체크포인트 원자적 rename·포기 한도, records+제외=totalCount 정확)과 안 만든 곳(`collect-history`: fetch 타임아웃 없음·파싱 실패 시 이력 1포인트 리셋, `fetch_news`: 재시도 0, `aggregate-2025`: 실패 페이지를 `[]`로 돌려 "끝"으로 오인)이 한 계정 안에 나란히 있다.
+
+- 코드·증거: 감사 스크립트 1개(`ep103_audit.py` 986줄, 표준 라이브러리 + PyYAML) · 출력 261줄 · 리포 30곳 SHA 핀 · Actions 실행 이력은 2026-12-31 12:15 KST API 응답을 스크립트 `SNAP`에 고정(네트워크 요청 0)
+- 함께 보기: [GitHub Actions 워크플로 위생 횡단 실측기](/posts/github-actions-workflow-hygiene-cross-repo-audit)(EP 41) · [ksponco-goldentime 한 달 무서버 운영기](/posts/ksponco-goldentime-operations-build-log)(EP 35) · [AI 과제 지도 한 달 운영기](/posts/assignment-map-operations-build-log)(EP 30) · [배포 타깃·인프라 설정 횡단 실측기](/posts/deploy-targets-infra-configs-cross-repo-audit)(EP 88) · [문서·MDX·링크·코드블록 위생 횡단 실측기](/posts/markdown-mdx-links-codeblocks-hygiene-cross-repo-audit)(EP 102)
+
+이 글을 올리면 시리즈 `build-logs`는 EP 102에서 EP 103이 되고, 블로그 포스트는 223편에서 224편이 됩니다.
+
+이 글의 순서는 ① 한눈에 — 파이프라인 26개 지표 ② 수집 범위와 재현 명령 ③ 인벤토리 — 워크플로 59·`schedule` 7개의 구조 ④ 크론 재측정 — 12-21 이후 델타 ⑤ Git-as-DB — 봇 커밋 895개와 실행의 1:1 ⑥ 데이터 증가율 — 21KB→858KB ⑦ 멱등성 — 변하지 않은 날은 커밋하지 않는다 ⑧ 스크래퍼 회복성 — 타임아웃·재시도·원자적 쓰기 ⑨ 실패·누락 감지 — 조용한 성공과 403과 23일 ⑩ 리포별 스코어카드 ⑪ 판정 — P2 3·P3 10·정당 7·오탐 5 ⑫ 검증 — EVIDENCE 29/29·CHECK 23/23·결정성 4종 ⑬ 다음에 할 일.
+
+## 1. 한눈에 — 파이프라인 26개 지표
+
+| 항목 | 실측값 (SHA 핀 2026-12-31 12:15 KST) |
+| --- | --- |
+| 리포 · HEAD 핀 | **30** · 일치 30/30 · EP 102 대비 이동 **3곳**(assignment-map 41ea373→76f5d26 · developjik.dev 6ecf965→bc007ef · ksponco-goldentime 07c5f15→be3a714) |
+| 워크플로 파일 | **59** · 보유 리포 **25/30** · 트리거 push 45 · pull_request 35 · workflow_dispatch 32 · **schedule 7** · workflow_run 1 |
+| `schedule` 워크플로 | **7개 / 4개 리포**(assignment-map 3 · developjik 2 · developjik.dev 1 · ksponco-goldentime 1) — EP 41(12-21) 6개/3리포에서 **+1**(`daily-vercel-deploy`, 12-22) |
+| 구조 | 동시성 **4/7** · timeout **3/7** · `uses:` 12개(SHA 핀 8 · 태그 4) · `git commit` 4 · `gh workflow run` 1 |
+| Actions 실행 | 전체 **5,308회**(30개 리포 `total_count` 합) · schedule 실행 **491회**(30개 리포 **487** + 포크 4) |
+| 일 1회 크론 6개 | **370회** — 지연 최소 45분 · 중앙 **326.5분(5.4h)** · 평균 392분 · 최대 **1,412분(23.5h)** · >60분 **368/370(99.5%)** |
+| 누락일(UTC 날짜) | news-refresh 5/44 · fetch-candidates 5/40 · watchdog 7/69 · 3d-contrib 1/106 · snake 0/106 · daily-vercel-deploy 1/10 |
+| 30분 크론 | refresh-history **117회**(기대 1,968의 **5.9%**) · 12-06 이후 **81/1,248(6.5%)** · 지연 0~29분(중앙 15) · 간격 중앙 6.7h·최대 17.8h · 수동 dispatch 534회(11-21~12-05) |
+| 봇 커밋 | **895 / 전체 3,733커밋** · 4개 리포(ksponco 654 · assignment-map 129 · developjik 106 · damon-agent-core 6) |
+| 실행 ↔ 커밋 | refresh-history 651→650 · 3d-contrib 106→106 · news-refresh 45→**44**(무변경 1) · fetch-candidates 41→**35**(무변경 6) |
+| 스냅샷 | **652포인트 · 21,415B** · 11-21 21:41 → 12-31 11:28 KST · 12-06 이전 570(87.4%) / 이후 **82(12.6%)** · 간격 중앙 397분·최대 1,066분 |
+| 백테스트 칸 | 운영시간 112칸 데이터 있음 · 슬롯≥2 채점 **107** · 슬롯 중앙 4(최소 1·최대 6) |
+| 뉴스 | news.json **12,365B · 31건**(feed 14 · trend 10 · policy 6 · lead 1) · 중복 id 0 · meta.counts.news 31 |
+| 관측 원장 | `queue/_ledger.json` **61,760B** · wevityIxs **4,668** · devpostUrls 244 · daker 25/25 · hnIds 2 · kaggleRefs 27 |
+| 큐 | `queue/*.json` 추가 **31** · 삭제 **30** · 현존 1(2026-12-31.json 7,110B · 후보 23 — 전부 wevity) |
+| 집산 | gates-2025 **2,411,028 + 제외 197 = 2,411,225**(totalCount) · 1,206페이지 3회 complete · pattern-2025 7,803건 |
+| 데이터 증가 | changelog.json **225B→857,927B(×3,813)** · postings ×31.5 · events ×11.3 · ledger ×3.1 · news ×2.4 · realtime-history ×214.2 |
+| churn(numstat 줄) | news.json 47커밋 +2,508/−2,243 · ledger 58커밋 +5,050/−44 · changelog 61커밋 +14,375/−1,972 · events +17,228/−4,190 |
+| 3d-contrib | 커밋 **106** · 파일 변경 1,060 · SVG **10개 2,206,019B** · `git commit \|\| echo "no changes"` |
+| snake | `output` 브랜치 **force-push 단일 커밋** · SVG 2개 61,983B×2 · main 히스토리 증가 0 |
+| watchdog | 실패 **23회**(10-25~11-16 KST, 전부 schedule) · 성공 **44회** · 다른 스케줄 워크플로 감시 **0** |
+| daily-vercel-deploy | 12-22~12-31 schedule **9회 전부 success** · 실제 배포 **0회**(`VERCEL_DEPLOY_HOOK_URL` 없음) + push 실행 1회 실패(12-21) |
+| triage-close-prs(포크) | **4회 중 3회 실패**(12-28·29·30, 403) · 성공 1회는 후보 0(matched 1·cleaned 1) |
+| timeout 없는 `schedule` | **4/7** — news-refresh · fetch-candidates · watchdog · refresh-history(기본 360분에 기댐) |
+| 판정 | 후보 **25** — P2 3 · P3 10 · 정당 7 · 오탐 5 · EVIDENCE 29/29 · CHECK 23/23 |
+
+표에서 먼저 읽히는 다섯 가지입니다. 첫째, **장부는 정확하다** — 스냅샷 651실행 중 실패 1회를 뺀 650이 그대로 650커밋이고, 3d-contrib 106실행이 106커밋이며, news-refresh와 fetch-candidates의 "커밋 없는 실행" 6회는 모두 실제로 `변경 없음 — 커밋하지 않는다`를 출력한 멱등 실행입니다. 둘째, **실패는 조용하다** — 새 배포 훅은 9회 모두 초록불에 아무것도 배포하지 않았고, 포크의 자동 정리는 403으로 죽은 뒤에도 회색이 아니라 빨간불 3개를 이틀간 쌓았을 뿐 누구도 보지 않았으며, watchdog은 자기 실패를 23일간 알리지 못했습니다. 셋째, **성장은 문서보다 빠르다** — 봇이 쓰는 스냅샷은 21KB로 상한(2,000포인트)까지 404일이지만, 사람 루틴이 쓰는 `changelog.json`은 두 달 만에 858KB가 됐습니다. 넷째, **회복성은 스크립트마다 다르다** — 같은 계정의 `aggregate-008.mjs`는 재시도·쿨다운·체크포인트·포기 한도를 갖췄고 `collect-history.mjs`는 39줄에 타임아웃조차 없습니다. 다섯째, **변하지 않은 날의 침묵은 잘 동작한다** — 뉴스 1회·후보 6회는 커밋 없이 끝났습니다.
+
+## 2. 수집 범위와 재현 명령 — 30개 SHA 핀, 워크플로 59, 실행 스냅샷 495
+
+기준 시각은 **2026-12-31 12:15 KST**입니다. developjik 공개·비포크 리포 30곳의 기본 브랜치(`Classy`·`confluence-studio` 는 `master`, 나머지 28곳은 `main`) HEAD SHA를 `pinned-repos.txt` 로 고정하고, 그 SHA로 **전체 히스토리를 클론**(152MB, `git log`·`git show`로 봇 커밋과 과거 파일 크기를 읽어야 해서 EP 102의 얕은 클론과 달리 `--depth` 없이)한 뒤, `gh api repos/developjik/<repo>/actions/workflows` 와 `.../workflows/<id>/runs` 로 실행 이력을 받아 **`SNAP` 리터럴로 스크립트 안에 고정**했습니다. 그래서 스크립트를 다시 돌릴 때 필요한 것은 `repos/` 30곳뿐이고 네트워크 요청은 0입니다. `schedule` 실행의 시각은 전부 UTC(`created_at`), 글의 시각은 KST로 적되 어느 쪽인지 매번 밝힙니다.
+
+```bash
+# 1) 이 글의 스냅샷: 리포별 기본 브랜치와 HEAD SHA (2026-12-31 12:15 KST)
+gh api repos/developjik/<repo>/commits/<기본브랜치> --jq .sha   # 30곳 → pinned-repos.txt
+# 2) 각 리포를 핀한 SHA로 전체 클론 (repos/<이름>/)
+while read -r name branch sha; do
+  git clone -q https://github.com/developjik/$name.git "repos/$name"
+  git -C "repos/$name" checkout -q "$sha"
+done < pinned-repos.txt
+# 3) Actions 실행 스냅샷 — 워크플로 목록과 schedule 워크플로별 실행 이력
+gh api "repos/developjik/<repo>/actions/workflows?per_page=100"
+gh api "repos/developjik/<repo>/actions/workflows/<id>/runs?per_page=100&page=<n>"
+# 4) 단일 Python 감사 스크립트 — 아래 python 블록을 ep103_audit.py로 저장
+python3 ep103_audit.py > audit_out.txt
+# PYTHONHASHSEED 0·1·42·12345 로 다시 돌려 출력 sha256 이 같은지 확인한다.
+```
+
+아래가 이 글의 모든 수치를 만든 감사 스크립트(986줄, 81,004B, 표준 라이브러리 + PyYAML)입니다. 구조는 ⓪ SHA 핀·범위 ① 워크플로 59개 구조 ② 크론 실행 실측(지연·누락·실패·KST 시각 분포) ③ Git-as-DB(봇 커밋·실행 대응·numstat) ④ 데이터 증가율(크기 추이·백테스트 칸) ⑤ 멱등성 ⑥ 스크래퍼 정적 지표 ⑦ 실패 감지 ⑧ [EVIDENCE] 29 ⑨ [CAND] 25 ⑩ [CHECK] 23 순서이고, 답은 매번 `[EVIDENCE] E01 … -> True`처럼 불리언으로 찍힙니다.
+
+```python
+#!/usr/bin/env python3
+"""EP 103 — 무서버 크론·데이터 수집·Git-as-DB 파이프라인 횡단 실측기.
+
+developjik 공개·비포크 리포 30개의 기본 브랜치 HEAD SHA를 PINNED에 고정해 클론한
+repos/<이름>/ 과, 2026-12-31 12:15 KST에 GitHub REST API(/actions/workflows,
+/actions/runs)에서 받아 SNAP에 고정한 실행 시각을 읽는다 (Python 3.12 표준 라이브러리 +
+PyYAML, 네트워크 요청 0, PYTHONHASHSEED 무관). 실행: python3 ep103_audit.py > audit_out.txt
+
+EP 36(GitHub Actions 워크플로 위생)이 워크플로 파일의 일반 위생을, EP 25·30이
+assignment-map·ksponco-goldentime 운영기를 다뤘다면, 이 EP 103은 같은 30개 리포의
+**스케줄 자동화·데이터 수집·Git-as-DB 파이프라인**을 잰다 —
+ⓐ 30개 리포 워크플로 59개 중 schedule 트리거 7개(5개 리포)의 구조(크론·동시성·타임아웃·권한·액션 핀)
+ⓑ 크론이 실제로 언제·얼마나 돌았는가 — Actions 실행 491회(30개 리포 487 + 포크 4)의 지연·누락·실패
+ⓒ Git-as-DB: 봇 커밋(895개)과 실행의 1:1 대응, 무변경 실행(멱등), 데이터 파일 크기 추이
+ⓓ 데이터 증가율: realtime-history 652포인트·news 31건·ledger 61,760B·events/postings/changelog
+ⓔ 스크래퍼 회복성: 타임아웃·재시도·백오프·레이트리밋·체크포인트·전멸 가드
+ⓕ 실패 감지: watchdog 23회 실패(10-24~11-15)·daily-vercel-deploy 조용한 건너뜀·포크 triage-close-prs 403
+ⓖ 판정: 모든 수치 [EVIDENCE], 후보 [CAND], 교차검증 [CHECK].
+"""
+import collections
+import datetime
+import json
+import math
+import os
+import re
+import statistics
+import subprocess
+import sys
+from pathlib import Path
+
+try:
+    import yaml
+except ImportError:  # pragma: no cover - PyYAML 6.0.3
+    yaml = None
+
+sys.stdout.reconfigure(encoding='utf-8', newline='\n')
+
+ROOT = Path(__file__).resolve().parent
+REPOS_DIR = ROOT / 'repos'
+MEASURED_AT = '2026-12-31 12:15 KST'
+UTC = datetime.timezone.utc
+KST = datetime.timezone(datetime.timedelta(hours=9))
+
+# 2026-12-31 12:15 KST, developjik 공개·비포크 리포 30개 기본 브랜치 HEAD SHA
+PINNED = {
+    'Classy': ('master', 'eb87864ca6ac9245e21f66ce30be55574907812a'),
+    'agent-ball': ('main', '95bc496820801ec09b66890451dd5ca69dd845a2'),
+    'agent-eye': ('main', 'dc86884796a2bc700fdcee531bc48e3a5dd9f428'),
+    'agent-lounge': ('main', '8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f'),
+    'agent-ui-guard': ('main', '86d511f219573bf60c3946746cb930a47098bf9c'),
+    'agentleak': ('main', 'e6c19f5e38950470107a8584e334a4fc46bf0cc8'),
+    'assignment-map': ('main', '76f5d2695c3602cbb091fa62cba9470c18413404'),
+    'ballroom': ('main', 'a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486'),
+    'cairn': ('main', '78e3f573c6330723c73515c749b48ce56fdf8821'),
+    'confluence-export-desktop': ('main', '4b1e054d894281c0a0098aa41b4836e5b43a53cc'),
+    'confluence-studio': ('master', 'f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20'),
+    'damon-agent-core': ('main', '236f04186b986d283585db09288968d367953dd5'),
+    'damon-chat-desk': ('main', 'bbf0d746a28b3aeb8925fae174d55ff51c48997b'),
+    'developjik': ('main', '20460d80753c41c0bfbb29fcb18dfe40cf88df88'),
+    'developjik-bootcamp-archives': ('main', 'adce651737807d20fd973931be7f5a5a320e80c1'),
+    'developjik-examy-archives': ('main', '99fe03bb430bee29222ee3af284561ef5e8d2a97'),
+    'developjik.dev': ('main', 'bc007ef992d04ce4410ab5d271151401b5049a55'),
+    'harness-bench': ('main', '00d4c266b490ed4900c60e0fb61ec9e845d934de'),
+    'homebrew-tap': ('main', 'a12e9e9f382df2e3af51620fac792b7544095235'),
+    'ksponco-goldentime': ('main', 'be3a7143f3dd4a90f60e4f06671bac481ea56d7b'),
+    'livesay': ('main', 'd2d3ccf2a4b350097196e2e6d6f66266467a39cd'),
+    'mcp-dual': ('main', '04d2c82d3374d8e19588130e871ff0944d3db3af'),
+    'notify-action-hub': ('main', '59c230fc39b71edbba17ea3800c38bc52fd1b87b'),
+    'plugin': ('main', '8ce937efe84e85e741d9947b37480fae8a8eda41'),
+    'plugin-tools': ('main', '824245d8aa4b634caedb933992c80880eb2647a9'),
+    'proofshot': ('main', 'f5bb449570780ffe76531b7006af9396404b9800'),
+    'skelekit': ('main', '97435800281597b24ca860157dd8777244178c52'),
+    'spec-studio': ('main', '6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396'),
+    'sqlite-graph-mcp': ('main', '45db35bb83edd02b7fc74304a685ffc55417d4f6'),
+    'streamscope': ('main', 'cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1'),
+}
+
+# 2026-12-31 03:40 KST, EP 102 스냅샷 — HEAD 이동 판별용 (기본 브랜치 HEAD)
+EP102_PINNED = {
+    'Classy': 'eb87864ca6ac9245e21f66ce30be55574907812a',
+    'agent-ball': '95bc496820801ec09b66890451dd5ca69dd845a2',
+    'agent-eye': 'dc86884796a2bc700fdcee531bc48e3a5dd9f428',
+    'agent-lounge': '8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f',
+    'agent-ui-guard': '86d511f219573bf60c3946746cb930a47098bf9c',
+    'agentleak': 'e6c19f5e38950470107a8584e334a4fc46bf0cc8',
+    'assignment-map': '41ea373ee2a25d9638c9136f429cb4c7d22c1e89',
+    'ballroom': 'a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486',
+    'cairn': '78e3f573c6330723c73515c749b48ce56fdf8821',
+    'confluence-export-desktop': '4b1e054d894281c0a0098aa41b4836e5b43a53cc',
+    'confluence-studio': 'f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20',
+    'damon-agent-core': '236f04186b986d283585db09288968d367953dd5',
+    'damon-chat-desk': 'bbf0d746a28b3aeb8925fae174d55ff51c48997b',
+    'developjik': '20460d80753c41c0bfbb29fcb18dfe40cf88df88',
+    'developjik-bootcamp-archives': 'adce651737807d20fd973931be7f5a5a320e80c1',
+    'developjik-examy-archives': '99fe03bb430bee29222ee3af284561ef5e8d2a97',
+    'developjik.dev': '6ecf9655d6a550add9aa44b0d5f66bfe6e34f8ea',
+    'harness-bench': '00d4c266b490ed4900c60e0fb61ec9e845d934de',
+    'homebrew-tap': 'a12e9e9f382df2e3af51620fac792b7544095235',
+    'ksponco-goldentime': '07c5f1560651d60ab07373678f0f86c630cea675',
+    'livesay': 'd2d3ccf2a4b350097196e2e6d6f66266467a39cd',
+    'mcp-dual': '04d2c82d3374d8e19588130e871ff0944d3db3af',
+    'notify-action-hub': '59c230fc39b71edbba17ea3800c38bc52fd1b87b',
+    'plugin': '8ce937efe84e85e741d9947b37480fae8a8eda41',
+    'plugin-tools': '824245d8aa4b634caedb933992c80880eb2647a9',
+    'proofshot': 'f5bb449570780ffe76531b7006af9396404b9800',
+    'skelekit': '97435800281597b24ca860157dd8777244178c52',
+    'spec-studio': '6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396',
+    'sqlite-graph-mcp': '45db35bb83edd02b7fc74304a685ffc55417d4f6',
+    'streamscope': 'cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1',
+}
+
+# 2026-12-31 12:15 KST, GitHub API(/actions/workflows/{id}/runs) 응답을 고정한 스냅샷.
+# sch: schedule 실행 — 'MMDDTHHMM' + 결과(s=success, f=failure) (UTC)
+# oth: 나머지 실행 — 'MMDDTHHMM' + 트리거(s=schedule,w=workflow_dispatch,p=push) + 결과
+# total_runs: 리포별 전체 실행 수(GET /actions/runs total_count)
+SNAP = {'at': '2026-12-31T12:15:00+09:00', 'workflows': {'assignment-map/news-refresh.yml': {'id': 419981406, 'name': 'news-refresh', 'created': '2026-11-16T19:14:06.000+09:00', 'state': 'active', 'sch': ['1117T0157s', '1118T0109s', '1119T0039s', '1120T0047s', '1121T0006s', '1121T2331s', '1122T2343s', '1124T0401s', '1125T0243s', '1126T0153s', '1127T0152s', '1128T0134s', '1128T2352s', '1130T0037s', '1201T0840s', '1202T1515s', '1203T1949s', '1205T0113s', '1206T0026s', '1207T0030s', '1208T0612s', '1209T0352s', '1210T0749s', '1211T0921s', '1212T0951s', '1213T0740s', '1214T0808s', '1215T1417s', '1216T0845s', '1217T0029s', '1217T2222s', '1218T2217s', '1219T2135s', '1220T2150s', '1222T0056s', '1222T2326s', '1223T2322s', '1224T2310s', '1225T2308s', '1226T2214s', '1227T2234s', '1229T0201s', '1229T2351s', '1230T2353s'], 'oth': ['1116T1228ws']}, 'assignment-map/fetch-candidates.yml': {'id': 425682120, 'name': 'fetch-candidates', 'created': '2026-11-21T13:18:33.000+09:00', 'state': 'active', 'sch': ['1121T2334s', '1122T2347s', '1124T0404s', '1125T0246s', '1126T0156s', '1127T0154s', '1128T0140s', '1128T2359s', '1130T0045s', '1201T0843s', '1202T1518s', '1203T1958s', '1205T0121s', '1206T0032s', '1207T0037s', '1208T0615s', '1209T0356s', '1210T0754s', '1211T0925s', '1212T0955s', '1213T0744s', '1214T0816s', '1215T1425s', '1216T0848s', '1217T0036s', '1217T2227s', '1218T2225s', '1219T2140s', '1220T2154s', '1222T0059s', '1222T2331s', '1223T2329s', '1224T2314s', '1225T2311s', '1226T2224s', '1227T2238s', '1229T0204s', '1229T2355s', '1230T2359s'], 'oth': ['1121T0419ws', '1121T0541ws']}, 'assignment-map/watchdog.yml': {'id': 394884864, 'name': 'watchdog', 'created': '2026-10-24T15:39:39.000+09:00', 'state': 'active', 'sch': ['1024T2145f', '1025T2158f', '1026T2315f', '1027T2303f', '1028T2324f', '1029T2329f', '1030T2306f', '1031T2242f', '1101T2257f', '1103T0144f', '1104T0007f', '1105T0029f', '1106T0029f', '1106T2347f', '1107T2254f', '1108T2300f', '1110T0220f', '1111T0011f', '1112T0137f', '1113T0038f', '1114T0025f', '1114T2314f', '1115T2328f', '1117T0233s', '1118T0147s', '1119T0121s', '1120T0123s', '1121T0054s', '1121T2352s', '1123T0024s', '1124T0422s', '1125T0307s', '1126T0223s', '1127T0221s', '1128T0206s', '1129T0045s', '1130T0130s', '1201T0902s', '1202T1544s', '1203T2015s', '1205T0159s', '1206T0106s', '1207T0124s', '1208T0630s', '1209T0415s', '1210T0829s', '1211T0949s', '1212T1014s', '1213T0806s', '1214T0841s', '1215T1445s', '1216T0858s', '1217T0059s', '1217T2257s', '1218T2258s', '1219T2227s', '1220T2239s', '1222T0144s', '1222T2355s', '1223T2348s', '1224T2341s', '1225T2330s', '1226T2256s', '1227T2307s', '1229T0233s', '1230T0055s', '1231T0035s'], 'oth': ['1116T1224ws']}, 'developjik/3d-contrib.yml': {'id': 358778593, 'name': 'generate 3d contrib', 'created': '2026-09-15T22:45:56.000+09:00', 'state': 'active', 'sch': ['0916T0503s', '0917T0506s', '0918T0458s', '0919T0451s', '0920T0510s', '0921T0515s', '0922T0514s', '0923T0458s', '0924T0509s', '0925T0511s', '0926T0516s', '0927T0532s', '0928T0541s', '0929T0558s', '0930T0548s', '1001T0619s', '1002T0558s', '1003T0533s', '1004T0611s', '1005T0601s', '1006T0640s', '1007T0616s', '1008T0626s', '1009T0627s', '1010T0611s', '1011T0609s', '1012T0617s', '1013T0657s', '1014T0510s', '1015T0458s', '1016T0448s', '1017T0448s', '1018T0454s', '1019T0503s', '1020T0505s', '1021T0507s', '1022T0510s', '1023T0509s', '1024T0453s', '1025T0503s', '1026T0507s', '1027T0522s', '1028T0600s', '1029T0610s', '1030T0610s', '1031T0605s', '1101T0635s', '1102T0635s', '1103T0705s', '1104T0649s', '1105T0709s', '1106T0708s', '1107T0621s', '1108T0628s', '1109T0659s', '1110T0736s', '1111T0654s', '1112T0729s', '1113T0701s', '1114T0651s', '1115T0656s', '1116T0701s', '1117T0816s', '1118T0748s', '1119T0744s', '1120T0736s', '1121T0732s', '1122T0714s', '1123T0758s', '1124T1013s', '1125T0857s', '1126T0843s', '1127T0854s', '1128T0815s', '1129T0748s', '1130T0849s', '1201T1624s', '1202T2151s', '1204T0119s', '1205T0813s', '1206T0757s', '1207T0844s', '1208T1106s', '1209T1149s', '1210T1442s', '1211T1532s', '1212T1458s', '1213T1343s', '1214T1441s', '1215T1944s', '1216T1151s', '1217T0620s', '1218T0543s', '1219T0534s', '1220T0528s', '1221T0600s', '1222T0655s', '1223T0622s', '1224T0632s', '1225T0642s', '1226T0625s', '1227T0616s', '1228T0710s', '1229T0731s', '1230T0658s'], 'oth': ['0915T1346ws']}, 'developjik/snake.yml': {'id': 358745597, 'name': 'generate snake', 'created': '2026-09-15T22:04:29.000+09:00', 'state': 'active', 'sch': ['0916T0307s', '0917T0312s', '0918T0259s', '0919T0256s', '0920T0310s', '0921T0306s', '0922T0306s', '0923T0306s', '0924T0257s', '0925T0314s', '0926T0318s', '0927T0325s', '0928T0323s', '0929T0359s', '0930T0347s', '1001T0354s', '1002T0351s', '1003T0336s', '1004T0406s', '1005T0350s', '1006T0438s', '1007T0404s', '1008T0417s', '1009T0422s', '1010T0407s', '1011T0344s', '1012T0406s', '1013T0516s', '1014T0321s', '1015T0259s', '1016T0257s', '1017T0249s', '1018T0250s', '1019T0303s', '1020T0312s', '1021T0308s', '1022T0306s', '1023T0311s', '1024T0306s', '1025T0300s', '1026T0259s', '1027T0332s', '1028T0347s', '1029T0410s', '1030T0410s', '1031T0353s', '1101T0405s', '1102T0409s', '1103T0509s', '1104T0440s', '1105T0455s', '1106T0454s', '1107T0427s', '1108T0411s', '1109T0426s', '1110T0548s', '1111T0430s', '1112T0535s', '1113T0452s', '1114T0446s', '1115T0438s', '1116T0433s', '1117T0620s', '1118T0545s', '1119T0544s', '1120T0533s', '1121T0527s', '1122T0452s', '1123T0532s', '1124T0811s', '1125T0648s', '1126T0640s', '1127T0630s', '1128T0605s', '1129T0524s', '1130T0556s', '1201T1401s', '1202T1955s', '1203T2332s', '1204T1247s', '1205T0551s', '1206T0537s', '1207T0558s', '1208T0939s', '1209T0924s', '1210T1247s', '1211T1329s', '1212T1331s', '1213T1129s', '1214T1214s', '1215T1806s', '1216T1054s', '1217T0430s', '1218T0348s', '1219T0343s', '1220T0329s', '1221T0348s', '1222T0523s', '1223T0439s', '1224T0444s', '1225T0428s', '1226T0426s', '1227T0405s', '1228T0435s', '1229T0546s', '1230T0447s'], 'oth': ['0915T1304ps', '0915T1311ps', '0915T1345pf', '0915T1345ps', '0915T1346pf', '0915T1346ps', '1025T0754ps', '1025T0759ps', '1025T0800ps', '1031T1025ps', '1101T0528ps', '1117T1549ps', '1118T0307ps', '1121T1205ps', '1121T1332ps', '1122T0901ps', '1122T1126ps']}, 'developjik.dev/daily-vercel-deploy.yml': {'id': 463144626, 'name': 'Daily Vercel Deploy', 'created': '2026-12-22T08:12:50.000+09:00', 'state': 'active', 'sch': ['1222T2355s', '1223T2349s', '1224T2342s', '1225T2330s', '1226T2257s', '1227T2310s', '1229T0234s', '1230T0056s', '1231T0036s'], 'oth': ['1221T2312pf']}, 'ksponco-goldentime/refresh-history.yml': {'id': 425959958, 'name': 'Refresh realtime history', 'created': '2026-11-21T21:42:40.000+09:00', 'state': 'active', 'sch': ['1121T2001s', '1122T0016s', '1122T0722s', '1122T1537s', '1122T2141s', '1123T0232s', '1123T1110s', '1123T2252s', '1124T0654s', '1124T1849s', '1125T0259s', '1125T1237s', '1125T2225s', '1126T0419s', '1126T1419s', '1126T2315s', '1127T0518s', '1127T1530s', '1127T2341s', '1128T0734s', '1128T1622s', '1128T2234s', '1129T0313s', '1129T1228s', '1129T2050s', '1130T0237s', '1130T1322s', '1201T0408s', '1201T2302s', '1202T1808s', '1203T1955s', '1204T1013s', '1204T1924s', '1205T0201s', '1205T1031s', '1205T1854s', '1206T0053s', '1206T0844s', '1206T1748s', '1207T0005s', '1207T0755s', '1207T2144s', '1208T0734s', '1208T1944s', '1209T0441s', '1209T1849s', '1210T0812s', '1211T0157s', '1211T1758s', '1212T0924s', '1213T0130s', '1213T1458s', '1214T0535s', '1214T2321s', '1215T1659s', '1216T0758s', '1216T1851s', '1217T0052s', '1217T0706s', '1217T1416s', '1217T1915s', '1217T2300s', '1218T0206s', '1218T0806s', '1218T1457s', '1218T1940s', '1218T2334s', '1219T0236s', '1219T0832s', '1219T1435s', '1219T1846s', '1219T2200s', '1220T0047s', '1220T0607s', '1220T1201s', '1220T1711s', '1220T2041s', '1221T0020s', '1221T0611s', '1221T1604s', '1221T2258s', '1222T0350s', '1222T1121s', '1222T1813s', '1222T2329s', '1223T0336s', '1223T1052s', '1223T1751s', '1223T2249s', '1224T0309s', '1224T1052s', '1224T1739s', '1224T2244s', '1225T0259s', '1225T1015s', '1225T1721s', '1225T2209s', '1226T0235s', '1226T0901s', '1226T1538s', '1226T2003s', '1226T2335s', '1227T0249s', '1227T1003s', '1227T1655s', '1227T2122s', '1228T0136s', '1228T0849s', '1228T1957s', '1229T0253s', '1229T1044s', '1229T1843s', '1230T0024s', '1230T0708s', '1230T1530s', '1230T2137s', '1231T0228s'], 'oth': ['1121T1243wf', '1121T1244ws', '1121T1653ws', '1121T1723ws', '1121T1753ws', '1121T1824ws', '1121T1854ws', '1121T1923ws', '1121T1954ws', '1121T2023ws', '1121T2053ws', '1121T2124ws', '1121T2153ws', '1121T2223ws', '1121T2254ws', '1121T2324ws', '1121T2354ws', '1122T0024ws', '1122T0053ws', '1122T0124ws', '1122T0154ws', '1122T0224ws', '1122T0254ws', '1122T0324ws', '1122T0354ws', '1122T0424ws', '1122T0454ws', '1122T0524ws', '1122T0554ws', '1122T0624ws', '1122T0654ws', '1122T0724ws', '1122T0754ws', '1122T0824ws', '1122T0854ws', '1122T0924ws', '1122T0954ws', '1122T1024ws', '1122T1054ws', '1122T1124ws', '1122T1154ws', '1122T1224ws', '1122T1254ws', '1122T1324ws', '1122T1354ws', '1122T1424ws', '1122T1454ws', '1122T1524ws', '1122T1554ws', '1122T1624ws', '1122T1654ws', '1122T1724ws', '1122T1754ws', '1122T1824ws', '1122T1854ws', '1122T1924ws', '1122T1954ws', '1122T2024ws', '1122T2054ws', '1122T2124ws', '1122T2154ws', '1122T2224ws', '1122T2254ws', '1122T2324ws', '1122T2354ws', '1123T0024ws', '1123T0054ws', '1123T0124ws', '1123T0154ws', '1123T0224ws', '1123T0254ws', '1123T0324ws', '1123T0354ws', '1123T0424ws', '1123T0454ws', '1123T0524ws', '1123T0554ws', '1123T0626ws', '1123T0824ws', '1123T0854ws', '1123T0924ws', '1123T0954ws', '1123T1024ws', '1123T1054ws', '1123T1124ws', '1123T1154ws', '1123T1224ws', '1123T1254ws', '1123T1324ws', '1123T1354ws', '1123T1424ws', '1123T1454ws', '1123T1524ws', '1123T1554ws', '1123T1624ws', '1123T1854ws', '1123T1924ws', '1123T1954ws', '1123T2024ws', '1123T2054ws', '1123T2124ws', '1123T2154ws', '1123T2224ws', '1123T2254ws', '1124T0024ws', '1124T0054ws', '1124T0124ws', '1124T0154ws', '1124T0224ws', '1124T0255ws', '1124T0325ws', '1124T0354ws', '1124T0524ws', '1124T0554ws', '1124T0624ws', '1124T1024ws', '1124T1054ws', '1124T1124ws', '1124T1154ws', '1124T1224ws', '1124T1254ws', '1124T1324ws', '1124T1354ws', '1124T1424ws', '1124T1454ws', '1124T1524ws', '1124T1554ws', '1124T1624ws', '1124T1654ws', '1124T1724ws', '1124T1754ws', '1124T1824ws', '1124T1854ws', '1124T1924ws', '1124T1954ws', '1124T2024ws', '1124T2054ws', '1124T2124ws', '1124T2154ws', '1124T2224ws', '1124T2254ws', '1124T2324ws', '1124T2354ws', '1125T0024ws', '1125T0054ws', '1125T0124ws', '1125T0154ws', '1125T0424ws', '1125T0454ws', '1125T0524ws', '1125T0554ws', '1125T0624ws', '1125T0654ws', '1125T0924ws', '1125T0954ws', '1125T1024ws', '1125T1054ws', '1125T1124ws', '1125T1154ws', '1125T1224ws', '1125T1254ws', '1125T1324ws', '1125T1354ws', '1125T1424ws', '1125T1454ws', '1125T1524ws', '1125T1554ws', '1125T1624ws', '1125T1654ws', '1125T1724ws', '1125T1754ws', '1125T1824ws', '1125T1854ws', '1125T1924ws', '1125T1954ws', '1125T2024ws', '1125T2054ws', '1125T2124ws', '1125T2154ws', '1125T2224ws', '1125T2254ws', '1125T2324ws', '1125T2354ws', '1126T0024ws', '1126T0054ws', '1126T0154ws', '1126T0224ws', '1126T0254ws', '1126T0324ws', '1126T0354ws', '1126T0424ws', '1126T0454ws', '1126T0524ws', '1126T0654ws', '1126T0724ws', '1126T0754ws', '1126T0824ws', '1126T0854ws', '1126T0924ws', '1126T1024ws', '1126T1054ws', '1126T1124ws', '1126T1154ws', '1126T1224ws', '1126T1254ws', '1126T1324ws', '1126T1354ws', '1126T1854ws', '1126T1924ws', '1126T1954ws', '1126T2354ws', '1127T0024ws', '1127T0054ws', '1127T0124ws', '1127T0154ws', '1127T0454ws', '1127T0524ws', '1127T0554ws', '1127T0954ws', '1127T1024ws', '1127T1054ws', '1127T1124ws', '1127T1154ws', '1127T1224ws', '1127T1254ws', '1127T1324ws', '1127T1354ws', '1127T1424ws', '1127T1454ws', '1127T1524ws', '1127T1554ws', '1127T1624ws', '1127T1654ws', '1127T1724ws', '1127T1754ws', '1127T1824ws', '1127T1854ws', '1127T1924ws', '1127T1954ws', '1127T2054ws', '1127T2124ws', '1127T2154ws', '1127T2224ws', '1127T2254ws', '1127T2324ws', '1127T2354ws', '1128T0024ws', '1128T0054ws', '1128T0124ws', '1128T0224ws', '1128T0254ws', '1128T0324ws', '1128T0354ws', '1128T0424ws', '1128T0454ws', '1128T0524ws', '1128T0554ws', '1128T0624ws', '1128T0654ws', '1128T0724ws', '1128T0754ws', '1128T0824ws', '1128T0854ws', '1128T0924ws', '1128T0954ws', '1128T1024ws', '1128T1054ws', '1128T1124ws', '1128T1154ws', '1128T1224ws', '1128T1254ws', '1128T1324ws', '1128T1354ws', '1128T1424ws', '1128T1454ws', '1128T1524ws', '1128T1554ws', '1128T1624ws', '1128T1654ws', '1128T1954ws', '1128T2024ws', '1128T2054ws', '1128T2124ws', '1128T2154ws', '1128T2224ws', '1128T2254ws', '1128T2324ws', '1128T2354ws', '1129T0024ws', '1129T0124ws', '1129T0154ws', '1129T0224ws', '1129T0254ws', '1129T0324ws', '1129T0354ws', '1129T0424ws', '1129T0454ws', '1129T0524ws', '1129T0554ws', '1129T0624ws', '1129T0654ws', '1129T0724ws', '1129T0754ws', '1129T0824ws', '1129T0854ws', '1129T0924ws', '1129T0954ws', '1129T1024ws', '1129T1054ws', '1129T1124ws', '1129T1154ws', '1129T1224ws', '1129T1254ws', '1129T1324ws', '1129T1354ws', '1129T1424ws', '1129T1454ws', '1129T1524ws', '1129T1554ws', '1129T1624ws', '1129T1654ws', '1129T1724ws', '1129T1754ws', '1129T1824ws', '1129T1854ws', '1129T1924ws', '1129T1954ws', '1129T2024ws', '1129T2054ws', '1129T2124ws', '1129T2154ws', '1129T2224ws', '1129T2254ws', '1129T2324ws', '1129T2354ws', '1130T0024ws', '1130T0054ws', '1130T0424ws', '1130T0924ws', '1130T1024ws', '1130T1054ws', '1130T1124ws', '1130T1154ws', '1130T1224ws', '1130T1254ws', '1130T1324ws', '1130T1354ws', '1130T1754ws', '1130T1824ws', '1130T1854ws', '1130T1924ws', '1130T1954ws', '1130T2024ws', '1130T2054ws', '1130T2124ws', '1130T2154ws', '1130T2224ws', '1130T2254ws', '1130T2324ws', '1130T2354ws', '1201T0024ws', '1201T0054ws', '1201T0124ws', '1201T0154ws', '1201T0224ws', '1201T0254ws', '1201T0324ws', '1201T0354ws', '1201T0424ws', '1201T0454ws', '1201T0524ws', '1201T0554ws', '1201T0624ws', '1201T0654ws', '1201T0724ws', '1201T0754ws', '1201T0824ws', '1201T0854ws', '1201T0924ws', '1201T1024ws', '1201T1054ws', '1201T1124ws', '1201T1154ws', '1201T1224ws', '1201T1254ws', '1201T1324ws', '1201T1354ws', '1201T1824ws', '1201T1854ws', '1201T1924ws', '1201T1954ws', '1201T2024ws', '1201T2054ws', '1201T2124ws', '1201T2154ws', '1201T2224ws', '1201T2254ws', '1201T2324ws', '1201T2354ws', '1202T0024ws', '1202T0054ws', '1202T0124ws', '1202T0154ws', '1202T0224ws', '1202T0254ws', '1202T0324ws', '1202T0354ws', '1202T0424ws', '1202T0454ws', '1202T0524ws', '1202T0554ws', '1202T0624ws', '1202T0654ws', '1202T0724ws', '1202T0754ws', '1202T0824ws', '1202T0854ws', '1202T0924ws', '1202T0954ws', '1202T1024ws', '1202T1054ws', '1202T1124ws', '1202T1154ws', '1202T1224ws', '1202T1254ws', '1202T1324ws', '1202T1354ws', '1202T1424ws', '1202T1454ws', '1202T1524ws', '1202T1554ws', '1202T1624ws', '1202T1654ws', '1202T1724ws', '1202T1754ws', '1202T1824ws', '1202T1854ws', '1202T1924ws', '1202T1954ws', '1202T2024ws', '1202T2054ws', '1202T2124ws', '1202T2154ws', '1202T2224ws', '1202T2254ws', '1202T2324ws', '1202T2354ws', '1203T0024ws', '1203T0054ws', '1203T0124ws', '1203T0154ws', '1203T0224ws', '1203T0254ws', '1203T0324ws', '1203T0354ws', '1203T0424ws', '1203T0454ws', '1203T0524ws', '1203T0554ws', '1203T0624ws', '1203T0654ws', '1203T0724ws', '1203T0754ws', '1203T1024ws', '1203T1054ws', '1203T1124ws', '1203T1154ws', '1203T1224ws', '1203T1254ws', '1203T1324ws', '1203T1354ws', '1203T1424ws', '1203T1454ws', '1203T1524ws', '1203T1554ws', '1203T1624ws', '1203T1724ws', '1203T1754ws', '1203T1824ws', '1203T1854ws', '1203T1924ws', '1203T1954ws', '1203T2024ws', '1203T2054ws', '1203T2124ws', '1203T2154ws', '1203T2224ws', '1203T2254ws', '1203T2324ws', '1203T2354ws', '1204T0024ws', '1204T0054ws', '1204T0124ws', '1204T0154ws', '1204T0224ws', '1204T0254ws', '1204T0324ws', '1204T0354ws', '1204T0424ws', '1204T0454ws', '1204T0524ws', '1204T0554ws', '1204T0624ws', '1204T0654ws', '1204T0724ws', '1204T0754ws', '1204T1124ws', '1204T1154ws', '1204T1224ws', '1204T1254ws', '1204T1324ws', '1204T1354ws', '1204T1424ws', '1204T1454ws', '1204T1524ws', '1204T1554ws', '1204T1624ws', '1204T1654ws', '1204T1724ws', '1204T1754ws', '1204T1824ws', '1204T2154ws', '1204T2224ws', '1204T2254ws', '1204T2324ws', '1204T2354ws', '1205T0024ws', '1205T0124ws', '1205T0154ws', '1205T0224ws', '1205T0254ws', '1205T0324ws', '1205T0354ws', '1205T0424ws']}, 'opencode/triage-close-prs.yml': {'id': 470167952, 'name': 'triage-close-prs', 'created': '2026-12-27T19:11:58.000+09:00', 'state': 'active', 'sch': ['1228T0150f', '1229T0404f', '1230T0220f', '1231T0203s'], 'oth': []}}, 'total_runs': {'Classy': 0, 'agent-ball': 60, 'agent-eye': 88, 'agent-lounge': 191, 'agent-ui-guard': 100, 'agentleak': 123, 'assignment-map': 350, 'ballroom': 6, 'cairn': 44, 'confluence-export-desktop': 233, 'confluence-studio': 200, 'damon-agent-core': 271, 'damon-chat-desk': 127, 'developjik': 229, 'developjik-bootcamp-archives': 0, 'developjik-examy-archives': 0, 'developjik.dev': 388, 'harness-bench': 138, 'homebrew-tap': 0, 'ksponco-goldentime': 1459, 'livesay': 122, 'mcp-dual': 79, 'notify-action-hub': 150, 'plugin': 8, 'plugin-tools': 27, 'proofshot': 324, 'skelekit': 37, 'spec-studio': 239, 'sqlite-graph-mcp': 177, 'streamscope': 138}}
+
+# GitHub REST API에서만 얻는 보조 스냅샷 (2026-12-31 12:15 KST)
+EXTRA = {
+    # 워크플로별 전체 실행 수 (GET /actions/workflows/{id}/runs total_count)
+    'ksponco-goldentime/deploy.yml': 692,
+    'assignment-map/deploy.yml': 158,
+    'developjik.dev/ci.yml': 358,
+    # ksponco deploy.yml 최근 100실행(12-04~12-31) 트리거·시간: workflow_run 96 · push 4 · 전부 success · 중앙 0.7분
+    'ksponco-deploy-recent': {'n': 100, 'workflow_run': 96, 'push': 4, 'success': 100, 'median_min': 0.7},
+}
+
+
+# ---------------------------------------------------------------------------
+# 도우미
+# ---------------------------------------------------------------------------
+def git(repo, *args):
+    r = subprocess.run(['git', '-C', str(REPOS_DIR / repo)] + list(args), capture_output=True, text=True)
+    return r.stdout
+
+
+def read(repo, rel):
+    return (REPOS_DIR / repo / rel).read_text(encoding='utf-8')
+
+
+def expand(field, lo, hi):
+    """크론 필드 하나를 정수 집합으로 — '*', 목록, 범위, 스텝만 지원."""
+    out = set()
+    for part in field.split(','):
+        step = 1
+        if '/' in part:
+            part, st = part.split('/', 1)
+            step = int(st)
+        if part == '*':
+            out |= set(range(lo, hi + 1, step))
+        elif '-' in part:
+            a, b = part.split('-', 1)
+            out |= set(range(int(a), int(b) + 1, step))
+        else:
+            out.add(int(part))
+    return out
+
+
+def cron_sets(cron):
+    mi, h, dom, mon, dow = cron.split()
+    return (expand(mi, 0, 59), expand(h, 0, 23), expand(dom, 1, 31), expand(mon, 1, 12), expand(dow, 0, 7))
+
+
+def cron_match(sets, t):
+    mi, h, dom, mon, dow = sets
+    py_dow = (t.weekday() + 1) % 7  # 크론: 일=0 … 토=6, 파이썬: 월=0
+    if t.minute not in mi or t.hour not in h or t.month not in mon:
+        return False
+    dom_ok, dow_ok = t.day in dom, (py_dow in dow or (py_dow == 0 and 7 in dow))
+    if dom == set(range(1, 32)) and dow == set(range(0, 8)):
+        return True
+    if dom == set(range(1, 32)):
+        return dow_ok
+    if dow == set(range(0, 8)):
+        return dom_ok
+    return dom_ok or dow_ok  # 크론 규약: 둘 다 제한이면 OR
+
+
+def cron_per_day(cron):
+    mi, h, dom, mon, dow = cron_sets(cron)
+    if dom == set(range(1, 32)) and mon == set(range(1, 13)) and dow == set(range(0, 8)):
+        return len(mi) * len(h)
+    return None
+
+
+def cron_prev(sets, t, limit_min=8 * 1440):
+    """t(UTC) 이전의 가장 최근 크론 시각 — 분 단위 역산."""
+    cur = t.replace(second=0, microsecond=0)
+    for _ in range(limit_min + 1):
+        if cron_match(sets, cur):
+            return cur
+        cur -= datetime.timedelta(minutes=1)
+    return None
+
+
+def parse_code(code):
+    """'MMDDTHHMM' → 2026년 UTC datetime."""
+    return datetime.datetime(2026, int(code[:2]), int(code[2:4]), int(code[5:7]), int(code[7:9]), tzinfo=UTC)
+
+
+# 포크(developjik/opencode)는 30개 핀에 없어 워크플로 파일이 없다 — 파일에서 확인한 cron을 직접 적는다
+CRON_OVERRIDE = {'opencode/triage-close-prs.yml': '0 22 * * *'}
+
+
+def kst(dt):
+    return dt.astimezone(KST)
+
+
+def kst_str(dt, fmt='%m-%d %H:%M'):
+    return kst(dt).strftime(fmt)
+
+
+def median(v):
+    return statistics.median(v) if v else None
+
+
+# ---------------------------------------------------------------------------
+# 워크플로 인벤토리
+# ---------------------------------------------------------------------------
+def load_workflows():
+    out = []
+    for repo in sorted(PINNED):
+        d = REPOS_DIR / repo / '.github' / 'workflows'
+        if not d.is_dir():
+            continue
+        for f in sorted(d.iterdir()):
+            if f.suffix not in ('.yml', '.yaml'):
+                continue
+            text = f.read_text(encoding='utf-8')
+            y = yaml.safe_load(text) if yaml is not None else {}
+            on = y.get('on', y.get(True)) if isinstance(y, dict) else None
+            if isinstance(on, str):
+                keys = [on]
+            elif isinstance(on, list):
+                keys = list(on)
+            elif isinstance(on, dict):
+                keys = list(on.keys())
+            else:
+                keys = []
+            sched = on.get('schedule') if isinstance(on, dict) else None
+            crons = sorted({(s.get('cron') if isinstance(s, dict) else str(s)) for s in (sched or [])})
+            jobs = (y or {}).get('jobs') or {}
+            job = next(iter(jobs.values())) if isinstance(jobs, dict) and jobs else {}
+            uses = re.findall(r'uses:\s*([^\s#]+)', text)
+            out.append({
+                'repo': repo, 'file': f.name, 'rel': f'.github/workflows/{f.name}', 'text': text, 'y': y,
+                'triggers': keys, 'crons': crons,
+                'concurrency': (y or {}).get('concurrency'),
+                'top_perm': (y or {}).get('permissions'),
+                'timeout': job.get('timeout-minutes') if isinstance(job, dict) else None,
+                'job_perm': job.get('permissions') if isinstance(job, dict) else None,
+                'uses': uses,
+                'sha_uses': sum(1 for u in uses if re.search(r'@[0-9a-f]{40}$', u)),
+                'tag_uses': sum(1 for u in uses if not re.search(r'@[0-9a-f]{40}$', u)),
+                'has_git_commit': 'git commit' in text,
+                'has_git_push': 'git push' in text,
+                'has_diff_guard': bool(re.search(r'git diff\s+(--quiet|--cached --quiet)', text)),
+                'has_gh_workflow_run': 'gh workflow run' in text,
+                'lines': text.count('\n') + (0 if text.endswith('\n') else 1),
+            })
+    return out
+
+
+WORKFLOWS = load_workflows()
+SCHED = [w for w in WORKFLOWS if 'schedule' in w['triggers']]
+TRIG = collections.Counter(t for w in WORKFLOWS for t in w['triggers'])
+REPOS_WITH_WF = sorted({w['repo'] for w in WORKFLOWS})
+
+# 실행 스냅샷 키 → (리포, 워크플로 파일, 커밋 제목 정규식)
+PIPE = {
+    'assignment-map/news-refresh.yml': ('assignment-map', 'news-refresh.yml', r'^chore\(news\): daily news refresh$'),
+    'assignment-map/fetch-candidates.yml': ('assignment-map', 'fetch-candidates.yml', r'^chore\(queue\): cold-standby candidates'),
+    'assignment-map/watchdog.yml': ('assignment-map', 'watchdog.yml', None),
+    'developjik/3d-contrib.yml': ('developjik', '3d-contrib.yml', r'^chore: 3D contribution graph 갱신$'),
+    'developjik/snake.yml': ('developjik', 'snake.yml', None),
+    'developjik.dev/daily-vercel-deploy.yml': ('developjik.dev', 'daily-vercel-deploy.yml', None),
+    'ksponco-goldentime/refresh-history.yml': ('ksponco-goldentime', 'refresh-history.yml', r'^chore: 실시간 주차현황 스냅샷 갱신$'),
+    'opencode/triage-close-prs.yml': ('opencode', 'triage-close-prs.yml', None),
+}
+
+# 크론 주석의 의도(KST) — 워크플로 파일 주석에서 확인한 값
+INTENT_KST = {
+    'assignment-map/news-refresh.yml': '03:30 KST',
+    'assignment-map/fetch-candidates.yml': '03:40 KST',
+    'assignment-map/watchdog.yml': '04:30 KST',
+    'developjik/3d-contrib.yml': '09:30 KST',
+    'developjik/snake.yml': '09:00 KST',
+    'developjik.dev/daily-vercel-deploy.yml': '04:30 KST',
+    'ksponco-goldentime/refresh-history.yml': '매시 :07·:37',
+    'opencode/triage-close-prs.yml': '07:00 KST',
+}
+
+
+def wf_by(repo, file):
+    for w in WORKFLOWS:
+        if w['repo'] == repo and w['file'] == file:
+            return w
+    return None
+
+
+# ---------------------------------------------------------------------------
+# 실행 스냅샷 분석
+# ---------------------------------------------------------------------------
+RUNS = {}
+for key, info in SNAP['workflows'].items():
+    repo, file, cre = PIPE[key]
+    w = wf_by(repo, file)
+    cron = CRON_OVERRIDE.get(key) or (w['crons'][0] if w and w['crons'] else None)
+    sch = [(parse_code(c[:-1]), c[-1]) for c in info['sch']]
+    oth = [(parse_code(c[:-2]), {'w': 'workflow_dispatch', 'p': 'push', 's': 'schedule'}[c[-2]], c[-1]) for c in info['oth']]
+    sch.sort()
+    RUNS[key] = {'repo': repo, 'file': file, 'id': info['id'], 'name': info['name'], 'created': info['created'],
+                 'cron': cron, 'sch': sch, 'oth': oth, 'commit_re': cre, 'fork': repo == 'opencode'}
+
+for key, r in RUNS.items():
+    sch = r['sch']
+    r['n_sch'] = len(sch)
+    r['sch_succ'] = sum(1 for _, c in sch if c == 's')
+    r['sch_fail'] = sum(1 for _, c in sch if c == 'f')
+    r['oth_by_event'] = collections.Counter(e for _, e, _ in r['oth'])
+    r['oth_fail'] = [(t, e) for t, e, c in r['oth'] if c == 'f']
+    if not sch:
+        continue
+    ts = [t for t, _ in sch]
+    r['first'], r['last'] = ts[0], ts[-1]
+    d0, d1 = ts[0].date(), ts[-1].date()
+    r['span_days'] = (d1 - d0).days + 1
+    sets = cron_sets(r['cron'])
+    r['per_day'] = cron_per_day(r['cron'])
+    if r['per_day'] is not None:
+        r['expected'] = r['per_day'] * r['span_days']
+        run_days = collections.Counter(t.date() for t in ts)
+        miss = []
+        cur = d0
+        while cur <= d1:
+            if run_days[cur] == 0:
+                miss.append(cur)
+            cur += datetime.timedelta(days=1)
+        r['missing_days'] = miss
+        r['coverage'] = r['n_sch'] / r['expected']
+    delays = []
+    for t in ts:
+        p = cron_prev(sets, t)
+        delays.append((t - p).total_seconds() / 60.0)
+    r['delays'] = delays
+    ds = sorted(delays)
+    r['d_min'], r['d_med'], r['d_mean'], r['d_max'] = ds[0], median(ds), sum(ds) / len(ds), ds[-1]
+    r['gt60'] = sum(1 for d in ds if d > 60)
+    bins = [('0~30분', 0, 30, True), ('30~60분', 30, 60, False), ('1~2시간', 60, 120, False), ('2~4시간', 120, 240, False),
+            ('4~6시간', 240, 360, False), ('6~12시간', 360, 720, False), ('12시간+', 720, 10 ** 9, False)]
+    r['bins'] = [(name, sum(1 for d in ds if (lo <= d if inc else lo < d) and d <= hi)) for name, lo, hi, inc in bins]
+    gaps = [(ts[i + 1] - ts[i]).total_seconds() / 3600 for i in range(len(ts) - 1)]
+    r['gap_med_h'] = median(gaps)
+    r['gap_max_h'] = max(gaps) if gaps else None
+    # 12-01 이후 실행의 KST 시각 분포(시 단위)
+    recent = [t for t in ts if t >= datetime.datetime(2026, 12, 1, tzinfo=UTC)]
+    r['recent_kst_hours'] = sorted(collections.Counter(kst(t).hour for t in recent).items())
+    r['recent_n'] = len(recent)
+    r['last_kst'] = kst_str(ts[-1])
+
+# ---------------------------------------------------------------------------
+# Git-as-DB: 봇 커밋
+# ---------------------------------------------------------------------------
+BOT = 'github-actions[bot]'
+ALL_COMMITS = {}
+for repo in sorted(PINNED):
+    raw = git(repo, 'log', '--format=%H%x1f%ct%x1f%an%x1f%s').splitlines()
+    rows = []
+    for line in raw:
+        parts = line.split('\x1f')
+        if len(parts) != 4:
+            continue
+        rows.append({'h': parts[0], 'ct': int(parts[1]), 'an': parts[2], 's': parts[3]})
+    ALL_COMMITS[repo] = rows
+
+BOT_COMMITS = {repo: [c for c in rows if c['an'] == BOT] for repo, rows in ALL_COMMITS.items()}
+BOT_REPOS = {repo: v for repo, v in BOT_COMMITS.items() if v}
+BOT_SUBJECTS = collections.Counter()
+for repo, rows in BOT_REPOS.items():
+    for c in rows:
+        BOT_SUBJECTS[(repo, c['s'])] += 1
+
+# 실행 ↔ 커밋 대응 (실행 시작 후 15분 안의 같은 제목 커밋)
+for key, r in RUNS.items():
+    cre = r['commit_re']
+    if not cre or r['repo'] not in ALL_COMMITS:
+        continue
+    rx = re.compile(cre)
+    cs = [c for c in ALL_COMMITS[r['repo']] if rx.match(c['s'])]
+    byday = collections.Counter(datetime.datetime.fromtimestamp(c['ct'], UTC).date() for c in cs)
+    r['commits'] = cs
+    allruns = [(t, c, 'schedule') for t, c in r['sch']] + [(t, c, e) for t, e, c in r['oth']]
+    allruns.sort()
+    r['all_runs'] = allruns
+    matched = set()
+    no_commit = []
+    for t, concl, ev in allruns:
+        if concl == 'f':          # 실패한 실행은 커밋하지 않는다
+            continue
+        ep = t.timestamp()
+        hit = [c for c in cs if 0 <= c['ct'] - ep <= 900]
+        if hit:
+            matched.update(c['h'] for c in hit)
+        else:
+            no_commit.append((t, concl, ev))
+    r['matched'] = matched
+    r['runs_no_commit'] = no_commit
+    r['commits_no_run'] = [c for c in cs if c['h'] not in matched]
+    r['commits_per_day'] = byday
+
+# 봇 커밋 총계
+N_BOT = sum(len(v) for v in BOT_COMMITS.values())
+N_COMMITS = sum(len(v) for v in ALL_COMMITS.values())
+
+# ---------------------------------------------------------------------------
+# 데이터 파일 — 크기·증가율·내용
+# ---------------------------------------------------------------------------
+KS = REPOS_DIR / 'ksponco-goldentime'
+AM = REPOS_DIR / 'assignment-map'
+DJ = REPOS_DIR / 'developjik'
+
+HIST = json.loads((KS / 'public/data/realtime-history.json').read_text(encoding='utf-8'))
+HIST_T = [p['t'] for p in HIST]
+HIST_DT = [datetime.datetime.fromtimestamp(t / 1000, KST) for t in HIST_T]
+HIST_GAPS = [(HIST_T[i + 1] - HIST_T[i]) / 60000 for i in range(len(HIST_T) - 1)]
+HIST_CAP = 2000
+HIST_BYTES = (KS / 'public/data/realtime-history.json').stat().st_size
+HIST_BYDAY = collections.Counter(d.strftime('%Y-%m-%d') for d in HIST_DT)
+HIST_AFTER = [d for d in HIST_DT if d.strftime('%Y-%m-%d') >= '2026-12-06']
+HIST_BEFORE_N = sum(1 for d in HIST_DT if d.strftime('%Y-%m-%d') < '2026-12-06')
+HIST_AFTER_N = len(HIST_AFTER)
+HIST_AFTER_GAPS = [(HIST_T[i + 1] - HIST_T[i]) / 60000 for i in range(len(HIST_T) - 1)
+                   if HIST_DT[i].strftime('%Y-%m-%d') >= '2026-12-06']
+
+# 백테스트 칸(운영시간 06~21시 × 7요일 = 112칸)의 30분 슬롯 수 — src/lib/backtest.ts 규칙 그대로
+SLOT_MS = 30 * 60 * 1000
+CELLS = collections.defaultdict(lambda: {'n': 0, 'slots': set()})
+for p in HIST:
+    d = kst(datetime.datetime.fromtimestamp(p['t'] / 1000, UTC))
+    c = CELLS[(d.weekday(), d.hour)]
+    c['n'] += 1
+    c['slots'].add(p['t'] // SLOT_MS)
+OP_CELLS = [(wd, h) for wd in range(7) for h in range(6, 22)]
+CELL_HAVE = [k for k in OP_CELLS if k in CELLS]
+CELL_SCORED = [k for k in OP_CELLS if k in CELLS and len(CELLS[k]['slots']) >= 2]
+CELL_SLOTS_SORTED = sorted(len(CELLS[k]['slots']) for k in OP_CELLS)
+
+NEWS = json.loads((AM / 'data/news.json').read_text(encoding='utf-8'))
+NEWS_PREFIX = collections.Counter(n['id'].split('-')[1] for n in NEWS)
+META = json.loads((AM / 'data/meta.json').read_text(encoding='utf-8'))
+LEDGER = json.loads((AM / 'queue/_ledger.json').read_text(encoding='utf-8'))
+LEDGER_COUNTS = {k: len(v) for k, v in LEDGER.items() if isinstance(v, list)}
+LEDGER_BYTES = (AM / 'queue/_ledger.json').stat().st_size
+QUEUE_FILES = sorted(f.name for f in (AM / 'queue').iterdir() if f.suffix == '.json' and not f.name.startswith('_'))
+Q = json.loads((AM / 'queue' / QUEUE_FILES[-1]).read_text(encoding='utf-8'))
+Q_BYTES = (AM / 'queue' / QUEUE_FILES[-1]).stat().st_size
+
+GATES = json.loads((KS / 'public/data/gates-2025.json').read_text(encoding='utf-8'))
+CP = json.loads((KS / 'data/gates-2025.checkpoint.json').read_text(encoding='utf-8'))
+PATTERN = json.loads((KS / 'public/data/pattern-2025.json').read_text(encoding='utf-8'))
+
+TREE_SIZES = {}
+for repo in sorted(PINNED):
+    for line in git(repo, 'ls-tree', '-r', '-l', 'HEAD').splitlines():
+        meta_part, _, path = line.partition('\t')
+        bits = meta_part.split()
+        if len(bits) >= 4 and bits[3].isdigit():
+            TREE_SIZES[(repo, path)] = int(bits[3])
+
+
+def size_at(repo, rev, path):
+    out = git(repo, 'ls-tree', '-l', rev, '--', path).strip()
+    if not out:
+        return None
+    bits = out.split('\t')[0].split()
+    return int(bits[3]) if bits[3].isdigit() else None
+
+
+def size_series(repo, path):
+    """일별 첫 커밋의 blob 크기 — (날짜, 커밋, 바이트) 리스트."""
+    raw = git(repo, 'log', '--format=%ct %H', '--reverse', '--', path).splitlines()
+    per_day = {}
+    for line in raw:
+        ct, h = line.split()
+        day = datetime.datetime.fromtimestamp(int(ct), UTC).strftime('%Y-%m-%d')
+        if day not in per_day:
+            per_day[day] = h
+    out = []
+    for day in sorted(per_day):
+        h = per_day[day]
+        s = size_at(repo, h, path)
+        out.append((day, h[:7], s))
+    return out
+
+
+HIST_SERIES = size_series('ksponco-goldentime', 'public/data/realtime-history.json')
+NEWS_SERIES = size_series('assignment-map', 'data/news.json')
+LEDGER_SERIES = size_series('assignment-map', 'queue/_ledger.json')
+EVENTS_SERIES = size_series('assignment-map', 'data/events.json')
+POSTINGS_SERIES = size_series('assignment-map', 'data/postings.json')
+CHANGELOG_SERIES = size_series('assignment-map', 'data/changelog.json')
+
+# ---------------------------------------------------------------------------
+# 번들 변경(churn) — numstat
+# ---------------------------------------------------------------------------
+def numstat(repo, *paths):
+    args = ['log', '--format=@@%ct%x1f%s', '--numstat']
+    if paths:
+        args += ['--'] + list(paths)
+    add = dele = files = 0
+    blocks = []
+    cur = None
+    for line in git(repo, *args).splitlines():
+        if line.startswith('@@'):
+            ct, s = line[2:].split('\x1f', 1)
+            cur = {'ct': int(ct), 's': s, 'add': 0, 'del': 0, 'files': 0}
+            blocks.append(cur)
+        elif line and cur is not None and '\t' in line:
+            a, d, _ = line.split('\t', 2)
+            if a.isdigit() and d.isdigit():
+                cur['add'] += int(a)
+                cur['del'] += int(d)
+                cur['files'] += 1
+    return blocks
+
+
+AM_DATA_FILES = ['data/news.json', 'data/meta.json', 'queue/_ledger.json', 'data/events.json', 'data/postings.json', 'data/changelog.json', 'README.md']
+AM_CHURN = {}
+for f in AM_DATA_FILES:
+    blocks = numstat('assignment-map', f)
+    AM_CHURN[f] = {'commits': len(blocks), 'add': sum(b['add'] for b in blocks), 'del': sum(b['del'] for b in blocks)}
+
+KS_HIST_CHURN = numstat('ksponco-goldentime', 'public/data/realtime-history.json')
+DJ_SVG_CHURN = numstat('developjik', 'profile-3d-contrib')
+
+# output 브랜치(뱀) — force-push 로 히스토리 1커밋
+OUT_LOG = git('developjik', 'log', '--format=%H%x1f%ct%x1f%s', 'origin/output').splitlines()
+OUT_FILES = {}
+for line in git('developjik', 'ls-tree', '-r', '-l', 'origin/output').splitlines():
+    meta_part, _, path = line.partition('\t')
+    bits = meta_part.split()
+    if len(bits) >= 4 and bits[3].isdigit():
+        OUT_FILES[path] = int(bits[3])
+DJ_SVG_BYTES = sum(v for (repo, p), v in TREE_SIZES.items() if repo == 'developjik' and p.startswith('profile-3d-contrib/'))
+DJ_SVG_N = sum(1 for (repo, p) in TREE_SIZES if repo == 'developjik' and p.startswith('profile-3d-contrib/'))
+
+# queue/*.json 추가·삭제 이력
+Q_ADDED = [l for l in git('assignment-map', 'log', '--diff-filter=A', '--format=%ad %h', '--date=short', '--name-only', '--', 'queue/').splitlines() if l.startswith('queue/2')]
+Q_DELETED = [l for l in git('assignment-map', 'log', '--diff-filter=D', '--format=%ad %h', '--date=short', '--name-only', '--', 'queue/').splitlines() if l.startswith('queue/2')]
+
+# ---------------------------------------------------------------------------
+# 스크래퍼 스크립트 정적 지표
+# ---------------------------------------------------------------------------
+SCRIPTS = [
+    ('assignment-map', 'collector/fetch_news.py'),
+    ('assignment-map', 'collector/coldscan.mjs'),
+    ('assignment-map', 'collector/watchdog.mjs'),
+    ('assignment-map', 'collector/validate.mjs'),
+    ('assignment-map', 'scripts/sync-readme.mjs'),
+    ('ksponco-goldentime', 'scripts/collect-history.mjs'),
+    ('ksponco-goldentime', 'scripts/aggregate-008.mjs'),
+    ('ksponco-goldentime', 'scripts/aggregate-2025.mjs'),
+    ('ksponco-goldentime', 'scripts/backtest.mjs'),
+]
+SCRIPT_INFO = {}
+for repo, rel in SCRIPTS:
+    t = read(repo, rel)
+    SCRIPT_INFO[rel] = {
+        'lines': t.count('\n') + (0 if t.endswith('\n') else 1),
+        'bytes': len(t.encode('utf-8')),
+        'fetch': len(re.findall(r'\bfetch\(', t)) + len(re.findall(r'urlopen\(', t)),
+        'signal': len(re.findall(r'AbortSignal\.timeout|timeout=', t)),
+        'attempt': len(re.findall(r'attempt\s*[<+]', t)),
+        'sleep': len(re.findall(r'setTimeout|time\.sleep|sleep\(', t)),
+        'write': len(re.findall(r'writeFileSync|write_text', t)),
+        'rename': len(re.findall(r'renameSync', t)),
+        'sha_ref': len(re.findall(r'@[0-9a-f]{40}', t)),
+    }
+
+
+def has(repo, rel, needle):
+    return needle in read(repo, rel)
+
+
+# ---------------------------------------------------------------------------
+# EVIDENCE
+# ---------------------------------------------------------------------------
+EV = []
+
+
+def ev(code, cond, text):
+    cond = bool(cond)
+    EV.append(cond)
+    print('  [EVIDENCE] %s: %s -> %s' % (code, text, cond))
+
+
+for _ in range(6):
+    print()
+print('=' * 78)
+print('EP 103 — 무서버 크론·데이터 수집·Git-as-DB 파이프라인 횡단 실측기')
+print('=' * 78)
+
+print('\n[0] 스냅샷·범위')
+head_ok = 0
+for repo, (br, sha) in PINNED.items():
+    cur = git(repo, 'rev-parse', 'HEAD').strip()
+    if cur == sha:
+        head_ok += 1
+moved = sorted(r for r in PINNED if EP102_PINNED.get(r) != PINNED[r][1])
+print('  시각 %s · 리포 %d · HEAD 핀 일치 %d/%d' % (MEASURED_AT, len(PINNED), head_ok, len(PINNED)))
+print('  EP 102(12-31 03:40 KST) 대비 HEAD 이동 %d곳:' % len(moved))
+for r in moved:
+    print('    %-22s %s -> %s' % (r, EP102_PINNED[r][:7], PINNED[r][1][:7]))
+print('  워크플로 파일 %d개 · 워크플로 보유 리포 %d/30 · 트리거: %s' % (
+    len(WORKFLOWS), len(REPOS_WITH_WF), ', '.join('%s %d' % kv for kv in TRIG.most_common())))
+print('  schedule 워크플로 %d개 / %d개 리포:' % (len(SCHED), len({w['repo'] for w in SCHED})))
+for w in SCHED:
+    k = '%s/%s' % (w['repo'], w['file'])
+    r = RUNS[k]
+    print('    %-44s cron=%-14s 의도 %-12s 1일 %s회' % (k, ','.join(w['crons']), INTENT_KST[k], r['per_day']))
+print('  Actions 전체 실행 %s회(30개 리포, API total_count 합) · scheduled 워크플로 실행 %s회(7개) + 포크 triage-close-prs %d회' % (
+    format(sum(SNAP['total_runs'].values()), ','),
+    format(sum(RUNS[k]['n_sch'] + len(RUNS[k]['oth']) for k in RUNS if k != 'opencode/triage-close-prs.yml'), ','),
+    RUNS['opencode/triage-close-prs.yml']['n_sch'] + len(RUNS['opencode/triage-close-prs.yml']['oth'])))
+
+print('\n[1] 스케줄 워크플로 7개의 구조')
+print('  %-44s %-14s %-5s %-8s %-5s %-6s %-10s' % ('workflow', 'cron', 'conc', 'timeout', 'uses', 'sha/tag', 'guard'))
+for w in SCHED:
+    k = '%s/%s' % (w['repo'], w['file'])
+    print('  %-44s %-14s %-5s %-8s %-5d %-8s %-10s' % (
+        k, ','.join(w['crons']), 'Y' if w['concurrency'] else 'N', str(w['timeout'] or '-'),
+        len(w['uses']), '%d/%d' % (w['sha_uses'], w['tag_uses']),
+        'diff' if w['has_diff_guard'] else '-'))
+n_conc = sum(1 for w in SCHED if w['concurrency'])
+n_to = sum(1 for w in SCHED if w['timeout'])
+uses_all = sum(len(w['uses']) for w in SCHED)
+sha_all = sum(w['sha_uses'] for w in SCHED)
+tag_all = sum(w['tag_uses'] for w in SCHED)
+print('  동시성 %d/7 · timeout %d/7 · uses %d개(SHA 핀 %d · 태그 %d) · git commit %d · git push %d · gh workflow run %d' % (
+    n_conc, n_to, uses_all, sha_all, tag_all,
+    sum(1 for w in SCHED if w['has_git_commit']), sum(1 for w in SCHED if w['has_git_push']),
+    sum(1 for w in SCHED if w['has_gh_workflow_run'])))
+print('  workflow_run 트리거: ' + ', '.join('%s/%s' % (w['repo'], w['file']) for w in WORKFLOWS if 'workflow_run' in w['triggers']))
+
+print('\n[2] 크론 실행 실측 — schedule 실행 %d회' % sum(r['n_sch'] for r in RUNS.values()))
+print('  %-28s %5s %5s %5s %5s %6s %8s %8s %8s %7s' % ('workflow', 'n', 'ok', 'fail', '누락일', '기대', '지연중앙', '지연최대', '>60분', '최근KST'))
+for key in PIPE:
+    r = RUNS[key]
+    if not r['n_sch']:
+        continue
+    exp = r.get('expected')
+    print('  %-28s %5d %5d %5d %5s %6s %8.0f %8.0f %7d %8s' % (
+        key.split('/')[1][:-4], r['n_sch'], r['sch_succ'], r['sch_fail'],
+        ('%d/%d' % (len(r['missing_days']), r['span_days'])) if 'missing_days' in r else '-',
+        ('%.1f%%' % (100 * r['coverage'])) if exp else '-',
+        r['d_med'], r['d_max'], r['gt60'], r['last_kst']))
+print('\n  지연 구간(분) — 일 1회 크론 6개 + 포크 triage-close-prs')
+for key in PIPE:
+    r = RUNS[key]
+    if r['n_sch'] and r.get('per_day') == 1:
+        print('    %-26s %s' % (key.split('/')[1][:-4], ' '.join('%s:%d' % (n, c) for n, c in r['bins'] if c)))
+POOL = [d for k, r in RUNS.items() if r['n_sch'] and r.get('per_day') == 1 and not r['fork'] for d in r['delays']]
+DH = collections.Counter()
+for k, r in RUNS.items():
+    if r['n_sch'] and r.get('per_day') == 1 and not r['fork']:
+        for h, n in r['recent_kst_hours']:
+            DH[h] += n
+print('\n  12월(12-01 UTC~) 일 1회 크론 6개 실행 %d회의 KST 시각 분포(시): %s' % (
+    sum(DH.values()), ' '.join('%d시:%d' % kv for kv in sorted(DH.items()))))
+print('  지연 요약(일 1회 크론 6개 · %d회 합산): 최소 %.0f · 중앙 %.1f · 평균 %.0f · 최대 %.0f분 (%.1f시간) · >60분 %d/%d (%.1f%%)' % (
+    len(POOL), min(POOL), median(POOL), sum(POOL) / len(POOL), max(POOL), max(POOL) / 60,
+    sum(1 for d in POOL if d > 60), len(POOL), 100 * sum(1 for d in POOL if d > 60) / len(POOL)))
+for key in PIPE:
+    r = RUNS[key]
+    if r['n_sch'] and r.get('per_day') != 1:
+        print('\n  %s — 크론 %s = 1일 %d회 · 실행 %d회(%.1f%% of %d) · 지연 %0.f~%.0f분(중앙 %.0f)' % (
+            key, r['cron'], r['per_day'], r['n_sch'], 100 * r['coverage'], r['expected'], r['d_min'], r['d_max'], r['d_med']))
+        print('    실행 간격 시간: 중앙 %.1fh · 최대 %.1fh · 첫 %s · 끝 %s' % (r['gap_med_h'], r['gap_max_h'], kst_str(r['first']), kst_str(r['last'])))
+        print('    12-01 이후 실행 KST 시각 분포(시): %s' % ' '.join('%d시:%d' % kv for kv in r['recent_kst_hours']))
+        print('    수동 dispatch %d회: %s ~ %s' % (r['oth_by_event'].get('workflow_dispatch', 0),
+              kst_str(min(t for t, e, c in r['oth'] if e == 'workflow_dispatch')), kst_str(max(t for t, e, c in r['oth'] if e == 'workflow_dispatch'))))
+        # 수동 루프가 끝난 12-06(UTC) 이후의 크론만
+        cutoff = datetime.datetime(2026, 12, 6, tzinfo=UTC)
+        after = [t for t, _ in r['sch'] if t >= cutoff]
+        adays = (r['sch'][-1][0].date() - cutoff.date()).days + 1
+        ag = [(after[i + 1] - after[i]).total_seconds() / 3600 for i in range(len(after) - 1)]
+        print('    12-06 이후: %d회/%d일 (기대 %d회의 %.1f%%) · 간격 중앙 %.1fh 최대 %.1fh' % (
+            len(after), adays, 48 * adays, 100 * len(after) / (48 * adays), median(ag), max(ag)))
+
+print('\n  실패한 schedule 실행')
+for key in PIPE:
+    r = RUNS[key]
+    fails = [t for t, c in r['sch'] if c == 'f']
+    if fails:
+        print('    %-28s %d회: %s' % (key.split('/')[1][:-4], len(fails), ', '.join(kst_str(t, '%m-%d') for t in fails[:30]) + (' …' if len(fails) > 30 else '')))
+
+for key in PIPE:
+    r = RUNS[key]
+    if r['n_sch'] and r.get('per_day') == 1:
+        print('\n  %-28s 최근 5회 KST: %s' % (key.split('/')[1][:-4], ', '.join(kst_str(t) for t, _ in r['sch'][-5:])))
+
+print('\n[3] Git-as-DB — 봇 커밋 %d개 / 전체 %d커밋(30개 리포) · 봇이 커밋한 리포 %d곳' % (N_BOT, N_COMMITS, len(BOT_REPOS)))
+for repo, rows in sorted(BOT_REPOS.items(), key=lambda kv: -len(kv[1])):
+    subj = collections.Counter(re.sub(r' \d{4}-\d{2}-\d{2}$', '', c['s']) for c in rows)
+    print('  %-22s %4d커밋  %s' % (repo, len(rows), ' · '.join('%s ×%d' % (s[:52], n) for s, n in subj.most_common(6))))
+print('\n  실행 ↔ 커밋 대응(모든 트리거 실행 시작 후 15분 내 같은 제목 커밋)')
+for key in PIPE:
+    r = RUNS[key]
+    if 'commits' not in r:
+        continue
+    print('  %-28s 실행 %3d회 → 커밋 %3d · 커밋 없는 실행 %d · 실행 없는 커밋 %d' % (
+        key.split('/')[1][:-4], len(r['all_runs']), len(r['commits']), len(r['runs_no_commit']), len(r['commits_no_run'])))
+    if r['runs_no_commit'] and len(r['runs_no_commit']) <= 8:
+        print('      커밋 없는 실행: %s' % ', '.join('%s(%s)' % (kst_str(t), e) for t, c, e in r['runs_no_commit'][:8]))
+    elif r['commits_no_run']:
+        print('      실행 없는 커밋: %s' % ', '.join('%s %s' % (datetime.datetime.fromtimestamp(c['ct'], KST).strftime('%m-%d %H:%M'), c['h'][:7]) for c in r['commits_no_run'][:5]))
+n_commit_lines = numstat('ksponco-goldentime', 'public/data/realtime-history.json')
+print('  realtime-history 커밋 %d · numstat 줄 +%d/-%d (한 줄 JSON 파일)' % (
+    len(KS_HIST_CHURN), sum(b['add'] for b in KS_HIST_CHURN), sum(b['del'] for b in KS_HIST_CHURN)))
+print('  3d-contrib 커밋 %d · 파일 변경 %d · numstat +%d/-%d · HEAD SVG %d개 %.0fB' % (
+    len(DJ_SVG_CHURN), sum(b['files'] for b in DJ_SVG_CHURN), sum(b['add'] for b in DJ_SVG_CHURN),
+    sum(b['del'] for b in DJ_SVG_CHURN), DJ_SVG_N, DJ_SVG_BYTES))
+print('  snake output 브랜치: 커밋 %d · 파일 %s' % (len(OUT_LOG), ', '.join('%s %dB' % (p, b) for p, b in OUT_FILES.items())))
+
+print('\n[4] 데이터 증가율')
+dur_days = (HIST_DT[-1] - HIST_DT[0]).total_seconds() / 86400
+print('  realtime-history.json: %d포인트 · %sB · %s → %s KST' % (len(HIST), format(HIST_BYTES, ','), HIST_DT[0].strftime('%m-%d %H:%M'), HIST_DT[-1].strftime('%m-%d %H:%M')))
+print('    평균 %.1f포인트/일(%.1f일) · 12-06 이후 %d포인트/%.0f일 = %.2f/일 · 상한 %d포인트까지 현재 속도로 %.0f일' % (
+    len(HIST) / dur_days, dur_days, HIST_AFTER_N, dur_days - 15, HIST_AFTER_N / (dur_days - 15), HIST_CAP,
+    (HIST_CAP - len(HIST)) / (HIST_AFTER_N / (dur_days - 15))))
+print('    포인트당 %.1fB · 상한 도달 시 추정 %.0fB' % (HIST_BYTES / len(HIST), HIST_BYTES / len(HIST) * HIST_CAP))
+print('    간격(분): 중앙 %.0f · 평균 %.1f · 최대 %.0f · 12-06 이후 중앙 %.0f · 최대 %.0f' % (
+    median(HIST_GAPS), sum(HIST_GAPS) / len(HIST_GAPS), max(HIST_GAPS), median(HIST_AFTER_GAPS), max(HIST_AFTER_GAPS)))
+print('    12-06 이전 %d포인트(%.1f%%) · 이후 %d포인트(%.1f%%) · 일별 12-06 이후 최소 %d 최대 %d' % (
+    HIST_BEFORE_N, 100 * HIST_BEFORE_N / len(HIST), HIST_AFTER_N, 100 * HIST_AFTER_N / len(HIST),
+    min(v for k, v in HIST_BYDAY.items() if k >= '2026-12-06'), max(v for k, v in HIST_BYDAY.items() if k >= '2026-12-06')))
+print('  백테스트 칸(운영시간 112칸): 데이터 있음 %d · 슬롯≥2 채점 %d · 슬롯 중앙 %.0f · 최소 %d 최대 %d' % (
+    len(CELL_HAVE), len(CELL_SCORED), median(CELL_SLOTS_SORTED), min(CELL_SLOTS_SORTED), max(CELL_SLOTS_SORTED)))
+print('  news.json %dB · %d건 (%s) · 중복 id %d' % (
+    (AM / 'data/news.json').stat().st_size, len(NEWS), ', '.join('%s %d' % (k, v) for k, v in sorted(NEWS_PREFIX.items())), len(NEWS) - len({n['id'] for n in NEWS})))
+print('  meta.json counts %s last_run %s' % (META.get('counts'), META.get('last_run')))
+print('  queue/_ledger.json %sB · %s' % (format(LEDGER_BYTES, ','), ', '.join('%s %d' % (k, v) for k, v in sorted(LEDGER_COUNTS.items()))))
+print('  queue/%s %sB · 후보 %d %s' % (QUEUE_FILES[-1], format(Q_BYTES, ','), Q['total_candidates'], Q['counts']))
+print('  queue/*.json 추가 %d · 삭제 %d · 현존 %d' % (len(Q_ADDED), len(Q_DELETED), len(QUEUE_FILES)))
+print('  gates-2025.json %sB records %d / totalCount %d (제외 %s)' % (format((KS / 'public/data/gates-2025.json').stat().st_size, ','), GATES['records'], GATES['totalCount'], CP['agg']['skipped']))
+print('  checkpoint: done %d페이지 · runs %d · complete %s · updatedAt %s' % (CP['done'][0][1], CP['runs'], CP['complete'], CP['updatedAt']))
+print('  pattern-2025.json %sB records %d' % (format((KS / 'public/data/pattern-2025.json').stat().st_size, ','), PATTERN['records']))
+print('  크기 추이(일별 첫 커밋 기준)')
+for name, ser in [('realtime-history', HIST_SERIES), ('news.json', NEWS_SERIES), ('_ledger.json', LEDGER_SERIES),
+                  ('events.json', EVENTS_SERIES), ('postings.json', POSTINGS_SERIES), ('changelog.json', CHANGELOG_SERIES)]:
+    a, b = ser[0], ser[-1]
+    print('    %-16s %5d일 표본  %s %sB → %s %sB  (×%.1f, +%sB)' % (
+        name, len(ser), a[0], format(a[2], ','), b[0], format(b[2], ','), b[2] / max(1, a[2]), format(b[2] - a[2], ',')))
+print('  데이터 파일 churn (numstat 줄 수)')
+for f, v in AM_CHURN.items():
+    print('    assignment-map/%-18s 커밋 %2d  +%6d / -%6d' % (f, v['commits'], v['add'], v['del']))
+
+print('\n[5] 멱등성·가드')
+for w in SCHED:
+    guards = []
+    if w['has_diff_guard']:
+        guards.append('git diff --quiet')
+    if 'git diff --cached --quiet' in w['text'] or '|| echo "no changes"' in w['text']:
+        guards.append('|| no-op')
+    if '--cid' in w['text']:
+        pass
+    print('  %-44s %s' % ('%s/%s' % (w['repo'], w['file']), ', '.join(guards) or '-'))
+print('  fetch_news.py stable_id = news-feed- + sha1(link)[:10] · news-feed id %d개 고유 %d' % (
+    NEWS_PREFIX.get('feed', 0), len({n['id'] for n in NEWS if n['id'].startswith('news-feed-')})))
+print('  coldscan.mjs 관측 원장 schema_version %s · diffCandidates 는 parsed−ledger−tracked' % LEDGER.get('schema_version'))
+print('  fetch_news.py 변경 없음이면 파일 안 씀: %s' % ('if not changed' in read('assignment-map', 'collector/fetch_news.py')))
+print('  snake: output 브랜치 force-push 단일 커밋 %d개' % len(OUT_LOG))
+
+print('\n[6] 스크래퍼 스크립트 정적 지표')
+print('  %-42s %5s %5s %5s %5s %5s %5s %5s' % ('script', 'lines', 'fetch', 'timeout', 'retry', 'sleep', 'write', 'rename'))
+for repo, rel in SCRIPTS:
+    s = SCRIPT_INFO[rel]
+    print('  %-42s %5d %5d %5d %5d %5d %5d %5d' % (rel, s['lines'], s['fetch'], s['signal'], s['attempt'], s['sleep'], s['write'], s['rename']))
+def lines_with(repo, rel, needle):
+    return [i + 1 for i, l in enumerate(read(repo, rel).splitlines()) if needle in l]
+
+print('  collect-history.mjs fetch 줄: %s (AbortSignal 없음: %s)' % (
+    lines_with('ksponco-goldentime', 'scripts/collect-history.mjs', 'await fetch('),
+    not has('ksponco-goldentime', 'scripts/collect-history.mjs', 'signal')))
+print('  collect-history.mjs catch→빈 배열 리셋: lines %s' % lines_with('ksponco-goldentime', 'scripts/collect-history.mjs', 'catch {'))
+print('  coldscan.mjs fetchText signal: %s · kaggle fetch signal: %s' % (
+    has('assignment-map', 'collector/coldscan.mjs', 'AbortSignal.timeout(25000)'),
+    'signal' in [l for l in read('assignment-map', 'collector/coldscan.mjs').splitlines() if 'kaggle.com/api' in l][0]))
+print('  coldscan.mjs WEVITY_CAP: %s' % lines_with('assignment-map', 'collector/coldscan.mjs', 'const WEVITY_CAP'))
+print('  coldscan.mjs 전멸 가드: %s' % lines_with('assignment-map', 'collector/coldscan.mjs', 'allSourcesFailed(statuses)'))
+print('  fetch_news.py urlopen timeout: %s · 재시도 없음(%s)' % (
+    lines_with('assignment-map', 'collector/fetch_news.py', 'urlopen('), 'attempt' not in read('assignment-map', 'collector/fetch_news.py')))
+print('  aggregate-008.mjs AbortSignal: %s · retries(attempt<5): %s · cooldown: %s · checkpoint rename: %s' % (
+    has('ksponco-goldentime', 'scripts/aggregate-008.mjs', 'AbortSignal.timeout'),
+    has('ksponco-goldentime', 'scripts/aggregate-008.mjs', 'attempt < 5'),
+    has('ksponco-goldentime', 'scripts/aggregate-008.mjs', 'cooldown('),
+    has('ksponco-goldentime', 'scripts/aggregate-008.mjs', 'renameSync')))
+print('  aggregate-2025.mjs timeout 없음(%s) · 실패 페이지 [] 반환: %s · total<3000 가드: %s' % (
+    'signal' not in read('ksponco-goldentime', 'scripts/aggregate-2025.mjs'),
+    'return [];' in read('ksponco-goldentime', 'scripts/aggregate-2025.mjs'),
+    has('ksponco-goldentime', 'scripts/aggregate-2025.mjs', 'total < 3000')))
+
+print('\n[7] 실패·누락 감지')
+print('  watchdog: assignment-map 전용 (data/meta.json last_run 2일 경과 → 이슈·진단). 다른 스케줄 워크플로 감시 0')
+print('  watchdog 실패 %d회(전부 schedule): %s ~ %s' % (
+    RUNS['assignment-map/watchdog.yml']['sch_fail'],
+    kst_str(min(t for t, c in RUNS['assignment-map/watchdog.yml']['sch'] if c == 'f'), '%m-%d'),
+    kst_str(max(t for t, c in RUNS['assignment-map/watchdog.yml']['sch'] if c == 'f'), '%m-%d')))
+print('  watchdog 성공 %d회' % RUNS['assignment-map/watchdog.yml']['sch_succ'])
+print('  daily-vercel-deploy: schedule 실행 %d회 전부 success · oth %s' % (
+    RUNS['developjik.dev/daily-vercel-deploy.yml']['n_sch'], dict(RUNS['developjik.dev/daily-vercel-deploy.yml']['oth_by_event'])))
+print('  triage-close-prs(포크 developjik/opencode): schedule %d회 · 성공 %d · 실패 %d' % (
+    RUNS['opencode/triage-close-prs.yml']['n_sch'], RUNS['opencode/triage-close-prs.yml']['sch_succ'], RUNS['opencode/triage-close-prs.yml']['sch_fail']))
+print('  timeout-minutes 없는 schedule 워크플로: %s' % ', '.join('%s/%s' % (w['repo'], w['file']) for w in SCHED if not w['timeout']))
+
+# ---------------------------------------------------------------------------
+# CAND: 판정 후보
+# ---------------------------------------------------------------------------
+CAND = []
+
+
+def cand(code, verdict, title, detail):
+    CAND.append((code, verdict, title, detail))
+    print('  [CAND] %s [%s] %s — %s' % (code, verdict, title, detail))
+
+
+print('\n[8] EVIDENCE — 수치 자기검증')
+ev('E01', len(PINNED) == 30 and head_ok == 30, '리포 30 · HEAD 핀 일치 30/30')
+ev('E02', moved == ['assignment-map', 'developjik.dev', 'ksponco-goldentime'], 'EP 102 대비 이동 3곳: assignment-map·developjik.dev·ksponco-goldentime')
+ev('E03', len(WORKFLOWS) == 59 and len(REPOS_WITH_WF) == 25, '워크플로 59개 · 보유 리포 25/30')
+ev('E04', TRIG['schedule'] == 7 and TRIG['workflow_run'] == 1 and len(SCHED) == 7 and len({w['repo'] for w in SCHED}) == 4,
+   'schedule 워크플로 7개(4개 리포) · workflow_run 1개')
+ev('E05', sum(SNAP['total_runs'].values()) == 5308, 'Actions 전체 실행 5,308회(30개 리포 total_count 합)')
+ev('E06', sum(RUNS[k]['n_sch'] for k in PIPE) == 491, 'schedule 실행 491회 = 30개 리포 487 + 포크 4')
+ev('E07', len(POOL) == 370 and sum(1 for d in POOL if d > 60) == 368 and median(POOL) == 326.5 and max(POOL) == 1412,
+   '일 1회 크론 6개 370회: >60분 368(99.5%) · 중앙 326분 · 최대 1,412분(23.5h)')
+rh = RUNS['ksponco-goldentime/refresh-history.yml']
+cutoff = datetime.datetime(2026, 12, 6, tzinfo=UTC)
+rh_after = [t for t, _ in rh['sch'] if t >= cutoff]
+rh_days = (rh['sch'][-1][0].date() - cutoff.date()).days + 1
+rh_gaps = [(rh_after[i + 1] - rh_after[i]).total_seconds() / 3600 for i in range(len(rh_after) - 1)]
+ev('E08', rh['n_sch'] == 117 and rh['per_day'] == 48 and len(rh_after) == 81 and rh_days == 26 and 48 * rh_days == 1248,
+   'refresh-history 117회(기대 1,968의 5.9%) · 12-06 이후 81회/26일 = 1,248회의 6.5%')
+ev('E09', rh['d_min'] == 0 and rh['d_med'] == 15 and rh['d_max'] == 29, 'refresh-history 발화 시 지연 0~29분(중앙 15분) — 늦은 게 아니라 대부분 빠진다')
+ev('E10', len(HIST) == 652 and HIST_BYTES == 21415 and HIST_BEFORE_N == 570 and HIST_AFTER_N == 82,
+   'realtime-history 652포인트·21,415B · 12-06 이전 570(87.4%) · 이후 82(12.6%)')
+ev('E11', round(median(HIST_AFTER_GAPS)) == 397 and round(max(HIST_AFTER_GAPS)) == 1066 and min(HIST_BYDAY[k] for k in HIST_BYDAY if k >= '2026-12-06') == 1 and max(HIST_BYDAY[k] for k in HIST_BYDAY if k >= '2026-12-06') == 5,
+   '12-06 이후 간격 중앙 397분(6.6h)·최대 1,066분(17.8h) · 일별 1~5포인트')
+ev('E12', len(CELL_HAVE) == 112 and len(CELL_SCORED) == 107 and median(CELL_SLOTS_SORTED) == 4 and min(CELL_SLOTS_SORTED) == 1 and max(CELL_SLOTS_SORTED) == 6,
+   '백테스트 운영시간 112칸 전부 데이터 있음 · 슬롯≥2 채점 107칸 · 슬롯 중앙 4(1..6)')
+ev('E13', N_BOT == 895 and len(BOT_REPOS['ksponco-goldentime']) == 654 and len(BOT_REPOS['assignment-map']) == 129 and len(BOT_REPOS['developjik']) == 106 and len(BOT_REPOS['damon-agent-core']) == 6,
+   '봇 커밋 895개 = ksponco 654 · assignment-map 129 · developjik 106 · damon-agent-core 6')
+ev('E14', len(rh['all_runs']) == 651 and len(rh['commits']) == 650 and len(RUNS['assignment-map/news-refresh.yml']['all_runs']) == 45 and len(RUNS['assignment-map/news-refresh.yml']['commits']) == 44,
+   '실행↔커밋: refresh-history 651→650(실패 1) · news-refresh 45→44(무변경 1)')
+ev('E15', len(RUNS['assignment-map/fetch-candidates.yml']['all_runs']) == 41 and len(RUNS['assignment-map/fetch-candidates.yml']['commits']) == 35 and len(RUNS['assignment-map/fetch-candidates.yml']['runs_no_commit']) == 6,
+   'fetch-candidates 41→35(커밋 없는 실행 6 — 전부 변경 없음: 11-21 dispatch 1 + schedule 5) · 3d-contrib 106→106')
+ev('E16', LEDGER_BYTES == 61760 and LEDGER_COUNTS['wevityIxs'] == 4668 and LEDGER_COUNTS['devpostUrls'] == 244 and LEDGER.get('schema_version') == 2,
+   'queue/_ledger.json 61,760B (schema 2) · wevityIxs 4,668 · devpostUrls 244 · daker 25')
+ev('E17', len(Q_ADDED) == 31 and len(Q_DELETED) == 30 and len(QUEUE_FILES) == 1, 'queue/*.json 추가 31 · 삭제 30 · 현존 1')
+ev('E18', GATES['records'] == 2411028 and CP['agg']['skipped']['noGate'] == 197 and GATES['totalCount'] == 2411225 and CP['done'][0][1] == 1206 and CP['runs'] == 3 and CP['complete'] is True,
+   'gates-2025 records 2,411,028 + 제외 197 = totalCount 2,411,225 · 체크포인트 1,206페이지·3회·complete')
+ev('E19', CHANGELOG_SERIES[0][2] == 225 and CHANGELOG_SERIES[-1][2] == 857927 and round(857927 / 225) == 3813,
+   'changelog.json 225B → 857,927B (×3,813)')
+ev('E20', DJ_SVG_N == 10 and DJ_SVG_BYTES == 2206019 and len(DJ_SVG_CHURN) == 106 and sum(b_['files'] for b_ in DJ_SVG_CHURN) == 1060,
+   '3d-contrib: SVG 10개 2,206,019B · 커밋 106 · 파일 변경 1,060')
+ev('E21', len(OUT_LOG) == 1 and len(OUT_FILES) == 2 and sum(OUT_FILES.values()) == 123966,
+   'snake output 브랜치: 커밋 1 · 파일 2개(61,983B×2) — force-push')
+ev('E22', RUNS['assignment-map/watchdog.yml']['sch_fail'] == 23 and RUNS['assignment-map/watchdog.yml']['sch_succ'] == 44,
+   'watchdog 실패 23회(10-25~11-16 KST) · 성공 44회')
+ev('E23', RUNS['developjik.dev/daily-vercel-deploy.yml']['n_sch'] == 9 and RUNS['developjik.dev/daily-vercel-deploy.yml']['sch_succ'] == 9,
+   'daily-vercel-deploy schedule 9회 전부 success(전부 건너뜀)')
+ev('E24', RUNS['opencode/triage-close-prs.yml']['n_sch'] == 4 and RUNS['opencode/triage-close-prs.yml']['sch_fail'] == 3,
+   'triage-close-prs(포크) 4회: 성공 1 · 실패 3(12-28·29·30)')
+ev('E25', len(RUNS['assignment-map/news-refresh.yml']['missing_days']) == 5 and len(RUNS['assignment-map/fetch-candidates.yml']['missing_days']) == 5 and len(RUNS['assignment-map/watchdog.yml']['missing_days']) == 7 and len(RUNS['developjik/3d-contrib.yml']['missing_days']) == 1 and len(RUNS['developjik/snake.yml']['missing_days']) == 0 and len(RUNS['developjik.dev/daily-vercel-deploy.yml']['missing_days']) == 1,
+   'UTC 날짜 기준 누락일: news 5/44 · fetch 5/40 · watchdog 7/69 · 3d 1/106 · snake 0/106 · deploy 1/10')
+ev('E26', n_conc == 4 and n_to == 3 and uses_all == 12 and sha_all == 8 and tag_all == 4,
+   '동시성 4/7 · timeout 3/7 · uses 12개(SHA 8 · 태그 4)')
+disp = [t for t, e, c in rh['oth'] if e == 'workflow_dispatch']
+ev('E27', len(disp) == 534 and kst_str(min(disp), '%m-%d %H:%M') == '11-21 21:43' and kst_str(max(disp), '%m-%d %H:%M') == '12-05 13:24',
+   '수동 dispatch 534회: 11-21 21:43 ~ 12-05 13:24 KST')
+ev('E28', len(NEWS) == 31 and NEWS_PREFIX['feed'] == 14 and META['counts']['news'] == 31 and len({n['id'] for n in NEWS}) == 31,
+   'news.json 31건(feed 14·trend 10·policy 6·lead 1) · meta.counts.news 31 · 중복 id 0')
+ev('E29', len(GATES['gates']) == 7 and PATTERN['records'] == 7803 and len(PATTERN['weekdayHour']) == 7,
+   'gates 7개 게이트 · pattern-2025 7,803건·7요일')
+
+print('\n[9] 판정 후보')
+cand('C01', 'P2', 'refresh-history 30분 크론이 하루 3.1회만 발화(12-06 이후 6.5%)',
+     'ksponco-goldentime/.github/workflows/refresh-history.yml:8 cron 7,37 * * * * — 12-06 이후 81/1,248(6.5%), 간격 중앙 6.7h·최대 17.8h; README.md:55 "30분마다"·src/lib/recent.ts:3 과의 괴리; 24h 추이 패널·백테스트 표본이 11월 수동 570점에 의존 → README에 실측 주기 명시 + UI에 마지막 수집 시각 표시 + 외부 dispatch(11-21~12-05 루프가 30.0분 중앙 간격 534회 달성) 검토')
+cand('C02', 'P2', 'daily-vercel-deploy: 시크릿 없으면 매일 success로 조용히 건너뜀(9회 성공·배포 0회)',
+     'developjik.dev/.github/workflows/daily-vercel-deploy.yml:31-45 — VERCEL_DEPLOY_HOOK_URL 없으면 ::warning만 남기고 exit 0(예약 실행); 12-22 전환 이후 9회 모두 success, 실제 배포 0 → 시크릿 등록까지 예약 실행도 실패 처리하거나 별도 워치독')
+cand('C03', 'P2', '포크 triage-close-prs: 업스트림 PR 코멘트 403으로 4회 중 3회 실패',
+     'developjik/opencode .github/workflows/triage-close-prs.yml — 12-28·29·30 403 "Resource not accessible by integration"(script/github/close-prs.ts:325, create an issue comment); 12-31 success는 후보 0(matched 1·cleaned 1)이라 코멘트를 안 해서 통과; fork GITHUB_TOKEN은 anomalyco/opencode에 쓸 수 없음 → PAT 또는 워크플로 비활성')
+cand('C04', 'P3', '일 1회 크론 6개: 99.5%가 60분 넘게 지연, 중앙 5.4h·최대 23.5h',
+     '문서·주석의 03:30/03:40/04:30/09:00/09:30 KST 의도와 실측 07:14~09:36 KST 가 4~6시간 다름; 파이프라인 순서(Aside 03:00 → news 03:30)는 지연 덕에 오히려 유지; 원인은 GitHub schedule 지연·드롭(공식 문서에 상한 없음) → 문서에 "의도 시각"과 실측 지연을 함께 적기')
+cand('C05', 'P3', 'watchdog이 23일 연속(10-25~11-16) 실패 — macOS date -j를 Ubuntu에서 실행',
+     'assignment-map/.github/workflows/watchdog.yml — 실패 로그 "date: invalid option -- \'j\'" → AGE_H unbound → exit 1; df169ec(11-16) python3 KST 달력일 계산으로 수정, 이후 44연속 성공 → 감시자 자체의 실패를 보는 장치 없음(워크플로 실패 알림/이슈 추가)')
+cand('C06', 'P3', 'collect-history.mjs: fetch 타임아웃 없음 + 파싱 실패 시 이력 1포인트로 리셋',
+     'ksponco-goldentime/scripts/collect-history.mjs:13 fetch(API_URL, { cache: \'no-store\' })에 signal 없음(워크플로 timeout-minutes도 없어 최대 6시간 점유); :30-35 JSON.parse 실패 catch → points=[] → 1포인트만 writeFileSync(:38, 비원자적) → AbortSignal.timeout(15000) + 파싱 실패 시 예외/백업 + tmp+rename')
+cand('C07', 'P3', 'fetch_news.py: 재시도 0 · 소스 하나가 하루 실패하면 그날 그 소스 기사가 사라짐',
+     'assignment-map/collector/fetch_news.py:87 urlopen(timeout=25) 1회뿐; :300-316 news-feed-* 전부 버리고 다시 채움; :345-351 새 항목 0이면 쓰지 않음(일부 소스 실패는 exit 0) → 한 소스 실패일엔 전날 그 소스 기사가 news.json에서 빠짐; 1회 재시도 + 실패 소스 전일 항목 유지')
+cand('C08', 'P3', 'aggregate-2025.mjs: 타임아웃 없는 fetch, 실패 페이지 []를 "끝"으로 오인',
+     'ksponco-goldentime/scripts/aggregate-2025.mjs:29 await fetch(url) signal 없음; :55 return []; :67-74 빈 페이지 2연속이면 break; 가드는 total<3000(:98) 뿐 — 중간 부분 실패가 3,000건 넘으면 조용히 잘린 집산이 저장됨 → AbortSignal·실패/빈 페이지 구분·totalCount 대조')
+cand('C09', 'P3', 'coldscan.mjs: wevity 160p 스윕이 페이지 1개 실패에 통째로 fail · kaggle fetch 타임아웃 없음',
+     'assignment-map/collector/coldscan.mjs:142-153 재시도 0 — 한 페이지 오류로 그날 wevity 후보 0(다음 날 복구, 원장 오염은 없음); :182 kaggle fetch에 signal 없음 → 페이지당 재시도 2회 + kaggle timeout')
+cand('C10', 'P3', 'schedule 워크플로 4/7에 timeout-minutes 없음(기본 360분)',
+     'assignment-map news-refresh·fetch-candidates·watchdog, ksponco refresh-history — C06의 fetch hang과 겹치면 러너를 최대 6시간 점유 → timeout-minutes 10~15')
+cand('C11', 'P3', 'developjik 프로필 봇 워크플로 2개는 액션을 태그로 핀(4/4), 나머지 4개는 SHA 핀(8/8)',
+     'developjik/.github/workflows/3d-contrib.yml:16,19 (actions/checkout@v4 · github-profile-3d-contrib@v0.9.3), snake.yml:20,28 (Platane/snk/svg-only@v3 · crazy-max/ghaction-github-pages@v4) — contents: write로 매일 실행 → SHA 핀')
+cand('C12', 'P3', 'Git-as-DB 성장: changelog.json 두 달 만에 ×3,813, 원장 61.7KB, 상한·로테이션 없음',
+     'assignment-map data/changelog.json 225B→857,927B(×3,813) · events ×11.3 · postings ×31.5 · queue/_ledger.json 19,920→61,760B(×3.1, wevityIxs 4,668); 봇/루틴이 매일 JSON 전체를 다시 씀(numstat +14,375/-1,972) → 아카이브·로테이션 정책')
+cand('C13', 'P3', 'realtime-history 상한 2,000포인트 — 명목 48회/일이면 28일 만에 포화, 포화 시 11월 수동 570점부터 밀려남',
+     'ksponco-goldentime/scripts/collect-history.mjs:8,37 MAX_POINTS=2000 slice; 현재 652 → (2000-652)/48=28.1일; 백테스트 112칸(채점 107)은 11월 수동 수집 570점이 원천 → 일별 평균 roll-up으로 오래된 포인트 압축')
+cand('C14', '정당', 'news-refresh 멱등: URL sha1 10자 id + 변경 없으면 파일 안 씀 — 무변경 실행 1회(12-26 08:08 KST) 커밋 0',
+     'fetch_news.py:147-150 stable_id · :337,:349-351 changed 비교; news.json 47커밋 +2,508/-2,243줄(하루치 전체 diff 아님)')
+cand('C15', '정당', 'fetch-candidates 멱등: 해시 원장(parsed−ledger−tracked) — 무변경 6회 커밋 0',
+     'coldscan.mjs:79-100 diffCandidates · :201 전멸 가드 · saveLedger tmp+rename(:70-76) · 무변경 6회 커밋 0(11-21 13:19 첫 dispatch 포함 — 원장 기준선은 PR #22 7cad26b가 먼저 넣음)')
+cand('C16', '정당', '3d-contrib의 `git commit ... || echo "no changes"`는 변경 없음을 흡수하는 표준 가드',
+     'developjik/.github/workflows/3d-contrib.yml:29 — 무변경 시 git commit exit 1; 실패 아님(106/106 실행이 커밋 생성)')
+cand('C17', '정당', 'snake는 output 브랜치를 force-push(단일 커밋) — main 히스토리 증가 0',
+     'developjik/.github/workflows/snake.yml:27-33 crazy-max/ghaction-github-pages target_branch: output; origin/output 커밋 1개·SVG 2개 61,983B×2')
+cand('C18', '정당', 'aggregate-008 체크포인트·시간예산·포기 한도 설계 — records+skipped=totalCount 정확',
+     'aggregate-008.mjs:45-47 ABANDON_AFTER 3·MAX_MISSING_RATIO 0.005·FAIL_FAST 3 · :114-118 rename 원자적 · 1,206페이지 3회·complete=True·noGate 197 제외')
+cand('C19', '정당', 'watchdog 2단 설계: 2일 KST 달력일 지연 시 이슈 1개를 열고 매일 진단을 갱신, 회복 시 자동 close',
+     'watchdog.yml:42-84 · collector/watchdog.mjs diagnose 4갈래(validate-lock·stray-push·sources-blocked·routine-not-run)')
+cand('C20', '정당', 'ksponco deploy는 workflow_run으로 연결 — GITHUB_TOKEN push가 push 이벤트를 못 깨우는 제약 우회',
+     'ksponco-goldentime/deploy.yml:9-12,28; 최근 100회 중 workflow_run 96·push 4·전부 success·중앙 0.7분; 전체 692회')
+cand('C21', '오탐', '"지연 0~29분"만 보면 30분 크론이 정시에 돈다 — 빠진 슬롯 1,167개는 기록이 없다',
+     '실행 117회 중 지연 최대 29분이지만 12-06 이후 발화율 6.5%; 드롭은 실패로도 남지 않는다(GitHub 문서: 큐 작업 드롭)')
+cand('C22', '오탐', '"refresh-history schedule 117회 vs 커밋 650개" — 534개는 수동 dispatch 루프',
+     '11-21 21:43~12-05 13:24 534회 workflow_dispatch(간격 중앙 30.0분·501/533이 31분 이내); 650커밋 = 651실행 − 실패 1')
+cand('C23', '오탐', '"chore(readme) 50커밋도 크론" — deploy.yml(sync-readme 잡)의 push/dispatch 실행',
+     'assignment-map/deploy.yml:16-43; 봇 커밋 129 = readme 50 + news 44 + queue 35')
+cand('C24', '오탐', '"watchdog 23회 실패 = 지금도 고장" — 11-16 수정(df169ec) 후 44연속 성공',
+     '실패는 10-25~11-16에만 몰려 있고 12월 실패 0')
+cand('C25', '오탐', '"daily-vercel-deploy 9회 success = 배포 9회" — 로그엔 ::warning 건너뜀',
+     '워크플로가 예약 실행에서 exit 0으로 성공 처리(C02) — 실행 기록만 보면 정상으로 읽힌다')
+
+print('\n[10] 교차검증')
+CHK = []
+
+
+def chk(code, cond, text):
+    cond = bool(cond)
+    CHK.append(cond)
+    print('  [CHECK] %s: %s -> %s' % (code, text, cond))
+
+chk('K01', sum(len(r['sch']) for r in RUNS.values()) == 491, 'schedule 실행 합 = 491')
+chk('K02', all(r['sch_succ'] + r['sch_fail'] == r['n_sch'] for r in RUNS.values() if r['n_sch']),
+    '모든 워크플로: success + failure = schedule 실행 수')
+chk('K03', len(POOL) == 44 + 39 + 67 + 105 + 106 + 9, '지연 합산 370 = 6개 일 1회 크론 실행 합')
+chk('K04', len(rh['all_runs']) == rh['n_sch'] + len(rh['oth']) == 651 and len(rh['commits']) == 650 and rh['sch_fail'] == 0 and sum(1 for t, e, c in rh['oth'] if c == 'f') == 1,
+    'refresh-history 651 = 117(schedule) + 534(dispatch); 커밋 650 = 651 − 실패 1(dispatch)')
+chk('K05', len(RUNS['assignment-map/news-refresh.yml']['all_runs']) == 45 and len(RUNS['assignment-map/news-refresh.yml']['commits']) + len(RUNS['assignment-map/news-refresh.yml']['runs_no_commit']) == 45,
+    'news-refresh 44커밋 + 무변경 1 = 45실행')
+chk('K06', len(RUNS['assignment-map/fetch-candidates.yml']['commits']) + len(RUNS['assignment-map/fetch-candidates.yml']['runs_no_commit']) == 41,
+    'fetch-candidates 35 + 6 = 41실행')
+chk('K07', len(RUNS['developjik/3d-contrib.yml']['commits']) == 106 and len(RUNS['developjik/3d-contrib.yml']['all_runs']) == 106,
+    '3d-contrib 106실행 = 106커밋')
+chk('K08', len(HIST) == HIST_BEFORE_N + HIST_AFTER_N, 'realtime-history 652 = 570(12-06 이전) + 82(이후)')
+kst_after = [t for t, _ in rh['sch'] if datetime.datetime(2026, 12, 5, 15, tzinfo=UTC) <= t]
+chk('K09', len(kst_after) == HIST_AFTER_N, 'KST 12-06 이후 schedule 실행 82회 = 12-06 이후 포인트 82개')
+chk('K10', GATES['records'] + CP['agg']['skipped']['noGate'] == GATES['totalCount'],
+    'gates 2,411,028 + 197 = 2,411,225(totalCount)')
+chk('K11', CP['done'][0][1] * CP['numOfRows'] >= GATES['totalCount'] and CP['numOfRows'] == 2000,
+    '체크포인트 1,206페이지 × 2,000 = 2,412,000 ≥ totalCount')
+chk('K12', round(857927 / 225) == 3813, 'changelog ×3,813 = 857,927 / 225')
+chk('K13', len(DJ_SVG_CHURN) * DJ_SVG_N == sum(b_['files'] for b_ in DJ_SVG_CHURN) == 1060,
+    '3d-contrib 106커밋 × 10파일 = 1,060 파일 변경')
+svg_disk = sum((DJ / p).stat().st_size for (repo, p) in TREE_SIZES if repo == 'developjik' and p.startswith('profile-3d-contrib/'))
+chk('K14', svg_disk == DJ_SVG_BYTES, '3d SVG blob 크기 합 = 디스크 파일 크기 합 2,206,019B')
+chk('K15', len(NEWS) == sum(NEWS_PREFIX.values()) == META['counts']['news'] == 31, 'news.json 31 = 접두사 합 31 = meta.counts.news 31')
+chk('K16', Q['total_candidates'] == sum(Q['counts'].values()) == 23, 'queue 후보 23 = 소스별 합 23')
+chk('K17', N_BOT == sum(len(v) for v in BOT_REPOS.values()), '봇 커밋 895 = 리포별 합')
+chk('K18', sum(SNAP['total_runs'].values()) == 5308, '전체 실행 5,308 = 리포별 total_count 합')
+chk('K19', sha_all + tag_all == uses_all == 12, 'uses 12 = SHA 8 + 태그 4')
+chk('K20', RUNS['assignment-map/watchdog.yml']['sch_succ'] + RUNS['assignment-map/watchdog.yml']['sch_fail'] == 67 and RUNS['opencode/triage-close-prs.yml']['sch_succ'] + RUNS['opencode/triage-close-prs.yml']['sch_fail'] == 4,
+    'watchdog 67 = 44 + 23; triage-close-prs 4 = 1 + 3')
+chk('K21', HIST_BYTES == TREE_SIZES[('ksponco-goldentime', 'public/data/realtime-history.json')], 'realtime-history 21,415B = git ls-tree blob 크기')
+chk('K22', len(Q_ADDED) - len(Q_DELETED) == len(QUEUE_FILES), 'queue 추가 31 − 삭제 30 = 현존 1')
+chk('K23', sum(DH.values()) == sum(r['recent_n'] for k, r in RUNS.items() if r['n_sch'] and r.get('per_day') == 1 and not r['fork']),
+    '12월 KST 시각 분포 합 = 12-01 이후 일 1회 크론 실행 수 158')
+
+print('\n' + '=' * 78)
+print('EVIDENCE %d/%d True · CAND %d건 · CHECK %d/%d True' % (
+    sum(1 for x in EV if x), len(EV), len(CAND), sum(1 for x in CHK if x), len(CHK)))
+print('=' * 78)
+```
+
+## 3. 인벤토리 — 워크플로 59개, `schedule` 7개(4개 리포)의 구조
+
+30개 리포 중 워크플로를 가진 곳은 **25곳**, 파일은 **59개**입니다. 트리거별로 세면 push 45 · pull_request 35 · workflow_dispatch 32 · **schedule 7** · workflow_run 1입니다. `schedule`을 가진 7개가 전부이고, 이 7개가 이 글의 전부입니다(포크 `developjik/opencode`의 `triage-close-prs`는 30개 핀 밖이라 별도로 다룹니다).
+
+| 리포 · 워크플로 | cron (UTC) | 의도 KST | 동시성 | timeout | uses (SHA/태그) | 가드 · 특이점 |
+| --- | --- | --- | :---: | :---: | :---: | --- |
+| `assignment-map` · fetch-candidates.yml | `40 18 * * *` | 03:40 | Y | — | 2 (2/0) | `git diff --quiet` · 전멸 가드 |
+| `assignment-map` · news-refresh.yml | `30 18 * * *` | 03:30 | Y | — | 2 (2/0) | `git diff --quiet` · `gh workflow run deploy.yml` |
+| `assignment-map` · watchdog.yml | `30 19 * * *` | 04:30 | N | — | 2 (2/0) | 이슈 생성·갱신(`issues: write`) |
+| `developjik` · 3d-contrib.yml | `30 0 * * *` | 09:30 | N | 15 | 2 (**0/2**) | `git commit \|\| echo "no changes"` |
+| `developjik` · snake.yml | `0 0 * * *` | 09:00 | N | 10 | 2 (**0/2**) | output 브랜치 force-push |
+| `developjik.dev` · daily-vercel-deploy.yml | `30 19 * * *` | 04:30 | Y | 5 | 0 | curl 1줄 · `permissions: {}` · 12-22 신설 |
+| `ksponco-goldentime` · refresh-history.yml | `7,37 * * * *` | 매시 :07·:37 | Y | — | 2 (2/0) | `git diff --cached --quiet` · workflow_run 연결 |
+
+동시성 4/7, timeout 3/7, `uses:` 12개(SHA 핀 8 · 태그 4), `git commit` 4개, `git push` 4개, `gh workflow run` 1개(news-refresh). EP 41이 12-21에 잰 6개/3개 리포와 비교하면 **12-22에 `daily-vercel-deploy.yml` 한 개가 늘었고**, 그 워크플로는 `permissions: {}`에 외부 액션 없이 `curl`만 쓰는 대신 시크릿이 없으면 성공으로 건너뛰는 구조입니다(§9). `workflow_run` 트리거는 `ksponco-goldentime/deploy.yml` 하나 — GITHUB_TOKEN push가 push 이벤트를 깨우지 않는 제약을 완료 이벤트로 우회합니다.
+
+두 가지가 12-21 이후로도 그대로입니다. ① **`timeout-minutes`가 없는 4개**(news-refresh · fetch-candidates · watchdog · refresh-history)는 기본 360분에 기댑니다 — §8의 `collect-history.mjs` fetch 타임아웃 부재와 겹치면 6시간을 점유할 수 있습니다. ② **매일 도는 developjik 프로필 봇 2개는 액션을 태그로 핀**합니다(`actions/checkout@v4` · `yoshi389111/github-profile-3d-contrib@v0.9.3` · `Platane/snk/svg-only@v3` · `crazy-max/ghaction-github-pages@v4`). `contents: write`로 매일 도는 워크플로 중 2개가 여전히 태그 핀입니다.
+
+## 4. 크론 재측정 — 12-21 이후 델타
+
+EP 41이 12-21 00:15 KST에 잰 값은 "일일 5개 312슬롯 중 308회(98.7%), 지연 중앙값 5.6시간·최대 23.5시간, 30분 크론 1개 1,377슬롯 중 75회(5.4%)"였습니다. 12-31 12:15 KST의 같은 6개 + 신설 1개를 다시 쟀습니다.
+
+| 워크플로 | schedule 실행 | 성공/실패 | 누락일 / 기간(UTC 날짜) | 지연 중앙 | 지연 최대 | >60분 | 최근 실행 KST |
+| --- | ---: | :---: | :---: | ---: | ---: | ---: | --- |
+| news-refresh | 44 | 44/0 | 5/44 | 373분 | 1,245분 | 44 | 12-31 08:53 |
+| fetch-candidates | 39 | 39/0 | 5/40 | 365분 | 1,238분 | 39 | 12-31 08:59 |
+| watchdog | 67 | 44/23 | 7/69 | 308분 | 1,214분 | 66 | 12-31 09:35 |
+| 3d-contrib | 105 | 105/0 | 1/106 | 356분 | 1,281분 | 104 | 12-30 15:58 |
+| snake | 106 | 106/0 | 0/106 | 266분 | 1,412분 | 106 | 12-30 13:47 |
+| daily-vercel-deploy | 9 | 9/0 | 1/10 | 259분 | 424분 | 9 | 12-31 09:36 |
+| refresh-history | 117 | 117/0 | 0/41 | 15분 | 29분 | 0 | 12-31 11:28 |
+| **일 1회 6개 합산** | **370** | — | — | **326.5분** | **1,412분** | **368/370** | — |
+
+- **지연은 그대로 깊다.** 일 1회 크론 6개 370회를 합치면 최소 45분 · 중앙 **326.5분(5.4시간)** · 평균 392분 · 최대 **1,412분(23.5시간)** 이고 **368/370(99.5%)** 이 60분을 넘습니다. 구간별로는 2~4시간 74회·4~6시간 154회·6~12시간 94회·12시간+ 44회로, 늦게 도느니 아예 안 도는 날이 나을 정도로 슬롯과 무관하게 흔들립니다. EP 41의 5.6시간(308회)과 같은 범위입니다.
+- **누락일을 UTC 날짜로 셌다.** news-refresh 5/44 · fetch-candidates 5/40 · watchdog 7/69 · 3d-contrib 1/106 · snake 0/106 · daily-vercel-deploy 1/10. EP 41은 "건너뜀 4개(1.3%)"를 슬롯 단위로 셌는데, 날짜 단위로 보면 같은 날 두 번 돈 실행이 다음 날 빈 날을 만드는 식(12-27·12-29에 news-refresh 2회 → 12-28 빈 날)이라 날짜 기준 누락이 더 큽니다.
+- **12월 실행 158회의 KST 시각 분포**는 7시 14·8시 23·9시 13으로 오전 7~9시에 50회, 15~17시에 31회가 몰려 있습니다. `03:30 KST`라고 적어 둔 cron과 `04:30 KST`라고 적은 watchdog이 실제로는 07:14~09:55 KST에 도는 이유입니다. 문서·주석의 "03:30/03:40/04:30 KST"(news-refresh.yml:7, fetch-candidates.yml:9, watchdog.yml:8, collector/README.md:81)는 의도 시각이고, 실측 시각은 그보다 4~6시간 뒤입니다.
+- **30분 크론은 더 떨어졌다.** refresh-history는 11-22 05:01~12-31 11:28 KST에 **117회** — 41일간 슬롯 1,968개의 **5.9%** 입니다. 수동 dispatch가 멈춘 12-06 UTC 이후만 보면 **81회 / 26일 = 기대 1,248회의 6.5%**(하루 3.1회)이고, 실행 간격은 중앙 6.7시간·최대 17.8시간입니다. EP 35(12-20)의 5.3%, EP 41(12-21)의 5.4%에서 6.5%로, 표본이 쌓일수록 발화율은 조금 올라갔지만 여전히 "30분"은 아닙니다.
+- **수동 dispatch 534회가 유일하게 30분을 지켰다.** 11-21 21:43~12-05 13:24 KST의 workflow_dispatch 534회는 간격 중앙값 30.0분(533쌍 중 501쌍이 31분 이내)으로 15일을 떠받쳤고, 이후 끊겼습니다. EP 35가 이미 적은 그대로이며, 이 글의 스냅샷에는 그 구간의 570포인트가 여전히 남아 있습니다(§6).
+
+## 5. Git-as-DB — 봇 커밋 895개와 실행의 1:1
+
+30개 리포의 전체 커밋 **3,733개** 중 `github-actions[bot]` 이름으로 들어온 커밋은 **895개(24.0%)** 이고, 4개 리포에만 있습니다.
+
+| 리포 | 봇 커밋 | 커밋 제목(×횟수) |
+| --- | ---: | --- |
+| `ksponco-goldentime` | **654** | `chore: 실시간 주차현황 스냅샷 갱신` ×650 · `chore: 게이트 집산 체크포인트 저장` ×2 · `feat: 2025년 게이트별 입출차 집산 갱신` ×1 · `feat: 2025년 요일×시간 주차 패턴 집산 갱신` ×1 |
+| `assignment-map` | **129** | `chore(readme): sync numbers from data` ×50 · `chore(news): daily news refresh` ×44 · `chore(queue): cold-standby candidates` ×35 |
+| `developjik` | **106** | `chore: 3D contribution graph 갱신` ×106 |
+| `damon-agent-core` | 6 | `chore(formula): sha256 for v0.x.0` ×6 (릴리스 워크플로, 스케줄 아님) |
+
+실행과 커밋을 "실행 시작 후 15분 안, 같은 제목"으로 맞췄습니다(실패한 실행은 커밋하지 않으므로 제외).
+
+| 파이프라인 | 실행(전체 트리거) | 커밋 | 커밋 없는 실행 | 실행 없는 커밋 |
+| --- | ---: | ---: | ---: | ---: |
+| `refresh-history` | 651 (schedule 117 + dispatch 534, 실패 1=dispatch) | 650 | 0 | 0 |
+| `news-refresh` | 45 (schedule 44 + dispatch 1) | 44 | **1** — 12-26 08:08 KST, `변경 없음` | 0 |
+| `fetch-candidates` | 41 (schedule 39 + dispatch 2) | 35 | **6** — 전부 변경 없음(11-21 13:19 첫 dispatch + 12-04·12-06·12-25·12-27·12-28) | 0 |
+| `3d-contrib` | 106 (schedule 105 + dispatch 1) | 106 | 0 | 0 |
+
+- **스냅샷 650커밋 = 실패 1회를 뺀 650실행.** `realtime-history.json`은 한 줄짜리 JSON 배열이라 커밋마다 numstat이 `+1/−1`(전체 +650/−649, 첫 커밋만 추가 1줄)입니다. 내용은 매번 전체가 바뀝니다.
+- **3d-contrib는 106커밋에 파일 변경 1,060**(10개 SVG × 106일), `+2,554/−1,094`줄입니다. HEAD의 SVG 10개는 **2,206,019B**.
+- **snake는 main에 커밋하지 않습니다.** `crazy-max/ghaction-github-pages`가 `output` 브랜치를 force-push해 **커밋 1개**로 덮어씁니다. 파일은 `github-contribution-grid-snake.svg`·`-dark.svg` 2개, 각 61,983B. 106회 실행이 히스토리를 한 바이트도 늘리지 않았습니다 — 같은 봇이 만든 3d-contrib와 정반대 설계입니다.
+
+## 6. 데이터 증가율 — 21KB→858KB
+
+| 파일 | 일별 첫 커밋 표본 | 처음 | 끝(HEAD) | 배수 | 증가 |
+| --- | ---: | --- | --- | ---: | ---: |
+| `ksponco` realtime-history.json | 41일 | 11-21 100B | 12-31 21,415B | ×214.2 | +21,315B |
+| `assignment-map` news.json | 41일 | 10-24 5,153B | 12-30 12,365B | ×2.4 | +7,212B |
+| `assignment-map` queue/_ledger.json | 38일 | 11-21 19,920B | 12-31 61,760B | ×3.1 | +41,840B |
+| `assignment-map` events.json | 54일 | 10-24 42,256B | 12-30 477,945B | ×11.3 | +435,689B |
+| `assignment-map` postings.json | 53일 | 10-24 13,398B | 12-30 422,025B | ×31.5 | +408,627B |
+| `assignment-map` changelog.json | 53일 | 10-24 225B | 12-30 857,927B | **×3,813** | +857,702B |
+
+- **realtime-history의 성장은 두 속도의 합이다.** 39.6일에 652포인트(+16.5/일)이지만 12-06 이전 15일의 수동 dispatch 구간이 **570포인트(87.4%)**, cron만 돈 25일이 **82포인트(12.6%, 3.34/일)** 입니다. 간격 중앙은 전체 30분이지만 12-06 이후로는 **397분(6.6h)**, 최대 1,066분(17.8h). 상한 2,000포인트(`collect-history.mjs:8`)까지 지금 속도로 404일, 명목 48회/일이면 28.1일입니다. 포인트당 32.8B, 상한 도달 시 약 65,690B.
+- **포화의 대가는 백테스트에 온다.** `src/lib/backtest.ts` 규칙(운영시간 06~21시 × 7요일 = 112칸, 칸당 서로 다른 30분 슬롯 2개 이상만 채점)으로 652포인트를 칸에 넣으면 **112칸 전부에 데이터가 있고 107칸이 채점**됩니다. 슬롯 수는 중앙 4(최소 1, 최대 6) — 이 107칸의 원천이 11월 수동 구간 570포인트입니다. 상한이 차서 오래된 포인트부터 밀려나면 슬롯 1~2개짜리 칸(5칸)부터 회색으로 빠지고, 3.34/일 속도가 이어지면 채점 칸은 더 줄어듭니다.
+- **봇이 쓰는 원장과 루틴이 쓰는 changelog의 성장이 다르다.** `queue/_ledger.json`은 봇이 매일 갱신하는데 40일 만에 3.1배(wevityIxs 4,668 · devpostUrls 244 · daker 25/25 · hnIds 2 · kaggleRefs 27)입니다. 사람이 매일 커밋하는 `changelog.json`은 225B에서 857,927B가 됐고, 매일 JSON 전체를 다시 씁니다(numstat 61커밋 +14,375/−1,972). 상한·로테이션·아카이브가 어느 쪽에도 없습니다.
+- **뉴스는 상한이 있다.** news.json은 31건(feed 14 · trend 10 · policy 6 · lead 1) 12,365B로 10-24의 5,153B에서 ×2.4만 컸습니다 — 그날그날 14건만 `news-feed-*`로 다시 쓰고 사람이 정리한 항목은 유지하는 구조라서, `changelog.json`처럼 무한히 자라지 않습니다.
+- **집산은 정확히 닫힌다.** gates-2025.json 21,648B: records 2,411,028에 제외 197(noGate)을 더하면 totalCount 2,411,225와 같습니다. 체크포인트는 1,206페이지·3회 실행·complete `true`(updatedAt 11-23 14:55 UTC, 19,983B). pattern-2025.json은 4,507B·7,803건·7요일.
+
+## 7. 멱등성 — 변하지 않은 날은 커밋하지 않는다
+
+| 워크플로 | 커밋 가드 | 무변경 실행 |
+| --- | --- | --- |
+| news-refresh | `if git diff --quiet -- data/news.json data/meta.json; then echo "변경 없음 — 커밋하지 않는다"; exit 0` | **1회**(12-26 08:08 KST) — 로그 확인 |
+| fetch-candidates | `git diff --quiet -- queue/ && [ -z "$(git ls-files --others --exclude-standard queue/)" ]` | **5회** — 로그 `변경 없음 — 커밋하지 않는다` |
+| 3d-contrib | `git commit ... \|\| echo "no changes"` | 0회(106/106 커밋) |
+| refresh-history | `git diff --cached --quiet \|\| git commit` | 0회(항상 새 포인트 1개) |
+| watchdog · daily-vercel-deploy | — (커밋 없음) | — |
+
+- **뉴스의 멱등 키는 URL 해시다.** `fetch_news.py:147-150` `stable_id = "news-feed-" + sha1(link)[:10]`. 14개 `news-feed-*` id가 전부 고유하고, 47커밋의 churn이 `+2,508/−2,243`줄 — 하루치 갱신이 파일 전체 diff가 아닙니다. 변경이 없으면 `:337` `changed` 비교에서 끝나 파일을 쓰지 않습니다.
+- **후보의 멱등 키는 관측 원장이다.** `coldscan.mjs:79-100` `diffCandidates`는 "파싱 결과 − 원장 − 기추적"만 남기고, `absorbIntoLedger`로 본 모든 키를 원장에 누적합니다. 원장은 `queue/_ledger.json`(schema_version 2)에 `tmp+rename` 원자적 쓰기(`:70-76`), 원장 기준선은 PR #22(`7cad26b`, 11-21 13:18 KST)가 먼저 넣었고, 그 직후 13:19의 첫 dispatch 실행은 `새 후보 0 (큐 미기록)`으로 커밋 없이 끝났습니다.
+- **큐는 소비되면 사라진다.** `queue/*.json`은 히스토리에서 31번 추가되고 30번 삭제돼 현존 1개(`queue/2026-12-31.json`, 7,110B, 후보 23 — 전부 wevity). 오늘 파일은 내일 지워지므로 리포가 커지지 않습니다.
+- **`git commit || echo "no changes"`는 오탐이다.** 3d-contrib.yml:29는 변경이 없으면 `git commit`이 exit 1로 끝나는 것을 흡수하는 표준 가드이고, 실제로 106회 전부 커밋이 생겼습니다.
+
+## 8. 스크래퍼 회복성 — 타임아웃·재시도·원자적 쓰기
+
+| 스크립트 | 줄 | fetch | 타임아웃 신호 | 재시도 | sleep | write | rename |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `assignment-map/collector/fetch_news.py` | 362 | 3 | 1 | 0 | 0 | 2 | 0 |
+| `assignment-map/collector/coldscan.mjs` | 245 | 2 | 1 | 0 | 1 | 2 | 1 |
+| `assignment-map/collector/watchdog.mjs` | 140 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `assignment-map/collector/validate.mjs` | 72 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `assignment-map/scripts/sync-readme.mjs` | 103 | 0 | 0 | 0 | 0 | 1 | 0 |
+| `ksponco-goldentime/scripts/collect-history.mjs` | 39 | 1 | **0** | 3 | 1 | 2 | 0 |
+| `ksponco-goldentime/scripts/aggregate-008.mjs` | 252 | 1 | 1 | 4 | 2 | 3 | 2 |
+| `ksponco-goldentime/scripts/aggregate-2025.mjs` | 113 | 1 | **0** | 7 | 4 | 2 | 0 |
+| `ksponco-goldentime/scripts/backtest.mjs` | 32 | 0 | 0 | 0 | 0 | 0 | 0 |
+
+- **잘 만든 쪽 — `aggregate-008.mjs`.** 5회 재시도(`attempt < 5`)에 `AbortSignal.timeout(120_000)`, 전역 요청 시작 간격 2.5초(`MIN_INTERVAL_MS`)와 `concurrency` 4, 429/5xx에 `cooldown(8000 × 시도)`, 체크포인트 `tmp+rename` 원자적 저장(:114-118), 페이지 포기 3회(`ABANDON_AFTER`), 포기 비율 0.5% 초과 시 중단(`MAX_MISSING_RATIO`), 3페이지째 집계 0건이면 즉시 중단(`FAIL_FAST_PAGES`), 260분 시간 예산(잡 제한 300분)과 자동 이어받기(`chain_left` 5). 결과가 `records + skipped = totalCount`로 정확히 닫힌 것도 이 설계 덕입니다.
+- **`collect-history.mjs`(39줄)는 반대쪽 끝이다.** :13 `await fetch(API_URL, { cache: 'no-store' })`에 signal이 없고 워크플로에도 `timeout-minutes`가 없어 응답이 멈추면 최대 6시간을 점유합니다. :30-35 `JSON.parse`가 실패하면 `catch`가 빈 배열로 떨어지고 이어서 1포인트만 `writeFileSync`(:38, 비원자적)해 **652포인트 이력이 1포인트로 덮입니다**. :11-23의 3회 재시도는 있다지만 타임아웃이 없으면 무의미합니다.
+- **`fetch_news.py`는 재시도가 0이다.** :87 `urlopen(req, timeout=25)` 1회뿐. 8개 소스 중 하나가 그날 실패하면 `failures`에만 찍고 넘어가고(:245-247), `:300-316`은 `news-feed-*`를 전부 버리고 그날 수집분으로 다시 채우므로 **실패한 소스의 기사는 전날 파일에 있었어도 그날 사라집니다**(다음 날 복귀). 전 소스 실패만 exit 1(:348).
+- **`aggregate-2025.mjs`는 실패를 "끝"으로 오인한다.** :29 `await fetch(url)` 타임아웃 없음, :55 실패 페이지는 `[]` 반환, :67-74 빈 페이지 2연속이면 `break`. 가드는 `total < 3000`(:98) 하나뿐이라, 중간에서 두 페이지가 연달아 실패해도 잘린 집산이 3,000건을 넘으면 조용히 저장됩니다(수동 1회성 워크플로, 7,803건 수집).
+- **`coldscan.mjs`는 페이지 재시도가 없다.** wevity는 160페이지를 300ms 간격으로 훑는데(:139-150) 한 페이지가 오류면 그날 wevity 소스 전체가 `fail`로 떨어집니다(다음 날 복구, 원장 오염은 없음). kaggle fetch(:182)에는 `signal`이 없습니다. 반대로 `fetchText`(:119)는 25초 타임아웃 + 브라우저 UA, 전 소스 실패 가드(:201)와 원장 원자적 쓰기는 갖췄습니다.
+- **검증 잠금**: news-refresh는 커밋 전에 `node collector/validate.mjs`를 돌려 스키마·evidence·골든케이스 6/6을 확인합니다. 12-25 실행 로그는 `VALIDATE OK — 골든케이스 6/6 · postings 196 · events 342`였습니다.
+
+## 9. 실패·누락 감지 — 조용한 성공, 403, 23일
+
+- **watchdog은 assignment-map 전용이다.** `data/meta.json`의 `last_run`이 2일(KST 달력일) 이상 지나면 이슈를 하나 열고 매일 진단을 댓글로 갱신하며, 회복되면 자동으로 닫습니다. 다른 `schedule` 워크플로 6개를 감시하는 장치는 0개입니다.
+- **watchdog 자신이 23일 연속 실패했다.** 10-25~11-16 KST의 schedule 실행 23회가 전부 `failure` — 원인은 러너(Ubuntu)에서 macOS 전용 `date -j`를 실행해 `date: invalid option -- 'j'` → `AGE_H: unbound variable`. `df169ec`(11-16)가 python3 KST 달력일 계산으로 고쳤고 그 뒤 **44연속 성공**, 12월 실패는 0입니다. 감시자의 실패를 보는 장치는 여전히 없습니다.
+- **daily-vercel-deploy는 9회 모두 success인데 배포는 0회다.** `daily-vercel-deploy.yml:31-45`는 `VERCEL_DEPLOY_HOOK_URL`이 비면 `::warning`과 스텝 요약 "건너뜀"만 남기고 예약 실행이면 `exit 0`. 12-22 전환 이후 schedule 9회(12-23~12-31) 전부 success이고, 12-31 실행 로그에 `::warning VERCEL_DEPLOY_HOOK_URL 시크릿이 없어 배포를 건너뜁니다`가 찍혀 있습니다. 12-21의 push 실행 1회만 `failure`(잡 0). 실행 기록만 보면 정상 9연속입니다.
+- **포크 `developjik/opencode`의 `triage-close-prs`는 4회 중 3회 403이다.** 12-28·29·30 실행은 업스트림 `anomalyco/opencode`의 열린 PR 1,407·1,455·1,476개를 훑어 각각 4·4·5건을 정리 대상으로 고르고 "Commenting and closing 3/3/4 PRs..."까지 간 뒤 `403 Forbidden {"message":"Resource not accessible by integration"}`(create an issue comment, `script/github/close-prs.ts:325`)으로 죽었습니다. 포크의 `GITHUB_TOKEN`으로는 업스트림 PR에 쓸 수 없습니다. 12-31의 `success`는 그날 후보가 1건·이미 정리 1건이라 코멘트를 한 건도 하지 않고 끝난 경우입니다(실패 3회 모두 schedule, 지연 252~364분).
+- **누락일은 실패로 남지 않는다.** §4의 날짜 기준 누락 19일(news 5·fetch 5·watchdog 7·3d 1·deploy 1)은 실행·실패·알림 어디에도 기록이 없습니다. GitHub 문서(Events that trigger workflows — schedule)가 "부하가 높으면 지연되고 큐 작업이 드롭될 수 있다"고 적은 그 드롭이며, 성공률 통계(§4의 44/44·39/39 등)에는 잡히지 않습니다.
+
+## 10. 리포별 스코어카드
+
+| 리포 | 워크플로 | schedule | 실행(스냅샷) | 봇 커밋 | 데이터(HEAD) | 이 글의 판정 |
+| --- | ---: | ---: | ---: | ---: | --- | --- |
+| `ksponco-goldentime` | 7 | 1 (refresh) | 651 (+ deploy 692) | 654 | 스냅샷 652점 21,415B · gates 21,648B · pattern 4,507B · 체크포인트 19,983B | P2 1 · P3 3 · 정당 2 · 오탐 2 |
+| `assignment-map` | 5 | 3 (news·fetch·watchdog) | 45 + 41 + 68 | 129 | news 12,365B · ledger 61,760B · events 477,945B · postings 422,025B · changelog 857,927B · 큐 1개 | P3 4 · 정당 3 · 오탐 2 |
+| `developjik` | 2 | 2 (3d·snake) | 106 + 123 | 106 | 3d SVG 10개 2,206,019B · output SVG 2개 61,983B×2 | P3 1 · 정당 2 |
+| `developjik.dev` | 2 | 1 (daily-vercel-deploy) | 10 (9 success + 1 push 실패) | 0 | (블로그 리포) | P2 1 · 오탐 1 |
+| `developjik/opencode`(포크) | — | 1 (triage-close-prs) | 4 | — | — | P2 1 |
+
+여러 리포에 걸친 공통 P3 2건(C04 일 1회 크론 지연과 문서 시각, C10 timeout-minutes 없음)은 위 행에 중복으로 넣지 않았습니다.
+
+`ksponco-goldentime`의 배포는 `workflow_run`으로 이어져 전체 **692회**(최근 100회: workflow_run 96·push 4·전부 success·중앙 0.7분) 돌았습니다 — 650스냅샷 → 650회 가까운 Pages 빌드·배포가 따라붙는 구조입니다. `assignment-map`의 deploy는 158회, `developjik.dev`의 ci는 358회입니다.
+
+## 11. 판정 — P2 3 · P3 10 · 정당 7 · 오탐 5
+
+후보 25건을 다섯으로 나눴습니다 — **실제로 기능·데이터·알림을 잃는 것(P2·P3)**, **의도가 코드에 남아 있는 정당한 선택**, **기계적 스캔이 오해할 것(오탐)**.
+
+| ID | 판정 | 대상 | 한 줄 | 고치는 법 |
+| --- | --- | --- | --- | --- |
+| C01 | **P2** | `ksponco-goldentime/.github/workflows/refresh-history.yml:8` | 30분 크론이 12-06 이후 81/1,248(6.5%)만 발화 · 간격 중앙 6.7h·최대 17.8h · README 55줄·recent.ts 3줄의 "30분마다"와 괴리 · 24h 패널·백테스트 표본이 11월 수동 570점(87.4%)에 의존 | README에 실측 주기 명시 + UI에 마지막 수집 시각 표시 + 외부 dispatch(수동 루프가 30.0분 중앙 간격으로 534회 달성) 검토 |
+| C02 | **P2** | `developjik.dev/.github/workflows/daily-vercel-deploy.yml:31-45` | 시크릿 없으면 예약 실행을 `::warning`만 남기고 success로 건너뜀 — 9회 성공·배포 0회 | 시크릿 등록, 그 전까지 예약 실행도 실패 처리하거나 워치독 추가 |
+| C03 | **P2** | 포크 `developjik/opencode` · `triage-close-prs` (12-28~30) | 업스트림 PR 코멘트 시도 순간 `403 Resource not accessible by integration` — 4회 중 3회 실패, 성공 1회는 후보 0 | 포크 `GITHUB_TOKEN`으론 불가 — PAT·App 토큰을 쓰거나 워크플로 비활성 |
+| C04 | P3 | 일 1회 크론 6개 | 370회 중 368회(99.5%) >60분 · 중앙 326.5분·최대 1,412분 · 문서의 03:30/03:40/04:30 KST와 실측 07:14~09:36 KST가 4~6시간 다름 | 문서·주석에 의도 시각과 실측 지연을 함께 적기 |
+| C05 | P3 | `assignment-map/.github/workflows/watchdog.yml` | 10-25~11-16 23일 연속 실패(macOS `date -j` on Ubuntu) → `df169ec` 수정 후 44연속 성공 · 감시자 부재 기간엔 detector 없음 | 워크플로 자체 실패 알림/이슈 추가 |
+| C06 | P3 | `ksponco-goldentime/scripts/collect-history.mjs:13,30-38` | fetch 타임아웃 없음(잡 최대 6h 점유) + JSON 파싱 실패 catch가 이력을 1포인트로 리셋 + `writeFileSync` 비원자적 | `AbortSignal.timeout(15000)` · 파싱 실패 시 중단·백업 · tmp+rename |
+| C07 | P3 | `assignment-map/collector/fetch_news.py:87,300-316,345-351` | 소스 1회 요청(재시도 0) · 그날 실패한 소스의 `news-feed-*`가 파일에서 빠짐(매번 재구성) | 1회 재시도 + 실패 소스는 전일 항목 유지 |
+| C08 | P3 | `ksponco-goldentime/scripts/aggregate-2025.mjs:29,55,67-74,98` | fetch 타임아웃 없음 · 실패 페이지 `[]` 반환·2연속이면 `break`(끝으로 오인) · 가드는 `total<3000` 뿐 | signal · 실패/빈 페이지 구분 · totalCount 대조 |
+| C09 | P3 | `assignment-map/collector/coldscan.mjs:142-153,182` | wevity 160p 스윕이 페이지 하나 실패에 통째로 fail(재시도 0) · kaggle fetch signal 없음 | 페이지 재시도 2회 + kaggle timeout |
+| C10 | P3 | news-refresh · fetch-candidates · watchdog · refresh-history | `timeout-minutes` 없음(기본 360분) — C06의 hang과 겹치면 6시간 점유 | `timeout-minutes: 10~15` |
+| C11 | P3 | `developjik/.github/workflows/3d-contrib.yml:16,19` · `snake.yml:20,28` | 매일 도는 프로필 봇 2개는 액션 4개 전부 태그 핀 — 나머지 4개 schedule 워크플로는 SHA 핀 8/8 | SHA 핀 |
+| C12 | P3 | `assignment-map` 데이터 | changelog.json 225B→857,927B(×3,813) · events ×11.3 · postings ×31.5 · ledger 19,920→61,760B · 상한·로테이션 없음 | 아카이브·로테이션 정책 |
+| C13 | P3 | `collect-history.mjs:8,37` | 상한 2,000포인트 — 명목 48회/일이면 28.1일 만에 포화, 포화 시 11월 수동 570점부터 밀려남(백테스트 107칸의 원천) | 오래된 포인트를 일별 평균으로 roll-up |
+| C14 | 정당 | news-refresh | URL sha1 10자 id + 변경 없으면 파일 안 씀 — 무변경 실행 1회(12-26 08:08 KST) 커밋 0 · churn `+2,508/−2,243` | 그대로 |
+| C15 | 정당 | fetch-candidates | 해시 원장 `parsed − ledger − tracked` · 무변경 6회 커밋 0(11-21 13:19 포함) · 원장 tmp+rename(:70-76) | 그대로 |
+| C16 | 정당 | `3d-contrib.yml:29` | `git commit \|\| echo "no changes"`는 무변경(exit 1)을 흡수하는 표준 가드 — 106/106 실행이 커밋 생성 | 그대로 |
+| C17 | 정당 | `snake.yml:27-33` | `output` 브랜치 force-push 단일 커밋 — 106회 실행에 히스토리 증가 0 | 그대로 |
+| C18 | 정당 | `aggregate-008.mjs:45-47,114-118` | 체크포인트 원자적 rename · 포기 3회·포기율 0.5%·FAIL_FAST 3 · records+제외=totalCount(1,206페이지 3회 complete) | 그대로 |
+| C19 | 정당 | `watchdog.yml:42-84` · `collector/watchdog.mjs` | 2일 KST 달력일 기준 · 이슈 1개를 열고 매일 진단 갱신 · 회복 시 자동 close · 원인 4갈래 판정 | 그대로 |
+| C20 | 정당 | `ksponco-goldentime/deploy.yml:9-12,28` | `workflow_run`으로 데이터 워크플로 완료 시 배포 — GITHUB_TOKEN push 제약 우회, 최근 100회 중 96이 workflow_run·전부 success·중앙 0.7분 | 그대로 |
+| C21 | 오탐 | "지연 0~29분"만 보면 30분 크론이 정시에 돈다 | 빠진 슬롯 1,167개(12-06 이후)는 기록이 없다 — 드롭은 실패로도 남지 않음 | — |
+| C22 | 오탐 | "refresh-history schedule 117회 vs 커밋 650" | 534커밋은 11-21~12-05 수동 dispatch 루프(간격 중앙 30.0분·533쌍 중 501쌍이 31분 이내) · 650 = 651 − 실패 1 | — |
+| C23 | 오탐 | "`chore(readme)` 50커밋도 크론" | `assignment-map/deploy.yml:16-43`의 sync-readme 잡(push·dispatch) — 봇 커밋 129 = readme 50 + news 44 + queue 35 | — |
+| C24 | 오탐 | "watchdog 23회 실패 = 지금도 고장" | 실패는 10-25~11-16에만 · 11-16 수정 뒤 44연속 성공 · 12월 실패 0 | — |
+| C25 | 오탐 | "daily-vercel-deploy 9회 success = 배포 9회" | 로그엔 `::warning 건너뜀`·실제 배포 0 — 실행 기록만 보면 정상으로 읽힌다(C02) | — |
+
+**P1이 없는 이유**를 분명히 적어 둡니다. 이 글의 후보는 **파이프라인이 데이터를 잃거나 남에게 잘못을 저지르는 자리**이고, 지금 실제로 벌어지고 있는 손실은 없습니다 — 895봇 커밋의 1:1 장부가 맞고, 멱등 실행 6회는 정말 아무것도 쓰지 않았고, 집산은 totalCount와 정확히 닫히며, 검증 잠금(validate)이 커밋 전에 돕니다. P2 셋은 "지금 잘못 돌고 있는 것"이 아니라 **"초록불인데 아무 일도 안 하는 것"**(C02·C03)과 **"표본의 87%가 이미 멈춘 수동 수집에서 온 것"**(C01)입니다. 데이터 손실 위험(C06·C08)은 코드 경로에 있지만 아직 발화하지 않았습니다.
+
+## 12. 검증 — EVIDENCE 29/29, CHECK 23/23, 결정성 4종 동일
+
+- **자기검증**: `[EVIDENCE]` **29/29 True** · `[CAND]` **25건**(P2 3·P3 10·정당 7·오탐 5) · `[CHECK]` **23/23 True**. CHECK는 서로 다른 경로로 같은 값을 확인한 항목입니다 — 예: 실행↔커밋 합(44+1=45, 35+6=41, 106=106, 651−실패1=650), 12-06 이후 schedule 실행 82회(KST 경계) = 12-06 이후 포인트 82개, gates records 2,411,028 + 제외 197 = totalCount 2,411,225, 체크포인트 1,206페이지 × 2,000행 = 2,412,000 ≥ totalCount, 3d SVG blob 크기 합 = 디스크 파일 크기 합 2,206,019B, 봇 커밋 895 = 리포별 합, 전체 실행 5,308 = 리포별 total_count 합, queue 추가 31 − 삭제 30 = 현존 1.
+- **결정성**: `PYTHONHASHSEED` **0·1·42·12345** 로 네 번 돌린 출력의 sha256이 모두 같습니다(`b392bf19…`, 261줄·26,944B). 스크립트는 `986줄·81,004B`(sha256 `8d44ff29…`)이고, 이 글의 python 블록을 그대로 추출해 실행해도 같은 결과가 나옵니다.
+- **로그 대조**: `변경 없음` 무변경 실행 2건(뉴스 12-26 08:08·후보 12-27 07:24 KST)은 해당 실행의 Actions 로그에서 같은 문구를 직접 확인했고, `triage-close-prs` 3회 실패는 실행 로그의 403 본문과 `close-prs.ts:325` 스택을, `daily-vercel-deploy` 12-31 실행은 로그의 `::warning … 건너뜁니다`를 직접 읽었습니다.
+- **한계**: ① 크론 지연·드롭의 **원인**은 Actions 내부까지 확인하지 않았습니다 — GitHub 문서는 "부하 시 지연·드롭"만 말하고 상한은 없습니다. ② 실행↔커밋 대응은 "시작 후 15분 내 같은 제목"이라는 휴리스틱입니다(11-21 13:19과 14:41 두 dispatch 중 앞의 것은 `새 후보 0`으로 커밋 0, 뒤의 것은 3분 뒤 커밋과 짝이 맞습니다). ③ 스크래퍼는 정적 분석이며 실제로 외부 소스를 때려 보지 않았습니다(회복성은 코드 경로 판단). ④ `daily-vercel-deploy`의 배포 0회는 실행 로그로 확인했고 Vercel 대시보드는 보지 않았습니다. ⑤ 포크 `developjik/opencode`는 30개 핀 밖이라 리포 파일은 API에서 읽었고 스크립트의 리포 분석 대상이 아닙니다.
+
+## 13. 다음에 할 일 — 조용한 성공을 먼저 깨운다
+
+이 글의 결과로 바로 할 수 있는 일은 다섯 가지입니다.
+
+1. **daily-vercel-deploy의 초록불을 거짓말이 아니게** — `VERCEL_DEPLOY_HOOK_URL` 시크릿을 등록하거나, 그 전까지 예약 실행도 실패(`exit 1`)로 끝내세요. 9일째 success 9·배포 0입니다(C02).
+2. **포크 `triage-close-prs`를 멈추거나 토큰을 바꾸세요** — 12-28~30 세 번 연속 403이고 12-31도 후보 0이라 조용히 넘어갔을 뿐, 후보가 1건만 생기면 다시 403입니다(C03).
+3. **`collect-history.mjs`에 `signal: AbortSignal.timeout(15000)`과 파싱 실패 시 중단** — 지금 `JSON.parse` 실패 하나가 652포인트 이력을 1포인트로 덮습니다(C06). 워크플로 4개에 `timeout-minutes`도 함께(C10).
+4. **`fetch_news.py`·`aggregate-2025.mjs`·`coldscan.mjs`의 재시도/타임아웃 한 줄씩** — 뉴스는 소스 1회 실패가 그날 기사 삭제로 이어지고(C07), 2025 집산은 중간 실패를 "끝"으로 오인하며(C08), wevity는 페이지 하나에 그날 후보가 0이 됩니다(C09).
+5. **실패를 보는 눈을 하나 더** — watchdog은 assignment-map만 봅니다. 스케줄 워크플로 7개 중 6개(특히 30분 크론 refresh-history)와 watchdog 자체의 연속 실패를 감시하는 이슈 알림·워치독을 추가하세요. 그 전에 README·주석의 "매일 03:30 KST"·"30분마다"를 실측(±5시간, 6.5%)에 맞춰 정정하면(C01·C04) 문서가 거짓 약속을 하지 않게 됩니다.
+
+Git-as-DB의 값은 커밋 수가 아니라 **"실행과 커밋이 1:1로 맞는가, 변하지 않은 날은 정말 침묵하는가"** 에 있습니다. 이 계정의 895봇 커밋은 그 장부를 정확히 맞추고 있습니다 — 무변경 실행 6회는 커밋 0, 실패 1회는 커밋 0, 650성공은 650커밋입니다. 남은 구멍은 장부 밖에 있고, 그곳의 이름은 성공으로 끝난 건너뜀(C02), 403(C03), 그리고 23일간의 침묵(C05)입니다.
