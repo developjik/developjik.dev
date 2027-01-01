@@ -1,0 +1,1532 @@
+---
+title: '키보드 단축키·명령 팔레트·포커스 링·라이브 영역(aria-live) 위생 횡단 실측기 — 30개 리포 14개 UI 앱 519파일 53핸들러, Cmd/Ctrl 콤보 10/10·슬래시 5곳, IME Escape 가드 1/36, 라이브 영역 54정의·제로 5곳, 판정 P2 2·P3 8'
+date: '2027-01-01'
+description: '2027-01-01 18:15 KST, developjik 공개·비포크 리포 30개(EP 110 대비 HEAD 이동 2곳 — developjik 4683469→8c439ec · developjik.dev 9ec417f→3e7f57b)의 기본 브랜치 HEAD SHA를 고정해 얕게 클론하고, 파일 2,782개 중 인터랙티브 UI 앱 14곳의 UI 소스 519파일 112,620줄(4,222,351B)에서 키보드 레이어를 단일 Python 스크립트로 잽니다. 키보드 핸들러 등록 자리는 53곳/33파일/11리포(document·window 27·요소 12·JSX 14, keyup·keypress 0)이고 핸들러가 0인 UI 리포가 3곳(ballroom·confluence-export-desktop·ksponco-goldentime)입니다. Cmd/Ctrl 콤보는 10곳/5리포(Cmd/Ctrl+K 3·Cmd/Ctrl+I 1·Cmd/Ctrl+F 1·Cmd/Ctrl+Enter 5)로 전부 metaKey||ctrlKey 이중 처리·preventDefault 10/10, 슬래시 단축키는 5곳/4리포(완전 가드 2·부분 3), 단축키 카탈로그 30행(전역 17·요소 13)입니다. 명령 팔레트·피커는 developjik.dev·damon-chat-desk·damon-agent-core 3종으로 포커스 복귀는 developjik.dev만, aria-activedescendant는 damon-chat-desk만, IME 가드는 damon-agent-core 피커만 있습니다. 한글 IME 가드는 7줄/4파일/3리포이고 텍스트 입력의 맨-Enter 핸들러 12곳 중 가드 5·무가드 7(그중 6곳은 EP 82 기보고, FigmaBar 1곳 신규), Escape 분기는 36줄/26파일/9리포 중 같은 핸들러 IME 가드가 1곳뿐입니다. 클릭 가능한 비인터랙티브 요소는 JSX 비네이티브 onClick 24태그(베일 12·stopPropagation 9·클릭 콘텐츠 3)와 vanilla 5곳을 합쳐 클릭 콘텐츠 8곳 중 5곳이 키보드 대등이 없고(damon-agent-core 세션·툴 카드·미션 행, confluence-studio 잡 행, confluence-export-desktop 실행 기록 행), 3곳은 전역 키보드와 대등합니다. 라이브 영역은 aria-live 15·role=status 24·role=alert 13·role=log 2 = 54정의(14리포 중 0곳이 5개 리포), 그중 damon-agent-core #log가 스트리밍 답변을 role=log aria-live=polite 안에서 매 커밋·매 프레임 갱신하고(자체 도구 livesay 규칙 위반), skelekit stats-strip은 swap마다 재생성되며, confluence-export-desktop은 라이브 영역 0에 진행률 바 role도 없습니다. :focus-visible은 37언급/10리포(EP 82 기준선과 동일), outline none/0 32, skip-to-content는 2/14 리포(developjik.dev·ksponco-goldentime), main 랜드마크는 13/14(damon-agent-core는 div#main)입니다. 판정은 신규 후보 10건(P1 0·P2 2·P3 8)·정당 14·오탐 4·기보고 중복 14, [EVIDENCE] 196/196·[CHECK] 11/11, PYTHONHASHSEED 4종 출력 sha256(7b9f150e…) 동일입니다. 후보 태그 5종은 vercel.json·astro.config.mjs 리다이렉트 187+187개 소스와 충돌 0/5입니다.'
+tags: ['UI', 'UX', '키보드', '접근성', '품질']
+series: 'build-logs'
+seriesPart: 111
+---
+
+# 키보드 단축키·명령 팔레트·포커스 링·라이브 영역(aria-live) 위생 횡단 실측기 — 30개 리포 14개 UI 앱 519파일 53핸들러, Cmd/Ctrl 콤보 10/10·슬래시 5곳, IME Escape 가드 1/36, 라이브 영역 54정의·제로 5곳, 판정 P2 2·P3 8
+
+[테이블·리스트·검색·필터·정렬·페이지네이션 위생 횡단 실측기](/posts/table-list-search-filter-sort-pagination-cross-repo-audit)(EP 110)가 **데이터가 놓이는 자리**를, [모달·오버레이·토스트·z-index 위생 횡단 실측기](/posts/overlay-modal-popover-toast-zindex-cross-repo-audit)(EP 109)가 **화면 위에 겹쳐 쌓이는 층**을, [접근성(a11y) 정밀 구조 감사](/posts/accessibility-a11y-aria-keyboard-focus-cross-repo-audit)(EP 82)가 `role`·`aria-*`·폼 라벨의 **총량**을, [라우팅·내비게이션·히스토리·딥링크 위생 횡단 실측기](/posts/routing-navigation-history-deeplinks-cross-repo-audit)(EP 108)가 **화면 사이를 오가는 길**을 쟀다면, 이번 EP 111은 **키보드만으로 앱을 조작하는 계층**을 잽니다. 전역/지역 `keydown` 핸들러, `metaKey`/`ctrlKey` 크로스 플랫폼 콤보(`Cmd/Ctrl+K` 등), 입력 필드(`INPUT`·`TEXTAREA`·`isContentEditable`)와 한글 IME 조합(`isComposing`/`keyCode === 229`) 가드, 브라우저 기본 단축키 충돌(`preventDefault`), 명령 팔레트·피커, `:focus-visible`, `skip-to-content`, `aria-live`/`role="status"`/`role="alert"`/`role="log"`, 클릭 가능한 비인터랙티브 요소(`<div onClick>`·`<tr onClick>`·`role="button"`)의 키보드 대등성을 전수 인벤토리합니다.
+
+이 글은 2027-01-01 18:15 KST(HEAD SHA 핀 18:14 KST)에 `developjik` 공개·비포크 리포 **30개**를 SHA로 고정해 얕게 클론(`--depth 1`)하고, 파일 **2,782개**(제외 `.git`·`node_modules`·`dist`·`build`·`target`·`coverage`) 중 인터랙티브 UI 앱 **14곳**의 UI 소스 **519파일 112,620줄(4,222,351B)** 에서 키보드 레이어를 정적 분석한 기록입니다. EP 110 스냅샷(2027-01-01 15:13 KST) 대비 HEAD가 움직인 리포는 **2곳** — `developjik`(4683469→8c439ec) · `developjik.dev`(9ec417f→3e7f57b, EP 110 머지) — 이고 나머지 28곳은 SHA가 그대로입니다. 클론 위치는 `/workspace/.tmp/ep111/repos`입니다.
+
+결론부터 말하면 이렇습니다. **"단축키는 생각보다 잘 만들었는데, 그 키가 입력 중일 때와 조합 중일 때, 그리고 클릭과 나란히 놓이는 자리에서만 같은 실수를 반복한다."** ① **핸들러는 53자리인데 키보드 계약은 반만 있습니다** — `keydown` 53자리 중 `document`/`window` 전역이 27, 요소가 12, JSX가 14이고 `keyup`·`keypress`는 0입니다. UI 리포 14곳 중 11곳이 핸들러를 갖고, 3곳(`ballroom`·`confluence-export-desktop`·`ksponco-goldentime`)은 하나도 없습니다(앞의 둘은 클릭 전용 요소가 결함이 됩니다). ② **`Cmd/Ctrl` 콤보 10곳은 전부 교과서대로** — 10/10이 `metaKey || ctrlKey` 이중 처리이고 10/10이 `preventDefault()`로 브라우저 기본 동작을 막습니다. 플랫폼 분기(`navigator.platform`)는 0줄입니다. ③ **한글 IME는 Enter에만 있고 Escape에는 없습니다** — Enter 핸들러 12곳 중 가드 5(41.7%)·무가드 7이고, **Escape 분기 36줄(9리포) 중 같은 핸들러에서 IME를 확인하는 곳은 1곳**(`damon-agent-core` 피커)뿐입니다. 한글 조합을 취소하려고 누른 Esc가 팔레트·서랍·모달·인라인 편집을 닫습니다(K05). ④ **클릭만 되는 비인터랙티브 요소가 5곳** — `damon-agent-core` 세션 목록 행(`div.sess`)·툴 카드 헤더(`div.tcHead`)·미션 실행 행(`div.miRun`), `confluence-studio` 잡 목록 행(`div.job-item`), `confluence-export-desktop` 실행 기록 행(`tr`)은 `tabindex`·`role`·키 핸들러가 없어 키보드로 선택·펼침이 안 됩니다(K01·K02·K03). 반대로 `assignment-map` 기회 표 행과 `skelekit` 카드, `cairn` SVG 주제 카드는 전역/요소 키보드로 대등합니다. ⑤ **라이브 영역은 54개가 정의돼 있는데, 가장 많이 변하는 자리에서 규칙을 어깁니다** — `damon-agent-core` 대화 `#log`가 `role="log" aria-live="polite"`인데 그 안에서 답변 토큰이 매 커밋·매 프레임 갱신됩니다(K06, 자체 도구 `livesay`의 규칙 "스트리밍 텍스트를 라이브 영역에 두지 말 것"과 정면 충돌). `skelekit` 통계 스트립은 swap마다 `replaceChildren`으로 재생성돼 라이브 영역이 아예 등록되지 않고(K07), `confluence-export-desktop`은 라이브 영역 0곳에 진행률 바도 `div`입니다(K08).
+
+- 코드·증거: 감사 스크립트 1개(`ep111_audit.py` 1,052줄 · 72,209B, 표준 라이브러리만) · 출력 332줄 · 리포 30곳 SHA 핀 · 네트워크 요청 0
+- 함께 보기: [테이블·리스트·검색·필터·정렬·페이지네이션 위생 횡단 실측기](/posts/table-list-search-filter-sort-pagination-cross-repo-audit)(EP 110) · [모달·오버레이·토스트·z-index 위생 횡단 실측기](/posts/overlay-modal-popover-toast-zindex-cross-repo-audit)(EP 109) · [라우팅·내비게이션·히스토리·딥링크 위생 횡단 실측기](/posts/routing-navigation-history-deeplinks-cross-repo-audit)(EP 108) · [파일 업로드·다운로드·드래그앤드롭·클립보드·가져오기 위생 횡단 실측기](/posts/file-upload-download-dragdrop-clipboard-export-cross-repo-audit)(EP 107) · [접근성(a11y) 정밀 구조 감사](/posts/accessibility-a11y-aria-keyboard-focus-cross-repo-audit)(EP 82) · [DOM 이벤트·옵저버·Web API 생명주기 위생 횡단 실측기](/posts/dom-events-observers-web-api-hygiene-cross-repo-audit)(EP 78) · [CSS·디자인 토큰 횡단 실측기](/posts/css-styling-design-tokens-cross-repo-audit)(EP 52)
+
+이 글을 올리면 시리즈 `build-logs`는 EP 110에서 EP 111이 되고, 블로그 포스트는 231편에서 232편이 됩니다.
+
+이 글의 순서는 ① 한눈에 — 키보드 레이어 위생 지표 24개 ② 수집 범위와 재현 명령 ③ 키보드 레이어 지도 — UI 앱 14곳·핸들러 53자리 ④ 단축키 카탈로그 30행 — 전역 17·요소 13 ⑤ Cmd/Ctrl 크로스 플랫폼 — 콤보 10/10·preventDefault 10/10 ⑥ 슬래시와 입력 중 가드 — 5곳 ⑦ 명령 팔레트·피커 3종 — 포커스 복귀·activedescendant·IME ⑧ 한글 IME — Enter 5/12·Escape 1/36 ⑨ 클릭 가능한 비인터랙티브 요소 — 클릭 콘텐츠 8곳 중 대등 3 ⑩ 라이브 영역 — 54정의·제로 5곳·스트리밍 1 ⑪ 포커스 링·skip-to-content — `:focus-visible` 37·2/14 ⑫ 판정 — P1 0·P2 2·P3 8·정당 14·오탐 4·기보고 14 ⑬ 검증 — EVIDENCE 196/196·CHECK 11/11·결정성 4종 ⑭ 다음에 할 일, 태그입니다.
+
+## 1. 한눈에 — 키보드 레이어 위생 지표 24개
+
+| 항목 | 실측값 (SHA 핀 2027-01-01 18:15 KST) |
+| --- | --- |
+| 리포 · HEAD 핀 | **30** · 일치 30/30 · EP 110 대비 이동 **2곳**(`developjik` 4683469→8c439ec · `developjik.dev` 9ec417f→3e7f57b) |
+| 파일 (전체) | **2,782** — prod 1,993 · test 498 · content 231 · demo 43 · generated 12 · vendored 5 |
+| UI 앱 · UI 소스 | **14개 리포** · **519파일 112,620줄 · 4,222,351B** (랜딩 사이트·빌드 번들·벤더 제외) |
+| 키보드 핸들러 등록 자리 | **53자리 / 33파일 / 11리포** — document·window **27** · 요소 **12** · JSX **14** · `keydown` 53 · `keyup` **0** · `keypress` **0** |
+| 핸들러 0 리포 | **3/14** — `ballroom` · `confluence-export-desktop` · `ksponco-goldentime` |
+| 단축키 카탈로그 | **30행 / 11리포** — 전역(document·window) **17** · 요소·입력 **13** |
+| 입력 가드 | 전역 17행 중 `full` 3 · `partial` 3 · `none` 5 · `n/a`(Esc 전용) 6 · 입력 핸들러 `ime-first` 2 |
+| Cmd/Ctrl 콤보 | **10곳 / 5리포** — `Cmd/Ctrl+K` 3 · `Cmd/Ctrl+I` 1 · `Cmd/Ctrl+F` 1 · `Cmd/Ctrl+Enter` 5 · `metaKey\|\|ctrlKey` **10/10** · `preventDefault` **10/10** · 플랫폼 분기 0 |
+| 슬래시(`/`) 단축키 | **5곳 / 4리포** — 완전 가드 **2** · 부분 가드 **3** · `preventDefault` 5/5 · `[data-slash-target]` 양보 1 |
+| 명령 팔레트·피커 | **3종 + 찾기 바** — `developjik.dev` 팔레트 · `damon-chat-desk` 팔레트 · `damon-agent-core` 피커(슬래시·@·!)·찾기 바 |
+| 팔레트 포커스 복귀 | `developjik.dev` **Y**(opener 복원) · `damon-chat-desk` **N**(닫힘 후 포커스 body로) |
+| 팔레트 `aria-activedescendant` | `damon-chat-desk` **Y** · `developjik.dev` **N**(EP 110 C07) · `damon-agent-core` 피커 **N**(EP 109 C14) |
+| 한글 IME 가드 | **7줄 / 4파일 / 3리포** — `agent-lounge` 2 · `damon-agent-core` 4 · `damon-chat-desk` 1 |
+| 텍스트 입력 맨-Enter | **12곳** — 가드 **5**(41.7%) · 무가드 **7**(그중 6곳 EP 82 기보고 + `FigmaBar` 1곳 신규) |
+| Escape 분기 | **36줄 / 26파일 / 9리포** — 같은 핸들러 IME 가드 **1**(`ui.html` 피커 Esc, 2.8%) |
+| 클릭 가능 비인터랙티브 | JSX 비네이티브 `onClick` **24태그** = 베일·백드롭 12(EP 109 기보고) + `stopPropagation` 전용 9 + **클릭 콘텐츠 3** + vanilla **5곳** = 클릭 콘텐츠 **8곳** |
+| 클릭 콘텐츠 키보드 대등 | **대등 3**(streamscope 행·assignment-map 행·skelekit 카드/`cairn` 카드) · **대등 없음 5**(damon 4·confluence-studio 1·confluence-export 1 → 패턴 3) · `role="button"` 실요소 3(EP 82 포함) |
+| 라이브 영역 정의 | **54** — `aria-live` **15**(polite 14·동적 1) · `role="status"` **24** · `role="alert"` **13** · `role="log"` **2** |
+| 라이브 영역 0 리포 | **5/14** — `agent-ball` · `ballroom` · `confluence-export-desktop` · `developjik.dev` · `streamscope` |
+| 라이브 영역 위생 | 스트리밍 답변을 감싼 `role="log"` **1**(damon K06) · swap마다 재생성 **1**(skelekit K07) · 진행률 바 무역할 **1**(confluence-export K08) · `aria-relevant="additions"` **1**(agent-lounge ChatFeed) |
+| `:focus-visible` | **37언급 / 10리포**(EP 82 기준선 37과 동일) · 0 리포 4(`ballroom`·`confluence-export-desktop`·`confluence-studio`·`streamscope`) · `outline: none/0` **32** |
+| skip-to-content | **2/14 리포** — `developjik.dev`(`BaseLayout.astro:50`) · `ksponco-goldentime`(`main.tsx:19`) · 대상 `#main` 둘 다 존재 |
+| 랜드마크 | `<main>` **13/14** — `damon-agent-core`는 `<div id="main">`(`ui.html:1177`) |
+| 판정 | 신규 후보 **10** — P1 0 · **P2 2** · P3 8 · **정당 14** · **오탐 4** · **기보고 중복 14**(EP 82·108·109·110) · `[EVIDENCE]` **196/196** · `[CHECK]` **11/11** |
+
+표에서 먼저 읽히는 다섯 가지입니다. 첫째, **기본기는 좋습니다** — `Cmd/Ctrl` 콤보 10곳이 전부 `metaKey || ctrlKey` 이중 처리이고 전부 `preventDefault()`를 부르며, `/` 단축키 5곳도 전부 입력 중을 막습니다. 둘째, **그 기본기가 한글 조합의 Escape에서만 무너집니다** — Enter는 12곳 중 5곳이 IME를 확인하는데, Escape는 36줄 중 1줄만 확인합니다. 셋째, **클릭 전용 `div`가 주 내비게이션에 남아 있습니다** — `damon-agent-core`는 세션 전환 자체가 `div.sess` 클릭뿐이고(K01, P2), `confluence-studio` 잡 선택도 `div.job-item` 클릭뿐입니다(K02, P2). 넷째, **라이브 영역은 개수보다 규율이 문제입니다** — 54개가 달려 있는데 정작 가장 자주 바뀌는 스트리밍 본문이 라이브 영역 안에 있고(K06), 새로 그려지는 통계 스트립은 라이브 영역을 매번 새로 만듭니다(K07). 다섯째, **우회 경로가 얇습니다** — `:focus-visible`은 EP 82 이후 그대로 37언급이고, skip link는 14곳 중 2곳, `main` 랜드마크도 `damon-agent-core` 한 곳이 빠져 있습니다.
+
+## 2. 수집 범위와 재현 명령 — 30개 SHA 핀, 파일 2,782, 스크립트 1개
+
+기준 시각은 **2027-01-01 18:15 KST**(SHA 핀 18:14 KST)입니다. developjik 공개·비포크 리포 30곳의 기본 브랜치(`Classy`·`confluence-studio`는 `master`, 나머지 28곳은 `main`) HEAD SHA를 `pinned-repos.txt`로 고정하고, 그 SHA로 **얕게 클론**(`--depth 1`)했습니다. 스크립트는 `repos/` 30곳만 읽고 네트워크 요청은 0입니다. `PINNED`과 체크아웃 HEAD가 하나라도 다르면 수치를 내지 않고 **종료코드 2**로 멈춥니다(`PINNED` 한 곳을 0으로 바꾼 사본으로 실제 `exit 2`·`[ERROR] HEAD 핀 불일치 1/30` 확인).
+
+코퍼스는 파일을 EP 110과 같은 **6범주**로 가릅니다 — `prod`(1,993) · `test`(498) · `content`(231, developjik.dev 블로그 본문 `.mdx` — EP 110 발행 뒤 231편) · `demo`(43) · `generated`(12) · `vendored`(5, Classy 서드파티 번들). 이 중 **인터랙티브 UI 앱 14곳**만 키보드 레이어 모집단으로 삼습니다 — `agent-ball` · `agent-lounge` · `assignment-map` · `ballroom` · `cairn` · `confluence-export-desktop` · `confluence-studio` · `damon-agent-core` · `damon-chat-desk` · `developjik.dev` · `ksponco-goldentime` · `skelekit` · `spec-studio` · `streamscope`. 정적 문서 사이트(`notify-action-hub`)·레거시 페이지(`Classy`)·a11y/검사 도구 4곳(`livesay`·`agent-eye`·`proofshot`·`agent-ui-guard`)·CLI·아카이브 11곳은 UI 앱이 아니므로 제외했고(아래 목록), UI 리포 안에서도 **랜딩 데모 사이트**(`damon-agent-core/sites/`)·**빌드된 SPA 번들**(`agent-lounge/public/app/assets/`)·**벤더 `hljs.min.js`**는 UI 소스에서 뺐습니다.
+
+- **UI 소스 확장자**: `.tsx`·`.jsx`·`.ts`·`.js`·`.mjs`·`.astro`·`.html`·`.css` (프로덕션·비테스트·비데모·비생성 파일만).
+- **제외한 비UI 리포 16곳**: `livesay`(a11y 라이브 영역 검사기 — 검사 도구), `agent-eye`(DOM·접근성 감사 CLI), `proofshot`(캡처·증거 CLI), `agent-ui-guard`(가드 라이브러리 + demo), `agentleak`(유출 스캐너 픽스처), `harness-bench`(벤치 CLI + 정적 리포트), `notify-action-hub`(정적 문서 15), `Classy`(레거시 페이지 3장 + 벤더 JS), `developjik`·`developjik-bootcamp-archives`·`developjik-examy-archives`(README·노트), `homebrew-tap`, `mcp-dual`, `plugin`, `plugin-tools`, `sqlite-graph-mcp`.
+
+```bash
+# 1) 이 글의 스냅샷 — 2027-01-01 18:14 KST 기본 브랜치 HEAD SHA 30개 (ep111_audit.py의 PINNED와 같은 값)
+cat > pinned-repos.txt <<'EOF'
+Classy master eb87864ca6ac9245e21f66ce30be55574907812a
+agent-ball main 95bc496820801ec09b66890451dd5ca69dd845a2
+agent-eye main dc86884796a2bc700fdcee531bc48e3a5dd9f428
+agent-lounge main 8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f
+agent-ui-guard main 86d511f219573bf60c3946746cb930a47098bf9c
+agentleak main e6c19f5e38950470107a8584e334a4fc46bf0cc8
+assignment-map main 609e1a558dc55d83d234c875cae49968028625c1
+ballroom main a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486
+cairn main 78e3f573c6330723c73515c749b48ce56fdf8821
+confluence-export-desktop main 4b1e054d894281c0a0098aa41b4836e5b43a53cc
+confluence-studio master f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20
+damon-agent-core main 236f04186b986d283585db09288968d367953dd5
+damon-chat-desk main bbf0d746a28b3aeb8925fae174d55ff51c48997b
+developjik main 8c439ec915c5354f7540261b2882da9142626881
+developjik-bootcamp-archives main adce651737807d20fd973931be7f5a5a320e80c1
+developjik-examy-archives main 99fe03bb430bee29222ee3af284561ef5e8d2a97
+developjik.dev main 3e7f57b2d5c4e6d4300edbe1dd5085683438bab3
+harness-bench main 00d4c266b490ed4900c60e0fb61ec9e845d934de
+homebrew-tap main a12e9e9f382df2e3af51620fac792b7544095235
+ksponco-goldentime main 45815fcb1c0b7a1029b9489fbff53f781b2b7ac6
+livesay main d2d3ccf2a4b350097196e2e6d6f66266467a39cd
+mcp-dual main 04d2c82d3374d8e19588130e871ff0944d3db3af
+notify-action-hub main 59c230fc39b71edbba17ea3800c38bc52fd1b87b
+plugin main 8ce937efe84e85e741d9947b37480fae8a8eda41
+plugin-tools main 824245d8aa4b634caedb933992c80880eb2647a9
+proofshot main f5bb449570780ffe76531b7006af9396404b9800
+skelekit main 97435800281597b24ca860157dd8777244178c52
+spec-studio main 6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396
+sqlite-graph-mcp main 45db35bb83edd02b7fc74304a685ffc55417d4f6
+streamscope main cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1
+EOF
+
+# 2) 각 리포를 적힌 SHA로 얕게 클론 (repos/<이름>/) — 재현은 이 매니페스트만 쓴다
+while read -r name br sha; do
+  mkdir -p "repos/$name" && git -C "repos/$name" init -q
+  git -C "repos/$name" remote add origin "https://github.com/developjik/$name.git"
+  git -C "repos/$name" fetch -q --depth 1 origin "$sha" && git -C "repos/$name" checkout -q FETCH_HEAD
+done < pinned-repos.txt
+
+# 3) 단일 Python 감사 스크립트 — 아래 코드 블록을 ep111_audit.py로 저장
+python3 ep111_audit.py > audit_out.txt    # 표준 라이브러리만, 네트워크 요청 0
+# PINNED과 체크아웃 HEAD가 하나라도 다르면 멈춘다(exit 2).
+# PYTHONHASHSEED 0·1·42·12345 로 다시 돌려 출력 sha256 이 같은지 확인한다.
+
+# (참고) 새 스냅샷을 뜰 때만 — 이 글 재현용이 아니다: 기본 브랜치 SHA를 다시 조회한다
+#   gh repo list developjik --limit 100 --json name,isPrivate,isFork,defaultBranchRef --jq '.[] | select(.isPrivate==false and .isFork==false) | [.name, .defaultBranchRef.name] | @tsv' | sort
+#   | while IFS=$'\t' read -r name br; do
+#       sha=$(git ls-remote "https://github.com/developjik/$name.git" "refs/heads/$br" | awk '{print $1}')
+#       echo "$name br $sha"
+#     done
+```
+
+**읽는 법 — 모집단.** UI 리포 14곳의 `prod` 웹·스타일 파일 519개가 모집단입니다. 키보드 핸들러 자리는 `addEventListener('keydown'|'keyup'|'keypress')`·`onKeyDown={`·`onkeydown=`을 정규식으로 세되 `const onKeyDown = …` 정의 줄은 참조일 뿐이라 뺐습니다(53자리). 단축키 카탈로그 30행(S01~S30)과 클릭 가능 비인터랙티브 11행(X01~X11)은 손 확정 인벤토리로, 각 행의 파일:줄을 `loc()`로 찾아 없으면 `exit 2`로 멈춥니다.
+
+**읽는 법 — 판정 니들.** 판정 10건의 근거는 손으로 적은 줄 번호가 아니라 **파일 안에서 문자열을 찾아 해석**합니다(`[EVIDENCE]` 196개 — 찾지 못하면 `AssertionError`). `[CHECK]` 11개는 서로 다른 경로로 같은 값을 확인한 항목이고, 하나라도 False면 `exit 3`입니다. `[DUP]` 14줄은 EP 82·108·109·110에서 이미 보고한 결함의 위치만 다시 짚은 것이라 신규 후보에서 뺐습니다.
+
+**읽는 법 — 코드 블록.** 스크립트가 1,052줄이라 빌드 메모리를 아끼려고 하이라이트 없는 `text` 펜스로 둡니다 — 그대로 저장해 실행하면 됩니다.
+
+```text
+#!/usr/bin/env python3
+"""EP 111 — 키보드 단축키·명령 팔레트·포커스 링·라이브 영역(aria-live) 위생 횡단 실측기.
+
+developjik 공개·비포크 리포 30개의 기본 브랜치 HEAD SHA를 PINNED에 고정해 얕게 클론한
+repos/<이름>/ 만 읽는다(네트워크 요청 0, Python 3.12 표준 라이브러리, PYTHONHASHSEED 무관).
+실행: python3 ep111_audit.py > audit_out.txt
+
+EP 110이 데이터가 놓이는 자리(표·검색·필터·페이지네이션)를 쟀다면, 이 글은 **키보드만으로 앱을
+조작하는 계층**을 잰다 — ① 키보드 핸들러 등록 자리(document/window·요소·JSX)
+② 단축키 카탈로그와 입력 중 가드(INPUT/TEXTAREA/SELECT/contenteditable)
+③ Cmd/Ctrl 크로스 플랫폼 콤보와 preventDefault(브라우저 기본 단축키 충돌)
+④ '/'·'?'·단일 문자 단축키와 양보 규칙
+⑤ 명령 팔레트·픽커 3종(열기·닫기·포커스 복귀·aria-activedescendant·IME)
+⑥ 한글 IME 조합 가드(isComposing/229) — Enter와 **Escape**
+⑦ 클릭 가능한 비인터랙티브 요소(div/tr/svg)의 키보드 대등성
+⑧ 라이브 영역(aria-live/role=status/alert/log) — 스트리밍·재생성·0곳
+⑨ 포커스 링(:focus-visible)과 skip-to-content 우회 경로
+⑩ 판정: P1/P2/P3/정당/오탐/기보고 중복, 모든 수치 [EVIDENCE], 후보 [CHECK].
+"""
+import collections
+import hashlib
+import re
+import sys
+from pathlib import Path
+
+sys.stdout.reconfigure(encoding='utf-8', newline='\n')
+
+ROOT = Path(__file__).resolve().parent
+REPOS = ROOT / 'repos'
+MEASURED_AT = '2027-01-01 18:15 KST'
+
+# 2027-01-01 18:14 KST, developjik 공개·비포크 리포 30개 기본 브랜치 HEAD SHA (pinned-repos.txt)
+PINNED = {
+    'Classy': ('master', 'eb87864ca6ac9245e21f66ce30be55574907812a'),
+    'agent-ball': ('main', '95bc496820801ec09b66890451dd5ca69dd845a2'),
+    'agent-eye': ('main', 'dc86884796a2bc700fdcee531bc48e3a5dd9f428'),
+    'agent-lounge': ('main', '8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f'),
+    'agent-ui-guard': ('main', '86d511f219573bf60c3946746cb930a47098bf9c'),
+    'agentleak': ('main', 'e6c19f5e38950470107a8584e334a4fc46bf0cc8'),
+    'assignment-map': ('main', '609e1a558dc55d83d234c875cae49968028625c1'),
+    'ballroom': ('main', 'a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486'),
+    'cairn': ('main', '78e3f573c6330723c73515c749b48ce56fdf8821'),
+    'confluence-export-desktop': ('main', '4b1e054d894281c0a0098aa41b4836e5b43a53cc'),
+    'confluence-studio': ('master', 'f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20'),
+    'damon-agent-core': ('main', '236f04186b986d283585db09288968d367953dd5'),
+    'damon-chat-desk': ('main', 'bbf0d746a28b3aeb8925fae174d55ff51c48997b'),
+    'developjik': ('main', '8c439ec915c5354f7540261b2882da9142626881'),
+    'developjik-bootcamp-archives': ('main', 'adce651737807d20fd973931be7f5a5a320e80c1'),
+    'developjik-examy-archives': ('main', '99fe03bb430bee29222ee3af284561ef5e8d2a97'),
+    'developjik.dev': ('main', '3e7f57b2d5c4e6d4300edbe1dd5085683438bab3'),
+    'harness-bench': ('main', '00d4c266b490ed4900c60e0fb61ec9e845d934de'),
+    'homebrew-tap': ('main', 'a12e9e9f382df2e3af51620fac792b7544095235'),
+    'ksponco-goldentime': ('main', '45815fcb1c0b7a1029b9489fbff53f781b2b7ac6'),
+    'livesay': ('main', 'd2d3ccf2a4b350097196e2e6d6f66266467a39cd'),
+    'mcp-dual': ('main', '04d2c82d3374d8e19588130e871ff0944d3db3af'),
+    'notify-action-hub': ('main', '59c230fc39b71edbba17ea3800c38bc52fd1b87b'),
+    'plugin': ('main', '8ce937efe84e85e741d9947b37480fae8a8eda41'),
+    'plugin-tools': ('main', '824245d8aa4b634caedb933992c80880eb2647a9'),
+    'proofshot': ('main', 'f5bb449570780ffe76531b7006af9396404b9800'),
+    'skelekit': ('main', '97435800281597b24ca860157dd8777244178c52'),
+    'spec-studio': ('main', '6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396'),
+    'sqlite-graph-mcp': ('main', '45db35bb83edd02b7fc74304a685ffc55417d4f6'),
+    'streamscope': ('main', 'cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1'),
+}
+
+# EP 110 스냅샷(2027-01-01 15:13 KST)의 핀 — 이동한 리포를 세는 데만 쓴다
+EP110_PINNED = {
+    'Classy': ('master', 'eb87864ca6ac9245e21f66ce30be55574907812a'),
+    'agent-ball': ('main', '95bc496820801ec09b66890451dd5ca69dd845a2'),
+    'agent-eye': ('main', 'dc86884796a2bc700fdcee531bc48e3a5dd9f428'),
+    'agent-lounge': ('main', '8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f'),
+    'agent-ui-guard': ('main', '86d511f219573bf60c3946746cb930a47098bf9c'),
+    'agentleak': ('main', 'e6c19f5e38950470107a8584e334a4fc46bf0cc8'),
+    'assignment-map': ('main', '609e1a558dc55d83d234c875cae49968028625c1'),
+    'ballroom': ('main', 'a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486'),
+    'cairn': ('main', '78e3f573c6330723c73515c749b48ce56fdf8821'),
+    'confluence-export-desktop': ('main', '4b1e054d894281c0a0098aa41b4836e5b43a53cc'),
+    'confluence-studio': ('master', 'f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20'),
+    'damon-agent-core': ('main', '236f04186b986d283585db09288968d367953dd5'),
+    'damon-chat-desk': ('main', 'bbf0d746a28b3aeb8925fae174d55ff51c48997b'),
+    'developjik': ('main', '4683469ebf934cbe75505fda341dc8137bcf8e33'),
+    'developjik-bootcamp-archives': ('main', 'adce651737807d20fd973931be7f5a5a320e80c1'),
+    'developjik-examy-archives': ('main', '99fe03bb430bee29222ee3af284561ef5e8d2a97'),
+    'developjik.dev': ('main', '9ec417f89dffa572f30c0a1cfe6173e3253a62d2'),
+    'harness-bench': ('main', '00d4c266b490ed4900c60e0fb61ec9e845d934de'),
+    'homebrew-tap': ('main', 'a12e9e9f382df2e3af51620fac792b7544095235'),
+    'ksponco-goldentime': ('main', '45815fcb1c0b7a1029b9489fbff53f781b2b7ac6'),
+    'livesay': ('main', 'd2d3ccf2a4b350097196e2e6d6f66266467a39cd'),
+    'mcp-dual': ('main', '04d2c82d3374d8e19588130e871ff0944d3db3af'),
+    'notify-action-hub': ('main', '59c230fc39b71edbba17ea3800c38bc52fd1b87b'),
+    'plugin': ('main', '8ce937efe84e85e741d9947b37480fae8a8eda41'),
+    'plugin-tools': ('main', '824245d8aa4b634caedb933992c80880eb2647a9'),
+    'proofshot': ('main', 'f5bb449570780ffe76531b7006af9396404b9800'),
+    'skelekit': ('main', '97435800281597b24ca860157dd8777244178c52'),
+    'spec-studio': ('main', '6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396'),
+    'sqlite-graph-mcp': ('main', '45db35bb83edd02b7fc74304a685ffc55417d4f6'),
+    'streamscope': ('main', 'cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1'),
+}
+
+SKIP_DIRS = {'.git', 'node_modules', 'dist', 'build', 'target', 'coverage'}
+
+# 손수 작성한 파일 중 생성·번들·벤더로 나눌 것 (EP 104~110과 동일)
+VENDORED = {
+    'Classy/public/js/face-api.min.js',
+    'Classy/public/js/RTC_Multiconnection.js',
+    'Classy/public/js/RTC_Socket.js',
+    'Classy/public/js/toKorChars.js',
+    'Classy/public/js/index.js',
+}
+
+WEB_EXTS = {'.tsx', '.jsx', '.ts', '.js', '.mjs', '.astro', '.html'}
+UI_EXTS = WEB_EXTS | {'.css'}
+
+# 인터랙티브 UI 앱 14곳 (정적 문서·a11y/검사 CLI 도구·레거시 페이지는 제외)
+UI_REPOS = [
+    'agent-ball', 'agent-lounge', 'assignment-map', 'ballroom', 'cairn',
+    'confluence-export-desktop', 'confluence-studio', 'damon-agent-core',
+    'damon-chat-desk', 'developjik.dev', 'ksponco-goldentime', 'skelekit',
+    'spec-studio', 'streamscope',
+]
+
+# UI 리포 안에서도 UI 표면이 아닌 것: 랜딩 데모 사이트·빌드 산출물·번들러 산출물
+UI_EXCLUDE_FILES = {
+    'damon-agent-core/src/hljs.min.js': '벤더(hljs) 번들',
+}
+UI_EXCLUDE_PREFIX = {
+    'damon-agent-core/sites/': '랜딩·데모 사이트(정적)',
+    'agent-lounge/public/app/assets/': '빌드된 SPA 번들(생성물)',
+}
+
+NON_UI_NOTES = {
+    'livesay': 'a11y 라이브 영역 검사기(도구 코드 — 피검사 대상이 아니라 검사 도구)',
+    'agent-eye': 'DOM·접근성 감사 CLI(도구)',
+    'proofshot': '캡처·증거 CLI(도구)',
+    'agent-ui-guard': 'UI 가드 라이브러리 + 데모 페이지(demo)',
+    'agentleak': '유출 스캐너(픽스처 HTML)',
+    'harness-bench': '벤치마크 CLI + 정적 리포트 생성기',
+    'notify-action-hub': 'GitHub Action 정적 문서 사이트 15문서',
+    'Classy': '레거시 페이지 3장(인라인 onclick 버튼)·벤더 JS — 아카이브 취급',
+    'developjik': '프로필 README 리포',
+    'developjik-bootcamp-archives': '노트 아카이브',
+    'developjik-examy-archives': '노트 아카이브',
+    'homebrew-tap': 'Homebrew tap',
+    'mcp-dual': 'MCP 검사 CLI',
+    'plugin': '에이전트 플러그인',
+    'plugin-tools': '플러그인 도구 모음',
+    'sqlite-graph-mcp': 'MCP 서버',
+}
+
+CANDIDATE_TAGS = ['UI', 'UX', '키보드', '접근성', '품질']
+
+
+def read(rel):
+    return (REPOS / rel).read_text(encoding='utf-8')
+
+
+def lines_of(rel):
+    text = read(rel)
+    return text.removesuffix('\n').split('\n') if text else []
+
+
+def git_sha(repo):
+    h = (REPOS / repo / '.git' / 'HEAD').read_text().strip()
+    if h.startswith('ref:'):
+        return (REPOS / repo / '.git' / h.split(':', 1)[1].strip()).read_text().strip()
+    return h
+
+
+def all_files():
+    out = []
+    for p in sorted(REPOS.rglob('*')):
+        if not p.is_file():
+            continue
+        rel = p.relative_to(REPOS)
+        if any(part in SKIP_DIRS for part in rel.parts):
+            continue
+        out.append(rel)
+    return out
+
+
+def category(rel):
+    s = rel.as_posix() if hasattr(rel, 'as_posix') else rel
+    if s.startswith('developjik.dev/src/content/'):
+        return 'content'
+    p = '/' + s
+    if '/tests/' in p or '/test/' in p or '/e2e/' in p or '.test.' in s or '.spec.' in s:
+        return 'test'
+    if 'fixture' in s.lower():
+        return 'test'
+    if '/demo/' in p or s.startswith('proofshot/examples/') or s.startswith('agent-eye/src/demo/'):
+        return 'demo'
+    if s.startswith('developjik/profile-3d-contrib/') or '/public/app/assets/' in p:
+        return 'generated'
+    if s in VENDORED:
+        return 'vendored'
+    if s.startswith('spec-studio/eval/'):
+        return 'test'
+    return 'prod'
+
+
+FILES = all_files()
+CAT = collections.Counter(category(f) for f in FILES)
+
+EVIDENCE = []
+CHECKS = []
+
+
+def line_of(rel, needle, nth=1):
+    hits = 0
+    for i, l in enumerate(lines_of(rel), 1):
+        if needle in l:
+            hits += 1
+            if hits == nth:
+                return i
+    return 0
+
+
+def loc(rel, needle, nth=1):
+    n = line_of(rel, needle, nth)
+    if n == 0:
+        raise AssertionError('needle not found: %s :: %r (nth=%d)' % (rel, needle, nth))
+    EVIDENCE.append((rel, needle, True))
+    return '%s:%d' % (rel, n)
+
+
+def check(label, ok):
+    CHECKS.append((label, bool(ok)))
+    return bool(ok)
+
+
+def pct(n, d):
+    return (100.0 * n / d) if d else 0.0
+
+
+def rx_count(rel, pattern):
+    return len(re.findall(pattern, read(rel)))
+
+
+def near(rel, needle, target, span=4, nth=1):
+    """needle 줄부터 아래로 span줄 안에 target이 있는지(핸들러 바로 뒤 preventDefault 확인용)."""
+    ls = lines_of(rel)
+    n = line_of(rel, needle, nth)
+    if n == 0:
+        return False
+    seg = ls[n - 1:n - 1 + span]
+    return any(target in x for x in seg)
+
+
+# ---------------------------------------------------------------------------
+# 1) 범위·핀 검증
+# ---------------------------------------------------------------------------
+print('[SCOPE] measured_at %s | repos %d' % (MEASURED_AT, len(PINNED)))
+verified = 0
+for name in sorted(PINNED):
+    br, sha = PINNED[name]
+    got = git_sha(name) if (REPOS / name / '.git').exists() else ''
+    if got == sha:
+        verified += 1
+print('[SCOPE] pinned repos %d | HEAD verified %d/%d' % (len(PINNED), verified, len(PINNED)))
+if verified != len(PINNED):
+    print('[ERROR] HEAD 핀 불일치 %d/%d' % (len(PINNED) - verified, len(PINNED)))
+    sys.exit(2)
+
+moved = []
+for name in sorted(PINNED):
+    if PINNED[name][1] != EP110_PINNED[name][1]:
+        moved.append('%s %s→%s' % (name, EP110_PINNED[name][1][:7], PINNED[name][1][:7]))
+print('[SCOPE] moved since EP110 %d — %s' % (len(moved), ' · '.join(moved)))
+
+print('[SCOPE] files %d — prod %d · test %d · content %d · demo %d · generated %d · vendored %d'
+      % (len(FILES), CAT['prod'], CAT['test'], CAT['content'], CAT['demo'], CAT['generated'], CAT['vendored']))
+
+# ---------------------------------------------------------------------------
+# 2) UI 앱 14곳 · UI 소스 파일 집합
+# ---------------------------------------------------------------------------
+
+
+def is_ui_file(rel):
+    s = rel.as_posix() if hasattr(rel, 'as_posix') else rel
+    repo = s.split('/')[0]
+    if repo not in UI_REPOS:
+        return False
+    if category(s) != 'prod':
+        return False
+    if Path(s).suffix not in UI_EXTS:
+        return False
+    if s in UI_EXCLUDE_FILES:
+        return False
+    for pref in UI_EXCLUDE_PREFIX:
+        if s.startswith(pref):
+            return False
+    return True
+
+
+UI_FILES = sorted(f.as_posix() for f in FILES if is_ui_file(f))
+UI_LINES = sum(len(lines_of(s)) for s in UI_FILES)
+UI_BYTES = sum(len(read(s).encode('utf-8')) for s in UI_FILES)
+UI_REPO_FILES = collections.Counter(s.split('/')[0] for s in UI_FILES)
+print('[UI] interactive UI repos %d / 30 · UI source files %d · %d lines · %d bytes'
+      % (len(UI_REPOS), len(UI_FILES), UI_LINES, UI_BYTES))
+for r in UI_REPOS:
+    files_r = [s for s in UI_FILES if s.startswith(r + '/')]
+    ln = sum(len(lines_of(s)) for s in files_r)
+    by = sum(len(read(s).encode('utf-8')) for s in files_r)
+    print('[UI]   %-28s files %3d · %6d lines · %8d B' % (r, len(files_r), ln, by))
+print('[UI] excluded UI prefixes: %s' % ', '.join(sorted(UI_EXCLUDE_PREFIX)))
+print('[UI] excluded UI files: %s' % ', '.join(sorted(UI_EXCLUDE_FILES)))
+print('[UI] non-UI repos %d — %s' % (len(NON_UI_NOTES), ' · '.join('%s(%s)' % (k, v) for k, v in sorted(NON_UI_NOTES.items()))))
+
+# ---------------------------------------------------------------------------
+# 3) 키보드 핸들러 등록 자리
+# ---------------------------------------------------------------------------
+RX_HANDLER = re.compile(
+    r"""addEventListener\(\s*['"](keydown|keyup|keypress)['"]|onKeyDown\s*=\s*\{|onKeyDown\s*=\s*["']|onKeyUp\s*=\s*\{|onkeydown\s*="""
+)
+RX_ONKEYDOWN_DEF = re.compile(r'\b(?:const|let|var)\s+onKeyDown\s*=|\bfunction\s+onKeyDown\b')
+HANDLERS = []  # (rel, line, event, kind, text)
+for s in UI_FILES:
+    if Path(s).suffix not in WEB_EXTS:
+        continue
+    for i, l in enumerate(lines_of(s), 1):
+        m = RX_HANDLER.search(l)
+        if not m:
+            continue
+        if RX_ONKEYDOWN_DEF.search(l):
+            continue
+        ev = m.group(1) or 'keydown'
+        low = l
+        if 'document.addEventListener' in low or 'window.addEventListener' in low:
+            kind = 'global'
+        elif 'onKeyDown' in low or 'onKeyUp' in low or 'onkeydown' in low:
+            kind = 'jsx'
+        else:
+            kind = 'element'
+        HANDLERS.append((s, i, ev, kind, l.strip()[:120]))
+
+HK = collections.Counter(h[3] for h in HANDLERS)
+HE = collections.Counter(h[2] for h in HANDLERS)
+H_REPOS = sorted({h[0].split('/')[0] for h in HANDLERS})
+H_FILES = sorted({h[0] for h in HANDLERS})
+print('[KEY] handler registration sites %d · files %d · repos %d — global %d · element %d · jsx %d | keydown %d · keyup %d · keypress %d'
+      % (len(HANDLERS), len(H_FILES), len(H_REPOS), HK['global'], HK['element'], HK['jsx'],
+         HE['keydown'], HE['keyup'], HE['keypress']))
+for s in H_FILES:
+    hs = [h for h in HANDLERS if h[0] == s]
+    print('[KEY]   %-60s %2d (%s)' % (s, len(hs), ', '.join('%s:%d' % (h[3], h[1]) for h in hs)))
+ZERO_HANDLER_REPOS = [r for r in UI_REPOS if r not in H_REPOS]
+print('[KEY] UI repos with keyboard handlers %d/%d · zero-handler repos %d — %s'
+      % (len(H_REPOS), len(UI_REPOS), len(ZERO_HANDLER_REPOS), ', '.join(ZERO_HANDLER_REPOS) or '없음'))
+
+# ---------------------------------------------------------------------------
+# 4) 단축키 카탈로그 (손 확정 인벤토리)
+# ---------------------------------------------------------------------------
+# (repo, file, needle, nth, scope, keys, guard, pd, note)
+# scope: document/window/textarea/input/form/element
+# guard: full(input·textarea·select·contenteditable) · partial · ime-first · none · n/a
+# pd: preventDefault — all / some / none / n/a
+SHORTCUTS = [
+    ('assignment-map', 'web/src/App.jsx', "if (e.key === '/' && !['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) {", 1,
+     'window', '/ · Esc', 'partial', 'some', 'q 포커스(/)·검색어 비움(Esc)'),
+    ('assignment-map', 'web/src/views/Opportunities.jsx', "if (e.key === '?' || (e.key === '/' && e.shiftKey)) {", 1,
+     'window', '? · j/k · ↑↓ · Enter · s · x · f · o · Esc', 'full', 'some', '10단축키+Esc 위계(도움말>팝오버>선택>패널>행)'),
+    ('developjik.dev', 'src/components/CommandPalette.astro', "if ((e.metaKey || e.ctrlKey) && k === 'k') {", 1,
+     'document', 'Cmd/Ctrl+K · / · Esc', 'full', 'all', 'isTyping(input·textarea·select·contenteditable)+data-slash-target 양보'),
+    ('developjik.dev', 'src/layouts/BaseLayout.astro', "if (e.key === 'Escape') {", 1,
+     'document', 'Esc', 'n/a', 'none', '모바일 메뉴 닫기(inert·aria-expanded와 짝)'),
+    ('developjik.dev', 'src/pages/posts/index.astro', "if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;", 1,
+     'document', '/', 'full', 'all', '글 필터 입력 포커스'),
+    ('damon-agent-core', 'src/ui.html', 'if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {', 1,
+     'document', 'Cmd/Ctrl+K · Cmd/Ctrl+F · Esc', 'none', 'all', 'K→검색 포커스 · F→앱 내 찾기(브라우저 찾기 가로채기) · Esc→찾기/서랍/설정'),
+    ('damon-agent-core', 'src/ui.html', 'if (e.key === "Escape" && document.body.classList.contains("skills-open")) closeSkills();', 1,
+     'document', 'Esc', 'n/a', 'none', 'skills 패널 전용 Esc'),
+    ('damon-agent-core', 'src/ui.html', 'if (e.key === "Escape" && document.body.classList.contains("wt-open")) closeWorktrees();', 1,
+     'document', 'Esc', 'n/a', 'none', 'worktrees 패널 전용 Esc'),
+    ('damon-agent-core', 'src/ui.html', 'if (e.key === "Escape" && document.body.classList.contains("mi-open")) closeMissions();', 1,
+     'document', 'Esc', 'n/a', 'none', 'missions 패널 전용 Esc'),
+    ('damon-agent-core', 'src/ui.html', 'input.addEventListener("keydown", e => {', 1,
+     'textarea', '↑↓ · Tab · Enter · Esc (피커·히스토리·고스트)', 'ime-first', 'all', 'isComposing/229 먼저 반환 · 피커 Esc stopPropagation'),
+    ('damon-agent-core', 'src/ui.html', '$("findInput").addEventListener("keydown", e => {', 1,
+     'input', 'Enter · Shift+Enter · Esc', 'none', 'all', '찾기 이동·닫기(Esc stopPropagation)'),
+    ('damon-chat-desk', 'src/App.tsx', "if ((event.metaKey || event.ctrlKey) && (event.key === 'k' || event.key === 'K')) {", 1,
+     'document', 'Cmd/Ctrl+K · Cmd/Ctrl+I · Esc', 'none', 'all', 'K→팔레트 · I→인스펙터 · Esc→상위 오버레이/턴 중단'),
+    ('damon-chat-desk', 'src/components/CommandPalette.tsx', "const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {", 1,
+     'input', '↑↓ · Enter · Esc', 'none', 'all', 'disabled 행 건너뛰기(nextEnabledIndex)·aria-activedescendant'),
+    ('skelekit', 'apps/oppboard/src/views/board.ts', 'function handleKeydown(e: KeyboardEvent): void {', 1,
+     'document', '/ · ↑↓ · p · Enter', 'partial', 'all', 'inSearch(검색 입력 id)만 제외 · 해시 #/board에서만 활성'),
+    ('skelekit', 'apps/oppboard/src/views/board.ts', "searchInput.addEventListener('keydown', (e: KeyboardEvent) => {", 1,
+     'input', 'Esc', 'none', 'none', '검색어 비우기+blur'),
+    ('agent-ball', 'src/ui/App.tsx', "if (event.key === '/' && !typing) {", 1,
+     'window', '/ · Esc', 'partial', 'all', 'typing=INPUT/contenteditable · Esc 선택 해제'),
+    ('streamscope', 'src/ui/panel.ts', "document.addEventListener('keydown', function (e) {", 1,
+     'document', '← → · Space', 'none', 'some', '대상 가드 없음 · ←→ preventDefault 없음'),
+    ('cairn', 'crates/cairn-server/web/app.js', "if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {", 1,
+     'input', 'Cmd/Ctrl+Enter', 'none', 'all', 'ask-input 제출'),
+    ('cairn', 'crates/cairn-server/web/app.js', "dropzone?.addEventListener('keydown', (event) => {", 1,
+     'element', 'Enter · Space', 'n/a', 'all', 'role=button dropzone'),
+    ('cairn', 'crates/cairn-server/web/app.js', "group.addEventListener('keydown', (event) => {", 1,
+     'element', 'Enter · Space', 'n/a', 'all', 'SVG 주제 카드 role=button'),
+    ('agent-lounge', 'web/src/components/Composer.tsx', "const composing = e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229;", 1,
+     'textarea', '↑↓ · Enter/Tab · Esc · Enter(전송)', 'ime-first', 'all', '@멘션 피커 + Enter 전송 IME 가드'),
+    ('agent-lounge', 'web/src/components/ConfirmDialog.tsx', 'if (e.key === "Tab" && okRef.current) {', 1,
+     'document', 'Esc · Tab', 'n/a', 'all', 'Tab 트랩+포커스 복귀 · 위험 확인은 취소 버튼에 초기 포커스'),
+    ('agent-lounge', 'web/src/components/RoomView.tsx', 'if (e.key !== "Escape" || e.defaultPrevented) return;', 1,
+     'document', 'Esc', 'n/a', 'none', 'e.defaultPrevented·.dialog-backdrop 확인 후 양보'),
+    ('spec-studio', 'apps/web/src/components/PinComposer.tsx', "if (event.key === 'Escape') {", 1,
+     'form', 'Esc · Cmd/Ctrl+Enter', 'none', 'some', 'Esc stopPropagation'),
+    ('spec-studio', 'apps/web/src/components/FigmaBar.tsx', "if (event.key === 'Enter') commit();", 1,
+     'input', 'Enter · Esc', 'none', 'none', 'IME 가드 없음'),
+    ('spec-studio', 'apps/web/src/components/PublishModal.tsx', "if (event.key === 'Escape') onClose();", 1,
+     'window', 'Esc', 'n/a', 'none', '모달 Esc'),
+    ('confluence-studio', 'src/components/ChatPanel.tsx', 'if (e.key === "Enter" && !e.shiftKey) {', 1,
+     'textarea', 'Enter', 'none', 'none', 'IME 가드 없음(EP 82 기보고)'),
+    ('damon-chat-desk', 'src/components/MemoryPanel.tsx', "if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {", 1,
+     'textarea', 'Cmd/Ctrl+Enter · Esc', 'none', 'all', '메모 편집 저장'),
+    ('damon-chat-desk', 'src/components/MemoryPanel.tsx', "if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {", 2,
+     'textarea', 'Cmd/Ctrl+Enter · Esc', 'none', 'all', '메모 작성 저장'),
+    ('skelekit', 'apps/grave-dash/src/game.ts', "document.addEventListener('keydown', handleKey);", 1,
+     'document', 'Space · ↑ · ← → (게임)', 'n/a', 'all', '게임 캔버스 키보드'),
+]
+
+SC_OK = True
+for i, (repo, f, needle, nth, scope, keys, guard, pd, note) in enumerate(SHORTCUTS, 1):
+    rel = '%s/%s' % (repo, f)
+    n = line_of(rel, needle, nth)
+    EVIDENCE.append((rel, needle, n > 0))
+    if n == 0:
+        SC_OK = False
+    print('[SC] S%02d | %-24s | %-30s | %-5d | %-8s | guard=%-10s | pd=%-4s | %s | %s'
+          % (i, repo, f.split('/')[-1], n, scope, guard, pd, keys, note))
+if not SC_OK:
+    print('[ERROR] shortcut evidence miss')
+    sys.exit(2)
+SC_SCOPE = collections.Counter(s[4] for s in SHORTCUTS)
+SC_GUARD = collections.Counter(s[6] for s in SHORTCUTS)
+SC_GLOBAL = [s for s in SHORTCUTS if s[4] in ('document', 'window')]
+print('[SC] rows %d · repos %d — global(document/window) %d · element %d · jsx/other %d'
+      % (len(SHORTCUTS), len({s[0] for s in SHORTCUTS}), len(SC_GLOBAL),
+         SC_SCOPE['element'] + SC_SCOPE['input'] + SC_SCOPE['textarea'] + SC_SCOPE['form'], 0))
+print('[SC] guard: full %d · partial %d · ime-first %d · none %d · n/a %d'
+      % (SC_GUARD['full'], SC_GUARD['partial'], SC_GUARD['ime-first'], SC_GUARD['none'], SC_GUARD['n/a']))
+print('[SC] EVIDENCE ' + loc('assignment-map/web/src/components/ShortcutsHelp.jsx', "{ keys: ['j', 'k'], desc:"))
+print('[SC] EVIDENCE ' + loc('assignment-map/web/src/views/Opportunities.jsx', "if (e.key === 'Enter') {"))
+print('[SC] EVIDENCE ' + loc('assignment-map/web/src/views/Opportunities.jsx', "if (e.key === 's') {"))
+print('[SC] EVIDENCE ' + loc('assignment-map/web/src/views/Opportunities.jsx', "if (e.key === 'x') {"))
+print('[SC] EVIDENCE ' + loc('assignment-map/web/src/views/Opportunities.jsx', "if (e.key === 'f') {"))
+print('[SC] EVIDENCE ' + loc('assignment-map/web/src/views/Opportunities.jsx', "if (e.key === 'o') {"))
+print('[SC] EVIDENCE ' + loc('skelekit/apps/oppboard/src/views/board.ts', "if (e.key === 'p' && !inSearch) {"))
+print('[SC] EVIDENCE ' + loc('skelekit/apps/oppboard/src/views/board.ts', "if (e.key === 'Enter' && !inSearch) {"))
+print('[SC] EVIDENCE ' + loc('damon-agent-core/src/ui.html', 'if (e.isComposing || e.keyCode === 229) return;'))
+
+# ---------------------------------------------------------------------------
+# 5) Cmd/Ctrl 크로스 플랫폼 콤보
+# ---------------------------------------------------------------------------
+# (repo, file, needle, nth, combo, action)
+COMBOS = [
+    ('developjik.dev', 'src/components/CommandPalette.astro', "if ((e.metaKey || e.ctrlKey) && k === 'k') {", 1, 'Cmd/Ctrl+K', '블로그 팔레트 토글'),
+    ('damon-chat-desk', 'src/App.tsx', "if ((event.metaKey || event.ctrlKey) && (event.key === 'k' || event.key === 'K')) {", 1, 'Cmd/Ctrl+K', '데스크 팔레트 토글'),
+    ('damon-chat-desk', 'src/App.tsx', "if ((event.metaKey || event.ctrlKey) && (event.key === 'i' || event.key === 'I')) {", 1, 'Cmd/Ctrl+I', '인스펙터 토글'),
+    ('damon-agent-core', 'src/ui.html', 'if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {', 1, 'Cmd/Ctrl+K', '세션 검색 포커스'),
+    ('damon-agent-core', 'src/ui.html', '} else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {', 1, 'Cmd/Ctrl+F', '앱 내 찾기 열기'),
+    ('cairn', 'crates/cairn-server/web/app.js', "if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {", 1, 'Cmd/Ctrl+Enter', 'Ask 제출'),
+    ('damon-chat-desk', 'src/components/MemoryPanel.tsx', "if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {", 1, 'Cmd/Ctrl+Enter', '메모 편집 저장'),
+    ('damon-chat-desk', 'src/components/MemoryPanel.tsx', "if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {", 2, 'Cmd/Ctrl+Enter', '메모 작성 저장'),
+    ('spec-studio', 'apps/web/src/components/PinComposer.tsx', "if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {", 1, 'Cmd/Ctrl+Enter', '핀 저장'),
+    ('spec-studio', 'apps/web/src/components/DocPanel.tsx', "if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {", 1, 'Cmd/Ctrl+Enter', '문단 커밋'),
+]
+CO_OK = True
+dual = 0
+pd_ok = 0
+for i, (repo, f, needle, nth, combo, action) in enumerate(COMBOS, 1):
+    rel = '%s/%s' % (repo, f)
+    n = line_of(rel, needle, nth)
+    EVIDENCE.append((rel, needle, n > 0))
+    if n == 0:
+        CO_OK = False
+        continue
+    ls = lines_of(rel)
+    line = ls[n - 1]
+    is_dual = ('metaKey' in line and 'ctrlKey' in line)
+    has_pd = near(rel, needle, 'preventDefault', span=4, nth=nth)
+    dual += is_dual
+    pd_ok += has_pd
+    print('[COMBO] C%02d %-22s %-26s:%-5d %-14s dual=%s pd=%s  %s'
+          % (i, repo, f.split('/')[-1], n, combo, 'Y' if is_dual else 'N', 'Y' if has_pd else 'N', action))
+if not CO_OK:
+    print('[ERROR] combo evidence miss')
+    sys.exit(2)
+MOD_LINES = 0
+for s in UI_FILES:
+    if Path(s).suffix in WEB_EXTS:
+        MOD_LINES += sum(1 for l in lines_of(s) if 'metaKey' in l or 'ctrlKey' in l)
+print('[COMBO] combo sites %d / %d repos — metaKey||ctrlKey dual %d/%d · preventDefault %d/%d'
+      % (len(COMBOS), len({c[0] for c in COMBOS}), dual, len(COMBOS), pd_ok, len(COMBOS)))
+print('[COMBO] lines mentioning metaKey|ctrlKey in UI files %d (콤보 %d + 가드 %d)' % (MOD_LINES, len(COMBOS), MOD_LINES - len(COMBOS)))
+print('[COMBO] EVIDENCE ' + loc('damon-agent-core/src/ui.html', 'if (!pick && (e.key === "ArrowUp" || e.key === "ArrowDown") && !e.metaKey && !e.ctrlKey && !e.altKey) {'))
+print('[COMBO] EVIDENCE ' + loc('developjik.dev/src/components/CommandPalette.astro', "else if (k === '/' && !typing && !api.isOpen() && !e.metaKey && !e.ctrlKey && !e.altKey) {"))
+print('[COMBO] EVIDENCE ' + loc('developjik.dev/src/pages/posts/index.astro', "if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;"))
+
+# ---------------------------------------------------------------------------
+# 6) '/' 단축키와 입력 중 가드
+# ---------------------------------------------------------------------------
+# (repo, file, needle, guard, note)
+SLASH = [
+    ('assignment-map', 'web/src/App.jsx', "if (e.key === '/' && !['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) {", 'partial', 'INPUT·TEXTAREA만 확인(SELECT·contenteditable 미확인)'),
+    ('agent-ball', 'src/ui/App.tsx', "if (event.key === '/' && !typing) {", 'partial', 'INPUT·contenteditable만 확인'),
+    ('skelekit', 'apps/oppboard/src/views/board.ts', "if (e.key === '/' && !inSearch) {", 'partial', '검색 입력 id만 확인'),
+    ('developjik.dev', 'src/components/CommandPalette.astro', "else if (k === '/' && !typing && !api.isOpen() && !e.metaKey && !e.ctrlKey && !e.altKey) {", 'full', 'isTyping + [data-slash-target] 양보'),
+    ('developjik.dev', 'src/pages/posts/index.astro', "if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;", 'full', 'input·textarea·select·contenteditable 제외'),
+]
+SL_OK = True
+for i, (repo, f, needle, guard, note) in enumerate(SLASH, 1):
+    rel = '%s/%s' % (repo, f)
+    n = line_of(rel, needle)
+    EVIDENCE.append((rel, needle, n > 0))
+    if n == 0:
+        SL_OK = False
+    print('[SLASH] L%02d %-18s %-28s:%-5d guard=%-7s %s' % (i, repo, f.split('/')[-1], n, guard, note))
+if not SL_OK:
+    print('[ERROR] slash evidence miss')
+    sys.exit(2)
+print('[SLASH] sites %d / %d repos — full %d · partial %d'
+      % (len(SLASH), len({s[0] for s in SLASH}), sum(1 for s in SLASH if s[3] == 'full'), sum(1 for s in SLASH if s[3] == 'partial')))
+print('[SLASH] EVIDENCE ' + loc('agent-ball/src/ui/App.tsx', "const typing = target !== null && (target.tagName === 'INPUT' || target.isContentEditable);"))
+print('[SLASH] EVIDENCE ' + loc('assignment-map/web/src/views/Opportunities.jsx', "const typing = !!el && (['TEXTAREA', 'SELECT'].includes(el.tagName)"))
+print('[SLASH] EVIDENCE ' + loc('developjik.dev/src/components/CommandPalette.astro', "const typing = isTyping(e.target) || isTyping(document.activeElement);"))
+print('[SLASH] EVIDENCE ' + loc('developjik.dev/src/components/CommandPalette.astro', "if (document.querySelector('[data-slash-target]')) return;"))
+print('[SLASH] EVIDENCE ' + loc('developjik.dev/src/pages/posts/index.astro', 'data-slash-target'))
+print('[SLASH] EVIDENCE ' + loc('skelekit/apps/oppboard/src/views/board.ts', "const inSearch = target.id === 'opp-search';"))
+print('[SLASH] EVIDENCE ' + loc('assignment-map/web/src/views/Opportunities.jsx', "// 체크박스는 입력 요소지만 글자를 치는 자리가 아니다 — 단축키를 막지 않는다"))
+
+# ---------------------------------------------------------------------------
+# 7) 명령 팔레트·피커 비교 (열기·닫기·포커스 복귀·activedescendant·IME)
+# ---------------------------------------------------------------------------
+print('[PALETTE] 3종 비교 — developjik.dev 팔레트 · damon-chat-desk 팔레트 · damon-agent-core 피커/찾기')
+print('[PALETTE] P1 developjik.dev CommandPalette.astro — 열기 Cmd/Ctrl+K·/ · 닫기 Esc·베일 · 포커스복귀 Y(%s) · Tab트랩 N(EP109 C10) · aria-activedescendant N(EP110 C07) · combobox/listbox Y · opener=%s'
+      % (loc('developjik.dev/src/components/CommandPalette.astro', 'if (opener && opener.isConnected) opener.focus();'),
+         loc('developjik.dev/src/components/CommandPalette.astro', 'opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;')))
+print('[PALETTE] P2 damon-chat-desk CommandPalette.tsx — 열기 Cmd/Ctrl+K · 닫기 Esc(입력+문서) · 포커스복귀 N(파일 내 opener 없음) · aria-activedescendant Y(%s) · combobox/listbox Y · disabled 행 건너뛰기 Y'
+      % loc('damon-chat-desk/src/components/CommandPalette.tsx', 'aria-activedescendant={activeIndex >= 0 ? optionId(results[activeIndex]) : undefined}'))
+print('[PALETTE] P3 damon-agent-core 피커(슬래시·@·!) — 입력 중 자동 열기 · 닫기 Esc(stopPropagation, %s) · IME 먼저 반환 Y(%s) · ↑↓ Tab Enter Y · role/activedescendant N(EP109 C14)'
+      % (loc('damon-agent-core/src/ui.html', 'if (pick && e.key === "Escape") {'),
+         loc('damon-agent-core/src/ui.html', 'if (e.isComposing || e.keyCode === 229) return;')))
+print('[PALETTE] P4 damon-agent-core 찾기 바 — 열기 Cmd/Ctrl+F(%s) · 이동 Enter/Shift+Enter · 닫기 Esc(stopPropagation, %s) · 결과 수 role=status aria-live=polite(%s)'
+      % (loc('damon-agent-core/src/ui.html', '} else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {'),
+         loc('damon-agent-core/src/ui.html', '$("findInput").addEventListener("keydown", e => {'),
+         loc('damon-agent-core/src/ui.html', '<span id="findCount" role="status" aria-live="polite"></span>')))
+print('[PALETTE] EVIDENCE ' + loc('damon-chat-desk/src/components/CommandPalette.tsx', "if (event.key === 'Escape') onClose();"))
+print('[PALETTE] EVIDENCE ' + loc('damon-chat-desk/src/components/CommandPalette.tsx', "if (event.key === 'Escape') {") + ' (입력 Esc)')
+print('[PALETTE] EVIDENCE ' + loc('developjik.dev/src/components/CommandPalette.astro', "} else if (e.key === 'Escape' && api.isOpen()) {"))
+print('[PALETTE] EVIDENCE ' + loc('damon-chat-desk/src/components/CommandPalette.tsx', "const timer = setTimeout(() => inputRef.current?.focus(), 0);"))
+print('[PALETTE] EVIDENCE ' + loc('developjik.dev/src/components/CommandPalette.astro', 'aria-controls="palette-results"'))
+print('[PALETTE] EVIDENCE ' + loc('damon-chat-desk/src/components/CommandPalette.tsx', 'aria-controls="palette-list"'))
+print('[PALETTE] EVIDENCE ' + loc('damon-chat-desk/src/components/CommandPalette.tsx', 'aria-modal="true" aria-label="커맨드 팔레트"'))
+print('[PALETTE] EVIDENCE ' + loc('developjik.dev/src/components/CommandPalette.astro', 'aria-modal="true" aria-label="블로그 검색"'))
+palette_focus_restore_dev = 'opener.focus()' in read('developjik.dev/src/components/CommandPalette.astro')
+palette_focus_restore_desk = 'opener' in read('damon-chat-desk/src/components/CommandPalette.tsx') or 'activeElement' in read('damon-chat-desk/src/App.tsx')
+print('[PALETTE] focus restore — dev %s · desk %s' % ('Y' if palette_focus_restore_dev else 'N', 'Y' if palette_focus_restore_desk else 'N'))
+
+# ---------------------------------------------------------------------------
+# 8) 한글 IME 조합 가드 — Enter와 Escape
+# ---------------------------------------------------------------------------
+IME_RX = re.compile(r'isComposing|keyCode\s*===?\s*229|compositionstart|compositionend')
+IME_LINES = []
+for s in UI_FILES:
+    if Path(s).suffix not in WEB_EXTS:
+        continue
+    for i, l in enumerate(lines_of(s), 1):
+        if IME_RX.search(l):
+            IME_LINES.append((s, i, l.strip()[:110]))
+print('[IME] guard tokens %d lines · %d files · %d repos' % (len(IME_LINES), len({x[0] for x in IME_LINES}), len({x[0].split('/')[0] for x in IME_LINES})))
+for s, i, l in IME_LINES:
+    print('[IME]   %s:%d | %s' % (s, i, l))
+
+# 텍스트 입력의 맨-Enter 핸들러 12곳 (guarded 여부)
+# (repo, file, needle, nth, guarded, note)
+ENTER_SITES = [
+    ('agent-lounge', 'web/src/components/Composer.tsx', 'if (e.key === "Enter" && !e.shiftKey && !composing) {', 1, True, '채팅 전송'),
+    ('agent-lounge', 'web/src/components/RoomPanel.tsx', 'if (e.key === "Enter" && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) void save();', 1, True, '방 이름 저장'),
+    ('damon-agent-core', 'src/ui.html', 'if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {', 1, True, 'steer 전송'),
+    ('damon-agent-core', 'src/ui.html', 'if (e.key === "Enter" && !e.shiftKey) {', 1, True, '컴포저 전송(핸들러 첫 줄 isComposing/229 반환)'),
+    ('damon-chat-desk', 'src/components/Composer.tsx', "if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {", 1, True, '채팅 전송'),
+    ('confluence-studio', 'src/components/ChatPanel.tsx', 'if (e.key === "Enter" && !e.shiftKey) {', 1, False, '채팅 전송'),
+    ('damon-chat-desk', 'src/components/CommandPalette.tsx', "if (event.key === 'Enter') {", 1, False, '팔레트 명령 실행'),
+    ('developjik.dev', 'src/components/CommandPalette.astro', "} else if (e.key === 'Enter') {", 1, False, '팔레트 결과 열기'),
+    ('damon-chat-desk', 'src/components/MemoryPanel.tsx', "if (event.key === 'Enter') {", 1, False, 'owner 입력 커밋'),
+    ('damon-agent-core', 'src/ui.html', '$("token").addEventListener("keydown", e => { if (e.key === "Enter") submitToken(); });', 1, False, '토큰 제출'),
+    ('damon-agent-core', 'src/ui.html', 'if (e.key === "Enter") {', 1, False, '찾기 다음 결과'),
+    ('spec-studio', 'apps/web/src/components/FigmaBar.tsx', "if (event.key === 'Enter') commit();", 1, False, 'Figma URL 저장'),
+]
+EN_OK = True
+for i, (repo, f, needle, nth, guarded, note) in enumerate(ENTER_SITES, 1):
+    rel = '%s/%s' % (repo, f)
+    n = line_of(rel, needle, nth)
+    EVIDENCE.append((rel, needle, n > 0))
+    if n == 0:
+        EN_OK = False
+    print('[ENTER] E%02d %-20s %-26s:%-5d IME=%s  %s'
+          % (i, repo, f.split('/')[-1], n, 'Y' if guarded else 'N', note))
+if not EN_OK:
+    print('[ERROR] enter evidence miss')
+    sys.exit(2)
+en_g = sum(1 for e in ENTER_SITES if e[4])
+print('[ENTER] plain-Enter text-input handlers %d — guarded %d · unguarded %d (EP82 reported 6 of them; new: FigmaBar)' % (len(ENTER_SITES), en_g, len(ENTER_SITES) - en_g))
+
+# Escape 분기 — 같은 핸들러(위 8줄) 안에 IME 토큰이 있는지
+ESC_LINES = []
+for s in UI_FILES:
+    if Path(s).suffix not in WEB_EXTS:
+        continue
+    ls = lines_of(s)
+    for i, l in enumerate(ls, 1):
+        if re.search(r"""['"]Escape['"]""", l):
+            window = '\n'.join(ls[max(0, i - 9):i])
+            guarded = bool(IME_RX.search(window))
+            ESC_LINES.append((s, i, guarded, l.strip()[:110]))
+ESC_G = [x for x in ESC_LINES if x[2]]
+print('[ESC] Escape branches %d lines · %d files · %d repos — same-handler IME guard %d'
+      % (len(ESC_LINES), len({x[0] for x in ESC_LINES}), len({x[0].split('/')[0] for x in ESC_LINES}), len(ESC_G)))
+for s, i, g, l in ESC_G:
+    print('[ESC]   guarded %s:%d | %s' % (s, i, l))
+for repo in sorted({x[0].split('/')[0] for x in ESC_LINES}):
+    n = sum(1 for x in ESC_LINES if x[0].split('/')[0] == repo)
+    print('[ESC]   %-24s %2d' % (repo, n))
+print('[ESC] EVIDENCE ' + loc('damon-agent-core/src/ui.html', 'if (e.isComposing || e.keyCode === 229) return;'))
+print('[ESC] EVIDENCE ' + loc('damon-agent-core/src/ui.html', 'if (pick && e.key === "Escape") {'))
+print('[ESC] EVIDENCE ' + loc('developjik.dev/src/components/CommandPalette.astro', "} else if (e.key === 'Escape' && api.isOpen()) {"))
+print('[ESC] EVIDENCE ' + loc('damon-chat-desk/src/components/CommandPalette.tsx', "if (event.key === 'Escape') onClose();"))
+print('[ESC] EVIDENCE ' + loc('damon-agent-core/src/ui.html', '} else if (e.key === "Escape") {', 1))
+print('[ESC] EVIDENCE ' + loc('developjik.dev/src/pages/posts/index.astro', "input.addEventListener('keydown', (e) => {"))
+print('[ESC] EVIDENCE ' + loc('spec-studio/apps/web/src/components/FigmaBar.tsx', "if (event.key === 'Escape') {"))
+
+# ---------------------------------------------------------------------------
+# 9) 클릭 가능한 비인터랙티브 요소 — 키보드 대등성
+# ---------------------------------------------------------------------------
+# JSX 자동 스캔: 네이티브(button/a/input/...)가 아닌 태그의 onClick
+NATIVE_TAGS = {'button', 'a', 'input', 'select', 'textarea', 'summary', 'label', 'option', 'details'}
+TAG_RX = re.compile(r'<([a-zA-Z][\w.]*)\b((?:[^<>"{]|"[^"]*"|\'[^\']*\'|\{[^{}]*\})*?)>', re.S)
+JSX_ONCLICK = []
+for s in UI_FILES:
+    if Path(s).suffix not in ('.tsx', '.jsx', '.astro'):
+        continue
+    t = read(s)
+    for m in TAG_RX.finditer(t):
+        tag = m.group(1).lower()
+        attrs = m.group(2)
+        om = re.search(r'onClick\s*=\s*(\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}|"[^"]*")', attrs)
+        if not om or tag in NATIVE_TAGS:
+            continue
+        val = om.group(1)
+        ln = t[:m.start()].count('\n') + 1
+        if 'stopPropagation' in val and not re.search(r'(set|open|close|toggle|on[A-Z]|select|run|dismiss|navigate|push|replace|route)', val):
+            cls = 'stopOnly'
+        elif 'role="presentation"' in attrs or 'aria-hidden="true"' in attrs or "role='presentation'" in attrs \
+                or re.search(r'className="[^"]*(backdrop|scrim|veil)', attrs) or 'inset-0' in attrs:
+            cls = 'veil'
+        else:
+            cls = 'content'
+        JSX_ONCLICK.append((s, ln, tag, cls, val[:70]))
+JC = collections.Counter(x[3] for x in JSX_ONCLICK)
+print('[CLICK] non-native JSX onClick tags %d — veil/backdrop %d · stopPropagation-only %d · clickable content %d'
+      % (len(JSX_ONCLICK), JC['veil'], JC['stopOnly'], JC['content']))
+for s, ln, tag, cls, val in JSX_ONCLICK:
+    if cls == 'content' or cls == 'other':
+        print('[CLICK]   %s:%d <%s onClick=%s>' % (s, ln, tag, val))
+
+# 손 확정: 클릭 가능한 비인터랙티브 요소 (JSX content 3 + vanilla 5)
+# (repo, file, needle, nth, element, keys, keyboard_equivalent, note)
+CLICKABLE = [
+    ('damon-agent-core', 'src/ui.html', 'row.className = "sess" + (o.active ? " active" : "");', 1, 'div.sess',
+     '없음', False, '세션 목록 주 행 — 클릭 전환 전용(tabindex·role·keydown 없음)'),
+    ('damon-agent-core', 'src/ui.html', 'head.onclick = () => el.classList.toggle("open");', 1, 'div.tcHead',
+     '없음', False, '툴 카드 헤더(1) — 클릭 펼침 전용'),
+    ('damon-agent-core', 'src/ui.html', 'head.onclick = () => el.classList.toggle("open");', 2, 'div.tcHead',
+     '없음', False, '툴 카드 헤더(2)'),
+    ('damon-agent-core', 'src/ui.html', 'row.onclick = () => { missions.openRun = run.runId; refreshMissionDetail(run.runId); };', 1, 'div.miRun',
+     '없음', False, '미션 실행 행 — 클릭 상세 전용'),
+    ('confluence-studio', 'src/components/JobsPanel.tsx', 'onClick={() => setSelectedJobId(job.id)}', 1, 'div.job-item',
+     '없음', False, '잡 목록 행 선택 — 클릭 전용'),
+    ('confluence-export-desktop', 'ui/src/screens/RunHistory.tsx', 'onClick={() => setExpanded(expanded === run.id ? null : run.id)}', 1, 'tr',
+     '없음', False, '실행 기록 행 펼침 — 클릭 전용(리포 전체 keydown 0)'),
+    ('streamscope', 'src/ui/panel.ts', "'<div class=\"row' + (i === index ? ' selected' : '') + broken + '\" data-i=\"' + i + '\">' +", 1, 'div.row',
+     '← → (전역)', True, '행 클릭 선택 == 전역 ←→ 이동과 대등'),
+    ('assignment-map', 'web/src/views/Opportunities.jsx', 'onClick={onPick}>', 1, 'tr.row',
+     'j/k·↑↓·Enter', True, '행 클릭 == 커서 이동+Enter(aria-selected로 현재 행 표시)'),
+    ('skelekit', 'apps/oppboard/src/views/board.ts', "tabindex: '0',", 1, 'div.opp-card',
+     'Tab·↑↓·Enter·p·/', True, 'tabindex=0 + focus-visible + 전역 키'),
+    ('cairn', 'crates/cairn-server/web/app.js', "role: 'button',", 1, 'g.topic-card',
+     'Tab·Enter·Space', True, 'tabindex=0 + role=button + keydown(EP82 정당)'),
+    ('spec-studio', 'apps/web/src/components/GraphView.tsx', 'role="button"', 1, 'g(그래프 노드)',
+     '없음', False, 'role=button인데 키 핸들러 없음(EP82 기보고)'),
+]
+CL_OK = True
+for i, (repo, f, needle, nth, el, keys, eq, note) in enumerate(CLICKABLE, 1):
+    rel = '%s/%s' % (repo, f)
+    n = line_of(rel, needle, nth)
+    EVIDENCE.append((rel, needle, n > 0))
+    if n == 0:
+        CL_OK = False
+    print('[CLICK] X%02d | %-24s | %-24s | %-5d | %s | %s | %s'
+          % (i, repo, f.split('/')[-1], n, el, keys, note))
+if not CL_OK:
+    print('[ERROR] clickable evidence miss')
+    sys.exit(2)
+click_content = [x for x in CLICKABLE if x[4] not in ('g(그래프 노드)',)]
+CLICK_NO_EQ = [x for x in CLICKABLE if not x[6] and x[4] != 'g(그래프 노드)']
+CLICK_EQ = [x for x in CLICKABLE if x[6]]
+print('[CLICK] curated clickable non-interactive rows %d — keyboard equivalent %d · no equivalent %d · role=button EP82 dup 1'
+      % (len(CLICKABLE), len(CLICK_EQ), len(CLICK_NO_EQ)))
+print('[CLICK] EVIDENCE ' + loc('damon-agent-core/src/ui.html', 'row.onclick = o.onClick;'))
+print('[CLICK] EVIDENCE ' + loc('damon-agent-core/src/ui.html', 'row.className = "sess" + (o.active ? " active" : "");'))
+print('[CLICK] EVIDENCE ' + loc('damon-agent-core/src/ui.html', 'row.onclick = () => { missions.openRun = run.runId; refreshMissionDetail(run.runId); };'))
+print('[CLICK] EVIDENCE ' + loc('confluence-studio/src/components/JobsPanel.tsx', 'onClick={() => setSelectedJobId(job.id)}'))
+print('[CLICK] EVIDENCE ' + loc('confluence-export-desktop/ui/src/screens/RunHistory.tsx', 'onClick={() => setExpanded(expanded === run.id ? null : run.id)}'))
+print('[CLICK] EVIDENCE ' + loc('damon-chat-desk/src/components/ToolViewer.tsx', '<button type="button" className="tools-head"'))
+print('[CLICK] EVIDENCE ' + loc('skelekit/apps/oppboard/src/views/board.ts', "const card = h('div', {"))
+print('[CLICK] EVIDENCE ' + loc('skelekit/apps/oppboard/src/views/board.ts', "role: 'article',"))
+print('[CLICK] EVIDENCE ' + loc('cairn/crates/cairn-server/web/app.js', "role: 'button',"))
+# role=button 집계
+RB = []
+for s in UI_FILES:
+    if Path(s).suffix not in WEB_EXTS:
+        continue
+    for i, l in enumerate(lines_of(s), 1):
+        if re.search(r'role\s*[=:]\s*[\'"]button[\'"]', l):
+            RB.append((s, i))
+print('[CLICK] role=button elements in UI files %d — %s' % (len(RB), ' · '.join('%s:%d' % x for x in RB)))
+print('[CLICK] EVIDENCE ' + loc('cairn/crates/cairn-server/web/app.js', "group.addEventListener('keydown', (event) => {"))
+
+# ---------------------------------------------------------------------------
+# 10) 라이브 영역 — aria-live / role=status / role=alert / role=log
+# ---------------------------------------------------------------------------
+RX_LIVE = re.compile(r'aria-live')
+RX_STATUS = re.compile(r'role\s*[=:]\s*[\'"]status[\'"]')
+RX_ALERT = re.compile(r'role\s*[=:]\s*[\'"]alert[\'"]')
+RX_LOG = re.compile(r'role\s*[=:]\s*[\'"]log[\'"]')
+LIVE_BY_REPO = {}
+for r in UI_REPOS:
+    files_r = [s for s in UI_FILES if s.startswith(r + '/')]
+    c = collections.Counter()
+    for s in files_r:
+        for l in lines_of(s):
+            ls = l.strip()
+            if ls.startswith('//') or ls.startswith('*') or ls.startswith('/*'):
+                continue
+            c['aria-live'] += len(RX_LIVE.findall(l))
+            c['role=status'] += len(RX_STATUS.findall(l))
+            c['role=alert'] += len(RX_ALERT.findall(l))
+            c['role=log'] += len(RX_LOG.findall(l))
+    LIVE_BY_REPO[r] = c
+    print('[LIVE]   %-28s aria-live %2d · role=status %2d · role=alert %2d · role=log %2d'
+          % (r, c['aria-live'], c['role=status'], c['role=alert'], c['role=log']))
+LT = collections.Counter()
+for c in LIVE_BY_REPO.values():
+    for k in c:
+        LT[k] += c[k]
+ZERO_LIVE = [r for r in UI_REPOS if sum(LIVE_BY_REPO[r].values()) == 0]
+print('[LIVE] totals — aria-live %d · role=status %d · role=alert %d · role=log(정의) %d | zero-live repos %d — %s'
+      % (LT['aria-live'], LT['role=status'], LT['role=alert'], LT['role=log'], len(ZERO_LIVE), ', '.join(ZERO_LIVE)))
+# aria-live 값 분포 — 정적 polite/assertive/off + 동적 표현식
+vals = collections.Counter()
+for s in UI_FILES:
+    if Path(s).suffix not in WEB_EXTS:
+        continue
+    for l in lines_of(s):
+        ls = l.strip()
+        if ls.startswith('//') or ls.startswith('*') or ls.startswith('/*'):
+            continue
+        for m in re.finditer(r'aria-live[\'"]?\s*[=:]\s*(?:\{[^\n]*\}|[\'"][a-z]+[\'"])', l):
+            seg = m.group(0)
+            if '?' in seg:
+                vals['dynamic(polite/assertive)'] += 1
+            elif 'assertive' in seg:
+                vals['assertive'] += 1
+            elif 'off' in seg:
+                vals['off'] += 1
+            else:
+                vals['polite'] += 1
+print('[LIVE] aria-live values %s' % ' · '.join('%s %d' % (k, v) for k, v in sorted(vals.items())))
+print('[LIVE] EVIDENCE ' + loc('damon-agent-core/src/ui.html', '<div id="log" role="log" aria-live="polite"></div>'))
+print('[LIVE] EVIDENCE ' + loc('damon-agent-core/src/ui.html', 'streamBody.replaceChildren(...holder.childNodes);'))
+print('[LIVE] EVIDENCE ' + loc('damon-agent-core/src/ui.html', 's.node.textContent = reader.prefix(revealCtrl.read(s.start, s.length));', 1))
+print('[LIVE] EVIDENCE ' + loc('damon-agent-core/src/ui.html', 'streamText += t;'))
+print('[LIVE] EVIDENCE ' + loc('agent-lounge/web/src/components/ChatFeed.tsx', '<ul role="log" aria-live="polite" aria-relevant="additions"'))
+print('[LIVE] EVIDENCE ' + loc('skelekit/apps/oppboard/src/views/board.ts', "return h('div', { class: 'stats-strip', role: 'status', 'aria-live': 'polite' },"))
+print('[LIVE] EVIDENCE ' + loc('skelekit/apps/oppboard/src/views/board.ts', 'wrapper.replaceChildren(renderContent());'))
+print('[LIVE] EVIDENCE ' + loc('confluence-export-desktop/ui/src/run/RunModal.tsx', '{/* progress bar */}'))
+print('[LIVE] EVIDENCE ' + loc('confluence-export-desktop/ui/src/run/RunModal.tsx', '<div className="h-2 rounded-full bg-raised overflow-hidden">'))
+print('[LIVE] EVIDENCE ' + loc('ksponco-goldentime/src/pages/Home.tsx', '<section className="hero hero-error" role="alert" aria-label="실시간 주차현황 오류">'))
+print('[LIVE] EVIDENCE ' + loc('ksponco-goldentime/src/pages/Home.tsx', '<p role="status" className="notice">'))
+print('[LIVE] EVIDENCE ' + loc('cairn/crates/cairn-server/web/index.html', 'id="statusbar" data-testid="statusbar" aria-live="polite"'))
+print('[LIVE] EVIDENCE ' + loc('assignment-map/web/src/views/Opportunities.jsx', '<div className="sr" aria-live="polite">{sortMsg}</div>'))
+print('[LIVE] EVIDENCE ' + loc('damon-chat-desk/src/components/ReachBanner.tsx', "aria-live={calm ? 'polite' : 'assertive'}"))
+print('[LIVE] EVIDENCE ' + loc('livesay/src/rules.ts', 'Keep the streamed text out of a live region.'))
+print('[LIVE] EVIDENCE ' + loc('livesay/src/announcer/sink.ts', "node.setAttribute('aria-relevant', 'additions text');"))
+
+# ---------------------------------------------------------------------------
+# 11) 포커스 링(:focus-visible) · skip-to-content · 랜드마크
+# ---------------------------------------------------------------------------
+FOCUS_BY_REPO = {}
+for r in UI_REPOS:
+    files_r = [s for s in UI_FILES if s.startswith(r + '/')]
+    fv = sum(rx_count(s, r':focus-visible') for s in files_r if Path(s).suffix in ('.css', '.html', '.astro', '.tsx'))
+    on = sum(rx_count(s, r'outline\s*:\s*(?:none|0)\b') for s in files_r if Path(s).suffix in ('.css', '.html', '.astro', '.tsx'))
+    FOCUS_BY_REPO[r] = (fv, on)
+    print('[FOCUS] %-28s :focus-visible %2d · outline none/0 %2d' % (r, fv, on))
+FV_REPOS = [r for r in UI_REPOS if FOCUS_BY_REPO[r][0] > 0]
+FV_ZERO = [r for r in UI_REPOS if FOCUS_BY_REPO[r][0] == 0]
+ON_ZERO_FV = [r for r in UI_REPOS if FOCUS_BY_REPO[r][1] > 0 and FOCUS_BY_REPO[r][0] == 0]
+print('[FOCUS] repos with :focus-visible %d/%d · zero %d (%s) · outline 제거+대체 규칙 0 리포 %d (%s)'
+      % (len(FV_REPOS), len(UI_REPOS), len(FV_ZERO), ', '.join(FV_ZERO), len(ON_ZERO_FV), ', '.join(ON_ZERO_FV) or '없음'))
+
+SKIPS = [
+    ('developjik.dev', 'src/layouts/BaseLayout.astro', '<a href="#main" class="sr-only focus:not-sr-only'),
+    ('developjik.dev', 'src/layouts/BaseLayout.astro', '<main id="main" class="min-h-[62vh]">'),
+    ('ksponco-goldentime', 'src/main.tsx', '<a className="skip-link" href="#main">'),
+    ('ksponco-goldentime', 'src/index.css', '.skip-link:focus {'),
+    ('ksponco-goldentime', 'src/main.tsx', '<main id="main" className="page">'),
+]
+SK_OK = True
+for repo, f, needle in SKIPS:
+    rel = '%s/%s' % (repo, f)
+    n = line_of(rel, needle)
+    EVIDENCE.append((rel, needle, n > 0))
+    if n == 0:
+        SK_OK = False
+    print('[SKIP] %-20s %-28s:%-5d %s' % (repo, f.split('/')[-1], n, needle[:70]))
+if not SK_OK:
+    print('[ERROR] skip evidence miss')
+    sys.exit(2)
+SKIP_REPOS = sorted({x[0] for x in SKIPS})
+SKIP_TARGETS_OK = all('id="main"' in read(x[0] + '/' + x[1]) for x in SKIPS if 'BaseLayout' in x[1] or 'main.tsx' in x[1] and '<a' in x[2] or ('main.tsx' in x[1] and '<main' in x[2]))
+MAIN_LANDMARK = []
+for r in UI_REPOS:
+    files_r = [s for s in UI_FILES if s.startswith(r + '/')]
+    has_main = any(("<main" in read(s) or "role=\"main\"" in read(s) or "role: 'main'" in read(s) or "h('main'" in read(s) or "h(\"main\"" in read(s)) for s in files_r if Path(s).suffix in WEB_EXTS)
+    if has_main:
+        MAIN_LANDMARK.append(r)
+print('[SKIP] skip links %d/%d repos — %s · main landmark %d/%d'
+      % (len(SKIP_REPOS), len(UI_REPOS), ', '.join(SKIP_REPOS), len(MAIN_LANDMARK), len(UI_REPOS)))
+NO_MAIN = [r for r in UI_REPOS if r not in MAIN_LANDMARK]
+print('[SKIP] repos without main landmark %d — %s' % (len(NO_MAIN), ', '.join(NO_MAIN) or '없음'))
+print('[SKIP] EVIDENCE ' + loc('damon-agent-core/src/ui.html', '<div id="main">'))
+FV_TOTAL = sum(FOCUS_BY_REPO[r][0] for r in UI_REPOS)
+print('[FOCUS] :focus-visible mentions total %d (EP82 baseline 37) · outline none/0 total %d'
+      % (FV_TOTAL, sum(FOCUS_BY_REPO[r][1] for r in UI_REPOS)))
+print('[FOCUS] EVIDENCE ' + loc('skelekit/apps/oppboard/src/app.css', '.opp-card:focus-visible {'))
+print('[FOCUS] EVIDENCE ' + loc('agent-ball/src/ui/styles.css', '.card:focus-visible {'))
+print('[LIVE] aria-atomic in UI files %d · aria-relevant %d (agent-lounge ChatFeed만)'
+      % (sum(rx_count(s, r'aria-atomic') for s in UI_FILES if Path(s).suffix in WEB_EXTS),
+         sum(rx_count(s, r'aria-relevant') for s in UI_FILES if Path(s).suffix in WEB_EXTS)))
+print('[LIVE] EVIDENCE ' + loc('agent-lounge/web/src/components/ChatFeed.tsx', 'aria-relevant="additions"'))
+print('[SC] ShortcutsHelp key rows %d' % len(re.findall(r"\{ keys: \[", read('assignment-map/web/src/components/ShortcutsHelp.jsx'))))
+print('[SC] EVIDENCE ' + loc('damon-chat-desk/src/components/CommandPalette.tsx', 'setCursor(nextEnabledIndex(results, activeIndex, 1));'))
+print('[SC] EVIDENCE ' + loc('damon-chat-desk/src/components/CommandPalette.tsx', 'disabled={command.disabled}'))
+NO_SKIP = [r for r in UI_REPOS if r not in SKIP_REPOS]
+print('[SKIP] repos without skip link %d — %s' % (len(NO_SKIP), ', '.join(NO_SKIP)))
+
+# ---------------------------------------------------------------------------
+# 12) 판정 후보 — P1/P2/P3 + EVIDENCE·CHECK
+# ---------------------------------------------------------------------------
+print('[VERDICT] 후보(신규) — EP 82·108·109·110 기보고 중복은 따로 센다')
+cand = []
+
+# K01 (P2) damon-agent-core — 클릭 전용 div 3종(세션 행·툴 카드 헤더·미션 행)
+k01_ev = [
+    loc('damon-agent-core/src/ui.html', 'row.className = "sess" + (o.active ? " active" : "");'),
+    loc('damon-agent-core/src/ui.html', 'row.onclick = o.onClick;'),
+    loc('damon-agent-core/src/ui.html', 'head.onclick = () => el.classList.toggle("open");', 1),
+    loc('damon-agent-core/src/ui.html', 'head.onclick = () => el.classList.toggle("open");', 2),
+    loc('damon-agent-core/src/ui.html', 'row.onclick = () => { missions.openRun = run.runId; refreshMissionDetail(run.runId); };'),
+    loc('damon-agent-core/src/ui.html', 'row.className = "sess" + (o.active ? " active" : "");'),
+]
+ui_t = read('damon-agent-core/src/ui.html')
+sess_seg = ui_t[ui_t.find('function makeSessRow'):ui_t.find('async function renameSession')]
+tc_seg = ui_t[ui_t.find('if (!el) {\n    el = document.createElement("div");\n    el.className = "toolcard";'):ui_t.find('if (!el) {\n    el = document.createElement("div");\n    el.className = "toolcard";') + 1200]
+k01 = check('K01 damon-agent-core sess row/tcHead/miRun are click-only divs (no tabindex/role/keydown)',
+            'tabindex' not in sess_seg.lower() and 'keydown' not in sess_seg.lower()
+            and 'tabindex' not in tc_seg.lower() and 'keydown' not in tc_seg.lower()
+            and 'tabindex' not in ui_t[ui_t.find('const row = el("div", "miRun");'):ui_t.find('const row = el("div", "miRun");') + 400].lower()
+            and 'addEventListener("keydown"' not in sess_seg)
+print('[C] K01 P2 damon-agent-core 클릭 전용 div — 세션 행 %s · 툴 카드 헤더 %s·%s · 미션 행 %s'
+      % (k01_ev[1], k01_ev[2], k01_ev[3], k01_ev[4]))
+cand.append(('K01', 'P2', k01))
+
+# K02 (P2) confluence-studio — 잡 목록 행 선택이 클릭 전용 div
+k02_ev = [
+    loc('confluence-studio/src/components/JobsPanel.tsx', 'onClick={() => setSelectedJobId(job.id)}'),
+    loc('confluence-studio/src/components/JobsPanel.tsx', 'className={"job-item" + (selectedJobId === job.id ? " selected" : "")}'),
+]
+jobs_t = read('confluence-studio/src/components/JobsPanel.tsx')
+job_seg = jobs_t[jobs_t.find('className={"job-item"'):jobs_t.find('className={"job-item"') + 400]
+k02 = check('K02 confluence-studio job-item is click-only div', 'tabIndex' not in job_seg and 'onKeyDown' not in job_seg and 'role=' not in job_seg)
+print('[C] K02 P2 confluence-studio 잡 목록 행 선택 — div.job-item 클릭 전용(키보드 대등 없음) — %s · %s'
+      % (k02_ev[0], k02_ev[1]))
+cand.append(('K02', 'P2', k02))
+
+# K03 (P3) confluence-export-desktop — RunHistory tr 펼침 클릭 전용, 리포 전체 keydown 0
+k03_ev = [
+    loc('confluence-export-desktop/ui/src/screens/RunHistory.tsx', 'onClick={() => setExpanded(expanded === run.id ? null : run.id)}'),
+    loc('confluence-export-desktop/ui/src/screens/RunHistory.tsx', 'hover:bg-raised/50 cursor-pointer'),
+]
+cex_handlers = [h for h in HANDLERS if h[0].startswith('confluence-export-desktop/')]
+k03 = check('K03 confluence-export-desktop RunHistory tr click-only & repo keydown 0',
+            len(cex_handlers) == 0 and 'onKeyDown' not in read('confluence-export-desktop/ui/src/screens/RunHistory.tsx'))
+print('[C] K03 P3 confluence-export-desktop 실행 기록 행 펼침 클릭 전용·리포 keydown %d — %s'
+      % (len(cex_handlers), k03_ev[0]))
+cand.append(('K03', 'P3', k03))
+
+# K04 (P3) streamscope — document keydown 대상 가드 없음·←→ preventDefault 없음(스크러버 이중 이동)
+k04_ev = [
+    loc('streamscope/src/ui/panel.ts', "document.addEventListener('keydown', function (e) {"),
+    loc('streamscope/src/ui/panel.ts', "if (e.key === 'ArrowRight') { stop(); setIndex(index + 1); }"),
+    loc('streamscope/src/ui/panel.ts', "else if (e.key === ' ') { e.preventDefault(); play(); }"),
+    loc('streamscope/src/ui/panel.ts', "$('scrub').addEventListener('input', function (e) { stop(); setIndex(Number(e.target.value)); });"),
+    loc('streamscope/src/ui/panel.ts', '<input id="scrub" type="range" min="0" max="0" value="0" />'),
+]
+panel_t = read('streamscope/src/ui/panel.ts')
+k04 = check('K04 streamscope doc keydown has no target guard and no arrow preventDefault',
+            'preventDefault' not in panel_t[panel_t.find("document.addEventListener('keydown', function (e) {"):panel_t.find("document.addEventListener('keydown', function (e) {") + 220]
+            and 'e.target' not in panel_t[panel_t.find("document.addEventListener('keydown', function (e) {"):panel_t.find("document.addEventListener('keydown', function (e) {") + 220])
+print('[C] K04 P3 streamscope 키 핸들러 대상 가드 0·←→ preventDefault 0 — scrub range와 이중 이동, Space가 버튼 활성 무시 — %s' % k04_ev[0])
+cand.append(('K04', 'P3', k04))
+
+# K05 (P3) Escape 분기 IME 가드 — 37줄 중 1
+k05 = check('K05 Escape branches 36 / same-handler IME guard 1', len(ESC_LINES) == 36 and len(ESC_G) == 1)
+print('[C] K05 P3 Escape 분기 %d줄(%d리포) 중 같은 핸들러 IME 가드 %d — 한글 조합 취소 Esc가 팔레트·서랍·모달·편집을 닫는다'
+      % (len(ESC_LINES), len({x[0].split('/')[0] for x in ESC_LINES}), len(ESC_G)))
+cand.append(('K05', 'P3', k05))
+
+# K06 (P3) damon-agent-core #log role=log aria-live=polite가 스트리밍 본문을 감쌈
+k06_ev = [
+    loc('damon-agent-core/src/ui.html', '<div id="log" role="log" aria-live="polite"></div>'),
+    loc('damon-agent-core/src/ui.html', 'streamText += t;'),
+    loc('damon-agent-core/src/ui.html', 'streamBody.replaceChildren(...holder.childNodes);'),
+    loc('damon-agent-core/src/ui.html', 's.node.textContent = reader.prefix(revealCtrl.read(s.start, s.length));', 1),
+    loc('livesay/src/rules.ts', 'Keep the streamed text out of a live region.'),
+]
+k06 = check('K06 damon #log live region wraps streaming body', 'role="log" aria-live="polite"' in ui_t and 'streamBody.replaceChildren' in ui_t and 'streamText += t;' in ui_t)
+print('[C] K06 P3 damon-agent-core #log(role=log aria-live=polite) 안에서 답변 토큰 스트리밍 — %s · %s · 자체 도구 livesay 규칙 %s'
+      % (k06_ev[0], k06_ev[2], k06_ev[4]))
+cand.append(('K06', 'P3', k06))
+
+# K07 (P3) skelekit 라이브 영역 재생성
+k07_ev = [
+    loc('skelekit/apps/oppboard/src/views/board.ts', "return h('div', { class: 'stats-strip', role: 'status', 'aria-live': 'polite' },"),
+    loc('skelekit/apps/oppboard/src/views/board.ts', 'wrapper.replaceChildren(renderContent());'),
+    loc('skelekit/apps/oppboard/src/views/board.ts', 'sections.push(renderStats(allOpps));'),
+]
+bs = read('skelekit/apps/oppboard/src/views/board.ts')
+k07 = check('K07 skelekit stats live region recreated each swap', "role: 'status', 'aria-live': 'polite'" in bs and 'wrapper.replaceChildren(renderContent());' in bs)
+print('[C] K07 P3 skelekit stats-strip 라이브 영역이 swap마다 replaceChildren으로 재생성 — %s · %s' % (k07_ev[0], k07_ev[1]))
+cand.append(('K07', 'P3', k07))
+
+# K08 (P3) confluence-export-desktop 라이브 영역 0 · 진행률 바 role 없음
+k08_ev = [
+    loc('confluence-export-desktop/ui/src/run/RunModal.tsx', '{/* progress bar */}'),
+    loc('confluence-export-desktop/ui/src/run/RunModal.tsx', '<div className="h-2 rounded-full bg-raised overflow-hidden">'),
+]
+rm = read('confluence-export-desktop/ui/src/run/RunModal.tsx')
+k08a = check('K08 confluence-export-desktop zero live regions', sum(LIVE_BY_REPO['confluence-export-desktop'].values()) == 0)
+k08 = check('K08 progress bar div has no role=progressbar', k08a and 'role="progressbar"' not in rm and 'aria-valuenow' not in rm)
+print('[C] K08 P3 confluence-export-desktop 라이브 영역 0곳·RunModal 진행률 바 role=progressbar 없음 — %s' % k08_ev[1])
+cand.append(('K08', 'P3', k08))
+
+# K09 (P3) skip link 2/14
+k09 = check('K09 skip links 2/14 UI repos', len(SKIP_REPOS) == 2 and len(UI_REPOS) == 14)
+print('[C] K09 P3 skip-to-content 링크 2/%d 리포(developjik.dev·ksponco-goldentime) — 나머지 %d곳 없음' % (len(UI_REPOS), len(NO_SKIP)))
+cand.append(('K09', 'P3', k09))
+
+# K10 (P3) damon-chat-desk CommandPalette 포커스 복귀 없음
+k10_ev = [
+    loc('damon-chat-desk/src/App.tsx', 'const closePalette = useCallback(() => setPaletteOpen(false), []);'),
+    loc('damon-chat-desk/src/components/CommandPalette.tsx', 'const timer = setTimeout(() => inputRef.current?.focus(), 0);'),
+    loc('developjik.dev/src/components/CommandPalette.astro', 'if (opener && opener.isConnected) opener.focus();'),
+]
+app_t = read('damon-chat-desk/src/App.tsx')
+k10 = check('K10 desk palette has no focus restore (no opener/activeElement)', 'activeElement' not in app_t and 'activeElement' not in read('damon-chat-desk/src/components/CommandPalette.tsx') and not palette_focus_restore_desk)
+print('[C] K10 P3 damon-chat-desk CommandPalette 닫힘 후 포커스 복귀 없음(열 때만 input 포커스) — %s (대조: developjik.dev %s)' % (k10_ev[0], k10_ev[2]))
+cand.append(('K10', 'P3', k10))
+
+print('[VERDICT] 신규 후보 %d — P1 0 · P2 %d · P3 %d'
+      % (len(cand), sum(1 for c in cand if c[1] == 'P2'), sum(1 for c in cand if c[1] == 'P3')))
+
+# 기보고(중복) — EP 82·108·109·110에서 이미 보고
+print('[DUP] 기보고 중복:')
+print('[DUP] 1. EP82 — IME 가드 없는 Enter 6곳: confluence-studio ChatPanel ' + loc('confluence-studio/src/components/ChatPanel.tsx', 'if (e.key === "Enter" && !e.shiftKey) {')
+      + ' · damon-chat-desk CommandPalette ' + loc('damon-chat-desk/src/components/CommandPalette.tsx', "if (event.key === 'Enter') {")
+      + ' · developjik.dev CommandPalette ' + loc('developjik.dev/src/components/CommandPalette.astro', "} else if (e.key === 'Enter') {")
+      + ' · desk MemoryPanel owner ' + loc('damon-chat-desk/src/components/MemoryPanel.tsx', "if (event.key === 'Enter') {", 1)
+      + ' · damon token ' + loc('damon-agent-core/src/ui.html', '$("token").addEventListener("keydown", e => { if (e.key === "Enter") submitToken(); });')
+      + ' · damon findInput ' + loc('damon-agent-core/src/ui.html', 'if (e.key === "Enter") {'))
+print('[DUP] 2. EP82 — outline 제거 뒤 대체 없는 5곳·confluence-studio :focus-visible 0 ' + loc('confluence-studio/src/styles.css', '.title-input:focus { border-color: var(--accent); outline: none;'))
+print('[DUP] 3. EP82 — spec-studio GraphView role=button 키 핸들러 없음 ' + loc('spec-studio/apps/web/src/components/GraphView.tsx', 'role="button"'))
+print('[DUP] 4. EP109 C01 — damon-chat-desk 전역 Esc와 드롭다운 Esc 겹침(진행 턴 중단) ' + loc('damon-chat-desk/src/App.tsx', 'if (!overlayOpen) desk.stop();'))
+print('[DUP] 5. EP109 C02 — assignment-map BackupPanel 위 ? 도움말 z순서·스크롤 락 누수·배경 단축키 가드 없음 ' + loc('assignment-map/web/src/views/Opportunities.jsx', 'if (help) {'))
+print('[DUP] 6. EP109 C04 — confluence-export-desktop Esc·모달 포커스 0 ' + loc('confluence-export-desktop/ui/src/components/ui.tsx', 'export function Modal({'))
+print('[DUP] 7. EP109 C05 — confluence-studio 모달 Esc 0 ' + loc('confluence-studio/src/components/Modal.tsx', 'aria-modal'))
+print('[DUP] 8. EP109 C10/C11 — developjik.dev 팔레트·ShortcutsHelp·BackupPanel Tab 트랩 없음 ' + loc('assignment-map/web/src/components/ShortcutsHelp.jsx', 'role="dialog"'))
+print('[DUP] 9. EP109 C14 — damon-agent-core 피커 무역할·skills/wt/mi 패널 포커스 없음 ' + loc('damon-agent-core/src/ui.html', 'row.className = "pick-row" + (i === picker.active ? " active" : "");'))
+print('[DUP] 10. EP110 C07 — developjik.dev 팔레트 aria-activedescendant 없음·placeholder만 ' + loc('developjik.dev/src/components/CommandPalette.astro', 'role="combobox"'))
+print('[DUP] 11. EP110 C08 — developjik.dev 글·태그 필터 IME 조합 가드 0 ' + loc('developjik.dev/src/pages/posts/index.astro', "input.addEventListener('input', apply)"))
+print('[DUP] 12. EP110 C13 — developjik.dev #post-count aria-live 없음 ' + loc('developjik.dev/src/pages/posts/index.astro', 'id="post-count"'))
+print('[DUP] 13. EP108 — skelekit 검색창 재렌더 포커스/IME 끊김 ' + loc('skelekit/apps/oppboard/src/views/board.ts', "searchInput.addEventListener('input'"))
+print('[DUP] 14. EP109 — veils click 닫힘(드래그 이탈) 12곳 ' + loc('spec-studio/apps/web/src/components/PublishModal.tsx', '<div className="modal-veil" role="presentation" onClick={onClose}>'))
+
+# 정당 — 좋은 패턴
+print('[OK] 정당 패턴:')
+print('[OK]   - assignment-map: 전역 10단축키를 window keydown 하나로 — 입력(TEXTAREA/SELECT, 체크박스 제외 INPUT) 가드 + Esc 위계(도움말>팝오버>선택>패널>행) + 도움말 표(ShortcutsHelp)')
+print('[OK]   - assignment-map: 체크박스/라디오는 입력 요소지만 타이핑이 아니라고 예외 처리 ' + loc('assignment-map/web/src/views/Opportunities.jsx', "const typing = !!el && (['TEXTAREA', 'SELECT'].includes(el.tagName)"))
+print('[OK]   - assignment-map: Enter가 버튼·링크·패널 위에 있으면 그 요소의 Enter를 살린다(takesEnter/inPane) ' + loc('assignment-map/web/src/views/Opportunities.jsx', 'if (takesEnter(e.target) || takesEnter(focus) || inPane(focus) || inPane(e.target)) return'))
+print('[OK]   - developjik.dev: Cmd/Ctrl+K 팔레트 — isTyping(input·textarea·select·contenteditable) + opener 복귀 + [data-slash-target] 양보 + astro:before-swap cleanup')
+print('[OK]   - damon-agent-core: 컴포저 입력 핸들러 첫 줄 IME 반환 + 피커 Esc stopPropagation + 찾기 Esc stopPropagation + settings Tab 트랩')
+print('[OK]   - damon-agent-core: Cmd/Ctrl+K·F 모두 (metaKey || ctrlKey) — 플랫폼 분기 없음')
+print('[OK]   - damon-chat-desk: Composer Enter IME 가드 · 팔레트 aria-activedescendant + disabled 행 건너뛰기 + aria-modal')
+print('[OK]   - agent-lounge: Composer IME 가드 · ConfirmDialog Tab 트랩+포커스 복귀+위험 확인 취소 초기 포커스 · RoomView e.defaultPrevented 양보 · MessageRow Esc stopPropagation')
+print('[OK]   - agent-lounge ChatFeed: role=log aria-live=polite aria-relevant=additions — 추가된 메시지만 낭독')
+print('[OK]   - cairn: SVG 주제 카드 role=button+tabindex+keydown · dropzone role=button+keydown · ask Cmd/Ctrl+Enter')
+print('[OK]   - skelekit: 카드 tabindex=0 + :focus-visible + ↑↓/Enter/p/"/" 전역 키 · 해시 #/board에서만 활성')
+print('[OK]   - ksponco-goldentime: skip-link + .skip-link:focus + role=status/alert 알림(진행·오류 구분)')
+print('[OK]   - developjik.dev: skip-to-content 본문으로 건너뛰기 + 모바일 메뉴 inert/aria-expanded + Esc 닫기')
+print('[OK]   - Cmd/Ctrl 콤보 %d/%d 이중 모디파이어(metaKey || ctrlKey) + preventDefault %d/%d' % (dual, len(COMBOS), pd_ok, len(COMBOS)))
+
+# 오탐(참고)
+print('[FP] 오탐/제외:')
+print('[FP]   - JSX 비네이티브 onClick %d태그 중 %d 베일·백드롭(EP109 기보고 범주), %d stopPropagation 전용 — 키보드 클릭 대상 아님'
+      % (len(JSX_ONCLICK), JC['veil'], JC['stopOnly']))
+print('[FP]   - livesay·agent-eye·proofshot·agent-ui-guard: a11y 검사 도구 코드(aria-live/role=button를 검사 대상으로 다룸 — UI 아님)')
+print('[FP]   - notify-action-hub 정적 문서 15 · Classy 레거시 페이지 3장 · damon-agent-core/sites 랜딩 데모 · agent-lounge/public/app/assets 빌드 번들')
+print('[FP]   - streamscope div.row 클릭 = 전역 ←→와 대등 · assignment-map tr onClick = j/k+Enter와 대등 · skelekit/cairn 카드 = tabindex+키보드 보유(오탐 아님·정당)')
+
+# ---------------------------------------------------------------------------
+# 13) 집계·검증
+# ---------------------------------------------------------------------------
+ev_ok = sum(1 for _, _, ok in EVIDENCE if ok)
+ev_all = len(EVIDENCE)
+ch_ok = sum(1 for _, ok in CHECKS if ok)
+print('[TOTAL] [EVIDENCE] %d/%d · [CHECK] %d/%d' % (ev_ok, ev_all, ch_ok, len(CHECKS)))
+for label, ok in CHECKS:
+    print('[CHECK] %s — %s' % ('PASS' if ok else 'FAIL', label))
+if ev_ok != ev_all or ch_ok != len(CHECKS):
+    print('[ERROR] evidence/check failure')
+    sys.exit(3)
+print('[TOTAL] files %d · UI files %d · UI repos %d · handler sites %d · shortcut rows %d · combos %d · escape branches %d · evidence %d · checks %d'
+      % (len(FILES), len(UI_FILES), len(UI_REPOS), len(HANDLERS), len(SHORTCUTS), len(COMBOS), len(ESC_LINES), ev_all, len(CHECKS)))
+print('[TOTAL] candidate tags: %s' % ', '.join(CANDIDATE_TAGS))
+digest = hashlib.sha256()
+for k, v in sorted(LT.items()):
+    digest.update(('%s=%d;' % (k, v)).encode())
+digest.update(str(len(HANDLERS)).encode())
+digest.update(str(len(ESC_LINES)).encode())
+digest.update(str(len(CLICKABLE)).encode())
+print('[TOTAL] digest %s' % digest.hexdigest())
+```
+
+## 3. 키보드 레이어 지도 — UI 앱 14곳, UI 소스 519파일 112,620줄, 핸들러 53자리
+
+키보드 레이어의 모집단은 인터랙티브 UI 앱 **14곳**의 UI 소스 **519파일 112,620줄(4,222,351B)** 입니다. 가장 큰 리포는 `spec-studio`(103파일 24,203줄) · `damon-chat-desk`(53파일 17,946줄) · `agent-lounge`(55파일 15,073줄)이고, 가장 작은 리포는 `cairn`(3파일 2,386줄 — 서버 내장 웹 UI) · `damon-agent-core`(7파일 8,947줄 — `ui.html` 한 파일이 8,000줄 가까이)입니다.
+
+| 리포 | 파일 | 줄 | 바이트 |
+| --- | ---: | ---: | ---: |
+| `agent-ball` | 29 | 5,353 | 171,253 |
+| `agent-lounge` | 55 | 15,073 | 672,318 |
+| `assignment-map` | 76 | 8,223 | 435,298 |
+| `ballroom` | 30 | 7,512 | 272,886 |
+| `cairn` | 3 | 2,386 | 112,001 |
+| `confluence-export-desktop` | 21 | 2,978 | 110,109 |
+| `confluence-studio` | 17 | 3,557 | 141,544 |
+| `damon-agent-core` | 7 | 8,947 | 375,294 |
+| `damon-chat-desk` | 53 | 17,946 | 580,322 |
+| `developjik.dev` | 31 | 4,272 | 147,080 |
+| `ksponco-goldentime` | 33 | 3,836 | 126,272 |
+| `skelekit` | 37 | 4,408 | 128,438 |
+| `spec-studio` | 103 | 24,203 | 789,493 |
+| `streamscope` | 24 | 3,926 | 160,043 |
+
+**핸들러는 53자리 / 33파일 / 11리포.** `document`·`window` 전역 리스너가 **27**자리, 요소(입력·패널·드롭존)가 **12**, JSX `onKeyDown`이 **14**입니다. 이벤트 종류는 `keydown` 53 · `keyup` **0** · `keypress` **0** — 키를 뗄 때 반응하는 곳이 하나도 없고, 모두 누를 때(`keydown`) 처리합니다. 핸들러를 가진 리포는 14곳 중 **11곳**이고, 0곳은 **`ballroom` · `confluence-export-desktop` · `ksponco-goldentime`** 3개입니다. `ksponco-goldentime`은 네이티브 버튼·링크와 `role="status"` 알림만으로 동작해 키보드 핸들러가 없어도 무방하지만, `ballroom`과 `confluence-export-desktop`은 클릭 전용 요소가 남아 결함(K03)이 됩니다. 리포별 분포는 `damon-agent-core` 9자리(한 파일) · `cairn` 4 · `spec-studio` 5파일 5자리(정의 참조 제외) · `damon-chat-desk` 7파일 9자리 · `developjik.dev` 3파일 5자리 · `skelekit` 3파일 6자리 · `agent-lounge` 6파일 7자리 · `assignment-map` 4파일 4자리 순입니다.
+
+| 파일 | 핸들러 자리 |
+| --- | --- |
+| `agent-ball/src/ui/App.tsx` | 1 — global:40 |
+| `agent-lounge/web/src/components/Composer.tsx` | 1 — jsx:386 |
+| `agent-lounge/web/src/components/ConfirmDialog.tsx` | 1 — global:80 |
+| `agent-lounge/web/src/components/MessageRow.tsx` | 1 — jsx:105 |
+| `agent-lounge/web/src/components/RoomPanel.tsx` | 1 — jsx:397 |
+| `agent-lounge/web/src/components/RoomView.tsx` | 1 — global:60 |
+| `agent-lounge/web/src/components/RoomsView.tsx` | 1 — jsx:91 |
+| `assignment-map/web/src/App.jsx` | 1 — global:56 |
+| `assignment-map/web/src/components/BackupPanel.jsx` | 1 — global:28 |
+| `assignment-map/web/src/components/StrategyCopy.jsx` | 1 — global:25 |
+| `assignment-map/web/src/views/Opportunities.jsx` | 1 — global:476 |
+| `cairn/crates/cairn-server/web/app.js` | 4 — element:475, global:1552, element:1560, element:1588 |
+| `confluence-studio/src/components/ChatPanel.tsx` | 1 — jsx:451 |
+| `damon-agent-core/src/ui.html` | 9 — element:3908, element:4454, element:4472, global:4554, global:4614, global:4647, element:5307, global:5422, element:5640 |
+| `damon-chat-desk/src/App.tsx` | 1 — global:159 |
+| `damon-chat-desk/src/components/CommandPalette.tsx` | 2 — global:51, jsx:121 |
+| `damon-chat-desk/src/components/Composer.tsx` | 1 — jsx:104 |
+| `damon-chat-desk/src/components/ConnectPanel.tsx` | 1 — global:44 |
+| `damon-chat-desk/src/components/MemoryPanel.tsx` | 3 — jsx:78, jsx:244, jsx:335 |
+| `damon-chat-desk/src/components/RoutePicker.tsx` | 1 — global:29 |
+| `damon-chat-desk/src/components/SessionList.tsx` | 2 — global:75, jsx:203 |
+| `developjik.dev/src/components/CommandPalette.astro` | 2 — element:182, global:214 |
+| `developjik.dev/src/layouts/BaseLayout.astro` | 1 — global:105 |
+| `developjik.dev/src/pages/posts/index.astro` | 2 — element:109, global:137 |
+| `skelekit/apps/grave-dash/src/game.ts` | 1 — global:198 |
+| `skelekit/apps/grave-dash/src/main.ts` | 3 — element:46, global:67, global:143 |
+| `skelekit/apps/oppboard/src/views/board.ts` | 2 — element:146, global:427 |
+| `spec-studio/apps/web/src/components/DocPanel.tsx` | 1 — jsx:629 |
+| `spec-studio/apps/web/src/components/FigmaBar.tsx` | 1 — jsx:50 |
+| `spec-studio/apps/web/src/components/OutputModal.tsx` | 1 — global:88 |
+| `spec-studio/apps/web/src/components/PinComposer.tsx` | 1 — jsx:57 |
+| `spec-studio/apps/web/src/components/PublishModal.tsx` | 1 — global:111 |
+| `streamscope/src/ui/panel.ts` | 1 — global:384 |
+
+- **한 파일에 키보드를 몰아넣은 곳이 두 곳.** `damon-agent-core/src/ui.html`은 9자리(설정 탭 트랩·steer·토큰·skills/worktrees/missions Esc 3·컴포저 피커·전역 K/F/Esc·찾기)를 한 파일에서 다루고, `damon-chat-desk`는 React 컴포넌트 7파일에 핸들러를 나눠 둡니다. 전자는 한곳에서 위계를 관리하기 쉬운 대신 한 핸들러의 실수가 파일 전체(9자리)에 번지고, 후자는 전역 `App.tsx`(1자리)와 각 오버레이의 Esc 핸들러(8자리)가 겹칠 때 누가 이벤트를 소비하는지가 관건입니다(그 겹침은 EP 109 C01 기보고).
+- **`onKeyDown` 14자리는 대부분 입력·오버레이 요소.** `agent-lounge Composer` · `RoomPanel` · `RoomsView` · `MessageRow`, `damon-chat-desk Composer` · `MemoryPanel` 3 · `SessionList` · `CommandPalette`, `spec-studio PinComposer` · `FigmaBar` · `DocPanel`, `confluence-studio ChatPanel`이 전부입니다. 전역 리스너와 달리 입력 필드에만 붙어 있어, 전역 핸들러처럼 "타이핑 중인지"를 따로 검사할 필요가 없다는 점은 장점입니다.
+- **숨은 키보드 기능은 없다.** `keyup`·`keypress`가 0이라 길게 누르기(auto-repeat)·조합 키 해제 시점에 반응하는 기능은 없고, 게임 `skelekit/apps/grave-dash`도 `keydown`만 씁니다.
+
+## 4. 단축키 카탈로그 30행 — 전역 17 · 요소 13, `assignment-map`이 가장 촘촘하다
+
+손 확정 인벤토리 **30행**입니다. 스코프가 `document`/`window`인 전역 핸들러가 **17행**, 요소·입력 핸들러가 **13행**입니다. 가드(`full` = input·textarea·select·contenteditable 전부, `partial` = 일부만, `ime-first` = 핸들러 첫 줄에서 IME 반환, `none` = 입력 대상 무관, `n/a` = Esc·요소 전용)는 `full` 3 · `partial` 3 · `ime-first` 2 · `none` 12 · `n/a` 10입니다(전역 17행만 보면 `full` 3 · `partial` 3 · `none` 5 · `n/a` 6).
+
+| ID | 리포 | 파일:줄 | 스코프 | 가드 | preventDefault | 키 | 비고 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| S01 | `assignment-map` | `App.jsx:51` | window | partial | some | / · Esc | q 포커스(/)·검색어 비움(Esc) |
+| S02 | `assignment-map` | `Opportunities.jsx:428` | window | full | some | ? · j/k · ↑↓ · Enter · s · x · f · o · Esc | 10단축키+Esc 위계(도움말>팝오버>선택>패널>행) |
+| S03 | `developjik.dev` | `CommandPalette.astro:219` | document | full | all | Cmd/Ctrl+K · / · Esc | isTyping(input·textarea·select·contenteditable)+data-slash-target 양보 |
+| S04 | `developjik.dev` | `BaseLayout.astro:106` | document | n/a | none | Esc | 모바일 메뉴 닫기(inert·aria-expanded와 짝) |
+| S05 | `developjik.dev` | `index.astro:140` | document | full | all | / | 글 필터 입력 포커스 |
+| S06 | `damon-agent-core` | `ui.html:5423` | document | none | all | Cmd/Ctrl+K · Cmd/Ctrl+F · Esc | K→검색 포커스 · F→앱 내 찾기(브라우저 찾기 가로채기) · Esc→찾기/서랍/설정 |
+| S07 | `damon-agent-core` | `ui.html:4555` | document | n/a | none | Esc | skills 패널 전용 Esc |
+| S08 | `damon-agent-core` | `ui.html:4615` | document | n/a | none | Esc | worktrees 패널 전용 Esc |
+| S09 | `damon-agent-core` | `ui.html:4648` | document | n/a | none | Esc | missions 패널 전용 Esc |
+| S10 | `damon-agent-core` | `ui.html:5307` | textarea | ime-first | all | ↑↓ · Tab · Enter · Esc (피커·히스토리·고스트) | isComposing/229 먼저 반환 · 피커 Esc stopPropagation |
+| S11 | `damon-agent-core` | `ui.html:5640` | input | none | all | Enter · Shift+Enter · Esc | 찾기 이동·닫기(Esc stopPropagation) |
+| S12 | `damon-chat-desk` | `App.tsx:133` | document | none | all | Cmd/Ctrl+K · Cmd/Ctrl+I · Esc | K→팔레트 · I→인스펙터 · Esc→상위 오버레이/턴 중단 |
+| S13 | `damon-chat-desk` | `CommandPalette.tsx:70` | input | none | all | ↑↓ · Enter · Esc | disabled 행 건너뛰기(nextEnabledIndex)·aria-activedescendant |
+| S14 | `skelekit` | `board.ts:350` | document | partial | all | / · ↑↓ · p · Enter | inSearch(검색 입력 id)만 제외 · 해시 #/board에서만 활성 |
+| S15 | `skelekit` | `board.ts:146` | input | none | none | Esc | 검색어 비우기+blur |
+| S16 | `agent-ball` | `App.tsx:35` | window | partial | all | / · Esc | typing=INPUT/contenteditable · Esc 선택 해제 |
+| S17 | `streamscope` | `panel.ts:384` | document | none | some | ← → · Space | 대상 가드 없음 · ←→ preventDefault 없음 |
+| S18 | `cairn` | `app.js:1589` | input | none | all | Cmd/Ctrl+Enter | ask-input 제출 |
+| S19 | `cairn` | `app.js:1560` | element | n/a | all | Enter · Space | role=button dropzone |
+| S20 | `cairn` | `app.js:475` | element | n/a | all | Enter · Space | SVG 주제 카드 role=button |
+| S21 | `agent-lounge` | `Composer.tsx:262` | textarea | ime-first | all | ↑↓ · Enter/Tab · Esc · Enter(전송) | @멘션 피커 + Enter 전송 IME 가드 |
+| S22 | `agent-lounge` | `ConfirmDialog.tsx:63` | document | n/a | all | Esc · Tab | Tab 트랩+포커스 복귀 · 위험 확인은 취소 버튼에 초기 포커스 |
+| S23 | `agent-lounge` | `RoomView.tsx:56` | document | n/a | none | Esc | e.defaultPrevented·.dialog-backdrop 확인 후 양보 |
+| S24 | `spec-studio` | `PinComposer.tsx:39` | form | none | some | Esc · Cmd/Ctrl+Enter | Esc stopPropagation |
+| S25 | `spec-studio` | `FigmaBar.tsx:51` | input | none | none | Enter · Esc | IME 가드 없음 |
+| S26 | `spec-studio` | `PublishModal.tsx:109` | window | n/a | none | Esc | 모달 Esc |
+| S27 | `confluence-studio` | `ChatPanel.tsx:452` | textarea | none | none | Enter | IME 가드 없음(EP 82 기보고) |
+| S28 | `damon-chat-desk` | `MemoryPanel.tsx:79` | textarea | none | all | Cmd/Ctrl+Enter · Esc | 메모 편집 저장 |
+| S29 | `damon-chat-desk` | `MemoryPanel.tsx:336` | textarea | none | all | Cmd/Ctrl+Enter · Esc | 메모 작성 저장 |
+| S30 | `skelekit` | `game.ts:198` | document | n/a | all | Space · ↑ · ← → (게임) | 게임 캔버스 키보드 |
+
+- **가장 촘촘한 단축키 체계는 `assignment-map`(S02).** `window` keydown 하나로 `?`(도움말)·`/`+Shift(도움말)·`j`/`k`/`↓`/`↑`(행 이동)·`Enter`(상세 열기)·`s`(관심)·`x`(다중 선택)·`f`(필터 팝오버)·`o`(원문 열기)·`Esc`(닫기 위계) 열 개를 처리하고, 별도 `ShortcutsHelp` 모달에 **10행** 단축키 표를 둡니다(`ShortcutsHelp.jsx:5` 첫 행). 이 핸들러의 입력 가드(`Opportunities.jsx:410`)는 `TEXTAREA`·`SELECT`, 그리고 `checkbox`·`radio`를 제외한 `INPUT`을 타이핑으로 봅니다 — **체크박스는 입력 요소지만 글자를 치는 자리가 아니므로 단축키를 막지 않는다**는 주석(`:409`)이 붙어 있습니다. `Enter`는 `takesEnter`·`inPane`으로 버튼·링크·상세 패널 위에 포커스가 있으면 그 요소의 Enter를 살립니다(`:445`). `Esc` 위계는 도움말 → 필터 팝오버 → 입력 blur → 선택 해제 → 패널 닫기 → 행 닫기 순입니다(`:414-427`).
+- **`skelekit`은 문서 최상위 keydown 하나로 카드 보드를 조작합니다(S14).** `/`(검색 포커스) · `↑↓`(카드 이동) · `p`(관심 토글) · `Enter`(원문 새 탭)이고, 해시가 `#/board`·빈 값일 때만 활성해 다른 화면에서는 죽습니다(`board.ts:350-362`). 가드는 `target.id === 'opp-search'`(검색 입력 id)만 제외하는 부분 가드인데, 보드 화면에 다른 입력이 없어 오판정은 아닙니다.
+- **`agent-ball`은 최소주의(S16).** `/`(검색 포커스)와 `Esc`(선택 해제) 둘뿐이고, 타이핑은 `INPUT`·`contenteditable`만 봅니다(앱에 `TEXTAREA`·`SELECT`가 없음).
+- **`streamscope`은 유일하게 대상 가드가 없는 핸들러(S17).** 패널 전체에 `←`·`→`(프레임 이동)·`Space`(재생/일시정지)를 겁니다 — `<input id="scrub" type="range">`나 `<button>`·`<select>`에 포커스가 있어도 그대로 가로챕니다(K04).
+- **게임 `grave-dash`(S30)는 키보드가 곧 조작계.** `Space`·`↑`로 시작, 게임 중 `Space`·`↑`·`←`·`→`. `preventDefault`로 스크롤을 막고 `blur`에서 일시정지합니다.
+- **Esc 전용 핸들러가 10행.** `damon-agent-core` 패널 3종(S07~S09), `assignment-map` BackupPanel·StrategyCopy, `skelekit` 검색 Esc, `spec-studio` 모달 2종, `agent-lounge` ConfirmDialog·RoomView, `developjik.dev` 모바일 메뉴가 각자 Esc를 닫이에 씁니다. 이 중 `agent-lounge RoomView`(S23)는 `e.defaultPrevented`와 `.dialog-backdrop` 존재를 확인해 확인 대화상자에 양보하고, `MessageRow` 메뉴는 Esc에서 `preventDefault`+`stopPropagation`을 부릅니다 — 겹침을 설계로 푼 드문 예입니다(EP 109 J 정당).
+
+## 5. Cmd/Ctrl 크로스 플랫폼 — 콤보 10/10 `metaKey || ctrlKey`, `preventDefault` 10/10
+
+`metaKey`/`ctrlKey`를 쓰는 콤보는 **10곳 / 5리포**입니다. 키별로는 `Cmd/Ctrl+K` **3**(블로그 팔레트·데스크 팔레트·damon 세션 검색) · `Cmd/Ctrl+I` **1**(데스크 인스펙터) · `Cmd/Ctrl+F` **1**(damon 앱 내 찾기) · `Cmd/Ctrl+Enter` **5**(cairn Ask·desk 메모리 2·spec-studio 핀·문단)입니다.
+
+| ID | 리포 | 파일:줄 | 콤보 | dual(meta\|\|ctrl) | preventDefault | 동작 |
+| --- | --- | --- | --- | --- | --- | --- |
+| C01 | `developjik.dev` | `CommandPalette.astro:219` | `Cmd/Ctrl+K` | Y | Y | 블로그 팔레트 토글 |
+| C02 | `damon-chat-desk` | `App.tsx:133` | `Cmd/Ctrl+K` | Y | Y | 데스크 팔레트 토글 |
+| C03 | `damon-chat-desk` | `App.tsx:142` | `Cmd/Ctrl+I` | Y | Y | 인스펙터 토글 |
+| C04 | `damon-agent-core` | `ui.html:5423` | `Cmd/Ctrl+K` | Y | Y | 세션 검색 포커스 |
+| C05 | `damon-agent-core` | `ui.html:5427` | `Cmd/Ctrl+F` | Y | Y | 앱 내 찾기 열기 |
+| C06 | `cairn` | `app.js:1589` | `Cmd/Ctrl+Enter` | Y | Y | Ask 제출 |
+| C07 | `damon-chat-desk` | `MemoryPanel.tsx:79` | `Cmd/Ctrl+Enter` | Y | Y | 메모 편집 저장 |
+| C08 | `damon-chat-desk` | `MemoryPanel.tsx:336` | `Cmd/Ctrl+Enter` | Y | Y | 메모 작성 저장 |
+| C09 | `spec-studio` | `PinComposer.tsx:43` | `Cmd/Ctrl+Enter` | Y | Y | 핀 저장 |
+| C10 | `spec-studio` | `DocPanel.tsx:630` | `Cmd/Ctrl+Enter` | Y | Y | 문단 커밋 |
+
+- **이중 모디파이어 10/10.** 10곳 모두 `(e.metaKey || e.ctrlKey)` 형태로 macOS의 ⌘와 Windows/Linux의 Ctrl을 함께 받습니다. `navigator.platform`·`userAgent`로 플랫폼을 가르는 코드는 UI 파일 전체에 **0**입니다 — 안내 문구의 `⌘K`(`damon-chat-desk CommandPalette.tsx:102`)·`⌘↵`(`MemoryPanel.tsx:93`)는 표시용일 뿐 동작은 둘 다 받습니다.
+- **`preventDefault` 10/10.** `Cmd/Ctrl+K`는 Chrome·Edge에서 주소창 검색(`Ctrl+K`)에 배정돼 있고, `Cmd/Ctrl+F`는 브라우저 페이지 찾기입니다. 이 10곳은 전부 `preventDefault()`를 먼저 불러 브라우저 기본 동작을 막습니다. `damon-agent-core`의 `Cmd/Ctrl+F`(C05)는 브라우저 찾기를 **앱 내 찾기 바**로 바꿔치기하는데, 찾기 바가 `Esc`를 `stopPropagation`으로 소비해(`ui.html:5640-5645`) 서랍까지 닫히지 않게 했습니다 — 의도된 가로채기로 정당합니다.
+- **모디파이어를 가드로도 씁니다.** `damon-agent-core` 컴포저의 `↑↓` 히스토리 이동은 `!e.metaKey && !e.ctrlKey && !e.altKey`일 때만(`:5340`), `developjik.dev` 팔레트의 `/`는 `!e.metaKey && !e.ctrlKey && !e.altKey`일 때만(`CommandPalette.astro:224`), 글 목록 `/`는 `e.metaKey || e.ctrlKey || e.altKey`면 반환합니다(`posts/index.astro:140`). `metaKey|ctrlKey`를 언급하는 줄 13개 = 콤보 10 + 가드 3입니다.
+- **`Cmd/Ctrl+I` 1곳은 브라우저 충돌 없음.** Chrome·Safari·Firefox에서 페이지 기본 단축키가 아니어서 `preventDefault`가 막는 것은 기본 동작 없는 키입니다. 대신 인스펙터 토글은 모달이 아니어서 `overlayOpen`에 들어가지 않습니다(EP 109 C01 영역).
+
+## 6. 슬래시와 입력 중 가드 — `/` 5곳, 완전 가드 2 · 부분 3
+
+`/`로 검색 입력에 포커스를 보내는 단축키는 **5곳 / 4리포**입니다. 가드를 네 요소(input·textarea·select·contenteditable) 전부로 한 곳은 **2**(`developjik.dev` 팔레트·글 목록), 좁은 가드가 **3**입니다.
+
+| ID | 리포 | 파일:줄 | 가드 | 비고 |
+| --- | --- | --- | --- | --- |
+| L01 | `assignment-map` | `App.jsx:51` | partial | INPUT·TEXTAREA만 확인(SELECT·contenteditable 미확인) |
+| L02 | `agent-ball` | `App.tsx:35` | partial | INPUT·contenteditable만 확인 |
+| L03 | `skelekit` | `board.ts:364` | partial | 검색 입력 id만 확인 |
+| L04 | `developjik.dev` | `CommandPalette.astro:224` | full | isTyping + [data-slash-target] 양보 |
+| L05 | `developjik.dev` | `index.astro:140` | full | input·textarea·select·contenteditable 제외 |
+
+- **완전 가드는 `developjik.dev` 둘뿐.** 팔레트는 `isTyping(e.target) || isTyping(document.activeElement)`로 `input`·`textarea`·`select`·`isContentEditable`을 모두 봅니다(`CommandPalette.astro:218`). 같은 페이지의 글 필터(`posts/index.astro:137-146`)도 `input`·`textarea`·`select`·`isContentEditable`을 똑같이 검사하고, `data-slash-target` 속성이 있으면 팔레트가 양보합니다(`CommandPalette.astro:226`). 그래서 `/posts`에서 `/`를 누르면 **팔레트가 아니라 글 필터에** 포커스가 갑니다.
+- **부분 가드 3곳은 앱 맥락상 안전.** `assignment-map`은 `INPUT`·`TEXTAREA`만 봅니다(`App.jsx:51`) — 이 앱에는 `contenteditable`이 없고 단축키 핸들러(S02)는 `SELECT`까지 봅니다. `agent-ball`은 `INPUT`·`isContentEditable`만(`App.tsx:34`), `skelekit`은 검색 입력 id만(`board.ts:361`) 봅니다. 셋 다 해당 앱에 다른 입력 형태가 없어 실측상 오작동 자리는 없지만, 공용 패턴으로 복사하면 다른 앱에서 새기 쉬운 가드입니다.
+- **`preventDefault`는 5/5.** Firefox의 Quick Find(`/`)까지 막습니다. `skelekit`의 검색 Esc(S15)는 `preventDefault` 없이 검색어를 비우고 `blur()`합니다 — Esc 기본 동작이 없어 문제없습니다.
+
+## 7. 명령 팔레트·피커 3종 — 포커스 복귀는 `developjik.dev`만, `aria-activedescendant`는 `damon-chat-desk`만
+
+명령 팔레트·피커는 **3종 + 찾기 바**입니다. `developjik.dev` 블로그 팔레트(Pagefind 검색) · `damon-chat-desk` 커맨드 팔레트(명령·세션·라우트) · `damon-agent-core` 입력 피커(슬래시·`@`·`!`)와 찾기 바(`Cmd/Ctrl+F`)입니다.
+
+| 표면 | 열기 | 닫기 | 포커스 복귀 | Tab 트랩 | `aria-activedescendant` | 목록 역할 | IME Enter 가드 | 결과 없음 문구 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `developjik.dev` 팔레트 (`CommandPalette.astro`) | `Cmd/Ctrl+K` · `/` | `Esc` · 베일 | **Y**(`:73` `opener.focus()`) | N(EP 109 C10) | N(EP 110 C07) | `combobox`+`listbox` | N(EP 82) | Y `결과 없음: q` |
+| `damon-chat-desk` 팔레트 (`CommandPalette.tsx`) | `Cmd/Ctrl+K` | `Esc`(입력 `:86`+문서 `:49`) | **N** | N | **Y**(`:116`) | `combobox`+`listbox` | N(EP 82) | Y `일치하는 명령이 없습니다` |
+| `damon-agent-core` 피커 (`ui.html`) | 슬래시·`@`·`!` 입력 시 자동 | `Esc`(`:5315` stopPropagation) | 입력 유지(n/a) | n/a | N(EP 109 C14) | 무역할(EP 109 C14) | **Y**(`:5311` 먼저 반환) | Y `no matching commands` |
+| `damon-agent-core` 찾기 바 (`ui.html`) | `Cmd/Ctrl+F`(`:5427`) | `Esc`(`:5640` stopPropagation) | 입력 유지(n/a) | n/a | n/a | 입력+카운트 | n/a | Y(찾기 없음) |
+
+- **포커스 복귀는 `developjik.dev`만 한다.** 팔레트를 열기 전 `opener = document.activeElement`를 저장하고 닫을 때 `if (opener && opener.isConnected) opener.focus()`로 되돌립니다(`CommandPalette.astro:60`·`:73`). `damon-chat-desk`는 열 때 `inputRef.current?.focus()`만 하고(`CommandPalette.tsx:40`) 닫을 때의 복귀 코드가 없습니다 — `App.tsx`·`CommandPalette.tsx` 어디에도 `opener`·`activeElement`가 없어, Esc로 닫으면 포커스가 `body`로 떨어집니다(K10, P3).
+- **활성 항목 표시는 서로 반대 방향으로 빠져 있습니다.** `damon-chat-desk`는 `aria-activedescendant`와 `id` 부여, disabled 행 건너뛰기(`nextEnabledIndex`, `CommandPalette.tsx:73`·`:146`)까지 갖췄고, `developjik.dev`는 `data-active`·`aria-selected`만 바꾸고 입력에 `aria-activedescendant`가 없습니다(EP 110 C07 기보고). `damon-agent-core` 피커는 키보드(↑↓·Tab·Enter)와 IME 가드는 정확하지만 목록 행이 `div.pick-row`(`ui.html:4233`) 무역할입니다(EP 109 C14 기보고).
+- **닫기 계약은 문서·입력 두 겹.** `damon-chat-desk` 팔레트는 입력 `onKeyDown`에서 `Escape`를 `preventDefault+stopPropagation`하고(`:86-90`), 입력 밖으로 포커스가 간 경우를 위해 `document`에 Esc 리스너를 따로 답니다(`:47-52`). `developjik.dev` 팔레트는 문서 리스너 하나(`:222`)로 Esc를 처리합니다 — 입력 조합 취소 Esc가 그대로 팔레트를 닫는 경로(K05)입니다.
+- **열기·닫기 토글은 둘 다 `Cmd/Ctrl+K`.** `developjik.dev`는 열려 있으면 닫고, `damon-chat-desk`는 `connectOpen || launcherOpen`이면 팔레트를 열지 않아 `aria-modal` 다이얼로그 두 개가 겹치지 않게 막습니다(`App.tsx:138`). 좋은 중첩 가드입니다.
+
+## 8. 한글 IME — Enter 12곳 중 가드 5 · 무가드 7, Escape 36줄 중 가드 1
+
+IME 가드 토큰(`isComposing`·`keyCode === 229`·`compositionstart`·`compositionend`)은 **7줄 / 4파일 / 3리포**에만 있습니다 — `agent-lounge Composer.tsx:262` · `RoomPanel.tsx:399`, `damon-agent-core ui.html:4456` · `:5311` · `:5350` · `:5351`, `damon-chat-desk Composer.tsx:105`입니다. `damon-agent-core`는 `compositionstart/end`로 `composing` 플래그까지 관리합니다(`ui.html:5350-5351`).
+
+**Enter — 가드 5/12(41.7%).** 텍스트 입력의 맨-Enter(모디파이어 없는) 핸들러 12곳을 세면 가드 5, 무가드 7입니다.
+
+| ID | 리포 | 파일:줄 | IME 가드 | 자리 |
+| --- | --- | --- | --- | --- |
+| E01 | `agent-lounge` | `Composer.tsx:286` | Y | 채팅 전송 |
+| E02 | `agent-lounge` | `RoomPanel.tsx:399` | Y | 방 이름 저장 |
+| E03 | `damon-agent-core` | `ui.html:4456` | Y | steer 전송 |
+| E04 | `damon-agent-core` | `ui.html:5334` | Y | 컴포저 전송(핸들러 첫 줄 isComposing/229 반환) |
+| E05 | `damon-chat-desk` | `Composer.tsx:105` | Y | 채팅 전송 |
+| E06 | `confluence-studio` | `ChatPanel.tsx:452` | N | 채팅 전송 |
+| E07 | `damon-chat-desk` | `CommandPalette.tsx:81` | N | 팔레트 명령 실행 |
+| E08 | `developjik.dev` | `CommandPalette.astro:189` | N | 팔레트 결과 열기 |
+| E09 | `damon-chat-desk` | `MemoryPanel.tsx:245` | N | owner 입력 커밋 |
+| E10 | `damon-agent-core` | `ui.html:4472` | N | 토큰 제출 |
+| E11 | `damon-agent-core` | `ui.html:5641` | N | 찾기 다음 결과 |
+| E12 | `spec-studio` | `FigmaBar.tsx:51` | N | Figma URL 저장 |
+
+- **가드 5곳**은 `agent-lounge` 채팅·방 이름, `damon-agent-core` steer·컴포저, `damon-chat-desk` 채팅입니다. `damon-agent-core` 컴포저(`ui.html:5334`)는 핸들러 첫 줄 `if (e.isComposing || e.keyCode === 229) return;`(`:5311`)로 Enter·Tab·Esc·↑↓를 전부 조합 중에는 넘기지 않습니다.
+- **무가드 7곳 중 6곳은 EP 82 기보고**(`confluence-studio ChatPanel`·두 팔레트·`MemoryPanel` owner·damon 토큰·찾기 입력)이고, **신규는 `spec-studio FigmaBar.tsx:51` 1곳**입니다(URL 입력이라 한글 빈도는 낮지만 같은 규칙 위반). EP 82가 센 5곳과 같은 자리라 신규 후보로 따로 세지 않고 기보고에 합쳤습니다.
+
+**Escape — 가드 1/36(2.8%).** `'Escape'` 분기는 **36줄 / 26파일 / 9리포**입니다(`agent-lounge` 5 · `assignment-map` 5 · `damon-chat-desk` 9 · `damon-agent-core` 7 · `spec-studio` 4 · `developjik.dev` 3 · `agent-ball`·`cairn`·`skelekit` 각 1). 같은 핸들러 안(위 8줄)에 IME 가드가 있는 분기는 **1줄** — `damon-agent-core` 피커 Esc(`ui.html:5315`, 같은 핸들러 첫 줄 `:5311`이 IME 반환)뿐입니다.
+
+- **왜 이게 문제인가.** macOS Chrome/Safari에서 한글을 조합하는 중에 Esc를 누르면 조합이 취소되며 `keydown` 이벤트가 `key: "Escape"`, `isComposing: true`로 먼저 도착합니다. 같은 이벤트가 문서까지 버블되므로 — ① `developjik.dev` 팔레트 입력에서 한글을 치다 조합 취소로 Esc를 누르면 팔레트가 통째로 닫히고(`CommandPalette.astro:222`), ② `damon-chat-desk` 팔레트는 입력 Esc(`CommandPalette.tsx:86`)와 문서 Esc(`:49`) 둘 다 그대로 닫으며, ③ `damon-agent-core` 설정 서랍 안 입력이나 `skills`/`worktrees`/`missions` 패널 입력에서 Esc를 누르면 `closeDrawer(); closeSettings();`(`ui.html:5435`)가 서랍을 닫습니다. ④ `developjik.dev` 글 필터는 조합 취소 Esc에 검색어를 비우고 blur합니다(`posts/index.astro:109-114`). ⑤ `spec-studio FigmaBar`는 편집 모드를 빠져나갑니다(`FigmaBar.tsx:52`). ⑥ `damon-chat-desk MemoryPanel` 편집·작성 textarea는 편집을 취소합니다(`MemoryPanel.tsx:83`·`:340`).
+- **고치는 법은 한 줄.** `if (e.isComposing || e.keyCode === 229) return;`을 Esc 분기 **앞**에 두면 됩니다 — `damon-agent-core` 컴포저(`ui.html:5311`)와 `agent-lounge Composer`(`Composer.tsx:262`)가 이미 쓰는 패턴 그대로입니다. 36줄 중 35줄이 같은 한 줄을 빠뜨렸습니다(K05, P3).
+
+## 9. 클릭 가능한 비인터랙티브 요소 — 클릭 콘텐츠 8곳, 키보드 대등 3 · 대등 없음 5
+
+JSX에서 네이티브(`button`·`a`·`input`·`select`·`textarea`·`summary`·`label`·`option`·`details`)가 아닌 태그에 `onClick`을 단 태그는 **24개**입니다. 이 중 **베일·백드롭 12**(`role="presentation"`·`aria-hidden`·`className="…backdrop|scrim|veil"` — EP 109가 닫힘 계약으로 이미 다룬 범주)와 **`stopPropagation` 전용 9**(모달 내부 클릭 전파 차단)를 빼면 실제로 **클릭으로 동작하는 비인터랙티브 요소는 3개**입니다 — `assignment-map` 기회 표 행(`<tr onClick={onPick}>`), `confluence-export-desktop` 실행 기록 행(`<tr>`), `confluence-studio` 잡 목록 행(`div.job-item`). 여기에 vanilla JS(`createElement`·`h()`)로 만든 클릭 전용 요소 **5곳**(`damon-agent-core` 4 · `streamscope` 1)을 더하면 클릭 콘텐츠는 **8곳**입니다.
+
+| ID | 리포 | 파일:줄 | 요소 | 키보드 대등 | 비고 |
+| --- | --- | --- | --- | --- | --- |
+| X01 | `damon-agent-core` | `ui.html:2732` | `div.sess` | 없음 | 세션 목록 주 행 — 클릭 전환 전용(tabindex·role·keydown 없음) |
+| X02 | `damon-agent-core` | `ui.html:2243` | `div.tcHead` | 없음 | 툴 카드 헤더(1) — 클릭 펼침 전용 |
+| X03 | `damon-agent-core` | `ui.html:2318` | `div.tcHead` | 없음 | 툴 카드 헤더(2) |
+| X04 | `damon-agent-core` | `ui.html:4691` | `div.miRun` | 없음 | 미션 실행 행 — 클릭 상세 전용 |
+| X05 | `confluence-studio` | `JobsPanel.tsx:610` | `div.job-item` | 없음 | 잡 목록 행 선택 — 클릭 전용 |
+| X06 | `confluence-export-desktop` | `RunHistory.tsx:65` | `tr` | 없음 | 실행 기록 행 펼침 — 클릭 전용(리포 전체 keydown 0) |
+| X07 | `streamscope` | `panel.ts:273` | `div.row` | ← → (전역) | 행 클릭 선택 == 전역 ←→ 이동과 대등 |
+| X08 | `assignment-map` | `Opportunities.jsx:774` | `tr.row` | j/k·↑↓·Enter | 행 클릭 == 커서 이동+Enter(aria-selected로 현재 행 표시) |
+| X09 | `skelekit` | `board.ts:223` | `div.opp-card` | Tab·↑↓·Enter·p·/ | tabindex=0 + focus-visible + 전역 키 |
+| X10 | `cairn` | `app.js:434` | `g.topic-card` | Tab·Enter·Space | tabindex=0 + role=button + keydown(EP82 정당) |
+| X11 | `spec-studio` | `GraphView.tsx:214` | `g(그래프 노드)` | 없음 | role=button인데 키 핸들러 없음(EP82 기보고) |
+
+- **키보드 대등이 있는 3곳(정당).** `assignment-map`은 `tr`의 `onClick={onPick}`을 전역 단축키 `j/k`·`↑↓`+. `Enter`가 대등하게 대신합니다(`Opportunities.jsx:442`·`774`, `aria-selected`로 현재 커서 행 표시). `skelekit`은 `h('div', { role: 'article', tabindex: '0', onClick: … })` 카드에 `.opp-card:focus-visible`(`app.css:235`)과 전역 `↑↓·Enter·p`가 붙어 있고, `cairn`은 SVG `g` 주제 카드에 `role: 'button'`·`tabindex: '0'`·keydown(Enter·Space)을 직접 답니다(`app.js:434`·`:475`). `streamscope`의 `div.row` 클릭은 전역 `←→`와 같은 결과라 키보드 대등은 있습니다(그 다만 그 전역 키가 K04로 다른 입력을 가로챕니다).
+- **대등이 없는 5곳이 패턴 3개**(K01·K02·K03, P2 2·P3 1). `damon-agent-core`의 **세션 목록 주 행**은 `makeSessRow`가 `document.createElement("div")`로 만들고 `row.onclick = o.onClick`을 붙입니다(`ui.html:2731-2732`·`:2774`) — `tabindex`·`role`·`keydown`이 없어 탭으로 포커스가 갈 수 없고, 세션 전환의 유일한 수단이라 **키보드만으로는 세션을 바꿀 수 없습니다**(K01, P2). 같은 파일의 **툴 카드 헤더**(`div.tcHead`, `head.onclick`, `:2243`·`:2318` 두 곳)와 **미션 실행 행**(`div.miRun`, `:4691`)도 클릭 전용입니다. 대조적으로 `damon-chat-desk ToolViewer`는 같은 툴 카드 접기를 `<button type="button" className="tools-head">`로 만들어 `aria-expanded`까지 답니다(`ToolViewer.tsx:123`) — 같은 작성자의 두 앱이 정반대 손버릇을 보입니다.
+- **`confluence-studio` 잡 목록 선택**(K02, P2)은 `div.job-item`의 `onClick={() => setSelectedJobId(job.id)}`가 유일한 선택 경로라(`JobsPanel.tsx:607-610`) 키보드로 잡을 고르고 우측 상세를 볼 수 없습니다. 내부의 실행·취소 버튼은 `<button>`이지만 그조차 잡을 먼저 선택해야 나옵니다. **`confluence-export-desktop` 실행 기록**(K03, P3)은 `tr` `onClick`으로 상세 행을 펼치는데 리포 전체 keydown이 0이라 오류·대상 폴더·대상 URL을 키보드로 열 수 없습니다(`RunHistory.tsx:62-65`).
+- **`role="button"` 실요소는 3곳.** `cairn` dropzone(`index.html:91`)과 주제 카드(`app.js:434`), `spec-studio GraphView` 노드(`GraphView.tsx:214`)입니다. `cairn` 둘은 `tabindex`+keydown을 갖췄고, `GraphView` 노드는 키 핸들러가 없습니다(EP 82 기보고). `assignment-map`의 `INTERACTIVE` 선택자 문자열(`Opportunities.jsx:66`)은 클릭 대상이 아니라 상수입니다.
+
+## 10. 라이브 영역(aria-live) — 54정의, 0 리포 5곳, 스트리밍 1 · 재생성 1 · 무역할 1
+
+14개 UI 리포의 라이브 영역 관련 정의는 **54개**입니다 — `aria-live` **15**(정적 polite 14 + 동적 `calm ? 'polite' : 'assertive'` 1) · `role="status"` **24** · `role="alert"` **13** · `role="log"` **2**. `aria-atomic`는 1(`agent-lounge Toast`의 `aria-atomic="false"`), `aria-relevant`는 1(`agent-lounge ChatFeed`)입니다.
+
+| 리포 | aria-live | role=status | role=alert | role=log | 합 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `agent-ball` | 0 | 0 | 0 | 0 | **0** |
+| `agent-lounge` | 3 | 7 | 3 | 1 | **14** |
+| `assignment-map` | 4 | 6 | 1 | 0 | **11** |
+| `ballroom` | 0 | 0 | 0 | 0 | **0** |
+| `cairn` | 2 | 0 | 2 | 0 | **4** |
+| `confluence-export-desktop` | 0 | 0 | 0 | 0 | **0** |
+| `confluence-studio` | 0 | 0 | 1 | 0 | **1** |
+| `damon-agent-core` | 2 | 2 | 0 | 1 | **5** |
+| `damon-chat-desk` | 3 | 2 | 0 | 0 | **5** |
+| `developjik.dev` | 0 | 0 | 0 | 0 | **0** |
+| `ksponco-goldentime` | 0 | 4 | 2 | 0 | **6** |
+| `skelekit` | 1 | 1 | 0 | 0 | **2** |
+| `spec-studio` | 0 | 2 | 4 | 0 | **6** |
+| `streamscope` | 0 | 0 | 0 | 0 | **0** |
+| **합계** | **15** | **24** | **13** | **2** | **54** |
+
+- **리포마다 편차가 큽니다.** `agent-lounge` 14 · `assignment-map` 11 · `ksponco-goldentime` 6 · `spec-studio` 6 · `damon-agent-core` 5 · `damon-chat-desk` 5 · `cairn` 4 · `skelekit` 2 · `confluence-studio` 1, 그리고 **0곳이 5개 리포**(`agent-ball`·`ballroom`·`confluence-export-desktop`·`developjik.dev`·`streamscope`)입니다. 0곳이라고 다 결함은 아닙니다 — `ballroom`·`agent-ball`은 비동기 상태 문구가 거의 없고, `developjik.dev`의 글 필터 건수 누락은 EP 110 C13에 이미 있습니다. 문제는 **진행률·완료·오류를 동적으로 바꾸는 앱**에서 0곳인 경우입니다(K08).
+- **좋은 구현 — `agent-lounge ChatFeed`(J09).** `<ul role="log" aria-live="polite" aria-relevant="additions">`(`ChatFeed.tsx:104`)로 새 메시지 **추가만** 낭독하고, 기존 메시지 본문이 바뀌어도 다시 읽지 않습니다. `damon-agent-core` 찾기 바의 결과 수(`#findCount`, `role="status" aria-live="polite"`, `ui.html:1195`)와 `ksponco-goldentime`의 오류(`role="alert"`)/지연 안내(`role="status"`)(`Home.tsx:37`·`:50`)도 깔끔합니다.
+- **스트리밍을 라이브 영역 안에서 갱신 — `damon-agent-core #log`(K06, P3).** 대화 로그가 `<div id="log" role="log" aria-live="polite">`(`ui.html:1200`)입니다. `role="log"`는 암묵적 `aria-live="polite"`이고, 이 안에서 답변이 `streamText += t`(assistant 델타, `:2359`)로 쌓여 `commitAssistant`가 `streamBody.replaceChildren(...holder.childNodes)`(`ui.html:1699`)로 다시 그리고, 공개 커서가 `s.node.textContent = reader.prefix(...)`(`:1702`)로 매 프레임 텍스트를 바꿉니다. 화면에는 부드럽지만 스크린리더에는 **토큰이 도착할 때마다·프레임마다 같은 문단이 다시** 낭독됩니다. 이 리포의 자매 도구 `livesay`가 바로 그 패턴을 잡으려고 만든 규칙("Keep the streamed text out of a live region. Announce at sentence boundaries with a throttled announcer, or set aria-live="off" on the answer body…", `livesay/src/rules.ts:123`)을 자기 UI가 어기는 셈입니다. 고치는 법 — `#log`에서 `aria-live`를 떼고 "새 턴 시작/완료"만 알리는 별도 `role="status"` 노드를 두거나, 스트리밍 본문에 `aria-live="off"`를 둡니다.
+- **라이브 영역을 매번 새로 만드는 — `skelekit`(K07, P3).** 통계 스트립은 `role="status" aria-live="polite"`(`board.ts:101`)인데, `swap()`이 `wrapper.replaceChildren(renderContent())`(`:336`)로 **통계 스트립 노드 자체를 새로 만들어 끼웁니다**. 라이브 영역은 이미 존재하는 노드가 바뀔 때만 낭독되므로, 새로 삽입된 노드는 읽히지 않습니다(그리고 값도 필터 전 `allOpps`, EP 110 C01 기보고). 고치는 법 — `wrapper` 밖에 빈 `role="status"` 노드를 한 번만 만들고 `textContent`만 바꿉니다.
+- **라이브 영역 0 + 진행률 바 무역할 — `confluence-export-desktop`(K08, P3).** 14개 UI 리포 중 라이브 영역이 0인 5곳 중 유일하게 **진행률·완료·실패를 동적으로 표시하는 앱**입니다. 실행 모달의 진행률 바는 `<div className="h-2 rounded-full bg-raised overflow-hidden">`(`RunModal.tsx:228`)이고 `role="progressbar"`·`aria-valuenow`가 없습니다(`:219` 주석의 progress bar 블록 전체). 토스트도 role이 없는데 토스트는 EP 109가 "토스트 aria 3/6"으로 이미 셌으므로, 이번 후보는 진행률 바+전역 0곳에 한정합니다.
+- **알림 문구가 역할을 맞게 쓰인 곳.** `ksponco-goldentime`은 실시간 오류를 `role="alert"` 섹션(`Home.tsx:37`)으로, 갱신 실패 안내를 `role="status"`(`:50`·`:61`·`:73`)로 나눕니다. `cairn`은 `#ingest-error`·`#ask-error`에 `role="alert"`, 상태바(`index.html:35`)·토스트 루트(`:317`)에 `aria-live="polite"`. `assignment-map`은 정렬 결과 건수(`Opportunities.jsx:628`)·일괄 선택 수(`:647`)·저장 상태(`NoteField.jsx:64`)·상태 선택(`StatusPicker.jsx:16`)에 `aria-live="polite"`, 오류에 `role="alert"`(`BackupPanel.jsx:163`). `damon-chat-desk`는 `ReachBanner`가 조용한 안내는 `status`/`polite`, 급한 경고는 `alert`/`assertive`로 동적입니다(`ReachBanner.tsx:20-21`).
+
+## 11. 포커스 링과 skip-to-content — `:focus-visible` 37(EP 82과 동일) · 10/14, skip link 2/14, `main` 13/14
+
+| 리포 | `:focus-visible` | `outline: none/0` |
+| --- | ---: | ---: |
+| `agent-ball` | 1 | 1 |
+| `agent-lounge` | 10 | 2 |
+| `assignment-map` | 6 | 3 |
+| `ballroom` | 0 | 0 |
+| `cairn` | 5 | 1 |
+| `confluence-export-desktop` | 0 | 0 |
+| `confluence-studio` | 0 | 4 |
+| `damon-agent-core` | 4 | 7 |
+| `damon-chat-desk` | 1 | 7 |
+| `developjik.dev` | 3 | 1 |
+| `ksponco-goldentime` | 1 | 0 |
+| `skelekit` | 2 | 2 |
+| `spec-studio` | 4 | 4 |
+| `streamscope` | 0 | 0 |
+| **합계** | **37** | **32** |
+
+- **`:focus-visible` 37언급은 EP 82 기준선과 같은 수.** 14개 UI 리포 중 10곳에 있고, 없는 4곳은 `ballroom`·`confluence-export-desktop`·`confluence-studio`·`streamscope`입니다. 이 중 `outline: none/0`을 쓰면서 `:focus-visible`이 한 번도 없는 리포는 **`confluence-studio` 1곳**(4개 `outline` 제거)뿐이고 EP 82가 이미 지적했습니다. `ballroom`·`confluence-export-desktop`·`streamscope`는 `outline` 제거가 0이라 브라우저 기본 포커스 링이 그대로 남습니다 — `:focus-visible` 규칙이 없다고 결함은 아닙니다. `outline: none/0` 총 32언급은 `damon-agent-core` 7(입력 `:focus`에 border+box-shadow 대체)·`damon-chat-desk` 7·`spec-studio` 4·`confluence-studio` 4·`assignment-map` 3·`agent-lounge` 2·`skelekit` 2·`agent-ball`·`cairn`·`developjik.dev` 각 1입니다.
+- **커스텀 키보드 대상의 링은 있는 곳과 없는 곳.** `skelekit` 카드는 `.opp-card:focus-visible`(`app.css:235`)로 테두리+그림자를 그려 Tab 이동이 보이고, `agent-ball` 카드도 `.card:focus-visible`(`styles.css:466`), `damon-agent-core`는 전역 `:focus-visible { outline: 2px solid var(--accent) }`(`ui.html:57`)입니다. 반면 `damon-agent-core` 세션 행·툴 카드 헤더는 포커스 대상 자체가 아니라(K01) 링이 보일 자리가 없고, `assignment-map`의 커서 행은 포커스가 아니라 `aria-selected`+`.cur` 스타일의 전역 커서입니다(키보드 대등은 있지만 화면 포커스와 커서가 분리된 UI).
+- **skip-to-content는 2/14.** `developjik.dev`(`BaseLayout.astro:50` `<a href="#main" class="sr-only focus:not-sr-only …">본문으로 건너뛰기`)와 `ksponco-goldentime`(`main.tsx:19` `<a className="skip-link" href="#main">` + `index.css:84` `.skip-link:focus`) 둘 다 첫 포커스에서 링크가 드러나고 대상 `<main id="main">`이 실재합니다. 나머지 **12곳**(`agent-ball`·`agent-lounge`·`assignment-map`·`ballroom`·`cairn`·`confluence-export-desktop`·`confluence-studio`·`damon-agent-core`·`damon-chat-desk`·`skelekit`·`spec-studio`·`streamscope`)은 사이드바·헤더를 지나야 본문에 닿는 레이아웃인데도 우회 링크가 없습니다(K09, P3) — 특히 `agent-lounge`·`damon-chat-desk`·`damon-agent-core`·`assignment-map`·`spec-studio`처럼 좌측 내비게이션 항목이 20개 넘는 앱에서 Tab 수가 크게 늘어납니다.
+- **랜드마크 13/14.** `damon-agent-core`만 `<main>`이 아니라 `<div id="main">`(`ui.html:1177`)입니다 — `#main`은 CSS 레이아웃용 id로, 스크린리더 랜드마크 탐색에 잡히지 않습니다(정적 리포트용 후보 아님·참고).
+
+## 12. 판정 — P1 0 · P2 2 · P3 8 · 정당 14 · 오탐 4 · 기보고 14
+
+| ID | 판정 | 대상 | 근거 · 요지 | 후속 |
+| --- | --- | --- | --- | --- |
+| K01 | **P2** | `damon-agent-core` `ui.html:2731-2732,2774` · `:2243`·`:2318` · `:4691` | 클릭 전용 `div` 4곳 — 세션 주 행(`div.sess`), 툴 카드 헤더(`div.tcHead` 2), 미션 실행 행(`div.miRun`). `tabindex`·`role`·`keydown` 0 — 세션 전환이 키보드로 불가 | 행을 `button`/`role="button" tabindex="0"`+Enter/Space로, 또는 목록 ↑↓ 내비 추가 |
+| K02 | **P2** | `confluence-studio` `JobsPanel.tsx:607-610` | 잡 목록 행 `div.job-item`의 `onClick={() => setSelectedJobId(job.id)}`가 유일 선택 경로 — 키보드로 잡 선택·상세 열기 불가 | `button`로 감싸거나 `role="button" tabindex={0}`+Enter/Space |
+| K03 | P3 | `confluence-export-desktop` `RunHistory.tsx:62-65` | 실행 기록 `tr` `onClick`으로 상세 펼침 — 리포 전체 keydown 0, 행 포커스 불가 | 첫 셀 버튼 + `aria-expanded`·`aria-controls` |
+| K04 | P3 | `streamscope` `panel.ts:384-388` | 문서 keydown이 `←→`·`Space`를 대상 가드 없이 가로챔 — `←→` `preventDefault` 0으로 range(`#scrub`)와 이중 이동, `Space`가 포커스된 버튼 활성·select 열기를 막음 | 입력·버튼·select 대상 제외 가드 + `Arrow` preventDefault |
+| K05 | P3 | 9리포 36줄 — `ui.html:5435` · `CommandPalette.astro:222` · `CommandPalette.tsx:49,86` · `posts/index.astro:109` · `FigmaBar.tsx:52` · `MemoryPanel.tsx:83,340` 외 | Escape 분기 36줄 중 같은 핸들러 IME 가드 1(2.8%) — 한글 조합 취소 Esc가 팔레트·서랍·모달·편집을 닫음 | Esc 분기 앞에 `if (e.isComposing \|\| e.keyCode === 229) return;` 한 줄(`ui.html:5311` 패턴) |
+| K06 | P3 | `damon-agent-core` `ui.html:1200,1699,1702,2359` | `#log`가 `role="log" aria-live="polite"`인데 답변 토큰을 매 커밋·매 프레임 갱신 — 자체 도구 `livesay` 규칙(`rules.ts:123`) 위반 | `#log`에서 `aria-live` 제거 + 턴 시작/완료만 별도 status, 또는 스트리밍 본문 `aria-live="off"` |
+| K07 | P3 | `skelekit` `board.ts:101,336` | `role="status" aria-live="polite"` 통계 스트립을 `swap()`이 `replaceChildren`으로 매번 재생성 — 라이브 영역 미등록(값도 `allOpps`, EP 110 C01 기보고) | `wrapper` 밖 고정 status 노드에 `textContent`만 갱신 |
+| K08 | P3 | `confluence-export-desktop` `RunModal.tsx:219,228` | 리포 라이브 영역 0곳(14곳 중 5개 0 리포 중 유일한 진행 UI 앱) · 진행률 바가 `div`, `role="progressbar"`·`aria-valuenow` 0 | 진행률 바에 `role="progressbar"`+`aria-valuenow`/`aria-valuemin`/`aria-valuemax`, 완료·실패 배너에 `role="status"`/`alert` |
+| K09 | P3 | 12/14 리포 | skip-to-content 링크 2/14(`developjik.dev`·`ksponco-goldentime`) — 좌측 내비가 긴 SPA 12곳에 우회 경로 없음 | 레이아웃 첫 자식에 `sr-only focus:not-sr-only` `#main` 링크 |
+| K10 | P3 | `damon-chat-desk` `App.tsx:98` · `CommandPalette.tsx:40` | 팔레트 닫힘 후 포커스 복귀 0 — 열 때만 `inputRef.focus()`, `opener`/`activeElement` 없음(`developjik.dev` `CommandPalette.astro:73` 대조) | 열기 전 `activeElement` 저장 → 닫기 후 복귀 |
+| J01 | 정당 | `assignment-map` `Opportunities.jsx:409-476` · `ShortcutsHelp.jsx:5-14` | 전역 10단축키+Esc 위계(도움말>팝오버>선택>패널>행) · 체크박스/라디오 예외 타이핑 가드 · `takesEnter`/`inPane` Enter 양보 · 10행 도움말 표 | 그대로 |
+| J02 | 정당 | `developjik.dev` `CommandPalette.astro:60,73,218,226` · `posts/index.astro:32,137-146` | 팔레트 `isTyping` 4요소 완전 가드+`opener` 복귀+`data-slash-target` 양보+`astro:before-swap` 정리 | 그대로 |
+| J03 | 정당 | `damon-agent-core` `ui.html:3908,4456,5311,5315,5640` | 컴포저 첫 줄 IME 반환+`compositionstart/end` · 피커·찾기 Esc `stopPropagation` · settings Tab 트랩+복귀 | 피커 무역할만 보완(EP 109 C14) |
+| J04 | 정당 | `damon-chat-desk` `App.tsx:133-143` · `CommandPalette.tsx:73,116,146` | `Cmd/Ctrl+K`·`I` 이중 모디파이어+`preventDefault` · 팔레트 `aria-activedescendant`+disabled 행 건너뛰기+`aria-modal` · Composer Enter IME 가드 | 닫힘 포커스 복귀만(K10) |
+| J05 | 정당 | `agent-lounge` `Composer.tsx:262,286` · `ConfirmDialog.tsx:63` · `RoomView.tsx:56` · `MessageRow.tsx:105` · `ChatFeed.tsx:104` | Composer IME 가드 · ConfirmDialog Tab 트랩+취소 버튼 초기 포커스+복귀 · `e.defaultPrevented` 양보 · Esc `stopPropagation` · `role="log" aria-relevant="additions"` | 그대로 |
+| J06 | 정당 | `cairn` `app.js:434,475,1560,1589` · `index.html:91` | SVG 주제 카드·dropzone `role="button" tabindex="0"`+Enter/Space · Ask `Cmd/Ctrl+Enter` | 그대로 |
+| J07 | 정당 | `skelekit` `board.ts:101,216-223,350-412` · `app.css:235` | 카드 `tabindex="0"`+`:focus-visible`+전역 `/ ↑↓ p Enter` · 해시 `#/board`에서만 활성 · 라이브 영역 외 규칙 준수(재생성만 K07) | 라이브 영역 노드만 고정 |
+| J08 | 정당 | `ksponco-goldentime` `main.tsx:19,46` · `index.css:84` · `Home.tsx:37,50` | skip-link+`.skip-link:focus`+`<main id="main">` · `role="alert"`(오류) / `role="status"`(지연 안내) 구분 | 그대로 |
+| J09 | 정당 | `developjik.dev` `BaseLayout.astro:50,54,105` | skip-to-content+`<main id="main">` · 모바일 메뉴 `inert`/`aria-expanded`+Esc 닫기 | 그대로 |
+| J10 | 정당 | `damon-agent-core` `ui.html:1200` 대조 `agent-lounge` `ChatFeed.tsx:104` | 라이브 영역 `role="log"`의 올바른 대조 — ChatFeed는 `aria-relevant="additions"`로 추가만 낭독 | damon `#log`에 적용(K06) |
+| J11 | 정당 | 5리포 10콤보 `CommandPalette.astro:219` · `App.tsx:133,142` · `ui.html:5423,5427` · `app.js:1589` · `MemoryPanel.tsx:79,336` · `PinComposer.tsx:43` · `DocPanel.tsx:630` | `metaKey \|\| ctrlKey` 이중 모디파이어 10/10 · `preventDefault` 10/10 · 플랫폼 분기 0 | 그대로 |
+| J12 | 정당 | `assignment-map` `BackupPanel.jsx:27` · `StrategyCopy.jsx:24` · `spec-studio` `PinComposer.tsx:39` · `damon-chat-desk` `MessageRow.tsx:106` · `RoomView.tsx:56` | Esc 핸들러의 `stopPropagation`·`defaultPrevented` 양보(겹침 설계는 EP 109 정당과 동일) | IME 한 줄만(K05) |
+| J13 | 정당 | `agent-lounge` `Toast.tsx:35` · `damon-chat-desk` `ReachBanner.tsx:20-21` · `damon-agent-core` `ui.html:1195` · `assignment-map` `Opportunities.jsx:628` | 알림 역할 구분 — 토스트 `aria-atomic="false"`, 경고만 assertive, 찾기 카운트·정렬 건수 `role="status" aria-live="polite"` | 그대로 |
+| J14 | 정당 | `damon-chat-desk` `ToolViewer.tsx:123` · `skelekit` `board.ts:216` · `assignment-map` `Opportunities.jsx:774` · `streamscope` `panel.ts:273` | 클릭 가능 요소의 키보드 대등 3곳 + `<button>` 대조(툴 카드 접기 `tools-head`) | damon `ui.html`에 복제(K01) |
+| F01 | 오탐 | JSX 비네이티브 `onClick` 24태그 중 12 | 베일·백드롭(`role="presentation"`·`aria-hidden`·`className="…backdrop\|scrim\|veil"`) — 키보드 클릭 대상 아님(EP 109 기보고 범주) | — |
+| F02 | 오탐 | JSX 비네이티브 `onClick` 24태그 중 9 | `stopPropagation` 전용 — 클릭 동작 아님 | — |
+| F03 | 오탐 | `livesay` · `agent-eye` · `proofshot` · `agent-ui-guard` | a11y 검사 도구 코드 — `aria-live`·`role="button"`을 **검사 대상**으로 다룸(UI 아님) | — |
+| F04 | 오탐 | `notify-action-hub` 15문서 · `Classy` 3장 · `damon-agent-core/sites` · `agent-lounge/public/app/assets` · `hljs.min.js` | 정적 문서·레거시 페이지(인라인 `onclick`)·랜딩 데모·빌드 번들·벤더 | — |
+
+**P2 1 — `damon-agent-core`의 주 내비게이션이 클릭 전용 `div`입니다(K01).** `ui.html`의 세션 목록은 `makeSessRow`가 `const row = document.createElement("div"); row.className = "sess" …`로 만들고 `row.onclick = o.onClick`을 붙입니다(`:2729-2774`). `tabindex`도 `role`도 `keydown`도 없습니다. 검색 결과 목록(`:5680`)도 같은 `makeSessRow`를 쓰므로, 키보드만 쓰는 사용자는 **세션을 바꿀 수단이 아예 없습니다**(새 세션 `#newBtn`·`#emptyNewBtn`은 `<button>`이라 탈출구는 "새 세션"뿐). 같은 파일의 툴 카드 헤더(`div.tcHead`, `head.onclick = … toggle("open")`, `:2243`·`:2318`)와 미션 실행 행(`div.miRun`, `:4691`)도 같은 손버릇입니다. 대조적으로 `damon-chat-desk`의 같은 툴 카드는 `<button class="tools-head" aria-expanded>`(`ToolViewer.tsx:123`)입니다. 고치는 법 — `makeSessRow`의 `row`를 `<button>`으로 바꾸거나 `row.tabIndex = 0; row.setAttribute("role","button")`+`onkeydown` Enter/Space→`o.onClick()` 한 줄을 더하고, 내부 rename/fork/del 버튼은 그대로 두면 됩니다(중첩 버튼은 `div role=button` 쪽이 안전).
+
+- [EVIDENCE] `damon-agent-core/src/ui.html:2729-2732` · `:2774` · `:2243` · `:2318` · `:4691` · 대조 `damon-chat-desk/src/components/ToolViewer.tsx:123`
+- [CHECK] K01 damon-agent-core sess row/tcHead/miRun are click-only divs (no tabindex/role/keydown) — True
+
+**P2 2 — `confluence-studio` 잡 목록 선택이 클릭 전용 `div`입니다(K02).** `JobsPanel.tsx:607-610`의 `jobs.map((job) => <div key={job.id} className={"job-item" + (selectedJobId === job.id ? " selected" : "")} onClick={() => setSelectedJobId(job.id)}>` — 이 `onClick`이 잡을 선택하는 유일한 경로입니다. 키보드 포커스가 갈 수 있는 것은 내부의 실행·취소 `<button>`뿐인데 그 버튼들은 선택을 전제로 보이고, 잡을 선택할 수 없으면 우측 실행 이력도 볼 수 없습니다. 이 리포의 키보드 핸들러는 `ChatPanel` 1자리뿐입니다(EP 82 IME 기보고). 고치는 법 — `job-item`을 `<button type="button" aria-pressed={selected}>`로 바꾸거나 `role="button" tabIndex={0}`+`onKeyDown` Enter/Space, 내부 액션 줄은 이미 `stopPropagation`으로 분리돼 있습니다(`:648`).
+
+- [EVIDENCE] `confluence-studio/src/components/JobsPanel.tsx:607` · `:610` · `:648`
+- [CHECK] K02 confluence-studio job-item is click-only div — True
+
+**P3 1 — `streamscope` 키 핸들러가 대상 가드 없이 `←→`·`Space`를 가로챕니다(K04).** `panel.ts:384-388`의 `document.addEventListener('keydown', function (e) { if (e.key === 'ArrowRight') { stop(); setIndex(index + 1); } else if (e.key === 'ArrowLeft') { … } else if (e.key === ' ') { e.preventDefault(); play(); } })`에는 `e.target` 검사가 없고 화살표에 `preventDefault`도 없습니다. 그래서 ① 스크러버(`<input id="scrub" type="range">`, `:213`)에 포커스가 있을 때 `→`를 누르면 핸들러가 `setIndex(index+1)`을 하고 곧바로 range 기본 동작이 한 칸 더 올려 `input` 이벤트(`:376`)로 다시 `setIndex`를 불러 **한 번에 두 프레임**이 건너뜁니다. ② `<button id="play">`·`#prev`·`#next`에 포커스가 있을 때 `Space`는 `preventDefault`로 버튼 활성 자체를 막고 `play()`를 부릅니다. ③ `<select id="speed">`에서는 `Space`로 드롭다운을 열지 못합니다. ④ `←→`에 `preventDefault`가 없어 페이지 스크롤이 같이 움직입니다. 고치는 법 — `if (e.target.closest('input, select, textarea, button')) return;`+화살표 `e.preventDefault()` 두 줄입니다.
+
+- [EVIDENCE] `streamscope/src/ui/panel.ts:213` · `:376` · `:384-388`
+- [CHECK] K04 streamscope doc keydown has no target guard and no arrow preventDefault — True
+
+**P3 2 — 한글 조합 취소 Esc가 35개 핸들러에서 팔레트·서랍·모달을 닫습니다(K05).** 36개 Escape 분기 중 `isComposing`/`keyCode === 229`를 확인하는 곳은 `ui.html:5315`(피커 Esc) 하나뿐입니다. 나머지 35개는 조합 중 Esc에도 그대로 반응합니다 — 예: `developjik.dev` 팔레트(`CommandPalette.astro:222`, 문서 리스너) · `damon-chat-desk` 팔레트(`CommandPalette.tsx:49`·`:86`) · `damon-agent-core` 전역 Esc(`ui.html:5435`, `closeDrawer(); closeSettings();`)와 패널 3종(`:4555`·`:4615`·`:4648`) · `developjik.dev` 글 필터(`posts/index.astro:109-114`, 검색어 비움+blur) · `spec-studio` FigmaBar(`FigmaBar.tsx:52`) · `damon-chat-desk` MemoryPanel(`MemoryPanel.tsx:83`·`:340`). 이 중 `developjik.dev` 팔레트·`damon-chat-desk` 팔레트·`damon-agent-core` 피커는 한글 검색을 자주 하는 자리라 "검색하다 조합을 취소하려다 창이 닫히는" 일이 바로 일어납니다. 고치는 법 — Esc 분기 맨 앞에 `if (e.isComposing || e.keyCode === 229) return;`(참여 핸들러 35곳 일괄). 테스트는 조합 중이 아닐 때 Esc가 정상 닫힘을 유지하는지 한 번에 확인하면 됩니다.
+
+- [EVIDENCE] `damon-agent-core/src/ui.html:5311` · `:5315` · `:5435` · `developjik.dev/src/components/CommandPalette.astro:222` · `damon-chat-desk/src/components/CommandPalette.tsx:49` · `developjik.dev/src/pages/posts/index.astro:109` · `spec-studio/apps/web/src/components/FigmaBar.tsx:52`
+- [CHECK] K05 Escape branches 36 / same-handler IME guard 1 — True
+
+**P3 3 — 라이브 영역 위생 3건(K06·K07·K08)은 "이미 있는 54개를 제대로 쓰는가"입니다.** K06 `damon-agent-core #log`(스트리밍 본문이 `role="log" aria-live="polite"` 안에서 매 커밋·매 프레임 갱신) · K07 `skelekit` 통계 스트립(swap마다 `replaceChildren`으로 노드 자체를 재생성) · K08 `confluence-export-desktop`(라이브 영역 0곳에 진행률 바 `div`). 셋 다 5~10줄 수정입니다 — K06은 `#log`의 `aria-live`를 떼고 별도 `role="status"` 노드에 턴 시작/완료만 쓰거나 스트리밍 본문에 `aria-live="off"`, K07은 `wrapper` 밖 고정 `role="status"` 노드에 `textContent`만, K08은 진행률 바에 `role="progressbar"`+`aria-valuenow`+`aria-valuemin`/`max`와 완료 배너 `role="status"`. `aria-atomic`/`aria-relevant`는 코퍼스 전체에서 1개씩뿐인데(`agent-lounge Toast`·`ChatFeed`), 이 셋은 그 이전 단계입니다.
+
+- [EVIDENCE] `damon-agent-core/src/ui.html:1200` · `:1699` · `:1702` · `:2359` · `livesay/src/rules.ts:123` · `skelekit/apps/oppboard/src/views/board.ts:101` · `:336` · `confluence-export-desktop/ui/src/run/RunModal.tsx:219` · `:228` · `agent-lounge/web/src/components/ChatFeed.tsx:104`
+- [CHECK] K06 damon #log live region wraps streaming body — True · K07 skelekit stats live region recreated each swap — True · K08 confluence-export-desktop zero live regions — True · K08 progress bar div has no role=progressbar — True
+
+**P3 4 — 남은 셋(K03·K09·K10)은 "키보드로 끝까지 가는가".** K03 `confluence-export-desktop` 실행 기록 행 펼침(`tr onClick`, 리포 keydown 0) · K09 skip-to-content 2/14(KSP·블로그만) · K10 `damon-chat-desk` 팔레트 닫힘 후 포커스 복귀 0(`developjik.dev` `opener.focus()` 대조). K10은 "⌘K → 명령 실행 → 다음 ⌘K"를 반복하는 키보드 사용자에게 매번 포커스를 다시 잡게 만드는 비용이고, K03은 오류·대상 URL을 키보드로 확인할 수 없다는 뜻입니다(상세 행 전체가 클릭 전용). K09의 12개 리포는 레이아웃 첫 줄에 `sr-only focus:not-sr-only` 링크 하나면 됩니다(`BaseLayout.astro:50` 복사).
+
+- [EVIDENCE] `confluence-export-desktop/ui/src/screens/RunHistory.tsx:62-65` · `ksponco-goldentime/src/main.tsx:19` · `developjik.dev/src/layouts/BaseLayout.astro:50` · `:73` 대조 · `damon-chat-desk/src/App.tsx:98` · `damon-chat-desk/src/components/CommandPalette.tsx:40`
+- [CHECK] K03 confluence-export-desktop RunHistory tr click-only & repo keydown 0 — True · K09 skip links 2/14 UI repos — True · K10 desk palette has no focus restore (no opener/activeElement) — True
+
+**기보고 중복 14(EP 82·108·109·110).** ① EP 82 — IME 무가드 Enter 6곳(`ChatPanel.tsx:452`·`CommandPalette.tsx:81`·`CommandPalette.astro:189`·`MemoryPanel.tsx:245`·`ui.html:4472`·`:5641`) · ② EP 82 — outline 제거 뒤 대체 없는 5곳·`confluence-studio:focus-visible` 0 · ③ EP 82 — `spec-studio GraphView` `role="button"` 키 핸들러 없음(`GraphView.tsx:214`) · ④ EP 109 C01 — `damon-chat-desk` 전역 Esc와 드롭다운 Esc 겹침(`App.tsx:156`) · ⑤ EP 109 C02 — `assignment-map` BackupPanel 위 `?` 도움말 z순서·스크롤 락 누수·배경 단축키 가드 없음(`Opportunities.jsx:414`) · ⑥ EP 109 C04 — `confluence-export-desktop` Esc·모달 포커스 0(`ui.tsx:93`) · ⑦ EP 109 C05 — `confluence-studio` 모달 Esc 0(`Modal.tsx:24`) · ⑧ EP 109 C10/C11 — 팔레트·ShortcutsHelp·BackupPanel Tab 트랩 없음(`ShortcutsHelp.jsx:30`) · ⑨ EP 109 C14 — `damon-agent-core` 피커 무역할·skills/wt/mi 패널 포커스 없음(`ui.html:4233`) · ⑩ EP 110 C07 — `developjik.dev` 팔레트 `aria-activedescendant` 없음(`CommandPalette.astro:12`) · ⑪ EP 110 C08 — 블로그 글·태그 필터 IME 가드 0(`posts/index.astro:108`) · ⑫ EP 110 C13 — `#post-count` `aria-live` 없음(`posts/index.astro:17`) · ⑬ EP 108 — `skelekit` 검색창 재렌더 포커스/IME 끊김(`board.ts:141`) · ⑭ EP 109 — veils click 닫힘 12곳(`PublishModal.tsx:210`).
+
+**P1이 0인 이유.** 이 횡단(키보드 레이어)에서 "앱을 못 쓰게 만들거나 데이터를 잃게 하는" 결함은 찾지 못했습니다 — 단축키가 원본 데이터를 망가뜨리는 자리는 0(`o`는 `noopener` 새 탭, `s`·`x`는 토글), `Cmd/Ctrl` 콤보는 10/10 안전, IME 가드가 빠진 Enter는 조합 확정 시 한 번 더 실행될 뿐 데이터 손실로 이어지지 않습니다. P2 둘(K01·K02)은 **키보드만 쓰면 핵심 목록을 조작할 수 없는** 접근 차단입니다.
+
+## 13. 검증 — EVIDENCE 196/196, CHECK 11/11, 결정성 4종 동일
+
+- **자기검증**: `[EVIDENCE]` **196/196 True** · `[CHECK]` **11/11 True** · 단축키 인벤토리 30/30 · 클릭 가능 11/11 · Enter 12/12 · 핸들러 53자리. CHECK는 서로 다른 경로로 같은 값을 확인한 항목입니다 — HEAD 핀 30/30, EP 110 대비 이동 2곳, 파일 2,782·UI 519파일·14리포, 핸들러 53자리(전역 27·요소 12·JSX 14), 카탈로그 30행, 콤보 10(dual 10/10·pd 10/10), 슬래시 5, Enter 12(가드 5·무가드 7), Escape 36줄·가드 1, 클릭 콘텐츠 8곳 중 대등 3, 라이브 54정의·제로 5곳, `:focus-visible` 37·skip 2/14, K01~K10 평가지표.
+- **결정성**: `PYTHONHASHSEED` 0·1·42·12345로 네 번 돌린 출력이 모두 같은 sha256 **`7b9f150eba3fd6f1d37f352f28675035227dc7e724252e2275068e8c04030096`**(332줄·35,882B)입니다. 스크립트는 **1,052줄·72,209B**, sha256 `1e3376c07544a547d2fb27c21c556115909ec9bab416c0223e3d91efc26c5bed`. `PINNED` 한 곳(`skelekit`)을 0으로 바꾼 사본을 돌리면 `[SCOPE] pinned repos 30 | HEAD verified 29/30` · `[ERROR] HEAD 핀 불일치 1/30`과 **exit 2**로 멈춥니다. 글의 `text` 펜스에서 스크립트를 그대로 추출해 실행한 출력도 같은 sha256입니다.
+- **로컬 검증**: `biome check .` 통과 · `astro check` 0 errors · 로컬 `astro dev` 스모크 — 이 글 200, `/series/build-logs` `111 / 111`, OG `/og/keyboard-shortcuts-command-palette-focus-live-regions-cross-repo-audit.png` 1200×630, 태그 5종(`UI`·`UX`·`키보드`·`접근성`·`품질`) 200, `/posts` 200. 빌드는 4GB 환경 OOM 때문에 `astro dev` 스모크로 갈음했습니다(본문에 스크립트 1,052줄 포함).
+- **한계**: 이 실측은 **정적 코드 읽기**입니다 — 브라우저에서 실제로 한글을 조합하거나 스크린리더로 읽어 본 결과가 아니라, 파일 안 문자열·속성·상태 전이로 확인했습니다. K05의 "조합 취소 Esc가 닫는다"는 조합 중 `keydown` 이벤트가 `isComposing: true`로 도착하고 문서까지 버블된다는 브라우저 동작과, 핸들러에 `isComposing` 검사가 없다는 코드 근거의 결합입니다(실기기 재현은 하지 않음). K06의 "매 프레임 낭독"은 `commitAssistant`가 `replaceChildren`·`textContent`로 라이브 영역 내부 DOM을 바꾼다는 사실과 `livesay/src/rules.ts`의 규칙에서 나온 추론입니다. K04의 이중 이동은 `keydown` 핸들러→기본 동작→`input` 이벤트 순서에 근거한 것이며 브라우저별 `range` 기본 step이 1이라는 전제입니다. 클릭 콘텐츠 "대등" 분류는 표에 근거 줄을 적은 손 분류입니다.
+
+## 14. 다음에 할 일 — 키보드 레이어의 공용 규칙 일곱
+
+1. **Esc 핸들러 맨 앞에 IME 한 줄** — `if (e.isComposing || e.keyCode === 229) return;`(K05, 35곳). `ui.html:5311`·`Composer.tsx:262`가 이미 증명한 패턴입니다.
+2. **클릭 전용 `div`·`tr`을 `button`으로** — `damon-agent-core` `makeSessRow`·`tcHead`·`miRun`(K01, P2) · `confluence-studio` `job-item`(K02, P2) · `confluence-export-desktop` `tr`(K03) · 대조 `ToolViewer.tsx:123` `tools-head`.
+3. **라이브 영역은 살아 있는 노드 하나로** — `damon-agent-core #log`에서 스트리밍을 빼고(K06) · `skelekit` 통계 스트립을 `wrapper` 밖 고정 노드로(K07) · `confluence-export-desktop` 진행률 바 `role="progressbar"`(K08).
+4. **팔레트는 두 겹으로** — `developjik.dev`에 `aria-activedescendant`(EP 110 C07) · `damon-chat-desk`에 `opener` 복귀(K10) · `damon-agent-core` 피커에 `listbox/option` 역할(EP 109 C14).
+5. **Enter 6곳 + FigmaBar에 IME 가드** — EP 82가 센 6곳(`ChatPanel`·두 팔레트·`MemoryPanel owner`·damon 토큰·찾기)과 `FigmaBar.tsx:51`에 같은 한 줄.
+6. **키 핸들러에 대상 가드** — `streamscope` `panel.ts:384`에 `e.target.closest('input, select, textarea, button')` 반환+화살표 `preventDefault()`(K04), 나머지 `/` 핸들러도 4요소 완전 가드(`developjik.dev` 패턴)로 통일.
+7. **우회 경로 한 줄** — 12개 SPA 레이아웃 첫 자식에 skip link(K09, `BaseLayout.astro:50` 복사) · `damon-agent-core` `<div id="main">` → `<main id="main">`(`ui.html:1177`).
+
+태그는 `UI` · `UX` · `키보드`(신규) · `접근성` · `품질` 다섯입니다 — `vercel.json` 리다이렉트 187개 · `astro.config.mjs` 리다이렉트 187개 소스와 대조해 충돌 0/5를 확인했습니다. `UI` 9편 · `UX` 7편 · `접근성` 13편 · `품질` 68편에 이미 쓰였고, `키보드`는 이 글이 처음입니다.
