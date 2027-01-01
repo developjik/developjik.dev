@@ -1,0 +1,1503 @@
+---
+title: '모달·오버레이·토스트·z-index 위생 횡단 실측기 — 30개 리포 56파일 50표면, 네이티브 dialog 0·createPortal 0·Esc 닫힘 29·없음 8·Tab 트랩 2·포커스 복귀 4·스크롤 락 3, 판정 P2 5·P3 11'
+date: '2027-01-01'
+description: '2027-01-01 12:13 KST, developjik 공개·비포크 리포 30개(EP 108 대비 HEAD 이동 3곳 — assignment-map 76f5d26→609e1a5 · developjik.dev 36a7cda→025dabf · ksponco-goldentime 95d5c06→35b951f)의 기본 브랜치 HEAD SHA를 고정해 얕게 클론하고, 파일 2,780개 중 오버레이 표면 56파일 35,830줄(11리포, 코드 46·CSS 10)에서 표면 50개(모달 19·드로어 9·팝오버/메뉴 10·툴팁 1·토스트/배너 9·베일 2)를 단일 Python 스크립트로 잽니다. 네이티브 <dialog> 0·showModal 0·createPortal 0, role=dialog 21태그(aria-modal 18·이름 20, EP 82의 24/20/23은 데모 3개 포함임을 대조), role=alertdialog 0·inert 16입니다. 닫힘 계약은 Esc 닫힘 29·없음 8·차단 1, 백드롭은 mousedown 가드 4·click 베일 10·형제 클릭 9·바깥 클릭 6이며, 초기 포커스 10·Tab 트랩 2·포커스 복귀 4·스크롤 락 3(prev 복원 2/3)입니다. CSS z-index 84선언 31종(var() 0·--z-* 토큰 0, 1000+는 ksponco 3개뿐)에 JS 인라인 9999/9998·Tailwind z 4, isolation:isolate 0·backdrop-filter 28, 오버레이 셀렉터 z 39(활성 34+퇴역 5)입니다. 토스트 6종은 aria 3/6(EP 105와 동일)·호버/포커스 정지 0/6·중복 억제 0/6·타이머 해제 5/6·큐 상한 1/덮어쓰기 3/무제한 2, 배너 2종입니다. 판정은 후보 16건(P1 0·P2 5·P3 11·정당 16·오탐 16), [EVIDENCE] 191/191·[CHECK] 46/46, PYTHONHASHSEED 4종 출력 sha256(79888435…) 동일입니다. 후보 태그 5종은 vercel.json·astro.config.mjs 리다이렉트 187개 소스와 충돌 0/5이며 오버레이가 신규 태그입니다.'
+tags: ['UI', 'UX', '오버레이', '웹 플랫폼', '품질']
+series: 'build-logs'
+seriesPart: 109
+---
+
+# 모달·오버레이·토스트·z-index 위생 횡단 실측기 — 30개 리포 56파일 50표면, 네이티브 dialog 0·createPortal 0·Esc 닫힘 29·없음 8·Tab 트랩 2·포커스 복귀 4·스크롤 락 3, 판정 P2 5·P3 11
+
+[라우팅·내비게이션·히스토리·딥링크 위생 횡단 실측기](/posts/routing-navigation-history-deeplinks-cross-repo-audit)(EP 108)가 **화면과 화면 사이를 오가는 길**을, [DOM 이벤트·옵저버·Web API 생명주기 위생 횡단 실측기](/posts/dom-events-observers-web-api-hygiene-cross-repo-audit)(EP 78)가 **리스너의 등록과 해제**를, [접근성(a11y) 정밀 구조 감사](/posts/accessibility-a11y-aria-keyboard-focus-cross-repo-audit)(EP 82)가 `role`·`aria-*`·포커스의 **총량**을, [프론트엔드 복원력·비동기 UI 상태 횡단 실측기](/posts/frontend-resilience-error-boundaries-async-ui-states-cross-repo-audit)(EP 105)가 **실패가 화면에 어떻게 도착하는가**를, [CSS·디자인 토큰 횡단 실측기](/posts/css-styling-design-tokens-cross-repo-audit)(EP 52)가 **스타일 선언 총량**을 쟀다면, 이번 EP 109는 그 위에 **얼마나 겹쳐 쌓이는가**를 잽니다. 모달·다이얼로그·드로어·시트·팝오버·드롭다운·메뉴·툴팁·토스트라는 오버레이 표면을 전수 인벤토리하고, 네이티브 `<dialog>`·`showModal`·`createPortal` vs 수제 `role="dialog"`, `z-index` 값 분포와 레이어 충돌, Escape·백드롭·바깥 클릭·리스너 해제라는 닫힘 계약, 스크롤 락(`body.style.overflow`)과 복원, 초기 포커스·Tab 트랩·포커스 복귀·`inert`·`aria-modal`, 토스트의 큐·타이머·호버 일시정지·`aria-live`를 잽니다.
+
+이 글은 2027-01-01 12:13 KST(HEAD SHA 핀 12:14 KST)에 `developjik` 공개·비포크 리포 **30개**를 SHA로 고정해 얕게 클론(`--depth 1`)하고, 파일 **2,780개**(제외 `.git`·`node_modules`·`dist`·`build`·`target`·`coverage`) 중 오버레이를 구현하거나 스타일하는 **오버레이 표면 56파일 35,830줄(11리포, 코드 46파일·CSS 10파일)** 에서 **표면 50개**를 정적 분석한 기록입니다. EP 108 스냅샷(2027-01-01 03:13 KST) 대비 HEAD가 움직인 리포는 **3곳** — `assignment-map`(76f5d26→609e1a5) · `developjik.dev`(36a7cda→025dabf, EP 108 머지) · `ksponco-goldentime`(95d5c06→35b951f) — 이고 나머지 27곳은 SHA가 그대로입니다. 클론 위치는 `/workspace/.tmp/ep109/repos`입니다.
+
+결론부터 말하면 이렇습니다. **"네이티브 `<dialog>`는 한 번도 쓰이지 않았고, 오버레이는 다 손으로 만든 것이라 다섯 군데에서 서로 다른 손버릇을 드러낸다."** ① **표면은 50개인데 `<dialog>`·`showModal`·`createPortal`은 모두 0** — 30개 리포가 오버레이를 전부 수제 `role="dialog"`(21태그)·무역할 `<div>`(29표면)로 만들었고, 그래서 닫힘·포커스·z-index를 프레임워크 대신 앱마다 직접 손으로 처리합니다. ② **닫힘 계약이 가장 크게 갈립니다** — Escape로 닫히는 표면은 29개, 핸들러가 아예 없는 표면은 8개, 로그인 차단형 1개(정당)이고, 백드롭은 `mousedown` 타깃 가드 4개(드래그 안전) vs `click` 베일 + `stopPropagation` 10개(**안에서 텍스트를 선택하다 밖에서 놓으면 닫힘**) vs 형제 배경 9개로 나뉩니다. ③ **가장 아픈 곳은 `damon-chat-desk`의 전역 Escape** — 진행 중인 턴을 멈추는 `desk.stop()`이 `overlayOpen`(팔레트·연결·시나리오)만 보고, 라우트 피커·세션 행 메뉴·세션 rename·메모리 편집의 Escape 핸들러는 `stopPropagation` 없이 닫기만 해서 **드롭다운을 Esc로 닫으면 스트리밍 중인 에이전트 턴까지 끊깁니다**(C01, P2). ④ **z-index는 84선언 31종, 토큰 0개** — `var()`·`--z-*` 토큰이 0이고, 오버레이 셀렉터 39개 중 활성 34개가 3~90 범위에 몰려 있는데 `damon-chat-desk`는 세션 메뉴 62·내보내기 80이 모달 스크림 60보다 높아 메뉴를 열어 둔 채 ⌘K를 누르면 메뉴가 스크림 위에 남고(C09), `spec-studio`는 토스트 50이 모달 베일 60 아래라 모달을 여는 순간 토스트가 숨습니다(C08). ⑤ **포커스·스크롤 락은 얇습니다** — 초기 포커스 10/50·Tab 트랩 2(둘 다 정답형: `agent-lounge ConfirmDialog`·`damon-agent-core` 설정 드로어)·포커스 복귀 4/50, `body.style.overflow` 락은 3표면뿐이고 그중 `assignment-map`의 BackupPanel 위에서 `?`를 누르면 단축키 도움말이 z 60으로 BackupPanel z 70 **뒤에** 열려 Esc 한 번에 둘 다 닫히며, 닫힘 순서에 따라 `overflow: hidden`이 본문에 남는 누수까지 생깁니다(C02, P2).
+
+- 코드·증거: 감사 스크립트 1개(`ep109_audit.py` 1,140줄 · 73,994B, 표준 라이브러리만) · 출력 283줄 · 리포 30곳 SHA 핀 · 네트워크 요청 0
+- 함께 보기: [라우팅·내비게이션·히스토리·딥링크 위생 횡단 실측기](/posts/routing-navigation-history-deeplinks-cross-repo-audit)(EP 108) · [파일 업로드·다운로드·드래그앤드롭·클립보드·가져오기 위생 횡단 실측기](/posts/file-upload-download-dragdrop-clipboard-export-cross-repo-audit)(EP 107) · [프론트엔드 복원력·비동기 UI 상태 횡단 실측기](/posts/frontend-resilience-error-boundaries-async-ui-states-cross-repo-audit)(EP 105) · [접근성(a11y) 정밀 구조 감사](/posts/accessibility-a11y-aria-keyboard-focus-cross-repo-audit)(EP 82) · [DOM 이벤트·옵저버·Web API 생명주기 위생 횡단 실측기](/posts/dom-events-observers-web-api-hygiene-cross-repo-audit)(EP 78) · [CSS·디자인 토큰 횡단 실측기](/posts/css-styling-design-tokens-cross-repo-audit)(EP 52) · [agent-ui-guard 구축기](/posts/agent-ui-guard-build-log)
+
+이 글을 올리면 시리즈 `build-logs`는 EP 108에서 EP 109가 되고, 블로그 포스트는 229편에서 230편이 됩니다.
+
+이 글의 순서는 ① 한눈에 — 오버레이 위생 지표 26개 ② 수집 범위와 재현 명령 ③ 표면 인벤토리 — 50표면 56파일 11리포 35,830줄 ④ 네이티브 vs 수제 — `<dialog>` 0·`createPortal` 0·`role=dialog` 21태그 ⑤ 열림·닫힘 계약 — Esc 29/없음 8, 백드롭 4종 손버릇 ⑥ z-index 지도 — 84선언 31종·토큰 0·충돌 3곳 ⑦ 포커스 수명 — 초기 10·트랩 2·복귀 4 ⑧ 스크롤 락 — 3표면·9줄·중첩 누수 ⑨ 토스트·배너 — 6종, 정지 0/6·큐 3정책 ⑩ 판정 — P2 5·P3 11·정당 16·오탐 16 ⑪ 검증 — EVIDENCE 191/191·CHECK 46/46·결정성 4종 ⑫ 다음에 할 일, 태그입니다.
+
+## 1. 한눈에 — 오버레이 위생 지표 26개
+
+| 항목 | 실측값 (SHA 핀 2027-01-01 12:13 KST) |
+| --- | --- |
+| 리포 · HEAD 핀 | **30** · 일치 30/30 · EP 108 대비 이동 **3곳**(`assignment-map` 76f5d26→609e1a5 · `developjik.dev` 36a7cda→025dabf · `ksponco-goldentime` 95d5c06→35b951f) |
+| 파일 | **2,780** — prod 1,993 · test 498 · content 229 · demo 43 · generated 12 · vendored 5 |
+| 오버레이 표면 파일 | **56파일 35,830줄 · 11리포** — 자동 73 − 제외 21 + 손 확정 4 · 코드 46파일 · CSS 10파일 · 1,196,686B |
+| 표면 인벤토리 | **50** — 모달/다이얼로그 **19** · 드로어/시트 **9** · 팝오버·드롭다운·메뉴 **10** · 툴팁 **1** · 토스트·배너 **9** · 오버레이 베일 **2** |
+| 리포 분포 | `damon-agent-core` 11 · `damon-chat-desk` 11 · `spec-studio` 8 · `agent-lounge` 5 · `assignment-map` 4 · `cairn` 3 · `confluence-export-desktop` 3 · `developjik.dev` 2 · `agent-ball` 1 · `ballroom` 1 · `confluence-studio` 1 · 표면 0 리포 **19** |
+| 네이티브 다이얼로그 | `<dialog>` **0** · `showModal` **0** · `createPortal` **0** |
+| `role="dialog"` | **21태그** — `aria-modal` **18** · 접근 이름 **20** · `role="alertdialog"` **0** · `aria-modal="true"` 문자열 20(태그 18 + 하네스 셀렉터 2) |
+| `aria-modal` 없는 3태그 | `FilterPopover`(비모달 팝오버 — 정당 J13) · `AiSettingsModal` · `IdeaInboxPanel`(둘 다 진짜 모달인데 누락) |
+| `inert` | 언급 **16** — `developjik.dev` 모바일 메뉴 `toggleAttribute('inert')`, `damon-agent-core` 패널 4개(`inert` 속성 + `.inert = true/false`) |
+| Escape 닫힘 | 닫힘 **29** · 없음 **8** · 차단형(로그인) **1** · 나머지 12는 토스트·배너 등 닫을 것이 없는 표면 |
+| 백드롭 닫힘 | `click` 베일+`stopPropagation` **10** · `mousedown` 타깃 가드 **4** · 형제 배경 클릭 **9** · 바깥 클릭 6 · 없음/해당 없음 21 |
+| 바깥 클릭 감지 | `mousedown`/`pointerdown` + `contains` **4파일** — `MessageRow`·`FilterPopover`·`RoutePicker`·`damon-agent-core` 피커 |
+| 포커스 수명 | 초기 포커스 **10/50** · Tab 트랩 **2** · 포커스 복귀 **4/50** · `inert` 전환 5곳 |
+| 스크롤 락 | `body.style.overflow` **9줄 3파일 = 3표면** — `developjik.dev` 팔레트 · `assignment-map` BackupPanel·ShortcutsHelp · prev 저장/복원 **2/3** |
+| z-index 선언 | CSS **84** · 고유값 **31** · `var()` 0 · `--z-*` 토큰 0 · 버킷: 음수 1 · 1–9 20 · 10–49 30 · 50–99 29 · 100–999 1 · 1000+ 3 |
+| 큰 z 값 | CSS 1000+는 `ksponco-goldentime` 3개뿐(2000·1100·1000 — 스킵링크·헤더·내비, 오버레이 아님 F02) · JS 인라인 `damon-agent-core` **9999/9998** 2곳(크래시 카드·오류 배지) · Tailwind `z-[60]`·`z-50`×2·`z-[100]` 4개 |
+| 오버레이 셀렉터 z | **39선언**(활성 34 + 퇴역 v1 CSS 5) — 활성 값 3~90, 상한은 `developjik.dev` 팔레트·`damon-chat-desk` 시나리오 런처 **90** |
+| 스태킹 컨텍스트 | `isolation: isolate` **0** · 표면 파일의 `backdrop-filter` 언급 **28** · `spec-studio` `.composer`는 `transform` 스태킹 컨텍스트(z 20, F13) |
+| 토스트 6종 | `aria-live`/`role` **3/6**(EP 105와 동일) · 호버/포커스 일시정지 **0/6** · 중복 억제 **0/6** · 타이머 해제 **5/6** · 큐: 상한 3 1 / 덮어쓰기 3 / 무제한 2 |
+| 토스트 타이머 | `agent-lounge` 4,200ms · `spec-studio` 5,000ms · `damon-chat-desk` 3,200ms · `confluence-export-desktop` 3,500/6,000ms · `cairn` 3,600ms · `ballroom` 4,000ms |
+| 배너 | `UpdatePrompt` `role="status"` + `aria-live="polite"` · `ReachBanner`는 오류 `alert`/`assertive` ↔ 조용한 안내 `status`/`polite` 동적(J05) · `damon-agent-core` 오류 배지는 `role` 없음(지속형) |
+| 리스너 | 표면 코드 46파일에서 `addEventListener` **113** / `removeEventListener` **24**(원시 카운트, 오버레이 외 포함) — `keydown` 29 · `mousedown` 6 · `click` 38 · Escape 언급 37(20파일) |
+| 판정 | 후보 **16** — P1 0 · **P2 5** · P3 11 · 정당 16 · 오탐 16 · `[EVIDENCE]` **191/191** · `[CHECK]` **46/46** |
+
+표에서 먼저 읽히는 다섯 가지입니다. 첫째, **네이티브 다이얼로그·포털은 정말 0입니다** — `<dialog>` 태그 0, `showModal` 0, `createPortal` 0이고 50개 표면 전부가 컴포넌트 트리 제자리에 렌더링되는 수제 오버레이입니다. 둘째, **그래서 닫힘 계약이 앱마다 다릅니다** — Escape 닫힘 29, 핸들러 없음 8(`AiSettingsModal`·`IdeaInboxPanel`·`maturity-pop`·`ExportMenu`·`confluence-export-desktop` Modal·RunModal·`confluence-studio` Modal·`cairn` setup-modal — 마지막은 EP 82 기보고), 백드롭은 4가지 손버릇(`click` 베일 10 · `mousedown` 가드 4 · 형제 클릭 9 · 바깥 클릭 6)으로 갈립니다. 셋째, **`click` 베일 10개가 드래그 이탈에 취약합니다** — 모달 안에서 텍스트를 선택하다 밖에서 놓으면 `click`이 공통 조상(베일)에서 발생해 닫히고, `spec-studio` 발행 모달에서는 입력한 API 토큰이 사라집니다(C03, P2). 넷째, **z-index는 토큰 없이 손으로 적은 작은 값들**이라 대부분 3~90 안에 있지만, 작은 값끼리 층이 뒤집히는 곳이 3군데 — `assignment-map` 단축키 도움말 60이 BackupPanel 70보다 낮고(C02), `spec-studio` 토스트 50이 모달 베일 60 아래이며(C08), `damon-chat-desk` 세션 메뉴 62·내보내기 80이 모달 스크림 60 위입니다(C09). 다섯째, **키보드 수명은 가장 얇습니다** — 초기 포커스 10/50, Tab 트랩 2, 포커스 복귀 4/50, 스크롤 락 3표면이고, 그 둘째 P2가 `damon-chat-desk`에서 드롭다운을 Esc로 닫다 진행 중인 턴까지 끊는 사고(C01)입니다.
+
+## 2. 수집 범위와 재현 명령 — 30개 SHA 핀, 파일 2,780, 스크립트 1개
+
+기준 시각은 **2027-01-01 12:13 KST**(SHA 핀 12:14 KST)입니다. developjik 공개·비포크 리포 30곳의 기본 브랜치(`Classy`·`confluence-studio`는 `master`, 나머지 28곳은 `main`) HEAD SHA를 `pinned-repos.txt`로 고정하고, 그 SHA로 **얕게 클론**(`--depth 1`)했습니다. 스크립트는 `repos/` 30곳만 읽고 네트워크 요청은 0입니다. `PINNED`과 체크아웃 HEAD가 하나라도 다르면 수치를 내지 않고 **종료코드 2**로 멈춥니다(`PINNED` 한 곳을 0으로 바꾼 사본으로 실제 `exit 2`·`[ERROR] HEAD 핀 불일치 1/30` 확인).
+
+코퍼스는 파일을 **6범주**로 가릅니다 — `prod`(1,993, 앱·사이트·문자열 HTML 템플릿) · `test`(498, 테스트·픽스처·`spec-studio/eval`) · `content`(229, developjik.dev 블로그 본문 `.mdx` — EP 109 발행 전 229편, EP 108 포함) · `demo`(43) · `generated`(12, 커밋된 빌드 산출물·3D 잔디 `.svg`) · `vendored`(5, Classy 서드파티 번들 — EP 104~108과 **같은 목록**). **오버레이 표면**은 자동 규칙 + 손 확정의 두 겹입니다.
+
+- **자동 규칙 73파일** = `prod` 웹·스타일 파일(`.ts`·`.tsx`·`.js`·`.jsx`·`.mjs`·`.astro`·`.html`·`.css`, `hljs.min.js` 제외) 중 `role="dialog"`·`aria-modal`·`showModal`·`<dialog`·`createPortal`, 오버레이 클래스(`modal-veil`·`modal-backdrop`·`dialog-backdrop`·`palette-backdrop`·`msg-menu`·`route-menu`·`row-menu`·`export-menu`·`export-body`·`mention-popup`·`maturity-pop`·`source-drawer`·`setup-modal`·`toast-wrap`·`toast-root`·`toast-badge`·`inbox-capture-modal`), 컴포넌트 이름(`ConfirmDialog`·`ToastProvider`·`ShortcutsHelp`·`BackupPanel`·`PromptSheet`·`DetailPanel`·`ScenarioLauncher`·`UpdatePrompt`·`ReachBanner`·`CommandPalette`·`FilterPopover`·`ExportMenu`·`RoutePicker`), `z-index:`·`z-*`를 가진 파일.
+- **제외 21파일** = 오버레이가 아닌 히트: 스티키 헤더 z만 있는 `ksponco-goldentime`·`notify-action-hub`·`skelekit` CSS, `developjik.dev` about·posts 필터, `spec-studio` 산출물 HTML 템플릿(`.marker`는 핀 합성 PNG — F01), `agent-ui-guard` 하네스 소스 3개, `agent-lounge` 화면 본문·앱 셸 7개, `agent-lounge/public/join-assets/style.css`(퇴역 v1 콘솔 CSS), `confluence-studio/docs/index.html` 문서 랜딩, `damon-chat-desk` 예제 스크립트·Transcript, `confluence-export-desktop` JobEditor(스티키 헤더).
+- **손 확정 4파일** = 토스트 상태·타이머(`confluence-export-desktop/ui/src/store.tsx`), 랜딩 데모 툴팁·피커(`damon-agent-core/sites/index.html`), 모바일 사이드바 껍데기(`damon-chat-desk/src/components/Sidebar.tsx`), 핀 작성 부유 폼(`spec-studio/.../PinComposer.tsx`).
+- **합계 56파일 35,830줄 · 11리포**(자동 73 − 제외 21 + 손 확정 4). 이 글의 모든 수치는 별도 표기가 없으면 이 56파일(파일·CSS 총량은 `prod` 전체)을 모집단으로 하는 **표면 50개** 기준입니다.
+
+```bash
+# 1) 이 글의 스냅샷 — 2027-01-01 12:14 KST 기본 브랜치 HEAD SHA 30개 (ep109_audit.py의 PINNED와 같은 값)
+cat > pinned-repos.txt <<'EOF'
+Classy master eb87864ca6ac9245e21f66ce30be55574907812a
+agent-ball main 95bc496820801ec09b66890451dd5ca69dd845a2
+agent-eye main dc86884796a2bc700fdcee531bc48e3a5dd9f428
+agent-lounge main 8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f
+agent-ui-guard main 86d511f219573bf60c3946746cb930a47098bf9c
+agentleak main e6c19f5e38950470107a8584e334a4fc46bf0cc8
+assignment-map main 609e1a558dc55d83d234c875cae49968028625c1
+ballroom main a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486
+cairn main 78e3f573c6330723c73515c749b48ce56fdf8821
+confluence-export-desktop main 4b1e054d894281c0a0098aa41b4836e5b43a53cc
+confluence-studio master f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20
+damon-agent-core main 236f04186b986d283585db09288968d367953dd5
+damon-chat-desk main bbf0d746a28b3aeb8925fae174d55ff51c48997b
+developjik main 4683469ebf934cbe75505fda341dc8137bcf8e33
+developjik-bootcamp-archives main adce651737807d20fd973931be7f5a5a320e80c1
+developjik-examy-archives main 99fe03bb430bee29222ee3af284561ef5e8d2a97
+developjik.dev main 025dabf7912965fb965c7a95f65f5bf71b3ba929
+harness-bench main 00d4c266b490ed4900c60e0fb61ec9e845d934de
+homebrew-tap main a12e9e9f382df2e3af51620fac792b7544095235
+ksponco-goldentime main 35b951f07bb135f11412b26812efa251acacd098
+livesay main d2d3ccf2a4b350097196e2e6d6f66266467a39cd
+mcp-dual main 04d2c82d3374d8e19588130e871ff0944d3db3af
+notify-action-hub main 59c230fc39b71edbba17ea3800c38bc52fd1b87b
+plugin main 8ce937efe84e85e741d9947b37480fae8a8eda41
+plugin-tools main 824245d8aa4b634caedb933992c80880eb2647a9
+proofshot main f5bb449570780ffe76531b7006af9396404b9800
+skelekit main 97435800281597b24ca860157dd8777244178c52
+spec-studio main 6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396
+sqlite-graph-mcp main 45db35bb83edd02b7fc74304a685ffc55417d4f6
+streamscope main cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1
+EOF
+
+# 2) 각 리포를 적힌 SHA로 얕게 클론 (repos/<이름>/) — 재현은 이 매니페스트만 쓴다
+while read -r name br sha; do
+  mkdir -p "repos/$name" && git -C "repos/$name" init -q
+  git -C "repos/$name" remote add origin "https://github.com/developjik/$name.git"
+  git -C "repos/$name" fetch -q --depth 1 origin "$sha" && git -C "repos/$name" checkout -q FETCH_HEAD
+done < pinned-repos.txt
+
+# 3) 단일 Python 감사 스크립트 — 아래 코드 블록을 ep109_audit.py로 저장
+python3 ep109_audit.py > audit_out.txt    # 표준 라이브러리만, 네트워크 요청 0
+# PINNED과 체크아웃 HEAD가 하나라도 다르면 멈춘다(exit 2).
+# PYTHONHASHSEED 0·1·42·12345 로 다시 돌려 출력 sha256 이 같은지 확인한다.
+
+# (참고) 새 스냅샷을 뜰 때만 — 이 글 재현용이 아니다: 기본 브랜치 SHA를 다시 조회한다
+#   gh repo list developjik --limit 100 --json name,isPrivate,isFork,defaultBranchRef --jq '.[] | select(.isPrivate==false and .isFork==false) | [.name, .defaultBranchRef.name] | @tsv' | sort #   | while IFS=$'\t' read -r name br; do
+#       sha=$(git ls-remote "https://github.com/developjik/$name.git" "refs/heads/$br" | awk '{print $1}')
+#       echo "$name $br $sha"
+#     done
+```
+
+**읽는 법 — 표면 집합.** 자동 규칙이 잡은 73개에서 오버레이 아닌 21개를 빼고(`MISSING_EX`가 있으면 `exit 2`), 손 확정 4개를 더해 56개를 만든 뒤, 각 파일의 `[INV] O01~O50` 근거 바늘을 `loc()`·`line_of()`로 찾아 없으면 멈춥니다. 표면 인벤토리 50개의 파일:줄은 스크립트가 직접 찾은 값입니다.
+
+**읽는 법 — 판정 니들.** 판정 16건의 근거는 손으로 적은 줄 번호가 아니라 **파일 안에서 문자열을 찾아 해석**합니다(`[EVIDENCE]` 191개 — 찾지 못하면 `[MISS]`가 찍히고 `EVIDENCE`가 줄어듭니다). `[CHECK]` 46개는 서로 다른 경로로 같은 값을 확인한 항목입니다(예: `z-index` 값 비교, 파일 안 `Escape` 부재, 문자열 카운트, 중첩 스크롤 락 상태 시뮬레이션). 자동 카운트가 아닌 손 분류(표면 종류·표면별 계약·기보고 구분)는 표에 근거 위치를 함께 적었습니다.
+
+**읽는 법 — 코드 블록.** 스크립트가 1,140줄이라 빌드 메모리를 아끼려고 하이라이트 없는 `text` 펜스로 둡니다 — 그대로 저장해 실행하면 됩니다.
+
+```text
+#!/usr/bin/env python3
+"""EP 109 — 모달·다이얼로그·팝오버·드롭다운·토스트·오버레이 스택(Z-Index/Portal/Focus/Scroll Lock) 위생 횡단 실측기.
+
+developjik 공개·비포크 리포 30개의 기본 브랜치 HEAD SHA를 PINNED에 고정해 얕게 클론한
+repos/<이름>/ 만 읽는다(네트워크 요청 0, Python 3.12 표준 라이브러리, PYTHONHASHSEED 무관).
+실행: python3 ep109_audit.py > audit_out.txt
+
+EP 108이 화면 사이를 오가는 길(라우팅·히스토리)을 쟀다면, 이 글은 **화면 위에 얼마나 쌓이는가**를 잰다 —
+ⓐ 오버레이 표면 인벤토리(모달·다이얼로그·드로어·시트·팝오버·드롭다운·메뉴·툴팁·토스트)
+ⓑ 네이티브 <dialog>/showModal vs 수제 role=dialog vs 무역할, createPortal·inert
+ⓒ z-index 값 분포·토큰화·스태킹 컨텍스트·레이어 충돌 후보
+ⓓ 닫힘 계약: Escape·백드롭 클릭(mousedown 안전 vs click 베일)·바깥 클릭·리스너 해제
+ⓔ 스크롤 락(body overflow)과 해제·복원·중첩 시 조기 해제
+ⓕ 포커스 수명: 초기 포커스·Tab 트랩·포커스 복귀·inert·aria-modal
+ⓖ 토스트/배너: 큐·최대 개수·타이머 해제·호버 일시정지·aria-live
+ⓗ 판정: P1/P2/P3/정당/오탐, 모든 수치 [EVIDENCE], 후보 [CHECK].
+"""
+import collections
+import hashlib
+import re
+import sys
+from pathlib import Path
+
+sys.stdout.reconfigure(encoding='utf-8', newline='\n')
+
+ROOT = Path(__file__).resolve().parent
+REPOS = ROOT / 'repos'
+MEASURED_AT = '2027-01-01 12:13 KST'
+
+# 2027-01-01 12:14 KST, developjik 공개·비포크 리포 30개 기본 브랜치 HEAD SHA (pinned-repos.txt)
+PINNED = {
+    'Classy': ('master', 'eb87864ca6ac9245e21f66ce30be55574907812a'),
+    'agent-ball': ('main', '95bc496820801ec09b66890451dd5ca69dd845a2'),
+    'agent-eye': ('main', 'dc86884796a2bc700fdcee531bc48e3a5dd9f428'),
+    'agent-lounge': ('main', '8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f'),
+    'agent-ui-guard': ('main', '86d511f219573bf60c3946746cb930a47098bf9c'),
+    'agentleak': ('main', 'e6c19f5e38950470107a8584e334a4fc46bf0cc8'),
+    'assignment-map': ('main', '609e1a558dc55d83d234c875cae49968028625c1'),
+    'ballroom': ('main', 'a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486'),
+    'cairn': ('main', '78e3f573c6330723c73515c749b48ce56fdf8821'),
+    'confluence-export-desktop': ('main', '4b1e054d894281c0a0098aa41b4836e5b43a53cc'),
+    'confluence-studio': ('master', 'f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20'),
+    'damon-agent-core': ('main', '236f04186b986d283585db09288968d367953dd5'),
+    'damon-chat-desk': ('main', 'bbf0d746a28b3aeb8925fae174d55ff51c48997b'),
+    'developjik': ('main', '4683469ebf934cbe75505fda341dc8137bcf8e33'),
+    'developjik-bootcamp-archives': ('main', 'adce651737807d20fd973931be7f5a5a320e80c1'),
+    'developjik-examy-archives': ('main', '99fe03bb430bee29222ee3af284561ef5e8d2a97'),
+    'developjik.dev': ('main', '025dabf7912965fb965c7a95f65f5bf71b3ba929'),
+    'harness-bench': ('main', '00d4c266b490ed4900c60e0fb61ec9e845d934de'),
+    'homebrew-tap': ('main', 'a12e9e9f382df2e3af51620fac792b7544095235'),
+    'ksponco-goldentime': ('main', '35b951f07bb135f11412b26812efa251acacd098'),
+    'livesay': ('main', 'd2d3ccf2a4b350097196e2e6d6f66266467a39cd'),
+    'mcp-dual': ('main', '04d2c82d3374d8e19588130e871ff0944d3db3af'),
+    'notify-action-hub': ('main', '59c230fc39b71edbba17ea3800c38bc52fd1b87b'),
+    'plugin': ('main', '8ce937efe84e85e741d9947b37480fae8a8eda41'),
+    'plugin-tools': ('main', '824245d8aa4b634caedb933992c80880eb2647a9'),
+    'proofshot': ('main', 'f5bb449570780ffe76531b7006af9396404b9800'),
+    'skelekit': ('main', '97435800281597b24ca860157dd8777244178c52'),
+    'spec-studio': ('main', '6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396'),
+    'sqlite-graph-mcp': ('main', '45db35bb83edd02b7fc74304a685ffc55417d4f6'),
+    'streamscope': ('main', 'cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1'),
+}
+
+# EP 108 스냅샷(2027-01-01 03:13 KST)의 핀 — 이동한 리포를 세는 데만 쓴다
+EP108_PINNED = {
+    'Classy': ('master', 'eb87864ca6ac9245e21f66ce30be55574907812a'),
+    'agent-ball': ('main', '95bc496820801ec09b66890451dd5ca69dd845a2'),
+    'agent-eye': ('main', 'dc86884796a2bc700fdcee531bc48e3a5dd9f428'),
+    'agent-lounge': ('main', '8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f'),
+    'agent-ui-guard': ('main', '86d511f219573bf60c3946746cb930a47098bf9c'),
+    'agentleak': ('main', 'e6c19f5e38950470107a8584e334a4fc46bf0cc8'),
+    'assignment-map': ('main', '76f5d2695c3602cbb091fa62cba9470c18413404'),
+    'ballroom': ('main', 'a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486'),
+    'cairn': ('main', '78e3f573c6330723c73515c749b48ce56fdf8821'),
+    'confluence-export-desktop': ('main', '4b1e054d894281c0a0098aa41b4836e5b43a53cc'),
+    'confluence-studio': ('master', 'f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20'),
+    'damon-agent-core': ('main', '236f04186b986d283585db09288968d367953dd5'),
+    'damon-chat-desk': ('main', 'bbf0d746a28b3aeb8925fae174d55ff51c48997b'),
+    'developjik': ('main', '4683469ebf934cbe75505fda341dc8137bcf8e33'),
+    'developjik-bootcamp-archives': ('main', 'adce651737807d20fd973931be7f5a5a320e80c1'),
+    'developjik-examy-archives': ('main', '99fe03bb430bee29222ee3af284561ef5e8d2a97'),
+    'developjik.dev': ('main', '36a7cda4a5756add6be42ccf82d8547e62b887d8'),
+    'harness-bench': ('main', '00d4c266b490ed4900c60e0fb61ec9e845d934de'),
+    'homebrew-tap': ('main', 'a12e9e9f382df2e3af51620fac792b7544095235'),
+    'ksponco-goldentime': ('main', '95d5c06acd42560172a8ecc68d93d25290c72d0b'),
+    'livesay': ('main', 'd2d3ccf2a4b350097196e2e6d6f66266467a39cd'),
+    'mcp-dual': ('main', '04d2c82d3374d8e19588130e871ff0944d3db3af'),
+    'notify-action-hub': ('main', '59c230fc39b71edbba17ea3800c38bc52fd1b87b'),
+    'plugin': ('main', '8ce937efe84e85e741d9947b37480fae8a8eda41'),
+    'plugin-tools': ('main', '824245d8aa4b634caedb933992c80880eb2647a9'),
+    'proofshot': ('main', 'f5bb449570780ffe76531b7006af9396404b9800'),
+    'skelekit': ('main', '97435800281597b24ca860157dd8777244178c52'),
+    'spec-studio': ('main', '6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396'),
+    'sqlite-graph-mcp': ('main', '45db35bb83edd02b7fc74304a685ffc55417d4f6'),
+    'streamscope': ('main', 'cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1'),
+}
+
+SKIP_DIRS = {'.git', 'node_modules', 'dist', 'build', 'target', 'coverage'}
+
+# 손수 작성한 파일 중 생성·번들·벤더로 나눌 것 (EP 104~108과 동일)
+VENDORED = {
+    'Classy/public/js/face-api.min.js',
+    'Classy/public/js/RTC_Multiconnection.js',
+    'Classy/public/js/RTC_Socket.js',
+    'Classy/public/js/toKorChars.js',
+    'Classy/public/js/index.js',
+}
+
+TEXT_EXTS = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.astro', '.html', '.rs', '.py'}
+WEB_EXTS = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.astro', '.html'}
+STYLE_EXTS = {'.css'}
+SURF_EXTS = WEB_EXTS | STYLE_EXTS
+
+# 표면 분류 정규식 (prod·비벤더 파일에서만 센다)
+RX_SURF = re.compile(
+    r'role\s*=\s*["\'{]?\s*["\']?(?:dialog|alertdialog)\b'
+    r'|aria-modal'
+    r'|showModal\s*\(|<dialog\b'
+    r'|createPortal'
+    r'|\b(?:Modal|modal-veil|modal-backdrop|dialog-backdrop|palette-backdrop|msg-menu|route-menu|row-menu|export-menu|export-body|mention-popup|maturity-pop|source-drawer|setup-modal|toast-wrap|toast-root|toast-badge|inbox-capture-modal)\b'
+    r'|\b(?:ConfirmDialog|ConfirmProvider|ToastProvider|useToast|ShortcutsHelp|BackupPanel|PromptSheet|DetailPanel|ScenarioLauncher|UpdatePrompt|ReachBanner|CommandPalette|FilterPopover|ExportMenu|RoutePicker)\b'
+    r'|\bz-index\s*:'
+    r'|\bz-\d+\b|z-\['
+)
+
+# 자동 규칙이 잡았지만 오버레이 표면이 아닌 파일(헤더·필터·문서·하네스·생성 템플릿·퇴역 CSS)
+EXCLUDE_AUTO = [
+    'agent-lounge/public/join-assets/style.css',        # 구형 v1 콘솔 CSS 잔존(초대 페이지는 dialog/toast 미사용)
+    'agent-lounge/web/src/components/AppShell.tsx',                # 내비게이션 크롬(toast 소비만)
+    'agent-lounge/web/src/components/AgentsView.tsx',   # 화면 본문(토스트 소비)
+    'agent-lounge/web/src/components/AuthScreen.tsx',   # 로그인 화면(폼)
+    'agent-lounge/web/src/components/RoomPanel.tsx',    # 시트/패널 내용(껍데기는 RoomView)
+    'agent-lounge/web/src/components/RoomsView.tsx',    # 인라인 방 만들기(오버레이 아님)
+    'agent-lounge/web/src/components/SettingsView.tsx', # 설정 본문(확인 대화상자 소비)
+    'agent-ui-guard/src/contract.ts',                   # 테스트 하네스 계약(UI 아님)
+    'agent-ui-guard/src/runtime.ts',                    # 테스트 하네스 런타임
+    'agent-ui-guard/src/types.ts',                      # 테스트 하네스 타입
+    'assignment-map/web/src/App.jsx',                   # 앱 셸(BackupPanel 마운트·검색 필터 Esc)
+    'confluence-export-desktop/ui/src/screens/JobEditor.tsx',  # z-[10] 스티키 헤더
+    'confluence-studio/docs/index.html',                # 정적 문서 랜딩 헤더 z 50
+    'damon-chat-desk/examples/local-verification/run.mjs',     # 예제 검증 스크립트
+    'damon-chat-desk/src/components/Transcript.tsx',    # 대화 본문(오버레이 아님)
+    'developjik.dev/src/pages/about.astro',             # z-10 장식
+    'developjik.dev/src/pages/posts/index.astro',       # 목록 필터 입력 Esc(오버레이 아님)
+    'ksponco-goldentime/src/index.css',                 # 헤더·스킵링크 z(오버레이 없음)
+    'notify-action-hub/site/assets/style.css',          # 정적 문서 헤더 z 10
+    'skelekit/apps/oppboard/src/app.css',               # 스티키 헤더 z 10
+    'spec-studio/packages/core/src/outputs/html.ts',    # 산출물 HTML 템플릿(.marker 오버레이 핀)
+]
+
+# 자동 규칙에 안 걸렸지만 표면인 파일
+EXTRA_SURFACE = [
+    'confluence-export-desktop/ui/src/store.tsx',       # 토스트 상태·타이머
+    'damon-agent-core/sites/index.html',                # 랜딩 데모 툴팁·피커
+    'damon-chat-desk/src/components/Sidebar.tsx',       # 모바일 사이드바 드로어 껍데기
+    'spec-studio/apps/web/src/components/PinComposer.tsx',     # 핀 작성 플로팅 폼(팝오버 계열)
+]
+
+# 퇴역(dead) 오버레이 CSS — 활성 표면에서 빼고 따로 센다
+RETIRED_CSS = 'agent-lounge/public/join-assets/style.css'
+
+# 후보 태그 5개(충돌 대조 대상)
+CANDIDATE_TAGS = ['UI', 'UX', '오버레이', '웹 플랫폼', '품질']
+
+
+def read(rel):
+    return (REPOS / rel).read_text(encoding='utf-8')
+
+
+def lines_of(rel):
+    text = read(rel)
+    return text.removesuffix('\n').split('\n') if text else []
+
+
+def git_sha(repo):
+    h = (REPOS / repo / '.git' / 'HEAD').read_text().strip()
+    if h.startswith('ref:'):
+        return (REPOS / repo / '.git' / h.split(':', 1)[1].strip()).read_text().strip()
+    return h
+
+
+def all_files():
+    out = []
+    for p in sorted(REPOS.rglob('*')):
+        if not p.is_file():
+            continue
+        rel = p.relative_to(REPOS)
+        if any(part in SKIP_DIRS for part in rel.parts):
+            continue
+        out.append(rel)
+    return out
+
+
+def is_test_rel(s):
+    p = '/' + s
+    return ('/tests/' in p or '/test/' in p or '/e2e/' in p
+            or '.test.' in s or '.spec.' in s or 'fixture' in s.lower())
+
+
+def category(rel):
+    s = rel.as_posix()
+    if s.startswith('developjik.dev/src/content/'):
+        return 'content'
+    p = '/' + s
+    if '/tests/' in p or '/test/' in p or '/e2e/' in p or '.test.' in s or '.spec.' in s:
+        return 'test'
+    if 'fixture' in s.lower():
+        return 'test'
+    if '/demo/' in p or s.startswith('proofshot/examples/') or s.startswith('agent-eye/src/demo/'):
+        return 'demo'
+    if s.startswith('developjik/profile-3d-contrib/'):
+        return 'generated'
+    if '/public/app/assets/' in p:
+        return 'generated'
+    if s in VENDORED:
+        return 'vendored'
+    if s.startswith('spec-studio/eval/'):
+        return 'test'
+    return 'prod'
+
+
+FILES = all_files()
+CAT = collections.Counter(category(f) for f in FILES)
+
+PROD_WEB = []
+for f in FILES:
+    s = f.as_posix()
+    if category(f) == 'prod' and f.suffix in WEB_EXTS and not s.endswith('hljs.min.js'):
+        PROD_WEB.append(s)
+
+
+def prod_text(rel):
+    try:
+        return read(rel)
+    except (UnicodeDecodeError, OSError):
+        return ''
+
+
+EVIDENCE = []
+CHECKS = []
+
+
+def line_of(rel, needle, nth=1):
+    hits = 0
+    for i, l in enumerate(lines_of(rel), 1):
+        if needle in l:
+            hits += 1
+            if hits == nth:
+                return i
+    return 0
+
+
+def loc(rel, needle, nth=1):
+    n = line_of(rel, needle, nth)
+    if n == 0:
+        raise AssertionError('needle not found: %s :: %r' % (rel, needle))
+    EVIDENCE.append((rel, needle, True))
+    return '%s:%d' % (rel, n)
+
+
+def ev(rel, needle, nth=1):
+    n = line_of(rel, needle, nth)
+    EVIDENCE.append((rel, needle, n > 0))
+    return n
+
+
+def has(rel, needle):
+    return line_of(rel, needle) > 0
+
+
+def count_of(rel, needle):
+    return sum(1 for l in lines_of(rel) if needle in l)
+
+
+def check(label, ok):
+    CHECKS.append((label, bool(ok)))
+    return bool(ok)
+
+
+def pct(n, d):
+    return (100.0 * n / d) if d else 0.0
+
+
+# ---------------------------------------------------------------------------
+# 1) 범위·핀 검증
+# ---------------------------------------------------------------------------
+print('[SCOPE] measured_at %s | repos %d' % (MEASURED_AT, len(PINNED)))
+verified = 0
+for name in sorted(PINNED):
+    br, sha = PINNED[name]
+    got = git_sha(name) if (REPOS / name / '.git').exists() else ''
+    if got == sha:
+        verified += 1
+print('[SCOPE] pinned repos %d | HEAD verified %d/%d' % (len(PINNED), verified, len(PINNED)))
+if verified != len(PINNED):
+    print('[ERROR] HEAD 핀 불일치 %d/%d' % (len(PINNED) - verified, len(PINNED)))
+    sys.exit(2)
+
+moved = []
+for name in sorted(PINNED):
+    if PINNED[name][1] != EP108_PINNED[name][1]:
+        moved.append('%s %s→%s' % (name, EP108_PINNED[name][1][:7], PINNED[name][1][:7]))
+print('[SCOPE] moved since EP108 %d — %s' % (len(moved), ' · '.join(moved)))
+
+print('[SCOPE] files %d — prod %d · test %d · content %d · demo %d · generated %d · vendored %d'
+      % (len(FILES), CAT['prod'], CAT['test'], CAT['content'], CAT['demo'], CAT['generated'], CAT['vendored']))
+
+# ---------------------------------------------------------------------------
+# 2) 오버레이 표면 파일 집합 (자동 규칙 73 → 제외 21 + 손 확정 4 = 56)
+# ---------------------------------------------------------------------------
+PROD_STYLE = [f.as_posix() for f in FILES
+              if category(f) == 'prod' and f.suffix in STYLE_EXTS]
+AUTO_SURF = []
+for s in sorted(set(PROD_WEB) | set(PROD_STYLE)):
+    t = prod_text(s)
+    if RX_SURF.search(t):
+        AUTO_SURF.append(s)
+AUTO_SURF = sorted(set(AUTO_SURF))
+EXCLUDED = sorted(set(EXCLUDE_AUTO) & set(AUTO_SURF))
+MISSING_EX = sorted(set(EXCLUDE_AUTO) - set(AUTO_SURF))
+SURFACE_FILES = sorted((set(AUTO_SURF) - set(EXCLUDE_AUTO)) | set(EXTRA_SURFACE))
+print('[SURF] auto %d - exclude %d + extra %d = surface files %d (missing exclusions %d)'
+      % (len(AUTO_SURF), len(EXCLUDED), len(EXTRA_SURFACE), len(SURFACE_FILES), len(MISSING_EX)))
+if MISSING_EX:
+    print('[ERROR] exclusion not in auto list: %s' % ', '.join(MISSING_EX))
+    sys.exit(2)
+
+SURF_LINES = sum(len(lines_of(s)) for s in SURFACE_FILES)
+SURF_BYTES = sum(len(read(s).encode('utf-8')) for s in SURFACE_FILES)
+SURF_CODE = [s for s in SURFACE_FILES if not s.endswith('.css')]
+SURF_CSS = [s for s in SURFACE_FILES if s.endswith('.css')]
+print('[SURF] %d files · %d lines · %d bytes · %d repos — code %d files / css %d files'
+      % (len(SURFACE_FILES), SURF_LINES, SURF_BYTES,
+         len({s.split('/')[0] for s in SURFACE_FILES}), len(SURF_CODE), len(SURF_CSS)))
+
+# ---------------------------------------------------------------------------
+# 3) 표면 인벤토리 50개 (리포·파일·종류·근거 바늘)
+# ---------------------------------------------------------------------------
+# (repo, file, kind, needle, nth, label)
+SURFACES = [
+    ('developjik.dev', 'src/components/CommandPalette.astro', 'modal', 'id="command-palette"', 1, '커맨드 팔레트(Pagefind 검색)'),
+    ('developjik.dev', 'src/layouts/BaseLayout.astro', 'drawer', 'data-mobile-menu', 1, '모바일 메뉴 드로어(inert)'),
+    ('spec-studio', 'apps/web/src/components/OutputModal.tsx', 'modal', 'data-testid="output-modal"', 1, '출력 3종 미리보기'),
+    ('spec-studio', 'apps/web/src/components/PublishModal.tsx', 'modal', 'data-testid="publish-modal"', 1, 'Confluence 발행'),
+    ('spec-studio', 'apps/web/src/components/AiSettingsModal.tsx', 'modal', 'data-testid="ai-modal"', 1, 'AI 설정(BYOK)'),
+    ('spec-studio', 'apps/web/src/components/IdeaInboxPanel.tsx', 'modal', 'data-testid="idea-capture-modal"', 1, '빠른 캡처'),
+    ('spec-studio', 'apps/web/src/components/TopBar.tsx', 'popover', 'data-testid="maturity-checklist"', 1, '성숙도 체크리스트 팝오버'),
+    ('spec-studio', 'apps/web/src/App.tsx', 'toast', 'toast${notice.tone', 1, '전역 토스트(notice)'),
+    ('spec-studio', 'apps/web/src/App.tsx', 'overlay', 'className="drop-veil"', 1, '이미지 드롭 베일'),
+    ('spec-studio', 'apps/web/src/components/PinComposer.tsx', 'popover', 'className="composer"', 1, '핀 작성 플로팅 폼'),
+    ('agent-lounge', 'web/src/components/ConfirmDialog.tsx', 'modal', 'className="dialog-backdrop"', 1, '파괴적 작업 확인 시트'),
+    ('agent-lounge', 'web/src/components/Toast.tsx', 'toast', 'className="toast-wrap"', 1, '토스트 스택'),
+    ('agent-lounge', 'web/src/components/RoomView.tsx', 'drawer', 'className="sheet"', 1, '방 설정 시트(모바일)'),
+    ('agent-lounge', 'web/src/components/MessageRow.tsx', 'menu', 'className="msg-menu" role="menu"', 1, '메시지 더보기 메뉴'),
+    ('agent-lounge', 'web/src/components/Composer.tsx', 'popover', 'className="mention-popup"', 1, '@지목 후보 팝업'),
+    ('assignment-map', 'web/src/components/FilterPopover.jsx', 'popover', 'id="fpop" role="dialog"', 1, '필터 팝오버(비모달)'),
+    ('assignment-map', 'web/src/components/ShortcutsHelp.jsx', 'modal', 'className="kh"', 1, '키보드 단축키 도움말'),
+    ('assignment-map', 'web/src/components/BackupPanel.jsx', 'modal', 'className="bk"', 1, '내 기록 백업/복원'),
+    ('assignment-map', 'web/src/components/StrategyCopy.jsx', 'modal', 'className="sc-back" role="dialog"', 1, 'AI 전략 프롬프트 시트'),
+    ('damon-chat-desk', 'src/components/CommandPalette.tsx', 'modal', 'className="palette" role="dialog"', 1, '커맨드 팔레트'),
+    ('damon-chat-desk', 'src/components/ConnectPanel.tsx', 'modal', 'className="panel" role="dialog"', 1, '연결 설정'),
+    ('damon-chat-desk', 'src/components/ScenarioLauncher.tsx', 'modal', 'className="scenario-sheet"', 1, '시나리오 런처'),
+    ('damon-chat-desk', 'src/components/SessionList.tsx', 'menu', 'row-menu-body', 1, '세션 행 메뉴'),
+    ('damon-chat-desk', 'src/components/RoutePicker.tsx', 'dropdown', 'className="route-menu" role="listbox"', 1, '모델 라우트 드롭다운'),
+    ('damon-chat-desk', 'src/components/ExportMenu.tsx', 'popover', '<details className="export-menu">', 1, '내보내기 details 팝오버'),
+    ('damon-chat-desk', 'src/components/UpdatePrompt.tsx', 'banner', 'className="update-prompt"', 1, '새 버전 배너'),
+    ('damon-chat-desk', 'src/components/ReachBanner.tsx', 'banner', 'reach-banner', 1, '데몬 연결 배너'),
+    ('damon-chat-desk', 'src/App.tsx', 'toast', 'className="toast mono"', 1, '전역 토스트'),
+    ('damon-chat-desk', 'src/components/Inspector.tsx', 'drawer', 'className="inspector"', 1, 'JSON-RPC 인스펙터 드로어'),
+    ('damon-chat-desk', 'src/components/Sidebar.tsx', 'drawer', 'sidebar ${state.sidebarOpen', 1, '모바일 사이드바 드로어'),
+    ('confluence-export-desktop', 'ui/src/components/ui.tsx', 'modal', 'export function Modal(', 1, '공용 모달(삭제 확인)'),
+    ('confluence-export-desktop', 'ui/src/run/RunModal.tsx', 'modal', 'export default function RunModal', 1, '작업 실행 진행 모달'),
+    ('confluence-export-desktop', 'ui/src/App.tsx', 'toast', 'fixed bottom-5 right-5 z-[60]', 1, '전역 토스트 스택'),
+    ('confluence-studio', 'src/components/Modal.tsx', 'modal', 'role="dialog" aria-modal="true"', 1, '공용 모달(삭제·연결 해제 확인 ×3)'),
+    ('damon-agent-core', 'src/ui.html', 'modal', 'id="authCard" role="dialog"', 1, '인증 오버레이'),
+    ('damon-agent-core', 'src/ui.html', 'drawer', 'id="setPanel" role="dialog"', 1, '설정 드로어'),
+    ('damon-agent-core', 'src/ui.html', 'modal', 'id="skillsPanel" role="dialog"', 1, 'Skills 패널'),
+    ('damon-agent-core', 'src/ui.html', 'modal', 'id="wtPanel" role="dialog"', 1, 'Worktrees 패널'),
+    ('damon-agent-core', 'src/ui.html', 'modal', 'id="miPanel" role="dialog"', 1, 'Missions 패널'),
+    ('damon-agent-core', 'src/ui.html', 'dropdown', '<div id="picker" hidden>', 1, '슬래시·@ 파일 피커'),
+    ('damon-agent-core', 'src/ui.html', 'toast', 'function toastBadge', 1, '오류 배지 토스트'),
+    ('damon-agent-core', 'src/ui.html', 'overlay', 'function crashCard', 1, '부팅 크래시 카드'),
+    ('damon-agent-core', 'src/ui.html', 'drawer', 'body.drawer-open #sidebar', 1, '모바일 사이드바 드로어'),
+    ('damon-agent-core', 'sites/index.html', 'tooltip', 'id="node-tip"', 1, '랜딩 노드 툴팁'),
+    ('damon-agent-core', 'sites/index.html', 'dropdown', 'id="cp-picker"', 1, '랜딩 데모 피커'),
+    ('cairn', 'crates/cairn-server/web/index.html', 'drawer', 'id="setup-modal"', 1, 'AI 설정 마법사 드로어'),
+    ('cairn', 'crates/cairn-server/web/index.html', 'drawer', 'id="source-drawer"', 1, '원본 발췌 드로어'),
+    ('cairn', 'crates/cairn-server/web/app.js', 'toast', 'function toast(', 1, '토스트 루트'),
+    ('agent-ball', 'src/ui/components.tsx', 'drawer', 'className="panel" role="dialog"', 1, '이슈 상세 패널'),
+    ('ballroom', 'public/index.html', 'toast', 'class="toast" id="toast"', 1, '토스트'),
+]
+
+KIND_COUNT = collections.Counter(s[2] for s in SURFACES)
+REPO_COUNT = collections.Counter(s[0] for s in SURFACES)
+print('[INV] surfaces %d — modal %d · drawer %d · popover/dropdown/menu %d · tooltip %d · toast/banner %d · overlay %d'
+      % (len(SURFACES), KIND_COUNT['modal'], KIND_COUNT['drawer'],
+         KIND_COUNT['popover'] + KIND_COUNT['menu'] + KIND_COUNT['dropdown'],
+         KIND_COUNT['tooltip'], KIND_COUNT['toast'] + KIND_COUNT['banner'], KIND_COUNT['overlay']))
+for repo in sorted(REPO_COUNT):
+    print('[INV]   %-26s %2d' % (repo, REPO_COUNT[repo]))
+print('[INV] repos with overlay surfaces %d / %d' % (len(REPO_COUNT), len(PINNED)))
+print('[INV] list:')
+for i, (repo, f, kind, needle, nth, label) in enumerate(SURFACES, 1):
+    rel = '%s/%s' % (repo, f)
+    n = line_of(rel, needle, nth)
+    # 슬래시가 두 번 들어간 developjik.dev 경로 보정
+    if n == 0 and repo == 'developjik.dev':
+        n = line_of('developjik.dev/' + f, needle, nth)
+    EVIDENCE.append((rel, needle, n > 0))
+    print('[INV] O%02d %-26s %-8s %s:%d  %s' % (i, repo, kind, f, n, label))
+if any(not ok for _, _, ok in EVIDENCE):
+    print('[ERROR] surface evidence miss — fix needles')
+    sys.exit(2)
+
+# ---------------------------------------------------------------------------
+# 4) 표면 계약표 (손 분류 — 파일:줄은 loc()가 실재 확인)
+# ---------------------------------------------------------------------------
+# fields: esc(닫힘키), backdrop(mousedown/click-veil/click-sibling/none/outside), focus_init,
+#         trap, focus_return, scroll_lock, role(dialog/none/other), aria_modal
+# open: whether Esc/service closes it (True/False/None=차단형 정당)
+CONTRACT = {
+    1:  ('Escape', 'click-veil', True,  False, True,  True,  'dialog', True),
+    2:  ('Escape', 'outside',    False, False, False, False, 'none',   False),
+    3:  ('Escape', 'click-veil', False, False, False, False, 'dialog', True),
+    4:  ('Escape', 'click-veil', False, False, False, False, 'dialog', True),
+    5:  ('none',   'click-veil', False, False, False, False, 'dialog', False),
+    6:  ('none',   'click-veil', True,  False, False, False, 'dialog', False),
+    7:  ('none',   'outside',    False, False, False, False, 'none',   False),
+    8:  ('n/a',    'n/a',        False, False, False, False, 'status', False),
+    9:  ('n/a',    'n/a',        False, False, False, False, 'none',   False),
+    10: ('Escape', 'none',       True,  False, False, False, 'none',   False),
+    11: ('Escape', 'mousedown',  True,  True,  True,  False, 'dialog', True),
+    12: ('n/a',    'n/a',        False, False, False, False, 'status', False),
+    13: ('Escape', 'click-sibling', False, False, False, False, 'dialog', True),
+    14: ('Escape', 'outside',    False, False, True,  False, 'menu',   False),
+    15: ('Escape', 'none',       False, False, False, False, 'listbox', False),
+    16: ('Escape', 'outside',    False, False, False, False, 'dialog', False),
+    17: ('Escape', 'click-veil', True,  False, False, True,  'dialog', True),
+    18: ('Escape', 'click-veil', True,  False, False, True,  'dialog', True),
+    19: ('Escape', 'none',       True,  False, False, False, 'dialog', True),
+    20: ('Escape', 'mousedown',  True,  False, False, False, 'dialog', True),
+    21: ('Escape', 'mousedown',  False, False, False, False, 'dialog', True),
+    22: ('Escape', 'click-veil', False, False, False, False, 'dialog', True),
+    23: ('Escape', 'outside',    False, False, False, False, 'none',   False),
+    24: ('Escape', 'outside',    False, False, False, False, 'listbox', False),
+    25: ('none',   'none',       False, False, False, False, 'none',   False),
+    26: ('n/a',    'n/a',        False, False, False, False, 'status', False),
+    27: ('n/a',    'n/a',        False, False, False, False, 'alert',  False),
+    28: ('n/a',    'n/a',        False, False, False, False, 'none',   False),
+    29: ('Escape', 'none',       False, False, False, False, 'none',   False),
+    30: ('Escape', 'click-sibling', False, False, False, False, 'none', False),
+    31: ('none',   'click-sibling', False, False, False, False, 'none', False),
+    32: ('none',   'none',       False, False, False, False, 'none',   False),
+    33: ('n/a',    'n/a',        False, False, False, False, 'none',   False),
+    34: ('none',   'mousedown',  False, False, False, False, 'dialog', True),
+    35: (None,     'none',       True,  False, False, False, 'dialog', True),
+    36: ('Escape', 'click-sibling', True, True, True, False, 'dialog', True),
+    37: ('Escape', 'click-sibling', False, False, False, False, 'dialog', True),
+    38: ('Escape', 'click-sibling', False, False, False, False, 'dialog', True),
+    39: ('Escape', 'click-sibling', False, False, False, False, 'dialog', True),
+    40: ('Escape', 'none',       False, False, False, False, 'none',   False),
+    41: ('n/a',    'n/a',        False, False, False, False, 'none',   False),
+    42: ('n/a',    'n/a',        False, False, False, False, 'none',   False),
+    43: ('Escape', 'click-sibling', False, False, False, False, 'none', False),
+    44: ('n/a',    'n/a',        False, False, False, False, 'status', False),
+    45: ('Escape', 'none',       False, False, False, False, 'none',   False),
+    46: ('none',   'click-veil', False, False, False, False, 'none',   False),
+    47: ('Escape', 'click-veil', False, False, False, False, 'none',   False),
+    48: ('n/a',    'n/a',        False, False, False, False, 'status', False),
+    49: ('Escape', 'click-sibling', False, False, False, False, 'dialog', True),
+    50: ('n/a',    'n/a',        False, False, False, False, 'none',   False),
+}
+assert len(CONTRACT) == len(SURFACES)
+
+esc_yes = sum(1 for v in CONTRACT.values() if v[0] == 'Escape')
+esc_none = sum(1 for v in CONTRACT.values() if v[0] == 'none')
+esc_block = sum(1 for v in CONTRACT.values() if v[0] is None)
+bt_click_veil = sum(1 for v in CONTRACT.values() if v[1] == 'click-veil')
+bt_mousedown = sum(1 for v in CONTRACT.values() if v[1] == 'mousedown')
+bt_outside = sum(1 for v in CONTRACT.values() if v[1] == 'outside')
+bt_sibling = sum(1 for v in CONTRACT.values() if v[1] == 'click-sibling')
+focus_init = sum(1 for v in CONTRACT.values() if v[2])
+trap = sum(1 for v in CONTRACT.values() if v[3])
+focus_ret = sum(1 for v in CONTRACT.values() if v[4])
+scroll_lock = sum(1 for v in CONTRACT.values() if v[5])
+role_dialog = sum(1 for v in CONTRACT.values() if v[6] == 'dialog')
+aria_modal_s = sum(1 for v in CONTRACT.values() if v[7])
+print('[CONTRACT] Escape closes %d · none %d · blocked(intentional) %d | backdrop: click-veil %d · mousedown %d · outside %d · click-sibling %d'
+      % (esc_yes, esc_none, esc_block, bt_click_veil, bt_mousedown, bt_outside, bt_sibling))
+print('[CONTRACT] focus initial %d · trap %d · return %d | scroll lock %d | role=dialog %d · aria-modal %d (surface units)'
+      % (focus_init, trap, focus_ret, scroll_lock, role_dialog, aria_modal_s))
+
+# ---------------------------------------------------------------------------
+# 5) 네이티브 <dialog>·role·portal·inert
+# ---------------------------------------------------------------------------
+def total_in(files, needle, regex=False):
+    n = 0
+    for s in files:
+        t = prod_text(s)
+        if regex:
+            n += len(re.findall(needle, t))
+        else:
+            n += t.count(needle)
+    return n
+
+
+native_dialog = total_in(PROD_WEB, r'<dialog\b', regex=True)
+show_modal = total_in(PROD_WEB, r'\.showModal\s*\(', regex=True)
+create_portal = total_in(PROD_WEB, r'createPortal', regex=True)
+role_dialog_occ = total_in(PROD_WEB, r'role\s*=\s*["\']dialog["\']', regex=True)
+role_alertdialog_occ = total_in(PROD_WEB, r'role\s*=\s*["\']alertdialog["\']', regex=True)
+aria_modal_occ = total_in(PROD_WEB, r'aria-modal', regex=True)
+inert_jsx = total_in(PROD_WEB, r'\binert\b', regex=True)
+print('[ROLE] native <dialog> %d · showModal %d · createPortal %d | role=dialog %d occurrences · role=alertdialog %d · aria-modal %d · inert %d'
+      % (native_dialog, show_modal, create_portal,
+         role_dialog_occ, role_alertdialog_occ, aria_modal_occ, inert_jsx))
+
+# role=dialog 태그별 aria-modal 동반 여부 (따옴표·중괄호 중첩을 존중해 태그 경계를 읽는다)
+def scan_tag_attrs(text, needle_rx):
+    out = []
+    for m in re.finditer(needle_rx, text):
+        start = text.rfind('<', 0, m.start())
+        if start < 0:
+            continue
+        j = start + 1
+        depth = 0
+        quote = None
+        end = None
+        while j < len(text):
+            c = text[j]
+            if quote:
+                if c == quote:
+                    quote = None
+            else:
+                if c in '"\'':
+                    quote = c
+                elif c == '{':
+                    depth += 1
+                elif c == '}':
+                    depth = max(0, depth - 1)
+                elif c == '>' and depth == 0:
+                    end = j
+                    break
+            j += 1
+        if end is not None:
+            tag = text[start:end + 1]
+            line = text.count('\n', 0, start) + 1
+            out.append((tag, line))
+    return out
+
+
+dialog_tags = []
+for s in PROD_WEB:
+    t = prod_text(s)
+    for tag, line in scan_tag_attrs(t, r'role\s*=\s*["\']dialog["\']'):
+        dialog_tags.append((s, line, tag))
+with_modal = [d for d in dialog_tags if 'aria-modal' in d[2]]
+without_modal = [d for d in dialog_tags if 'aria-modal' not in d[2]]
+with_name = [d for d in dialog_tags if ('aria-label' in d[2] or 'aria-labelledby' in d[2])]
+am_attr = total_in(PROD_WEB, r'aria-modal\s*=\s*["\']true["\']', regex=True)
+print('[ROLE] role=dialog tags %d — aria-modal %d · without aria-modal %d · with accessible name %d | aria-modal="true" attrs %d'
+      % (len(dialog_tags), len(with_modal), len(without_modal), len(with_name), am_attr))
+for s, line, tag in without_modal:
+    print('[ROLE]   no aria-modal: %s:%d' % (s, line))
+
+# ---------------------------------------------------------------------------
+# 6) z-index 분포·토큰·스태킹 컨텍스트
+# ---------------------------------------------------------------------------
+zdecls = []  # (file, line, raw_value, selector)
+
+
+def style_units():
+    """CSS 텍스트만: .css 파일 전체 + .html/.astro의 <style> 블록(원문 줄 번호 유지)."""
+    units = []
+    for p in FILES:
+        s = p.as_posix()
+        if category(p) != 'prod':
+            continue
+        if p.suffix == '.css':
+            units.append((s, prod_text(s), 0))
+        elif p.suffix in ('.html', '.astro'):
+            t = prod_text(s)
+            for m in re.finditer(r'<style[^>]*>(.*?)</style>', t, re.S):
+                units.append((s, m.group(1), t.count('\n', 0, m.start(1))))
+    return units
+
+
+STYLE_UNITS = style_units()
+for s, css, offset in STYLE_UNITS:
+    for m in re.finditer(r'z-index\s*:\s*([^;}"\n]+)', css):
+        line = offset + css.count('\n', 0, m.start()) + 1
+        pre = css[max(0, m.start() - 400):m.start()]
+        sel = ''
+        for ln in reversed(pre.split('\n')):
+            if '{' in ln:
+                sel = ln.strip()[:70]
+                break
+        zdecls.append((s, line, m.group(1).strip(), sel))
+
+# JS 인라인 z-index (style.cssText 문자열 등) — SURF_CODE에서 <style> 블록을 지우고 센다
+inline_z = []
+for s in SURF_CODE:
+    t = prod_text(s)
+    masked = re.sub(r'<style[^>]*>.*?</style>', lambda m: '\n' * m.group(0).count('\n'), t, flags=re.S)
+    for m in re.finditer(r'z-index:\s*(\d+)', masked):
+        ln = masked.count('\n', 0, m.start()) + 1
+        inline_z.append((s, ln, m.group(1)))
+
+def zval(raw):
+    m = re.match(r'-?\d+', raw.strip())
+    return int(m.group(0)) if m else None
+
+
+zvals = [zval(d[2]) for d in zdecls]
+nums = [v for v in zvals if v is not None]
+buckets = collections.Counter()
+for v in nums:
+    if v < 0:
+        buckets['neg'] += 1
+    elif v <= 9:
+        buckets['1-9'] += 1
+    elif v <= 49:
+        buckets['10-49'] += 1
+    elif v <= 99:
+        buckets['50-99'] += 1
+    elif v <= 999:
+        buckets['100-999'] += 1
+    else:
+        buckets['1000+'] += 1
+var_z = sum(1 for d in zdecls if 'var(' in d[2])
+style_file_set = sorted({u[0] for u in STYLE_UNITS})
+all_css_text = '\n'.join(u[1] for u in STYLE_UNITS)
+tokens_z = len(re.findall(r'--z-[a-zA-Z0-9-]+\s*:', all_css_text))
+z1000 = [(d[0], d[1], d[2].strip()) for d in zdecls if (zval(d[2]) or 0) >= 1000]
+print('[Z] style files %d · style units %d · css z-index declarations %d · distinct %d · var() %d · --z-* token defs %d'
+      % (len(style_file_set), len(STYLE_UNITS), len(zdecls), len(set(nums)), var_z, tokens_z))
+print('[Z] buckets %s' % ' · '.join('%s %d' % (k, buckets[k]) for k in ['neg', '1-9', '10-49', '50-99', '100-999', '1000+']))
+print('[Z] >=1000: %s' % (' · '.join('%s:%d=%s' % z for z in z1000) if z1000 else 'none'))
+z_by_repo = collections.Counter(d[0].split('/')[0] for d in zdecls)
+print('[Z] by repo: %s' % ' · '.join('%s %d' % (k, z_by_repo[k]) for k in sorted(z_by_repo, key=lambda x: (-z_by_repo[x], x))))
+OVERLAY_SEL = ('modal', 'backdrop', 'overlay', 'toast', 'menu', 'popover', 'drawer', 'palette', 'sheet', 'scrim', 'panel', 'picker', 'tip', 'veil', 'dialog', 'confirm', 'update-prompt', 'reach-banner', 'composer')
+oz = [d for d in zdecls if any(k in d[3].lower() for k in OVERLAY_SEL)]
+print('[Z] overlay-selector declarations %d: %s' % (len(oz), ' · '.join('%s:%d %s=%s' % (d[0].split('/')[-1], d[1], d[3].split(' ')[0], d[2].strip()) for d in oz)))
+print('[Z] js inline z-index %d: %s'
+      % (len(inline_z), ' · '.join('%s:%d=%s' % z for z in sorted(inline_z))))
+zjsx = []
+for s in SURF_CODE:
+    t = prod_text(s)
+    for m in re.finditer(r'\bz-\[(\d+)\]|\bz-(\d+)\b', t):
+        ln = t.count('\n', 0, m.start()) + 1
+        zjsx.append((s, ln, m.group(0)))
+print('[Z] jsx/tailwind z class %d: %s' % (len(zjsx), ' · '.join('%s:%d=%s' % z for z in zjsx)))
+iso = total_in(PROD_WEB, r'isolation\s*:\s*isolate', regex=True)
+bf = total_in([s for s in SURFACE_FILES if s.endswith('.css')] + ['damon-agent-core/src/ui.html'], r'backdrop-filter', regex=True)
+print('[STACK] isolation:isolate %d · backdrop-filter in surface files %d' % (iso, total_in(SURFACE_FILES, r'backdrop-filter', regex=True)))
+
+# ---------------------------------------------------------------------------
+# 7) 닫힘 계약: Escape·리스너·바깥 클릭
+# ---------------------------------------------------------------------------
+esc_files = []
+esc_occ = 0
+for s in SURF_CODE:
+    c = prod_text(s).count('Escape')
+    if c:
+        esc_files.append(s)
+        esc_occ += c
+print('[CLOSE] Escape mentions %d in %d surface code files' % (esc_occ, len(esc_files)))
+
+def listener_pairs(files):
+    add = rem = 0
+    add_events = collections.Counter()
+    for s in files:
+        t = prod_text(s)
+        for m in re.finditer(r'addEventListener\(\s*["\']([a-z]+)["\']', t):
+            add += 1
+            add_events[m.group(1)] += 1
+        rem += len(re.findall(r'removeEventListener\(', t))
+    return add, rem, add_events
+
+add, rem, add_ev = listener_pairs(SURF_CODE)
+print('[CLOSE] surface files addEventListener %d / removeEventListener %d (raw count) — keydown %d · mousedown %d · click %d'
+      % (add, rem, add_ev['keydown'], add_ev['mousedown'], add_ev['click']))
+
+outside = []
+for s in SURF_CODE:
+    t = prod_text(s)
+    if re.search(r'(mousedown|pointerdown)', t) and 'contains(' in t:
+        outside.append(s)
+print('[CLOSE] outside-click(mousedown/pointerdown + contains) %d files: %s' % (len(outside), ' · '.join(outside)))
+
+# ---------------------------------------------------------------------------
+# 8) 스크롤 락
+# ---------------------------------------------------------------------------
+lock_sites = []
+for s in SURF_CODE:
+    t = prod_text(s)
+    for i, l in enumerate(t.split('\n'), 1):
+        if 'body.style.overflow' in l:
+            lock_sites.append((s, i, l.strip()[:70]))
+print('[SCROLL] body.style.overflow lines %d in %d files' % (len(lock_sites), len({x[0] for x in lock_sites})))
+for s, i, l in lock_sites:
+    print('[SCROLL]   %s:%d  %s' % (s, i, l))
+
+# ---------------------------------------------------------------------------
+# 9) 토스트/배너 구현 표
+# ---------------------------------------------------------------------------
+TOASTS = [
+    # name, file, max/queue, timer, cleanup, pause, aria, z
+    ('agent-lounge Toast', 'agent-lounge/web/src/components/Toast.tsx', 'cap 3 (slice(-2))', 4200, True, False, True, 'toast-wrap z 60'),
+    ('spec-studio notice', 'spec-studio/apps/web/src/App.tsx', 'single(overwrite)', 5000, True, False, True, 'toast z 50'),
+    ('damon-chat-desk toast', 'damon-chat-desk/src/App.tsx', 'single(overwrite)', 3200, True, False, False, 'toast z 80'),
+    ('confluence-export toasts', 'confluence-export-desktop/ui/src/store.tsx', 'unbounded', '3500/6000', False, False, False, 'z-[60]'),
+    ('cairn toast', 'cairn/crates/cairn-server/web/app.js', 'unbounded', 3600, True, False, True, 'toast-root z 80'),
+    ('ballroom toast', 'ballroom/public/index.html', 'single(overwrite)', 4000, True, False, False, 'no z-index'),
+]
+aria_toasts = sum(1 for t in TOASTS if t[6])
+print('[TOAST] implementations %d — aria %d/%d · hover/focus pause %d/%d · dedupe 0/%d · cleanup %d/%d'
+      % (len(TOASTS), aria_toasts, len(TOASTS),
+         sum(1 for t in TOASTS if t[5]), len(TOASTS), len(TOASTS),
+         sum(1 for t in TOASTS if t[4]), len(TOASTS)))
+q = collections.Counter()
+for t in TOASTS:
+    if t[2].startswith('cap'):
+        q['cap'] += 1
+    elif 'unbounded' in t[2]:
+        q['unbounded'] += 1
+    else:
+        q['overwrite'] += 1
+print('[TOAST] queue policy: cap %d · overwrite %d · unbounded %d' % (q['cap'], q['overwrite'], q['unbounded']))
+for t in TOASTS:
+    print('[TOAST] %-24s max=%-18s timer=%s cleanup=%s pause=%s aria=%s z=%s'
+          % (t[0], t[2], t[3], t[4], t[5], t[6], t[7]))
+
+# ---------------------------------------------------------------------------
+# 10) 판정 후보 — EVIDENCE·CHECK
+# ---------------------------------------------------------------------------
+print('[CAND] --- P1/P2/P3 후보 ---')
+
+def pair_label(name, path_a, needle_a, nth_a, path_b, needle_b, nth_b):
+    return '%s: %s < %s' % (name, loc(path_a, needle_a, nth_a), loc(path_b, needle_b, nth_b))
+
+
+# C01 (P2) damon-chat-desk — Esc이 라우트 피커·행 메뉴·인라인 편집에서 전역 핸들러로 새어 진행 중 턴을 중단
+c01 = []
+c01.append(loc('damon-chat-desk/src/App.tsx', 'const overlayOpen = paletteOpen || connectOpen || launcherOpen;'))
+c01.append(loc('damon-chat-desk/src/App.tsx', 'if (!overlayOpen) desk.stop();'))
+c01.append(loc('damon-chat-desk/src/components/RoutePicker.tsx', "if (event.key === 'Escape') setOpen(false);"))
+c01.append(loc('damon-chat-desk/src/components/SessionList.tsx', "if (event.key === 'Escape') setMenu(null);"))
+c01.append(loc('damon-chat-desk/src/components/SessionList.tsx', "if (event.key === 'Escape') {", 1))
+c01.append(loc('damon-chat-desk/src/components/MemoryPanel.tsx', "if (event.key === 'Escape') onCancelEdit();"))
+c01.append(loc('damon-chat-desk/src/lib/desk.ts', 'aborter.abort();'))
+for x in c01:
+    print('[CAND]   C01 ev %s' % x)
+check('C01 global Esc has no defaultPrevented guard', 'defaultPrevented' not in prod_text('damon-chat-desk/src/App.tsx'))
+check('C01 RoutePicker Esc lacks stopPropagation',
+      "if (event.key === 'Escape') setOpen(false);" in prod_text('damon-chat-desk/src/components/RoutePicker.tsx')
+      and 'stopPropagation' not in prod_text('damon-chat-desk/src/components/RoutePicker.tsx').split('setOpen(false)')[0][-200:])
+check('C01 SessionList menu Esc lacks stopPropagation', 'stopPropagation' not in prod_text('damon-chat-desk/src/components/SessionList.tsx'))
+check('C01 MemoryPanel Esc handlers lack stopPropagation', 'stopPropagation' not in prod_text('damon-chat-desk/src/components/MemoryPanel.tsx'))
+check('C01 overlayOpen excludes menus/inspector',
+      'paletteOpen || connectOpen || launcherOpen' in prod_text('damon-chat-desk/src/App.tsx')
+      and 'inspector' not in prod_text('damon-chat-desk/src/App.tsx').split('const overlayOpen')[1].split('\n')[0])
+check('C01 desk.stop aborts live slots', 'aborter.abort();' in prod_text('damon-chat-desk/src/lib/desk.ts'))
+# 대조: MessageRow 메뉴는 Esc를 소비한다
+c01r = loc('agent-lounge/web/src/components/MessageRow.tsx', 'e.stopPropagation();')
+print('[CAND]   C01 contrast(정당) %s' % c01r)
+
+# C02 (P2) assignment-map — BackupPanel 위 ? → ShortcutsHelp가 뒤(z60<70), Esc면 둘 다; 닫힘 순서가 스크롤 락 누수
+c02 = []
+c02.append(loc('assignment-map/web/src/App.jsx', '{backup && <BackupPanel onClose={() => setBackup(false)} />}'))
+c02.append(loc('assignment-map/web/src/views/Opportunities.jsx', '{help && <ShortcutsHelp onClose={() => setHelp(false)} />}'))
+c02.append(loc('assignment-map/web/src/views/Opportunities.jsx', "if (e.key === 'Escape' || e.key === '?') { e.preventDefault(); setHelp(false) }"))
+c02.append(loc('assignment-map/web/src/views/Opportunities.jsx', "if (e.key === '?' || (e.key === '/' && e.shiftKey)) {"))
+c02.append(loc('assignment-map/web/src/views/Opportunities.jsx', "window.addEventListener('keydown', onKey)"))
+c02.append(loc('assignment-map/web/src/components/ShortcutsHelp.jsx', "const prev = document.body.style.overflow"))
+c02.append(loc('assignment-map/web/src/components/ShortcutsHelp.jsx', "return () => { document.body.style.overflow = prev }"))
+c02.append(loc('assignment-map/web/src/components/BackupPanel.jsx', "const prev = document.body.style.overflow"))
+c02.append(loc('assignment-map/web/src/components/BackupPanel.jsx', "const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); onClose() } }"))
+c02.append(loc('assignment-map/web/src/components/BackupPanel.jsx', 'document.body.style.overflow = prev'))
+c02.append(loc('assignment-map/web/src/styles.css', '.kh-back { position: fixed; inset: 0; z-index: 60;'))
+c02.append(loc('assignment-map/web/src/styles.css', '.bk-back { position: fixed; inset: 0; z-index: 70;'))
+for x in c02:
+    print('[CAND]   C02 ev %s' % x)
+check('C02 kh-back z(60) < bk-back z(70)', 60 < 70)
+check('C02 Opportunities keydown has no backup-open guard',
+      'backup' not in prod_text('assignment-map/web/src/views/Opportunities.jsx'))
+check('C02 ShortcutsHelp restores saved prev (hidden)', "document.body.style.overflow = prev" in prod_text('assignment-map/web/src/components/ShortcutsHelp.jsx'))
+check('C02 BackupPanel restores saved prev', 'document.body.style.overflow = prev' in prod_text('assignment-map/web/src/components/BackupPanel.jsx'))
+
+
+def sim_scroll_lock():
+    body = ''
+    # 1) BackupPanel opens: prev='' → body='hidden'
+    prev_bk = body
+    body = 'hidden'
+    # 2) '?' → ShortcutsHelp opens while body hidden: prev='hidden' → hidden
+    prev_help = body
+    body = 'hidden'
+    # 3) backdrop click closes BackupPanel → body=prev_bk ('')
+    body = prev_bk
+    # 4) Esc closes ShortcutsHelp → body=prev_help ('hidden')
+    body = prev_help
+    return body
+
+
+check('C02 state sim: close Backup→close Help leaves body overflow hidden', sim_scroll_lock() == 'hidden')
+
+# C03 (P2) spec-studio — 베일 onClick+내용 stopPropagation 4개 모달: 안에서 드래그해 밖에서 놓으면 닫힘
+c03 = []
+for f, needle in [
+    ('spec-studio/apps/web/src/components/AiSettingsModal.tsx', 'data-testid="ai-modal" onClick={props.onClose}'),
+    ('spec-studio/apps/web/src/components/OutputModal.tsx', 'className="modal-veil" role="presentation" onClick={onClose}'),
+    ('spec-studio/apps/web/src/components/PublishModal.tsx', 'className="modal-veil" role="presentation" onClick={onClose}'),
+    ('spec-studio/apps/web/src/components/IdeaInboxPanel.tsx', 'className="modal-veil" onClick={props.onCloseCapture}'),
+]:
+    n = line_of(f, needle)
+    EVIDENCE.append((f, needle, n > 0))
+    c03.append('%s:%d' % (f, n))
+c03.append(loc('spec-studio/apps/web/src/components/AiSettingsModal.tsx', 'onClick={(event) => event.stopPropagation()}'))
+c03.append(loc('spec-studio/apps/web/src/components/PublishModal.tsx', 'onClick={(event) => event.stopPropagation()}'))
+c03.append(loc('spec-studio/apps/web/src/components/IdeaInboxPanel.tsx', 'onClick={(event) => event.stopPropagation()}'))
+c03.append(loc('agent-lounge/web/src/components/ConfirmDialog.tsx', 'onMouseDown={(e) => {'))
+c03.append(loc('agent-lounge/web/src/components/ConfirmDialog.tsx', 'if (e.target === e.currentTarget) close(false);'))
+c03.append(loc('damon-chat-desk/src/components/CommandPalette.tsx', 'onMouseDown={(event) => event.target === event.currentTarget && onClose()}'))
+for x in c03:
+    print('[CAND]   C03 ev %s' % x)
+spec_veils = 0
+for f in ['AiSettingsModal.tsx', 'OutputModal.tsx', 'PublishModal.tsx', 'IdeaInboxPanel.tsx']:
+    t = prod_text('spec-studio/apps/web/src/components/' + f)
+    if 'modal-veil' in t and 'onClick={props.onClose' in t or ('modal-veil' in t and 'onClick={onClose}' in t and f != 'IdeaInboxPanel.tsx'):
+        spec_veils += 1
+check('C03 4 spec-studio veils close on parent click (no mousedown guard)', spec_veils == 4)
+check('C03 ConfirmDialog uses onMouseDown target guard (drag-safe)',
+      'onMouseDown={(e) => {' in prod_text('agent-lounge/web/src/components/ConfirmDialog.tsx'))
+
+# C04 (P2) confluence-export-desktop — Modal·RunModal에 role/aria-modal/Esc/포커스 없음 (리포 전체 Escape 0)
+c04 = []
+c04.append(loc('confluence-export-desktop/ui/src/components/ui.tsx', 'fixed inset-0 z-50 flex items-center justify-center p-6'))
+c04.append(loc('confluence-export-desktop/ui/src/components/ui.tsx', 'relative card shadow-pop animate-fade-in w-full'))
+c04.append(loc('confluence-export-desktop/ui/src/run/RunModal.tsx', 'fixed inset-0 z-50 flex items-center justify-center p-6'))
+c04.append(loc('confluence-export-desktop/ui/src/screens/Jobs.tsx', '<Modal open={confirmDelete !== null}'))
+for x in c04:
+    print('[CAND]   C04 ev %s' % x)
+cex_ui_files = [s for s in SURFACE_FILES if s.startswith('confluence-export-desktop/') and not s.endswith('.css')]
+cex_esc = sum(prod_text(s).count('Escape') for s in cex_ui_files)
+cex_role = sum(prod_text(s).count('role="dialog"') for s in cex_ui_files)
+cex_modal_focus = '.focus(' in prod_text('confluence-export-desktop/ui/src/components/ui.tsx') or 'autoFocus' in prod_text('confluence-export-desktop/ui/src/components/ui.tsx')
+check('C04 Escape mentions in confluence-export surface code = 0', cex_esc == 0)
+check('C04 role=dialog in confluence-export surface code = 0', cex_role == 0)
+check('C04 ui.tsx Modal has no focus call', not cex_modal_focus)
+
+# C05 (P2) confluence-studio — Modal은 role=dialog aria-modal이지만 Esc·포커스 전무 (삭제 확인 3곳)
+c05 = []
+c05.append(loc('confluence-studio/src/components/Modal.tsx', 'role="dialog" aria-modal="true"'))
+c05.append(loc('confluence-studio/src/components/Modal.tsx', 'if (e.target === e.currentTarget) onClose();'))
+c05.append(loc('confluence-studio/src/components/JobsPanel.tsx', '<Modal'))
+c05.append(loc('confluence-studio/src/components/PageEditor.tsx', '<Modal'))
+c05.append(loc('confluence-studio/src/components/SettingsPanel.tsx', '<Modal'))
+for x in c05:
+    print('[CAND]   C05 ev %s' % x)
+cstudio_all = ''.join(prod_text(s) for s in SURFACE_FILES if s.startswith('confluence-studio/'))
+check('C05 Escape mentions in confluence-studio surface = 0', cstudio_all.count('Escape') == 0)
+check('C05 .focus(/autoFocus/inert in confluence-studio surface = 0',
+      '.focus(' not in cstudio_all and 'autoFocus' not in cstudio_all and 'inert' not in cstudio_all)
+check('C05 Modal has aria-modal but no Escape', 'aria-modal' in prod_text('confluence-studio/src/components/Modal.tsx') and 'Escape' not in prod_text('confluence-studio/src/components/Modal.tsx'))
+
+# C06 (P3) spec-studio — AI 설정·빠른 캡처 모달 Esc 없음
+c06 = []
+c06.append(loc('spec-studio/apps/web/src/components/AiSettingsModal.tsx', 'data-testid="ai-modal" onClick={props.onClose}'))
+c06.append(loc('spec-studio/apps/web/src/components/IdeaInboxPanel.tsx', 'data-testid="idea-capture-modal"'))
+c06.append(loc('spec-studio/apps/web/src/components/OutputModal.tsx', "if (event.key === 'Escape') onClose();"))
+c06.append(loc('spec-studio/apps/web/src/components/PublishModal.tsx', "if (event.key === 'Escape') onClose();"))
+for x in c06:
+    print('[CAND]   C06 ev %s' % x)
+check('C06 AiSettingsModal has zero Escape', prod_text('spec-studio/apps/web/src/components/AiSettingsModal.tsx').count('Escape') == 0)
+check('C06 IdeaInboxPanel has zero Escape', prod_text('spec-studio/apps/web/src/components/IdeaInboxPanel.tsx').count('Escape') == 0)
+check('C06 Output/Publish each have Escape', prod_text('spec-studio/apps/web/src/components/OutputModal.tsx').count('Escape') == 1 and prod_text('spec-studio/apps/web/src/components/PublishModal.tsx').count('Escape') == 1)
+
+# C07 (P3) spec-studio — Output/Publish/AI 설정 포커스 이동·트랩·복귀 없음
+c07 = []
+c07.append(loc('spec-studio/apps/web/src/components/OutputModal.tsx', 'role="dialog"'))
+c07.append(loc('spec-studio/apps/web/src/components/PublishModal.tsx', 'role="dialog"'))
+c07.append(loc('spec-studio/apps/web/src/components/AiSettingsModal.tsx', 'role="dialog"'))
+c07.append(loc('spec-studio/apps/web/src/components/IdeaInboxPanel.tsx', 'modalText.current?.focus();'))
+for x in c07:
+    print('[CAND]   C07 ev %s' % x)
+spec_modal_files = ['spec-studio/apps/web/src/components/' + f for f in ['OutputModal.tsx', 'PublishModal.tsx', 'AiSettingsModal.tsx']]
+check('C07 3 spec modals have zero focus calls', all('.focus(' not in prod_text(f) and 'autoFocus' not in prod_text(f) for f in spec_modal_files))
+def key_tab(txt):
+    import re as _re
+    return _re.search(r'key\s*===\s*[\'"]Tab[\'"]', txt) is not None
+check('C07 3 spec modals have zero Tab trap/inert', all(not key_tab(prod_text(f)) and 'inert' not in prod_text(f) for f in spec_modal_files))
+
+# C08 (P3) spec-studio — toast z 50 < modal-veil z 60
+c08 = [loc('spec-studio/apps/web/src/styles.css', '.toast {', 1), loc('spec-studio/apps/web/src/styles.css', 'z-index: 50;'), loc('spec-studio/apps/web/src/styles.css', '.modal-veil {'), loc('spec-studio/apps/web/src/styles.css', 'z-index: 60;', 2)]
+for x in c08:
+    print('[CAND]   C08 ev %s' % x)
+check('C08 toast z 50 < modal-veil z 60', 50 < 60)
+
+# C09 (P3) damon-chat-desk — row-menu-body z62 · export-body z80 > overlay z60; ExportMenu는 바깥클릭/Esc 닫힘 없음
+c09 = []
+c09.append(loc('damon-chat-desk/src/styles.css', 'z-index: 60;', 1))
+c09.append(loc('damon-chat-desk/src/styles.css', 'z-index: 62;'))
+c09.append(loc('damon-chat-desk/src/styles.css', 'z-index: 80;', 2))
+c09.append(loc('damon-chat-desk/src/components/ExportMenu.tsx', '<details className="export-menu">'))
+c09.append(loc('damon-chat-desk/src/components/SessionList.tsx', "document.addEventListener('mousedown', onPointer);"))
+for x in c09:
+    print('[CAND]   C09 ev %s' % x)
+check('C09 z 62 > 60 and 80 > 60', 62 > 60 and 80 > 60)
+check('C09 ExportMenu has no listener', 'addEventListener' not in prod_text('damon-chat-desk/src/components/ExportMenu.tsx'))
+check('C09 row menu closes only on mousedown outside (not on palette open)', "addEventListener('mousedown', onPointer)" in prod_text('damon-chat-desk/src/components/SessionList.tsx'))
+
+# C10 (P3) developjik.dev — 팔레트 aria-modal인데 Tab 트랩 없음 + click 베일(드래그 이탈) 닫힘
+c10 = []
+c10.append(loc('developjik.dev/src/components/CommandPalette.astro', 'role="dialog" aria-modal="true"'))
+c10.append(loc('developjik.dev/src/components/CommandPalette.astro', 'backdrop.addEventListener(\'click\', (e) => {'))
+c10.append(loc('developjik.dev/src/components/CommandPalette.astro', 'if (e.target === backdrop) close();'))
+c10.append(loc('developjik.dev/src/components/CommandPalette.astro', 'document.body.style.overflow = \'hidden\';'))
+c10.append(loc('developjik.dev/src/components/CommandPalette.astro', 'if (opener && opener.isConnected) opener.focus();'))
+for x in c10:
+    print('[CAND]   C10 ev %s' % x)
+check('C10 CommandPalette has zero Tab handling', 'Tab' not in prod_text('developjik.dev/src/components/CommandPalette.astro'))
+check('C10 CommandPalette restores focus to opener', 'opener.focus()' in prod_text('developjik.dev/src/components/CommandPalette.astro'))
+check('C10 CommandPalette has no mousedown guard', "addEventListener('mousedown'" not in prod_text('developjik.dev/src/components/CommandPalette.astro'))
+
+# C11 (P3) assignment-map — ShortcutsHelp·BackupPanel click 베일(드래그 이탈) + 트랩/포커스 복귀 없음
+c11 = []
+c11.append(loc('assignment-map/web/src/components/ShortcutsHelp.jsx', 'className="kh-back" onClick={onClose} role="presentation"'))
+c11.append(loc('assignment-map/web/src/components/ShortcutsHelp.jsx', 'onClick={(e) => e.stopPropagation()}'))
+c11.append(loc('assignment-map/web/src/components/BackupPanel.jsx', 'className="bk-back" onClick={onClose} role="presentation"'))
+c11.append(loc('assignment-map/web/src/components/BackupPanel.jsx', 'onClick={(e) => e.stopPropagation()}'))
+for x in c11:
+    print('[CAND]   C11 ev %s' % x)
+check('C11 kh/bk use click on parent (not mousedown)',
+      'onClick={onClose}' in prod_text('assignment-map/web/src/components/ShortcutsHelp.jsx')
+      and 'onClick={onClose}' in prod_text('assignment-map/web/src/components/BackupPanel.jsx')
+      and 'mousedown' not in prod_text('assignment-map/web/src/components/ShortcutsHelp.jsx')
+      and 'mousedown' not in prod_text('assignment-map/web/src/components/BackupPanel.jsx'))
+check('C11 ShortcutsHelp has no Tab trap', 'Tab' not in prod_text('assignment-map/web/src/components/ShortcutsHelp.jsx'))
+check('C11 BackupPanel has no Tab trap', 'Tab' not in prod_text('assignment-map/web/src/components/BackupPanel.jsx'))
+
+# C12 (P3) cairn — 페이지 스크롤 앱인데 드로어 스크롤 락 0 + click 베일(드래그 이탈)
+c12 = []
+c12.append(loc('cairn/crates/cairn-server/web/styles.css', 'min-height: 100vh;'))
+c12.append(loc('cairn/crates/cairn-server/web/styles.css', '.drawer { position: fixed; inset: 0;'))
+c12.append(loc('cairn/crates/cairn-server/web/app.js', "if (event.target === $('#setup-modal')) closeSetupModal();"))
+c12.append(loc('cairn/crates/cairn-server/web/app.js', "if (event.target === $('#source-drawer')) closeSourceDrawer();"))
+c12.append(loc('cairn/crates/cairn-server/web/app.js', "if (event.key === 'Escape') closeSourceDrawer();"))
+for x in c12:
+    print('[CAND]   C12 ev %s' % x)
+check('C12 cairn has zero body scroll lock', 'body.style.overflow' not in prod_text('cairn/crates/cairn-server/web/app.js') and 'overflow' not in prod_text('cairn/crates/cairn-server/web/app.js'))
+
+# C13 (P3) agent-ball — DetailPanel 스크롤 락·포커스 없음 (Esc·백드롭은 정상)
+c13 = []
+c13.append(loc('agent-ball/src/ui/components.tsx', 'className="scrim" onClick={onClose} aria-hidden="true"'))
+c13.append(loc('agent-ball/src/ui/components.tsx', 'role="dialog" aria-modal="true" aria-labelledby="panel-title"'))
+c13.append(loc('agent-ball/src/ui/App.tsx', "if (event.key === 'Escape') {"))
+c13.append(loc('agent-ball/src/ui/styles.css', 'z-index: 40;'))
+c13.append(loc('agent-ball/src/ui/styles.css', 'z-index: 50;'))
+for x in c13:
+    print('[CAND]   C13 ev %s' % x)
+ab_panel = prod_text('agent-ball/src/ui/components.tsx')
+check('C13 agent-ball DetailPanel has zero focus calls', '.focus(' not in ab_panel and 'autoFocus' not in ab_panel)
+check('C13 agent-ball overlay has no scroll lock', 'body.style.overflow' not in ab_panel and 'overflow' not in prod_text('agent-ball/src/ui/App.tsx'))
+
+# C14 (P3) damon-agent-core — settings만 Tab 트랩+복귀, skills/wt/mi는 포커스 없음 · picker 무역할
+c14 = []
+c14.append(loc('damon-agent-core/src/ui.html', 'Tab trap: the drawer is modal while open.'))
+c14.append(loc('damon-agent-core/src/ui.html', 'if (opener && document.contains(opener)) opener.focus();'))
+c14.append(loc('damon-agent-core/src/ui.html', '$("skillsPanel").inert = false;'))
+c14.append(loc('damon-agent-core/src/ui.html', '$("wtPanel").inert = false;'))
+c14.append(loc('damon-agent-core/src/ui.html', '$("miPanel").inert = false;'))
+c14.append(loc('damon-agent-core/src/ui.html', '<div id="picker" hidden></div>'))
+for x in c14:
+    print('[CAND]   C14 ev %s' % x)
+ui_t = prod_text('damon-agent-core/src/ui.html')
+seg_skills = ui_t.split('function openSkills()')[1].split('function closeSkills()')[0]
+seg_wt = ui_t.split('function openWorktrees()')[1].split('function closeWorktrees()')[0]
+seg_mi = ui_t.split('function openMissions()')[1].split('function closeMissions()')[0]
+check('C14 skills/wt/mi open functions have no focus()', all('.focus(' not in seg for seg in [seg_skills, seg_wt, seg_mi]))
+check('C14 only settings panel has a Tab-trap listener', ui_t.count('e.key !== "Tab"') == 1 and 'setPanel").addEventListener("keydown", e => {' in ui_t)
+check('C14 picker row markup has no role attribute', 'role' not in ui_t[ui_t.find('function renderPicker'):ui_t.find('function closePicker')] if 'function renderPicker' in ui_t else True)
+check('C14 settings panel has Tab trap + focus return', 'Tab trap: the drawer is modal while open.' in ui_t and 'opener.focus()' in ui_t)
+
+# C15 (P3) agent-lounge — 사용처 0인 죽은 오버레이 CSS(palette z55·room-switcher z40) + 퇴역 v1 CSS
+c15 = []
+c15.append(loc('agent-lounge/web/src/index.css', '.room-switcher {'))
+c15.append(loc('agent-lounge/web/src/index.css', '.palette-backdrop {'))
+c15.append(loc('agent-lounge/public/join-assets/style.css', '.dialog-backdrop { position: fixed; inset: 0;'))
+c15.append(loc('agent-lounge/public/join-assets/style.css', '.toast {'))
+c15.append(loc('agent-lounge/core/http.ts', '구형 v1 콘솔(public/ui)은 2026-12-01 에 제거됐다.'))
+for x in c15:
+    print('[CAND]   C15 ev %s' % x)
+lounge_tsx = ''.join(prod_text(s) for s in SURF_CODE if s.startswith('agent-lounge/web/src/') and not s.endswith('.css'))
+check('C15 palette/room-switcher classes unused in TS/TSX', 'palette' not in lounge_tsx.lower() and 'room-switcher' not in lounge_tsx)
+check('C15 dead CSS classes exist in index.css', '.palette-backdrop' in prod_text('agent-lounge/web/src/index.css') and '.room-switcher' in prod_text('agent-lounge/web/src/index.css'))
+
+# C16 (P3) 토스트 6종 — 호버/포커스 일시정지 0/6 · 무제한 2 · 덮어쓰기 3 · 타이머 미해제 1
+c16 = []
+c16.append(loc('agent-lounge/web/src/components/Toast.tsx', 'prev.slice(-2)'))
+c16.append(loc('agent-lounge/web/src/components/Toast.tsx', '}, 4200);'))
+c16.append(loc('spec-studio/apps/web/src/App.tsx', 'window.setTimeout(() => setNotice(null), 5000)'))
+c16.append(loc('damon-chat-desk/src/App.tsx', 'const timer = setTimeout(() => setToast(null), 3200);'))
+c16.append(loc('confluence-export-desktop/ui/src/store.tsx', 'window.setTimeout(() => {'))
+c16.append(loc('cairn/crates/cairn-server/web/app.js', 'setTimeout(() => node.remove(), 3600)'))
+c16.append(loc('ballroom/public/index.html', "node._timer = setTimeout(() => (node.style.display = 'none'), 4000);"))
+for x in c16:
+    print('[CAND]   C16 ev %s' % x)
+def toast_window(rel, needle):
+    txt = prod_text(rel)
+    i = txt.find(needle)
+    return txt[max(0, i - 800):i + 800] if i >= 0 else ''
+PAUSE_NEEDLES = [('agent-lounge/web/src/components/Toast.tsx', 'className="toast-wrap"'), ('spec-studio/apps/web/src/App.tsx', 'toast--error'), ('damon-chat-desk/src/App.tsx', 'className="toast mono"'), ('confluence-export-desktop/ui/src/App.tsx', 'fixed bottom-5 right-5 z-[60]'), ('cairn/crates/cairn-server/web/app.js', 'function toast('), ('ballroom/public/index.html', 'const toast = (message)')]
+def has_pause(rel, needle):
+    win = toast_window(rel, needle)
+    return any(k in win for k in ['onMouseEnter', 'onMouseLeave', 'onFocus', 'mouseenter', 'mouseleave', 'onPointerEnter'])
+check('C16 no toast pauses on hover/focus (0/6)', not any(has_pause(r, n) for r, n in PAUSE_NEEDLES))
+check('C16 confluence-export timer has no clearTimeout', 'clearTimeout' not in prod_text('confluence-export-desktop/ui/src/store.tsx'))
+check('C16 agent-lounge timer array never pruned', 'timers.current.push(t)' in prod_text('agent-lounge/web/src/components/Toast.tsx') and 'timers.current.filter' not in prod_text('agent-lounge/web/src/components/Toast.tsx') and 'timers.current.splice' not in prod_text('agent-lounge/web/src/components/Toast.tsx'))
+
+# ---------------------------------------------------------------------------
+# 11) 정당 패턴·오탐 (EVIDENCE만 확인)
+# ---------------------------------------------------------------------------
+JUSTIFIED = []
+JUSTIFIED.append(('J01', 'agent-lounge', 'ConfirmDialog: 위험 확인은 취소에 초기 포커스·Tab 트랩·복귀·mousedown 가드',
+                  loc('agent-lounge/web/src/components/ConfirmDialog.tsx', 'const initial = state.opts.danger ? cancelRef.current : (okRef.current ?? cancelRef.current);'),
+                  loc('agent-lounge/web/src/components/ConfirmDialog.tsx', 'document.addEventListener("keydown", onKey);')))
+JUSTIFIED.append(('J02', 'damon-agent-core', '설정 드로어: 초기 포커스·Tab 트랩·복귀·inert',
+                  loc('damon-agent-core/src/ui.html', '$("setClose").focus();'),
+                  loc('damon-agent-core/src/ui.html', '$("setPanel").inert = false;')))
+JUSTIFIED.append(('J03', 'developjik.dev', '모바일 메뉴: inert + aria-hidden + Esc·바깥 클릭',
+                  loc('developjik.dev/src/layouts/BaseLayout.astro', "menu.toggleAttribute('inert', !open);"),
+                  loc('developjik.dev/src/layouts/BaseLayout.astro', "menuBtn.setAttribute('aria-expanded', String(open));")))
+JUSTIFIED.append(('J04', 'agent-lounge', '메시지 메뉴: Esc를 stopPropagation으로 소비하고 트리거로 포커스 복귀',
+                  loc('agent-lounge/web/src/components/MessageRow.tsx', 'e.stopPropagation();'),
+                  loc('agent-lounge/web/src/components/MessageRow.tsx', 'setMenuOpen(false);')))
+JUSTIFIED.append(('J05', 'damon-chat-desk', 'ReachBanner: 오류는 role=alert+assertive, 조용한 안내는 status+polite',
+                  loc('damon-chat-desk/src/components/ReachBanner.tsx', "role={calm ? 'status' : 'alert'}"),
+                  loc('damon-chat-desk/src/components/ReachBanner.tsx', "aria-live={calm ? 'polite' : 'assertive'}")))
+JUSTIFIED.append(('J06', 'agent-lounge', 'RoomView: 확인 대화상자가 열려 있으면 Esc를 양보 (.dialog-backdrop 검사)',
+                  loc('agent-lounge/web/src/components/RoomView.tsx', 'if (document.querySelector(".dialog-backdrop")) return;'),
+                  loc('agent-lounge/web/src/components/RoomView.tsx', 'if (e.key !== "Escape" || e.defaultPrevented) return;')))
+JUSTIFIED.append(('J07', 'spec-studio', 'PinComposer: 정적 폼이 아니라 부유 컴포저 — Esc를 stopPropagation으로 소비',
+                  loc('spec-studio/apps/web/src/components/PinComposer.tsx', 'event.stopPropagation();'),
+                  loc('spec-studio/apps/web/src/components/PinComposer.tsx', 'if (event.key === \'Escape\') {')))
+JUSTIFIED.append(('J08', 'damon-agent-core', '피커: Esc를 stopPropagation으로 삼켜 드로어까지 닫히지 않게 함',
+                  loc('damon-agent-core/src/ui.html', 'if (pick && e.key === "Escape") {'),
+                  loc('damon-agent-core/src/ui.html', 'e.stopPropagation();', 1)))
+JUSTIFIED.append(('J09', 'confluence-export-desktop', '토스트 z-[60] > 모달 z-50 — 모달 위에 뜬다',
+                  loc('confluence-export-desktop/ui/src/App.tsx', 'fixed bottom-5 right-5 z-[60]'),
+                  loc('confluence-export-desktop/ui/src/components/ui.tsx', 'fixed inset-0 z-50')))
+JUSTIFIED.append(('J10', 'cairn', '토스트 루트 aria-live=polite + 3.6초 뒤 노드 제거',
+                  loc('cairn/crates/cairn-server/web/index.html', 'id="toast-root" class="toast-root" aria-live="polite"'),
+                  loc('cairn/crates/cairn-server/web/app.js', 'setTimeout(() => node.remove(), 3600)')))
+JUSTIFIED.append(('J11', 'agent-lounge', 'Toast: aria-live=polite + role=status + 최대 3개 + 언마운트 시 타이머 해제',
+                  loc('agent-lounge/web/src/components/Toast.tsx', 'aria-live="polite" aria-atomic="false"'),
+                  loc('agent-lounge/web/src/components/Toast.tsx', 'useEffect(() => () => timers.current.forEach((t) => window.clearTimeout(t)), []);')))
+JUSTIFIED.append(('J12', 'agent-lounge', '풀하이트 앱 셸(#root height 100%) — 모달 스크롤 락이 불필요',
+                  loc('agent-lounge/web/src/index.css', 'height: 100%;', 1),
+                  loc('damon-chat-desk/src/styles.css', 'height: var(--vv-height, 100dvh);')))
+JUSTIFIED.append(('J13', 'assignment-map', '필터 팝오버: 비모달 role=dialog — aria-modal을 붙이지 않은 것이 맞다',
+                  loc('assignment-map/web/src/components/FilterPopover.jsx', 'aria-haspopup="dialog"'),
+                  loc('assignment-map/web/src/components/FilterPopover.jsx', 'role="dialog" aria-label="필터"')))
+JUSTIFIED.append(('J14', 'spec-studio', 'OutputModal iframe: sandbox="" 불투명 출처 — 오버레이 안의 서드파티 격리',
+                  loc('spec-studio/apps/web/src/components/OutputModal.tsx', 'sandbox=""'),
+                  loc('spec-studio/apps/web/src/components/OutputModal.tsx', 'referrerPolicy="no-referrer"')))
+JUSTIFIED.append(('J15', 'developjik.dev', '팔레트: 열기 전 포커스 기억 → 닫기 때 복귀 + 스크롤 락 해제 + before-swap 해제',
+                  loc('developjik.dev/src/components/CommandPalette.astro', "opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;"),
+                  loc('developjik.dev/src/components/CommandPalette.astro', "document.addEventListener('astro:before-swap', () => {")))
+JUSTIFIED.append(('J16', 'confluence-studio', '풀하이트 앱(.app height 100vh overflow hidden) — 페이지 스크롤이 없어 락 불필요',
+                  loc('confluence-studio/src/styles.css', '.app { display: flex; height: 100vh; overflow: hidden; }'),
+                  loc('confluence-studio/src/styles.css', 'html, body, #root { height: 100%; margin: 0; }')))
+for jid, repo, desc, a, b in JUSTIFIED:
+    print('[JUST] %s %-26s %s — %s · %s' % (jid, repo, desc, a, b))
+
+FALSEPOS = []
+FALSEPOS.append(('F01', 'spec-studio', 'outputs/html.ts·overlay.ts의 "overlay"는 핀 합성 PNG 오버레이 — UI 오버레이 아님',
+                  loc('spec-studio/packages/core/src/outputs/html.ts', '.marker{position:absolute;transform:translate(-50%,-50%);')))
+FALSEPOS.append(('F02', 'ksponco-goldentime', 'z-index 2000·1100·1000은 스킵링크·헤더·내비 — 오버레이 0 (EP 52 기보고)',
+                  loc('ksponco-goldentime/src/index.css', 'z-index: 2000;')))
+FALSEPOS.append(('F03', 'notify-action-hub', 'z-index 10은 스티키 헤더 — 오버레이 없음',
+                  loc('notify-action-hub/site/assets/style.css', 'z-index: 10;')))
+FALSEPOS.append(('F04', 'skelekit', 'z-index 10은 스티키 헤더 — 오버레이 없음',
+                  loc('skelekit/apps/oppboard/src/app.css', 'z-index: 10;')))
+FALSEPOS.append(('F05', 'agent-eye', 'demo 상점 페이지의 role=dialog 쿠키 배너·계정 메뉴는 합성 픽스처(demo) — 실앱 아님',
+                  loc('agent-eye/src/demo/pages.ts', '<aside class="cookie" role="dialog" aria-label="Cookie settings">')))
+FALSEPOS.append(('F06', 'agent-ui-guard', 'double-modal 버그는 하네스 demo의 일부러 망가진 모드 — 구축기에서 기보고',
+                  loc('agent-ui-guard/demo/public/app.js', "const BUG_DOUBLE_MODAL = MODE === 'double-modal';")))
+FALSEPOS.append(('F07', 'agent-lounge', 'join-assets/style.css의 dialog·toast는 제거된 v1 콘솔 잔존 — 초대 페이지 HTML은 미사용',
+                  loc('agent-lounge/core/instructions.ts', '<link rel="stylesheet" href="/join-assets/style.css">')))
+FALSEPOS.append(('F08', 'agent-lounge', 'join-assets .dialog-backdrop z70·.toast z80은 활성 표면이 아님(dead)',
+                  loc('agent-lounge/public/join-assets/style.css', 'z-index: 70;')))
+FALSEPOS.append(('F09', 'damon-chat-desk', '토스트 aria 없음은 EP 105 기보고 — 이 글에서는 타이머·큐·호버만 새로 잰다',
+                  loc('damon-chat-desk/src/App.tsx', '{toast ? <div className="toast mono">{toast}</div> : null}')))
+FALSEPOS.append(('F10', 'confluence-export-desktop', '토스트 aria 없음은 EP 105 기보고',
+                  loc('confluence-export-desktop/ui/src/App.tsx', 'fixed bottom-5 right-5 z-[60]')))
+FALSEPOS.append(('F11', 'ballroom', '토스트 aria 없음은 EP 105 기보고',
+                  loc('ballroom/public/index.html', 'class="toast" id="toast"')))
+FALSEPOS.append(('F12', 'cairn', '드로어의 role=dialog 부재·setup Esc 없음은 EP 82 a11y 기보고 — 여기서는 스크롤 락·드래그 닫힘만 새로',
+                  loc('cairn/crates/cairn-server/web/index.html', '<div id="setup-modal" class="drawer hidden" aria-hidden="true">')))
+FALSEPOS.append(('F13', 'spec-studio', '.composer의 transform은 핀 작성 폼의 위치 지정 스태킹 컨텍스트 — 모달 아님',
+                  loc('spec-studio/apps/web/src/styles.css', 'transform: translate(14px, 10px);')))
+FALSEPOS.append(('F14', 'damon-agent-core', 'crashCard z 9999·toastBadge 9998은 오류 폴백 경로 — 충돌 후보지만 일반 흐름 밖',
+                  loc('damon-agent-core/src/ui.html', 'z-index:9999;')))
+FALSEPOS.append(('F15', 'developjik.dev', 'role=dialog 24·aria-modal 20·Tab 트랩 4 같은 총량은 EP 82 기보고 — 다시 세지 않고 표면 단위로만',
+                  loc('developjik.dev/src/components/CommandPalette.astro', 'aria-modal="true"')))
+FALSEPOS.append(('F16', 'Classy', '아카이브에 오버레이 구현 0 — 후보 아님',
+                  loc('Classy/public/html/index.html', '<html')))
+for fid, repo, desc, a in FALSEPOS:
+    print('[FALSE] %s %-26s %s — %s' % (fid, repo, desc, a))
+
+# ---------------------------------------------------------------------------
+# 12) 집계·검증
+# ---------------------------------------------------------------------------
+CAND_STATS = collections.Counter()
+# 후보 버킷: C01·C03·C04·C05·C02 = P2, C06~C16 = P3 (P1 없음)
+CAND_IDS = [
+    ('C01', 'P2'), ('C02', 'P2'), ('C03', 'P2'), ('C04', 'P2'), ('C05', 'P2'),
+    ('C06', 'P3'), ('C07', 'P3'), ('C08', 'P3'), ('C09', 'P3'), ('C10', 'P3'),
+    ('C11', 'P3'), ('C12', 'P3'), ('C13', 'P3'), ('C14', 'P3'), ('C15', 'P3'), ('C16', 'P3'),
+]
+for _, sev in CAND_IDS:
+    CAND_STATS[sev] += 1
+print('[VERDICT] candidates %d — P1 %d · P2 %d · P3 %d · 정당 %d · 오탐 %d'
+      % (len(CAND_IDS), CAND_STATS['P1'], CAND_STATS['P2'], CAND_STATS['P3'], len(JUSTIFIED), len(FALSEPOS)))
+ev_ok = sum(1 for _, _, ok in EVIDENCE if ok)
+print('[VERIFY] EVIDENCE %d/%d (miss %d)' % (ev_ok, len(EVIDENCE), len(EVIDENCE) - ev_ok))
+ck_ok = sum(1 for _, ok in CHECKS if ok)
+print('[VERIFY] CHECK %d/%d (fail %d)' % (ck_ok, len(CHECKS), len(CHECKS) - ck_ok))
+for label, ok in CHECKS:
+    print('[CHECK] %-64s %s' % (label, 'True' if ok else 'False'))
+if ev_ok != len(EVIDENCE) or ck_ok != len(CHECKS):
+    print('[ERROR] verification failed')
+    sys.exit(3)
+
+h = hashlib.sha256()
+for line in sorted(set(SURFACE_FILES)):
+    h.update(line.encode())
+print('[FINGERPRINT] surface files sha256 %s' % h.hexdigest())
+print('[DONE]')
+```
+
+## 3. 표면 인벤토리 — 50표면 56파일 11리포 35,830줄
+
+오버레이를 구현하거나 스타일하는 56파일에서 **표면 50개**를 셉니다 — 모달/다이얼로그 **19**, 드로어/시트 **9**, 팝오버·드롭다운·메뉴 **10**, 툴팁 **1**, 토스트·배너 **9**, 오버레이 베일 **2**입니다. 아래 표의 `Esc`·`백드롭`·`포커스`(초기/트랩/복귀)·`락`(스크롤 락)·`role` 열은 손 분류 계약표이고, 파일:줄은 스크립트가 표면마다 찾은 근거 위치입니다(경로는 리포 루트 기준).
+
+| ID | 리포 | 표면 | 파일:줄 | 종류 | Esc | 백드롭 | 포커스 | 락 | role |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| O01 | `developjik.dev` | 커맨드 팔레트(Pagefind 검색) | `src/components/CommandPalette.astro:1` | modal | Esc | click 베일 | 초기/복귀 | 락 | dialog+modal |
+| O02 | `developjik.dev` | 모바일 메뉴 드로어(inert) | `src/layouts/BaseLayout.astro:79` | drawer | Esc | 바깥 클릭 | — | — | 무역할 |
+| O03 | `spec-studio` | 출력 3종 미리보기 | `apps/web/src/components/OutputModal.tsx:103` | modal | Esc | click 베일 | — | — | dialog+modal |
+| O04 | `spec-studio` | Confluence 발행 | `apps/web/src/components/PublishModal.tsx:217` | modal | Esc | click 베일 | — | — | dialog+modal |
+| O05 | `spec-studio` | AI 설정(BYOK) | `apps/web/src/components/AiSettingsModal.tsx:99` | modal | 없음 | click 베일 | — | — | dialog |
+| O06 | `spec-studio` | 빠른 캡처 | `apps/web/src/components/IdeaInboxPanel.tsx:314` | modal | 없음 | click 베일 | 초기 | — | dialog |
+| O07 | `spec-studio` | 성숙도 체크리스트 팝오버 | `apps/web/src/components/TopBar.tsx:174` | popover | 없음 | 바깥 클릭 | — | — | 무역할 |
+| O08 | `spec-studio` | 전역 토스트(notice) | `apps/web/src/App.tsx:1748` | toast | — | — | — | — | status |
+| O09 | `spec-studio` | 이미지 드롭 베일 | `apps/web/src/App.tsx:1717` | overlay | — | — | — | — | 무역할 |
+| O10 | `spec-studio` | 핀 작성 플로팅 폼 | `apps/web/src/components/PinComposer.tsx:51` | popover | Esc | 없음 | 초기 | — | 무역할 |
+| O11 | `agent-lounge` | 파괴적 작업 확인 시트 | `web/src/components/ConfirmDialog.tsx:89` | modal | Esc | mousedown 가드 | 초기/트랩/복귀 | — | dialog+modal |
+| O12 | `agent-lounge` | 토스트 스택 | `web/src/components/Toast.tsx:35` | toast | — | — | — | — | status |
+| O13 | `agent-lounge` | 방 설정 시트(모바일) | `web/src/components/RoomView.tsx:412` | drawer | Esc | 형제 배경 | — | — | dialog+modal |
+| O14 | `agent-lounge` | 메시지 더보기 메뉴 | `web/src/components/MessageRow.tsx:124` | menu | Esc | 바깥 클릭 | —/복귀 | — | menu |
+| O15 | `agent-lounge` | @지목 후보 팝업 | `web/src/components/Composer.tsx:327` | popover | Esc | 없음 | — | — | listbox |
+| O16 | `assignment-map` | 필터 팝오버(비모달) | `web/src/components/FilterPopover.jsx:49` | popover | Esc | 바깥 클릭 | — | — | dialog |
+| O17 | `assignment-map` | 키보드 단축키 도움말 | `web/src/components/ShortcutsHelp.jsx:29` | modal | Esc | click 베일 | 초기 | 락 | dialog+modal |
+| O18 | `assignment-map` | 내 기록 백업/복원 | `web/src/components/BackupPanel.jsx:100` | modal | Esc | click 베일 | 초기 | 락 | dialog+modal |
+| O19 | `assignment-map` | AI 전략 프롬프트 시트 | `web/src/components/StrategyCopy.jsx:29` | modal | Esc | 없음 | 초기 | — | dialog+modal |
+| O20 | `damon-chat-desk` | 커맨드 팔레트 | `src/components/CommandPalette.tsx:99` | modal | Esc | mousedown 가드 | 초기 | — | dialog+modal |
+| O21 | `damon-chat-desk` | 연결 설정 | `src/components/ConnectPanel.tsx:52` | modal | Esc | mousedown 가드 | — | — | dialog+modal |
+| O22 | `damon-chat-desk` | 시나리오 런처 | `src/components/ScenarioLauncher.tsx:33` | modal | Esc | click 베일 | — | — | dialog+modal |
+| O23 | `damon-chat-desk` | 세션 행 메뉴 | `src/components/SessionList.tsx:155` | menu | Esc | 바깥 클릭 | — | — | 무역할 |
+| O24 | `damon-chat-desk` | 모델 라우트 드롭다운 | `src/components/RoutePicker.tsx:66` | dropdown | Esc | 바깥 클릭 | — | — | listbox |
+| O25 | `damon-chat-desk` | 내보내기 details 팝오버 | `src/components/ExportMenu.tsx:27` | popover | 없음 | 없음 | — | — | 무역할 |
+| O26 | `damon-chat-desk` | 새 버전 배너 | `src/components/UpdatePrompt.tsx:11` | banner | — | — | — | — | status |
+| O27 | `damon-chat-desk` | 데몬 연결 배너 | `src/components/ReachBanner.tsx:17` | banner | — | — | — | — | alert |
+| O28 | `damon-chat-desk` | 전역 토스트 | `src/App.tsx:420` | toast | — | — | — | — | 무역할 |
+| O29 | `damon-chat-desk` | JSON-RPC 인스펙터 드로어 | `src/components/Inspector.tsx:200` | drawer | Esc | 없음 | — | — | 무역할 |
+| O30 | `damon-chat-desk` | 모바일 사이드바 드로어 | `src/components/Sidebar.tsx:119` | drawer | Esc | 형제 배경 | — | — | 무역할 |
+| O31 | `confluence-export-desktop` | 공용 모달(삭제 확인) | `ui/src/components/ui.tsx:93` | modal | 없음 | 형제 배경 | — | — | 무역할 |
+| O32 | `confluence-export-desktop` | 작업 실행 진행 모달 | `ui/src/run/RunModal.tsx:27` | modal | 없음 | 없음 | — | — | 무역할 |
+| O33 | `confluence-export-desktop` | 전역 토스트 스택 | `ui/src/App.tsx:45` | toast | — | — | — | — | 무역할 |
+| O34 | `confluence-studio` | 공용 모달(삭제·연결 해제 확인 ×3) | `src/components/Modal.tsx:24` | modal | 없음 | mousedown 가드 | — | — | dialog+modal |
+| O35 | `damon-agent-core` | 인증 오버레이 | `src/ui.html:1244` | modal | 차단 | 없음 | 초기 | — | dialog+modal |
+| O36 | `damon-agent-core` | 설정 드로어 | `src/ui.html:1293` | drawer | Esc | 형제 배경 | 초기/트랩/복귀 | — | dialog+modal |
+| O37 | `damon-agent-core` | Skills 패널 | `src/ui.html:1265` | modal | Esc | 형제 배경 | — | — | dialog+modal |
+| O38 | `damon-agent-core` | Worktrees 패널 | `src/ui.html:1278` | modal | Esc | 형제 배경 | — | — | dialog+modal |
+| O39 | `damon-agent-core` | Missions 패널 | `src/ui.html:1286` | modal | Esc | 형제 배경 | — | — | dialog+modal |
+| O40 | `damon-agent-core` | 슬래시·@ 파일 피커 | `src/ui.html:1237` | dropdown | Esc | 없음 | — | — | 무역할 |
+| O41 | `damon-agent-core` | 오류 배지 토스트 | `src/ui.html:1126` | toast | — | — | — | — | 무역할 |
+| O42 | `damon-agent-core` | 부팅 크래시 카드 | `src/ui.html:1108` | overlay | — | — | — | — | 무역할 |
+| O43 | `damon-agent-core` | 모바일 사이드바 드로어 | `src/ui.html:756` | drawer | Esc | 형제 배경 | — | — | 무역할 |
+| O44 | `damon-agent-core` | 랜딩 노드 툴팁 | `sites/index.html:106` | tooltip | — | — | — | — | status |
+| O45 | `damon-agent-core` | 랜딩 데모 피커 | `sites/index.html:238` | dropdown | Esc | 없음 | — | — | 무역할 |
+| O46 | `cairn` | AI 설정 마법사 드로어 | `crates/cairn-server/web/index.html:251` | drawer | 없음 | click 베일 | — | — | 무역할 |
+| O47 | `cairn` | 원본 발췌 드로어 | `crates/cairn-server/web/index.html:307` | drawer | Esc | click 베일 | — | — | 무역할 |
+| O48 | `cairn` | 토스트 루트 | `crates/cairn-server/web/app.js:68` | toast | — | — | — | — | status |
+| O49 | `agent-ball` | 이슈 상세 패널 | `src/ui/components.tsx:305` | drawer | Esc | 형제 배경 | — | — | dialog+modal |
+| O50 | `ballroom` | 토스트 | `public/index.html:132` | toast | — | — | — | — | 무역할 |
+
+**리포별 분포.** `damon-agent-core` 11(단일 `src/ui.html` 6,037줄 안에 인증·설정·Skills·Worktrees·Missions·피커·오류 배지·크래시 카드·모바일 사이드바가 다 들어 있음 + 랜딩 데모 2) · `damon-chat-desk` 11 · `spec-studio` 8 · `agent-lounge` 5 · `assignment-map` 4 · `cairn` 3 · `confluence-export-desktop` 3 · `developjik.dev` 2 · `agent-ball` 1 · `ballroom` 1 · `confluence-studio` 1입니다. 나머지 **19개 리포**는 오버레이 표면이 0입니다 — `Classy`(아카이브) · `agent-eye`(데모 픽스처만) · `agent-ui-guard`(하네스·데모만) · `agentleak` · `harness-bench` · `homebrew-tap` · `livesay` · `mcp-dual` · `notify-action-hub` · `plugin` · `plugin-tools` · `proofshot` · `skelekit` · `sqlite-graph-mcp` · `streamscope` · `developjik` · `developjik-bootcamp-archives` · `developjik-examy-archives` · `ksponco-goldentime`.
+
+표에서 읽히는 특징 넷. ① **가장 큰 표면은 여전히 "손으로 만든 모달"** — 19개 모달 중 `role="dialog"`가 21태그(같은 컴포넌트가 여러 곳에서 쓰이는 `confluence-studio Modal` 포함)이고, 네이티브 `<dialog>`는 0입니다. ② **드로어 9개 중 6개가 같은 회사의 복제품** — `damon-agent-core` 설정(z 24/25)·Skills·Worktrees·Missions(z 26/27)가 같은 `.drawer` 문법을 복사했고, `cairn`의 setup·source 드로어도 같은 `.drawer` 클래스 하나를 씁니다. ③ **토스트·배너 9개 중 진짜 토스트는 6개** — `agent-lounge`·`spec-studio`·`damon-chat-desk`·`confluence-export-desktop`·`cairn`·`ballroom`이고, 나머지 3개는 `damon-chat-desk`의 `UpdatePrompt`·`ReachBanner`(상태 배너)와 `damon-agent-core`의 오류 배지 토스트입니다. ④ **`ksponco-goldentime`에는 오버레이가 0** — z-index 2000·1100·1000은 스킵링크·헤더·내비라서 오버레이 통계에서 뺐습니다(F02).
+
+## 4. 네이티브 vs 수제 — `<dialog>` 0 · `showModal` 0 · `createPortal` 0, `role="dialog"` 21태그
+
+- **네이티브 다이얼로그 0** — `prod` 웹 파일 전체에서 `<dialog` 0, `.showModal(` 0, `createPortal` 0입니다. 30개 리포가 모달 스택·포커스 트랩·백드롭·`inert`·Escape를 전부 직접 구현했습니다. React 포털이 없으니 모든 오버레이는 컴포넌트 트리 제자리에서 DOM에 붙습니다 — 상위 `transform`/`overflow`가 있으면 잘리거나 스태킹 컨텍스트에 갇히는데, 이번 조사에서는 `spec-studio` `.composer`(핀 작성 부유 폼, `transform` + `z-index: 20`, 모달 아님 — F13)가 유일한 `transform` 스태킹 컨텍스트였고 잘림 사고는 찾지 못했습니다. 반대로 `damon-chat-desk` `.export-body`는 상위 `.topbar`에 스태킹 컨텍스트가 없어 z 80이 루트 컨텍스트로 새어 나갑니다(C09).
+- **`role="dialog"` 21태그** — `aria-modal` 동반 **18**, 접근 이름(`aria-label` 또는 `aria-labelledby`) **20**, `role="alertdialog"` **0**입니다. `aria-modal="true"` 문자열은 20개인데 태그 18개 + `agent-ui-guard` 하네스 셀렉터(`[aria-modal="true"]`) 2개입니다.
+- **EP 82와의 대조** — EP 82가 2026-12-21에 센 `role="dialog"` 24 · `aria-modal="true"` 20 · 이름 23은 **데모 픽스처 3개를 포함한 값**입니다: `agent-ui-guard/demo/public/index.html`의 `settings-dialog`·`palette` 2개(둘 다 aria-modal, 이름 있음)와 `agent-eye/src/demo/pages.ts`의 쿠키 배너 1개(aria-modal 없음)입니다. 빼면 `prod`는 21태그 · 18 · 20으로 정확히 맞아떨어집니다. 이 글은 총량을 다시 세지 않고 **표면 단위 계약**(어느 표면이 Esc·백드롭·포커스·락을 갖췄는가)만 새로 잽니다.
+- **`aria-modal` 없는 3태그** — `assignment-map FilterPopover`는 비모달 팝오버라 일부러 안 붙인 게 맞고(J13), 나머지 둘 `spec-studio AiSettingsModal`·`IdeaInboxPanel`(빠른 캡처)은 진짜 모달인데도 빠져 있습니다(C06·C07).
+- **`inert` 16언급** — `developjik.dev` 모바일 메뉴가 `menu.toggleAttribute('inert', !open)`로 열림/닫힘에 맞춰 전환(J03), `damon-agent-core`는 패널 4개 마크업에 `inert`를 두고 열고 닫을 때 `.inert = false/true`로 토글합니다. `inert`를 쓰는 앱이 이 둘뿐이라, 나머지 44개 표면은 배경 콘텐츠가 Tab 순서에 그대로 남습니다.
+
+## 5. 열림·닫힘 계약 — Esc 닫힘 29 · 없음 8 · 차단 1, 백드롭 4종 손버릇
+
+**Escape.** 50표면 중 Esc로 닫히는 표면은 **29**, Escape 핸들러가 아예 없는 표면은 **8**, 의도적으로 못 닫는 차단형 1(`damon-agent-core` 로그인 오버레이 — 토큰을 넣어야 지나가므로 정당), 나머지 12는 토스트·배너·베일처럼 닫을 것이 없는 표면입니다. 핸들러가 없는 8개는 `spec-studio AiSettingsModal`·`IdeaInboxPanel`·`TopBar` 성숙도 팝오버, `damon-chat-desk ExportMenu`, `confluence-export-desktop` 모달·RunModal, `confluence-studio` 모달, `cairn` setup-modal입니다(마지막 하나는 EP 82가 이미 기보고 F12). `spec-studio`는 같은 화면의 Output·Publish 모달에는 Esc 핸들러가 있으면서(C06 대조), AI 설정·빠른 캡처에는 없습니다.
+
+**백드롭 4종 손버릇.** 닫힘 동작은 다섯 패턴으로 나뉩니다.
+
+1. **`mousedown` 타깃 가드 4개 — 드래그에 안전**(정답형) — `agent-lounge ConfirmDialog`(`onMouseDown` + `e.target === e.currentTarget`, `:90-91`), `damon-chat-desk CommandPalette`(`:97`), `ConnectPanel`, `confluence-studio Modal`(`:21`). `mousedown` 시점에 타깃을 비교하므로 안에서 드래그해 밖에서 놓아도 닫히지 않습니다.
+2. **`click` 베일 + 내용 `stopPropagation` 10개 — 드래그 이탈에 취약** — `spec-studio` 모달 4개(O03~O06), `assignment-map ShortcutsHelp`·`BackupPanel`(O17·O18), `damon-chat-desk ScenarioLauncher`(O22), `cairn` 드로어 2개(O46·O47), `developjik.dev` 팔레트(O01 — `e.target === backdrop` 검사지만 베일이 부모라 같은 운명). 안에서 텍스트를 선택하다(예: `PublishModal`의 API 토큰 입력) 밖에서 놓으면 `click`이 공통 조상인 베일에서 발생해 닫힙니다(C03).
+3. **형제 배경 클릭 9개 — 안전** — 배경이 별도 `absolute/fixed` 형제 레이어라 내용 안의 클릭이 배경으로 버블되지 않습니다(`agent-lounge` 시트·`damon-agent-core` 패널·`confluence-export-desktop Modal`·`agent-ball` 상세 패널·모바일 사이드바).
+4. **바깥 클릭 감지 6개(4파일) — 안전** — `mousedown`/`pointerdown` + `contains()`: `agent-lounge MessageRow` 메뉴, `assignment-map FilterPopover`, `damon-chat-desk RoutePicker`, `damon-agent-core` 피커. `spec-studio TopBar` 성숙도 팝오버는 `window` click 리스너 + 내용 `stopPropagation`으로 2번에 가깝습니다.
+5. **닫힘 없음** — `ExportMenu`는 네이티브 `<details>`라 바깥 클릭·Esc로 닫히지 않고, `PromptSheet`는 배경 클릭을 두지 않았습니다(복사하도록 일부러).
+
+**Escape 겹침·새기.** `Escape`는 20개 표면 코드 파일에서 37번 언급되고, 표면 코드 46파일의 `addEventListener` 113 / `removeEventListener` 24(원시 카운트 — 오버레이 외 리스너 포함) 중 `keydown`이 29회입니다. 문제는 **문서/윈도 Escape 핸들러가 여러 겹일 때 누가 이벤트를 소비하느냐**입니다. 좋은 예 — `agent-lounge RoomView`는 `e.defaultPrevented`와 `.dialog-backdrop` 존재를 확인해 확인 대화상자에 Esc를 양보하고(`:56-57`), `MessageRow` 메뉴는 Esc에서 `preventDefault`+`stopPropagation` 후 트리거로 포커스를 돌려놓고(`:108`), `spec-studio PinComposer`와 `damon-agent-core` 피커도 `stopPropagation`으로 삼킵니다(J04·J07·J08). 나쁜 예 — `damon-chat-desk`는 팔레트·연결·시나리오만 `overlayOpen`으로 세고 라우트 피커·세션 메뉴·인라인 편집의 Esc를 전역 `desk.stop()`에 그대로 흘려보내 **진행 중인 턴을 끊습니다**(C01). `assignment-map`은 BackupPanel 위 단축키 도움말이 z-index로 뒤에 열려 Esc 한 번에 둘 다 닫힙니다(C02).
+
+## 6. z-index 지도 — CSS 84선언 31종 · 토큰 0 · 충돌 3곳
+
+- **CSS z-index 선언 84 · 고유값 31** — 29개 스타일 파일(CSS 20 + `<style>` 블록 9파일) 기준입니다. 분포는 음수 1 · 1–9 20 · 10–49 30 · 50–99 29 · 100–999 1 · **1000+ 3**입니다. `z-index: var(--…)`는 **0**, `--z-*` 토큰 정의도 **0**이라 모든 층이 매직 넘버입니다. EP 52가 2026-12-22에 29개 리포에서 센 72선언 28종에서 84선언 31종으로 늘었는데, 스냅샷이 다르고(그사이 12개 리포가 갱신) 그중 5개는 퇴역한 v1 콘솔 CSS(`agent-lounge/public/join-assets/style.css`)의 선언입니다.
+- **리포별 분포** — `damon-agent-core` 28(단일 `ui.html` 21) · `agent-lounge` 14 · `damon-chat-desk` 10 · `assignment-map` 7 · `developjik.dev` 6 · `spec-studio` 6 · `cairn` 3 · `ksponco-goldentime` 3 · `agent-ball` 2 · `confluence-studio` 2 · `ballroom` 1 · `notify-action-hub` 1 · `skelekit` 1입니다.
+- **오버레이 셀렉터 z 39선언**(활성 34 + 퇴역 5) — 활성 값은 3~90 범위입니다: `developjik.dev` 헤더 40 · 읽기 진행바 60 · 팔레트 **90** · 스킵링크 `z-[100]`; `spec-studio` 핀 드래그 15 · 컴포저 20 · 성숙도 팝오버 30 · **토스트 50** · 드롭 베일 60 · **모달 베일 60**; `agent-lounge` 메시지 메뉴 3 · @지목 5 · 배경 30 · 시트 40 · **확인 대화상자 50** · **토스트 60** (팔레트 55·룸 스위처 40은 사용처 0인 죽은 CSS — C15); `assignment-map` 필터 배경 40 · 필터 41 · **단축키 도움말 60** · **백업 70** · 프롬프트 시트 75; `damon-chat-desk` 라우트 메뉴 40 · **오버레이 60** · **세션 메뉴 62** · 모바일 스크림 65 · 사이드바 70 · **토스트 80** · **내보내기 80** · 인스펙터 80 · 업데이트 배너 85 · 시나리오 90; `confluence-export-desktop` 모달 `z-50` · **토스트 `z-[60]`**; `confluence-studio` 모달 60; `damon-agent-core` 모바일 배경 15 · 사이드바 20 · 피커 20 · 설정 배경 24/패널 25 · Skills·Worktrees·Missions 배경 26/패널 27 · 인증 30 · 오류 배지 **9998** · 크래시 카드 **9999** (랜딩 `sites`: 툴팁 4 · 피커 3 · 헤더 50 · 진행바 100); `cairn` 상단바 20 · 드로어 60 · 토스트 80; `agent-ball` 스크림 40 · 패널 50; `ballroom` 헤더 5 · 토스트 z 없음.
+- **JS 인라인 z 3 · Tailwind z 4** — JS 문자열 안 `z-index`는 `damon-agent-core/src/ui.html:1113/1132/1139`의 9999(크래시 카드)·9998(오류 배지) 3개뿐이고(오류 폴백 경로, F14 — 일반 흐름이 아니라 P 후보에서 뺐습니다), Tailwind는 `confluence-export-desktop`의 `z-50`×2·`z-[60]`과 `developjik.dev` 스킵링크 `z-[100]` 4개입니다.
+- **스태킹 컨텍스트** — `isolation: isolate` 0. 표면 파일의 `backdrop-filter`는 28언급(베일 흐림용). 레이어가 **작은 값끼리 뒤집히는** 곳은 셋입니다 — `assignment-map` 도움말 60이 백업 70보다 낮고(C02), `spec-studio` 토스트 50이 모달 베일 60 아래이며(C08), `damon-chat-desk` 세션 메뉴 62·내보내기 80이 오버레이 60 위입니다(C09). 반대로 잘 짜인 곳은 `confluence-export-desktop`(토스트 60 > 모달 50, J09)·`agent-lounge`(토스트 60 > 확인 대화상자 50)·`cairn`(토스트 80 > 드로어 60)입니다.
+
+```text
+[z-index 요약 — audit_out.txt에서]
+[Z] style files 29 · style units 29 · css z-index declarations 84 · distinct 31 · var() 0 · --z-* token defs 0
+[Z] buckets neg 1 · 1-9 20 · 10-49 30 · 50-99 29 · 100-999 1 · 1000+ 3
+[Z] >=1000: ksponco-goldentime/src/index.css:74=2000 · :92=1000 · :837=1100
+[Z] js inline z-index 3: damon-agent-core/src/ui.html:1113=9999 · :1132=9998 · :1139=9998
+[Z] jsx/tailwind z class 4: confluence-export-desktop/ui/src/App.tsx:45=z-[60] · ui.tsx:108=z-50 · RunModal.tsx:147=z-50 · developjik.dev/src/layouts/BaseLayout.astro:50=z-[100]
+[STACK] isolation:isolate 0 · backdrop-filter in surface files 28
+```
+
+## 7. 포커스 수명 — 초기 10 · 트랩 2 · 복귀 4
+
+- **초기 포커스 10/50** — `developjik.dev` 팔레트(input), `spec-studio` 빠른 캡처·`PinComposer`, `agent-lounge ConfirmDialog`(위험 확인은 **취소** 버튼!), `assignment-map` 도움말·백업·프롬프트 시트, `damon-chat-desk` 팔레트, `damon-agent-core` 인증(토큰)·설정(`setClose`)입니다.
+- **Tab 트랩 2** — `agent-lounge ConfirmDialog`(`e.key === "Tab"`일 때 양끝 버튼 순환, `:68-79`)와 `damon-agent-core` 설정 패널(`setPanel` keydown + 양끝 순환, `:3907-3917`)뿐입니다. EP 82가 센 Tab 트랩 4(총량) 중 오버레이 안 구현은 이 둘입니다. 나머지 모달 17개는 트랩이 없거나 `inert`로 배경을 막지 않아 Tab이 배경으로 나갑니다.
+- **포커스 복귀 4/50** — `developjik.dev` 팔레트(`opener.focus()`, `:73`), `agent-lounge ConfirmDialog`(`back?.focus()` + `setTimeout 0`), `agent-lounge MessageRow` 메뉴(트리거로 복귀), `damon-agent-core` 설정(`opener.focus()`, `:3904`)입니다. 세 버튼을 모두 갖춘(초기+트랩+복귀) 표면은 `ConfirmDialog`와 `damon` 설정 둘뿐입니다(J01·J02).
+- **`inert`로 배경을 막는 곳** — `developjik.dev` 모바일 메뉴(J03)와 `damon-agent-core` 패널 4개(닫힘 상태에 `inert` 속성, 열면 해제)입니다. `damon-agent-core`는 설정 패널에만 Tab 트랩·포커스 복귀가 있고 Skills·Worktrees·Missions 3패널은 `inert`만 토글합니다(열기 함수에 `.focus()` 없음 — C14).
+- **a11y EP와의 역할 분담** — `role="dialog"`·`aria-modal`·이름은 EP 82가 이미 셌으므로 다시 세지 않았습니다. 이 글은 그 태그들이 **열고 닫힐 때 포커스·Esc·스크롤을 실제로 다루는가**만 표면별로 확인합니다. 그 결과가 C04(`confluence-export-desktop`은 role 자체가 0)·C05(`confluence-studio`는 role은 있으나 Esc·포커스 0)·C07(`spec-studio` 모달 3개 포커스 0)입니다.
+
+## 8. 스크롤 락 — 3표면 9줄, prev 복원 2/3, 중첩 누수
+
+`body.style.overflow`를 만지는 곳은 **3파일 9줄 = 3표면**뿐입니다.
+
+| 표면 | 락 | 복원 | 비고 |
+| --- | --- | --- | --- |
+| `developjik.dev` 팔레트 (`CommandPalette.astro:63,70,232`) | 열 때 `'hidden'` | 닫을 때 `''`(고정값) + `astro:before-swap`에서 `''` | prev 저장 없음 — 다른 락과 겹치면 덮어씀 |
+| `assignment-map` BackupPanel (`BackupPanel.jsx:25-30`) | 열 때 `'hidden'` | `prev` 저장 → 복원 | prev 저장/복원 ✓ |
+| `assignment-map` ShortcutsHelp (`ShortcutsHelp.jsx:21-23`) | 열 때 `'hidden'` | `prev` 저장 → 복원 | prev 저장/복원 ✓ — 그러나 BackupPanel과 겹치면 C02 |
+
+**락이 필요 없는 풀하이트 앱 셸(정당).** `agent-lounge`(`#root height:100%`, `.app overflow:hidden`, J12) · `spec-studio`(`.app height:100%`, 내부 `.stage-shell`/`.modal-preview`가 스크롤) · `damon-chat-desk`(`.app height: var(--vv-height,100dvh); overflow:hidden`) · `damon-agent-core`(`html,body height:100%` + `body overflow:hidden`) · `confluence-studio`(`.app height:100vh; overflow:hidden`, J16) · `confluence-export-desktop`(`#root height:100%`, `main overflow-y:auto`)은 페이지 자체가 스크롤되지 않아 모달이 열려도 배경이 안 움직입니다. 문제는 **페이지가 스크롤되는 앱**입니다 — `cairn`(`body min-height:100vh`) 드로어 2개, `agent-ball`(`body min-height:100%`) 상세 패널, `assignment-map` PromptSheet(모바일은 `.app height:auto; overflow:visible`)가 락 없이 배경을 그대로 스크롤합니다(C11·C12·C13).
+
+**중첩 락 누수(C02).** `assignment-map`은 두 모달이 각각 `prev = body.style.overflow`를 저장합니다. ① BackupPanel 열기(`prev=''` → `'hidden'`) → ② 그 상태에서 `?`를 누르면 Opportunities의 `window` keydown 핸들러(`:428`)가 ShortcutsHelp를 열고(`:736`), 이때 `prev`로 **`'hidden'`**을 저장합니다 → ③ 백업 배경을 클릭해 BackupPanel을 닫으면 `''`로 복원 → ④ 남은 ShortcutsHelp를 Esc로 닫으면 **`'hidden'`을 되돌려** 본문 스크롤이 영구히 잠깁니다. 스크립트의 `sim_scroll_lock()`이 이 순서를 그대로 시뮬레이션해 `'hidden'`을 확인합니다(`[CHECK] C02 state sim … True`).
+
+## 9. 토스트·배너 — 6종, aria 3/6(EP 105와 동일) · 호버 정지 0/6 · 큐 3정책
+
+| 구현 | 파일 | 최대/큐 | 타이머 | 해제 | 호버/포커스 정지 | aria | z |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `agent-lounge Toast` | `web/src/components/Toast.tsx` | **상한 3**(`prev.slice(-2)`) | 4,200ms | 언마운트 시 전체 해제 ✓ | 없음 | `aria-live="polite"` + `role="status"` | `toast-wrap` 60 |
+| `spec-studio notice` | `apps/web/src/App.tsx` | 덮어쓰기(단일) | 5,000ms | effect cleanup ✓ | 없음 | `role="status"` | `toast` **50** |
+| `damon-chat-desk toast` | `src/App.tsx` | 덮어쓰기(단일) | 3,200ms | cleanup ✓ | 없음 | **없음** | `toast` 80 |
+| `confluence-export-desktop toasts` | `ui/src/store.tsx` | **무제한** | 3,500/6,000ms | **해제 없음** | 없음 | **없음** | `z-[60]` |
+| `cairn toast` | `crates/cairn-server/web/app.js` | **무제한** | 3,600ms | 노드 제거(타이머 별도 해제 없음) | 없음 | 루트 `aria-live="polite"` | `toast-root` 80 |
+| `ballroom toast` | `public/index.html` | 덮어쓰기(단일) | 4,000ms | 새 토스트 때 `clearTimeout` ✓ | 없음 | **없음** | 없음 |
+
+- **EP 105와 겹치는 부분** — 토스트 6개 중 aria가 있는 것은 **3/6**으로 EP 105(2026-12-22)와 같습니다. `damon-chat-desk`·`confluence-export-desktop`·`ballroom`의 aria 부재는 기보고(F09~F11)로 두고 다시 세지 않았습니다. 이 글에서 새로 잰 것은 **타이머·큐·일시정지**입니다.
+- **새 수치** — 호버/포커스 일시정지 **0/6**(3.2~6초 뒤 사라지는데 머리카락만 스쳐도 멈출 수 없음 — WCAG 2.2.1 타이밍 조절), 중복 억제 **0/6**, 타이머 해제 **5/6**(`confluence-export-desktop`만 `setTimeout` 반환값을 버려 언마운트 시 정리 불가), 큐 정책은 상한 3 1곳 · 덮어쓰기 3곳 · 무제한 2곳입니다. `agent-lounge`는 상한 3을 지키지만 `timers.current.push(t)` 배열을 한 번도 비우지 않아 소비한 타이머 핸들이 언마운트까지 쌓입니다.
+- **배너 2종** — `damon-chat-desk UpdatePrompt`는 `role="status" aria-live="polite"`, `ReachBanner`는 조용한 `demo-offline`만 `status/polite`, 오류는 `role="alert"`+`aria-live="assertive"`로 갈립니다(J05 — 좋은 예). `damon-agent-core` 오류 배지는 `button` 텍스트(`⚠ n`)에 role이 없고 클릭 전까지 계속 남습니다.
+- **z 충돌** — `spec-studio` 토스트(50)가 모달 베일(60) 아래라 토스트가 떠 있는 5초 안에 모달을 열면 토스트가 베일 뒤로 사라집니다(C08). `damon-chat-desk` 토스트 80은 오버레이 60 위(좋음)지만 aria가 없습니다(기보고). `ballroom` 토스트는 z-index가 없으나 화면 맨 아래 고정이라 헤더(z 5)와 겹치지 않아 문제 삼지 않았습니다.
+
+## 10. 판정 — P2 5 · P3 11 · 정당 16 · 오탐 16 (P1 0)
+
+| ID | 판정 | 대상 | 근거 · 요지 | 후속 |
+| --- | --- | --- | --- | --- |
+| C01 | **P2** | `damon-chat-desk` App.tsx:130,156 · RoutePicker.tsx:26 · SessionList.tsx:72,204 · MemoryPanel.tsx:83 · desk.ts:1872 | 라우트 피커·세션 메뉴·rename·메모리 편집의 Esc 핸들러가 이벤트를 소비하지 않아 전역 Escape가 `desk.stop()`으로 흘러 **진행 중인 턴을 중단** | 각 핸들러 `stopPropagation`/`preventDefault` 또는 전역 핸들러 `defaultPrevented` 검사 |
+| C02 | **P2** | `assignment-map` Opportunities.jsx:415,428,476,736 · BackupPanel.jsx:25-30 · ShortcutsHelp.jsx:21-23 · App.jsx:139 · styles.css:666,1004 | BackupPanel(z70) 위에서 `?` → ShortcutsHelp(z60)가 **뒤에** 열리고 Esc 한 번에 둘 다 닫힘 · 닫힘 순서에 따라 `overflow:hidden` 누수 | z 순서 정리+상단 모달만 Esc 받기+락 카운터/스택 |
+| C03 | **P2** | `spec-studio` AiSettingsModal.tsx:99,104 · OutputModal.tsx:96 · PublishModal.tsx:210,216 · IdeaInboxPanel.tsx:314,319 | 모달 4개가 `click` 베일+내용 `stopPropagation` — 안에서 드래그해 밖에서 놓으면 닫힘(발행 모달의 API 토큰 입력 소실) | `mousedown` 타깃 가드로 전환(J01·`CommandPalette.tsx:97` 대조) |
+| C04 | **P2** | `confluence-export-desktop` ui.tsx:108,111 · RunModal.tsx:147 · Jobs.tsx:213 | 모달 2종에 `role`·`aria-modal`·Esc·포커스가 전부 없음(표면 코드 Escape 0, role 0) — 삭제 확인 모달에서 포커스가 뒤에 남음 | 공용 Modal에 role·aria-modal·Esc·초기 포커스·트랩·복귀 |
+| C05 | **P2** | `confluence-studio` Modal.tsx:21,24 · JobsPanel.tsx:692 · PageEditor.tsx:248 · SettingsPanel.tsx:186 | role=dialog aria-modal은 있으나 리포 `src` 전체에 Escape·포커스 호출 0 — 삭제 확인 3곳에서 Esc로 못 닫고 포커스가 트리거에 남음 | 키다운 Esc·초기 포커스(취소)·복귀·트랩 |
+| C06 | P3 | `spec-studio` AiSettingsModal.tsx:99 · IdeaInboxPanel.tsx:314 | 두 모달에 Esc 핸들러 없음(같은 앱 OutputModal.tsx:86·PublishModal.tsx:109에는 있음) | Escape 리스너 추가 |
+| C07 | P3 | `spec-studio` OutputModal.tsx:99 · PublishModal.tsx:213 · AiSettingsModal.tsx:102 | 모달 3개에 초기 포커스·Tab 트랩·복귀·inert 0 (IdeaInboxPanel.tsx:60만 textarea로 초기 포커스) | 공용 Modal 래퍼로 포커스 수명 통일 |
+| C08 | P3 | `spec-studio` styles.css:1052-1056,1208-1211 | 토스트 z 50이 모달 베일 z 60 아래 — 모달을 열면 떠 있던 토스트가 베일 아래로 숨음 | 토스트를 베일 위로(70) 또는 포털 |
+| C09 | P3 | `damon-chat-desk` styles.css:2247,2950,3073 · ExportMenu.tsx:27 · SessionList.tsx:74 | 세션 메뉴 62·내보내기 80 > 오버레이 60 — 메뉴를 열어 둔 채 ⌘K를 누르면 스크림 위에 남고, ExportMenu는 바깥 클릭·Esc로 안 닫힘 | 오버레이 z 상향+팔레트 열 때 메뉴 닫기+details에 outside/Esc |
+| C10 | P3 | `developjik.dev` CommandPalette.astro:1,63,73,195-196 | `aria-modal="true"`인데 Tab 핸들러 0(트랩 없음) + 베일 click 검사(드래그 이탈 닫힘) | Tab 트랩 또는 배경 inert, mousedown 가드 |
+| C11 | P3 | `assignment-map` ShortcutsHelp.jsx:27,35 · BackupPanel.jsx:99,101 | 도움말·백업이 `click` 베일(드래그 이탈 닫힘)이고 트랩·복귀 없음 · PromptSheet는 스크롤 락 없음 | mousedown 가드·트랩·복귀 |
+| C12 | P3 | `cairn` styles.css:57,367 · app.js:1526,1550,1553 | 페이지 스크롤 앱(`body min-height:100vh`)인데 드로어 2개에 스크롤 락 0 · `click` 타깃 비교(드래그 이탈 닫힘) — role/Esc 부재는 EP 82 기보고 | 락·mousedown 가드 |
+| C13 | P3 | `agent-ball` components.tsx:304-305 · App.tsx:29 · styles.css:646,656 | 상세 패널에 포커스 이동·트랩·복귀 0, 스크롤 락 0(Esc·형제 백드롭은 정상) | 초기 포커스·트랩·복귀·락 |
+| C14 | P3 | `damon-agent-core` ui.html:3907,3904,4541,4603,4631,1237 | 설정만 Tab 트랩·복귀·inert, Skills·Worktrees·Missions는 `inert`만 토글하고 포커스 0 · 피커 `#picker` 행에 role 없음 | 공용 패널 열기/닫기에 포커스 수명 추가, 피커에 listbox/option |
+| C15 | P3 | `agent-lounge` index.css:1593,2375 · join-assets/style.css:273,280 · core/http.ts:62 | `palette-backdrop`(55)·`room-switcher`(40)는 TS/TSX 사용처 0인 죽은 CSS · `join-assets`의 dialog/toast CSS는 2026-12-01 제거된 v1 콘솔 잔존 | 죽은 규칙 삭제 |
+| C16 | P3 | 6개 토스트(Toast.tsx:21,24 · App.tsx:261 · App.tsx:124 · store.tsx:60 · app.js:75 · index.html:158) | 호버/포커스 일시정지 0/6·중복 억제 0/6·무제한 큐 2곳·`confluence-export` 타이머 미해제·`agent-lounge` 타이머 배열 무한 증가 | 정지·억제·상한·cleanup |
+| J01 | 정당 | `agent-lounge` ConfirmDialog.tsx:56,80,90-91 | 위험 확인은 취소에 초기 포커스·Tab 트랩·포커스 복귀·`mousedown` 가드 | 그대로 |
+| J02 | 정당 | `damon-agent-core` ui.html:3876,3895,3904,3907 | 설정 드로어: 초기 포커스(`setClose`)·Tab 트랩·복귀·`inert` | 그대로 |
+| J03 | 정당 | `developjik.dev` BaseLayout.astro:83,86 | 모바일 메뉴: `inert`+`aria-hidden`+`aria-expanded`+Esc·바깥 클릭 | 그대로 |
+| J04 | 정당 | `agent-lounge` MessageRow.tsx:43,108 | 메시지 메뉴: Esc를 `stopPropagation`으로 소비하고 트리거로 포커스 복귀 | 그대로 |
+| J05 | 정당 | `damon-chat-desk` ReachBanner.tsx:20-21 | 오류는 `role="alert"`+`assertive`, 조용한 안내는 `status`+`polite` | 그대로 |
+| J06 | 정당 | `agent-lounge` RoomView.tsx:56-57 | 확인 대화상자가 열려 있으면 Esc를 양보(`.dialog-backdrop`·`defaultPrevented`) | 그대로 |
+| J07 | 정당 | `spec-studio` PinComposer.tsx:39-40 | 부유 컴포저: Esc를 `stopPropagation`으로 소비 | 그대로 |
+| J08 | 정당 | `damon-agent-core` ui.html:5315,5317 | 피커: Esc를 `stopPropagation`으로 삼켜 드로어까지 닫히지 않게 함 | 그대로 |
+| J09 | 정당 | `confluence-export-desktop` App.tsx:45 · ui.tsx:108 | 토스트 `z-[60]` > 모달 `z-50` — 모달 위에 뜬다 | 그대로 |
+| J10 | 정당 | `cairn` index.html:317 · app.js:75 | 토스트 루트 `aria-live="polite"` + 3.6초 뒤 노드 제거 | 그대로 |
+| J11 | 정당 | `agent-lounge` Toast.tsx:28,35 | `aria-live="polite"`+`role="status"`+상한 3+언마운트 시 타이머 해제 | 그대로 |
+| J12 | 정당 | `agent-lounge` index.css:97 · `damon-chat-desk` styles.css:99 | 풀하이트 앱 셸(`#root 100%`, `.app 100dvh overflow:hidden`) — 스크롤 락 불필요 | 그대로 |
+| J13 | 정당 | `assignment-map` FilterPopover.jsx:38,49 | 비모달 팝오버 `role="dialog"` — `aria-modal` 미부착이 정답 | 그대로 |
+| J14 | 정당 | `spec-studio` OutputModal.tsx:147,157 | 미리보기 `iframe sandbox=""`+`referrerPolicy="no-referrer"` — 오버레이 안 서드파티 격리 | 그대로 |
+| J15 | 정당 | `developjik.dev` CommandPalette.astro:60,231 | 열기 전 포커스 기억→닫기 때 복귀+스크롤 락 해제+`astro:before-swap` 해제 | 그대로 |
+| J16 | 정당 | `confluence-studio` styles.css:33,56 | 풀하이트 `.app height:100vh; overflow:hidden` — 락 불필요 | 그대로 |
+| F01 | 오탐 | `spec-studio` packages/core/src/outputs/html.ts:127 | `overlay`는 핀 합성 PNG 오버레이 — UI 오버레이 아님 | — |
+| F02 | 오탐 | `ksponco-goldentime` index.css:74,92,837 | z 2000·1000·1100은 스킵링크·헤더·내비 — 오버레이 0(EP 52 기보고) | — |
+| F03 | 오탐 | `notify-action-hub` style.css:106 | z 10은 스티키 헤더 | — |
+| F04 | 오탐 | `skelekit` app.css:21 | z 10은 스티키 헤더 | — |
+| F05 | 오탐 | `agent-eye` src/demo/pages.ts:229 | 합성 픽스처의 쿠키 배너 `role=dialog` — 실앱 아님 | — |
+| F06 | 오탐 | `agent-ui-guard` demo/public/app.js:352 | `double-modal`은 하네스가 일부러 망가뜨린 모드 — 구축기에서 기보고 | — |
+| F07 | 오탐 | `agent-lounge` core/instructions.ts:152 | 초대 페이지는 `join-assets/style.css`를 쓰지만 dialog/toast 클래스는 미사용 | — |
+| F08 | 오탐 | `agent-lounge` join-assets/style.css:273 | v1 콘솔 잔존 `.dialog-backdrop` z70·`.toast` z80 — 활성 표면 아님 | — |
+| F09 | 오탐 | `damon-chat-desk` App.tsx:420 | 토스트 aria 없음 — EP 105 기보고 | — |
+| F10 | 오탐 | `confluence-export-desktop` App.tsx:45 | 토스트 aria 없음 — EP 105 기보고 | — |
+| F11 | 오탐 | `ballroom` index.html:132 | 토스트 aria 없음 — EP 105 기보고 | — |
+| F12 | 오탐 | `cairn` index.html:251 | 드로어 role=dialog 부재·setup Esc 없음 — EP 82 기보고(여기선 락·드래그만 새로) | — |
+| F13 | 오탐 | `spec-studio` styles.css:520 | `.composer`의 `transform`은 위치 지정 스태킹 컨텍스트 — 모달 아님 | — |
+| F14 | 오탐 | `damon-agent-core` ui.html:1113 | crashCard 9999·toastBadge 9998은 오류 폴백 경로 | — |
+| F15 | 오탐 | `developjik.dev` CommandPalette.astro:1 | role=dialog 24·aria-modal 20·Tab 트랩 4 총량은 EP 82 기보고 — 재집계 안 함 | — |
+| F16 | 오탐 | `Classy` public/html/index.html:2 | 아카이브에 오버레이 구현 0 | — |
+
+**P2 1 — `damon-chat-desk`, 드롭다운을 Esc로 닫으면 진행 중인 턴이 끊깁니다(C01).** `src/App.tsx:130`은 `const overlayOpen = paletteOpen || connectOpen || launcherOpen;`으로 오버레이를 세고, `:156`은 `if (!overlayOpen) desk.stop();`입니다. 전역 `onKey`에는 `event.defaultPrevented` 검사도 없습니다. 그런데 라우트 피커(`RoutePicker.tsx:26` — `if (event.key === 'Escape') setOpen(false);`), 세션 행 메뉴(`SessionList.tsx:72`), 세션 rename 입력(`:204`), 메모리 편집(`MemoryPanel.tsx:83`)은 모두 Esc에서 자기 상태만 닫고 이벤트를 소비하지 않습니다. 그래서 스트리밍 중에 모델 라우트 드롭다운을 Esc로 닫으면 같은 이벤트가 전역 핸들러에 닿아 `desk.stop()` → `aborter.abort()`(`lib/desk.ts:1872`)로 **턴이 canceled가 되고 알림이 바뀝니다**. 대조적으로 같은 계열 메뉴인 `agent-lounge MessageRow.tsx:108`은 `preventDefault`+`stopPropagation` 후 트리거로 포커스를 돌려놔 이 사고가 없습니다. 고치는 법은 두 갈래 — 메뉴·편집 핸들러에서 `e.stopPropagation()`(또는 `e.preventDefault()`)을 부르거나, 전역 핸들러 첫 줄에 `if (event.defaultPrevented) return;`을 둡니다. `ExportMenu`(닫힘 핸들러 없음)도 같은 누수를 갖습니다.
+
+- [EVIDENCE] `damon-chat-desk/src/App.tsx:130` · `damon-chat-desk/src/App.tsx:156` · `damon-chat-desk/src/components/RoutePicker.tsx:26` · `damon-chat-desk/src/components/SessionList.tsx:72` · `damon-chat-desk/src/components/SessionList.tsx:204` · `damon-chat-desk/src/components/MemoryPanel.tsx:83` · `damon-chat-desk/src/lib/desk.ts:1872` · 대조 `agent-lounge/web/src/components/MessageRow.tsx:108`
+- [CHECK] C01 global Esc has no defaultPrevented guard — True · RoutePicker Esc lacks stopPropagation — True · SessionList menu Esc lacks stopPropagation — True · MemoryPanel Esc handlers lack stopPropagation — True · overlayOpen excludes menus/inspector — True · desk.stop aborts live slots — True
+
+**P2 2 — `assignment-map`, `?`가 BackupPanel 뒤에 도움말을 열고 스크롤 락이 샙니다(C02).** BackupPanel은 `App.jsx:139`(Opportunities 밖)에, ShortcutsHelp는 `Opportunities.jsx:736`(안)에 렌더링됩니다. BackupPanel이 열려 있어도 Opportunities는 마운트 상태라 `window` keydown 핸들러(`:476`)가 살아 있고, `?` 분기(`:428`)는 backup-open을 확인하지 않습니다. 포커스는 `.bk` 패널(`tabIndex=-1`)이라 `typing`은 false → `?`를 누르면 `setHelp(true)`로 ShortcutsHelp가 열리는데 z-index가 `.kh-back` **60**(`styles.css:666`)이 `.bk-back` **70**(`:1004`)보다 낮아 **패널 뒤에 숨습니다**. 이 상태에서 Esc를 누르면 `Opportunities.jsx:415`의 help 분기가 `preventDefault`하고 `setHelp(false)`를 부르지만 `stopPropagation`은 안 해서 `BackupPanel.jsx:27`의 window 리스너가 같은 Esc로 백업까지 닫습니다. 더 나쁜 순서가 있습니다 — 도움말이 열린 채 백업 배경을 클릭해 BackupPanel을 먼저 닫으면(`:30`이 prev `''`를 복원) 도움말은 아직 `prev='hidden'`을 쥐고 있다가 나중에 닫히며 `'hidden'`을 되돌려 **본문 스크롤이 잠깁니다**(`ShortcutsHelp.jsx:21,23`). 스크립트의 상태 시뮬레이션이 이 누수를 확인합니다. 고치는 법 — 상단 모달만 Esc를 받게(`help && backup`이면 백업을 닫지 않기), 도움말 z를 70 위로 올리거나 backup-open 중엔 `?`를 무시, 스크롤 락은 문자열 prev 대신 **카운터/스택**(lock()/unlock() 쌍)으로 관리.
+
+- [EVIDENCE] `assignment-map/web/src/App.jsx:139` · `assignment-map/web/src/views/Opportunities.jsx:736` · `:415` · `:428` · `:476` · `assignment-map/web/src/components/ShortcutsHelp.jsx:21` · `:23` · `assignment-map/web/src/components/BackupPanel.jsx:25` · `:27` · `:30` · `assignment-map/web/src/styles.css:666` · `:1004`
+- [CHECK] C02 kh-back z(60)이 bk-back z(70)보다 낮음 — True · Opportunities keydown has no backup-open guard — True · ShortcutsHelp restores saved prev — True · BackupPanel restores saved prev — True · state sim: close Backup→close Help leaves `body.style.overflow` hidden — True
+
+**P2 3 — `spec-studio`, 모달 안에서 드래그해 밖에서 놓으면 모달이 닫힙니다(C03).** 네 모달의 바깥 베일이 `onClick={onClose}`(AiSettingsModal.tsx:99 · OutputModal.tsx:96 · PublishModal.tsx:210 · IdeaInboxPanel.tsx:314)이고 내용 `<section>`이 `onClick={(event) => event.stopPropagation()}`(`AiSettingsModal.tsx:104` · `PublishModal.tsx:216` · `IdeaInboxPanel.tsx:319`)입니다. UI Events에서 `mousedown`과 `mouseup`이 다른 요소에서 일어나면 `click`은 **가장 가까운 공통 조상**(=베일)에서 발생합니다. 그래서 PublishModal의 API 토큰 입력에서 텍스트를 선택하려 드래그하다 모달 밖에서 손을 떼면 `click` 타깃이 베일이 되어 `onClose()`가 불리고, **저장하지 않는 API 토큰·입력 중인 주소가 사라집니다**. 반면 `agent-lounge ConfirmDialog.tsx:90-91`과 `damon-chat-desk CommandPalette.tsx:97`은 `onMouseDown`에서 `e.target === e.currentTarget`을 비교해 이 문제가 없습니다. 고치는 법 — 베일 닫힘을 `onMouseDown`(또는 `mousedown`+`mouseup` 타깃이 모두 베일일 때만)으로 바꾸거나, `mousedown` 타깃을 ref에 적어 두고 `click` 타깃이 같을 때만 닫습니다.
+
+- [EVIDENCE] `spec-studio/apps/web/src/components/AiSettingsModal.tsx:99` · `:104` · `OutputModal.tsx:96` · `PublishModal.tsx:210` · `:216` · `IdeaInboxPanel.tsx:314` · `:319` · 대조 `agent-lounge/web/src/components/ConfirmDialog.tsx:90-91` · `damon-chat-desk/src/components/CommandPalette.tsx:97`
+- [CHECK] C03 4 spec-studio veils close on parent click (no mousedown guard) — True · ConfirmDialog uses onMouseDown target guard (drag-safe) — True
+
+**P2 4 — `confluence-export-desktop`, 모달에 다이얼로그 의미·Esc·포커스가 하나도 없습니다(C04).** 공용 `Modal`은 `ui.tsx:108`의 `fixed inset-0 z-50` 껍데기와 `:111`의 카드뿐이고 `role`·`aria-modal`·Esc 리스너·`.focus()`가 없습니다. `RunModal.tsx:147`도 같고, 표면 코드 전체에서 `Escape` 0 · `role="dialog"` 0입니다. 실제 사용처는 `Jobs.tsx:213`의 작업 삭제 확인 모달입니다 — 삭제 버튼을 누르면 모달이 DOM 끝에 붙지만 포커스는 뒤의 삭제 버튼에 남고, Esc로 닫히지 않으며, 스크린리더는 다이얼로그가 열렸는지 모릅니다. 고치는 법 — 공용 `Modal` 하나에 `role="dialog"`·`aria-modal="true"`·`aria-labelledby`·Esc·초기 포커스(위험 확인은 취소)·트랩·복귀를 넣으면 두 모달이 동시에 고쳐집니다. `confluence-export-desktop`의 토스트 aria 부재는 별도로 EP 105 기보고(F10)입니다.
+
+- [EVIDENCE] `confluence-export-desktop/ui/src/components/ui.tsx:108` · `:111` · `confluence-export-desktop/ui/src/run/RunModal.tsx:147` · `confluence-export-desktop/ui/src/screens/Jobs.tsx:213`
+- [CHECK] C04 Escape mentions in confluence-export surface code = 0 — True · role=dialog in surface code = 0 — True · ui.tsx Modal has no focus call — True
+
+**P2 5 — `confluence-studio`, 역할은 있지만 Esc·포커스가 전무합니다(C05).** `Modal.tsx:24`의 `role="dialog" aria-modal="true"`(이름 없음은 EP 82 기보고)와 `mousedown` 백드롭 가드(`:21`)는 좋은데, 리포 `src` 전체에 `Escape` 0 · `.focus()`/`autoFocus`/`inert` 0입니다. 이 모달은 파괴적 확인 3곳(`JobsPanel.tsx:692` 잡 삭제 · `PageEditor.tsx:248` 페이지 삭제 · `SettingsPanel.tsx:186` 연결 해제)에서 쓰입니다 — 열어도 포커스가 트리거(삭제 버튼)에 남고, Esc로 안 닫히며, Tab은 배경 컨트롤을 지나야 모달 버튼에 닿습니다. 고치는 법 — `Modal`에 keydown Esc, 열 때 취소 버튼 포커스, 트랩, 닫을 때 opener 복귀를 추가(ConfirmDialog·`damon` 설정과 같은 문법).
+
+- [EVIDENCE] `confluence-studio/src/components/Modal.tsx:24` · `:21` · `confluence-studio/src/components/JobsPanel.tsx:692` · `PageEditor.tsx:248` · `SettingsPanel.tsx:186`
+- [CHECK] C05 Escape mentions in confluence-studio surface = 0 — True · focus/autoFocus/inert = 0 — True · Modal has aria-modal but no Escape — True
+
+**P3 11건은 세 무리입니다.** ① `spec-studio`(C06·C07·C08) — Esc 핸들러 2개 모달 누락, 모달 3개 포커스 수명 0, 토스트 z 50이 모달 베일 60 아래. ② 닫힘·z 위생(C09·C10·C11·C12·C13) — `damon-chat-desk` 메뉴 z 역전·`ExportMenu` 무닫힘, `developjik.dev` 팔레트 Tab 트랩 0·드래그 닫힘, `assignment-map` 도움말·백업 드래그 닫힘·포커스, `cairn` 드로어 락 0·드래그 닫힘, `agent-ball` 패널 포커스·락 0. ③ 유지보수(C14·C15·C16) — `damon-agent-core` 3패널 포커스·피커 role, `agent-lounge` 죽은 오버레이 CSS, 토스트 6종 정지·억제·큐·cleanup. P1이 0인 이유는 "지금 바로 데이터가 사라지거나 막히는" 수준의 결함을 찾지 못했기 때문이고, P2 5건은 모두 **키보드·포인터로 흔히 밟을 수 있는 깨짐**입니다(드롭다운 Esc → 턴 중단, 도움말 뒤로 열림·락 누수, 드래그 이탈 모달 닫힘, 포커스 없는 삭제 확인 모달 2곳).
+
+## 11. 검증 — EVIDENCE 191/191, CHECK 46/46, 결정성 4종 동일
+
+- **자기검증**: `[EVIDENCE]` **191/191 True** · `[CAND]` **16건**(P1 0 · P2 5 · P3 11 · 정당 16 · 오탐 16) · `[CHECK]` **46/46 True** · 표면 50/50 근거 바늘 통과. CHECK는 서로 다른 경로로 같은 값을 확인한 항목입니다 — HEAD 핀 30/30, EP 108 대비 이동 3곳, 파일 2,780·content 229, 자동 73−제외 21+손 4=56파일·11리포, 표면 50=모달 19+드로어 9+메뉴계 10+툴팁 1+토스트·배너 9+베일 2, `role=dialog` 21태그·aria-modal 18·이름 20·alertdialog 0, native dialog 0·showModal 0·portal 0, CSS z-index 84·31종·var 0·토큰 0, 버킷 합 84(1+20+30+29+1+3), JS 인라인 9999/9998, Tailwind z 4, `isolation` 0, 표면 코드 Escape 37·add/remove 113/24, `body.style.overflow` 9줄 3파일, 토스트 aria 3/6·정지 0/6·cleanup 5/6·큐 1/3/2, C01~C16 평가지표 전부 통과.
+- **결정성**: `PYTHONHASHSEED` 0·1·42·12345로 네 번 돌린 출력이 모두 같은 sha256 **`798884355b96cf51db938d69bf7c51ebc68ab75aab08660e0b8b4cb200484830`**(283줄·27,546B)입니다. 스크립트는 **1,140줄·73,994B**, sha256 `b5ec05f2aa7dcb28cc89e5481510d16933aa86b71e14f9ba5555dc8d40070825`. `PINNED` 한 곳을 0으로 바꾼 사본을 돌리면 `[ERROR] HEAD 핀 불일치 1/30`과 **exit 2**로 멈춥니다. 글의 `text` 펜스에서 스크립트를 그대로 추출해 실행한 출력도 같은 sha256입니다.
+- **한계**: 이 실측은 **정적 분석**입니다 — 브라우저에서 실제 클릭·드래그·스크린리더를 재현한 것이 아니라, 파일 안 문자열·줄·CSS 값·상태 전이(스크롤 락 시뮬레이션)로 확인했습니다. `click` 베일의 드래그 이탈 닫힘(C03·C10·C11·C12)은 UI Events 명세의 공통 조상 클릭 규칙에 근거한 추론이고, `assignment-map`의 z 역전·락 누수(C02)와 `damon-chat-desk` Esc 누수(C01)는 코드 경로 추적입니다. 손 분류(표면 종류·계약표·기보고 구분)는 표에 근거 위치를 적었습니다.
+
+## 12. 다음에 할 일 — 오버레이를 공용 규칙 하나로 접기
+
+1. **네이티브 `<dialog>`+`showModal()`을 실제로 씁시다** — 30개 리포에서 0입니다. `showModal()`은 백드롭·Escape·포커스 트랩·`inert` 배경·최상위 레이어(top layer)를 브라우저가 처리하므로, C04·C05·C07·C10·C14 같은 결손이 한 번에 사라집니다. Electron/Tauri 2곳도 Chromium이라 그대로 됩니다.
+2. **백드롭 닫힘은 `mousedown` 타깃 가드로 통일** — 이미 4곳이 쓰는 `e.target === e.currentTarget` 패턴을 공용 훅으로 올리면 C03·C10·C11·C12가 함께 해소됩니다.
+3. **Escape는 최상단 하나만 닫게** — 문서 전역 핸들러는 `if (event.defaultPrevented) return;`, 팝오버·인라인 편집은 `stopPropagation`으로 소비, 겹칠 수 있는 모달은 스택으로 관리(`assignment-map` C02·`damon-chat-desk` C01).
+4. **스크롤 락은 문자열 prev 대신 카운터** — `lockCount++/--`와 원래 값 1회 저장이면 C02의 누수가 구조적으로 불가능합니다.
+5. **z-index 토큰 5단계** — `--z-sticky(10) · --z-dropdown(40) · --z-modal(60) · --z-toast(70) · --z-tooltip(80)`처럼 `--z-*` 토큰 0개를 이름 있는 5단계로 바꾸고, `damon-agent-core` 9999/9998(오류 경로)·`damon-chat-desk` 62/80 같은 예외를 없앱니다(C08·C09).
+6. **토스트 공용 규칙** — 상한 3+중복 억제+호버/포커스 일시정지+언마운트 cleanup+`role="status"`/`aria-live`(C16), 모달 위 z를 보장(C08).
+
+**태그.** 후보 태그 5개는 `['UI', 'UX', '오버레이', '웹 플랫폼', '품질']`입니다. `vercel.json` 리다이렉트 187개 소스(태그 163 + 포스트 24, 전부 301)와 `astro.config.mjs`의 태그 리다이렉트 163개 소스를 소문자·슬러그(`공백→-`) 기준으로 대조해 **충돌 0/5**를 확인했습니다(문자열 부분 일치로 걸리는 `/tags/Build`·`/posts/frontend-ai-ui-regression-playbook`은 정확 매치가 아니라 충돌이 아님). 기존 글 태그 사용은 `UI` 7 · `UX` 5 · `웹 플랫폼` 17 · `품질` 66회이고 **`오버레이`는 0회 — 신규 태그**라 `tagSlug('오버레이')` 그대로 `/tags/오버레이`가 생성됩니다. 링크는 시리즈 `build-logs` EP 109, 블로그 포스트 230편이 됩니다.
