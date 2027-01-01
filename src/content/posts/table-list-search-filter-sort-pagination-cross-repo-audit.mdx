@@ -1,0 +1,1322 @@
+---
+title: '테이블·리스트·검색·필터·정렬·페이지네이션 위생 횡단 실측기 — 30개 리포 39파일 46표면, 표 22개(th 97·scope 3·caption 0·aria-sort 1), 검색 입력 12곳 IME 가드 0·디바운스 3·라벨 7, 빈 상태 구분 12/16, 판정 P3 13'
+date: '2027-01-01'
+description: '2027-01-01 15:13 KST, developjik 공개·비포크 리포 30개(EP 109 대비 HEAD 이동 2곳 — developjik.dev 025dabf→9ec417f · ksponco-goldentime 35b951f→45815fc)의 기본 브랜치 HEAD SHA를 고정해 얕게 클론하고, 파일 2,781개 중 컬렉션 UI 표면 39파일 17,836줄(17리포)에서 표면 46개(표 16·그리드 2·목록 18·카드 6·팔레트 2·페이지 목록 1·검색 입력 1)를 단일 Python 스크립트로 잽니다. 데이터 표는 22개/16파일에 thead 19·th 97인데 th scope는 3개(harness-bench만)·caption 0·표 aria-label 0·aria-sort 1(assignment-map)이고, thead 없는 표가 3개입니다. 검색 입력은 12곳/7리포(type=search 7·text 5)로 디바운스 3곳(140·250·300ms)·IME 조합 가드 0/12·네이티브 지우기 5·Esc 2·버튼+Esc 1·없음 4·라벨 있는 곳 7/12·URL 동기화 2곳이며, new RegExp(query) 0·검색어 innerHTML 0입니다. 필터 표면은 14곳/8리포(다축 5·URL 동기화 2 — assignment-map 해시 replaceState·skelekit 해시), 정렬 호출 14자리/9파일 전부 새 배열 위라 원본 변이 0, 무인자 sort() 2, localeCompare 8(''ko'' 5)·Intl.Collator 0, aria-sort 1입니다. 페이지네이션은 damon-agent-core 세션의 LIMIT/OFFSET+Load more 1곳(50행·seq 토큰·클램프)뿐이고 클라이언트 페이지 슬라이스 0·가상화 0·표면 IntersectionObserver 0이며, assignment-map 기회 표 602행을 전부 렌더합니다. key 107개 중 인덱스 key 11(10.3%), 빈 상태는 필터/검색 있는 16표면 중 12곳이 데이터 없음과 결과 없음을 구분하고 4곳이 혼용, aria-live는 3파일 5언급에 필터 건수 안내는 assignment-map 1곳뿐입니다. 판정은 신규 후보 13건(P1 0·P2 0·P3 13)·EP 79·108 기보고 중복 5·정당 12·오탐 4, [EVIDENCE] 176/176·[CHECK] 13/13, PYTHONHASHSEED 4종 출력 sha256(c14042eb…) 동일입니다. 후보 태그 5종은 vercel.json·astro.config.mjs 리다이렉트 187+187개 소스와 충돌 0/5이며 전부 기존 태그입니다.'
+tags: ['UI', 'UX', '검색', '웹 플랫폼', '품질']
+series: 'build-logs'
+seriesPart: 110
+---
+
+# 테이블·리스트·검색·필터·정렬·페이지네이션 위생 횡단 실측기 — 30개 리포 39파일 46표면, 표 22개(th 97·scope 3·caption 0·aria-sort 1), 검색 입력 12곳 IME 가드 0·디바운스 3·라벨 7, 빈 상태 구분 12/16, 판정 P3 13
+
+[모달·오버레이·토스트·z-index 위생 횡단 실측기](/posts/overlay-modal-popover-toast-zindex-cross-repo-audit)(EP 109)가 **화면 위에 겹쳐 쌓이는 층**을, [검색·필터·정렬·페이지네이션·랭킹 횡단 실측기](/posts/search-filter-ranking-pagination-cross-repo-audit)(EP 80)가 **검색 엔진·랭킹·SQL 페이지네이션**을, [접근성(a11y) 정밀 구조 감사](/posts/accessibility-a11y-aria-keyboard-focus-cross-repo-audit)(EP 82)가 `role`·`aria-*`·폼 라벨의 **총량**을, [폼 입력·검증·자동완성·오류 안내 위생 횡단 실측기](/posts/form-input-validation-autocomplete-error-ux-cross-repo-audit)(EP 106)가 **입력 컨트롤 하나하나**를, [프론트엔드 복원력·비동기 UI 상태 횡단 실측기](/posts/frontend-resilience-error-boundaries-async-ui-states-cross-repo-audit)(EP 105)가 **로딩·실패·빈 상태**를 쟀다면, 이번 EP 110은 그 사이에 빠져 있던 **데이터가 놓이는 자리**를 잽니다. 표(`<table>`·`<thead>`·`<th>`·`scope`·`caption`·`aria-sort`)와 그리드, 검색 입력의 type·디바운스·IME 조합 가드·지우기·라벨, 필터 축의 AND 결합과 초기화와 URL 동기화, 정렬의 방향/안정성/`localeCompare`/null 처리, 페이지네이션·행 캡·가상화·key 안정성, 그리고 빈 상태가 데이터 없음과 필터 결과 없음을 구분하는지를 전수 인벤토리합니다.
+
+이 글은 2027-01-01 15:13 KST(HEAD SHA 핀 15:14 KST)에 `developjik` 공개·비포크 리포 **30개**를 SHA로 고정해 얕게 클론(`--depth 1`)하고, 파일 **2,781개**(제외 `.git`·`node_modules`·`dist`·`build`·`target`·`coverage`) 중 컬렉션을 렌더링하는 **표면 파일 39개 17,836줄(17리포, 754,103B)** 에서 **표면 46개**를 정적 분석한 기록입니다. EP 109 스냅샷(2027-01-01 12:13 KST) 대비 HEAD가 움직인 리포는 **2곳** — `developjik.dev`(025dabf→9ec417f, EP 109 머지) · `ksponco-goldentime`(35b951f→45815fc) — 이고 나머지 28곳은 SHA가 그대로입니다. 클론 위치는 `/workspace/.tmp/ep110/repos`입니다.
+
+결론부터 말하면 이렇습니다. **"모두가 표와 검색창을 손으로 잘 만들었는데, 그 셋이 만나는 자리 — 표의 머리글 의미, 한글 조합 중 입력, 필터 결과 0건의 문구 — 에서만 같은 실수를 반복한다."** ① **표는 22개인데 `th scope`는 3개뿐** — 데이터 표 16파일 중 `th scope`를 붙인 곳은 `harness-bench` 리포트 하나(3개)이고 `<caption>` 0·표 `aria-label` 0, `aria-sort`는 `assignment-map` 기회 표 1개입니다. `<thead>` 없는 표가 3개(단축키 표는 `<th>` 자체가 0, 리치 표 편집기·보고서 표 각 1)입니다. ② **검색 입력 12곳 중 IME 조합 가드는 0곳** — 조합 가드는 `damon-agent-core` 피커·Enter 처리 한 곳(`ui.html:5311`·`:5350`)에만 있고, 검색창은 12곳 모두 `input` 이벤트마다 필터를 즉시 돌립니다(디바운스 3곳: 140·250·300ms). 그래서 한글을 치는 동안 자모 단위 부분 결과가 화면에 번쩍입니다. ③ **빈 상태가 4곳에서 거짓말을 합니다** — 필터/검색이 있는 16표면 중 12곳은 "데이터 없음"과 "조건에 맞는 것 없음"을 구분하는데, `confluence-export-desktop` 실행 기록은 작업 필터로 0건일 때도 "실행 기록이 없습니다 / 작업을 실행하면 결과와 통계가 여기에 쌓입니다"를, `damon-chat-desk` 인스펙터는 TX 필터 0건에 "아직 프레임이 없습니다"를, `spec-studio` 아이디어 인박스는 검색 0건에 아무 문구 없이 빈 `<ul>`을 보여주고, `agent-ball`은 검색 0건에도 컬럼마다 "Nothing waiting on you."를 띄웁니다(C02·C03·C04·C12). ④ **요약 카운트가 필터를 무시하는 곳이 2곳** — `skelekit`은 통계 스트립을 `renderStats(allOpps)`로, `agent-ball`은 상단 4타일을 필터 전 `board.counts`로 그려서, 필터를 걸면 컬럼 숫자와 요약 숫자가 서로 다릅니다(C01). ⑤ **페이지네이션은 사실상 한 곳뿐입니다** — 서버 페이지(50행+Load more·`seq` 토큰·클램프)는 `damon-agent-core` 세션 목록 하나이고, 나머지 표는 전부 클라이언트 전체 렌더입니다. `assignment-map` 기회 표는 602행(공고 249+이벤트 353)을 한 번에 렌더하고(C11), 정렬 호출 14자리 중 원본 배열 변이는 0, 인덱스 key는 11/107(10.3%)이며, 큰 표일수록 key는 오히려 안정적입니다.
+
+- 코드·증거: 감사 스크립트 1개(`ep110_audit.py` 923줄 · 59,016B, 표준 라이브러리만) · 출력 315줄 · 리포 30곳 SHA 핀 · 네트워크 요청 0
+- 함께 보기: [모달·오버레이·토스트·z-index 위생 횡단 실측기](/posts/overlay-modal-popover-toast-zindex-cross-repo-audit)(EP 109) · [라우팅·내비게이션·히스토리·딥링크 위생 횡단 실측기](/posts/routing-navigation-history-deeplinks-cross-repo-audit)(EP 108) · [파일 업로드·다운로드·드래그앤드롭·클립보드·가져오기 위생 횡단 실측기](/posts/file-upload-download-dragdrop-clipboard-export-cross-repo-audit)(EP 107) · [폼 입력·검증·자동완성·오류 안내 위생 횡단 실측기](/posts/form-input-validation-autocomplete-error-ux-cross-repo-audit)(EP 106) · [프론트엔드 복원력·비동기 UI 상태 횡단 실측기](/posts/frontend-resilience-error-boundaries-async-ui-states-cross-repo-audit)(EP 105) · [접근성(a11y) 정밀 구조 감사](/posts/accessibility-a11y-aria-keyboard-focus-cross-repo-audit)(EP 82) · [검색·필터·정렬·페이지네이션·랭킹 횡단 실측기](/posts/search-filter-ranking-pagination-cross-repo-audit)(EP 80) · [알고리즘·성능 핫스팟 횡단 실측기](/posts/algorithmic-hotspots-on2-sort-clone-cross-repo-audit)(EP 67) · [CSS·디자인 토큰 횡단 실측기](/posts/css-styling-design-tokens-cross-repo-audit)(EP 52)
+
+이 글을 올리면 시리즈 `build-logs`는 EP 109에서 EP 110이 되고, 블로그 포스트는 230편에서 231편이 됩니다.
+
+이 글의 순서는 ① 한눈에 — 컬렉션 UI 위생 지표 25개 ② 수집 범위와 재현 명령 ③ 표면 인벤토리 — 46표면 39파일 17리포 17,836줄 ④ 표 의미론 — 22표 16파일, `th` 97 · `scope` 3 · `caption` 0 · `aria-sort` 1 ⑤ 검색 입력 12곳 — type·디바운스·지우기·라벨 ⑥ IME 조합과 입력 안전성 ⑦ 필터 — 14표면·8축 AND·URL 해시 2 ⑧ 정렬 — 14자리·원본 변이 0·`localeCompare` 8 ⑨ 페이지네이션·대량 렌더·key ⑩ 빈 상태와 접근성 — 구분 12/16·aria-live 5 ⑪ 판정 — P1 0·P2 0·P3 13·정당 12·오탐 4 ⑫ 검증 — EVIDENCE 176/176·CHECK 13/13·결정성 4종 ⑬ 다음에 할 일, 태그입니다.
+
+## 1. 한눈에 — 컬렉션 UI 위생 지표 25개
+
+| 항목 | 실측값 (SHA 핀 2027-01-01 15:13 KST) |
+| --- | --- |
+| 리포 · HEAD 핀 | **30** · 일치 30/30 · EP 109 대비 이동 **2곳**(`developjik.dev` 025dabf→9ec417f · `ksponco-goldentime` 35b951f→45815fc) |
+| 파일 | **2,781** — prod 1,993 · test 498 · content 230 · demo 43 · generated 12 · vendored 5 |
+| 컬렉션 표면 파일 | **39파일 17,836줄 · 17리포 · 754,103B** — 자동 규칙 41 − 제외 20 + 손 확정 18 |
+| 표면 인벤토리 | **46** — 표 **16** · 그리드 **2** · 목록 **18** · 카드 **6** · 팔레트 **2** · 페이지 목록 **1** · 검색 입력 **1** |
+| 리포 분포 | `assignment-map` 10 · `spec-studio` 6 · `damon-agent-core` 5 · `damon-chat-desk` 5 · `confluence-export-desktop` 3 · `developjik.dev` 3 · `agent-eye` 2 · `cairn` 2 · `confluence-studio` 2 · 나머지 8곳 각 1 · 표면 0 리포 **13** |
+| 표 태그 | `<table>` **22** / 16파일 · `<thead>` **19** · `<tbody>` **22** · `<tr>` **61** · `<th>` **97** · `<td>` **157** |
+| 표 의미론 | `th scope` **3**(`harness-bench`만) · `<caption>` **0** · 표 `aria-label` **0** · `aria-sort` **1**(`assignment-map`) · `<thead>` 없는 표 **3** |
+| 표 역할 | `role="grid"` **1**(`assignment-map` Calendar) · `role="listbox"` **2**(팔레트 2곳) · `role="table"` 0 |
+| 검색 입력 | **12곳 / 7리포** — `type="search"` **7** · `type="text"` **5** |
+| 디바운스 | **3곳** — `developjik.dev` 팔레트 140ms · `damon-agent-core` 세션 300ms·스킬 250ms · 로컬 배열 필터 9곳은 0ms |
+| IME 조합 가드 | 검색 입력 **0/12** · 표면 파일 중 가드는 `damon-agent-core` `ui.html` 피커·Enter 한 곳뿐(`isComposing` 2 · `compositionstart` 1 · `compositionend` 1) |
+| 지우기 | 네이티브 **5** · Esc **2** · 버튼+Esc **1** · 없음 **4** — `damon` `#search`는 네이티브 지우기를 CSS로 숨기고 대체 버튼이 없음 |
+| 라벨 | `aria-label`/`label` **7/12** · placeholder만 **5/12** |
+| 검색어 안전성 | `new RegExp(query)` **0** · 검색어가 `innerHTML`로 들어가는 자리 **0** |
+| 필터 표면 | **14표면 / 8리포** — 다축(축 2개 이상) **5** · URL 동기화 **2**(`assignment-map` 해시 `replaceState` · `skelekit` 해시) |
+| 정렬 | `.sort(` **14자리 / 9파일** · 원본 배열 변이 **0** · 비교자 없는 `.sort()` **2** · `localeCompare` **8** (`'ko'` **5**) · `Intl.Collator` **0** · `aria-sort` **1** |
+| 초기화 | 전체 해제·초기화 버튼/칩 **9곳** · 입력만 지우면 풀리는 곳 **4곳** · 명시 버튼 없이 팔레트를 닫아야 하는 곳 1 |
+| 페이지네이션 | 서버 offset **1**(damon 세션 50행 + Load more, `seq` 토큰) · 클라이언트 페이지 슬라이스 **0** · 행 캡 **2**(Dashboard 30·6) · 가상화 **0** · 표면 `IntersectionObserver` **0** |
+| 대량 렌더 | `assignment-map` 기회 표 **602행**(공고 249+이벤트 353) 전부 렌더 · `key={…}` **107개** 중 인덱스 key **11**(10.3%) · 안정 key **96** |
+| 빈 상태 | 필터/검색 있는 **16표면** — 데이터 없음 vs 결과 없음 **구분 12** · **혼용 4** (필터 없는 4표면은 n/a) |
+| aria-live | 표면 파일 **5언급 / 3파일**(`Opportunities` 2 · `ui.html` 2 · `board.ts` 1) — 필터 건수 안내는 `assignment-map` 1곳뿐 |
+| 필터 결합 | 다축 5곳 전부 **AND**(공백 토큰 `every`·축별 조건 곱) · OR 결합 **0** |
+| 판정 | 신규 후보 **13** — P1 0 · **P2 0** · P3 13 · 기보고 중복 **5**(EP 79·108) · **정당 12** · **오탐 4** · `[EVIDENCE]` **176/176** · `[CHECK]` **13/13** |
+
+표에서 먼저 읽히는 다섯 가지입니다. 첫째, **표는 잘 만든다 — 머리글 의미만 빠졌다**. 표 22개에 `<thead>` 19·`<th>` 97을 붙였는데 `th scope`는 `harness-bench` 리포트의 3개뿐이고 `<caption>`·표 `aria-label`은 0이며, 정렬 가능한 표에서 `aria-sort`를 다는 곳은 `assignment-map` 기회 표 하나입니다. 둘째, **검색창 12곳 모두 한글 조합을 신경 쓰지 않는다**. 조합 가드는 한 리포(`damon-agent-core`)의 피커·Enter 처리에만 있고, `input` 이벤트로 바로 필터하는 9곳과 140~300ms 디바운스를 두는 3곳 모두 `compositionstart`/`isComposing`을 보지 않습니다. 셋째, **디바운스는 비동기 검색에만, 경쟁 방어는 아직 0** — 비동기 검색 4곳(`damon` 세션·스킬, `developjik.dev` 팔레트, 300·250·140ms)에 요청 토큰이 없습니다(EP 79 기보고). 넷째, **페이지네이션은 한 곳, 나머지는 전체 렌더** — 602행 표(`assignment-map`)를 포함해 12곳의 목록·표는 슬라이스 없이 전부 그리며, 행 캡(30·6)은 대시보드 미리보기뿐입니다. 다섯째, **가장 눈에 띄는 결함은 표·목록이 아니라 그 사이의 문구**입니다 — 빈 상태 4곳의 혼용, 요약 카운트 2곳의 불일치, `IdeaInboxPanel`은 검색 0건에 아무 말도 하지 않습니다.
+
+## 2. 수집 범위와 재현 명령 — 30개 SHA 핀, 파일 2,781, 스크립트 1개
+
+기준 시각은 **2027-01-01 15:13 KST**(SHA 핀 15:14 KST)입니다. developjik 공개·비포크 리포 30곳의 기본 브랜치(`Classy`·`confluence-studio`는 `master`, 나머지 28곳은 `main`) HEAD SHA를 `pinned-repos.txt`로 고정하고, 그 SHA로 **얕게 클론**(`--depth 1`)했습니다. 스크립트는 `repos/` 30곳만 읽고 네트워크 요청은 0입니다. `PINNED`과 체크아웃 HEAD가 하나라도 다르면 수치를 내지 않고 **종료코드 2**로 멈춥니다(`PINNED` 한 곳을 0으로 바꾼 사본으로 실제 `exit 2`·`[ERROR] HEAD 핀 불일치 1/30` 확인).
+
+코퍼스는 파일을 **6범주**로 가릅니다 — `prod`(1,993, 앱·사이트·문자열 HTML 템플릿) · `test`(498, 테스트·픽스처·`spec-studio/eval`) · `content`(230, developjik.dev 블로그 본문 `.mdx` — EP 109 발행 뒤 230편, EP 109 포함) · `demo`(43) · `generated`(12, 커밋된 빌드 산출물·3D 잔디 `.svg`) · `vendored`(5, Classy 서드파티 번들 — EP 104~109와 **같은 목록**). **컬렉션 표면**은 자동 규칙 + 손 확정의 두 겹입니다.
+
+- **자동 규칙 41파일** = `prod` 웹 파일(`.tsx`·`.jsx`·`.ts`·`.js`·`.mjs`·`.astro`·`.html`, `hljs.min.js` 제외) 중 `<table`·`type="search"`·`aria-sort`·`role="grid"`·`role="table"`을 가진 파일.
+- **제외 20파일** = 컬렉션 UI가 아닌 히트: `notify-action-hub` 정적 액션 문서 14개+영어 랜딩 1개(`site/actions/*.html`·`site/en/*`), `damon-agent-core/docs/features.ko.html`(정적 기능 문서의 표 6개), `harness-bench/src/cli.ts`(CLI 도움말 문자열 `--format <table|html|json>` — 문자열 매치), `spec-studio` 산출물 HTML 템플릿 3개(`packages/core/src/outputs/html.ts`·`rich-block.ts`·`packages/publish/src/body.ts`).
+- **손 확정 18파일** = 표·`type="search"` 마크다운 없이 목록·카드·검색 결과·필터 로직만 있는 파일: `agent-lounge/.../AgentsView.tsx`, `assignment-map` 6파일(`App.jsx`·`DeadlineTicker.jsx`·`DetailPane.jsx`·`GuidePane.jsx`·`News.jsx`), `ballroom/public/index.html`, `cairn/.../app.js`, `confluence-export-desktop/.../Jobs.tsx`, `damon-chat-desk` 3파일(`CommandPalette.tsx`·`Inspector.tsx`·`ToolViewer.tsx`), `developjik.dev` 2파일(`CommandPalette.astro`·`posts/index.astro`), `ksponco-goldentime/.../Heatmap.tsx`, `skelekit/.../board.ts`, `spec-studio` 2파일(`EvidencePanel.tsx`·`IdeaInboxPanel.tsx`).
+- **합계 39파일 17,836줄 · 17리포**(자동 41 − 제외 20 + 손 확정 18). 이 글의 모든 수치는 별도 표기가 없으면 이 39파일을 모집단으로 하는 **표면 46개** 기준입니다. 나머지 13개 리포(`Classy`·`agent-ui-guard`·`agentleak`·`developjik`·`developjik-bootcamp-archives`·`developjik-examy-archives`·`homebrew-tap`·`mcp-dual`·`plugin`·`plugin-tools`·`proofshot`·`sqlite-graph-mcp`·`streamscope`)는 데이터 컬렉션 UI가 0입니다(CLI·아카이브·하네스·문서).
+
+```bash
+# 1) 이 글의 스냅샷 — 2027-01-01 15:14 KST 기본 브랜치 HEAD SHA 30개 (ep110_audit.py의 PINNED와 같은 값)
+cat > pinned-repos.txt <<'EOF'
+Classy master eb87864ca6ac9245e21f66ce30be55574907812a
+agent-ball main 95bc496820801ec09b66890451dd5ca69dd845a2
+agent-eye main dc86884796a2bc700fdcee531bc48e3a5dd9f428
+agent-lounge main 8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f
+agent-ui-guard main 86d511f219573bf60c3946746cb930a47098bf9c
+agentleak main e6c19f5e38950470107a8584e334a4fc46bf0cc8
+assignment-map main 609e1a558dc55d83d234c875cae49968028625c1
+ballroom main a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486
+cairn main 78e3f573c6330723c73515c749b48ce56fdf8821
+confluence-export-desktop main 4b1e054d894281c0a0098aa41b4836e5b43a53cc
+confluence-studio master f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20
+damon-agent-core main 236f04186b986d283585db09288968d367953dd5
+damon-chat-desk main bbf0d746a28b3aeb8925fae174d55ff51c48997b
+developjik main 4683469ebf934cbe75505fda341dc8137bcf8e33
+developjik-bootcamp-archives main adce651737807d20fd973931be7f5a5a320e80c1
+developjik-examy-archives main 99fe03bb430bee29222ee3af284561ef5e8d2a97
+developjik.dev main 9ec417f89dffa572f30c0a1cfe6173e3253a62d2
+harness-bench main 00d4c266b490ed4900c60e0fb61ec9e845d934de
+homebrew-tap main a12e9e9f382df2e3af51620fac792b7544095235
+ksponco-goldentime main 45815fcb1c0b7a1029b9489fbff53f781b2b7ac6
+livesay main d2d3ccf2a4b350097196e2e6d6f66266467a39cd
+mcp-dual main 04d2c82d3374d8e19588130e871ff0944d3db3af
+notify-action-hub main 59c230fc39b71edbba17ea3800c38bc52fd1b87b
+plugin main 8ce937efe84e85e741d9947b37480fae8a8eda41
+plugin-tools main 824245d8aa4b634caedb933992c80880eb2647a9
+proofshot main f5bb449570780ffe76531b7006af9396404b9800
+skelekit main 97435800281597b24ca860157dd8777244178c52
+spec-studio main 6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396
+sqlite-graph-mcp main 45db35bb83edd02b7fc74304a685ffc55417d4f6
+streamscope main cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1
+EOF
+
+# 2) 각 리포를 적힌 SHA로 얕게 클론 (repos/<이름>/) — 재현은 이 매니페스트만 쓴다
+while read -r name br sha; do
+  mkdir -p "repos/$name" && git -C "repos/$name" init -q
+  git -C "repos/$name" remote add origin "https://github.com/developjik/$name.git"
+  git -C "repos/$name" fetch -q --depth 1 origin "$sha" && git -C "repos/$name" checkout -q FETCH_HEAD
+done < pinned-repos.txt
+
+# 3) 단일 Python 감사 스크립트 — 아래 코드 블록을 ep110_audit.py로 저장
+python3 ep110_audit.py > audit_out.txt    # 표준 라이브러리만, 네트워크 요청 0
+# PINNED과 체크아웃 HEAD가 하나라도 다르면 멈춘다(exit 2).
+# PYTHONHASHSEED 0·1·42·12345 로 다시 돌려 출력 sha256 이 같은지 확인한다.
+
+# (참고) 새 스냅샷을 뜰 때만 — 이 글 재현용이 아니다: 기본 브랜치 SHA를 다시 조회한다
+#   gh repo list developjik --limit 100 --json name,isPrivate,isFork,defaultBranchRef --jq '.[] | select(.isPrivate==false and .isFork==false) | [.name, .defaultBranchRef.name] | @tsv' | sort
+#   | while IFS=$'\t' read -r name br; do
+#       sha=$(git ls-remote "https://github.com/developjik/$name.git" "refs/heads/$br" | awk '{print $1}')
+#       echo "$name $br $sha"
+#     done
+```
+
+**읽는 법 — 표면 집합.** 자동 규칙이 잡은 41개에서 컬렉션이 아닌 20개를 빼고(`EXCL_MISS`가 있으면 `exit 2`), 손 확정 18개를 더해 39개를 만든 뒤, 각 파일의 `[INV] O01~O46` 근거 바늘을 `loc()`·`line_of()`로 찾아 없으면 멈춥니다. 인벤토리의 파일 합집합이 표면 파일 집합과 정확히 같은지도 `assert`로 확인합니다(다르면 `AssertionError`).
+
+**읽는 법 — 판정 니들.** 판정 13건의 근거는 손으로 적은 줄 번호가 아니라 **파일 안에서 문자열을 찾아 해석**합니다(`[EVIDENCE]` 176개 — 찾지 못하면 `[MISS]`가 찍히고 `EVIDENCE`가 줄어듭니다). `[CHECK]` 13개는 서로 다른 경로로 같은 값을 확인한 항목이고, 하나라도 False면 `exit 3`입니다. `[DUP]` 5줄은 EP 79·108에서 이미 보고한 결함의 위치만 다시 짚은 것이라 신규 후보에서 뺐습니다.
+
+**읽는 법 — 코드 블록.** 스크립트가 923줄이라 빌드 메모리를 아끼려고 하이라이트 없는 `text` 펜스로 둡니다 — 그대로 저장해 실행하면 됩니다.
+
+```text
+#!/usr/bin/env python3
+"""EP 110 — 테이블·리스트·검색·필터·정렬·페이지네이션 위생 횡단 실측기.
+
+developjik 공개·비포크 리포 30개의 기본 브랜치 HEAD SHA를 PINNED에 고정해 얕게 클론한
+repos/<이름>/ 만 읽는다(네트워크 요청 0, Python 3.12 표준 라이브러리, PYTHONHASHSEED 무관).
+실행: python3 ep110_audit.py > audit_out.txt
+
+EP 109가 화면 위에 겹쳐 쌓이는 오버레이(모달·토스트·z-index)를 쟀다면, 이 글은 **데이터가 놓이는
+자리**를 잰다 — ① 표 의미론(<table>/<thead>/<th>/scope/caption/aria-sort/role=grid)
+② 검색 입력의 입력 위생(type=search·디바운스·IME 조합 가드·지우기·라벨)
+③ 필터·정렬 상태(다중 조건 AND·초기화·URL 동기화·정렬 방향/안정성·localeCompare·null)
+④ 페이지네이션·대량 렌더(서버 페이지 vs 클라이언트 전체 렌더·클램프·key 안정성)
+⑤ 빈 상태(데이터 없음 vs 필터 결과 없음)·접근성(aria-live 건수·aria-sort·scope·caption)
+⑥ 판정: P1/P2/P3/정당/오탐, 모든 수치 [EVIDENCE], 후보 [CHECK].
+"""
+import collections
+import hashlib
+import re
+import sys
+from pathlib import Path
+
+sys.stdout.reconfigure(encoding='utf-8', newline='\n')
+
+ROOT = Path(__file__).resolve().parent
+REPOS = ROOT / 'repos'
+MEASURED_AT = '2027-01-01 15:13 KST'
+
+# 2027-01-01 15:14 KST, developjik 공개·비포크 리포 30개 기본 브랜치 HEAD SHA (pinned-repos.txt)
+PINNED = {
+    'Classy': ('master', 'eb87864ca6ac9245e21f66ce30be55574907812a'),
+    'agent-ball': ('main', '95bc496820801ec09b66890451dd5ca69dd845a2'),
+    'agent-eye': ('main', 'dc86884796a2bc700fdcee531bc48e3a5dd9f428'),
+    'agent-lounge': ('main', '8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f'),
+    'agent-ui-guard': ('main', '86d511f219573bf60c3946746cb930a47098bf9c'),
+    'agentleak': ('main', 'e6c19f5e38950470107a8584e334a4fc46bf0cc8'),
+    'assignment-map': ('main', '609e1a558dc55d83d234c875cae49968028625c1'),
+    'ballroom': ('main', 'a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486'),
+    'cairn': ('main', '78e3f573c6330723c73515c749b48ce56fdf8821'),
+    'confluence-export-desktop': ('main', '4b1e054d894281c0a0098aa41b4836e5b43a53cc'),
+    'confluence-studio': ('master', 'f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20'),
+    'damon-agent-core': ('main', '236f04186b986d283585db09288968d367953dd5'),
+    'damon-chat-desk': ('main', 'bbf0d746a28b3aeb8925fae174d55ff51c48997b'),
+    'developjik': ('main', '4683469ebf934cbe75505fda341dc8137bcf8e33'),
+    'developjik-bootcamp-archives': ('main', 'adce651737807d20fd973931be7f5a5a320e80c1'),
+    'developjik-examy-archives': ('main', '99fe03bb430bee29222ee3af284561ef5e8d2a97'),
+    'developjik.dev': ('main', '9ec417f89dffa572f30c0a1cfe6173e3253a62d2'),
+    'harness-bench': ('main', '00d4c266b490ed4900c60e0fb61ec9e845d934de'),
+    'homebrew-tap': ('main', 'a12e9e9f382df2e3af51620fac792b7544095235'),
+    'ksponco-goldentime': ('main', '45815fcb1c0b7a1029b9489fbff53f781b2b7ac6'),
+    'livesay': ('main', 'd2d3ccf2a4b350097196e2e6d6f66266467a39cd'),
+    'mcp-dual': ('main', '04d2c82d3374d8e19588130e871ff0944d3db3af'),
+    'notify-action-hub': ('main', '59c230fc39b71edbba17ea3800c38bc52fd1b87b'),
+    'plugin': ('main', '8ce937efe84e85e741d9947b37480fae8a8eda41'),
+    'plugin-tools': ('main', '824245d8aa4b634caedb933992c80880eb2647a9'),
+    'proofshot': ('main', 'f5bb449570780ffe76531b7006af9396404b9800'),
+    'skelekit': ('main', '97435800281597b24ca860157dd8777244178c52'),
+    'spec-studio': ('main', '6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396'),
+    'sqlite-graph-mcp': ('main', '45db35bb83edd02b7fc74304a685ffc55417d4f6'),
+    'streamscope': ('main', 'cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1'),
+}
+
+# EP 109 스냅샷(2027-01-01 12:13 KST)의 핀 — 이동한 리포를 세는 데만 쓴다
+EP109_PINNED = {
+    'Classy': ('master', 'eb87864ca6ac9245e21f66ce30be55574907812a'),
+    'agent-ball': ('main', '95bc496820801ec09b66890451dd5ca69dd845a2'),
+    'agent-eye': ('main', 'dc86884796a2bc700fdcee531bc48e3a5dd9f428'),
+    'agent-lounge': ('main', '8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f'),
+    'agent-ui-guard': ('main', '86d511f219573bf60c3946746cb930a47098bf9c'),
+    'agentleak': ('main', 'e6c19f5e38950470107a8584e334a4fc46bf0cc8'),
+    'assignment-map': ('main', '609e1a558dc55d83d234c875cae49968028625c1'),
+    'ballroom': ('main', 'a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486'),
+    'cairn': ('main', '78e3f573c6330723c73515c749b48ce56fdf8821'),
+    'confluence-export-desktop': ('main', '4b1e054d894281c0a0098aa41b4836e5b43a53cc'),
+    'confluence-studio': ('master', 'f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20'),
+    'damon-agent-core': ('main', '236f04186b986d283585db09288968d367953dd5'),
+    'damon-chat-desk': ('main', 'bbf0d746a28b3aeb8925fae174d55ff51c48997b'),
+    'developjik': ('main', '4683469ebf934cbe75505fda341dc8137bcf8e33'),
+    'developjik-bootcamp-archives': ('main', 'adce651737807d20fd973931be7f5a5a320e80c1'),
+    'developjik-examy-archives': ('main', '99fe03bb430bee29222ee3af284561ef5e8d2a97'),
+    'developjik.dev': ('main', '025dabf7912965fb965c7a95f65f5bf71b3ba929'),
+    'harness-bench': ('main', '00d4c266b490ed4900c60e0fb61ec9e845d934de'),
+    'homebrew-tap': ('main', 'a12e9e9f382df2e3af51620fac792b7544095235'),
+    'ksponco-goldentime': ('main', '35b951f07bb135f11412b26812efa251acacd098'),
+    'livesay': ('main', 'd2d3ccf2a4b350097196e2e6d6f66266467a39cd'),
+    'mcp-dual': ('main', '04d2c82d3374d8e19588130e871ff0944d3db3af'),
+    'notify-action-hub': ('main', '59c230fc39b71edbba17ea3800c38bc52fd1b87b'),
+    'plugin': ('main', '8ce937efe84e85e741d9947b37480fae8a8eda41'),
+    'plugin-tools': ('main', '824245d8aa4b634caedb933992c80880eb2647a9'),
+    'proofshot': ('main', 'f5bb449570780ffe76531b7006af9396404b9800'),
+    'skelekit': ('main', '97435800281597b24ca860157dd8777244178c52'),
+    'spec-studio': ('main', '6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396'),
+    'sqlite-graph-mcp': ('main', '45db35bb83edd02b7fc74304a685ffc55417d4f6'),
+    'streamscope': ('main', 'cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1'),
+}
+
+SKIP_DIRS = {'.git', 'node_modules', 'dist', 'build', 'target', 'coverage'}
+
+# 손수 작성한 파일 중 생성·번들·벤더로 나눌 것 (EP 104~109와 동일)
+VENDORED = {
+    'Classy/public/js/face-api.min.js',
+    'Classy/public/js/RTC_Multiconnection.js',
+    'Classy/public/js/RTC_Socket.js',
+    'Classy/public/js/toKorChars.js',
+    'Classy/public/js/index.js',
+}
+
+WEB_EXTS = {'.tsx', '.jsx', '.ts', '.js', '.mjs', '.astro', '.html'}
+UI_EXTS = {'.tsx', '.jsx', '.js', '.mjs', '.astro', '.html'}
+
+# 컬렉션 표면(표·그리드·검색 결과 목록)을 가리키는 자동 규칙 — 프로덕션 웹 파일에서만 센다
+RX_MARKER = re.compile(
+    r'<table\b|type\s*=\s*["\']search["\']|aria-sort|role\s*=\s*["\'](?:grid|table)["\']'
+)
+
+# 자동 규칙이 잡았지만 컬렉션 UI 표면이 아닌 파일(문서·CLI 도움말·산출물 템플릿·데모 픽스처)
+EXCLUDED_MARKER = {
+    'damon-agent-core/docs/features.ko.html': '정적 기능 문서 페이지(표 6개)',
+    'harness-bench/src/cli.ts': 'CLI 도움말 문자열의 --format <table|html|json>',
+    'notify-action-hub/site/en/index.html': '정적 영어 문서 랜딩',
+    'notify-action-hub/site/actions/notify-on-branch-delete.html': '정적 액션 문서',
+    'notify-action-hub/site/actions/notify-on-commit-comment.html': '정적 액션 문서',
+    'notify-action-hub/site/actions/notify-on-failure.html': '정적 액션 문서',
+    'notify-action-hub/site/actions/notify-on-issue.html': '정적 액션 문서',
+    'notify-action-hub/site/actions/notify-on-pr.html': '정적 액션 문서',
+    'notify-action-hub/site/actions/notify-on-push.html': '정적 액션 문서',
+    'notify-action-hub/site/actions/notify-on-release.html': '정적 액션 문서',
+    'notify-action-hub/site/en/actions/notify-on-branch-delete.html': '정적 영어 액션 문서',
+    'notify-action-hub/site/en/actions/notify-on-commit-comment.html': '정적 영어 액션 문서',
+    'notify-action-hub/site/en/actions/notify-on-failure.html': '정적 영어 액션 문서',
+    'notify-action-hub/site/en/actions/notify-on-issue.html': '정적 영어 액션 문서',
+    'notify-action-hub/site/en/actions/notify-on-pr.html': '정적 영어 액션 문서',
+    'notify-action-hub/site/en/actions/notify-on-push.html': '정적 영어 액션 문서',
+    'notify-action-hub/site/en/actions/notify-on-release.html': '정적 영어 액션 문서',
+    'spec-studio/packages/core/src/outputs/html.ts': '산출물 HTML 생성기 템플릿',
+    'spec-studio/packages/core/src/outputs/rich-block.ts': '리치 블록 HTML 생성기 템플릿',
+    'spec-studio/packages/publish/src/body.ts': '배포 본문 HTML 생성기 템플릿',
+}
+
+# 자동 규칙에 안 걸렸지만 컬렉션 표면인 파일(목록·카드·검색 결과·필터 로직)
+EXTRA_SURFACE = [
+    'agent-lounge/web/src/components/AgentsView.tsx',
+    'assignment-map/web/src/App.jsx',
+    'assignment-map/web/src/components/DeadlineTicker.jsx',
+    'assignment-map/web/src/components/DetailPane.jsx',
+    'assignment-map/web/src/components/GuidePane.jsx',
+    'assignment-map/web/src/views/News.jsx',
+    'ballroom/public/index.html',
+    'cairn/crates/cairn-server/web/app.js',
+    'confluence-export-desktop/ui/src/screens/Jobs.tsx',
+    'damon-chat-desk/src/components/CommandPalette.tsx',
+    'damon-chat-desk/src/components/Inspector.tsx',
+    'damon-chat-desk/src/components/ToolViewer.tsx',
+    'developjik.dev/src/components/CommandPalette.astro',
+    'developjik.dev/src/pages/posts/index.astro',
+    'ksponco-goldentime/src/components/Heatmap.tsx',
+    'skelekit/apps/oppboard/src/views/board.ts',
+    'spec-studio/apps/web/src/components/EvidencePanel.tsx',
+    'spec-studio/apps/web/src/components/IdeaInboxPanel.tsx',
+]
+
+# 후보 태그 5개(충돌 대조 대상)
+CANDIDATE_TAGS = ['UI', 'UX', '검색', '웹 플랫폼', '품질']
+
+
+def read(rel):
+    return (REPOS / rel).read_text(encoding='utf-8')
+
+
+def lines_of(rel):
+    text = read(rel)
+    return text.removesuffix('\n').split('\n') if text else []
+
+
+def git_sha(repo):
+    h = (REPOS / repo / '.git' / 'HEAD').read_text().strip()
+    if h.startswith('ref:'):
+        return (REPOS / repo / '.git' / h.split(':', 1)[1].strip()).read_text().strip()
+    return h
+
+
+def all_files():
+    out = []
+    for p in sorted(REPOS.rglob('*')):
+        if not p.is_file():
+            continue
+        rel = p.relative_to(REPOS)
+        if any(part in SKIP_DIRS for part in rel.parts):
+            continue
+        out.append(rel)
+    return out
+
+
+def category(rel):
+    s = rel.as_posix() if hasattr(rel, 'as_posix') else rel
+    if s.startswith('developjik.dev/src/content/'):
+        return 'content'
+    p = '/' + s
+    if '/tests/' in p or '/test/' in p or '/e2e/' in p or '.test.' in s or '.spec.' in s:
+        return 'test'
+    if 'fixture' in s.lower():
+        return 'test'
+    if '/demo/' in p or s.startswith('proofshot/examples/') or s.startswith('agent-eye/src/demo/'):
+        return 'demo'
+    if s.startswith('developjik/profile-3d-contrib/') or '/public/app/assets/' in p:
+        return 'generated'
+    if s in VENDORED:
+        return 'vendored'
+    if s.startswith('spec-studio/eval/'):
+        return 'test'
+    return 'prod'
+
+
+FILES = all_files()
+CAT = collections.Counter(category(f) for f in FILES)
+
+EVIDENCE = []
+CHECKS = []
+
+
+def line_of(rel, needle, nth=1):
+    hits = 0
+    for i, l in enumerate(lines_of(rel), 1):
+        if needle in l:
+            hits += 1
+            if hits == nth:
+                return i
+    return 0
+
+
+def loc(rel, needle, nth=1):
+    n = line_of(rel, needle, nth)
+    if n == 0:
+        raise AssertionError('needle not found: %s :: %r' % (rel, needle))
+    EVIDENCE.append((rel, needle, True))
+    return '%s:%d' % (rel, n)
+
+
+def ev(rel, needle, nth=1):
+    n = line_of(rel, needle, nth)
+    EVIDENCE.append((rel, needle, n > 0))
+    return n
+
+
+def has(rel, needle):
+    return line_of(rel, needle) > 0
+
+
+def count_of(rel, needle):
+    return sum(1 for l in lines_of(rel) if needle in l)
+
+
+def check(label, ok):
+    CHECKS.append((label, bool(ok)))
+    return bool(ok)
+
+
+def pct(n, d):
+    return (100.0 * n / d) if d else 0.0
+
+
+def rx_count(rel, pattern):
+    return len(re.findall(pattern, read(rel)))
+
+
+def rx_total(pattern, files):
+    return sum(rx_count(f, pattern) for f in files)
+
+
+# ---------------------------------------------------------------------------
+# 1) 범위·핀 검증
+# ---------------------------------------------------------------------------
+print('[SCOPE] measured_at %s | repos %d' % (MEASURED_AT, len(PINNED)))
+verified = 0
+for name in sorted(PINNED):
+    br, sha = PINNED[name]
+    got = git_sha(name) if (REPOS / name / '.git').exists() else ''
+    if got == sha:
+        verified += 1
+print('[SCOPE] pinned repos %d | HEAD verified %d/%d' % (len(PINNED), verified, len(PINNED)))
+if verified != len(PINNED):
+    print('[ERROR] HEAD 핀 불일치 %d/%d' % (len(PINNED) - verified, len(PINNED)))
+    sys.exit(2)
+
+moved = []
+for name in sorted(PINNED):
+    if PINNED[name][1] != EP109_PINNED[name][1]:
+        moved.append('%s %s→%s' % (name, EP109_PINNED[name][1][:7], PINNED[name][1][:7]))
+print('[SCOPE] moved since EP109 %d — %s' % (len(moved), ' · '.join(moved)))
+
+print('[SCOPE] files %d — prod %d · test %d · content %d · demo %d · generated %d · vendored %d'
+      % (len(FILES), CAT['prod'], CAT['test'], CAT['content'], CAT['demo'], CAT['generated'], CAT['vendored']))
+
+# ---------------------------------------------------------------------------
+# 2) 컬렉션 표면 파일 집합 (자동 규칙 → 제외 → 손 추가)
+# ---------------------------------------------------------------------------
+MARKER_FILES = []
+for f in FILES:
+    s = f.as_posix()
+    if category(s) != 'prod' or f.suffix not in WEB_EXTS or s.endswith('hljs.min.js'):
+        continue
+    if RX_MARKER.search(read(s)):
+        MARKER_FILES.append(s)
+MARKER_FILES.sort()
+EXCL_HIT = sorted(s for s in EXCLUDED_MARKER if s in MARKER_FILES)
+EXCL_MISS = sorted(s for s in EXCLUDED_MARKER if s not in MARKER_FILES)
+SURFACE_FILES = sorted((set(MARKER_FILES) - set(EXCLUDED_MARKER)) | set(EXTRA_SURFACE))
+EXTRA_HIT = sorted(set(EXTRA_SURFACE) & set(MARKER_FILES))
+print('[SURF] marker rule %d prod web files - excluded %d + manual %d = surface files %d (%d repos)'
+      % (len(MARKER_FILES), len(EXCL_HIT), len(EXTRA_SURFACE) - len(EXTRA_HIT),
+         len(SURFACE_FILES), len({s.split('/')[0] for s in SURFACE_FILES})))
+if EXCL_MISS:
+    print('[ERROR] exclusion not matched by rule: %s' % ', '.join(EXCL_MISS))
+    sys.exit(2)
+if EXTRA_HIT:
+    print('[ERROR] manual entry already matched by rule: %s' % ', '.join(EXTRA_HIT))
+    sys.exit(2)
+for s in SURFACE_FILES:
+    if not (REPOS / s).is_file():
+        print('[ERROR] surface file missing: %s' % s)
+        sys.exit(2)
+
+SURF_LINES = sum(len(lines_of(s)) for s in SURFACE_FILES)
+SURF_BYTES = sum(len(read(s).encode('utf-8')) for s in SURFACE_FILES)
+SURF_REPOS = sorted({s.split('/')[0] for s in SURFACE_FILES})
+print('[SURF] %d files · %d lines · %d bytes · %d repos' % (len(SURFACE_FILES), SURF_LINES, SURF_BYTES, len(SURF_REPOS)))
+print('[SURF] excluded marker hits %d:' % len(EXCL_HIT))
+for s in EXCL_HIT:
+    print('[SURF]   - %-68s %s' % (s, EXCLUDED_MARKER[s]))
+print('[SURF] manual surfaces %d:' % len(EXTRA_SURFACE))
+for s in sorted(EXTRA_SURFACE):
+    print('[SURF]   + %s' % s)
+print('[SURF] repos: %s' % ', '.join(SURF_REPOS))
+
+# ---------------------------------------------------------------------------
+# 3) 표면 인벤토리 (repo, file, kind, needle, nth, label)
+# ---------------------------------------------------------------------------
+SURFACES = [
+    ('assignment-map', 'web/src/views/Opportunities.jsx', 'table', '<table>', 1, '기회 표(정렬·8축 필터·다중 선택)'),
+    ('assignment-map', 'web/src/views/Platforms.jsx', 'table', '<table>', 1, '플랫폼 비교 표(지역 필터)'),
+    ('assignment-map', 'web/src/components/BackupPanel.jsx', 'table', '<tr><th>항목</th>', 1, '백업 요약 표(정적)'),
+    ('assignment-map', 'web/src/components/ShortcutsHelp.jsx', 'table', 'kh-tb', 1, '단축키 표(정적)'),
+    ('assignment-map', 'web/src/views/Calendar.jsx', 'grid', 'role="grid"', 1, '마감 캘린더(월/주 그리드)'),
+    ('assignment-map', 'web/src/views/News.jsx', 'list', 'news-it', 1, '트렌드·뉴스 목록(검색 q)'),
+    ('assignment-map', 'web/src/components/DeadlineTicker.jsx', 'list', 'dl-pos', 1, '마감 임박 롤링 목록'),
+    ('assignment-map', 'web/src/components/GuidePane.jsx', 'list', 'guides.map', 1, '가이드 목록·체크리스트'),
+    ('assignment-map', 'web/src/components/DetailPane.jsx', 'list', '같은 기회 다른 출처', 1, '중복 출처·이력 목록'),
+    ('assignment-map', 'web/src/App.jsx', 'search', 'id="q"', 1, '헤더 전역 검색어 입력(q)'),
+    ('developjik.dev', 'src/pages/posts/index.astro', 'list', 'posts-filter', 1, '글 목록 + 제목·설명·태그 필터'),
+    ('developjik.dev', 'src/pages/tags/index.astro', 'list', 'tag-filter', 1, '태그 인덱스 + 필터'),
+    ('developjik.dev', 'src/components/CommandPalette.astro', 'palette', 'palette-input', 1, '커맨드 팔레트(Pagefind 결과)'),
+    ('confluence-export-desktop', 'ui/src/screens/Dashboard.tsx', 'table', 'recentFinished = runs.filter', 1, '최근 실행 표(6행 캡)'),
+    ('confluence-export-desktop', 'ui/src/screens/RunHistory.tsx', 'table', '<table className="w-full text-sm">', 1, '실행 기록 표 + 작업 필터'),
+    ('confluence-export-desktop', 'ui/src/screens/Jobs.tsx', 'cards', 'jobs.map((job)', 1, '작업 카드 목록'),
+    ('confluence-studio', 'src/components/JobsPanel.tsx', 'table', '<table className="table">', 1, '잡별 실행 이력 표'),
+    ('confluence-studio', 'src/components/JobsPanel.tsx', 'cards', 'jobs.map((job)', 1, 'Export 잡 목록'),
+    ('damon-agent-core', 'src/ui.html', 'paged', 'function loadMoreSessions', 1, '세션 목록(서버 페이지 50·Load more)'),
+    ('damon-agent-core', 'src/ui.html', 'list', 'searchTimer = setTimeout(runSearch, 300)', 1, '세션 검색 결과(FTS5)'),
+    ('damon-agent-core', 'src/ui.html', 'list', 'sk.searchTimer = setTimeout', 1, '스킬 검색 결과(skills.search)'),
+    ('damon-agent-core', 'src/ui.html', 'list', 'PICKER_TTL', 1, '슬래시·@ 피커 후보 목록'),
+    ('damon-agent-core', 'src/ui.html', 'table', '<div class="tblwrap"><table>', 1, '마크다운 렌더 표'),
+    ('damon-chat-desk', 'src/components/SessionList.tsx', 'list', 'session-search', 1, '세션 목록 + 실시간 검색'),
+    ('damon-chat-desk', 'src/components/MemoryPanel.tsx', 'list', 'mem-search', 1, '메모리 원장 + 검색·필터'),
+    ('damon-chat-desk', 'src/components/Inspector.tsx', 'list', 'inspector-filters', 1, 'JSON-RPC 프레임 목록 + 필터'),
+    ('damon-chat-desk', 'src/components/ToolViewer.tsx', 'list', 'tools-head', 1, '도구 호출 목록(접기·펼치기)'),
+    ('damon-chat-desk', 'src/components/CommandPalette.tsx', 'palette', 'palette-list', 1, '명령 팔레트 결과'),
+    ('spec-studio', 'apps/web/src/components/DocPanel.tsx', 'list', 'props.docs.map((doc)', 1, '스펙/리서치 문서 목록'),
+    ('spec-studio', 'apps/web/src/components/DocPanel.tsx', 'table', 'rich-table', 1, '리치 블록 표 편집기'),
+    ('spec-studio', 'apps/web/src/components/GraphView.tsx', 'table', '<th>링크</th>', 1, '링크 유형 집계 표'),
+    ('spec-studio', 'apps/web/src/components/EvidencePanel.tsx', 'list', 'evidence-panel', 1, '근거 목록'),
+    ('spec-studio', 'apps/web/src/components/IdeaInboxPanel.tsx', 'list', 'data-testid="idea-item"', 1, '아이디어 인박스 목록 + 거르기'),
+    ('spec-studio', 'apps/web/src/components/PublishModal.tsx', 'table', '<th>스펙 해시</th>', 1, '발행 기록 표'),
+    ('agent-lounge', 'web/src/components/AgentsView.tsx', 'cards', 'AgentCard key={a.id}', 1, '비서 카드 목록'),
+    ('agent-ball', 'src/ui/App.tsx', 'cards', 'function applyFilters', 1, '이슈 보드 4컬럼(검색·에이전트 필터)'),
+    ('skelekit', 'apps/oppboard/src/views/board.ts', 'cards', 'function filterOpportunities', 1, '기회 카드 보드(타입 칩·검색·해시)'),
+    ('cairn', 'crates/cairn-server/web/app.js', 'list', 'function renderRecentSources', 1, '최근 원문 6건 목록'),
+    ('cairn', 'crates/cairn-server/web/app.js', 'list', 'function renderConflicts', 1, '열린 모순 목록'),
+    ('ballroom', 'public/index.html', 'cards', 'board.tasks.filter', 1, '태스크 보드(상태별 컬럼)'),
+    ('notify-action-hub', 'site/index.html', 'table', 'id="support-matrix"', 1, '지원 매트릭스 표'),
+    ('agent-eye', 'src/report/html.ts', 'table', '<th>mode</th>', 1, '토큰 청구서 표 외 3표'),
+    ('agent-eye', 'src/crawl.ts', 'table', '<th>URL</th>', 1, '크롤 결과 표'),
+    ('harness-bench', 'src/report.ts', 'table', '<th scope="row">', 1, '드라이버·과제 매트릭스 표 3종'),
+    ('livesay', 'src/report.ts', 'table', '<th>Metric</th>', 1, 'Baseline 비교 표'),
+    ('ksponco-goldentime', 'src/components/Heatmap.tsx', 'grid', 'heatmap-grid', 1, '요일×시간 히트맵(role=img)'),
+]
+
+KIND_COUNT = collections.Counter(s[2] for s in SURFACES)
+INV_REPOS = collections.Counter(s[0] for s in SURFACES)
+INV_FILES = sorted({(s[0] + '/' + s[1]) for s in SURFACES})
+assert set(INV_FILES) == set(SURFACE_FILES), 'inventory files != surface files'
+print('[INV] surfaces %d — table %d · grid %d · list %d · cards %d · palette %d · paged %d · search %d'
+      % (len(SURFACES), KIND_COUNT['table'], KIND_COUNT['grid'], KIND_COUNT['list'],
+         KIND_COUNT['cards'], KIND_COUNT['palette'], KIND_COUNT['paged'], KIND_COUNT['search']))
+print('[INV] surface files %d · repos with surfaces %d' % (len(INV_FILES), len(INV_REPOS)))
+for repo in sorted(INV_REPOS, key=lambda r: (-INV_REPOS[r], r)):
+    print('[INV]   %-28s %2d' % (repo, INV_REPOS[repo]))
+inv_ok = True
+for i, (repo, f, kind, needle, nth, label) in enumerate(SURFACES, 1):
+    rel = '%s/%s' % (repo, f)
+    n = line_of(rel, needle, nth)
+    EVIDENCE.append((rel, needle, n > 0))
+    if n == 0:
+        inv_ok = False
+    print('[INV] O%02d %-27s %-8s %s:%d  %s' % (i, repo, kind, f, n, label))
+if not inv_ok:
+    print('[ERROR] surface evidence miss — fix needles')
+    sys.exit(2)
+
+# ---------------------------------------------------------------------------
+# 4) 표 의미론 — <table>/<thead>/<tbody>/<th>/scope/caption/aria-sort/role=grid
+# ---------------------------------------------------------------------------
+RX_TABLE = r'<table\b'
+RX_THEAD = r'<thead\b'
+RX_TBODY = r'<tbody\b'
+RX_TR = r'<tr\b'
+RX_TH = r'<th[ >]'
+RX_TD = r'<td[ >]'
+RX_SCOPE = r'<th\b[^>]*scope\s*=\s*["\'](?:col|colgroup|row|rowgroup)["\']'
+RX_CAPTION = r'<caption\b'
+RX_TABLE_LABEL = r'<table\b[^>]*aria-label'
+RX_ARIA_SORT = r'aria-sort'
+
+tbl_files = []
+tbl_tot = collections.Counter()
+per_file = []
+for s in SURFACE_FILES:
+    t = read(s)
+    c = collections.Counter({
+        'table': len(re.findall(RX_TABLE, t)),
+        'thead': len(re.findall(RX_THEAD, t)),
+        'tbody': len(re.findall(RX_TBODY, t)),
+        'tr': len(re.findall(RX_TR, t)),
+        'th': len(re.findall(RX_TH, t)),
+        'td': len(re.findall(RX_TD, t)),
+        'scope': len(re.findall(RX_SCOPE, t)),
+        'caption': len(re.findall(RX_CAPTION, t)),
+        'label': len(re.findall(RX_TABLE_LABEL, t)),
+        'sort': len(re.findall(RX_ARIA_SORT, t)),
+    })
+    for k in c:
+        tbl_tot[k] += c[k]
+    if c['table']:
+        tbl_files.append(s)
+        per_file.append((s, c))
+print('[TBL] files with <table> %d / %d surface files' % (len(tbl_files), len(SURFACE_FILES)))
+print('[TBL] tables %d · thead %d · tbody %d · tr %d · th %d · td %d · scope %d · caption %d · table aria-label %d · aria-sort %d'
+      % (tbl_tot['table'], tbl_tot['thead'], tbl_tot['tbody'], tbl_tot['tr'], tbl_tot['th'], tbl_tot['td'],
+         tbl_tot['scope'], tbl_tot['caption'], tbl_tot['label'], tbl_tot['sort']))
+for s, c in per_file:
+    print('[TBL] %-26s %-30s tables %2d · thead %2d · th %2d · scope %d · aria-sort %d'
+          % (s.split('/')[0], s.split('/')[-1], c['table'], c['thead'], c['th'], c['scope'], c['sort']))
+# <thead> 없는 표 — 같은 파일에서 <table> 수와 <thead> 수 차이로 센다
+no_thead = [(s, c['table'] - c['thead']) for s, c in per_file if c['table'] > c['thead']]
+no_thead_sum = sum(n for _, n in no_thead)
+print('[TBL] tables without <thead> %d — %s' % (no_thead_sum, ' · '.join('%s %d' % (s.split('/')[-1], n) for s, n in no_thead)))
+# scope 속성이 붙은 표 — scope 가 있는 파일과 개수
+scope_files = [(s, c['scope']) for s, c in per_file if c['scope']]
+print('[TBL] files with th[scope] %d — %s (CSS selector th[scope=row] 별도 1)' % (len(scope_files), ' · '.join('%s %d' % (s.split('/')[-1], n) for s, n in scope_files)))
+print('[TBL] files with aria-sort %d · role=grid %d · role=list(listbox) %d'
+      % (rx_total(RX_ARIA_SORT, SURFACE_FILES) and sum(1 for f in SURFACE_FILES if rx_count(f, RX_ARIA_SORT)),
+         rx_total(r'role\s*=\s*["\']grid["\']', SURFACE_FILES),
+         rx_total(r'role\s*=\s*["\']listbox["\']', SURFACE_FILES)))
+print('[TBL] EVIDENCE ' + loc('assignment-map/web/src/views/Opportunities.jsx', 'aria-sort={sort && sort.key'))
+print('[TBL] EVIDENCE ' + loc('harness-bench/src/report.ts', '<th scope="row">'))
+print('[TBL] EVIDENCE ' + loc('assignment-map/web/src/views/Calendar.jsx', 'role="grid"'))
+print('[TBL] EVIDENCE ' + loc('agent-eye/src/report/html.ts', '<table><tbody>'))
+
+# ---------------------------------------------------------------------------
+# 5) 검색 입력 인벤토리 (12곳) — 속성·디바운스·지우기·IME 가드·라벨·URL 동기화
+# ---------------------------------------------------------------------------
+# (repo, file, needle, kind, debounce_ms, clear, ime_guard, label, url_sync, note)
+SEARCH_INPUTS = [
+    ('assignment-map', 'web/src/App.jsx', 'id="q"', 'text', 0, 'button+Esc', False, 'aria-label', 'hash(replaceState)', '전역 검색어 q — 공백 토큰 AND'),
+    ('developjik.dev', 'src/pages/posts/index.astro', 'posts-filter', 'text', 0, 'Esc', False, 'aria-label', 'none', '제목·설명·태그 부분문자열'),
+    ('developjik.dev', 'src/pages/tags/index.astro', 'tag-filter', 'search', 0, 'native', False, 'aria-label', 'none', '태그 이름 부분문자열'),
+    ('developjik.dev', 'src/components/CommandPalette.astro', 'palette-input', 'text', 140, 'none', False, 'placeholder', 'none', 'Pagefind 전문 검색 결과 8개'),
+    ('damon-agent-core', 'src/ui.html', 'id="search" type="search"', 'search', 300, 'none(hidden)', False, 'placeholder', 'none', 'session.search FTS5 결과 20개'),
+    ('damon-agent-core', 'src/ui.html', 'sk.searchTimer = setTimeout', 'search', 250, 'native', False, 'placeholder', 'none', 'skills.search 결과 30개'),
+    ('damon-chat-desk', 'src/components/SessionList.tsx', 'session-search', 'search', 0, 'native', False, 'aria-label', 'none', '제목·메시지·툴 이름 부분문자열'),
+    ('damon-chat-desk', 'src/components/MemoryPanel.tsx', 'mem-search', 'search', 0, 'native', False, 'placeholder', 'none', '메모리 원장 토큰 AND'),
+    ('damon-chat-desk', 'src/components/CommandPalette.tsx', 'className="palette-input"', 'text', 0, 'none', False, 'placeholder', 'none', '명령·세션·라우트 점수순'),
+    ('spec-studio', 'apps/web/src/components/IdeaInboxPanel.tsx', 'data-testid="idea-filter"', 'text', 0, 'none', False, 'aria-label', 'none', '제목·태그 부분문자열'),
+    ('skelekit', 'apps/oppboard/src/views/board.ts', "class: 'search-input'", 'search', 0, 'Esc', False, 'aria-label', 'hash(location.hash)', '제목·주최 부분문자열'),
+    ('agent-ball', 'src/ui/App.tsx', 'placeholder="Filter by title or #number"', 'search', 0, 'native', False, 'label(sr-only)', 'none', '제목·#번호 부분문자열'),
+]
+
+sr_ok = True
+for i, (repo, f, needle, kind, deb, clear, ime, label, url, note) in enumerate(SEARCH_INPUTS, 1):
+    rel = '%s/%s' % (repo, f)
+    n = line_of(rel, needle)
+    EVIDENCE.append((rel, needle, n > 0))
+    if n == 0:
+        sr_ok = False
+    print('[SRCH] S%02d %-22s %s:%d  type=%-6s debounce=%3dms clear=%-14s ime=%s label=%-14s url=%s  %s'
+          % (i, repo, f.split('/')[-1], n, kind, deb, clear, 'Y' if ime else 'N', label, url, note))
+if not sr_ok:
+    print('[ERROR] search input evidence miss')
+    sys.exit(2)
+
+sr_kind = collections.Counter(s[3] for s in SEARCH_INPUTS)
+sr_deb = [s for s in SEARCH_INPUTS if s[4] > 0]
+sr_ime = [s for s in SEARCH_INPUTS if s[6]]
+sr_clear = collections.Counter(s[5] for s in SEARCH_INPUTS)
+sr_label_ok = [s for s in SEARCH_INPUTS if s[7] in ('aria-label', 'label(sr-only)')]
+sr_url = [s for s in SEARCH_INPUTS if s[8] != 'none']
+print('[SRCH] inputs %d / %d repos — type=search %d · type=text %d'
+      % (len(SEARCH_INPUTS), len({s[0] for s in SEARCH_INPUTS}), sr_kind['search'], sr_kind['text']))
+print('[SRCH] debounce %d — %s' % (len(sr_deb), ' · '.join('%s %dms' % (s[0], s[4]) for s in sr_deb)))
+print('[SRCH] IME composition guard %d/%d' % (len(sr_ime), len(SEARCH_INPUTS)))
+print('[SRCH] clear: native %d · Esc %d · button+Esc %d · none %d'
+      % (sr_clear['native'], sr_clear['Esc'], sr_clear['button+Esc'],
+         sr_clear['none'] + sr_clear['none(hidden)']))
+print('[SRCH] accessible name by aria-label/label %d/%d · placeholder only %d/%d'
+      % (len(sr_label_ok), len(SEARCH_INPUTS), len(SEARCH_INPUTS) - len(sr_label_ok), len(SEARCH_INPUTS)))
+print('[SRCH] URL sync %d — %s' % (len(sr_url), ' · '.join('%s %s' % (s[0], s[8]) for s in sr_url)))
+
+# IME 조합 가드 — 표면 파일 전체에서
+IME_NEEDLES = ['isComposing', 'compositionstart', 'compositionend', 'keyCode === 229', 'keyCode !== 229']
+ime_files = []
+for s in SURFACE_FILES:
+    t = read(s)
+    c = {k: t.count(k) for k in IME_NEEDLES}
+    if sum(c.values()):
+        ime_files.append((s, c))
+print('[IME] surface files mentioning composition guards %d' % len(ime_files))
+for s, c in ime_files:
+    print('[IME] %-36s isComposing %d · compositionstart %d · compositionend %d · keyCode229 %d'
+          % (s.split('/')[-1], c['isComposing'], c['compositionstart'], c['compositionend'],
+             c['keyCode === 229'] + c['keyCode !== 229']))
+print('[IME] EVIDENCE ' + loc('damon-agent-core/src/ui.html', 'if (e.isComposing || e.keyCode === 229) return;'))
+print('[IME] EVIDENCE ' + loc('damon-agent-core/src/ui.html', 'input.addEventListener("compositionstart"'))
+print('[IME] EVIDENCE ' + loc('damon-agent-core/src/ui.html', 'if (!composing) updatePicker();'))
+print('[IME] EVIDENCE ' + loc('damon-agent-core/src/ui.html', 'searchTimer = setTimeout(runSearch, 300)'))
+
+# 검색어 → RegExp / innerHTML
+RX_Q_REGEXP = r'new\s+RegExp\s*\(\s*(?:query|q|search|needle|input\.value|event\.target\.value)'
+print('[SAFE] RegExp(query) in surface files %d · query innerHTML %d'
+      % (rx_total(RX_Q_REGEXP, SURFACE_FILES),
+         rx_total(r'innerHTML\s*=\s*(?:query|q\b|search\b)', SURFACE_FILES)))
+
+# ---------------------------------------------------------------------------
+# 6) 필터·정렬 — 다중 조건·초기화·정렬 방향/안정성·localeCompare·null
+# ---------------------------------------------------------------------------
+FILTER_STATE = [
+    # (repo, file, needle, axes, combine, reset, url_sync)
+    ('assignment-map', 'web/src/views/Opportunities.jsx', 'const base = (r, skip) => {', 8, 'AND', '전체 해제+초기화', 'hash'),
+    ('assignment-map', 'web/src/views/Platforms.jsx', 'const items = useMemo(() => platforms.filter', 1, '-', '전체 chip', 'none'),
+    ('assignment-map', 'web/src/views/News.jsx', 'news.filter(n => !ql', 1, 'AND', 'Esc', 'hash(q)'),
+    ('developjik.dev', 'src/pages/posts/index.astro', 'const ok = okQ && okT', 2, 'AND', 'Esc+전체 chip', 'none'),
+    ('developjik.dev', 'src/pages/tags/index.astro', 'const show = !q || (li.dataset.tagName', 1, '-', '입력 지우기', 'none'),
+    ('confluence-export-desktop', 'ui/src/screens/RunHistory.tsx', 'jobFilter === "all" ? runs : runs.filter', 1, '-', '전체 작업 option', 'none'),
+    ('damon-chat-desk', 'src/components/Inspector.tsx', 'snapshot.frames.filter((frame) => frameMatches', 1, '-', '전체 chip', 'none'),
+    ('damon-chat-desk', 'src/components/Sidebar.tsx', 'filterConversations(state.conversations', 1, 'AND', '입력 지우기', 'none'),
+    ('damon-chat-desk', 'src/components/MemoryPanel.tsx', 'filterMemory(memory.view.entries', 3, 'AND', '입력 지우기+전체 chip', 'none'),
+    ('damon-chat-desk', 'src/components/CommandPalette.tsx', 'filterCommands(commands, query)', 1, 'AND', '팔레트 닫기', 'none'),
+    ('spec-studio', 'apps/web/src/components/IdeaInboxPanel.tsx', 'idea.title.toLowerCase().includes(needle)', 1, 'AND', '입력 지우기', 'none'),
+    ('skelekit', 'apps/oppboard/src/views/board.ts', 'function filterOpportunities', 2, 'AND', 'Esc+All chip', 'hash'),
+    ('agent-ball', 'src/ui/App.tsx', 'function applyFilters', 2, 'AND', '입력 지우기+all chip', 'none'),
+    ('cairn', 'crates/cairn-server/web/app.js', 'function visibleNodesForTopic', 1, '-', '토픽 해제', 'none'),
+]
+FILTER_OK = True
+for i, (repo, f, needle, axes, combine, reset, url) in enumerate(FILTER_STATE, 1):
+    rel = '%s/%s' % (repo, f)
+    n = line_of(rel, needle)
+    EVIDENCE.append((rel, needle, n > 0))
+    if n == 0:
+        FILTER_OK = False
+    print('[FLT] F%02d %-24s %s:%d  axes=%d combine=%s reset=%s url=%s'
+          % (i, repo, f.split('/')[-1], n, axes, combine, reset, url))
+if not FILTER_OK:
+    print('[ERROR] filter state evidence miss')
+    sys.exit(2)
+print('[FLT] filtered surfaces %d / %d repos — multi-axis %d · URL sync %d'
+      % (len(FILTER_STATE), len({s[0] for s in FILTER_STATE}),
+         sum(1 for s in FILTER_STATE if s[3] >= 2),
+         sum(1 for s in FILTER_STATE if s[6] in ('hash',)),
+         ))
+print('[FLT] reset affordances %s' % ' · '.join('%s=%s' % (s[1].split('/')[-1], s[5]) for s in FILTER_STATE))
+
+# 정렬 호출 자리 — 표면 파일 전체에서 `.sort(` 와 비교자
+RX_SORT = r'\.sort\s*\('
+sort_sites = []
+for s in SURFACE_FILES:
+    for i, l in enumerate(lines_of(s), 1):
+        if re.search(RX_SORT, l):
+            sort_sites.append((s, i, l.strip()))
+print('[SORT] .sort( call sites in surface files %d across %d files'
+      % (len(sort_sites), len({s for s, _, _ in sort_sites})))
+for s, i, l in sort_sites:
+    print('[SORT] %-34s:%-5d %s' % (s.split('/')[-1], i, l[:110]))
+# 비교자 없는 sort (무인자) — 문자열 기본 정렬
+bare_sort = [x for x in sort_sites if re.search(r'\.sort\(\s*\)', x[2])]
+print('[SORT] bare .sort() without comparator %d — %s' % (len(bare_sort), ' · '.join('%s:%d' % (s.split('/')[-1], i) for s, i, _ in bare_sort)))
+# 원본 배열 변이 감사 — 변수.sort( 로 시작하는 자리의 수신 객체가 새 배열인지 한 줄씩 확인한다.
+# (repo, file, needle_of_sort_line, needle_of_construction_line)
+MUTATION_AUDIT = [
+    ('assignment-map', 'web/src/views/Opportunities.jsx', 'out.sort((a, b) => cmp[sort.key](a, b) * sort.dir)', 'const out = noStatus.filter((r) => status === \'all\' || r.open)'),
+    ('damon-agent-core', 'src/ui.html', 'out.sort((a, b) => a.depth - b.depth', 'const out = entries.map(e => {'),
+    ('damon-agent-core', 'src/ui.html', 'scored.sort((a, b) => b[0] - a[0]', 'const scored = [];'),
+    ('assignment-map', 'web/src/views/Calendar.jsx', 'for (const list of m.values()) list.sort(', 'const m = new Map()'),
+]
+RX_MUT = r'^\s*(?:[A-Za-z_$][\w$]*)\.sort\s*\('
+mut = []
+for s, i, l in sort_sites:
+    if re.match(RX_MUT, l):
+        mut.append((s, i, l))
+mut_copy = 0
+for repo, f, sn, cn in MUTATION_AUDIT:
+    rel = repo + '/' + f
+    ok_s = line_of(rel, sn) > 0
+    ok_c = line_of(rel, cn) > 0
+    EVIDENCE.append((rel, sn, ok_s))
+    EVIDENCE.append((rel, cn, ok_c))
+    if ok_s and ok_c:
+        mut_copy += 1
+mut = [x for x in mut if not any(x[0].endswith(f) and x[1] == line_of(repo + '/' + f, sn) for repo, f, sn, cn in MUTATION_AUDIT)]
+print('[SORT] direct var.sort( sites %d — all on fresh local arrays(copy) %d/%d · source-array mutation %d'
+      % (len(mut) + len(MUTATION_AUDIT), mut_copy, len(MUTATION_AUDIT), len(mut)))
+# localeCompare
+lc_total = rx_total(r'\.localeCompare\s*\(', SURFACE_FILES)
+lc_ko = rx_total(r'\.localeCompare\s*\([^)]*[\'"]ko[\'"]', SURFACE_FILES)
+lc_files = [(s.split('/')[-1], rx_count(s, r'\.localeCompare\s*\('), rx_count(s, r'\.localeCompare\s*\([^)]*[\'"]ko[\'"]')) for s in SURFACE_FILES if rx_count(s, r'\.localeCompare\s*\(')]
+print('[SORT] localeCompare %d · with \'ko\' %d · Intl.Collator %d' % (lc_total, lc_ko, rx_total(r'Intl\.Collator', SURFACE_FILES)))
+for n, t, k in lc_files:
+    print('[SORT]   %-28s localeCompare %d · ko %d' % (n, t, k))
+print('[SORT] aria-sort attributes %d (files %d)' % (rx_total(RX_ARIA_SORT, SURFACE_FILES), sum(1 for s in SURFACE_FILES if rx_count(s, RX_ARIA_SORT))))
+print('[SORT] EVIDENCE ' + loc('assignment-map/web/src/views/Opportunities.jsx', "name: (a, b) => a.name.localeCompare(b.name, 'ko')"))
+print('[SORT] EVIDENCE ' + loc('assignment-map/web/src/views/Opportunities.jsx', "deadline: (a, b) => (a.dd === null) - (b.dd === null)"))
+print('[SORT] EVIDENCE ' + loc('assignment-map/web/src/views/Opportunities.jsx', 'out.sort((a, b) => cmp[sort.key](a, b) * sort.dir)'))
+print('[SORT] EVIDENCE ' + loc('assignment-map/web/src/views/Opportunities.jsx', "const clickSort = (key) => {"))
+print('[SORT] EVIDENCE ' + loc('damon-chat-desk/src/lib/commands.ts', '.sort((a, b) => b.score - a.score || a.index - b.index)'))
+print('[SORT] EVIDENCE ' + loc('damon-chat-desk/src/lib/memory.ts', 'return (b.updatedAt ?? 0) - (a.updatedAt ?? 0);'))
+
+# ---------------------------------------------------------------------------
+# 7) 페이지네이션·대량 렌더·키 안정성
+# ---------------------------------------------------------------------------
+PAGINATION = [
+    # (repo, file, needle, mode, page_size)
+    ('damon-agent-core', 'src/ui.html', 'const SESS_PAGE = 50;', 'server-offset(LIMIT/OFFSET)', 50),
+    ('damon-agent-core', 'src/ui.html', 'const PICKER_TTL = 60000, PICKER_LIMIT = 50;', 'candidate cap', 50),
+    ('damon-agent-core', 'src/ui.html', 'const DIFF_MAX_LINES = 400;', 'render cap', 400),
+    ('confluence-export-desktop', 'ui/src/screens/Dashboard.tsx', 'recentFinished = runs.filter', 'client slice cap', 30),
+    ('confluence-export-desktop', 'ui/src/screens/Dashboard.tsx', 'runs.slice(0, 6).map', 'client slice cap', 6),
+]
+for repo, f, needle, mode, size in PAGINATION:
+    rel = '%s/%s' % (repo, f)
+    n = line_of(rel, needle)
+    EVIDENCE.append((rel, needle, n > 0))
+    print('[PAGE] %-27s %s:%d  %-30s size %d' % (repo, f.split('/')[-1], n, mode, size))
+print('[PAGE] server offset paging 1 (damon session.list, Load more) · client page slice 0 · client row cap 2 · virtualizer 0 · IntersectionObserver in surfaces %d'
+      % rx_total(r'IntersectionObserver', SURFACE_FILES))
+print('[PAGE] loadMore clamp: remaining=max(0,total-shown)·limit=min(PAGE,remaining) — ' + loc('damon-agent-core/src/ui.html', 'const remaining = Math.max(0, sessTotal - sessShown);'))
+print('[PAGE] stale slice guard seq: ' + loc('damon-agent-core/src/ui.html', 'if (seq !== sessSeq) return; // a rebuild raced us — drop the slice'))
+print('[PAGE] cursor reset on filter change: ' + loc('assignment-map/web/src/views/Opportunities.jsx', 'useEffect(() => { setCur(0) }'))
+print('[PAGE] dataset rows: postings 249 + events 353 = 602 (assignment-map/data/*.json) → 표 전체 렌더')
+# 전체 렌더: Opportunities 의 filtered.map 이 slice 없이 tbody 에 그대로 들어간다
+print('[PAGE] all-rows render: ' + loc('assignment-map/web/src/views/Opportunities.jsx', '{filtered.map((r, i) => ('))
+print('[PAGE] IntersectionObserver in collection surfaces 0 — repo-wide mentions %d' % rx_total(r'IntersectionObserver', [f.as_posix() for f in FILES if category(f) == 'prod' and f.suffix in UI_EXTS]))
+
+# key 안정성 — key={...} 안의 인덱스 변수
+RX_KEY = r'key=\{(?P<expr>[^{}]+)\}'
+RX_KEY_TPL = r'key=\{(?P<expr>`[^`]*`)\}'
+idx_key = []
+stable_key = []
+for s in SURFACE_FILES:
+    for i, l in enumerate(lines_of(s), 1):
+        seen = set()
+        for m in re.finditer(RX_KEY_TPL, l):
+            expr = m.group('expr').strip()
+            seen.add(m.span())
+            if '${index}' in expr or '${i}' in expr or '${idx}' in expr:
+                idx_key.append((s, i, expr))
+            else:
+                stable_key.append((s, i, expr))
+        for m in re.finditer(RX_KEY, l):
+            if any(m.start() >= a and m.end() <= b for a, b in seen):
+                continue
+            if m.group('expr').startswith('`'):
+                continue
+            expr = m.group('expr').strip()
+            if re.fullmatch(r'(i|idx|index|r|c|row|col)', expr):
+                idx_key.append((s, i, expr))
+            else:
+                stable_key.append((s, i, expr))
+print('[KEY] key={...} in surface files %d — stable %d · index-based %d' % (len(idx_key) + len(stable_key), len(stable_key), len(idx_key)))
+for s, i, e in idx_key:
+    print('[KEY] index %-34s:%-5d key={%s}' % (s.split('/')[-1], i, e))
+print('[KEY] EVIDENCE ' + loc('assignment-map/web/src/views/Opportunities.jsx', 'filtered.map((r, i) => ('))
+print('[KEY] EVIDENCE ' + loc('spec-studio/apps/web/src/components/DocPanel.tsx', '<tr key={r}>'))
+print('[KEY] EVIDENCE ' + loc('damon-chat-desk/src/components/ToolViewer.tsx', 'key={`${index}-${line.kind}`}'))
+print('[KEY] EVIDENCE ' + loc('assignment-map/web/src/components/DetailPane.jsx', 'hist.map((h, i) =>'))
+print('[KEY] EVIDENCE ' + loc('damon-chat-desk/src/components/CommandPalette.tsx', '<li key={command.id}'))
+
+# ---------------------------------------------------------------------------
+# 8) 빈 상태 — 데이터 없음 vs 필터 결과 없음 구분
+# ---------------------------------------------------------------------------
+EMPTY_STATES = [
+    # (repo, file, needle, no_data_msg, no_match_msg, distinguishes)
+    ('assignment-map', 'web/src/views/Opportunities.jsx', '지금 이 조건에 걸리는 기회가 없을 뿐이다.', True, True, True),
+    ('assignment-map', 'web/src/views/News.jsx', '검색어에 걸리는 기사가 없다.', False, True, True),
+    ('developjik.dev', 'src/pages/posts/index.astro', '조건에 맞는 글이 없습니다', False, True, True),
+    ('developjik.dev', 'src/pages/tags/index.astro', '일치하는 태그가 없습니다.', False, True, True),
+    ('developjik.dev', 'src/components/CommandPalette.astro', '결과 없음: ', False, True, True),
+    ('confluence-export-desktop', 'ui/src/screens/RunHistory.tsx', '실행 기록이 없습니다', True, True, False),
+    ('confluence-studio', 'src/components/JobsPanel.tsx', '실행 이력이 없습니다.', True, False, None),
+    ('damon-agent-core', 'src/ui.html', 'd.textContent = "no matches";', False, True, True),
+    ('damon-agent-core', 'src/ui.html', 'nothing to import', True, True, True),
+    ('damon-agent-core', 'src/ui.html', 'no skills in the registered repos', True, True, True),
+    ('damon-chat-desk', 'src/components/SessionList.tsx', '결과 없음', True, True, True),
+    ('damon-chat-desk', 'src/components/MemoryPanel.tsx', '맞는 메모리가 없습니다', True, True, True),
+    ('damon-chat-desk', 'src/components/Inspector.tsx', '아직 프레임이 없습니다', True, False, False),
+    ('damon-chat-desk', 'src/components/CommandPalette.tsx', '일치하는 명령이 없습니다', False, True, True),
+    ('spec-studio', 'apps/web/src/components/IdeaInboxPanel.tsx', '아직 아이디어가 없습니다.', True, False, False),
+    ('skelekit', 'apps/oppboard/src/views/board.ts', 'No opportunities match your filters.', False, True, True),
+    ('agent-ball', 'src/ui/App.tsx', 'Nothing waiting on you.', False, False, False),
+    ('cairn', 'crates/cairn-server/web/app.js', '열린 모순이 없습니다', True, False, None),
+    ('ballroom', 'public/index.html', "'—', 'empty'", True, False, None),
+    ('agent-lounge', 'web/src/components/AgentsView.tsx', '아직 비서가 없습니다', True, False, None),
+]
+EMPTY_OK = True
+for i, (repo, f, needle, nd, nm, dist) in enumerate(EMPTY_STATES, 1):
+    rel = '%s/%s' % (repo, f)
+    n = line_of(rel, needle)
+    EVIDENCE.append((rel, needle, n > 0))
+    if n == 0:
+        EMPTY_OK = False
+    d = 'n/a' if dist is None else ('구분' if dist else '혼용')
+    print('[EMPTY] E%02d %-26s %s:%d  %-10s %s' % (i, repo, f.split('/')[-1], n, d, needle[:44]))
+if not EMPTY_OK:
+    print('[ERROR] empty state evidence miss')
+    sys.exit(2)
+dist_y = sum(1 for e in EMPTY_STATES if e[5] is True)
+dist_n = sum(1 for e in EMPTY_STATES if e[5] is False)
+filtered_surfaces = sum(1 for e in EMPTY_STATES if e[5] is not None)
+print('[EMPTY] surfaces with filter/search %d — no-data vs no-match distinguished %d · conflated %d · no filter %d'
+      % (dist_y + dist_n, dist_y, dist_n, len(EMPTY_STATES) - dist_y - dist_n))
+
+# aria-live — 필터·검색 결과 건수를 알리는 영역
+al_files = [(s.split('/')[-1], rx_count(s, r'aria-live')) for s in SURFACE_FILES if rx_count(s, r'aria-live')]
+print('[A11Y] aria-live mentions %d across %d surface files — %s'
+      % (sum(n for _, n in al_files), len(al_files), ' · '.join('%s %d' % x for x in al_files)))
+print('[A11Y] EVIDENCE ' + loc('assignment-map/web/src/views/Opportunities.jsx', 'aria-live="polite">{sortMsg}'))
+print('[A11Y] EVIDENCE ' + loc('skelekit/apps/oppboard/src/views/board.ts', "role: 'status', 'aria-live': 'polite'"))
+print('[A11Y] EVIDENCE ' + loc('skelekit/apps/oppboard/src/views/board.ts', 'sections.push(renderStats(allOpps));'))
+print('[A11Y] EVIDENCE ' + loc('agent-ball/src/ui/App.tsx', 'board?.counts.human'))
+print('[A11Y] EVIDENCE ' + loc('developjik.dev/src/pages/posts/index.astro', 'id="post-count"'))
+print('[A11Y] EVIDENCE ' + loc('damon-agent-core/src/ui.html', '#search::-webkit-search-cancel-button'))
+print('[A11Y] EVIDENCE ' + loc('damon-chat-desk/src/components/Inspector.tsx', 'const counts = useMemo'))
+print('[A11Y] EVIDENCE ' + loc('damon-chat-desk/src/components/SessionList.tsx', 'query.trim() ? `“${query.trim()}” 결과 없음` : empty'))
+print('[A11Y] EVIDENCE ' + loc('spec-studio/apps/web/src/components/IdeaInboxPanel.tsx', 'ideas.length === 0 ?'))
+
+# ---------------------------------------------------------------------------
+# 9) 판정 후보 — P1/P2/P3 + EVIDENCE·CHECK
+# ---------------------------------------------------------------------------
+print('[VERDICT] 후보(신규) — EP 79·108 기보고 중복은 따로 센다')
+cand = []
+
+# C01 (P3) 요약 카운트가 필터를 무시 — skelekit renderStats(allOpps) · agent-ball board.counts
+c01_ev = [
+    loc('skelekit/apps/oppboard/src/views/board.ts', 'function renderStats(opps: Opponent[])' if False else 'function renderStats(opps: Opportunity[]): HTMLElement {'),
+    loc('skelekit/apps/oppboard/src/views/board.ts', 'sections.push(renderStats(allOpps));'),
+    loc('agent-ball/src/ui/App.tsx', 'board?.counts.human'),
+    loc('agent-ball/src/ui/App.tsx', 'const filtered = useMemo(() => (board ? applyFilters(board, query, agentFilter) : null)'),
+]
+c01 = check('C01 skelekit renderStats(allOpps)·agent-ball board.counts 는 필터 전 원본을 센다',
+            all(EVIDENCE[-i][2] for i in range(1, 5)))
+print('[C] C01 P3 요약 카운트가 필터를 무시 — skelekit %s · agent-ball %s · 필터 후 계산: %s'
+      % (c01_ev[1], c01_ev[2], c01_ev[3]))
+cand.append(('C01', 'P3', c01))
+
+# C02 (P3) confluence-export-desktop RunHistory — 필터 0건에 데이터 없음 문구
+c02_ev = [
+    loc('confluence-export-desktop/ui/src/screens/RunHistory.tsx', 'jobFilter === "all" ? runs : runs.filter'),
+    loc('confluence-export-desktop/ui/src/screens/RunHistory.tsx', 'filtered.length === 0 ? ('),
+    loc('confluence-export-desktop/ui/src/screens/RunHistory.tsx', '실행 기록이 없습니다'),
+    loc('confluence-export-desktop/ui/src/screens/RunHistory.tsx', '작업을 실행하면 결과와 통계가 여기에 쌓입니다.'),
+]
+c02 = check('C02 RunHistory 필터 0건도 데이터 없음 문구', all(EVIDENCE[-i][2] for i in range(1, 5)))
+print('[C] C02 P3 RunHistory 필터 결과 0건 vs 데이터 없음 혼용 — %s · %s' % (c02_ev[2], c02_ev[3]))
+cand.append(('C02', 'P3', c02))
+
+# C03 (P3) damon-chat-desk Inspector — 필터 0건에도 "아직 프레임이 없습니다"
+c03_ev = [
+    loc('damon-chat-desk/src/components/Inspector.tsx', 'snapshot.frames.filter((frame) => frameMatches(filter, frame))'),
+    loc('damon-chat-desk/src/components/Inspector.tsx', '{rows.length === 0 ? ('),
+    loc('damon-chat-desk/src/components/Inspector.tsx', '아직 프레임이 없습니다'),
+    loc('damon-chat-desk/src/lib/inspector.ts', "case 'tx':"),
+]
+c03 = check('C03 Inspector 필터 0건도 데이터 없음 문구', all(EVIDENCE[-i][2] for i in range(1, 5)))
+print('[C] C03 P3 Inspector 필터 0건도 "아직 프레임이 없습니다" — %s · %s' % (c03_ev[2], c03_ev[3]))
+cand.append(('C03', 'P3', c03))
+
+# C04 (P3) spec-studio IdeaInboxPanel — 검색 0건이면 빈 <ul> 만, 메시지 없음
+c04_ev = [
+    loc('spec-studio/apps/web/src/components/IdeaInboxPanel.tsx', 'ideas.length === 0 ? ('),
+    loc('spec-studio/apps/web/src/components/IdeaInboxPanel.tsx', '{visible.map((idea) => {'),
+    loc('spec-studio/apps/web/src/components/IdeaInboxPanel.tsx', 'idea.title.toLowerCase().includes(needle)'),
+]
+c04 = check('C04 IdeaInboxPanel 검색 0건에 빈 상태 메시지 없음', all(EVIDENCE[-i][2] for i in range(1, 4)))
+print('[C] C04 P3 IdeaInboxPanel 검색 0건 → 빈 <ul>: %s · %s' % (c04_ev[0], c04_ev[1]))
+cand.append(('C04', 'P3', c04))
+
+# C05 (P3) assignment-map Calendar — role=grid 직계 gridcell, row 없음, 방향키 없음
+c05_ev = [
+    loc('assignment-map/web/src/views/Calendar.jsx', 'role="grid"'),
+    loc('assignment-map/web/src/views/Calendar.jsx', 'role="gridcell"'),
+    loc('assignment-map/web/src/views/Calendar.jsx', '<div key={dateStr} role="gridcell"'),
+]
+c05 = check('C05 Calendar grid 에 role=row 없음·방향키 없음', all(EVIDENCE[-i][2] for i in range(1, 4)) and rx_count('assignment-map/web/src/views/Calendar.jsx', r'role="row"|onKeyDown|Arrow') == 0)
+print('[C] C05 P3 Calendar role=grid 직계 gridcell(row 없음)·방향키 그리드 내비 0 — %s · %s' % (c05_ev[0], c05_ev[1]))
+cand.append(('C05', 'P3', c05))
+
+# C06 (P3) 표 접근성 — th scope 3/…, caption 0, 표 aria-label 0
+c06 = check('C06 th scope 3 · caption 0 · table aria-label 0', tbl_tot['scope'] == 3 and tbl_tot['caption'] == 0 and tbl_tot['label'] == 0 and tbl_tot['th'] >= 90)
+print('[C] C06 P3 표 의미론 — th %d개 중 scope %d, caption %d, 표 aria-label %d, aria-sort %d'
+      % (tbl_tot['th'], tbl_tot['scope'], tbl_tot['caption'], tbl_tot['label'], tbl_tot['sort']))
+cand.append(('C06', 'P3', c06))
+
+# C07 (P3) 검색 입력 라벨 — placeholder 뿐인 입력 4곳
+c07 = check('C07 placeholder-only search inputs 5', len(sr_label_ok) == 7 and len(SEARCH_INPUTS) == 12)
+print('[C] C07 P3 검색 입력 12곳 중 라벨(aria-label/label) 있는 곳 %d — placeholder만 %d' % (len(sr_label_ok), 12 - len(sr_label_ok)))
+cand.append(('C07', 'P3', c07))
+
+# C08 (P3) developjik.dev 글·태그 필터 — IME 조합 중에도 input 이벤트로 즉시 필터
+c08_ev = [
+    loc('developjik.dev/src/pages/posts/index.astro', "input.addEventListener('input', apply)"),
+    loc('developjik.dev/src/pages/posts/index.astro', 'const okQ = !q || title.includes(q)'),
+    loc('developjik.dev/src/pages/tags/index.astro', "input.addEventListener('input', apply)"),
+    loc('developjik.dev/src/pages/tags/index.astro', 'const show = !q || (li.dataset.tagName ?? \'\').includes(q)'),
+]
+c08 = check('C08 blog posts/tags filter has no composition guard', all(EVIDENCE[-i][2] for i in range(1, 5)) and rx_count('developjik.dev/src/pages/posts/index.astro', r'isComposing|composition') == 0)
+print('[C] C08 P3 blog 글·태그 필터 IME 조합 가드 0 — %s · %s' % (c08_ev[0], c08_ev[2]))
+cand.append(('C08', 'P3', c08))
+
+# C09 (P3) damon-agent-core #search — IME 가드 없음(디바운스 300ms 뿐)·네이티브 clear 숨김·커스텀 clear 없음
+c09_ev = [
+    loc('damon-agent-core/src/ui.html', '$("search").addEventListener("input", () => {'),
+    loc('damon-agent-core/src/ui.html', 'searchTimer = setTimeout(runSearch, 300);'),
+    loc('damon-agent-core/src/ui.html', '#search::-webkit-search-cancel-button'),
+    loc('damon-agent-core/src/ui.html', 'async function runSearch()'),
+]
+c09 = check('C09 damon #search no IME guard, native cancel hidden', all(EVIDENCE[-i][2] for i in range(1, 5)))
+print('[C] C09 P3 damon #search IME 가드 0·디바운스 300ms·네이티브 지우기 숨김·커스텀 clear 0 — %s · %s' % (c09_ev[1], c09_ev[2]))
+cand.append(('C09', 'P3', c09))
+
+# C10 (P3) 인덱스 key — 편집 표·이력 목록
+c10 = check('C10 index-based keys present', len(idx_key) >= 8)
+print('[C] C10 P3 key={index} 자리 %d — %s' % (len(idx_key), ' · '.join('%s:%d' % (s.split('/')[-1], i) for s, i, _ in idx_key)))
+cand.append(('C10', 'P3', c10))
+
+# C11 (P3) assignment-map 기회 표 — 602행 전체 렌더, 페이지네이션·가상화 0
+c11_ev = [
+    loc('assignment-map/web/src/views/Opportunities.jsx', '{filtered.map((r, i) => ('),
+    loc('assignment-map/web/src/views/Opportunities.jsx', 'out.sort((a, b) => cmp[sort.key](a, b) * sort.dir)'),
+]
+c11 = check('C11 no pagination/virtualization in Opportunities', all(EVIDENCE[-i][2] for i in range(1, 3)))
+print('[C] C11 P3 assignment-map 기회 표 전 행 렌더(602행)·페이지네이션 0·가상화 0 — %s' % c11_ev[0])
+cand.append(('C11', 'P3', c11))
+
+# C12 (P3) agent-ball 검색 필터가 0건일 때 컬럼 문구가 데이터 없음과 같은 문장
+c12_ev = [
+    loc('agent-ball/src/ui/App.tsx', 'Nothing waiting on you.'),
+    loc('agent-ball/src/ui/App.tsx', 'No agent holds a ball.'),
+    loc('agent-ball/src/ui/App.tsx', 'Every issue has an owner.'),
+]
+c12 = check('C12 agent-ball filter-zero shows data-empty copy', all(EVIDENCE[-i][2] for i in range(1, 4)))
+print('[C] C12 P3 agent-ball 검색 0건에도 컬럼이 "Nothing waiting on you" 등 데이터 없음 문구 — %s' % c12_ev[0])
+cand.append(('C12', 'P3', c12))
+
+# C13 (P3) developjik.dev 글 건수(#post-count)가 aria-live 아님
+c13_ev = [
+    loc('developjik.dev/src/pages/posts/index.astro', 'id="post-count"'),
+    loc('developjik.dev/src/pages/posts/index.astro', 'if (countEl) countEl.textContent = String(shown);'),
+]
+c13 = check('C13 post-count has no aria-live', all(EVIDENCE[-i][2] for i in range(1, 3)) and rx_count('developjik.dev/src/pages/posts/index.astro', 'aria-live') == 0)
+print('[C] C13 P3 글 필터 건수 #post-count aria-live 없음 — %s · %s' % (c13_ev[0], c13_ev[1]))
+cand.append(('C13', 'P3', c13))
+
+print('[VERDICT] 신규 후보 %d — P1 0 · P2 0 · P3 %d' % (len(cand), sum(1 for c in cand if c[1] == 'P3')))
+
+# 기보고(중복) — EP 79·108 에서 이미 보고
+print('[DUP] EP 79·108 기보고 — skelekit 검색창 재렌더 포커스·IME 끊김(EP 108 P2) ' + loc('skelekit/apps/oppboard/src/views/board.ts', "searchInput.addEventListener('input'"))
+print('[DUP] EP 79·108 기보고 — skelekit swap replaceChildren ' + loc('skelekit/apps/oppboard/src/views/board.ts', 'wrapper.replaceChildren(renderContent())'))
+print('[DUP] EP 79·108 기보고 — damon runSearch 요청 토큰 없음 ' + loc('damon-agent-core/src/ui.html', 'const r = await request("session.search", { query: q, limit: 20 });'))
+print('[DUP] EP 79·108 기보고 — damon runSearch 응답 뒤 목록 비움 ' + loc('damon-agent-core/src/ui.html', 'const list = $("sessions");', 3))
+print('[DUP] EP 79·108 기보고 — blog palette Pagefind 경쟁 ' + loc('developjik.dev/src/components/CommandPalette.astro', 'const search = await pagefind.search(q);'))
+print('[DUP] EP 79·108 기보고 — skills 검색 race·세션 검색 race (EP 79 #04/#05 범주) ' + loc('damon-agent-core/src/ui.html', 'const req = browseMode === "search"'))
+
+# 정당 — 좋은 패턴
+print('[OK] 정당 패턴:')
+print('[OK]   - assignment-map: aria-sort + 정렬 3단(오름/내림/해제)·localeCompare ko·null 마감 뒤로·필터 변경 시 cur 0 리셋')
+print('[OK]   - assignment-map: 필터 8축을 URL 해시(replaceState)로 — 히스토리 오염 0, 뒤로/앞으로 동기')
+print('[OK]   - assignment-map: 빈 상태가 관심 0건과 조건 없음을 구분 · aria-live 로 "정렬, N건" 안내')
+print('[OK]   - damon-agent-core: 세션 페이지를 LIMIT/OFFSET + seq 토큰으로 — 늦은 응답 폐기·Load more 클램프')
+print('[OK]   - damon-chat-desk: SessionList·MemoryPanel 이 검색 결과 없음과 데이터 없음 문구를 구분')
+print('[OK]   - damon-chat-desk: CommandPalette activeIndex 를 결과 길이로 클램프 · onChange 시 cursor 0')
+print('[OK]   - harness-bench: 리포트 표에 th scope="row" (유일)')
+print('[OK]   - 조사식 검색어가 RegExp 로 들어가는 자리 0 · 검색어 innerHTML 0')
+print('[OK]   - 표면 파일 .sort( %d 자리 중 원본 변이 %d · 무인자 sort() %d(문자열/숫자 키)' % (len(sort_sites), len(mut), len(bare_sort)))
+
+# 오탐(참고)
+print('[FP] 오탐/제외: notify-action-hub 정적 액션 문서 14+1 · damon features.ko.html 표 6 · spec-studio 산출물 템플릿 3 · harness-bench cli.ts 도움말')
+
+# ---------------------------------------------------------------------------
+# 10) 집계·검증
+# ---------------------------------------------------------------------------
+ev_ok = sum(1 for _, _, ok in EVIDENCE if ok)
+ev_all = len(EVIDENCE)
+ch_ok = sum(1 for _, ok in CHECKS if ok)
+print('[TOTAL] [EVIDENCE] %d/%d · [CHECK] %d/%d' % (ev_ok, ev_all, ch_ok, len(CHECKS)))
+for label, ok in CHECKS:
+    print('[CHECK] %s — %s' % ('PASS' if ok else 'FAIL', label))
+if ev_ok != ev_all or ch_ok != len(CHECKS):
+    print('[ERROR] evidence/check failure')
+    sys.exit(3)
+print('[TOTAL] files %d · surface files %d · surfaces %d · evidence %d · checks %d'
+      % (len(FILES), len(SURFACE_FILES), len(SURFACES), ev_all, len(CHECKS)))
+print('[TOTAL] candidate tags: %s' % ', '.join(CANDIDATE_TAGS))
+digest = hashlib.sha256()
+for k, v in sorted(tbl_tot.items()):
+    digest.update(('%s=%d;' % (k, v)).encode())
+digest.update(str(len(sort_sites)).encode())
+digest.update(str(len(idx_key)).encode())
+print('[TOTAL] digest %s' % digest.hexdigest())
+```
+
+## 3. 표면 인벤토리 — 46표면 39파일 17리포 17,836줄
+
+컬렉션을 렌더링하는 39파일에서 **표면 46개**를 셉니다 — 표 **16**, 그리드 **2**, 목록 **18**, 카드 **6**, 팔레트 **2**, 페이지 목록 **1**(세션 Load more), 검색 입력 **1**(전역 q)입니다. 아래 표의 파일:줄은 스크립트가 표면마다 찾은 근거 위치입니다(경로는 리포 루트 기준).
+
+| ID | 리포 | 표면 | 파일:줄 | 종류 |
+| --- | --- | --- | --- | --- |
+| O01 | `assignment-map` | 기회 표(정렬·8축 필터·다중 선택) | `web/src/views/Opportunities.jsx:665` | 표 |
+| O02 | `assignment-map` | 플랫폼 비교 표(지역 필터) | `web/src/views/Platforms.jsx:16` | 표 |
+| O03 | `assignment-map` | 백업 요약 표(정적) | `web/src/components/BackupPanel.jsx:115` | 표 |
+| O04 | `assignment-map` | 단축키 표(정적) | `web/src/components/ShortcutsHelp.jsx:41` | 표 |
+| O05 | `assignment-map` | 마감 캘린더(월/주 그리드) | `web/src/views/Calendar.jsx:145` | 그리드 |
+| O06 | `assignment-map` | 트렌드·뉴스 목록(검색 q) | `web/src/views/News.jsx:16` | 목록 |
+| O07 | `assignment-map` | 마감 임박 롤링 목록 | `web/src/components/DeadlineTicker.jsx:87` | 목록 |
+| O08 | `assignment-map` | 가이드 목록·체크리스트 | `web/src/components/GuidePane.jsx:71` | 목록 |
+| O09 | `assignment-map` | 중복 출처·이력 목록 | `web/src/components/DetailPane.jsx:208` | 목록 |
+| O10 | `assignment-map` | 헤더 전역 검색어 입력(q) | `web/src/App.jsx:85` | 검색 입력 |
+| O11 | `developjik.dev` | 글 목록 + 제목·설명·태그 필터 | `src/pages/posts/index.astro:26` | 목록 |
+| O12 | `developjik.dev` | 태그 인덱스 + 필터 | `src/pages/tags/index.astro:40` | 목록 |
+| O13 | `developjik.dev` | 커맨드 팔레트(Pagefind 결과) | `src/components/CommandPalette.astro:6` | 팔레트 |
+| O14 | `confluence-export-desktop` | 최근 실행 표(6행 캡) | `ui/src/screens/Dashboard.tsx:12` | 표 |
+| O15 | `confluence-export-desktop` | 실행 기록 표 + 작업 필터 | `ui/src/screens/RunHistory.tsx:45` | 표 |
+| O16 | `confluence-export-desktop` | 작업 카드 목록 | `ui/src/screens/Jobs.tsx:129` | 카드 |
+| O17 | `confluence-studio` | 잡별 실행 이력 표 | `src/components/JobsPanel.tsx:531` | 표 |
+| O18 | `confluence-studio` | Export 잡 목록 | `src/components/JobsPanel.tsx:606` | 카드 |
+| O19 | `damon-agent-core` | 세션 목록(서버 페이지 50·Load more) | `src/ui.html:2899` | 페이지 목록 |
+| O20 | `damon-agent-core` | 세션 검색 결과(FTS5) | `src/ui.html:5664` | 목록 |
+| O21 | `damon-agent-core` | 스킬 검색 결과(skills.search) | `src/ui.html:5121` | 목록 |
+| O22 | `damon-agent-core` | 슬래시·@ 피커 후보 목록 | `src/ui.html:4031` | 목록 |
+| O23 | `damon-agent-core` | 마크다운 렌더 표 | `src/ui.html:1573` | 표 |
+| O24 | `damon-chat-desk` | 세션 목록 + 실시간 검색 | `src/components/SessionList.tsx:112` | 목록 |
+| O25 | `damon-chat-desk` | 메모리 원장 + 검색·필터 | `src/components/MemoryPanel.tsx:213` | 목록 |
+| O26 | `damon-chat-desk` | JSON-RPC 프레임 목록 + 필터 | `src/components/Inspector.tsx:213` | 목록 |
+| O27 | `damon-chat-desk` | 도구 호출 목록(접기·펼치기) | `src/components/ToolViewer.tsx:123` | 목록 |
+| O28 | `damon-chat-desk` | 명령 팔레트 결과 | `src/components/CommandPalette.tsx:115` | 팔레트 |
+| O29 | `spec-studio` | 스펙/리서치 문서 목록 | `apps/web/src/components/DocPanel.tsx:133` | 목록 |
+| O30 | `spec-studio` | 리치 블록 표 편집기 | `apps/web/src/components/DocPanel.tsx:736` | 표 |
+| O31 | `spec-studio` | 링크 유형 집계 표 | `apps/web/src/components/GraphView.tsx:579` | 표 |
+| O32 | `spec-studio` | 근거 목록 | `apps/web/src/components/EvidencePanel.tsx:95` | 목록 |
+| O33 | `spec-studio` | 아이디어 인박스 목록 + 거르기 | `apps/web/src/components/IdeaInboxPanel.tsx:203` | 목록 |
+| O34 | `spec-studio` | 발행 기록 표 | `apps/web/src/components/PublishModal.tsx:491` | 표 |
+| O35 | `agent-lounge` | 비서 카드 목록 | `web/src/components/AgentsView.tsx:140` | 카드 |
+| O36 | `agent-ball` | 이슈 보드 4컬럼(검색·에이전트 필터) | `src/ui/App.tsx:246` | 카드 |
+| O37 | `skelekit` | 기회 카드 보드(타입 칩·검색·해시) | `apps/oppboard/src/views/board.ts:62` | 카드 |
+| O38 | `cairn` | 최근 원문 6건 목록 | `crates/cairn-server/web/app.js:803` | 목록 |
+| O39 | `cairn` | 열린 모순 목록 | `crates/cairn-server/web/app.js:1321` | 목록 |
+| O40 | `ballroom` | 태스크 보드(상태별 컬럼) | `public/index.html:207` | 카드 |
+| O41 | `notify-action-hub` | 지원 매트릭스 표 | `site/index.html:39` | 표 |
+| O42 | `agent-eye` | 토큰 청구서 표 외 3표 | `src/report/html.ts:104` | 표 |
+| O43 | `agent-eye` | 크롤 결과 표 | `src/crawl.ts:110` | 표 |
+| O44 | `harness-bench` | 드라이버·과제 매트릭스 표 3종 | `src/report.ts:187` | 표 |
+| O45 | `livesay` | Baseline 비교 표 | `src/report.ts:398` | 표 |
+| O46 | `ksponco-goldentime` | 요일×시간 히트맵(role=img) | `src/components/Heatmap.tsx:20` | 그리드 |
+
+**리포별 분포.** `assignment-map` 10(기회 표·캘린더 그리드·플랫폼 표·뉴스·티커·가이드·상세·백업·단축키·전역 검색) · `spec-studio` 6 · `damon-agent-core` 5(단일 `src/ui.html` 6,033줄 안에 세션 목록·세션 검색·스킬 검색·피커·마크다운 표가 다 들어 있음) · `damon-chat-desk` 5 · `confluence-export-desktop` 3 · `developjik.dev` 3 · `agent-eye` 2 · `cairn` 2 · `confluence-studio` 2 · 나머지 8곳(`agent-ball`·`agent-lounge`·`ballroom`·`harness-bench`·`ksponco-goldentime`·`livesay`·`notify-action-hub`·`skelekit`)이 각 1입니다. 나머지 **13개 리포**는 데이터 컬렉션 UI가 0입니다.
+
+표에서 읽히는 특징 넷. ① **가장 큰 표면은 `assignment-map` 기회 표 하나**(`Opportunities.jsx` 868줄)**이고, 46표면 중 12표면이 같은 리포·앱 안에 있습니다** — 검색어(`App.jsx`의 전역 `q`), 8축 필터, 정렬, 다중 선택, 상세 패널, 티커까지 한 표를 중심으로 돌아갑니다. ② **표 16개 중 9개는 정적 리포트·문서·요약 표**입니다 — `agent-eye` 4표(`report/html.ts` 3 + `crawl.ts` 1), `harness-bench` 3표, `livesay` 2표, `notify-action-hub` 지원 매트릭스, `assignment-map` 백업·단축키, `spec-studio` 링크 집계·발행 기록, `damon-agent-core` 마크다운 렌더러. 상호작용 표는 `assignment-map` 기회 표와 `confluence-export-desktop` 실행 기록 표 둘뿐입니다. ③ **그리드는 둘 다 "표가 아닌 표"** — `assignment-map` 캘린더는 `role="grid"`인데 행 역할이 없고(C05), `ksponco-goldentime` 히트맵은 `role="img"` + `aria-label`(O46)로 스크린리더에 그림 하나로 읽힙니다(요일×시간 168칸을 요약 문장 하나로). ④ **검색 입력은 7개 리포에 12곳** — 한 리포에 2곳 이상 있는 곳은 `developjik.dev` 3(글·태그·팔레트), `damon-agent-core` 2(세션·스킬), `damon-chat-desk` 3(세션·메모리·팔레트), `assignment-map` 1(전역), `spec-studio` 1(아이디어), `skelekit` 1, `agent-ball` 1입니다.
+
+## 4. 표 의미론 — 22표 16파일, `<thead>` 19 · `<th>` 97 · `scope` 3 · `caption` 0 · `aria-sort` 1
+
+| 리포 | 파일 | 표 | thead | th | scope | aria-sort |
+| --- | --- | --- | --- | --- | --- | --- |
+| `agent-eye` | `crawl.ts` | 1 | 1 | 4 | 0 | 0 |
+| `agent-eye` | `html.ts` | 4 | 3 | 13 | 0 | 0 |
+| `assignment-map` | `BackupPanel.jsx` | 1 | 1 | 3 | 0 | 0 |
+| `assignment-map` | `ShortcutsHelp.jsx` | 1 | 0 | 0 | 0 | 0 |
+| `assignment-map` | `Opportunities.jsx` | 1 | 1 | 2 | 0 | 1 |
+| `assignment-map` | `Platforms.jsx` | 1 | 1 | 6 | 0 | 0 |
+| `confluence-export-desktop` | `Dashboard.tsx` | 1 | 1 | 6 | 0 | 0 |
+| `confluence-export-desktop` | `RunHistory.tsx` | 1 | 1 | 9 | 0 | 0 |
+| `confluence-studio` | `JobsPanel.tsx` | 1 | 1 | 7 | 0 | 0 |
+| `damon-agent-core` | `ui.html` | 1 | 1 | 1 | 0 | 0 |
+| `harness-bench` | `report.ts` | 3 | 3 | 26 | 3 | 0 |
+| `livesay` | `report.ts` | 2 | 2 | 8 | 0 | 0 |
+| `notify-action-hub` | `index.html` | 1 | 1 | 5 | 0 | 0 |
+| `spec-studio` | `DocPanel.tsx` | 1 | 0 | 0 | 0 | 0 |
+| `spec-studio` | `GraphView.tsx` | 1 | 1 | 2 | 0 | 0 |
+| `spec-studio` | `PublishModal.tsx` | 1 | 1 | 5 | 0 | 0 |
+
+- **`<th scope>` 3 — 전부 `harness-bench` 리포트.** `harness-bench/src/report.ts:187`(드라이버 표) · `:219`(과제×드라이버 매트릭스, `scope="row"`로 과제 ID) · `:234`(상세 표) 3곳이 `<th scope="row">`를 씁니다(같은 파일 `:288`의 CSS 셀렉터 `th[scope="row"]` 1개는 별도). 나머지 15파일의 `<th>` 94개에는 `scope`가 없고, `scope="col"`은 코퍼스 전체에서 **0**입니다. 스크린리더는 `<th>`의 기본 scope 추정(첫 행이면 열)에 기대게 되고, 2열 key-value 표(아래)나 리치 표 편집기처럼 행 머리글이 섞인 표에서는 열/행이 뒤바뀌어 읽힐 수 있습니다.
+- **`<caption>` 0 · 표 `aria-label` 0.** 표 22개 중 이름을 가진 표가 하나도 없습니다. 표 바로 위 `<h2>`/제목이 문맥을 주는 경우가 대부분(`Observation bill`·`Noise & ambiguity`·`키보드 단축키`)이라 링크·버튼처럼 "이름이 꼭 필요한 컨트롤"은 아니지만, 표를 탐색하는 스크린리더 사용자에게는 "표, 6열 5행"만 들립니다.
+- **`<thead>` 없는 표 3.** ① `agent-eye/src/report/html.ts:106`의 `Noise & ambiguity` 표는 `<table><tbody>`에 `<tr><td>라벨</td><td class="num">값</td></tr>` 8행 — `<th>`가 0인 key-value 표입니다. ② `assignment-map/src/components/ShortcutsHelp.jsx:41` 단축키 표는 `<thead>`·`<th>`가 없이 `<tbody>`의 `<td class="kh-k">`(키) + 설명 `<td>` 2열입니다. 23줄짜리 단축키 표라 각 행이 `<kbd>` + 설명으로 읽히지만 머리글은 없습니다. ③ `spec-studio/.../DocPanel.tsx:736` 리치 표 편집기는 `<table className="rich-table"><tbody>`만 갖고, 머리행은 `table.header && r === 0 ? 'th' : 'td'`로 **런타임에** 정해집니다(리터럴 `<th>` 0개). 나머지 19표는 `<thead>`를 갖췄습니다.
+- **`aria-sort` 1 — `assignment-map` 기회 표뿐.** `Opportunities.jsx:680`이 정렬 중인 열에만 `aria-sort={sort && sort.key === c.id ? (sort.dir === 1 ? 'ascending' : 'descending') : undefined}`를 답니다. 정렬 가능한 열은 `COLS` 7개 중 `evidence`(nosort)를 뺀 6개(기본 숨김 wide 2 포함)이고, 열 머리글 자체가 `<button className="sort">`입니다. 정렬을 지원하는 다른 표·목록은 0곳이라 `aria-sort` 총계가 1인 것은 "빠졌다"기보다 "정렬 기능이 한 곳뿐"입니다.
+- **`role="grid"` 1 · `role="listbox"` 2 · `role="table"` 0.** `assignment-map/src/views/Calendar.jsx:145`의 캘린더가 유일한 grid입니다 — 그런데 자식이 `role="gridcell"`인 `<div>`(154)로 **직계**이고 `role="row"`가 0이며, `onKeyDown`/`Arrow` 처리도 0입니다(C05). `listbox` 2개는 `developjik.dev` 팔레트(`#palette-results`, `role="listbox"`)와 `damon-chat-desk` 팔레트(`#palette-list`, `role="listbox"`)입니다. `role="table"`·`role="rowheader"`·`role="columnheader"`는 0 — 네이티브 태그만 씁니다.
+- **표가 큰 곳은 `<th>`도 많다.** `harness-bench/report.ts` 26 · `agent-eye/report/html.ts` 13 · `confluence-export-desktop/RunHistory.tsx` 9 · `livesay/report.ts` 8 · `confluence-studio/JobsPanel.tsx` 7 · `confluence-export-desktop/Dashboard.tsx` 6 · `assignment-map/Platforms.jsx` 6 · `notify-action-hub/site/index.html` 5 · `spec-studio/PublishModal.tsx` 5 · `agent-eye/crawl.ts` 4 · `assignment-map/BackupPanel.jsx` 3 · `Opportunities.jsx` 2(소스에 리터럴 2개 — 나머지는 `cols.map()`이 렌더 시 7열로 폄) · `GraphView.tsx` 2 · `damon-agent-core/ui.html` 1(마크다운 렌더러의 `<th style=…>` 템플릿 하나가 표마다 생성).
+
+## 5. 검색 입력 12곳 — `type="search"` 7 · `type="text"` 5, 디바운스 3, IME 가드 0, 라벨 7
+
+아래 표는 검색·필터 입력 12곳을 속성으로 분류한 계약표입니다(파일:줄은 스크립트가 찾은 입력 요소의 위치).
+
+| ID | 리포 | 입력 | type | 디바운스 | 지우기 | IME 가드 | 라벨 | URL | 대상 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| S01 | `assignment-map` | `App.jsx:85` | text | — | 버튼+Esc | **없음** | aria-label | 해시(replaceState) | 전역 검색어 q — 공백 토큰 AND |
+| S02 | `developjik.dev` | `index.astro:26` | text | — | Esc | **없음** | aria-label | — | 제목·설명·태그 부분문자열 |
+| S03 | `developjik.dev` | `index.astro:40` | search | — | 네이티브 | **없음** | aria-label | — | 태그 이름 부분문자열 |
+| S04 | `developjik.dev` | `CommandPalette.astro:6` | text | 140ms | 없음 | **없음** | placeholder만 | — | Pagefind 전문 검색 결과 8개 |
+| S05 | `damon-agent-core` | `ui.html:1174` | search | 300ms | 없음(숨김) | **없음** | placeholder만 | — | session.search FTS5 결과 20개 |
+| S06 | `damon-agent-core` | `ui.html:5121` | search | 250ms | 네이티브 | **없음** | placeholder만 | — | skills.search 결과 30개 |
+| S07 | `damon-chat-desk` | `SessionList.tsx:112` | search | — | 네이티브 | **없음** | aria-label | — | 제목·메시지·툴 이름 부분문자열 |
+| S08 | `damon-chat-desk` | `MemoryPanel.tsx:213` | search | — | 네이티브 | **없음** | placeholder만 | — | 메모리 원장 토큰 AND |
+| S09 | `damon-chat-desk` | `CommandPalette.tsx:106` | text | — | 없음 | **없음** | placeholder만 | — | 명령·세션·라우트 점수순 |
+| S10 | `spec-studio` | `IdeaInboxPanel.tsx:186` | text | — | 없음 | **없음** | aria-label | — | 제목·태그 부분문자열 |
+| S11 | `skelekit` | `board.ts:133` | search | — | Esc | **없음** | aria-label | 해시(location.hash) | 제목·주최 부분문자열 |
+| S12 | `agent-ball` | `App.tsx:107` | search | — | 네이티브 | **없음** | label(sr-only) | — | 제목·#번호 부분문자열 |
+
+- **type은 절반이 반쪽.** 12곳 중 `type="search"` 7곳, `type="text"`(또는 기본) 5곳입니다. `type="search"`는 모바일 키보드에 "검색" 키를 띄우고 브라우저가 지우기 버튼(WebKit)을 붙여 주는데, `developjik.dev` 글 필터·팔레트, `assignment-map` 전역 검색, `damon-chat-desk` 팔레트, `spec-studio` 아이디어 필터가 `type="text"`/기본값이라 그 혜택이 없습니다.
+- **디바운스 3곳 — 전부 원격/비동기 질의.** `developjik.dev` 팔레트 140ms(Pagefind), `damon-agent-core` 세션 검색 300ms(`session.search`), 스킬 검색 250ms(`skills.search`). 나머지 9곳은 메모리 안 배열 필터라 0ms입니다(수십~수백 행이면 타당). EP 79가 센 "디바운스 2곳"에서 스킬 검색 하나가 늘었습니다 — 같은 `ui.html`의 `sk.searchTimer`(5121)입니다.
+- **지우기 버튼 — 네이티브 5 · Esc 2 · 버튼+Esc 1 · 없음 4.** `assignment-map`만 `q &&` 조건부 `×` 버튼(`App.jsx:88`, `aria-label="검색어 지우기"`)을 두고 Esc도 받습니다(`App.jsx:54`). `developjik.dev` 글 필터·태그 필터, `skelekit`은 Esc로 지웁니다(글 필터는 focus 중인 입력에서만). 지우기가 **없는** 4곳은 `developjik.dev` 팔레트(`type="text"`), `damon-chat-desk` 팔레트(`type="text"`), `spec-studio` 아이디어 필터(`type="text"`), 그리고 `damon-agent-core` `#search`(`type="search"`인데 CSS로 네이티브 지우기를 숨김 — C09).
+- **라벨 — 7/12에만 이름이 있다.** `aria-label` 6곳(`assignment-map` "검색", 글 "글 검색", 태그 "태그 필터", 세션 "세션 검색", 아이디어 "아이디어 거르기", skelekit "Search opportunities") + `agent-ball`의 `<label>` 안 `sr-only` "Filter issues" 1곳. placeholder만 있는 5곳은 `developjik.dev` 팔레트(`placeholder="포스트 검색… (제목 · 내용)"`), `damon #search`("search history…"), 스킬 검색("search skills.sh…"), `MemoryPanel`("메모리 검색"), `damon-chat-desk` 팔레트("명령 · 세션 · 라우트 검색")입니다. placeholder는 타이핑을 시작하면 사라지고 접근 이름의 정식 대체가 아닙니다. 두 팔레트 중 `damon-chat-desk`는 `role="combobox"` + `aria-activedescendant`(+ `aria-selected` 옵션, 116)로 정석인데, `developjik.dev` 팔레트는 `role="combobox"`·`aria-controls`·`aria-expanded`는 있지만 `aria-activedescendant`가 없어 키보드 이동이 스크린리더에 전달되지 않습니다.
+- **URL 동기화 2곳.** `assignment-map` 전역 `q`는 `writeHash`로 `history.replaceState`(lib/hash.js:31) — 히스토리를 늘리지 않고 공유 가능한 딥링크(`#q=…`)를 만듭니다. `skelekit`은 `window.location.hash = buildHash({q: …})`(board.ts:142)로 매 글자마다 해시를 씁니다 — 이 경로의 포커스·IME 단절은 EP 108 P2 기보고입니다.
+- **검색어 안전성은 깨끗하다.** 표면 파일에서 사용자 입력으로 `new RegExp(`를 만드는 자리 **0**, 검색어를 `innerHTML`에 넣는 자리 **0**입니다(`damon` 세션 검색의 하이라이트는 `esc(snippet)`를 거친 뒤 `\x01/\x02`를 `<mark>`로 바꿉니다 — `ui.html:5684`, EP 79가 센 4곳 중 하나). 검색어는 전부 `toLowerCase()` 부분문자열 또는 FTS5 질의이고, 정규식 메타문자 이스케이프 문제 자체가 없습니다.
+- **검색 대상의 결이 다르다.** `assignment-map`은 공백 토큰 AND(`tokens.every(t => r.hay.includes(t))`, `Opportunities.jsx:242`), `damon-chat-desk` 메모리·세션도 공백 토큰 `every`(lib/memory.ts:66, lib/sessions.ts:74)입니다. `developjik.dev` 글은 `title`·`desc`·`tags` 부분문자열 하나(`includes(q)`), `skelekit`은 제목·주최, `agent-ball`은 제목 또는 `#번호`, `spec-studio` 아이디어는 제목·태그입니다.
+
+## 6. IME 조합과 입력 안전성 — 가드는 `damon` 피커에만, 검색 입력엔 0/12
+
+표면 파일 39개 중 IME 조합 가드를 언급한 파일은 **하나**(`damon-agent-core/src/ui.html`)뿐입니다 — `isComposing` 2 · `compositionstart` 1 · `compositionend` 1 · `keyCode === 229` 2. 그마저도:
+
+- **피커·Enter 처리**(`ui.html:5311` `if (e.isComposing || e.keyCode === 229) return;`)와 **피커 입력 가드**(`:5347` `if (!composing) updatePicker();` · `:5350` `compositionstart` · `:5351` `compositionend`)는 정석입니다 — 한글을 조합하는 동안 Enter가 전송되지 않고 슬래시/@ 후보 목록이 자모 단위로 갱신되지 않습니다(J08, 정당).
+- 그러나 **같은 파일의 세션 검색 `#search`**(`:5662` `addEventListener("input", …)` → 300ms 뒤 `runSearch`)와 **스킬 검색**(`:5117` `q.type = "search"` → `:5120` 입력마다 250ms 타이머)은 `composing`을 보지 않습니다. 조합을 멈추지 않고 빠르게 치면 300/250ms 타이머가 조합 도중에 발화해 자모 부분 문자열로 `session.search`·`skills.search`를 보냅니다(C09). 조합이 끝나면 `input`이 한 번 더 들어와 결국 맞는 결과로 수렴하지만, 그 사이 "no matches"/"nothing found"가 번쩍입니다.
+- **`developjik.dev` 글·태그 필터는 디바운스도 없다**(C08). `posts/index.astro:108`·`tags/index.astro:110`의 `input.addEventListener('input', apply)`가 매 `input`에 `input.value.trim().toLowerCase()`를 다시 읽습니다. 한글 입력 중 브라우저는 조합마다 `input`을 발생시키므로("ㅇ" → "아" → "압" → …) 글 목록은 조건이 바뀔 때마다 "조건에 맞는 글이 없습니다"(`posts-empty`, `:65`)를 켜고 끄며 건수를 0↔n으로 흔듭니다. 데이터가 날아가거나 입력이 끊기지는 않지만(입력 요소를 다시 그리지 않음), 결과 건수·빈 상태가 조합 중에 거짓으로 보입니다.
+- **`skelekit`은 EP 108·79 P2 기보고.** 검색 `input`이 `location.hash`를 쓰고 `swap()`이 `replaceChildren(renderContent())`로 입력을 포함한 툴바를 통째로 갈아 끼워 첫 글자에서 포커스·조합이 끊깁니다(`board.ts:141`·`:336`). 이 글의 신규 후보에서 빼고 `[DUP]`로 위치만 확인했습니다.
+- **Enter 제출 쪽은 가드가 있다.** `damon-chat-desk` Composer(`isComposing`), `agent-lounge` Composer·RoomPanel(`isComposing || keyCode === 229`), `ui.html` Enter(`4456`/`5311`)가 조합 중 Enter를 무시합니다 — 이글의 표면 파일 밖(채팅 입력)이지만, 같은 코퍼스에서 검색·목록 입력에만 가드가 없는 대비를 보여 줍니다.
+
+## 7. 필터 상태와 URL 동기화 — 14표면 8리포, 다축 5 전부 AND, URL 해시 2
+
+필터·검색 입력과 필터 로직을 함께 가진 표면 중 상태를 따로 잰 **14표면(8리포)** 입니다(§10의 빈 상태 표는 기준이 달라 16표면 — 검색 결과·가져오기 목록 4곳 포함, `Platforms`·`cairn` 토픽 필터 2곳 제외).
+
+| ID | 리포 | 위치 | 필터 축 | 결합 | 초기화 | URL 동기화 |
+| --- | --- | --- | --- | --- | --- | --- |
+| F01 | `assignment-map` | `Opportunities.jsx:231` | 8 | AND | 전체 해제+초기화 | 해시 |
+| F02 | `assignment-map` | `Platforms.jsx:6` | 1 | — | 전체 chip | — |
+| F03 | `assignment-map` | `News.jsx:10` | 1 | AND | Esc | hash(q) |
+| F04 | `developjik.dev` | `index.astro:94` | 2 | AND | Esc+전체 chip | — |
+| F05 | `developjik.dev` | `index.astro:100` | 1 | — | 입력 지우기 | — |
+| F06 | `confluence-export-desktop` | `RunHistory.tsx:13` | 1 | — | 전체 작업 option | — |
+| F07 | `damon-chat-desk` | `Inspector.tsx:160` | 1 | — | 전체 chip | — |
+| F08 | `damon-chat-desk` | `Sidebar.tsx:87` | 1 | AND | 입력 지우기 | — |
+| F09 | `damon-chat-desk` | `MemoryPanel.tsx:167` | 3 | AND | 입력 지우기+전체 chip | — |
+| F10 | `damon-chat-desk` | `CommandPalette.tsx:32` | 1 | AND | 팔레트 닫기 | — |
+| F11 | `spec-studio` | `IdeaInboxPanel.tsx:70` | 1 | AND | 입력 지우기 | — |
+| F12 | `skelekit` | `board.ts:62` | 2 | AND | Esc+All chip | 해시 |
+| F13 | `agent-ball` | `App.tsx:246` | 2 | AND | 입력 지우기+all chip | — |
+| F14 | `cairn` | `app.js:221` | 1 | — | 토픽 해제 | — |
+
+- **필터는 전부 AND, OR는 0.** 다축 필터 5곳(`assignment-map` 8축, `developjik.dev` 글 2축, `damon-chat-desk` 메모리 3축, `skelekit` 2축, `agent-ball` 2축)이 모두 축별 조건을 곱합니다. `assignment-map`은 검색어까지 공백 토큰 `every`로 AND입니다(`Opportunities.jsx:242`). OR 결합이 필요한 UI 요구(예: "해커톤 또는 공모전")는 없어 오판정은 아니지만, "AI 필수 OR AI 허용" 같은 표현은 불가능합니다.
+- **패싯 카운트는 `assignment-map`만 제대로 한다.** 8축 `base(r, skip)`(`Opportunities.jsx:231`)이 자기 축을 뺀 나머지 조건으로 값별 건수를 셉니다(Datadog facet) — "AI 필수를 골랐을 때 남는 수"가 버튼에 그대로 붙습니다(`:588` `facets.policy[f.id]`). 파이프라인 카운트도 '내 진행' 축을 뺀 나머지에서 셉니다(`:283`). 나머지 필터 UI는 건수를 안 보여주거나(미표시) 보이는 목록만 좁힙니다.
+- **초기화 — 전체 해제 버튼 9곳, 입력 삭제에 기대는 곳 4곳.** `assignment-map`은 칩 줄의 "전체 해제"(`Opportunities.jsx:639`)와 도구 초기화 버튼(`:623`, 검색어·정렬까지)으로 이원화되어 있습니다. `developjik.dev` 글("전체" 칩 + Esc), `skelekit`(All 칩 + Esc), `agent-ball`(all 칩), `confluence-export-desktop`("전체 작업" option), `Inspector`("전체" 칩), `Platforms`("전체" 칩), `MemoryPanel`("전체" 칩), `cairn`(토픽 해제)이 명시 초기화를 갖습니다. `developjik.dev` 태그 필터(네이티브 ×)와 `damon-chat-desk` 세션 검색, `spec-studio` 아이디어 필터는 입력을 지워야 하고, `damon-chat-desk` 팔레트는 닫으면 초기화됩니다(`setQuery('')`, `CommandPalette.tsx:37`, `setCursor(0)` `:38`).
+- **URL 동기화는 2곳뿐, 히스토리 오염은 0.** `assignment-map`은 필터 8축 + 검색어 + 탭을 한 해시에 병합합니다 — `writeHash`가 지금 해시를 읽어 자기 키만 갱신하고(`lib/hash.js:21`), 바뀐 게 없으면 아예 쓰지 않으며(`:31`), `history.replaceState`만 씁니다(뒤로가기 기록 무오염). `hashchange` 리스너가 같은 탭 안의 해시 변경(링크 붙여넣기·뒤로/앞으로)을 상태로 되돌립니다(`App.jsx:32`·`Opportunities.jsx:213`). `skelekit`은 해시를 쓰지만 `location.hash = …` 대입이라 히스토리를 쌓고(EP 108 영역), `developjik.dev`·`damon-chat-desk`·`agent-ball`·`spec-studio`는 URL에 남기지 않아 새로고침이면 필터가 사라집니다.
+- **필터 결과에 상태가 따라오는가.** `assignment-map`은 필터가 바뀌면 행 커서를 0으로 되돌립니다(`Opportunities.jsx:495` `setCur(0)` — 페이지네이션의 "1페이지 리셋"에 해당). `damon-chat-desk` 팔레트는 질의가 바뀌면 `setCursor(0)`(`:119`), `activeIndex`를 결과 길이로 클램프합니다(`:33` `Math.min(Math.max(cursor,0), results.length-1)`, 빈 결과는 -1).
+
+## 8. 정렬 — 14자리, 원본 변이 0, `localeCompare` 8(`'ko'` 5), 무인자 `.sort()` 2, `aria-sort` 1
+
+- **정렬 호출은 14자리 / 9파일, 원본 배열 변이 0.** `Opportunities.jsx:260-262`(3) · `DeadlineTicker.jsx:26-27`(2) · `Calendar.jsx:61` · `agent-eye/crawl.ts:81-82`(2) · `damon-agent-core/ui.html:4096,4126`(2) · `cairn/app.js:224` · `confluence-export-desktop/Jobs.tsx:240` · `confluence-studio/JobsPanel.tsx:464` · `agent-ball/App.tsx:55`. 변수 `.sort(`로 시작하는 4자리(`out.sort` 3 + Calendar `list.sort`)의 수신 객체는 모두 그 자리에서 새로 만든 배열입니다 — `out = noStatus.filter(...)`(`Opportunities.jsx:246`), `out = entries.map(...)`·`scored = []`(`ui.html:4085`·`:4121`), `list`는 컴포넌트 안에서 만든 `Map`의 값 배열(`Calendar.jsx:55-61`). `state`·props·전역 캐시를 제자리 정렬하는 자리는 **0**입니다.
+- **무인자 `.sort()` 2 — 둘 다 안전역.** `agent-ball/App.tsx:55` `[...names].sort()`는 에이전트 핸들(ASCII) 사전순, `confluence-export-desktop/Jobs.tsx:240`은 요일 번호 1~7 정렬(`.slice().sort()` — 9 이상이 없어 문자열 정렬과 숫자 정렬이 같음). `localeCompare` 없이 코드유닛 정렬이라 한글 이름이 들어오면 깨지지만, 두 값 모두 한글이 아닙니다.
+- **한글 정렬은 `assignment-map` 5자리만 `'ko'`.** `localeCompare` 8자리 중 로케일을 명시한 5곳은 전부 `assignment-map`입니다 — `Opportunities.jsx:253-255`(기업명·대상/주최·유형 `localeCompare(…, 'ko')`), `Calendar.jsx:61`(날짜별 이름), `DeadlineTicker.jsx:11`(동률일 때 이름). 나머지 3곳(`Opportunities.jsx:251` 최신순 `first`·`checked`, `:258` 확인일)은 ISO 날짜 문자열 비교라 로케일이 필요 없습니다. `Intl.Collator`는 0 — 602행을 정렬할 때마다 `localeCompare`를 새로 부르는 비용은 행 수가 커지면 `Collator` 인스턴스 재사용이 낫습니다.
+- **null·undefined는 `assignment-map`이 명시적으로 다룬다.** 마감 비교자 `(a.dd === null) - (b.dd === null) || (a.dd ?? 0) - (b.dd ?? 0)`(`Opportunities.jsx:257`)로 마감 없는 행을 항상 뒤로 보내고, 기본 정렬 `ddayKey`는 `null → 1e9`, 지난 마감 → `1e6 - dd`(`:249-250`)로 상시·지난 마감이 맨 위를 차지하지 않게 합니다. 문자열 비교는 모두 `|| ''` 기본값을 둡니다(`:251`, `:254-258`). 동점은 `byDday` → 이름 `'ko'` → `openFirst` → `byLatest` 순으로 이어집니다. 반대로 `cairn/app.js:224`는 `(b.updated_at || 0) - (a.updated_at || 0)`로 null을 0(=맨 뒤)으로 보냅니다.
+- **정렬 UI는 한 곳뿐.** 열 머리글 정렬(asc → desc → 해제 3단, `clickSort`, `Opportunities.jsx:554`)과 정렬 모드 2개(`마감 임박`·`최신 등록`, `SORT_MODES`)를 갖춘 곳은 `assignment-map` 하나이고, `aria-sort`도 그 표 1곳입니다. `damon-chat-desk` 메모리는 "pending 먼저 → `updatedAt` 내림차순"(`lib/memory.ts:68-73`), 명령 팔레트는 "점수 내림차순 → 원래 순서"(`lib/commands.ts:252`), `spec-studio` 아이디어는 `[...ideas].reverse()`(최신 먼저)처럼 정렬 기준을 코드에 고정합니다.
+- **목록 순서는 "안정 정렬"에 기대고 있다.** `Opportunities`의 3개 정렬 모드와 `cmp.*`는 동률일 때 비교자가 0을 돌려주므로, 다중 열 tie-break를 명시하지 않은 열(`policy` 동률 등)은 JS `Array.prototype.sort`의 안정성(ES2019)으로 원래 데이터 순서를 유지합니다. 정렬 방향 `* sort.dir`를 곱하는 방식이라 비교자가 0이면 방향도 무관하게 0입니다.
+
+## 9. 페이지네이션·대량 렌더·key — 서버 offset 1, 클라 슬라이스 0, 602행 전체 렌더, key 107
+
+- **페이지네이션은 `damon-agent-core` 세션 목록 하나.** `LIMIT/OFFSET` 서버 페이징 + "Load more"입니다 — `SESS_PAGE = 50`(`ui.html:2818`), 전체 개수는 `limit=1` 프로브를 이분 탐색(`sessCount`, `:2832`)으로 세고, 다음 조각은 `remaining = Math.max(0, sessTotal - sessShown)` → `limit = Math.min(SESS_PAGE, remaining)` → `offset = remaining - limit`(`:2907-2910`). 응답이 오면 `if (seq !== sessSeq) return;`로 재빌드와 경쟁한 늦은 조각을 버리고(`:2911`), 실패하면 버튼을 다시 살려 재시도를 남깁니다. 클램프·경쟁 방어·재시도 버튼까지 갖춘 유일한 페이지 목록입니다(J04, 정당).
+- **클라이언트 페이지 슬라이스 0 · 가상화 0 · 표면 `IntersectionObserver` 0.** 39표면 파일 어디에도 `pageSize`/`slice(start, end)` 페이지 나눔이 없고, `react-window`·`@tanstack/virtual`·자체 가상화도 0입니다. `IntersectionObserver`는 표면 파일에 0 — 레포 전체 프로덕션 코드의 9언급은 `developjik.dev` 본문 등장 애니메이션(`BaseLayout.astro:123`, `BookStage.astro:227`) 등입니다.
+- **행 캡은 미리보기 2곳뿐.** `confluence-export-desktop/Dashboard.tsx:12` 최근 실행 지표는 완료 30건(`recentFinished = runs.filter(...).slice(0, 30)`), `:77` 표는 6행(`runs.slice(0, 6)`)입니다. `damon-agent-core` 피커 후보는 `PICKER_LIMIT = 50`(`ui.html:4031`), diff 렌더는 `DIFF_MAX_LINES = 400`(`:2009`)에서 잘라 "N more lines" 버튼을 붙입니다. 나머지 목록·표는 전부입니다.
+- **602행 전부 렌더 — `assignment-map` 기회 표(C11).** `postings.json` 249 + `events.json` 353 = **602행**을 필터 뒤 `filtered.map(...)`으로 tbody에 그대로 그립니다(`Opportunities.jsx:707`). 필터가 바뀔 때마다 602행을 다시 필터·정렬하고(`useMemo`, `:228-285`) 602개 `Row`를 조정합니다. 데이터가 602행 고정 코퍼스라 지금은 굴러가지만, "페이지당 건수" 표시도 없고 행 수가 늘면 첫 병목이 될 자리입니다. 반대로 key는 안정적입니다(`key={r.id}`, `:707`).
+- **key 107개 중 인덱스 key 11(10.3%).** 안정 key 96개(`key={r.id}`·`key={idea.id}`·`key={command.id}`·`key={job.id}`·`key={run.id}`·`key={dateStr}`·`key={frame.seq}` 등). 인덱스 key 11자리는 — `DetailPane.jsx:159,199,224`(인용·메모·이력 문장 `<p key={i}>`), `GuidePane.jsx:82,93`(요지·본문 문단), `Opportunities.jsx:848`(상세 이력 줄 — `filter(...).map((h, i) => <div key={i}>)`), `JobsPanel.tsx:263`(스케줄 시간 행 — 편집 중 삭제 가능), `ToolViewer.tsx:35`(diff 줄 `` key={`${index}-${line.kind}`} ``), `DocPanel.tsx:736`(리치 표 편집기 `<tr key={r}>`·`<Cell key={c}>` — **편집 가능한 표의 행·열 인덱스 key**), `GraphView.tsx:168`(고정 4열 그룹 `<g key={index}>`)입니다. 앞의 7곳은 읽기 전용 정적 목록이라 위험이 낮고, `JobsPanel` 시간 행과 `DocPanel` 리치 표는 사용자가 편집하는 목록이라 인덱스 key가 상태를 잘못 붙일 수 있습니다(단 리치 표는 셀 값이 controlled라 값 자체는 유지됨).
+
+## 10. 빈 상태와 접근성 — 구분 12 · 혼용 4(필터 있는 16표면), `aria-live` 5
+
+| ID | 리포 | 위치 | 구분 | 문구(앞부분) |
+| --- | --- | --- | --- | --- |
+| E01 | `assignment-map` | `Opportunities.jsx:701` | 구분 | `지금 이 조건에 걸리는 기회가 없을 뿐이다.` |
+| E02 | `assignment-map` | `News.jsx:31` | 구분 | `검색어에 걸리는 기사가 없다.` |
+| E03 | `developjik.dev` | `index.astro:66` | 구분 | `조건에 맞는 글이 없습니다` |
+| E04 | `developjik.dev` | `index.astro:47` | 구분 | `일치하는 태그가 없습니다.` |
+| E05 | `developjik.dev` | `CommandPalette.astro:115` | 구분 | `결과 없음: ` |
+| E06 | `confluence-export-desktop` | `RunHistory.tsx:40` | 혼용 | `실행 기록이 없습니다` |
+| E07 | `confluence-studio` | `JobsPanel.tsx:529` | n/a | `실행 이력이 없습니다.` |
+| E08 | `damon-agent-core` | `ui.html:5694` | 구분 | `d.textContent = "no matches";` |
+| E09 | `damon-agent-core` | `ui.html:5729` | 구분 | `nothing to import` |
+| E10 | `damon-agent-core` | `ui.html:5153` | 구분 | `no skills in the registered repos` |
+| E11 | `damon-chat-desk` | `SessionList.tsx:228` | 구분 | `결과 없음` |
+| E12 | `damon-chat-desk` | `MemoryPanel.tsx:320` | 구분 | `맞는 메모리가 없습니다` |
+| E13 | `damon-chat-desk` | `Inspector.tsx:232` | 혼용 | `아직 프레임이 없습니다` |
+| E14 | `damon-chat-desk` | `CommandPalette.tsx:128` | 구분 | `일치하는 명령이 없습니다` |
+| E15 | `spec-studio` | `IdeaInboxPanel.tsx:193` | 혼용 | `아직 아이디어가 없습니다.` |
+| E16 | `skelekit` | `board.ts:313` | 구분 | `No opportunities match your filters.` |
+| E17 | `agent-ball` | `App.tsx:148` | 혼용 | `Nothing waiting on you.` |
+| E18 | `cairn` | `app.js:1335` | n/a | `열린 모순이 없습니다` |
+| E19 | `ballroom` | `index.html:213` | n/a | `'—', 'empty'` |
+| E20 | `agent-lounge` | `AgentsView.tsx:129` | n/a | `아직 비서가 없습니다` |
+
+- **구분 12 · 혼용 4.** 필터·검색 흐름을 가진 16표면 중 12곳은 "데이터 없음"과 "조건에 맞는 것 없음"을 다른 문구로 냅니다 — `assignment-map` 기회 표는 `starredOnly && starredRows.length === 0`이면 "관심 등록된 공고가 없습니다"(`Opportunities.jsx:694`), 아니면 "지금 이 조건에 걸리는 기회가 없을 뿐이다"(`:701`)로 갈라 두고 "필터의 전체 해제 또는 초기화"로 안내합니다. `damon-chat-desk` 세션 목록은 `query.trim() ? “q” 결과 없음 : empty`(`SessionList.tsx:228`), 메모리는 "“q”에 맞는 메모리가 없습니다"(`MemoryPanel.tsx:319-320`), `skelekit`은 입력이 있을 때만 "No opportunities match your filters."(`board.ts:313`)를 띄웁니다. 혼용 4곳은 C02·C03·C04·C12입니다.
+- **`aria-live` 5언급 / 3파일.** `Opportunities.jsx:628` `aria-live="polite">{sortMsg}</div>` — "마감 임박 정렬, N건"처럼 **필터·정렬 결과 건수를** 읽어 저줍니다(검색·필터 결과를 그리는 표면 중 유일). `:647`은 일괄 선택 건수. `skelekit board.ts:101`은 통계 스트립에 `role="status"`+`aria-live="polite"`를 달았지만 값은 필터 전 `allOpps`라(C01) 바뀐 목록 수를 읽지 않습니다. `ui.html`의 2언급(`findCount`, `log`)은 찾기 바·대화 로그라 컬렉션 건수가 아닙니다. `developjik.dev` 글 필터의 `#post-count`(`posts/index.astro:17`)는 `textContent`만 바꿔요(`:104`) `aria-live`가 없습니다(C13).
+- **요약 카운트가 필터를 무시하는 2곳(C01).** `skelekit`은 `renderContent()`에서 `sections.push(renderStats(allOpps))`(`board.ts:292`) — `filterOpportunities`를 거친 목록 옆에 전체 9개 필터 전 집계를 둡니다. `agent-ball`은 컬럼을 `groups`(필터된 `filtered`로 만듦, `App.tsx:45-46`)로 그리면서 상단 4타일은 `board?.counts.human` 등 필터 전 카운트를 씁니다(`:87`). `applyFilters`는 필터 뒤 `counts`를 새로 계산해 돌려주는데(`:256-262`) 그 값을 쓰지 않습니다 — 한 줄 수정이면 됩니다.
+- **표 의미론은 C06.** `th` 97개 중 `scope` 3, `<caption>` 0, 표 `aria-label` 0, `aria-sort` 1. `role="grid"` 캘린더는 `role="row"` 없이 `gridcell`이 직계이고(C05, `Calendar.jsx:145,154`), 방향키 그리드 내비게이션·`tabindex` 로빙도 0 — 각 셀 안의 버튼(`cal-dn`)이 Tab 순서에 그대로 있어 키보드 접근은 되지만, grid 역할이 기대하는 2D 내비게이션 계약은 지키지 않습니다.
+
+## 11. 판정 — P1 0 · P2 0 · P3 13 · 정당 12 · 오탐 4 (기보고 5)
+
+| ID | 판정 | 대상 | 근거 · 요지 | 후속 |
+| --- | --- | --- | --- | --- |
+| C01 | P3 | `skelekit` board.ts:101,292 · `agent-ball` App.tsx:87 | 요약 카운트가 필터를 무시 — `renderStats(allOpps)`·`board?.counts` vs 컬럼은 필터된 목록. `applyFilters`가 계산한 `counts`를 안 씀 | 요약도 필터 결과에서 계산 |
+| C02 | P3 | `confluence-export-desktop` RunHistory.tsx:13,40-41 | 작업 필터로 0건일 때도 "실행 기록이 없습니다 / 작업을 실행하면 결과와 통계가 여기에 쌓입니다" — 데이터 없음 문구 | `jobFilter !== "all"`이면 "이 작업의 실행 기록이 없습니다"·필터 해제 |
+| C03 | P3 | `damon-chat-desk` Inspector.tsx:160,232 · lib/inspector.ts:385 | TX/RX/툴 필터 0건에도 "아직 프레임이 없습니다" + "메시지를 보내면 …" 안내 — `snapshot.frames.length > 0`인데 필터가 비운 경우 미구분 | 필터별 "이 필터에 맞는 프레임이 없습니다" + 전체로 되돌리기 |
+| C04 | P3 | `spec-studio` IdeaInboxPanel.tsx:191,197 | 아이디어가 있는데 검색 0건이면 빈 `<ul>`만 — `ideas.length === 0` 분기뿐이고 `visible.length === 0` 문구 없음 | `needle && visible.length === 0` 문구 추가 |
+| C05 | P3 | `assignment-map` Calendar.jsx:145,154 | `role="grid"`의 직계 자식이 `role="gridcell"` — `role="row"` 0, `onKeyDown`/방향키 내비 0, 로빙 tabindex 0 | `role="row"` 래퍼 + 방향키 로빙 tabindex 또는 grid 포기 |
+| C06 | P3 | 16파일 표 22개 — `harness-bench` report.ts:187,219,234 외 | `th` 97개 중 `scope` 3(하네스벤치만)·`scope="col"` 0·`<caption>` 0·표 `aria-label` 0·`aria-sort` 1 | `<th scope="col">` 기본·표 이름(`<caption class="sr-only">` 또는 `aria-label`)·정렬 가능 열 `aria-sort` |
+| C07 | P3 | `developjik.dev` CommandPalette.astro:6 · `damon-agent-core` ui.html:1174,5117 · `damon-chat-desk` MemoryPanel.tsx:213 · CommandPalette.tsx:106 | 검색 입력 12곳 중 5곳이 placeholder만으로 이름을 대신 — `aria-label`/`<label>` 없음. `developjik.dev` 팔레트는 `combobox`에 `aria-activedescendant`도 없음 | 입력마다 `aria-label` 1개 |
+| C08 | P3 | `developjik.dev` posts/index.astro:108 · tags/index.astro:110 | 글·태그 필터가 `input`마다 `apply()` — IME 조합 가드 0, 디바운스 0. 한글 조합 중 자모 단위로 건수·"조건에 맞는 글이 없습니다"가 흔들림 | 조합 중 스킵(`isComposing`) 또는 `compositionend` 뒤 적용 |
+| C09 | P3 | `damon-agent-core` ui.html:5662-5664 · :118 · :5120 | `#search`는 300ms 디바운스만·IME 가드 0, 네이티브 지우기 버튼을 CSS로 숨기고(`-webkit-search-cancel-button`) 대체 버튼·Esc 지우기 0. 스킬 검색도 조합 가드 0 | `composing` 가드 + 커스텀 clear 버튼 |
+| C10 | P3 | `spec-studio` DocPanel.tsx:736 · `confluence-studio` JobsPanel.tsx:263 · `ToolViewer.tsx:35` · `DetailPane.jsx:159,199,224` · `GuidePane.jsx:82,93` · `Opportunities.jsx:848` · `GraphView.tsx:168` | 인덱스 key 11자리(편집 표 `key={r}`·`key={c}`, 시간 행 `key={i}`, diff 줄 `${index}-…` 등) — 대부분 읽기 전용 정적 목록 | 편집 가능한 행은 id/키 부여 |
+| C11 | P3 | `assignment-map` Opportunities.jsx:707,246-262 | 기회 표 602행(공고 249+이벤트 353) 전부 렌더 — 페이지네이션 0·가상화 0. 필터·정렬마다 602행 재필터·재렌더 | 50~100행 페이지 또는 가상화, "N건 중 M–K" 표시 |
+| C12 | P3 | `agent-ball` App.tsx:148,168,194,205 | 검색·에이전트 필터로 0건이어도 컬럼 문구가 "Nothing waiting on you."·"No agent holds a ball."·"Every issue has an owner." — 데이터 없음과 같은 문장 | 필터 활성 시 "No issues match this filter." |
+| C13 | P3 | `developjik.dev` posts/index.astro:17,104 | 글 필터 건수 `#post-count`가 `aria-live` 없는 `<span>` — 화면에는 바뀌지만 스크린리더엔 조용함 | `aria-live="polite"` 한 줄(+= `Opportunities`의 `sortMsg` 대조) |
+| J01 | 정당 | `assignment-map` Opportunities.jsx:253-258,260,554,680 | 정렬 3단(오름/내림/해제)·`aria-sort`·`localeCompare 'ko'`·null 마감 뒤로·`* sort.dir` 방향 | 그대로 |
+| J02 | 정당 | `assignment-map` lib/hash.js:21,31 · App.jsx:32 · Opportunities.jsx:213 | 필터 8축+검색어를 해시에 병합(`replaceState`), `hashchange`로 왕복 동기 — 히스토리 오염 0 | 그대로 |
+| J03 | 정당 | `assignment-map` Opportunities.jsx:628,695,701 | 관심 0건 vs 조건 0건 문구 분리 · `aria-live="polite"`로 "정렬, N건" 안내 | 그대로 |
+| J04 | 정당 | `damon-agent-core` ui.html:2818,2899,2907,2911 | 세션 서버 페이지 50행 `LIMIT/OFFSET` + Load more · 남은 수 클램프 · `seq` 토큰으로 늦은 조각 폐기 | 그대로 |
+| J05 | 정당 | `damon-chat-desk` SessionList.tsx:228 · MemoryPanel.tsx:319-320 | 검색 결과 없음과 데이터 없음 문구를 구분(`query.trim() ? … : empty`) | 그대로 |
+| J06 | 정당 | `damon-chat-desk` CommandPalette.tsx:33,38,116,119 | `activeIndex`를 결과 길이로 클램프(빈 결과 -1) · 질의 변경 시 `setCursor(0)` · `aria-activedescendant` | 그대로 |
+| J07 | 정당 | `harness-bench` report.ts:187,219,234 | 리포트 표 3곳에 `<th scope="row">` — 코퍼스 유일 | 그대로 |
+| J08 | 정당 | `damon-agent-core` ui.html:5311,5347,5350 | 피커·Enter IME 조합 가드(`isComposing` 또는 `keyCode === 229`, `composing` 플래그 + `compositionstart/end` 재평가) | 검색 입력에도 복제 |
+| J09 | 정당 | `damon-chat-desk` lib/commands.ts:252 · lib/memory.ts:67-73 | 새 배열 위에서 정렬 + 안정 tie-break(점수→원래순서, pending→최신순) | 그대로 |
+| J10 | 정당 | `developjik.dev` CommandPalette.astro:115,179 | "결과 없음: q" 검색어 포함 문구 · 140ms 디바운스 | 그대로 |
+| J11 | 정당 | `assignment-map` Opportunities.jsx:707 | 602행 표에 `key={r.id}` 안정 key · 상세 이력 외 인덱스 key 0 | 그대로 |
+| J12 | 정당 | `damon-chat-desk` Inspector.tsx:213-222,162 | 필터 칩 `aria-pressed` + 칩별 프레임 카운트(전체/TX/RX/툴) | 그대로 |
+| F01 | 오탐 | `notify-action-hub` site/actions/*.html 14 · site/en/index.html | 정적 액션 문서 페이지의 표 — 컬렉션 UI 아님 | — |
+| F02 | 오탐 | `damon-agent-core` docs/features.ko.html | 정적 기능 문서의 표 6개 — 앱 UI 아님 | — |
+| F03 | 오탐 | `spec-studio` packages/core/src/outputs/html.ts · rich-block.ts · packages/publish/src/body.ts | 산출물·배포 문서 HTML 생성기 템플릿 — 앱 화면 아님 | — |
+| F04 | 오탐 | `harness-bench` src/cli.ts:242 | CLI 도움말 문자열의 `--format` 선택지(`table`·`html`·`json`) — `<table` 문자열 매치 | — |
+
+**P3 1 — 요약 카운트가 필터를 무시합니다(C01).** `skelekit`의 `renderContent()`는 `renderStats(allOpps)`를 먼저 밀어 넣고(`board.ts:292`), 그 아래 툴바와 카드 목록은 `filterOpportunities(allOpps, query)`를 씁니다(`:62`). 통계 스트립은 `role="status" aria-live="polite"`(`:101`)라 스크린리더가 **필터 전** 건수를 읽어 주고, 타입 칩으로 "Hackathon"을 고르면 목록은 3장인데 스트립은 Hackathons 4·Contests 3·Jobs 2 그대로입니다. `agent-ball`도 같습니다 — 컬럼 카운트는 `groups`(필터된 `filtered`로 `groupBoard`, `App.tsx:45-46`)인데 상단 타일 4개는 `board?.counts.human` 등(`:87`) 원본입니다. `applyFilters`가 필터 후 `counts`를 계산해 `...board`로 덮어 주는데(`:256-262`) 호출부가 `filtered.counts` 대신 `board.counts`를 읽습니다. 고치는 법 — `skelekit`은 `renderStats(filtered)`로 넘기고(단 `Nearest`·`Pinned`의 의미를 "보이는 것 기준"으로 정할 것), `agent-ball`은 `board?.counts` → `filtered?.counts`(한 단어)입니다.
+
+- [EVIDENCE] `skelekit/apps/oppboard/src/views/board.ts:101` · `:292` · `agent-ball/src/ui/App.tsx:87` · `:45` · `:246` · `:256-262`
+- [CHECK] C01 skelekit renderStats(allOpps)·agent-ball board.counts 는 필터 전 원본을 센다 — True
+
+**P3 2 — 필터 결과 0건이 "데이터 없음"으로 보이는 3곳(C02·C03·C12) + 문구가 아예 없는 1곳(C04).** ① `confluence-export-desktop` 실행 기록은 `filtered.length === 0`이면 `EmptyState`를 띄우는데 제목이 "실행 기록이 없습니다", 설명이 "작업을 실행하면 결과와 통계가 여기에 쌓입니다"(`RunHistory.tsx:40-41`)입니다. 400건이 쌓여 있어도 작업 필터에 걸리는 게 없으면 "아직 실행한 적 없는 앱"처럼 안내합니다. ② `damon-chat-desk` 인스펙터는 `rows.length === 0` 분기 하나로 "아직 프레임이 없습니다 / 메시지를 보내면 `turn.start` 요청과 `session.event` 알림이 여기에 흐릅니다"(`Inspector.tsx:232-235`)를 보여줍니다. `frameMatches`(`lib/inspector.ts:383`)는 `dir === 'tx'`·`dir === 'rx'`·`tool`이라, RX만 있는 대화에서 "TX" 칩을 누르면 **이미 대화 중인데** "아직 프레임이 없습니다"가 나옵니다. ③ `agent-ball`은 컬럼마다 고정 문구(`App.tsx:148` "Nothing waiting on you." · `:168` "No agent holds a ball." · `:194` "Nothing blocked." · `:205` "Every issue has an owner.")라 검색 "zzz"에도 "blocked 없음/모두 주인이 있다"고 단언합니다. ④ `spec-studio` 아이디어 인박스는 `ideas.length === 0`일 때만 문구를 있고(`IdeaInboxPanel.tsx:191`), 검색이 0건이면 `visible.map`이 빈 `<ul className="inbox-list">`만 남깁니다(`:197`). 고치는 법 — `rows.length === 0` 대신 `total > 0 && visible === 0` 분기를 하나 더 두고 "필터를 지우세요" 칩을 붙이는 패턴(`SessionList.tsx:228`·`Opportunities.jsx:694-703`이 이미 씁니다)이면 4곳이 한 벌로 해결됩니다.
+
+- [EVIDENCE] `confluence-export-desktop/ui/src/screens/RunHistory.tsx:13` · `:40` · `:41` · `damon-chat-desk/src/components/Inspector.tsx:160` · `:232` · `:235` · `damon-chat-desk/src/lib/inspector.ts:385` · `agent-ball/src/ui/App.tsx:148` · `:168` · `:194` · `:205` · `spec-studio/apps/web/src/components/IdeaInboxPanel.tsx:191` · `:197` · 대조 `damon-chat-desk/src/components/SessionList.tsx:228` · `assignment-map/web/src/views/Opportunities.jsx:701`
+- [CHECK] C02 RunHistory 필터 0건도 데이터 없음 문구 — True · C03 Inspector 필터 0건도 데이터 없음 문구 — True · C04 IdeaInboxPanel 검색 0건에 빈 상태 메시지 없음 — True · C12 agent-ball filter-zero shows data-empty copy — True
+
+**P3 3 — 검색 입력의 한글 조합과 지우기(C08·C09).** `damon-agent-core`는 피커에서 `composing` 플래그로 IME를 정확히 막으면서(`ui.html:5311`·`:5347`·`:5350`), 같은 파일의 세션 검색(`#search`, `:5662-5664`)과 스킬 검색(`:5117-5123`)에는 그 가드를 안 붙였습니다. `#search`는 `type="search"`의 네이티브 지우기 버튼을 `#search::-webkit-search-cancel-button { -webkit-appearance: none; }`(`:118`)으로 없앴고, 대체 `×` 버튼도 Esc 지우기도 없습니다 — 검색어를 지우려면 입력을 열어 전체 선택·백스페이스밖에 없습니다. `developjik.dev` 글·태그 필터는 `input.addEventListener('input', apply)`(`posts/index.astro:108`·`tags/index.astro:110`)뿐이라 조합 중 자모 단위로 `title.includes(q)`가 돌고, 조합 도중 "조건에 맞는 글이 없습니다"가 켜졌다 꺼집니다. 고치는 법 — 검색 입력 공용 규칙 하나: `compositionstart`→`composing=true`, `compositionend`→`false` 뒤 `apply()`, `input` 핸들러는 `if (composing) return`. 4~5줄로 12곳 중 2곳(글·태그)과 damon 2곳이 함께 해결됩니다.
+
+- [EVIDENCE] `damon-agent-core/src/ui.html:5311` · `:5347` · `:5350` · `:5662` · `:5664` · `:118` · `:5117` · `:5120` · `developjik.dev/src/pages/posts/index.astro:108` · `:65` · `developjik.dev/src/pages/tags/index.astro:110`
+- [CHECK] C08 blog posts/tags filter has no composition guard — True · C09 damon #search no IME guard, native cancel hidden — True
+
+**나머지 P3(C05·C06·C07·C10·C11·C13)은 두 무리입니다.** ① **표·그리드 의미론(C05·C06·C07)** — 표 22개에 `<caption>`·표 `aria-label`·`th scope="col"`이 0이고 `scope`는 하네스벤치 3개뿐, `aria-sort`는 assignment-map 1개입니다. 정적 리포트 표 9개는 템플릿 한 줄씩(`<th>` → `<th scope="col">`)로, 리치 표 편집기는 머리행 `th`에 `scope="col"`, 캘린더는 `role="row"` 래퍼 + 방향키 로빙 tabindex나 `role="grid"` 포기(`<table>` 대신 목록) 중 하나를 고르면 됩니다. 검색 입력 5곳은 `aria-label` 한 줄(`:1174`의 `placeholder`는 그대로 둬도 됨). ② **크기·유지보수(C10·C11·C13)** — 602행 전체 렌더(C11)는 50~100행 페이지나 가상화가 필요하고, 인덱스 key 11(C10) 중 실제 사용자가 편집하는 곳은 `DocPanel` 리치 표(`key={r}`·`key={c}`)와 `JobsPanel` 스케줄 시간 행(`key={i}`)뿐이며, `developjik.dev` `#post-count`(C13)는 `aria-live="polite"` 한 줄이면 `assignment-map`의 `sortMsg`처럼 필터 건수를 읽어 줍니다.
+
+- [EVIDENCE] `assignment-map/web/src/views/Calendar.jsx:145` · `:154` · `harness-bench/src/report.ts:187` · `spec-studio/apps/web/src/components/DocPanel.tsx:736` · `damon-chat-desk/src/components/ToolViewer.tsx:35` · `assignment-map/web/src/components/DetailPane.jsx:224` · `confluence-studio/src/components/JobsPanel.tsx:263` · `assignment-map/web/src/views/Opportunities.jsx:707` · `damon-agent-core/src/ui.html:1174` · `damon-chat-desk/src/components/MemoryPanel.tsx:213` · `developjik.dev/src/components/CommandPalette.astro:6` · `developjik.dev/src/pages/posts/index.astro:17` · `:104`
+- [CHECK] C05 Calendar grid 에 role=row 없음·방향키 없음 — True · C06 th scope 3 · caption 0 · table aria-label 0 — True · C07 placeholder-only search inputs 5 — True · C10 index-based keys present — True · C11 no pagination/virtualization in Opportunities — True · C13 post-count has no aria-live — True
+
+**기보고 중복 5(EP 79·108).** `skelekit` 검색창 재렌더 포커스·IME 단절(EP 108 P2, `board.ts:141`·`:336`), `damon-agent-core` 세션 검색 요청 토큰 없음(EP 79 P3 #04, `ui.html:5670`·`:5671`), `developjik.dev` 팔레트 Pagefind 경쟁(EP 79 P3 #05, `CommandPalette.astro:148`), `damon` 스킬 검색 경쟁(`ui.html:5144`). 이미 보고된 결함이라 신규 후보 13건에 넣지 않았고, 이번 스냅샷에서도 같은 자리에 그대로 있음을 `[DUP]`로 확인했습니다. **P1·P2가 0인 이유**는 이 횡단(데이터 컬렉션 UI)에서 "잘못된 데이터·소실·막힘" 수준의 결함을 찾지 못했기 때문입니다 — 정렬 변이는 0, 검색어 주입은 0, 필터·정렬 결과는 모두 원본 사본이고, 13건은 전부 문구·접근성·조합 UX·확장성입니다.
+
+## 12. 검증 — EVIDENCE 176/176, CHECK 13/13, 결정성 4종 동일
+
+- **자기검증**: `[EVIDENCE]` **176/176 True** · `[CAND]` **13건**(P1 0 · P2 0 · P3 13 · 정당 12 · 오탐 4 · 기보고 5) · `[CHECK]` **13/13 True** · 표면 46/46 근거 바늘 통과. CHECK는 서로 다른 경로로 같은 값을 확인한 항목입니다 — HEAD 핀 30/30, EP 109 대비 이동 2곳, 파일 2,781·content 230, 자동 41−제외 20+손 18=39파일·17리포, 표면 46=표 16+그리드 2+목록 18+카드 6+팔레트 2+페이지 목록 1+검색 입력 1, 표 22·thead 19·th 97·scope 3·caption 0·aria-sort 1, `<thead>` 없는 표 3, 검색 입력 12·type=search 7·text 5·디바운스 3·IME 가드 0·라벨 7·placeholder만 5, 필터 14표면·다축 5·URL 2, `.sort(` 14·원본 변이 0·무인자 2·localeCompare 8('ko' 5), 빈 상태 구분 12·혼용 4, key 107=안정 96+인덱스 11, C01~C13 평가지표 전부 통과.
+- **결정성**: `PYTHONHASHSEED` 0·1·42·12345로 네 번 돌린 출력이 모두 같은 sha256 **`c14042eb2f4f979646a1d65935365b4309a4491b19765e2f0e123bb26a201909`**(315줄·30,281B)입니다. 스크립트는 **923줄·59,016B**, sha256 `e6416575c77847ff3b7a9e69f78290a40ba57c82dadea466730a75ad4b972ec7`. `PINNED` 한 곳을 0으로 바꾼 사본을 돌리면 `[SCOPE] pinned repos 30 | HEAD verified 29/30` · `[ERROR] HEAD 핀 불일치 1/30`과 **exit 2**로 멈춥니다. 글의 `text` 펜스에서 스크립트를 그대로 추출해 실행한 출력도 같은 sha256입니다.
+- **로컬 검증**: `biome check .` 통과(수정 0) · `astro check` 0오류 · 로컬 `astro dev` 스모크 — 이 글 200, `/series/build-logs` `110 / 110`, OG `/og/table-list-search-filter-sort-pagination-cross-repo-audit.png` 1200×630, 태그 5종(`UI`·`UX`·`검색`·`웹 플랫폼`·`품질`) 200, `/posts` 200.
+- **한계**: 이 실측은 **정적 코드 읽기**입니다 — 브라우저에서 실제로 한글을 입력하거나 스크린리더로 표를 읽어 본 결과가 아니라, 파일 안 문자열·줄·속성·상태 전이로 확인했습니다. C08·C09의 "조합 중 자모 단위 필터"는 `input` 이벤트가 조합 중에도 발생한다는 HTML 명세와 코드 경로(`composition` 가드 부재)에 근거한 추론이고, C11의 602행 비용은 실측 시간이 아니라 코드 구조(전체 `map`)에서 나온 것입니다. `th` 97·key 107 같은 수는 **소스 리터럴** 기준이라 `cols.map()`·`options.map()`처럼 렌더 시 늘어나는 태그(예: `Opportunities.jsx`는 소스 2개가 렌더 시 7개 `<th>`)는 소스 쪽으로 셉니다. 빈 상태의 "구분/혼용"과 필터 초기화 분류는 표에 근거 줄을 적은 손 분류입니다.
+
+## 13. 다음에 할 일 — 데이터가 놓이는 자리의 공용 규칙 일곱
+
+1. **검색 입력 한 벌(4~5줄)** — `compositionstart/end` 가드 + `type="search"` 유지 + Esc·`×` 지우기 + `aria-label`. C07·C08·C09가 함께 풀립니다. `damon-agent-core` 피커가 이미 증명한 패턴을 `#search`·스킬 검색에 그대로 복제하면 됩니다.
+2. **빈 상태 두 문구** — "데이터 없음"과 "조건에 맞는 것 없음 + 필터 지우기"를 `total > 0 && visible === 0` 분기로 나눕니다. C02·C03·C04·C12 네 곳이 같은 한 벌입니다(`SessionList.tsx:228` 대조).
+3. **요약 카운트는 필터 결과에서** — `skelekit renderStats(filtered)`(1단어) · `agent-ball board?.counts` → `filtered?.counts`(1단어). C01.
+4. **표 머리글 의미는 템플릿 한 줄** — 표 22개 중 21개가 템플릿·리터럴이라 `<th>` → `<th scope="col">`, 표에 `<caption class="sr-only">`(또는 `aria-label`), 정렬 열에 `aria-sort`(이미 1곳)만 더하면 C06이 0으로 줄고, 캘린더는 `role="row"` 래퍼 + 방향키 로빙 tabindex 또는 `<table>`로 바꾸는 쪽이 더 쌉니다(C05).
+5. **큰 목록은 50~100행 페이지 또는 가상화** — 602행 `assignment-map` 기회 표(C11). `damon`의 `SESS_PAGE=50`+`seq` 토큰이 이미 정답형이고, 표에는 "N건 중 M–K" 표시가 없습니다.
+6. **편집 가능한 행만 id key** — `DocPanel` 리치 표 행에 row id, `JobsPanel` 스케줄 시간 행에 해시 key(C10). 나머지 9곳은 읽기 전용 정적 목록이라 그냥 둬도 됩니다.
+7. **필터 건수 `aria-live` 한 줄** — `developjik.dev` `#post-count`(C13). `assignment-map` `sortMsg`(`Opportunities.jsx:628`)가 참고 구현입니다.
+
+**태그.** 후보 태그 5개는 `['UI', 'UX', '검색', '웹 플랫폼', '품질']`입니다. `vercel.json` 리다이렉트 187개 소스와 `astro.config.mjs`의 태그 리다이렉트 187개 소스를 소문자·슬러그(`공백→-`) 기준으로 대조해 **충돌 0/5**를 확인했습니다(`/tags/UI`·`/tags/UX`·`/tags/검색`·`/tags/웹-플랫폼`·`/tags/품질`은 두 파일 어디에도 **소스**로 없고, `웹-플랫폼`·`품질`은 다른 옛 태그가 **향하는 목적지**로만 쓰입니다). 다섯 개 모두 기존 글 태그이고 — 이 글 전 230편 기준 사용 횟수 `UI` 8 · `UX` 6 · `검색` 2 · `웹 플랫폼` 18 · `품질` 67 — **신규 태그는 0**입니다. 링크는 시리즈 `build-logs` EP 110, 블로그 포스트 231편이 됩니다.
