@@ -1,0 +1,1540 @@
+---
+title: 'CSS 애니메이션·트랜지션·GPU 합성·리플로우 위생 횡단 실측기 — 30개 리포 transition 117선언·전이 속성 195개(페인트 130·합성 59·레이아웃 5), transition:all 1, @keyframes 42·무한 34(페인트 2·레이아웃 0), will-change 0, rAF 20·강제 리플로우 3곳, reduce에서 남는 무한 12, 판정 P3 7'
+date: '2027-01-02'
+description: '2027-01-02 03:15 KST, developjik 공개·비포크 리포 30개(EP 113 대비 HEAD 이동 1곳 — developjik.dev 25429cd→14069e2)의 기본 브랜치 HEAD SHA를 고정해 얕게 클론하고, 파일 2,785개 중 프로덕션 웹 767파일(CSS 22·HTML/Astro 62·JS/TS 683, 25리포, 스캔 풀 766)과 인라인 style 7파일을 합친 스타일시트 29장을 단일 Python 스크립트로 잽니다. CSS transition은 117선언(일반 101·reduced-motion 블록 16)이고 전이 속성 토큰 195개는 페인트 130(66.7% — border-color 39·background 38·color 30·box-shadow 14)·합성 59(30.3% — transform 36·opacity 17·filter 6)·레이아웃 5(2.6% — width 3·top 1·grid-template-rows 1)·all 1이며, 선언 101개 중 60개가 다속성입니다. transition: all은 skelekit oppboard .filter-chip 1곳, transition-property: all은 0입니다. @keyframes는 42정의/31이름/14파일/12리포로 합성 전용 38·페인트 4(agent-lounge flash·shimmer, cairn dash-flow, damon ui flashHi)·레이아웃 0이고, animation shorthand는 58선언/14파일/12리포이며 무한 사이트 34개/12파일/10리포 중 합성 32·페인트 2(agent-lounge .skeleton shimmer background-position, cairn .spoke.trace-active dash-flow stroke-dashoffset)·레이아웃 0입니다. 미사용 @keyframes 0·미정의 animation 이름 0, Tailwind animate-* 유틸리티는 16사이트(confluence-export-desktop animate-spin 11·animate-fade-in 4·animate-pulse-dot 1)입니다. will-change는 CSS 0·JS 0(30리포 전체), Web Animations API .animate(도 0이며, GPU 승격 힌트는 translate3d/translateZ 7사이트/2리포(damon aurora 3·dev BookStage 4), backdrop-filter 21사이트/9파일/8리포입니다. JS는 requestAnimationFrame 20호출/12파일/5리포(cancelAnimationFrame 10)로 게임 루프 3벌 9호출(skelekit template·oppboard·grave-dash)·board 1·3D 씬 2(damon sites·dev BookStage)·스트림 flush·뷰포트·Composer·카운터 2·게시글 스크롤 2이고, 강제 리플로우는 void offsetWidth 2(damon sites 애니메이션 재시작), autosize write-read-write 2, pointermove마다 getBoundingClientRect 3사이트(cairn 지도 팬·spec-studio 핀 드래그·damon sites 3D 호버)와 getBoundingClientRect 13사이트/9파일입니다. setInterval 틱은 6곳(Transcript 250ms·Gauge 1s·busyTick 1s·flashTitle 900ms·DeadlineTicker 3.8s·streamscope 120ms)입니다. prefers-reduced-motion 블록은 10블록/10파일/8리포로 EP 94와 같고 JS matchMedia 가드는 7사이트/5파일/3리포(EP 94 본문의 6사이트/2리포는 assignment-map DeadlineTicker 가드 누락 → 정정)이며, reduce에서 살아남는 무한 애니메이션은 12사이트/7리포입니다(블록 없는 4리포 6사이트 + 블록이 있어도 빠진 3리포 6사이트 — damon sites 1은 신규, spec-studio 2·confluence-studio 앱 3은 EP 94 기보고). 판정은 신규 후보 7건(P1 0·P2 0·P3 7)·정당 12·오탐 7·기보고 8, [EVIDENCE] 222/222·[CHECK] 30/30, PYTHONHASHSEED 4종 출력 sha256(b85c390d…) 동일, 핀 변조 사본 exit 2입니다. 후보 태그 5종은 vercel.json·astro.config.mjs 리다이렉트 187+187개(태그 163) 소스와 충돌 0/5입니다.'
+tags: ['UI', 'UX', '성능', '웹 플랫폼', '품질']
+series: 'build-logs'
+seriesPart: 114
+---
+
+# CSS 애니메이션·트랜지션·GPU 합성·리플로우 위생 횡단 실측기 — 30개 리포 transition 117선언·전이 속성 195개(페인트 130·합성 59·레이아웃 5), transition:all 1, @keyframes 42·무한 34(페인트 2·레이아웃 0), will-change 0, rAF 20·강제 리플로우 3곳, reduce에서 남는 무한 12, 판정 P3 7
+
+[스크롤·뷰포트·Sticky/Fixed 레이아웃·ResizeObserver·visualViewport 위생 횡단 실측기](/posts/scroll-viewport-sticky-fixed-resize-layout-cross-repo-audit)(EP 113)가 **화면이 스크롤을 소유하고 높이를 재는 기하 계층**을, [반응형·모바일·터치·안전 영역·모션 감소 횡단 실측기](/posts/responsive-mobile-touch-safe-area-reduced-motion-cross-repo-audit)(EP 94)가 `@media`·터치·`prefers-reduced-motion`의 **총량**을, [테마·다크모드·FOUC 방지·인쇄·시스템 환경설정(prefers-*) 위생 횡단 실측기](/posts/theme-dark-mode-fouc-print-prefers-cross-repo-audit)(EP 112)가 색·명암 계층을, [DOM 이벤트·옵저버·Web API 생명주기 위생 횡단 실측기](/posts/dom-events-observers-web-api-hygiene-cross-repo-audit)(EP 72)가 리스너의 등록과 해제를, [CSS·디자인 토큰 횡단 실측기](/posts/css-styling-design-tokens-cross-repo-audit)(EP 52)가 토큰을 쟀다면, 이번 EP 114는 **애니메이션·트랜지션 하나가 어느 렌더 단계를 깨우는가**를 잽니다 — CSS `transition`이 `transform`·`opacity`(합성)로 도는지 `color`·`background`·`border-color`·`box-shadow`(페인트)로 도는지 `width`·`top`·`grid-template-rows`(레이아웃)를 다시 계산하는지, `transition: all`이 숨어 있는지, `@keyframes` 42개가 정의한 속성과 무한 루프 34곳이 어느 단계를 계속 깨우는지, `will-change`·Web Animations API·GPU 승격 힌트가 쓰이는지, JS가 `requestAnimationFrame` 20호출과 타이머 6곳으로 무엇을 움직이고 언제 멈추는지, `getBoundingClientRect`·`void offsetWidth`·autosize가 핸들러 안에서 강제 동기 레이아웃을 얼마나 자주 부르는지, 그리고 EP 94가 센 `prefers-reduced-motion` 블록 10개가 무한 애니메이션 34곳을 실제로 몇 곳까지 끄는지입니다.
+
+이 글은 2027-01-02 03:15 KST(HEAD SHA 핀 03:14 KST)에 `developjik` 공개·비포크 리포 **30개**를 SHA로 고정해 얕게 클론(`--depth 1`)하고, 파일 **2,785개**(제외 `.git`·`node_modules`·`dist`·`build`·`target`·`coverage`) 중 프로덕션 웹 **767파일**(CSS 22 · HTML/Astro 62 · JS/TS 683, 25리포, 벤더 `hljs.min.js` 1개를 뺀 스캔 풀 766파일)과 그 안의 인라인 `<style>` 7파일을 합친 **스타일시트 29장**(CSS 22 · 인라인 7)을 정적 분석한 기록입니다. EP 113 스냅샷(2027-01-02 00:14 KST) 대비 HEAD가 움직인 리포는 **1곳** — `developjik.dev`(25429cd→14069e2, EP 113 머지) — 이고 나머지 29곳은 SHA가 그대로입니다. 클론 위치는 `/workspace/ep114_work/repos`입니다.
+
+결론부터 말하면 이렇습니다. **“전이 속성의 3분의 2(66.7%)는 여전히 페인트 속성이고, 레이아웃을 깨우는 전이는 5곳·transition: all은 1곳이며, 무한 애니메이션 34곳 중 페인트 루프는 2곳·레이아웃 루프는 0곳, will-change와 WAAPI는 30리포 전체에서 0이고, 가장 큰 새 결함은 드래그·호버 pointermove에서 매 이벤트 getBoundingClientRect를 다시 부르는 3곳과 reduce에서도 계속 도는 damon sites 3D 씬·무한 12사이트다.”** ① **transition** — 선언 **117**(일반 101/14파일/10리포 + reduced-motion 블록 16)의 속성 토큰 **195**는 **페인트 130(66.7%)·합성 59(30.3%)·레이아웃 5(2.6%)·all 1(0.5%)**입니다. 페인트 상위는 `border-color` 39 · `background` 38 · `color` 30 · `box-shadow` 14 · `background-color` 6이고, 합성은 `transform` 36 · `opacity` 17 · `filter` 6입니다. 선언 101개 중 **60개(59.4%)가 다속성**이고 `transition: all`은 `skelekit` oppboard `.filter-chip` **1곳**(`app.css:136`), `transition-property: all`은 0입니다(T01, P3). 레이아웃 속성을 전이하는 곳은 **5곳** — 진행 바 `width` 3(`confluence-studio` `.progress-fill` 0.2s · `damon-agent-core` sites `.wt-progress i` 0.45s · `ksponco-goldentime` `.hero-gauge-fill` 0.5s), `ksponco` `.skip-link` `top` 0.1s, `developjik.dev` `.mobile-menu` `grid-template-rows` — 입니다(T02, P3). 같은 진행 바라도 `developjik.dev` `#reading-progress`와 `damon-agent-core` sites `#scroll-progress`는 `transform: scaleX`라 합성으로 돕니다. ② **@keyframes와 무한 루프** — `@keyframes` **42정의/31이름/14파일/12리포**는 합성 전용 **38** · 페인트 **4**(`agent-lounge` `flash` background · `agent-lounge` `shimmer` background-position · `cairn` `dash-flow` stroke-dashoffset · `damon-agent-core` ui `flashHi` box-shadow) · 레이아웃 **0**이고, 미사용 정의 0·미정의 animation 이름 0입니다. `animation` shorthand는 **58선언**(none 제외 55)/14파일/12리포, 그중 무한(`infinite`)은 **34사이트/12파일/10리포**로 합성 **32**(transform·opacity) · 페인트 **2**(`agent-lounge` `.skeleton` `shimmer` 1.4s background-position · `cairn` `.spoke.trace-active` `dash-flow` 1.2s stroke-dashoffset) · 레이아웃 **0**입니다(T03, P3 두 곳). Tailwind `animate-*` 유틸리티는 `confluence-export-desktop` 1리포 16사이트(`animate-spin` 11 · `animate-fade-in` 4 · `animate-pulse-dot` 1)이며 키프레임 정의는 Tailwind 산출물이라 42정의와 분리했습니다(F04). ③ **will-change·WAAPI·GPU 힌트** — `will-change`는 CSS **0**·JS **0**으로 30리포 766파일 전체에 한 줄도 없고, Web Animations API `.animate(`도 **0**입니다. GPU 승격 힌트는 `translate3d`/`translateZ` **7사이트/2리포**(`damon-agent-core` sites `aurora` 3 · `developjik.dev` BookStage 정지 프레임 4), `backdrop-filter` **21사이트/9파일/8리포**입니다. ④ **JS rAF** — `requestAnimationFrame` **20호출/12파일/5리포**, `cancelAnimationFrame` 10/8파일/5리포입니다. `developjik.dev` 5(BookStage 1 · 메인 카운터 2 · 게시글 스크롤/TOC 2) · `skelekit` 10(게임 루프 `loop.ts` 3벌 × 3 + `board.ts` 1) · `damon-agent-core` sites 3D 1 · ui.html 스트림 flush 1 · `stream-reveal.js` 1 · `damon-chat-desk` viewport 1 · `agent-lounge` Composer 1입니다. 3D 씬 둘은 정반대입니다 — `developjik.dev` BookStage는 reduced-motion·모바일·WebGL 불가면 three를 아예 로드하지 않고 `IntersectionObserver` 가시성+`visibilitychange`로 rAF를 멈추며 `astro:before-swap`에서 정리하지만(J01), `damon-agent-core` sites `initScene()`은 무조건 돌고 reduce에서 `motion=0`으로 움직임만 0이 된 채 60fps `renderer.render`가 계속되며 오프스크린 정지가 없습니다(T06, P3). ⑤ **강제 리플로우** — `void offsetWidth` **2**(`damon-agent-core` sites `main.mjs:527`·`:750`, CSS 애니메이션 재시작용 의도적 패턴 — `style.animation = "none"` → `void offsetWidth` → `""`, J02·J03), autosize write-read-write **2**(ui.html `autogrow()` · `damon-chat-desk` Composer effect, 관찰), 그리고 **pointermove 핸들러 안에서 `getBoundingClientRect`를 매 이벤트 다시 읽는 3곳**(`damon-agent-core` sites 3D 호버 `pick()`+`showTip()` 2회 읽기+style/innerHTML 쓰기 · `spec-studio` CanvasStage 핀 드래그 `onMove`→`anchorAt` · `cairn` 지도 팬 `app.js:300-309`)입니다(T05, P3). 전체 `getBoundingClientRect`는 13사이트/9파일/8리포입니다. ⑥ **타이머** — 틱·애니메이션 성격의 `setInterval` 6곳: `damon-chat-desk` Transcript **250ms**(스트리밍 중에만 `setNow`, 해제 정확하지만 `SlotCard`가 memo가 아니라 `now`를 받는 전체 카드가 초당 4회 재렌더, T07 P3) · `ksponco` Gauge 1s · `damon-agent-core` busyTick 1s · flashTitle 900ms(숨은 탭만) · `assignment-map` DeadlineTicker 3.8s(reduced 가드, J09) · `streamscope` 120ms(재생). ⑦ **prefers-reduced-motion** — 블록 **10블록/10파일/8리포**로 EP 94와 같은 값이고(reduced-motion 선언 16 + animation 11 포함), 일반 모션 선언이 있는 12리포 중 4리포(`cairn`·`confluence-export-desktop`·`ksponco-goldentime`·`skelekit`)는 블록이 아예 없습니다. 무한 34사이트 중 reduce에서도 살아남는 것은 **12사이트/7리포** — 블록 없는 4리포의 6사이트 + 블록이 있어도 빠진 3리포의 6사이트(신규 `damon-agent-core` sites `.wt-stages li.active i` `pulse` 1s(T04, P3) · EP 94 기보고 `spec-studio` 2 · EP 94 기보고 `confluence-studio` 앱 3, docs 블록만 있음)입니다. JS `matchMedia` 가드는 **7사이트/5파일/3리포**(dev BookStage:107 · index:198 · damon sites main.mjs:377·390·413 · ui.html:1656 · assignment-map DeadlineTicker:43)로, EP 94 본문이 “6사이트/2리포”로 센 것에 `assignment-map` DeadlineTicker 가드가 빠져 있었습니다(같은 글의 좋은 패턴 절에는 적혀 있음 — 정정). ⑧ **판정** — 신규 후보 **7건 전부 P3**(P1 0·P2 0), 정당 12·오탐 7·기보고 8입니다.
+
+- 코드·증거: 감사 스크립트 1개(`ep114_audit.py` 1,210줄 · 80,718B, 표준 라이브러리만) · 출력 240줄 · 리포 30곳 SHA 핀 · 네트워크 요청 0
+- 함께 보기: [스크롤·뷰포트·Sticky/Fixed 레이아웃·ResizeObserver·visualViewport 위생 횡단 실측기](/posts/scroll-viewport-sticky-fixed-resize-layout-cross-repo-audit)(EP 113) · [테마·다크모드·FOUC 방지·인쇄·환경설정 위생 횡단 실측기](/posts/theme-dark-mode-fouc-print-prefers-cross-repo-audit)(EP 112) · [반응형·모바일·터치·안전 영역·모션 감소 횡단 실측기](/posts/responsive-mobile-touch-safe-area-reduced-motion-cross-repo-audit)(EP 94) · [DOM 이벤트·옵저버·Web API 생명주기 위생 횡단 실측기](/posts/dom-events-observers-web-api-hygiene-cross-repo-audit)(EP 72) · [CSS·디자인 토큰 횡단 실측기](/posts/css-styling-design-tokens-cross-repo-audit)(EP 52) · [브라우저 렌더링 파이프라인 이해하기](/posts/browser-rendering-pipeline) · [INP 최적화 실전: 느린 상호작용 잡기](/posts/web-vitals-inp-optimization)
+
+이 글을 올리면 시리즈 `build-logs`는 EP 113에서 EP 114가 되고, 블로그 포스트는 234편에서 235편이 됩니다.
+
+이 글의 순서는 ① 한눈에 — 애니메이션·합성·리플로우 위생 지표 22개 ② 수집 범위와 재현 명령 ③ Transition 117선언 — 페인트 130·합성 59·레이아웃 5 ④ transition: all 1곳과 레이아웃 속성 5곳 ⑤ @keyframes 42정의·animation 58선언 — 무한 34곳 중 페인트 2·레이아웃 0 ⑥ will-change 0·WAAPI 0·GPU 힌트와 backdrop-filter 22 ⑦ JS 애니메이션 — rAF 20호출과 3D 씬 둘의 정반대 ⑧ JS 강제 리플로우 — void offsetWidth 2·autosize 2·pointermove GBCR 3곳 ⑨ 타이머 6곳 — Transcript 250ms ⑩ prefers-reduced-motion — 블록 10/8리포, reduce에서 살아남는 무한 12사이트 ⑪ 판정 — P1 0·P2 0·P3 7·정당 12·오탐 7·기보고 8 ⑫ 검증 — EVIDENCE 222/222·CHECK 30/30·결정성 4종 ⑬ 다음에 할 일, 태그입니다.
+
+## 1. 한눈에 — 애니메이션·합성·리플로우 위생 지표 22개
+
+| 항목 | 실측값 (SHA 핀 2027-01-02 03:15 KST) |
+| --- | --- |
+| 리포 · HEAD 핀 | **30** · 일치 30/30 · EP 113 대비 이동 **1곳**(`developjik.dev` 25429cd→14069e2) |
+| 파일 (전체) | **2,785** — prod 1,993 · test 498 · content 234 · demo 43 · generated 12 · vendored 5 |
+| 프로덕션 웹 모집단 | **767파일 / 25리포**(스캔 풀 766) — CSS 22(14리포, 20,063줄·496,733B) · HTML/Astro 62(15리포) · JS/TS 683 |
+| 스타일시트 풀 | **29장** — CSS 22 + 인라인 `<style>` 7파일(`assignment-map` web/index.html · `ballroom` index.html · `confluence-studio` docs · `damon-agent-core` features.ko.html · sites index.html · ui.html · `developjik.dev` BookStage.astro) |
+| `transition` 선언 | **117** — 일반 **101**(14파일/10리포) · reduced-motion 블록 **16** · 일반 중 none류 0 |
+| 전이 속성 토큰 | **195** — **페인트 130(66.7%)** · **합성 59(30.3%)** · **레이아웃 5(2.6%)** · **all 1(0.5%)** · other 0 |
+| 전이 상위 속성 | `border-color` 39 · `background` 38 · `transform` 36 · `color` 30 · `opacity` 17 · `box-shadow` 14 · `background-color` 6 · `filter` 6 · `width` 3 · `stroke` 1 · `stroke-width` 1 · `text-decoration-color` 1 · `grid-template-rows` 1 · `top` 1 |
+| 다속성 transition | **60/101 선언(59.4%)** 이 속성 2개 이상을 한꺼번에 전이 |
+| `transition: all` | **1사이트** — `skelekit` oppboard `.filter-chip`(`app.css:136`) · `transition-property: all` **0** |
+| 레이아웃 속성 전이 | **5사이트** — `width` 3(`confluence-studio` `.progress-fill` 0.2s · `damon-agent-core` sites `.wt-progress i` 0.45s · `ksponco` `.hero-gauge-fill` 0.5s) · `top` 1(`ksponco` `.skip-link` 0.1s) · `grid-template-rows` 1(`developjik.dev` `.mobile-menu`) |
+| `@keyframes` | **42정의 / 31이름 / 14파일 / 12리포** — 합성 전용 **38** · 페인트 **4** · 레이아웃 **0** · 미사용 0 · 미정의 이름 0 |
+| `animation` shorthand | **58선언 / 14파일 / 12리포**(none 제외 55) · longhand 7 · reduce 블록 animation 선언 11 · Tailwind `animate-*` 16사이트/7파일/1리포(`animate-spin` 11·`animate-fade-in` 4·`animate-pulse-dot` 1) |
+| 무한 애니메이션 | **34사이트 / 12파일 / 10리포** — 합성 **32** · 페인트 **2**(`agent-lounge` `.skeleton` shimmer · `cairn` `.spoke.trace-active` dash-flow) · 레이아웃 **0** |
+| `will-change` | CSS **0** · JS **0** — 766파일 30리포 전체에 한 줄 없음 |
+| GPU 승격 힌트 | `translate3d`/`translateZ` **7사이트/2리포**(`damon-agent-core` sites `aurora` 3 · `developjik.dev` BookStage 4) · `backdrop-filter` **21사이트/9파일/8리포** |
+| rAF · 취소 · WAAPI | `requestAnimationFrame` **20호출/12파일/5리포** · `cancelAnimationFrame` 10/8파일/5리포 · `.animate(` **0** |
+| JS 강제 리플로우 | `void offsetWidth` **2**(`damon sites main.mjs:527·750`) · autosize write-read-write **2** · pointermove 안 `getBoundingClientRect` **3사이트/3리포** · 전체 `getBoundingClientRect` 13사이트/9파일/8리포 |
+| setInterval 틱 | **6곳** — Transcript 250ms(now state, T07) · Gauge 1s · busyTick 1s · flashTitle 900ms(숨은 탭) · DeadlineTicker 3.8s(reduced 가드) · streamscope 120ms(재생) |
+| `prefers-reduced-motion` | CSS 블록 **10블록/10파일/8리포**(EP 94와 동일) · JS `matchMedia` 가드 **7사이트/5파일/3리포**(EP 94 6사이트/2리포 정정) |
+| reduce에서 살아남는 무한 | **12사이트 / 7리포** — 무블록 4리포 6사이트(`cairn` 2·`ced` 1·`ksponco` 2·`skelekit` 1) + 블록 있는데 빠진 3리포 6사이트(`confluence-studio` 앱 3·`spec-studio` 2·`damon-agent-core` sites 1) |
+| 판정 | 신규 후보 **7** — P1 0 · **P2 0** · **P3 7** · **정당 12** · **오탐 7** · **기보고 8** · `[EVIDENCE]` **222/222** · `[CHECK]` **30/30** |
+
+표에서 먼저 읽히는 다섯 가지입니다. 첫째, **전이 속성의 3분의 2가 페인트다** — 195개 토큰 중 페인트 130(66.7%)·합성 59(30.3%)이고, `border-color`·`background`·`color`·`box-shadow` 네 속성만 121개입니다. 호버·포커스 피드백을 색으로 주는 UI 관례가 그대로 수치로 나옵니다. 둘째, **레이아웃을 깨우는 전이는 5곳뿐이고, 진행 바 셋은 `width` 대신 `transform`으로 바꿀 수 있다** — `confluence-studio` `.progress-fill`·`damon-agent-core` sites `.wt-progress i`·`ksponco` `.hero-gauge-fill`이 `width`를 전이하는데, 같은 계열의 `developjik.dev` `#reading-progress`와 `damon-agent-core` sites `#scroll-progress`는 이미 `scaleX`를 씁니다(T02). `transition: all`은 `skelekit` `.filter-chip` 한 곳뿐입니다(T01). 셋째, **@keyframes와 무한 루프는 의외로 합성 친화적이다** — 42정의 중 페인트 4·레이아웃 0, 무한 34곳 중 페인트 2·레이아웃 0입니다. 무한 페인트 2곳(`agent-lounge` `.skeleton` shimmer의 `background-position`, `cairn` `.spoke.trace-active` dash-flow의 `stroke-dashoffset`)만 1초 남짓 주기로 계속 다시 칠합니다(T03). `will-change`는 0줄입니다 — 레이어 승격 과용·누수 위험은 없지만 힌트도 없습니다. 넷째, **JS는 rAF 20호출로 절제돼 있고 새 결함은 pointermove의 rect 재측정 3곳이다** — `void offsetWidth` 2곳은 애니메이션 재시작을 위한 의도적 패턴이고(J02·J03), autosize 2곳도 통상 범위입니다. 대신 `damon-agent-core` sites 3D 호버, `spec-studio` 핀 드래그, `cairn` 지도 팬은 pointermove마다 `getBoundingClientRect`를 다시 읽어(T05) 직전 이벤트의 style 쓰기 뒤에 레이아웃을 강제로 다시 맞춥니다. 다섯째, **reduced-motion 블록은 그대로인데 무한 34곳 중 12곳이 reduce에서도 살아남는다** — `spec-studio`가 transition만 끄고 무한 2종을 남긴 것과 `confluence-studio`가 docs에만 블록을 둔 것은 EP 94가 이미 적었고, **`damon-agent-core` sites 블록이 `.wt-stages li.active i`의 `pulse` 1s를 빠뜨린 것(T04)이 이번에 새로 보입니다**.
+
+## 2. 수집 범위와 재현 명령 — 30개 SHA 핀, 파일 2,785, 스타일시트 29장, 스크립트 1개
+
+기준 시각은 **2027-01-02 03:15 KST**(SHA 핀 03:14 KST)입니다. developjik 공개·비포크 리포 30곳의 기본 브랜치(`Classy`·`confluence-studio`는 `master`, 나머지 28곳은 `main`) HEAD SHA를 `pinned-repos.txt`로 고정하고, 그 SHA로 **얕게 클론**(`--depth 1`)했습니다. 스크립트는 `repos/` 30곳만 읽고 네트워크 요청은 0입니다. `PINNED`과 체크아웃 HEAD가 하나라도 다르면 수치를 내지 않고 **종료코드 2**로 멈춥니다(`PINNED` 한 곳(`developjik.dev`)을 0으로 바꾼 사본으로 실제 `exit 2`·`[ERROR] HEAD 핀 불일치 1/30` 확인).
+
+코퍼스는 파일을 EP 113과 같은 **6범주**로 가릅니다 — `prod`(1,993) · `test`(498) · `content`(234, developjik.dev 블로그 본문 `.mdx` — EP 113 발행 뒤 234편) · `demo`(43) · `generated`(12) · `vendored`(5, Classy 벤더 JS). 이 중 프로덕션 웹 확장자(`.tsx`·`.jsx`·`.ts`·`.js`·`.mjs`·`.astro`·`.html`·`.css`) **767파일/25리포**가 모집단이고, 벤더 번들 `damon-agent-core/src/hljs.min.js` 1개를 빼 **766파일**을 스캔합니다. CSS 파일 22장(20,063줄·496,733B)에 더해 HTML/Astro 7파일의 인라인 `<style>` 블록(`assignment-map` web/index.html · `ballroom` index.html · `confluence-studio` docs/index.html · `damon-agent-core` docs/features.ko.html · sites/index.html · src/ui.html · `developjik.dev` BookStage.astro)을 합친 **스타일시트 29장**을 작은 CSS 파서로 읽어 `@keyframes` 블록 본문·`@media (prefers-reduced-motion)` 블록 범위·최상위 선언(`transition`·`animation`·longhand)을 뽑습니다. 블록 밖 일반 규칙의 선언(`TRANS main 101`)과 reduce 블록 안의 선언(16)을 나눠 세고, `transition: none`류는 속성 토큰에서 뺐습니다. JS 문자열·주석 안의 단어(`agent-eye` churn.ts `FREEZE_CSS`·`ballroom.ts` 주석)는 스타일시트 파서 밖이라 수치에서 빠집니다(F02). Tailwind `animate-*` 클래스 16사이트는 키프레임 정의가 빌드 산출물이라 42정의와 분리했습니다(F04).
+
+```bash
+# 1) 이 글의 스냅샷 — 2027-01-02 03:14 KST 기본 브랜치 HEAD SHA 30개 (ep114_audit.py의 PINNED와 같은 값)
+cat > pinned-repos.txt <<'EOF'
+Classy master eb87864ca6ac9245e21f66ce30be55574907812a
+agent-ball main 95bc496820801ec09b66890451dd5ca69dd845a2
+agent-eye main dc86884796a2bc700fdcee531bc48e3a5dd9f428
+agent-lounge main 8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f
+agent-ui-guard main 86d511f219573bf60c3946746cb930a47098bf9c
+agentleak main e6c19f5e38950470107a8584e334a4fc46bf0cc8
+assignment-map main 609e1a558dc55d83d234c875cae49968028625c1
+ballroom main a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486
+cairn main 78e3f573c6330723c73515c749b48ce56fdf8821
+confluence-export-desktop main 4b1e054d894281c0a0098aa41b4836e5b43a53cc
+confluence-studio master f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20
+damon-agent-core main 236f04186b986d283585db09288968d367953dd5
+damon-chat-desk main bbf0d746a28b3aeb8925fae174d55ff51c48997b
+developjik main 8c439ec915c5354f7540261b2882da9142626881
+developjik-bootcamp-archives main adce651737807d20fd973931be7f5a5a320e80c1
+developjik-examy-archives main 99fe03bb430bee29222ee3af284561ef5e8d2a97
+developjik.dev main 14069e2b5e9e916ad3ed2f91aa2264f8bff92a51
+harness-bench main 00d4c266b490ed4900c60e0fb61ec9e845d934de
+homebrew-tap main a12e9e9f382df2e3af51620fac792b7544095235
+ksponco-goldentime main 5232335926a7ea8f2660b00248dde7477c83ce71
+livesay main d2d3ccf2a4b350097196e2e6d6f66266467a39cd
+mcp-dual main 04d2c82d3374d8e19588130e871ff0944d3db3af
+notify-action-hub main 59c230fc39b71edbba17ea3800c38bc52fd1b87b
+plugin main 8ce937efe84e85e741d9947b37480fae8a8eda41
+plugin-tools main 824245d8aa4b634caedb933992c80880eb2647a9
+proofshot main f5bb449570780ffe76531b7006af9396404b9800
+skelekit main 97435800281597b24ca860157dd8777244178c52
+spec-studio main 6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396
+sqlite-graph-mcp main 45db35bb83edd02b7fc74304a685ffc55417d4f6
+streamscope main cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1
+EOF
+
+# 2) 각 리포를 적힌 SHA로 얕게 클론 (repos/<이름>/) — 재현은 이 매니페스트만 쓴다
+while read -r name br sha; do
+  mkdir -p "repos/$name" && git -C "repos/$name" init -q
+  git -C "repos/$name" remote add origin "https://github.com/developjik/$name.git"
+  git -C "repos/$name" fetch -q --depth 1 origin "$sha" && git -C "repos/$name" checkout -q FETCH_HEAD
+done < pinned-repos.txt
+
+# 3) 단일 Python 감사 스크립트 — 아래 코드 블록을 ep114_audit.py로 저장
+python3 ep114_audit.py > audit_out.txt    # 표준 라이브러리만, 네트워크 요청 0
+# PINNED과 체크아웃 HEAD가 하나라도 다르면 멈춘다(exit 2).
+# PYTHONHASHSEED 0·1·42·12345 로 다시 돌려 출력 sha256 이 같은지 확인한다.
+
+# (참고) 새 스냅샷을 뜰 때만 — 이 글 재현용이 아니다: 기본 브랜치 SHA를 다시 조회한다
+#   gh repo list developjik --limit 100 --json name,isPrivate,isFork,defaultBranchRef --jq '.[] | select(.isPrivate==false and .isFork==false) | [.name, .defaultBranchRef.name] | @tsv' | sort
+#   | while IFS=$'\t' read -r name br; do
+#       sha=$(git ls-remote "https://github.com/developjik/$name.git" "refs/heads/$br" | awk '{print $1}')
+#       echo "$name br $sha"
+#     done
+```
+
+아래가 이 글의 수치를 만든 단일 스크립트 `ep114_audit.py` 전체입니다(1,210줄 · 80,718B, sha256 `14fcd360c98e7f7f2d11220ae7232ea8a3262fa4ff2473c72539cd18383c111c`). 출력은 240줄 · 28,394B, sha256 `b85c390d57922b616e2c23cae6dc320a9b4eff7ee3fb5500054520bc73c94b3b`입니다.
+
+```text
+#!/usr/bin/env python3
+"""EP 114 — CSS 애니메이션·트랜지션·GPU 합성·리플로우 위생 횡단 실측기.
+
+developjik 공개·비포크 리포 30개의 기본 브랜치 HEAD SHA를 PINNED에 고정해 얕게 클론한
+repos/<이름>/ 만 읽는다(네트워크 요청 0, Python 3.12 표준 라이브러리, PYTHONHASHSEED 무관).
+실행: python3 ep114_audit.py > audit_out.txt
+
+EP 113이 스크롤·뷰포트 기하를, EP 94가 반응형·모션 감소 총량을, EP 52가 토큰을 쟀다면,
+이 글은 **애니메이션이 어느 렌더 단계를 깨우는가**를 잰다 —
+① CSS transition 선언과 전이 속성의 합성(transform·opacity·filter) vs 페인트(color·background·border-color·box-shadow)
+   vs 레이아웃(width·top·grid-template-rows) 분포, ② transition: all 1곳
+③ @keyframes 42정의/31이름과 애니메이션 사용 52선언·무한 31사이트 — 무한 루프 중 페인트 속성 2곳, 레이아웃 0
+④ will-change 0선언·WAAPI 0·GPU 승격 힌트
+⑤ rAF 20호출(게임 루프 3벌·3D 씬 2·텍스트 스트리밍·카운터·뷰포트)과 정지/정리/모션 감소 분기
+⑥ JS 강제 리플로우 — void offsetWidth 2(애니메이션 재시작), autosize 2, pointermove마다 getBoundingClientRect 3곳
+⑦ 유한/무한 애니메이션에 대한 prefers-reduced-motion 커버리지 — EP 94 수치와 대조·정정
+⑧ 판정: P1/P2/P3/정당/오탐/기보고, 모든 수치 [EVIDENCE], 후보 [CHECK].
+"""
+import collections
+import hashlib
+import json
+import re
+import sys
+from pathlib import Path
+
+sys.stdout.reconfigure(encoding='utf-8', newline='\n')
+
+ROOT = Path(__file__).resolve().parent
+REPOS = ROOT / 'repos'
+MEASURED_AT = '2027-01-02 03:15 KST'
+
+# 2027-01-02 03:14 KST, developjik 공개·비포크 리포 30개 기본 브랜치 HEAD SHA (pinned-repos.txt)
+PINNED = {
+    'Classy': ('master', 'eb87864ca6ac9245e21f66ce30be55574907812a'),
+    'agent-ball': ('main', '95bc496820801ec09b66890451dd5ca69dd845a2'),
+    'agent-eye': ('main', 'dc86884796a2bc700fdcee531bc48e3a5dd9f428'),
+    'agent-lounge': ('main', '8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f'),
+    'agent-ui-guard': ('main', '86d511f219573bf60c3946746cb930a47098bf9c'),
+    'agentleak': ('main', 'e6c19f5e38950470107a8584e334a4fc46bf0cc8'),
+    'assignment-map': ('main', '609e1a558dc55d83d234c875cae49968028625c1'),
+    'ballroom': ('main', 'a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486'),
+    'cairn': ('main', '78e3f573c6330723c73515c749b48ce56fdf8821'),
+    'confluence-export-desktop': ('main', '4b1e054d894281c0a0098aa41b4836e5b43a53cc'),
+    'confluence-studio': ('master', 'f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20'),
+    'damon-agent-core': ('main', '236f04186b986d283585db09288968d367953dd5'),
+    'damon-chat-desk': ('main', 'bbf0d746a28b3aeb8925fae174d55ff51c48997b'),
+    'developjik': ('main', '8c439ec915c5354f7540261b2882da9142626881'),
+    'developjik-bootcamp-archives': ('main', 'adce651737807d20fd973931be7f5a5a320e80c1'),
+    'developjik-examy-archives': ('main', '99fe03bb430bee29222ee3af284561ef5e8d2a97'),
+    'developjik.dev': ('main', '14069e2b5e9e916ad3ed2f91aa2264f8bff92a51'),
+    'harness-bench': ('main', '00d4c266b490ed4900c60e0fb61ec9e845d934de'),
+    'homebrew-tap': ('main', 'a12e9e9f382df2e3af51620fac792b7544095235'),
+    'ksponco-goldentime': ('main', '5232335926a7ea8f2660b00248dde7477c83ce71'),
+    'livesay': ('main', 'd2d3ccf2a4b350097196e2e6d6f66266467a39cd'),
+    'mcp-dual': ('main', '04d2c82d3374d8e19588130e871ff0944d3db3af'),
+    'notify-action-hub': ('main', '59c230fc39b71edbba17ea3800c38bc52fd1b87b'),
+    'plugin': ('main', '8ce937efe84e85e741d9947b37480fae8a8eda41'),
+    'plugin-tools': ('main', '824245d8aa4b634caedb933992c80880eb2647a9'),
+    'proofshot': ('main', 'f5bb449570780ffe76531b7006af9396404b9800'),
+    'skelekit': ('main', '97435800281597b24ca860157dd8777244178c52'),
+    'spec-studio': ('main', '6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396'),
+    'sqlite-graph-mcp': ('main', '45db35bb83edd02b7fc74304a685ffc55417d4f6'),
+    'streamscope': ('main', 'cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1'),
+}
+
+# EP 113 스냅샷(2027-01-02 00:14 KST)의 핀 — 이동한 리포를 세는 데만 쓴다
+EP113_PINNED = {
+    'Classy': ('master', 'eb87864ca6ac9245e21f66ce30be55574907812a'),
+    'agent-ball': ('main', '95bc496820801ec09b66890451dd5ca69dd845a2'),
+    'agent-eye': ('main', 'dc86884796a2bc700fdcee531bc48e3a5dd9f428'),
+    'agent-lounge': ('main', '8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f'),
+    'agent-ui-guard': ('main', '86d511f219573bf60c3946746cb930a47098bf9c'),
+    'agentleak': ('main', 'e6c19f5e38950470107a8584e334a4fc46bf0cc8'),
+    'assignment-map': ('main', '609e1a558dc55d83d234c875cae49968028625c1'),
+    'ballroom': ('main', 'a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486'),
+    'cairn': ('main', '78e3f573c6330723c73515c749b48ce56fdf8821'),
+    'confluence-export-desktop': ('main', '4b1e054d894281c0a0098aa41b4836e5b43a53cc'),
+    'confluence-studio': ('master', 'f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20'),
+    'damon-agent-core': ('main', '236f04186b986d283585db09288968d367953dd5'),
+    'damon-chat-desk': ('main', 'bbf0d746a28b3aeb8925fae174d55ff51c48997b'),
+    'developjik': ('main', '8c439ec915c5354f7540261b2882da9142626881'),
+    'developjik-bootcamp-archives': ('main', 'adce651737807d20fd973931be7f5a5a320e80c1'),
+    'developjik-examy-archives': ('main', '99fe03bb430bee29222ee3af284561ef5e8d2a97'),
+    'developjik.dev': ('main', '25429cd6f80ff0d86f32bf2b5c2b9fca260649c2'),
+    'harness-bench': ('main', '00d4c266b490ed4900c60e0fb61ec9e845d934de'),
+    'homebrew-tap': ('main', 'a12e9e9f382df2e3af51620fac792b7544095235'),
+    'ksponco-goldentime': ('main', '5232335926a7ea8f2660b00248dde7477c83ce71'),
+    'livesay': ('main', 'd2d3ccf2a4b350097196e2e6d6f66266467a39cd'),
+    'mcp-dual': ('main', '04d2c82d3374d8e19588130e871ff0944d3db3af'),
+    'notify-action-hub': ('main', '59c230fc39b71edbba17ea3800c38bc52fd1b87b'),
+    'plugin': ('main', '8ce937efe84e85e741d9947b37480fae8a8eda41'),
+    'plugin-tools': ('main', '824245d8aa4b634caedb933992c80880eb2647a9'),
+    'proofshot': ('main', 'f5bb449570780ffe76531b7006af9396404b9800'),
+    'skelekit': ('main', '97435800281597b24ca860157dd8777244178c52'),
+    'spec-studio': ('main', '6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396'),
+    'sqlite-graph-mcp': ('main', '45db35bb83edd02b7fc74304a685ffc55417d4f6'),
+    'streamscope': ('main', 'cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1'),
+}
+
+SKIP_DIRS = {'.git', 'node_modules', 'dist', 'build', 'target', 'coverage'}
+
+# 손수 작성한 파일 중 생성·번들·벤더로 나눌 것 (EP 104~113과 동일)
+VENDORED = {
+    'Classy/public/js/face-api.min.js',
+    'Classy/public/js/RTC_Multiconnection.js',
+    'Classy/public/js/RTC_Socket.js',
+    'Classy/public/js/toKorChars.js',
+    'Classy/public/js/index.js',
+}
+
+WEB_EXTS = {'.tsx', '.jsx', '.ts', '.js', '.mjs', '.astro', '.html'}
+UI_EXTS = WEB_EXTS | {'.css'}
+
+# 인터랙티브 UI 앱 14곳 (EP 112·113과 동일)
+UI_REPOS = [
+    'agent-ball', 'agent-lounge', 'assignment-map', 'ballroom', 'cairn',
+    'confluence-export-desktop', 'confluence-studio', 'damon-agent-core',
+    'damon-chat-desk', 'developjik.dev', 'ksponco-goldentime', 'skelekit',
+    'spec-studio', 'streamscope',
+]
+
+CANDIDATE_TAGS = ['UI', 'UX', '성능', '웹 플랫폼', '품질']
+
+# 속성 분류 — 어느 렌더 단계를 깨우는가
+COMPOSITOR_PROPS = {
+    'transform', 'opacity', 'translate', 'rotate', 'scale', 'filter', 'backdrop-filter', 'clip-path',
+}
+PAINT_PROPS = {
+    'background', 'background-color', 'background-position', 'color',
+    'border-color', 'border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color',
+    'border', 'border-top', 'border-right', 'border-bottom', 'border-left',
+    'box-shadow', 'text-shadow', 'fill', 'stroke', 'stroke-width', 'stroke-dashoffset',
+    'outline', 'outline-color', 'text-decoration-color', 'caret-color',
+}
+LAYOUT_PROPS = {
+    'width', 'height', 'top', 'left', 'right', 'bottom',
+    'margin', 'margin-top', 'margin-left', 'margin-right', 'margin-bottom',
+    'padding', 'padding-top', 'padding-left', 'padding-right', 'padding-bottom',
+    'max-height', 'min-height', 'max-width', 'min-width',
+    'grid-template-rows', 'grid-template-columns', 'flex', 'flex-basis', 'gap', 'row-gap', 'column-gap',
+}
+
+ANIM_KEYWORDS = {
+    'none', 'infinite', 'linear', 'ease', 'ease-in', 'ease-out', 'ease-in-out', 'ease-in',
+    'step-start', 'step-end', 'forwards', 'backwards', 'both', 'alternate', 'alternate-reverse',
+    'reverse', 'normal', 'running', 'paused', 'inherit', 'initial', 'unset',
+}
+
+
+def read(rel):
+    return (REPOS / rel).read_text(encoding='utf-8', errors='replace')
+
+
+def lines_of(rel):
+    text = read(rel)
+    return text.removesuffix('\n').split('\n') if text else []
+
+
+def git_sha(repo):
+    h = (REPOS / repo / '.git' / 'HEAD').read_text().strip()
+    if h.startswith('ref:'):
+        return (REPOS / repo / '.git' / h.split(':', 1)[1].strip()).read_text().strip()
+    return h
+
+
+def all_files():
+    out = []
+    for p in sorted(REPOS.rglob('*')):
+        if not p.is_file():
+            continue
+        rel = p.relative_to(REPOS)
+        if any(part in SKIP_DIRS for part in rel.parts):
+            continue
+        out.append(rel.as_posix())
+    return out
+
+
+def category(s):
+    if s.startswith('developjik.dev/src/content/'):
+        return 'content'
+    p = '/' + s
+    if '/tests/' in p or '/test/' in p or '/e2e/' in p or '.test.' in s or '.spec.' in s:
+        return 'test'
+    if 'fixture' in s.lower():
+        return 'test'
+    if '/demo/' in p or s.startswith('proofshot/examples/') or s.startswith('agent-eye/src/demo/'):
+        return 'demo'
+    if s.startswith('developjik/profile-3d-contrib/') or '/public/app/assets/' in p:
+        return 'generated'
+    if s in VENDORED:
+        return 'vendored'
+    if s.startswith('spec-studio/eval/'):
+        return 'test'
+    return 'prod'
+
+
+FILES = all_files()
+CAT = collections.Counter(category(f) for f in FILES)
+
+EVIDENCE = []
+CHECKS = []
+
+
+def line_of(rel, needle, nth=1):
+    hits = 0
+    for i, l in enumerate(lines_of(rel), 1):
+        if needle in l:
+            hits += 1
+            if hits == nth:
+                return i
+    return 0
+
+
+def loc(rel, needle, nth=1):
+    n = line_of(rel, needle, nth)
+    if n == 0:
+        raise AssertionError('needle not found: %s :: %r (nth=%d)' % (rel, needle, nth))
+    EVIDENCE.append((rel, needle, True))
+    return '%s:%d' % (rel, n)
+
+
+def check(label, ok):
+    CHECKS.append((label, bool(ok)))
+    return bool(ok)
+
+
+# ---------------------------------------------------------------------------
+# 1) 범위·핀 검증
+# ---------------------------------------------------------------------------
+print('[SCOPE] measured_at %s | repos %d' % (MEASURED_AT, len(PINNED)))
+verified = 0
+for name in sorted(PINNED):
+    br, sha = PINNED[name]
+    got = git_sha(name) if (REPOS / name / '.git').exists() else ''
+    if got == sha:
+        verified += 1
+print('[SCOPE] pinned repos %d | HEAD verified %d/%d' % (len(PINNED), verified, len(PINNED)))
+if verified != len(PINNED):
+    print('[ERROR] HEAD 핀 불일치 %d/%d' % (len(PINNED) - verified, len(PINNED)))
+    sys.exit(2)
+
+moved = []
+for name in sorted(PINNED):
+    if PINNED[name][1] != EP113_PINNED[name][1]:
+        moved.append('%s %s→%s' % (name, EP113_PINNED[name][1][:7], PINNED[name][1][:7]))
+print('[SCOPE] moved since EP113 %d — %s' % (len(moved), ' · '.join(moved)))
+
+print('[SCOPE] files %d — prod %d · test %d · content %d · demo %d · generated %d · vendored %d'
+      % (len(FILES), CAT['prod'], CAT['test'], CAT['content'], CAT['demo'], CAT['generated'], CAT['vendored']))
+
+# ---------------------------------------------------------------------------
+# 2) 웹 모집단과 스타일시트
+# ---------------------------------------------------------------------------
+PROD = sorted(f for f in FILES if category(f) == 'prod')
+PROD_WEB = [s for s in PROD if Path(s).suffix in WEB_EXTS]
+PROD_CSS = [s for s in PROD if Path(s).suffix == '.css']
+PROD_HTML = [s for s in PROD if Path(s).suffix in {'.html', '.astro'}]
+SCAN_POOL = sorted(set(PROD_WEB) | set(PROD_CSS))
+SCAN_POOL = [s for s in SCAN_POOL if s != 'damon-agent-core/src/hljs.min.js']
+print('[CORPUS] prod web files %d / %d repos — css %d (%d repos) · html/astro %d (%d repos) · js/ts %d · scan pool %d (hljs 벤더 1 제외)'
+      % (len(PROD_WEB) + len(PROD_CSS), len({s.split('/')[0] for s in PROD_WEB} | {s.split('/')[0] for s in PROD_CSS}),
+         len(PROD_CSS), len({s.split('/')[0] for s in PROD_CSS}),
+         len(PROD_HTML), len({s.split('/')[0] for s in PROD_HTML}),
+         len(PROD_WEB) - len(PROD_HTML), len(SCAN_POOL)))
+CSS_LINES = sum(len(lines_of(s)) for s in PROD_CSS)
+CSS_BYTES = sum(len(read(s).encode('utf-8')) for s in PROD_CSS)
+print('[CORPUS] css %d files · %d lines · %d bytes' % (len(PROD_CSS), CSS_LINES, CSS_BYTES))
+
+TEXT = {s: read(s) for s in SCAN_POOL}
+LINES = {s: TEXT[s].split('\n') for s in SCAN_POOL}
+
+
+def strip_comments(s):
+    return re.sub(r'/\*.*?\*/', lambda m: re.sub(r'[^\n]', ' ', m.group(0)), s, flags=re.S)
+
+
+def match_block_end(css, open_idx):
+    """open_idx points at '{' — return index of matching '}'."""
+    depth = 0
+    j = open_idx
+    while j < len(css):
+        if css[j] == '{':
+            depth += 1
+        elif css[j] == '}':
+            depth -= 1
+            if depth == 0:
+                return j
+        j += 1
+    return len(css) - 1
+
+
+def blank_range(css, a, b):
+    return css[:a] + re.sub(r'[^\n]', ' ', css[a:b + 1]) + css[b + 1:]
+
+
+# 스타일시트 모집단: 프로덕션 CSS 22 + 인라인 <style> 7파일
+SHEETS = []
+for f in SCAN_POOL:
+    if f.endswith('.css'):
+        SHEETS.append((f, 0, read(f)))
+    elif f.endswith(('.html', '.astro')):
+        t = read(f)
+        for m in re.finditer(r'<style[^>]*>(.*?)</style>', t, re.S):
+            off = t[:m.start(1)].count('\n')
+            SHEETS.append((f, off, m.group(1)))
+INLINE_SHEETS = sorted({f for f, off, _ in SHEETS if off > 0 or not f.endswith('.css')})
+print('[SHEETS] %d — css %d · inline <style> %d (%s)'
+      % (len(SHEETS), len(PROD_CSS), len(SHEETS) - len(PROD_CSS), ' · '.join(INLINE_SHEETS)))
+
+
+def parse_decls(css):
+    """토큰 사이 최상위 선언을 (pos, prop, value)로 뽑는다. 중괄호 안팎을 추적."""
+    out = []
+    n = len(css)
+    seg_start = 0
+    i = 0
+
+    def emit(seg, start):
+        m = re.match(r'\s*([a-zA-Z-]+)\s*:', seg)
+        if not m:
+            return
+        prop = m.group(1).lower()
+        if prop in ('from', 'to'):
+            return
+        val = ' '.join(seg[m.end():].strip().split())
+        out.append((start + m.start(1), prop, val))
+
+    while i < n:
+        ch = css[i]
+        if ch == '{':
+            seg_start = i + 1
+        elif ch in ';}':
+            seg = css[seg_start:i]
+            if seg.strip() and not seg.lstrip().startswith('@'):
+                # 세미콜론 없는 마지막 선언이 여러 줄일 수 있어 규칙 블록 내부만 본다
+                emit(seg, seg_start)
+            seg_start = i + 1
+        i += 1
+    return out
+
+
+def split_top(s):
+    parts, depth, cur = [], 0, []
+    for ch in s:
+        if ch == '(':
+            depth += 1
+        elif ch == ')':
+            depth -= 1
+        if ch == ',' and depth == 0:
+            parts.append(''.join(cur))
+            cur = []
+        else:
+            cur.append(ch)
+    parts.append(''.join(cur))
+    return [x.strip() for x in parts if x.strip()]
+
+
+def prop_category(tok):
+    if tok == 'all':
+        return 'all'
+    if tok in LAYOUT_PROPS:
+        return 'layout'
+    if tok in COMPOSITOR_PROPS:
+        return 'compositor'
+    if tok in PAINT_PROPS:
+        return 'paint'
+    return 'other'
+
+
+KEYFRAMES = []      # dict(file, line, name, props, cat)
+TRANS_MAIN = []     # dict(file, line, prop, val)
+TRANS_REDUCE = []
+ANIMS_MAIN = []     # animation shorthand (non-none) in main rules
+ANIM_OTHER_MAIN = []  # animation-* longhand in main rules
+ANIMS_REDUCE = []
+REDUCE_BLOCKS = []  # dict(file, line)
+
+for f, off, raw in SHEETS:
+    css0 = strip_comments(raw)
+    line_offset = off
+
+    def fline(pos):
+        return line_offset + css0.count('\n', 0, pos) + 1
+
+    kf_spans = []
+    for m in re.finditer(r'@(?:-webkit-)?keyframes\s+([\w-]+)\s*\{', css0):
+        open_i = m.end() - 1
+        close_i = match_block_end(css0, open_i)
+        body = css0[open_i + 1:close_i]
+        props = []
+        for pm in re.finditer(r'([a-zA-Z-]+)\s*:', body):
+            p = pm.group(1).lower()
+            if p not in ('from', 'to'):
+                props.append(p)
+        pset = sorted(set(props))
+        if set(pset) & LAYOUT_PROPS:
+            cat = 'layout'
+        elif set(pset) & PAINT_PROPS:
+            cat = 'paint'
+        else:
+            cat = 'compositor'
+        KEYFRAMES.append({'file': f, 'line': fline(m.start()), 'name': m.group(1), 'props': pset, 'cat': cat})
+        kf_spans.append((m.start(), close_i))
+
+    reduce_spans = []
+    for m in re.finditer(r'@media[^{]*prefers-reduced-motion[^{]*\{', css0):
+        open_i = m.end() - 1
+        close_i = match_block_end(css0, open_i)
+        reduce_spans.append((m.start(), close_i))
+        REDUCE_BLOCKS.append({'file': f, 'line': fline(m.start())})
+
+    css = css0
+    for a, b in sorted(kf_spans):
+        css = blank_range(css, a, b)
+    css_main = css
+    for a, b in sorted(reduce_spans):
+        css_main = blank_range(css_main, a, b)
+
+    for pos, prop, val in parse_decls(css_main):
+        if prop == 'transition' or prop.startswith('transition-'):
+            TRANS_MAIN.append({'file': f, 'line': fline(pos), 'prop': prop, 'val': val})
+        if prop == 'animation':
+            ANIMS_MAIN.append({'file': f, 'line': fline(pos), 'val': val})
+        elif prop.startswith('animation-'):
+            ANIM_OTHER_MAIN.append({'file': f, 'line': fline(pos), 'prop': prop, 'val': val})
+    for a, b in sorted(reduce_spans):
+        seg = css0[a:b + 1]
+        for pos, prop, val in parse_decls(seg):
+            if prop == 'transition' or prop.startswith('transition-'):
+                TRANS_REDUCE.append({'file': f, 'line': fline(a + pos), 'prop': prop, 'val': val})
+            if prop.startswith('animation'):
+                ANIMS_REDUCE.append({'file': f, 'line': fline(a + pos), 'prop': prop, 'val': val})
+
+KEYFRAMES.sort(key=lambda k: (k['file'], k['line']))
+TRANS_MAIN.sort(key=lambda t: (t['file'], t['line'], t['prop']))
+print('\n[STYLE] keyframes %d / %d files / %d repos · unique names %d'
+      % (len(KEYFRAMES), len({k['file'] for k in KEYFRAMES}), len({k['file'].split('/')[0] for k in KEYFRAMES}),
+         len({k['name'] for k in KEYFRAMES})))
+print('[STYLE] transition declarations %d — 일반 %d (%d files / %d repos) · reduced-motion 블록 %d'
+      % (len(TRANS_MAIN) + len(TRANS_REDUCE), len(TRANS_MAIN),
+         len({t['file'] for t in TRANS_MAIN}), len({t['file'].split('/')[0] for t in TRANS_MAIN}), len(TRANS_REDUCE)))
+print('[STYLE] animation shorthand %d (general) + longhand %d · reduced-motion 블록 animation 선언 %d'
+      % (len(ANIMS_MAIN), len(ANIM_OTHER_MAIN), len(ANIMS_REDUCE)))
+
+# ---------------------------------------------------------------------------
+# 3) transition — 속성 분류, transition: all, 레이아웃 속성
+# ---------------------------------------------------------------------------
+t_none = [t for t in TRANS_MAIN if t['val'].replace('!important', '').strip() in ('none', 'inherit', 'initial', 'unset')]
+t_prop = [t for t in TRANS_MAIN if t not in t_none]
+print('\n[TRANS] 일반 transition 선언 %d — none류 %d · 속성 전이 %d' % (len(TRANS_MAIN), len(t_none), len(t_prop)))
+
+t_cat = collections.Counter()
+t_props = collections.Counter()
+t_cat_sites = collections.defaultdict(list)
+multi_prop = 0
+for t in t_prop:
+    parts = split_top(t['val'])
+    if len(parts) > 1:
+        multi_prop += 1
+    seen = set()
+    for part in parts:
+        toks = part.split()
+        if not toks:
+            continue
+        tok = toks[0]
+        if tok.startswith('var(') or tok.startswith('--') or re.fullmatch(r'[\d.]+m?s', tok):
+            continue
+        if tok in seen:
+            continue
+        seen.add(tok)
+        t_props[tok] += 1
+        c = prop_category(tok)
+        t_cat[c] += 1
+        if c in ('all', 'layout', 'other'):
+            t_cat_sites[c].append('%s:%d (%s)' % (t['file'], t['line'], tok))
+
+t_prop_total = sum(t_cat.values())
+print('[TRANS] 전이 속성 토큰 %d — compositor %d · paint %d · layout %d · all %d · other %d'
+      % (t_prop_total, t_cat['compositor'], t_cat['paint'], t_cat['layout'], t_cat['all'], t_cat['other']))
+print('[TRANS] 상위 속성: ' + ' · '.join('%s %d' % (k, v) for k, v in t_props.most_common(12)))
+print('[TRANS] 다속성 transition 선언 %d/%d' % (multi_prop, len(t_prop)))
+print('[TRANS] transition: all 사이트 %d — %s' % (t_cat['all'], ' · '.join(sorted(t_cat_sites['all']))))
+print('[TRANS] 레이아웃 속성 전이 %d — %s' % (t_cat['layout'], ' · '.join(sorted(t_cat_sites['layout']))))
+print('[TRANS] 기타/미분류 %d — %s' % (t_cat['other'], ' · '.join(sorted(t_cat_sites['other']))))
+
+ev_all = [
+    loc('skelekit/apps/oppboard/src/app.css', '.filter-chip {'),
+    loc('skelekit/apps/oppboard/src/app.css', 'transition: all 0.1s;'),
+    loc('skelekit/apps/oppboard/src/app.css', '.filter-chip:hover {'),
+    loc('skelekit/apps/oppboard/src/app.css', '.filter-chip--active {'),
+]
+ev_layout = [
+    loc('confluence-studio/src/styles.css', '.progress-fill { height: 100%; background: var(--accent); border-radius: 3px; transition: width 0.2s; }'),
+    loc('damon-agent-core/sites/assets/css/main.css', '.wt-progress i {'),
+    loc('damon-agent-core/sites/assets/css/main.css', 'transition: width 0.45s cubic-bezier(0.3, 0.7, 0.3, 1);'),
+    loc('developjik.dev/src/styles/global.css', '.mobile-menu {'),
+    loc('developjik.dev/src/styles/global.css', 'transition: grid-template-rows var(--dur-base) var(--ease-out);'),
+    loc('ksponco-goldentime/src/index.css', '.skip-link {'),
+    loc('ksponco-goldentime/src/index.css', 'transition: top 0.1s;'),
+    loc('ksponco-goldentime/src/index.css', '.hero-gauge-fill {'),
+    loc('ksponco-goldentime/src/index.css', 'transition: width 0.5s ease;'),
+    loc('ksponco-goldentime/src/components/Gauge.tsx', 'style={{ width: `${barWidth}%` }}'),
+    loc('damon-agent-core/sites/assets/js/main.mjs', 'bar.style.width = `${((i + 1) / stages.length) * 100}%`;'),
+    loc('developjik.dev/src/components/Header.astro', '<div class="mobile-menu" id="mobile-menu" data-mobile-menu data-open="false" aria-hidden="true" inert>'),
+]
+ev_trans_samples = [
+    loc('developjik.dev/src/styles/global.css', '.btn {'),
+    loc('developjik.dev/src/styles/global.css', 'transform var(--dur-fast) var(--ease-out),'),
+    loc('developjik.dev/src/styles/global.css', 'box-shadow var(--dur-base) var(--ease-out);'),
+    loc('cairn/crates/cairn-server/web/styles.css', 'transition: transform .1s, box-shadow .15s, background .15s, border-color .15s;'),
+    loc('cairn/crates/cairn-server/web/styles.css', 'transition: stroke .15s, stroke-width .15s, filter .15s;'),
+    loc('agent-lounge/web/src/index.css', 'transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;'),
+    loc('developjik.dev/src/styles/global.css', '@media (hover: hover) and (pointer: fine) {'),
+    loc('developjik.dev/src/styles/global.css', '.card-hover:hover {'),
+]
+
+check('TRANS 117 declarations = 101 general (14 files / 10 repos) + 16 reduced-motion block; none-type 0 general',
+      len(TRANS_MAIN) == 101 and len(TRANS_REDUCE) == 16 and len(t_none) == 0
+      and len({t['file'] for t in TRANS_MAIN}) == 14 and len({t['file'].split('/')[0] for t in TRANS_MAIN}) == 10)
+check('TRANS 195 property tokens — compositor 59 (transform 36·opacity 17·filter 6) · paint 130 · layout 5 · all 1 · other 0',
+      t_prop_total == 195 and t_cat['compositor'] == 59 and t_cat['paint'] == 130
+      and t_cat['layout'] == 5 and t_cat['all'] == 1 and t_cat['other'] == 0
+      and t_props['transform'] == 36 and t_props['opacity'] == 17 and t_props['filter'] == 6)
+check('TRANS transition: all 1 site (skelekit oppboard .filter-chip) and transition-property: all 0',
+      t_cat['all'] == 1 and t_cat_sites['all'] == ['skelekit/apps/oppboard/src/app.css:136 (all)']
+      and 'transition-property: all' not in ''.join(TEXT.values()))
+check('TRANS layout transitions 5: confluence-studio width · damon sites width · dev grid-template-rows · ksponco top · ksponco width',
+      sorted(t_cat_sites['layout']) == sorted([
+          'confluence-studio/src/styles.css:279 (width)',
+          'damon-agent-core/sites/assets/css/main.css:653 (width)',
+          'developjik.dev/src/styles/global.css:840 (grid-template-rows)',
+          'ksponco-goldentime/src/index.css:81 (top)',
+          'ksponco-goldentime/src/index.css:287 (width)',
+      ]))
+check('TRANS paint-dominant: paint 130/195 (66.7%) vs compositor 59 (30.3%) — border-color 39 · background 38 · color 30 · box-shadow 14',
+      t_cat['paint'] == 130 and t_props['border-color'] == 39 and t_props['background'] == 38
+      and t_props['color'] == 30 and t_props['box-shadow'] == 14)
+check('TRANS multi-property declarations 60/101', multi_prop == 60)
+
+# ---------------------------------------------------------------------------
+# 4) @keyframes와 animation 사용 — 무한 루프·페인트·미사용/미정의
+# ---------------------------------------------------------------------------
+kf_cat = collections.Counter(k['cat'] for k in KEYFRAMES)
+print('\n[KF] 분류 — compositor-only %d · paint %d · layout %d'
+      % (kf_cat['compositor'], kf_cat['paint'], kf_cat['layout']))
+for k in KEYFRAMES:
+    if k['cat'] != 'compositor':
+        print('[KF] %-6s %s:%d @%s → %s' % (k['cat'], k['file'], k['line'], k['name'], ', '.join(k['props'])))
+
+an_used = [a for a in ANIMS_MAIN if a['val'].replace('!important', '').strip() != 'none']
+print('[ANIM] 일반 animation shorthand %d선언 / %d files / %d repos (none 제외 %d)'
+      % (len(ANIMS_MAIN), len({a['file'] for a in ANIMS_MAIN}), len({a['file'].split('/')[0] for a in ANIMS_MAIN}), len(an_used)))
+
+
+def anim_name(val):
+    for tok in val.replace('!important', '').split():
+        t = tok.strip(',')
+        if not t:
+            continue
+        if t in ANIM_KEYWORDS:
+            continue
+        if re.fullmatch(r'[\d.]+m?s', t):
+            continue
+        if t.startswith(('cubic-bezier(', 'steps(', 'linear(', 'var(')):
+            continue
+        if re.fullmatch(r'[\d.]+', t):
+            continue
+        return t
+    return ''
+
+
+INF = []
+for a in an_used:
+    name = anim_name(a['val'])
+    if 'infinite' in a['val'].split() or ' infinite' in ' ' + a['val']:
+        INF.append((a['file'], a['line'], name, a['val']))
+
+kf_map = {}
+for k in KEYFRAMES:
+    kf_map.setdefault((k['file'], k['name']), k)
+# keyframes name lookup by repo (same file first)
+repo_kf_names = collections.defaultdict(set)
+for k in KEYFRAMES:
+    repo_kf_names[k['file'].split('/')[0]].add(k['name'])
+file_kf_names = collections.defaultdict(set)
+for k in KEYFRAMES:
+    file_kf_names[k['file']].add(k['name'])
+
+
+def kf_cat_for(file, name):
+    k = kf_map.get((file, name))
+    if k:
+        return k['cat']
+    # 같은 리포의 다른 파일에 정의된 이름 (예: docs/index.html 문서 안 같은 파일뿐, 없으면 '?')
+    cands = [x for x in KEYFRAMES if x['file'].split('/')[0] == file.split('/')[0] and x['name'] == name]
+    if cands:
+        return cands[0]['cat']
+    return '?'
+
+
+inf_cat = collections.Counter()
+inf_rows = []
+for f, ln, name, val in sorted(INF):
+    c = kf_cat_for(f, name)
+    inf_cat[c] += 1
+    inf_rows.append((f, ln, name, c))
+    print('[ANIM] infinite %-10s %s:%d @%s' % (c, f, ln, name))
+print('[ANIM] 무한(infinite) 사이트 %d / %d files / %d repos — compositor %d · paint %d · layout %d'
+      % (len(INF), len({x[0] for x in INF}), len({x[0].split('/')[0] for x in INF}),
+         inf_cat['compositor'], inf_cat['paint'], inf_cat['layout']))
+
+# 미사용 키프레임 / 미정의 이름
+used_by_file = collections.defaultdict(set)
+for a in an_used:
+    n = anim_name(a['val'])
+    if n:
+        used_by_file[a['file']].add(n)
+unused_kf = []
+for k in KEYFRAMES:
+    used_same_file = k['name'] in used_by_file.get(k['file'], set())
+    used_same_repo = any(k['name'] in used_by_file[g] for g in used_by_file if g.split('/')[0] == k['file'].split('/')[0])
+    if not used_same_file and not used_same_repo:
+        unused_kf.append('%s:%d @%s' % (k['file'], k['line'], k['name']))
+undefined_names = []
+for f, names in sorted(used_by_file.items()):
+    for n in sorted(names):
+        if n not in repo_kf_names[f.split('/')[0]]:
+            undefined_names.append('%s → %s' % (f, n))
+print('[ANIM] 미사용 @keyframes %d — %s' % (len(unused_kf), ' · '.join(unused_kf) if unused_kf else '없음'))
+print('[ANIM] 미정의 animation 이름 %d — %s' % (len(undefined_names), ' · '.join(undefined_names) if undefined_names else '없음'))
+
+# Tailwind animate-* 유틸 (ced TSX)
+TW = []
+for f in SCAN_POOL:
+    if Path(f).suffix in {'.tsx', '.jsx', '.html', '.astro'}:
+        for i, l in enumerate(LINES[f], 1):
+            for m in re.finditer(r'\banimate-(spin|fade-in|pulse-dot|pulse|bounce|ping)\b', l):
+                TW.append((f, i, m.group(0)))
+tw_c = collections.Counter(x[2] for x in TW)
+print('[ANIM] Tailwind animate-* 유틸리티 %d사이트 / %d files — %s (프레임워크·커스텀 클래스)'
+      % (len(TW), len({x[0] for x in TW}), ' · '.join('%s %d' % (k, v) for k, v in sorted(tw_c.items()))))
+
+ev_kf = [
+    loc('agent-lounge/web/src/index.css', 'animation: shimmer 1.4s ease-in-out infinite;'),
+    loc('agent-lounge/web/src/index.css', '@keyframes shimmer {'),
+    loc('agent-lounge/web/src/index.css', '@keyframes flash {'),
+    loc('cairn/crates/cairn-server/web/styles.css', '.spoke.trace-active { stroke: var(--accent); stroke-width: 3; opacity: 1; stroke-dasharray: 7 5; animation: dash-flow 1.2s linear infinite; }'),
+    loc('cairn/crates/cairn-server/web/styles.css', '@keyframes dash-flow { to { stroke-dashoffset: -24; } }'),
+    loc('cairn/crates/cairn-server/web/styles.css', '.step.running .step-state { color: var(--accent); animation: spin 1s linear infinite; }'),
+    loc('damon-agent-core/src/ui.html', '.msg.flash, .thought.flash, .toolcard.flash { animation: flashHi 1.9s ease-out; }'),
+    loc('damon-agent-core/src/ui.html', '@keyframes flashHi { 0%, 55% { box-shadow: 0 0 0 2px var(--accent), 0 8px 32px rgba(0,0,0,.45); } }'),
+    loc('damon-agent-core/sites/assets/css/main.css', 'animation: aurora 46s ease-in-out infinite alternate;'),
+    loc('damon-agent-core/sites/assets/css/main.css', '@keyframes aurora {'),
+    loc('damon-agent-core/sites/assets/css/main.css', 'animation: marquee 44s linear infinite;'),
+    loc('damon-agent-core/sites/assets/css/main.css', '.marquee:hover .marquee-track { animation-play-state: paused; }'),
+    loc('developjik.dev/src/styles/global.css', 'animation: pulse-ring 2.4s var(--ease-out) infinite;'),
+    loc('developjik.dev/src/styles/global.css', '::view-transition-old(root) {'),
+    loc('developjik.dev/src/styles/global.css', 'animation: vt-out 140ms var(--ease-out) both;'),
+    loc('developjik.dev/src/styles/global.css', '@keyframes pulse-ring {'),
+    loc('damon-chat-desk/src/styles.css', '.pulse {'),
+    loc('damon-chat-desk/src/styles.css', 'animation: pulse 1.4s ease-in-out infinite;'),
+    loc('damon-chat-desk/src/styles.css', '@keyframes pulse {'),
+    loc('damon-chat-desk/src/styles.css', 'animation: wire-pulse 1.4s ease-in-out infinite;'),
+    loc('confluence-export-desktop/ui/src/styles/global.css', '@keyframes pulse-dot {'),
+    loc('confluence-export-desktop/ui/src/styles/global.css', 'animation: pulse-dot 1.4s ease-in-out infinite;'),
+    loc('skelekit/apps/grave-dash/src/theme.css', 'animation: gd-pulse 2s ease-in-out infinite;'),
+    loc('ksponco-goldentime/src/index.css', '.hero-loading .skeleton-line {'),
+    loc('ksponco-goldentime/src/index.css', 'animation: pulse 1.2s ease-in-out infinite;'),
+    loc('spec-studio/apps/web/src/styles.css', 'animation: daemon-pulse 1s ease-in-out infinite;'),
+    loc('spec-studio/apps/web/src/styles.css', 'animation: boot-spin 0.8s linear infinite;'),
+    loc('agent-ball/src/ui/styles.css', '@keyframes slide {'),
+    loc('agent-ball/src/ui/styles.css', 'animation: slide 170ms cubic-bezier(0.22, 1, 0.36, 1);'),
+    loc('assignment-map/web/src/styles.css', '@keyframes dl-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }'),
+    loc('confluence-studio/src/styles.css', '.spin { animation: spin 0.9s linear infinite; }'),
+    loc('confluence-studio/docs/index.html', '.bar i,.caret,.dots i{animation:none}'),
+]
+print('[TAILWIND] animate-spin %d · animate-fade-in %d · animate-pulse-dot %d'
+      % (tw_c['animate-spin'], tw_c['animate-fade-in'], tw_c['animate-pulse-dot']))
+
+check('KF 42 definitions / 14 files / 12 repos / 31 unique names — compositor-only 38 · paint 4 · layout 0',
+      len(KEYFRAMES) == 42 and len({k['file'] for k in KEYFRAMES}) == 14 and len({k['file'].split('/')[0] for k in KEYFRAMES}) == 12
+      and len({k['name'] for k in KEYFRAMES}) == 31
+      and kf_cat['compositor'] == 38 and kf_cat['paint'] == 4 and kf_cat['layout'] == 0)
+check('KF paint 4 = agent-lounge flash(background) · agent-lounge shimmer(background-position) · cairn dash-flow(stroke-dashoffset) · damon ui flashHi(box-shadow)',
+      kf_cat['paint'] == 4 and { (k['file'], k['name']) for k in KEYFRAMES if k['cat'] == 'paint' } == {
+          ('agent-lounge/web/src/index.css', 'flash'), ('agent-lounge/web/src/index.css', 'shimmer'),
+          ('cairn/crates/cairn-server/web/styles.css', 'dash-flow'), ('damon-agent-core/src/ui.html', 'flashHi')})
+check('ANIM general shorthand 58 declarations / 14 files / 12 repos (none 제외 55); infinite 34 sites / 12 files / 10 repos — compositor 32 · paint 2 · layout 0',
+      len(ANIMS_MAIN) == 58 and len({a['file'] for a in ANIMS_MAIN}) == 14 and len({a['file'].split('/')[0] for a in ANIMS_MAIN}) == 12
+      and len(an_used) == 55 and len(INF) == 34 and len({x[0] for x in INF}) == 12 and len({x[0].split('/')[0] for x in INF}) == 10
+      and inf_cat['compositor'] == 32 and inf_cat['paint'] == 2 and inf_cat['layout'] == 0)
+check('ANIM infinite paint 2 = agent-lounge shimmer(background-position) · cairn dash-flow(stroke-dashoffset)',
+      {(f, n) for f, ln, n, c in inf_rows if c == 'paint'} == {
+          ('agent-lounge/web/src/index.css', 'shimmer'), ('cairn/crates/cairn-server/web/styles.css', 'dash-flow')})
+check('ANIM unused keyframes 0 and undefined animation names 0',
+      len(undefined_names) == 0 and len(unused_kf) == 0)
+check('TAILWIND animate-* 16 sites / 7 files / 1 repo (ced): animate-spin 11 · animate-fade-in 4 · animate-pulse-dot 1',
+      len(TW) == 16 and len({x[0] for x in TW}) == 7 and len({x[0].split('/')[0] for x in TW}) == 1 and tw_c['animate-spin'] == 11
+      and tw_c['animate-fade-in'] == 4 and tw_c['animate-pulse-dot'] == 1 and all(x[0].startswith('confluence-export-desktop/') for x in TW))
+
+# ---------------------------------------------------------------------------
+# 5) will-change · GPU 승격 힌트 · WAAPI
+# ---------------------------------------------------------------------------
+WC_CSS = []
+WC_JS = []
+for f in SCAN_POOL:
+    for i, l in enumerate(LINES[f], 1):
+        if re.search(r'will-change\s*:', l):
+            WC_CSS.append((f, i, l.strip()))
+        if re.search(r'willChange|\.will-change', l):
+            WC_JS.append((f, i, l.strip()))
+print('\n[WILL] will-change 선언 CSS %d · JS %d (스캔 풀 %d파일, 30리포 전체)' % (len(WC_CSS), len(WC_JS), len(SCAN_POOL)))
+
+GPU = []
+for f in SCAN_POOL:
+    for i, l in enumerate(LINES[f], 1):
+        if re.search(r'translate3d\s*\(|translateZ\s*\(|backface-visibility', l):
+            GPU.append((f, i, l.strip()))
+BF = []
+for f in SCAN_POOL:
+    for i, l in enumerate(LINES[f], 1):
+        if re.search(r'(?<!-)\bbackdrop-filter\s*:', l) and not l.strip().startswith('('):
+            BF.append((f, i, l.strip()))
+print('[WILL] 3D/승격 힌트 translate3d|translateZ|backface-visibility %d사이트 / %d files / %d repos'
+      % (len(GPU), len({x[0] for x in GPU}), len({x[0].split('/')[0] for x in GPU})))
+for f, i, l in GPU:
+    print('[WILL]   %s:%d · %s' % (f, i, l[:120]))
+print('[WILL] backdrop-filter %d사이트 / %d files / %d repos' % (len(BF), len({x[0] for x in BF}), len({x[0].split('/')[0] for x in BF})))
+for f, i, l in BF:
+    print('[WILL]   %s:%d · %s' % (f, i, l[:120]))
+
+ev_will = [
+    loc('developjik.dev/src/styles/global.css', 'backdrop-filter: blur(10px);'),
+    loc('developjik.dev/src/styles/global.css', 'backdrop-filter: blur(4px);'),
+    loc('damon-agent-core/sites/assets/css/main.css', '0%   { transform: translate3d(0, 0, 0) scale(1); }'),
+    loc('developjik.dev/src/components/BookStage.astro', '.stack i:nth-child(1) { transform: rotateY(0deg) translateZ(55px); }'),
+    loc('cairn/crates/cairn-server/web/styles.css', 'backdrop-filter: blur(14px);'),
+    loc('ksponco-goldentime/src/index.css', 'backdrop-filter: saturate(1.4) blur(8px);'),
+    loc('damon-agent-core/sites/assets/css/main.css', 'backdrop-filter: blur(12px);'),
+]
+
+check('WILL will-change 0 declarations in CSS and 0 in JS across 766 files / 30 repos',
+      len(WC_CSS) == 0 and len(WC_JS) == 0)
+check('WILL GPU hints: translate3d/translateZ 7 sites / 2 files / 2 repos (damon aurora 3 · dev BookStage 4) · backdrop-filter 21 sites / 9 files / 8 repos',
+      len(GPU) == 7 and len({x[0] for x in GPU}) == 2 and len(BF) == 21
+      and len({x[0] for x in BF}) == 9 and len({x[0].split('/')[0] for x in BF}) == 8)
+
+# ---------------------------------------------------------------------------
+# 6) JS 애니메이션 · rAF · 타이머 · 강제 리플로우
+# ---------------------------------------------------------------------------
+def scan_pool(pattern):
+    rx = re.compile(pattern)
+    out = []
+    for f in SCAN_POOL:
+        for i, l in enumerate(LINES[f], 1):
+            if rx.search(l):
+                out.append((f, i, l.strip()))
+    return out
+
+
+RAF = [h for h in scan_pool(r'requestAnimationFrame\s*\(') if not h[2].startswith(('*', '//', '/*'))]
+CAF = scan_pool(r'cancelAnimationFrame\s*\(')
+WAAPI = scan_pool(r'\.animate\s*\(')
+VOIDW = scan_pool(r'void\s+[\w.]+\.offset(?:Width|Height)')
+POINTER = scan_pool(r"addEventListener\s*\(\s*['\"]pointermove['\"]")
+GBCR = scan_pool(r'getBoundingClientRect\s*\(')
+print('\n[JS] requestAnimationFrame 호출 %d / %d files / %d repos · cancelAnimationFrame %d / %d files / %d repos'
+      % (len(RAF), len({x[0] for x in RAF}), len({x[0].split('/')[0] for x in RAF}),
+         len(CAF), len({x[0] for x in CAF}), len({x[0].split('/')[0] for x in CAF})))
+for f, i, l in RAF:
+    print('[JS] rAF %s:%d · %s' % (f, i, l[:120]))
+print('[JS] WAAPI .animate( 호출 %d' % len(WAAPI))
+print('[JS] void offsetWidth/Height %d — %s' % (len(VOIDW), ' · '.join('%s:%d' % (f, i) for f, i, _ in VOIDW)))
+print('[JS] getBoundingClientRect %d사이트 / %d files / %d repos' % (len(GBCR), len({x[0] for x in GBCR}), len({x[0].split('/')[0] for x in GBCR})))
+for f, i, l in GBCR:
+    print('[JS] GBCR %s:%d · %s' % (f, i, l[:120]))
+print('[JS] pointermove 리스너 %d사이트 — %s' % (len(POINTER), ' · '.join('%s:%d' % (f, i) for f, i, _ in POINTER)))
+
+ev_js = [
+    loc('developjik.dev/src/components/BookStage.astro', 'raf = requestAnimationFrame(loop);'),
+    loc('developjik.dev/src/components/BookStage.astro', 'if (!visible || !pageActive || disposed) return;'),
+    loc('developjik.dev/src/components/BookStage.astro', 'if (reduced || mobile || !glOk) return;'),
+    loc('developjik.dev/src/components/BookStage.astro', 'cancelAnimationFrame(raf);'),
+    loc('developjik.dev/src/components/BookStage.astro', 'const ro = new IntersectionObserver('),
+    loc('developjik.dev/src/components/BookStage.astro', 'document.addEventListener(\'astro:before-swap\', () => {'),
+    loc('developjik.dev/src/pages/index.astro', 'if (k < 1) requestAnimationFrame(step);'),
+    loc('developjik.dev/src/pages/index.astro', "if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {"),
+    loc('developjik.dev/src/pages/index.astro', 'el.textContent = String(Math.round(target * (1 - Math.pow(1 - k, 4))));'),
+    loc('developjik.dev/src/pages/posts/[...slug].astro', 'if (!raf) raf = requestAnimationFrame(update);', 1),
+    loc('developjik.dev/src/pages/posts/[...slug].astro', 'if (!raf) raf = requestAnimationFrame(update);', 2),
+    loc('damon-agent-core/sites/assets/js/main.mjs', 'raf = requestAnimationFrame(frame);'),
+    loc('damon-agent-core/sites/assets/js/main.mjs', 'document.addEventListener("visibilitychange", () => {'),
+    loc('damon-agent-core/sites/assets/js/main.mjs', 'const motion = reduced ? 0 : 1;'),
+    loc('damon-agent-core/sites/assets/js/main.mjs', 'initScene();'),
+    loc('damon-agent-core/sites/assets/js/main.mjs', 'renderer.render(scene, camera);'),
+    loc('damon-agent-core/src/ui.html', 'requestAnimationFrame(() => { renderQueued = false; flushStream(); });'),
+    loc('damon-agent-core/src/ui.html', 'return !document.hidden && !matchMedia("(prefers-reduced-motion: reduce)").matches;'),
+    loc('damon-agent-core/src/ui.html', 'setTimeout(() => { flushFallback = false; flushStream(); }, 100);'),
+    loc('damon-chat-desk/src/lib/viewport.ts', 'frame = requestAnimationFrame(() => applyViewport(root, measureViewport(viewport, win.innerHeight)));'),
+    loc('agent-lounge/web/src/components/Composer.tsx', 'frame = requestAnimationFrame(() => autoSize(taRef.current));'),
+    loc('skelekit/apps/grave-dash/src/core/loop.ts', 'rafId = requestAnimationFrame(tick);', 1),
+    loc('skelekit/apps/grave-dash/src/core/loop.ts', 'cancelAnimationFrame(rafId);'),
+    loc('skelekit/apps/oppboard/src/core/loop.ts', 'rafId = requestAnimationFrame(tick);', 1),
+    loc('skelekit/template/src/core/loop.ts', 'rafId = requestAnimationFrame(tick);', 1),
+    loc('skelekit/apps/oppboard/src/views/board.ts', 'requestAnimationFrame(() => {'),
+    loc('damon-agent-core/src/stream-reveal.js', 'frame: (cb) => requestAnimationFrame(cb),'),
+    loc('damon-agent-core/src/stream-reveal.js', 'cancelFrame: (id) => cancelAnimationFrame(id),'),
+]
+
+check('JS rAF calls 20 / 12 files / 5 repos — cancelAnimationFrame 10 / 8 files / 5 repos — WAAPI .animate( 0',
+      len(RAF) == 20 and len({x[0] for x in RAF}) == 12 and len({x[0].split('/')[0] for x in RAF}) == 5
+      and len(CAF) == 10 and len(WAAPI) == 0)
+check('JS rAF 20 = dev 5 (BookStage 1 · counter 2 · slug scroll/TOC 2) · damon sites 1 · damon ui 1 · stream-reveal 1 · viewport 1 · Composer 1 · skelekit 10 (loops 3×3 + board 1)',
+      len([x for x in RAF if x[0].startswith('developjik.dev/')]) == 5
+      and len([x for x in RAF if x[0].startswith('skelekit/')]) == 10
+      and len([x for x in RAF if x[0] == 'damon-agent-core/src/stream-reveal.js']) == 1)
+
+# 강제 리플로우 패턴
+ev_reflow = [
+    loc('damon-agent-core/sites/assets/js/main.mjs', 'void tr.offsetWidth;'),
+    loc('damon-agent-core/sites/assets/js/main.mjs', 'void fresh.offsetWidth;'),
+    loc('damon-agent-core/sites/assets/js/main.mjs', 'fresh.style.animation = "none";'),
+    loc('damon-agent-core/sites/assets/js/main.mjs', 'fresh.style.animation = "";'),
+    loc('damon-agent-core/sites/assets/js/main.mjs', "tr.classList.remove(\"lit\");"),
+    loc('damon-agent-core/sites/assets/js/main.mjs', "tr.classList.add(\"lit\");"),
+    loc('damon-agent-core/sites/assets/js/main.mjs', 'el.addEventListener("transitionend",'),
+    loc('damon-agent-core/sites/assets/js/main.mjs', '() => { el.style.transitionDelay = ""; }, { once: true });'),
+    loc('damon-agent-core/src/ui.html', 'function autogrow() {'),
+    loc('damon-agent-core/src/ui.html', 'input.style.height = Math.min(input.scrollHeight, 160) + "px";'),
+    loc('damon-chat-desk/src/components/Composer.tsx', 'node.style.height = `${Math.min(220, node.scrollHeight)}px`;'),
+    loc('damon-chat-desk/src/components/Composer.tsx', "}, [value]);"),
+    loc('damon-agent-core/sites/assets/js/main.mjs', 'const rect = renderer.domElement.getBoundingClientRect();', 1),
+    loc('damon-agent-core/sites/assets/js/main.mjs', 'const rect = renderer.domElement.getBoundingClientRect();', 2),
+    loc('damon-agent-core/sites/assets/js/main.mjs', 'renderer.domElement.addEventListener("pointermove", (e) => {'),
+    loc('damon-agent-core/sites/assets/js/main.mjs', 'renderer.domElement.style.cursor = hovered ? "pointer" : "grab";'),
+    loc('damon-agent-core/sites/assets/js/main.mjs', 'tip.style.left = Math.max(10, Math.min(rect.width - 10, x)) + "px";'),
+    loc('spec-studio/apps/web/src/components/CanvasStage.tsx', 'const rect = stageRef.current?.getBoundingClientRect();'),
+    loc('spec-studio/apps/web/src/components/CanvasStage.tsx', 'const anchor = anchorAt(native.clientX, native.clientY);'),
+    loc('spec-studio/apps/web/src/components/CanvasStage.tsx', 'window.addEventListener(\'pointermove\', onMove);'),
+    loc('cairn/crates/cairn-server/web/app.js', 'const rect = svg.getBoundingClientRect();'),
+    loc('cairn/crates/cairn-server/web/app.js', "svg.addEventListener('pointermove', (event) => {"),
+    loc('cairn/crates/cairn-server/web/app.js', 'view.panX = drag.panX + (event.clientX - drag.x) * (900 / rect.width);'),
+    loc('cairn/crates/cairn-server/web/app.js', '`translate(${view.panX} ${view.panY}) scale(${view.scale})`,'),
+]
+print('[REFLOW] void offsetWidth 재시작 %d · autosize write-read-write %d · pointermove 안 GBCR %d사이트(3 files / 3 repos)'
+      % (len(VOIDW), 2, 3))
+
+# 타이머 — 애니메이션/틱 성격만
+TIMERS = [
+    ('I01', 'damon-chat-desk', 'Transcript', 'setInterval 250ms — now state', 'hasLive(streaming/queued)일 때만, 해제 clearInterval', 'T07'),
+    ('I02', 'ksponco-goldentime', 'Gauge', 'setInterval 1000ms — 남은 갱신 초 카운트다운', 'cleanup clearInterval', '정당'),
+    ('I03', 'damon-agent-core', 'ui.html busyTick', 'setInterval 1000ms — 경과 초', 'setBusy(false)에서 clearInterval', '정당'),
+    ('I04', 'damon-agent-core', 'ui.html flashTitle', 'setInterval 900ms — 숨은 탭 제목 점멸', 'document.hidden일 때만 · focus에서 clear', '정당'),
+    ('I05', 'assignment-map', 'DeadlineTicker', 'setInterval ROTATE_MS 3800ms — 자동 회전', 'matchMedia reduce면 미가동 · clearInterval', 'J09'),
+    ('I06', 'streamscope', 'panel', 'setInterval 120ms — 녹화 프레임 재생', 'Pause/끝에서 clearInterval', '정당'),
+]
+ev_timer = [
+    loc('damon-chat-desk/src/components/Transcript.tsx', 'const hasLive = messages.some((message) => message.slots?.some((slot) => slot.status === \'streaming\' || slot.status === \'queued\'));'),
+    loc('damon-chat-desk/src/components/Transcript.tsx', 'if (!hasLive) return;'),
+    loc('damon-chat-desk/src/components/Transcript.tsx', 'const timer = setInterval(() => setNow(Date.now()), 250);'),
+    loc('damon-chat-desk/src/components/Transcript.tsx', 'return () => clearInterval(timer);'),
+    loc('damon-chat-desk/src/components/Transcript.tsx', 'now={now}', 2),
+    loc('ksponco-goldentime/src/components/Gauge.tsx', 'const id = window.setInterval(tick, 1000);'),
+    loc('ksponco-goldentime/src/components/Gauge.tsx', 'return () => window.clearInterval(id);'),
+    loc('damon-agent-core/src/ui.html', 'busyTick = setInterval(() => {'),
+    loc('damon-agent-core/src/ui.html', 'flashTimer = setInterval(() => {'),
+    loc('assignment-map/web/src/components/DeadlineTicker.jsx', "if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return"),
+    loc('assignment-map/web/src/components/DeadlineTicker.jsx', 'const t = setInterval(() => setIdx((v) => (v + 1) % items.length), ROTATE_MS)'),
+    loc('assignment-map/web/src/components/DeadlineTicker.jsx', 'return () => clearInterval(t)'),
+    loc('streamscope/src/ui/panel.ts', 'timer = setInterval(function () {'),
+    loc('streamscope/src/ui/panel.ts', 'if (timer) { clearInterval(timer); timer = null; }'),
+]
+print('[TIMER] 틱/애니메이션 setInterval 6곳 — Transcript 250ms(now state) · ksponco Gauge 1s · damon busyTick 1s · flashTitle 900ms(hidden) · DeadlineTicker 3.8s(reduce 가드) · streamscope 120ms(재생)')
+
+# ---------------------------------------------------------------------------
+# 7) prefers-reduced-motion — EP 94 대조
+# ---------------------------------------------------------------------------
+rm_blocks = REDUCE_BLOCKS
+rm_repos = sorted({b['file'].split('/')[0] for b in rm_blocks})
+rm_files = sorted({b['file'] for b in rm_blocks})
+print('\n[RM] @media (prefers-reduced-motion: reduce) 블록 %d / %d files / %d repos — %s'
+      % (len(rm_blocks), len(rm_files), len(rm_repos), ', '.join(rm_repos)))
+for b in sorted(rm_blocks, key=lambda x: (x['file'], x['line'])):
+    print('[RM] block %s:%d' % (b['file'], b['line']))
+
+# 모션 선언이 있는 리포 vs reduce 블록이 있는 리포
+motion_repos = set()
+for coll in (TRANS_MAIN, ANIMS_MAIN, KEYFRAMES):
+    for x in coll:
+        motion_repos.add(x['file'].split('/')[0])
+rm_repo_set = set(rm_repos)
+no_rm = sorted(motion_repos - rm_repo_set)
+print('[RM] 일반 모션 선언 보유 리포 %d — %s' % (len(motion_repos), ', '.join(sorted(motion_repos))))
+print('[RM] reduce 블록 없는 모션 리포 %d — %s' % (len(no_rm), ', '.join(no_rm)))
+
+# reduce 블록 없는 리포의 무한 사이트
+inf_unguarded = sorted({(f, n) for f, ln, n, c in inf_rows if f.split('/')[0] not in rm_repo_set})
+print('[RM] reduce 블록 없는 리포의 무한 애니메이션 %d사이트 / %d repos — %s'
+      % (len(inf_unguarded), len({f.split('/')[0] for f, _ in inf_unguarded}),
+         ' · '.join('%s @%s' % (f, n) for f, n in inf_unguarded)))
+
+# reduce 블록은 있으나 남는 무한 사이트 (블록 내용으로 커버 여부 판정: 수동 표)
+COVERED_IN_BLOCK = {
+    ('agent-lounge/web/src/index.css', 'shimmer'): 'J: * animation-duration 0.001ms + iteration-count 1',
+    ('damon-agent-core/sites/assets/css/main.css', 'aurora'): 'body::before animation:none',
+    ('damon-agent-core/sites/assets/css/main.css', 272): '커버(.live-dot animation:none)',
+    ('damon-agent-core/sites/assets/css/main.css', 632): '미커버(.wt-stages li.active i — 블록에 없음)',
+    ('damon-agent-core/sites/assets/css/main.css', 'marquee'): '.marquee-track animation:none',
+    ('damon-agent-core/sites/assets/css/main.css', 'blink'): '.blink,.dm-caret animation:none',
+    ('damon-agent-core/src/ui.html', 'blink'): 'J: * animation:none !important',
+    ('damon-agent-core/src/ui.html', 'caret'): 'J: * animation:none !important',
+    ('damon-agent-core/src/ui.html', 'float'): 'J: * animation:none !important',
+    ('damon-chat-desk/src/styles.css', 'pulse'): 'J: * animation:none !important',
+    ('damon-chat-desk/src/styles.css', 'breathe'): 'J: * animation:none !important',
+    ('damon-chat-desk/src/styles.css', 'blink'): 'J: * animation:none !important',
+    ('damon-chat-desk/src/styles.css', 'wire-pulse'): 'J: * animation:none !important',
+    ('developjik.dev/src/styles/global.css', 'pulse-ring'): '.status-dot::after animation:none',
+    ('spec-studio/apps/web/src/styles.css', 'daemon-pulse'): '미커버(transition만 끔)',
+    ('spec-studio/apps/web/src/styles.css', 'boot-spin'): '미커버(transition만 끔)',
+    ('confluence-studio/docs/index.html', 'export'): '.bar i animation:none',
+    ('confluence-studio/docs/index.html', 'blink'): '.caret animation:none',
+    ('confluence-studio/docs/index.html', 'dot'): '.dots i animation:none',
+    ('confluence-studio/src/styles.css', 'spin'): '미커버(앱 CSS엔 블록 없음 — docs 블록만)',
+    ('confluence-studio/src/styles.css', 'pulse'): '미커버(앱 CSS엔 블록 없음 — docs 블록만)',
+    ('confluence-studio/src/styles.css', 'blink'): '미커버(앱 CSS엔 블록 없음 — docs 블록만)',
+}
+missed_in_block = []
+for f, ln, n, c in inf_rows:
+    if f.split('/')[0] in rm_repo_set:
+        note = COVERED_IN_BLOCK.get((f, ln)) or COVERED_IN_BLOCK.get((f, n), '?')
+        if note == '?':
+            raise AssertionError('unclassified infinite-in-block: %s @%s' % (f, n))
+        if note.startswith('미커버'):
+            missed_in_block.append('%s:%d @%s' % (f, ln, n))
+print('[RM] 블록 있는 리포인데 남는 무한 사이트 %d — %s' % (len(missed_in_block), ' · '.join(missed_in_block)))
+uncovered_total = sorted({(f, n) for f, ln, n, c in inf_rows
+                          if f.split('/')[0] not in rm_repo_set
+                          or (COVERED_IN_BLOCK.get((f, ln)) or COVERED_IN_BLOCK.get((f, n), '?')).startswith('미커버')})
+print('[RM] reduce에서 살아남는 무한 애니메이션 합계 %d사이트 / %d repos — %s'
+      % (len(uncovered_total), len({f.split('/')[0] for f, _ in uncovered_total}),
+         ' · '.join('%s @%s' % (f, n) for f, n in uncovered_total)))
+
+# JS matchMedia 가드
+JS_RM = []
+for f in SCAN_POOL:
+    for i, l in enumerate(LINES[f], 1):
+        if re.search(r'matchMedia\??\.?\(\s*[\'"`]\(?prefers-reduced-motion', l) and 'slop-lint' not in f:
+            JS_RM.append((f, i, l.strip()))
+print('[RM] JS matchMedia(\'(prefers-reduced-motion: reduce)\') 가드 %d사이트 / %d files / %d repos — %s'
+      % (len(JS_RM), len({x[0] for x in JS_RM}), len({x[0].split('/')[0] for x in JS_RM}),
+         ' · '.join('%s:%d' % (f, i) for f, i, _ in JS_RM)))
+
+ev_rm = [
+    loc('agent-ball/src/ui/styles.css', '@media (prefers-reduced-motion: reduce) {'),
+    loc('agent-ball/src/ui/styles.css', 'animation-duration: 0.001ms !important;'),
+    loc('agent-lounge/web/src/index.css', '@media (prefers-reduced-motion: reduce) {'),
+    loc('agent-lounge/web/src/index.css', 'animation-duration: 0.001ms !important;'),
+    loc('agent-lounge/web/src/index.css', 'animation-iteration-count: 1 !important;'),
+    loc('assignment-map/web/src/styles.css', '@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }'),
+    loc('confluence-studio/docs/index.html', '@media(prefers-reduced-motion:reduce){'),
+    loc('damon-agent-core/sites/assets/css/main.css', '@media (prefers-reduced-motion: reduce) {'),
+    loc('damon-agent-core/sites/assets/css/main.css', 'body::before, .live-dot, .marquee-track { animation: none; }'),
+    loc('damon-agent-core/sites/assets/css/main.css', '.wt-stages li.active i { background: var(--accent); box-shadow: 0 0 10px var(--accent); animation: pulse 1s ease-in-out infinite; }'),
+    loc('damon-agent-core/src/ui.html', '@media (prefers-reduced-motion: reduce) {'),
+    loc('damon-agent-core/src/ui.html', '* { animation: none !important; transition: none !important; }'),
+    loc('damon-chat-desk/src/styles.css', '@media (prefers-reduced-motion: reduce) {'),
+    loc('damon-chat-desk/src/styles.css', 'animation: none !important;'),
+    loc('developjik.dev/src/styles/global.css', '@media (prefers-reduced-motion: reduce) {'),
+    loc('developjik.dev/src/styles/global.css', 'transition-property: color, background-color, border-color;'),
+    loc('developjik.dev/src/styles/global.css', '.status-dot::after {'),
+    loc('developjik.dev/src/components/BookStage.astro', '@media (prefers-reduced-motion: reduce) {'),
+    loc('spec-studio/apps/web/src/styles.css', '@media (prefers-reduced-motion: reduce) {'),
+    loc('spec-studio/apps/web/src/styles.css', 'transition: none !important;'),
+    loc('spec-studio/apps/web/src/styles.css', 'animation: daemon-pulse 1s ease-in-out infinite;'),
+    loc('spec-studio/apps/web/src/styles.css', 'animation: boot-spin 0.8s linear infinite;'),
+    loc('developjik.dev/src/components/BookStage.astro', 'const reduced = window.matchMedia(\'(prefers-reduced-motion: reduce)\').matches;'),
+    loc('damon-agent-core/sites/assets/js/main.mjs', 'if (marqueeTrack && !matchMedia("(prefers-reduced-motion: reduce)").matches) {'),
+    loc('damon-agent-core/sites/assets/js/main.mjs', 'const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;'),
+]
+check('RM 10 blocks / 10 files / 8 repos — same as EP94 (agent-ball · agent-lounge · assignment-map · confluence-studio docs · damon sites · damon ui · damon-chat-desk · developjik.dev ×2 · spec-studio)',
+      len(rm_blocks) == 10 and len(rm_files) == 10 and len(rm_repos) == 8
+      and rm_repos == ['agent-ball', 'agent-lounge', 'assignment-map', 'confluence-studio', 'damon-agent-core', 'damon-chat-desk', 'developjik.dev', 'spec-studio'])
+check('RM motion repos 12; 8 repos have a reduce block; 4 motion repos have none — cairn · confluence-export-desktop · ksponco-goldentime · skelekit',
+      len(motion_repos) == 12 and len(rm_repos) == 8 and no_rm == ['cairn', 'confluence-export-desktop', 'ksponco-goldentime', 'skelekit'])
+check('RM infinite sites in no-block repos 6 / 4 repos (cairn 2 · ced pulse-dot 1 · ksponco 2 · skelekit 1) — EP94-C02 기보고',
+      len(inf_unguarded) == 6 and sorted({f.split('/')[0] for f, _ in inf_unguarded}) == [
+          'cairn', 'confluence-export-desktop', 'ksponco-goldentime', 'skelekit'])
+check('RM missed infinite inside block repos 6 = damon sites 1(new T04) · spec-studio 2(EP94 기보고) · confluence-studio app 3(docs 블록만, EP94 기보고) → uncovered total 12 sites / 7 repos',
+      len(missed_in_block) == 6 and len(uncovered_total) == 12 and len({f.split('/')[0] for f, _ in uncovered_total}) == 7
+      and 'damon-agent-core/sites/assets/css/main.css:632 @pulse' in missed_in_block
+      and 'spec-studio/apps/web/src/styles.css:1509 @daemon-pulse' in missed_in_block
+      and 'spec-studio/apps/web/src/styles.css:1538 @boot-spin' in missed_in_block
+      and 'confluence-studio/src/styles.css:136 @spin' in missed_in_block)
+check('RM JS matchMedia guards 7 sites / 5 files / 3 repos (dev BookStage:107 · index:198 · damon sites main.mjs:377·390·413 · ui:1656 · assignment-map DeadlineTicker:43) — EP94 본문 6사이트/2리포 정정',
+      len(JS_RM) == 7 and len({x[0] for x in JS_RM}) == 5 and len({x[0].split('/')[0] for x in JS_RM}) == 3
+      and {x[0] for x in JS_RM} == {
+          'developjik.dev/src/components/BookStage.astro', 'developjik.dev/src/pages/index.astro',
+          'damon-agent-core/sites/assets/js/main.mjs', 'damon-agent-core/src/ui.html',
+          'assignment-map/web/src/components/DeadlineTicker.jsx'})
+check('RM dev nuance: reduced block keeps color/background/border transitions (transition-property) and kills transform/animations',
+      'transition-property: color, background-color, border-color;' in TEXT['developjik.dev/src/styles/global.css'])
+
+# ---------------------------------------------------------------------------
+# 8) 판정 후보 T01~T07 검증
+# ---------------------------------------------------------------------------
+print('\n[VERDICT]')
+# T01 transition: all
+t01 = check('T01 skelekit oppboard .filter-chip { transition: all 0.1s } — the only transition:all site; hover/active only change color/border/background, layout diff 0 today, but any future state diff transitions everything',
+            'transition: all 0.1s;' in TEXT['skelekit/apps/oppboard/src/app.css']
+            and '.filter-chip {' in TEXT['skelekit/apps/oppboard/src/app.css']
+            and 'color: var(--fg);' in TEXT['skelekit/apps/oppboard/src/app.css']
+            and 'border-color: var(--accent);' in TEXT['skelekit/apps/oppboard/src/app.css'])
+print('[C] T01 P3 skelekit oppboard .filter-chip transition:all — %s' % ev_all[1])
+
+# T02 layout transitions
+t02 = check('T02 layout-property transitions 5 sites: width ×3 (progress bars) · top ×1 (skip-link) · grid-template-rows ×1 (mobile menu)',
+            t_cat['layout'] == 5
+            and all(n in TEXT['developjik.dev/src/styles/global.css'] for n in ['transition: grid-template-rows var(--dur-base) var(--ease-out);'])
+            and 'transition: width 0.2s;' in TEXT['confluence-studio/src/styles.css']
+            and 'transition: width 0.45s cubic-bezier(0.3, 0.7, 0.3, 1);' in TEXT['damon-agent-core/sites/assets/css/main.css']
+            and 'transition: top 0.1s;' in TEXT['ksponco-goldentime/src/index.css']
+            and 'transition: width 0.5s ease;' in TEXT['ksponco-goldentime/src/index.css'])
+print('[C] T02 P3 레이아웃 속성 전이 5 — %s' % ' · '.join(sorted(t_cat_sites['layout'])))
+
+# T03 infinite paint
+t03 = check('T03 infinite paint animations 2: agent-lounge .skeleton shimmer(background-position 1.4s infinite) · cairn .spoke.trace-active dash-flow(stroke-dashoffset 1.2s infinite)',
+            'animation: shimmer 1.4s ease-in-out infinite;' in TEXT['agent-lounge/web/src/index.css']
+            and 'animation: dash-flow 1.2s linear infinite;' in TEXT['cairn/crates/cairn-server/web/styles.css']
+            and inf_cat['paint'] == 2)
+print('[C] T03 P3 무한 페인트 애니메이션 2 — agent-lounge shimmer(%s) · cairn dash-flow(%s)'
+      % (loc('agent-lounge/web/src/index.css', 'animation: shimmer 1.4s ease-in-out infinite;'),
+         loc('cairn/crates/cairn-server/web/styles.css', 'animation: dash-flow 1.2s linear infinite;')))
+
+# T04 damon sites reduce block misses .wt-stages li.active i pulse
+t04 = check('T04 damon-agent-core sites reduce block misses .wt-stages li.active i { animation: pulse 1s infinite } — block covers body::before/.live-dot/.marquee-track/.blink/.dm-caret only',
+            'body::before, .live-dot, .marquee-track { animation: none; }' in TEXT['damon-agent-core/sites/assets/css/main.css']
+            and '.wt-stages li.active i { background: var(--accent); box-shadow: 0 0 10px var(--accent); animation: pulse 1s ease-in-out infinite; }' in TEXT['damon-agent-core/sites/assets/css/main.css']
+            and 'animation: pulse 1s ease-in-out infinite;' in TEXT['damon-agent-core/sites/assets/css/main.css']
+            and '.wt-stages li.active i' not in TEXT['damon-agent-core/sites/assets/css/main.css'].split('@media (prefers-reduced-motion: reduce) {')[1][:400])
+print('[C] T04 P3 damon sites reduce 블록이 .wt-stages li.active i pulse 1s infinite를 빠뜨림 — %s · 블록 %s'
+      % (loc('damon-agent-core/sites/assets/css/main.css', '.wt-stages li.active i { background: var(--accent); box-shadow: 0 0 10px var(--accent); animation: pulse 1s ease-in-out infinite; }'),
+         loc('damon-agent-core/sites/assets/css/main.css', 'body::before, .live-dot, .marquee-track { animation: none; }')))
+
+# T05 pointermove rect re-reads
+t05 = check('T05 pointermove drag/hover re-reads getBoundingClientRect every event in 3 places — damon sites 3D hover (2 reads + style/innerHTML writes per pointermove, 1209-1214) · spec-studio pin drag (CanvasStage onMove→anchorAt) · cairn map pan (app.js 300-309)',
+            'renderer.domElement.addEventListener("pointermove", (e) => {' in TEXT['damon-agent-core/sites/assets/js/main.mjs']
+            and TEXT['damon-agent-core/sites/assets/js/main.mjs'].count('const rect = renderer.domElement.getBoundingClientRect();') == 2
+            and 'const anchor = anchorAt(native.clientX, native.clientY);' in TEXT['spec-studio/apps/web/src/components/CanvasStage.tsx']
+            and "svg.addEventListener('pointermove', (event) => {" in TEXT['cairn/crates/cairn-server/web/app.js']
+            and 'const rect = svg.getBoundingClientRect();' in TEXT['cairn/crates/cairn-server/web/app.js'])
+print('[C] T05 P3 pointermove마다 getBoundingClientRect 3곳 — damon sites(%s·%s, 핸들러 %s) · spec-studio(%s → %s) · cairn(%s, 핸들러 %s)'
+      % (loc('damon-agent-core/sites/assets/js/main.mjs', 'const rect = renderer.domElement.getBoundingClientRect();', 1),
+         loc('damon-agent-core/sites/assets/js/main.mjs', 'const rect = renderer.domElement.getBoundingClientRect();', 2),
+         loc('damon-agent-core/sites/assets/js/main.mjs', 'renderer.domElement.addEventListener("pointermove", (e) => {'),
+         loc('spec-studio/apps/web/src/components/CanvasStage.tsx', 'const rect = stageRef.current?.getBoundingClientRect();'),
+         loc('spec-studio/apps/web/src/components/CanvasStage.tsx', 'const anchor = anchorAt(native.clientX, native.clientY);'),
+         loc('cairn/crates/cairn-server/web/app.js', 'const rect = svg.getBoundingClientRect();'),
+         loc('cairn/crates/cairn-server/web/app.js', "svg.addEventListener('pointermove', (event) => {")))
+
+# T06 damon sites 3D loop: reduced still runs; no offscreen pause
+t06 = check('T06 damon sites initScene() runs unconditionally; reduced → motion=0 but rAF frame() still renders every frame; only visibilitychange pause, no IntersectionObserver offscreen pause (contrast dev BookStage: reduced/mobile/no-WebGL early return + IO visibility + cleanup)',
+            'initScene();' in TEXT['damon-agent-core/sites/assets/js/main.mjs']
+            and 'const motion = reduced ? 0 : 1;' in TEXT['damon-agent-core/sites/assets/js/main.mjs']
+            and 'raf = requestAnimationFrame(frame);' in TEXT['damon-agent-core/sites/assets/js/main.mjs']
+            and 'IntersectionObserver' not in TEXT['damon-agent-core/sites/assets/js/main.mjs'].split('async function initScene()')[1].split('/* ----- language hook ----- */')[0]
+            and 'if (reduced || mobile || !glOk) return;' in TEXT['developjik.dev/src/components/BookStage.astro'])
+print('[C] T06 P3 damon sites 3D 씬 — reduced에서도 motion=0으로 rAF 루프 계속(%s·%s) · 오프스크린 정지 없음(visibilitychange만 %s) · initScene 무조건 호출(%s)'
+      % (loc('damon-agent-core/sites/assets/js/main.mjs', 'const motion = reduced ? 0 : 1;'),
+         loc('damon-agent-core/sites/assets/js/main.mjs', 'raf = requestAnimationFrame(frame);'),
+         loc('damon-agent-core/sites/assets/js/main.mjs', 'document.addEventListener("visibilitychange", () => {'),
+         loc('damon-agent-core/sites/assets/js/main.mjs', 'initScene();')))
+
+# T07 Transcript 250ms re-render of whole list
+t07 = check('T07 damon-chat-desk Transcript setInterval 250ms setNow while any slot streaming/queued → SlotCard is not memoized and receives now, so every SlotCard re-renders 4×/s during streaming; cleanup on hasLive false/unmount is correct',
+            'const timer = setInterval(() => setNow(Date.now()), 250);' in TEXT['damon-chat-desk/src/components/Transcript.tsx']
+            and 'return () => clearInterval(timer);' in TEXT['damon-chat-desk/src/components/Transcript.tsx']
+            and 'now={now}' in TEXT['damon-chat-desk/src/components/Transcript.tsx']
+            and 'function SlotCard({' in TEXT['damon-chat-desk/src/components/Transcript.tsx']
+            and 'memo(' not in TEXT['damon-chat-desk/src/components/Transcript.tsx'])
+print('[C] T07 P3 damon-chat-desk Transcript 250ms 전체 재렌더 — %s · 해제 %s · now 전달 %s'
+      % (ev_timer[2], ev_timer[3], ev_timer[4]))
+
+# ---------------------------------------------------------------------------
+# 9) 정당 패턴 · 오탐 · 기보고
+# ---------------------------------------------------------------------------
+ev_oklist = [
+    loc('developjik.dev/src/components/BookStage.astro', 'if (reduced || mobile || !glOk) return;'),
+    loc('developjik.dev/src/components/BookStage.astro', 'if (!visible || !pageActive || disposed) return;'),
+    loc('developjik.dev/src/components/BookStage.astro', 'win.__bookStageCleanup = () => {'),
+    loc('developjik.dev/src/pages/index.astro', '// M2 카운터 틱 — reduced-motion 즉시 표시 · 표시 폭은 min-w-[3ch] + tabular 로 고정(시프트 0)'),
+    loc('damon-agent-core/src/ui.html', 'function revealAnimate() {'),
+    loc('damon-agent-core/sites/assets/js/main.mjs', 'el.addEventListener("transitionend",'),
+    loc('damon-agent-core/sites/assets/js/main.mjs', '() => { el.style.transitionDelay = ""; }, { once: true });'),
+    loc('damon-agent-core/sites/assets/js/main.mjs', 'addEventListener("scroll", updateProgress, { passive: true });'),
+    loc('damon-agent-core/sites/assets/js/main.mjs', 'progressBar.style.transform = `scaleX(${max > 0 ? Math.min(scrollY / max, 1) : 0})`;'),
+    loc('developjik.dev/src/styles/global.css', '#reading-progress {'),
+    loc('developjik.dev/src/styles/global.css', 'transform: scaleX(0);', 2),
+    loc('developjik.dev/src/pages/posts/[...slug].astro', "bar.style.transform = 'scaleX(' + done + ')';"),
+    loc('developjik.dev/src/styles/global.css', '[data-reveal] {'),
+    loc('developjik.dev/src/styles/global.css', 'transform var(--dur-slow) var(--ease-out);'),
+    loc('damon-agent-core/sites/assets/css/main.css', '.reveal { opacity: 0; transform: translateY(16px); transition: opacity 0.6s ease, transform 0.6s cubic-bezier(0.2, 0.7, 0.3, 1); }'),
+    loc('agent-lounge/web/src/components/Composer.tsx', 'frame = requestAnimationFrame(() => autoSize(taRef.current));'),
+    loc('agent-lounge/web/src/components/Composer.tsx', 'window.removeEventListener("resize", onResize);'),
+    loc('skelekit/apps/grave-dash/src/core/loop.ts', 'stop(): void {'),
+    loc('skelekit/apps/grave-dash/src/core/loop.ts', 'cancelAnimationFrame(rafId);'),
+    loc('assignment-map/web/src/components/DeadlineTicker.jsx', "// 자동 회전 — 모션 감소 설정이면 돌리지 않는다 (수동 prev/next는 그대로)"),
+    loc('agent-lounge/web/src/index.css', '.skeleton {'),
+    loc('agent-lounge/web/src/index.css', 'animation-duration: 0.001ms !important;'),
+    loc('damon-chat-desk/src/lib/viewport.ts', 'frame = requestAnimationFrame(() => applyViewport(root, measureViewport(viewport, win.innerHeight)));'),
+    loc('damon-agent-core/src/stream-reveal.js', 'const STALL_MS = 100;'),
+    loc('developjik.dev/src/styles/global.css', '.btn:active {'),
+    loc('developjik.dev/src/styles/global.css', 'transform: scale(0.97);'),
+    loc('ksponco-goldentime/src/components/Gauge.tsx', 'return () => window.clearInterval(id);'),
+    loc('damon-chat-desk/src/components/Transcript.tsx', 'return () => clearInterval(timer);'),
+]
+print('\n[OK] 정당 패턴:')
+print('[OK]   - developjik.dev BookStage: reduced/mobile/WebGL 불가면 three 미로드·정지 프레임 · IntersectionObserver 가시성+visibilitychange로 rAF 렌더 정지 · astro:before-swap에서 cancelAnimationFrame+abort+disconnect+dispose ' + loc('developjik.dev/src/components/BookStage.astro', 'if (reduced || mobile || !glOk) return;'))
+print('[OK]   - developjik.dev 메인 카운터: rAF 700ms 이징, reduced-motion이면 즉시 최종값 · min-w-[3ch]+tabular-nums로 폭 시프트 0 ' + loc('developjik.dev/src/pages/index.astro', '// M2 카운터 틱 — reduced-motion 즉시 표시 · 표시 폭은 min-w-[3ch] + tabular 로 고정(시프트 0)'))
+print('[OK]   - developjik.dev 읽기 진행 바·TOC·reveal: scaleX/translate/opacity 컴포지터 속성만 전이 · scroll/resize rAF 합침+AbortSignal ' + loc('developjik.dev/src/styles/global.css', '#reading-progress {') + ' · ' + loc('developjik.dev/src/pages/posts/[...slug].astro', "bar.style.transform = 'scaleX(' + done + ')';") + ' · ' + loc('developjik.dev/src/styles/global.css', '[data-reveal] {'))
+print('[OK]   - damon-agent-core ui.html 스트림: rAF+100ms fallback으로 flush 합침, revealAnimate가 hidden·reduced-motion에서 텍스트 애니메이션 끔 ' + loc('damon-agent-core/src/ui.html', 'function revealAnimate() {'))
+print('[OK]   - damon-agent-core sites reveal: transitionDelay는 transitionend(once)에서 지우고 공유 옵저버가 unobserve ' + loc('damon-agent-core/sites/assets/js/main.mjs', 'el.addEventListener("transitionend",') + ' · ' + loc('damon-agent-core/sites/assets/js/main.mjs', '() => { el.style.transitionDelay = ""; }, { once: true });'))
+print('[OK]   - damon-agent-core sites 아우라·마퀴: transform·opacity만(translate3d 합성) · hover에서 marquee-play-state paused · reduced에서 animation:none ' + loc('damon-agent-core/sites/assets/css/main.css', '.marquee:hover .marquee-track { animation-play-state: paused; }'))
+print('[OK]   - damon sites·developjik.dev 읽기 진행 바는 width가 아니라 transform scaleX — T02 width 전이 3곳의 대조 ' + loc('damon-agent-core/sites/assets/js/main.mjs', 'progressBar.style.transform = `scaleX(${max > 0 ? Math.min(scrollY / max, 1) : 0})`;'))
+print('[OK]   - agent-lounge Composer resize rAF 재측정 + removeEventListener/cancelAnimationFrame cleanup · skelekit loop.ts stop/pause/resume + cancelAnimationFrame ' + loc('agent-lounge/web/src/components/Composer.tsx', 'window.removeEventListener("resize", onResize);') + ' · ' + loc('skelekit/apps/grave-dash/src/core/loop.ts', 'stop(): void {'))
+print('[OK]   - assignment-map DeadlineTicker: prefers-reduced-motion이면 자동 회전 setInterval 자체를 안 걸고 clearInterval ' + loc('assignment-map/web/src/components/DeadlineTicker.jsx', "// 자동 회전 — 모션 감소 설정이면 돌리지 않는다 (수동 prev/next는 그대로)"))
+print('[OK]   - agent-lounge reduced: 0.001ms duration + iteration-count 1 — 무한 shimmer를 effectively 정지 ' + loc('agent-lounge/web/src/index.css', 'animation-duration: 0.001ms !important;'))
+print('[OK]   - damon ui.html·damon-chat-desk reduced: * { animation:none !important; transition:none !important } — 유한·무한 모두 끔 ' + loc('damon-agent-core/src/ui.html', '* { animation: none !important; transition: none !important; }'))
+print('[OK]   - skelekit·damon-chat-desk·ksponco 타이머·viewport: setInterval/clearInterval·rAF+cleanup 페어 ' + loc('ksponco-goldentime/src/components/Gauge.tsx', 'return () => window.clearInterval(id);') + ' · ' + loc('damon-chat-desk/src/components/Transcript.tsx', 'return () => clearInterval(timer);'))
+print('[OK]   - developjik.dev reduced 블록: transform·animation만 끄고 색·배경 transition은 유지(transition-property) — 모션 민감 사용자에게 피드백 보존')
+
+print('[FP] 오탐/제외:')
+print('[FP]   - agent-lounge/public/app/assets/*.css(빌드 SPA 번들) · generated/demo/vendored 분류 제외 (EP113과 동일)')
+print('[FP]   - agent-eye churn.ts FREEZE_CSS 문자열·ballroom.ts 주석 내 transition/animation 단어 — 스타일시트 파서 밖(JS 문자열)이라 수치 제외')
+print('[FP]   - agent-ui-guard runtime.ts setInterval(sample, 150) — QA 가드 라이브러리가 테스트 중 DOM을 샘플링하는 코드(앱 UI 아님, isVisible 지오메트리 읽기)')
+print('[FP]   - confluence-export-desktop Tailwind animate-spin 11·animate-fade-in 4·animate-pulse-dot 1 — 프레임워크/커스텀 유틸리티 클래스, 키프레임 정의는 Tailwind 빌드 산출물이라 [KF] 42와 분리')
+print('[FP]   - proofshot capture.ts roving getBoundingClientRect·agent-eye/agentleak getComputedStyle — CLI 캡처/추출 도구')
+print('[FP]   - developjik.dev ::view-transition-old/new 인라인 애니메이션 vt-out/vt-in — View Transition 의사요소(문서 전환 140/180ms), 컴포지터 처리')
+print('[FP]   - ksponco .skip-link transition: top — focus 시 1회 0.1s 이동, 레이아웃 비용 미미(관찰)')
+
+print('[DUP] 기보고(중복):')
+print('[DUP] 1. EP94-C02 — reduce 미대응 리포의 모션 무한: 이 글 모집단(프로덕션 스타일시트)에서 무블록 4리포 6사이트 + 블록 밖 3리포 6사이트 = 12사이트/7리포 ' + loc('cairn/crates/cairn-server/web/styles.css', 'animation: dash-flow 1.2s linear infinite;'))
+print('[DUP] 2. EP94-C02 — spec-studio 부분 대응: `* { transition: none !important }`만 두고 daemon-pulse·boot-spin 무한은 남음 ' + loc('spec-studio/apps/web/src/styles.css', 'transition: none !important;'))
+print('[DUP] 3. EP94-C13 — skelekit 게임 루프 3벌(template·oppboard·grave-dash loop.ts) rAF + gd-pulse 무한에 prefers-reduced-motion 0회 ' + loc('skelekit/apps/grave-dash/src/core/loop.ts', 'rafId = requestAnimationFrame(tick);', 1))
+print('[DUP] 4. EP94 — prefers-reduced-motion 블록 10/8리포 총량(같은 값 재확인) ' + loc('damon-agent-core/src/ui.html', '@media (prefers-reduced-motion: reduce) {'))
+print('[DUP] 5. EP113-T05 — damon sites updateProgress scroll마다 scrollHeight 읽기+rAF 없음 ' + loc('damon-agent-core/sites/assets/js/main.mjs', 'addEventListener("scroll", updateProgress, { passive: true });'))
+print('[DUP] 6. EP113-J04 — developjik.dev 게시글 scroll/resize rAF 합침 + AbortSignal ' + loc('developjik.dev/src/pages/posts/[...slug].astro', 'if (!raf) raf = requestAnimationFrame(update);', 1))
+print('[DUP] 7. EP113-J01/J06 — damon-chat-desk viewport rAF·cleanup, agent-lounge Composer resize rAF·cleanup ' + loc('damon-chat-desk/src/lib/viewport.ts', 'frame = requestAnimationFrame(() => applyViewport(root, measureViewport(viewport, win.innerHeight)));'))
+print('[DUP] 8. EP72 — developjik.dev BaseLayout scroll-reveal IntersectionObserver disconnect 없음 ' + loc('developjik.dev/src/layouts/BaseLayout.astro', 'const io = new IntersectionObserver('))
+
+# ---------------------------------------------------------------------------
+# 10) 태그·리다이렉트 대조
+# ---------------------------------------------------------------------------
+vj = json.loads(read('developjik.dev/vercel.json'))
+vred = vj.get('redirects', [])
+vsrc = [r['source'] for r in vred]
+astro = TEXT['developjik.dev/astro.config.mjs']
+akeys = re.findall(r"^\s*'(/[^']+)':\s*'(/[^']+)'", astro, re.M)
+print('\n[TAGS] candidate tags %s' % ', '.join(CANDIDATE_TAGS))
+conflicts = []
+for tag in CANDIDATE_TAGS:
+    slug = re.sub(r'[^A-Za-z0-9가-힣._-]+', '-', tag)
+    tpath = '/tags/' + slug
+    vc = tpath in vsrc
+    ac = any(k == tpath for k, _ in akeys)
+    if vc or ac:
+        conflicts.append(tag)
+    print('[TAGS] %-8s slug %-10s vercel %s · astro %s' % (tag, slug, 'HIT' if vc else 'miss', 'HIT' if ac else 'miss'))
+print('[TAGS] redirects vercel %d · astro %d · tag redirects vercel %d · 충돌 %d/5'
+      % (len(vred), len(akeys), sum(1 for r in vred if r['source'].startswith('/tags/')), len(conflicts)))
+check('TAGS 5 candidate tags collide with 0 of vercel.json 187 / astro.config.mjs 187 redirect sources (163 tag redirects)',
+      len(conflicts) == 0 and len(vred) == 187 and len(akeys) == 187)
+
+tag_counts = collections.Counter()
+post_files = sorted((REPOS / 'developjik.dev/src/content/posts').glob('*.mdx'))
+for f in post_files:
+    s = f.read_text(encoding='utf-8')
+    m = re.search(r'^tags:\s*\[(.*?)\]', s, re.M)
+    if m:
+        for x in m.group(1).split(','):
+            tag_counts[x.strip().strip('\'"')] += 1
+print('[TAGS] existing posts %d · ' % len(post_files) + ' · '.join('%s %d' % (t, tag_counts.get(t, 0)) for t in CANDIDATE_TAGS))
+
+# ---------------------------------------------------------------------------
+# 11) 집계·검증
+# ---------------------------------------------------------------------------
+ev_ok = sum(1 for _, _, ok in EVIDENCE if ok)
+ev_all = len(EVIDENCE)
+ch_ok = sum(1 for _, ok in CHECKS if ok)
+print('[TOTAL] [EVIDENCE] %d/%d · [CHECK] %d/%d' % (ev_ok, ev_all, ch_ok, len(CHECKS)))
+for label, ok in CHECKS:
+    print('[CHECK] %s — %s' % ('PASS' if ok else 'FAIL', label))
+if ev_ok != ev_all or ch_ok != len(CHECKS):
+    print('[ERROR] evidence/check failure')
+    sys.exit(3)
+
+cand = [('T01', 'P3', t01), ('T02', 'P3', t02), ('T03', 'P3', t03), ('T04', 'P3', t04),
+        ('T05', 'P3', t05), ('T06', 'P3', t06), ('T07', 'P3', t07)]
+print('[TOTAL] 후보 %d — P1 %d · P2 %d · P3 %d'
+      % (len(cand), sum(1 for c in cand if c[1] == 'P1'), sum(1 for c in cand if c[1] == 'P2'), sum(1 for c in cand if c[1] == 'P3')))
+print('[TOTAL] files %d · pool %d · keyframes %d · transition %d · infinite %d · rAF %d · reduce blocks %d · evidence %d · checks %d'
+      % (len(FILES), len(SCAN_POOL), len(KEYFRAMES), len(TRANS_MAIN) + len(TRANS_REDUCE), len(INF), len(RAF), len(rm_blocks), ev_all, len(CHECKS)))
+
+digest = hashlib.sha256()
+for k in sorted(CAT):
+    digest.update(('%s=%d;' % (k, CAT[k])).encode())
+for n in (len(KEYFRAMES), len(TRANS_MAIN), len(TRANS_REDUCE), len(ANIMS_MAIN), len(INF), len(RAF),
+          t_cat['compositor'], t_cat['paint'], t_cat['layout'], t_cat['all'], len(rm_blocks), len(JS_RM),
+          len(WC_CSS), len(WC_JS), len(BF), len(GPU), ev_all, len(CHECKS)):
+    digest.update(str(n).encode())
+print('[TOTAL] digest %s' % digest.hexdigest())
+```
+## 3. Transition 117선언 — 페인트 130(66.7%)·합성 59(30.3%)·레이아웃 5(2.6%)·all 1
+
+스타일시트 29장에서 `transition`·`transition-*` 선언을 뽑으면 **117개**입니다 — reduced-motion 블록 밖 일반 규칙이 **101개**(14파일/10리포), reduce 블록 안이 16개입니다. 일반 101개 중 `none`류는 0개이고, 값을 최상위 쉼표로 쪼개 속성 토큰을 세면 **195개**입니다. 토큰을 렌더 단계로 나누면 이렇습니다.
+
+| 렌더 단계 | 토큰 수 | 비율 | 속성 (개수) |
+| --- | ---: | ---: | --- |
+| **페인트** (다시 칠하기) | **130** | **66.7%** | `border-color` 39 · `background` 38 · `color` 30 · `box-shadow` 14 · `background-color` 6 · `stroke` 1 · `stroke-width` 1 · `text-decoration-color` 1 |
+| **합성** (transform·opacity) | **59** | **30.3%** | `transform` 36 · `opacity` 17 · `filter` 6 |
+| **레이아웃** (리플로우) | **5** | **2.6%** | `width` 3 · `grid-template-rows` 1 · `top` 1 |
+| **all** | **1** | **0.5%** | `all` 1(`skelekit` `.filter-chip`) |
+| 기타·미분류 | **0** | — | — |
+
+- **페인트가 3분의 2**입니다. `border-color`·`background`·`color`·`box-shadow` 네 속성이 121토큰으로 전체의 62%를 차지합니다 — 카드 호버(`developjik.dev` `.card-hover:hover { border-color }` `global.css:146-148`), 버튼(`.btn` `background-color`·`border-color`·`color`·`box-shadow` + `transform` `global.css:152-159`), 링크(`.prose a` `color`·`text-decoration-color` `global.css:539-542`), SVG 지도(`cairn` `.topic-card rect` `stroke`·`stroke-width`·`filter` `styles.css:184`), 입력(`.field:focus` 테두리·그림자) 같은 관례입니다. 이 중 `border-color`·`background`·`color`는 최신 브라우저가 일부 합성 승격을 시도하는 경우가 있지만, 표준적으로는 페인트 단계 속성이고 `box-shadow` 전이 14곳은 페인트 비용이 가장 큰 축입니다. 페인트 전이 자체는 흔한 UI 피드백이라 결함으로 세지 않았습니다.
+- **합성 59는 `transform` 36 · `opacity` 17 · `filter` 6**입니다. 상태 점의 페이드(`agent-lounge` `opacity 90ms`), 스크롤 등장(`developjik.dev` `[data-reveal]` `opacity`+`transform` `global.css:782-788`), 모달·드로어 슬라이드(`agent-lounge` join `translateX(102%)` `style.css:290`, `damon-agent-core` ui `translateX(±103%)` `ui.html:754·787`), 버튼 프레스(`transform: scale(0.97)` `global.css:160-161`)가 여기 속합니다. `filter` 6은 `@supports`·호버 필터(`agent-lounge` `filter 120ms` `index.css:2228`, `confluence-studio` `styles.css:64`, `damon-agent-core` sites `main.css:910`, `developjik.dev` 공유 아이콘 `filter 140ms` `global.css:1119-1122`)로, 필터는 브라우저가 GPU 합성 경로를 탈 수 있는 속성이라 합성으로 묶었습니다.
+- **다속성 선언이 60/101(59.4%)** — 절반 이상이 두 개 이상의 속성을 한 선언에 묶습니다. 한 선언에 페인트와 합성이 섞이면(`.btn`의 `background-color`·`border-color`·`color`·`transform`·`box-shadow` 5종처럼) 브라우저는 속성마다 레이어·페인트 여부를 따로 판단해야 합니다. `reduce` 블록 밖에서 `transition: none`으로 전이를 통째로 끄는 일반 선언은 0개이고, 16개는 모두 reduce 블록 안(예: `developjik.dev` `transition-property: color, background-color, border-color` `global.css:1199`)입니다.
+- **hover 가드는 `developjik.dev` 한 곳뿐** — 터치 기기에서 호버 전이가 눌린 채 남는 문제를 막는 `@media (hover: hover) and (pointer: fine)` 블록은 `developjik.dev` `global.css:163`에 10블록 있고, 모션 선언이 있는 12리포 중 다른 11리포에는 없습니다(EP 94에서도 기록). 이번 글의 관심사(렌더 단계)는 아니므로 수치로만 남깁니다.
+- [EVIDENCE] `developjik.dev/src/styles/global.css:146` · `:152` · `:157` · `:158` · `:160-161` · `:163` · `:539-542` · `:782-788` · `:1119-1122` · `:1199` · `cairn/crates/cairn-server/web/styles.css:99` · `:154` · `:184` · `agent-lounge/web/src/index.css:157` · `:2228` · `agent-lounge/public/join-assets/style.css:290` · `damon-agent-core/src/ui.html:754` · `:787` · `damon-agent-core/sites/assets/css/main.css:910` · `confluence-studio/src/styles.css:64` · `skelekit/apps/oppboard/src/app.css:136` · `ksponco-goldentime/src/index.css:81` · `:287` · `confluence-studio/src/styles.css:279` · `damon-agent-core/sites/assets/css/main.css:653` · `developjik.dev/src/styles/global.css:840`
+- [CHECK] TRANS 117 declarations · TRANS 195 property tokens · TRANS paint-dominant · TRANS multi-property declarations — `PASS`
+
+## 4. `transition: all` 1곳과 레이아웃 속성 5곳 — T01·T02
+
+**T01 (P3) — `skelekit` oppboard `.filter-chip`의 `transition: all 0.1s`.** 30개 리포 29장 전체에서 `transition: all`은 **1곳**(`skelekit/apps/oppboard/src/app.css:136`), `transition-property: all`은 0입니다.`.filter-chip`은 호버에서 `color`·`border-color`를, `--active`에서 `background`·`border-color`·`color`를 바꾸므로 오늘 바뀌는 속성은 전부 페인트이고 레이아웃 차이는 0입니다. 그래도 `all`은 **앞으로 이 규칙이 바꾸는 모든 애니메이션 가능 속성**(패딩·너비 포함)을 자동으로 전이 대상에 넣기 때문에, 상태 클래스에 레이아웃 속성이 하나 붙는 순간 조용히 리플로우 전이가 됩니다. 처방은 지금 바뀌는 세 속성을 명시하는 한 줄입니다 — `transition: color 0.1s, border-color 0.1s, background 0.1s;`.
+
+**T02 (P3) — 레이아웃 속성을 전이하는 5곳.** 전이 속성이 레이아웃 단계를 깨우는 곳은 정확히 다섯입니다.
+
+| ID | 리포 | 선택자 | 전이 속성 · 시간 | 레이아웃을 깨우는 순간 | 처방 |
+| --- | --- | --- | --- | --- | --- |
+| L1 | `confluence-studio` | `.progress-fill` (`styles.css:279`) | `width 0.2s` | 진행률이 바뀔 때마다 가로 리플로우 | `transform: scaleX()` + `transform-origin: left` |
+| L2 | `damon-agent-core` | `.wt-progress i` (`sites/assets/css/main.css:653`) | `width 0.45s cubic-bezier(...)` | 워크트리 단계가 넘어갈 때마다(`main.mjs:468` `bar.style.width = …%`) 0.45초간 리플로우 | 같은 `#scroll-progress`(`main.mjs:368`)처럼 `scaleX` |
+| L3 | `ksponco-goldentime` | `.hero-gauge-fill` (`index.css:287`) | `width 0.5s ease` | 30초 폴링으로 주차율이 갱신될 때마다(`Gauge.tsx:61` `style.width`) 0.5초 리플로우 | `scaleX` |
+| L4 | `ksponco-goldentime` | `.skip-link` (`index.css:81`) | `top 0.1s` | 포커스 1회 `top: -100px → 8px` 이동(0.1초) | `transform: translateY()` 또는 전이 제거 |
+| L5 | `developjik.dev` | `.mobile-menu` (`global.css:840`) | `grid-template-rows 0fr → 1fr` | 모바일 메뉴 열고 닫을 때 0.2초 리플로우 | 높이 애니메이션이 필요하면 `grid-template-rows` 유지(현행 기법) 또는 `transform` |
+
+- **같은 진행 바라도 갈립니다.** `developjik.dev` `#reading-progress`는 `transform: scaleX(0)`에서 `scaleX(done)`으로(`global.css:1000-1007`, `[...slug].astro:211`), `damon-agent-core` sites `#scroll-progress`는 `scaleX(...)`(`main.mjs:368`)로 둘 다 합성 전용입니다. `width`를 전이하는 3개 진행 바는 `scaleX`로 바꾸면 페인트·리플로우 없이 같은 시각 효과를 냅니다. `L4`의 `top`은 1회성 0.1초라 비용이 작지만 위생상 `transform`이 맞고, `L5`의 `grid-template-rows`는 모던 브라우저에서도 레이아웃을 다시 계산하는 기법이라 드로어·메뉴를 여닫는 빈도가 높으면 `transform` 기반으로 바꾸는 편이 낫습니다.
+- [EVIDENCE] `skelekit/apps/oppboard/src/app.css:127` · `:135-149` · `confluence-studio/src/styles.css:279` · `damon-agent-core/sites/assets/css/main.css:648-654` · `damon-agent-core/sites/assets/js/main.mjs:468` · `ksponco-goldentime/src/index.css:70-86` · `:284-288` · `ksponco-goldentime/src/components/Gauge.tsx:61` · `developjik.dev/src/styles/global.css:835-848` · `developjik.dev/src/components/Header.astro:63` · `developjik.dev/src/styles/global.css:1000-1007` · `developjik.dev/src/pages/posts/[...slug].astro:211` · `damon-agent-core/sites/assets/js/main.mjs:368`
+- [CHECK] TRANS transition: all 1 site · TRANS layout transitions 5 · T01 skelekit oppboard · T02 layout-property transitions — `PASS`
+
+## 5. `@keyframes` 42정의·`animation` 58선언 — 무한 34곳 중 페인트 2·레이아웃 0
+
+스타일시트 29장의 `@keyframes`는 **42정의 / 31이름 / 14파일 / 12리포**입니다(`spin`·`pulse`·`blink`·`fade-in`·`pop-in`·`rise` 같은 이름이 여러 리포에서 재사용됩니다). 각 키프레임 본문의 선언 속성을 뽑아 분류하면 **합성 전용 38 · 페인트 4 · 레이아웃 0**입니다. 미사용 정의 0, 같은 리포에 정의가 없는 animation 이름도 0입니다.
+
+| 렌더 단계 | 정의 수 | 키프레임 (리포 · 이름 → 속성) |
+| --- | ---: | --- |
+| **페인트** | **4** | `agent-lounge` `flash` → `background`(`index.css:1708`) · `agent-lounge` `shimmer` → `background-position`(`:2561`) · `cairn` `dash-flow` → `stroke-dashoffset`(`styles.css:199`) · `damon-agent-core` ui `flashHi` → `box-shadow`(`ui.html:295`) |
+| **합성 전용** | **38** | `transform`(rotate·translate·scale: `slide`, `spin`×3, `aurora`, `marquee`, `export`, `float`, `boot-spin` …) · `opacity`(`fade`, `pulse`류, `blink`류, `breathe`, `wire-pulse`, `caret`, `vt-out`, `vt-in` …) · 둘 다(`pop-in`, `slide-in`, `dl-in`, `fade-in`, `rise`, `dot`, `pulse-ring`, `flash-fade`, `picker-in`) |
+| **레이아웃** | **0** | — |
+
+`animation` shorthand는 일반 규칙에 **58선언**(none 제외 55)/14파일/12리포, longhand 7이 있고, 이 안에 `infinite`가 붙은 무한 사이트는 **34사이트 / 12파일 / 10리포**입니다. 무한 34곳을 키프레임 속성으로 나누면 **합성 32 · 페인트 2 · 레이아웃 0**입니다.
+
+**T03 (P3) — 무한 페인트 루프 2곳.** 34곳 중 페인트를 계속 다시 칠하는 무한 애니메이션은 둘뿐입니다.
+
+1. `agent-lounge` `.skeleton` `animation: shimmer 1.4s ease-in-out infinite`(`web/src/index.css:2559`) — `background-position: 200% 0 → -200% 0`(`:2561-2564`). 로딩 스켈레톤이 떠 있는 동안 초당 약 0.7회 배경을 다시 칠합니다. `transform` 그라데이션 띠로 바꾸면 합성으로 옮길 수 있습니다.
+2. `cairn` `.spoke.trace-active` `animation: dash-flow 1.2s linear infinite`(`crates/cairn-server/web/styles.css:198`) — `stroke-dashoffset: -24`(`:199`). 지식 그래프에서 추적 중인 연결선(SVG `stroke-dashoffset`은 페인트)이 활성화된 동안 계속 돕니다. 짧게 한 번 흐르고 멈추거나, `opacity` 맥박으로 바꾸는 선택지가 있습니다.
+
+나머지 32곳은 전부 `transform`·`opacity`만 씁니다 — `damon-agent-core` sites `aurora`(`transform: translate3d(...) scale(...)` 46초 `main.css:49·52-56`), `marquee`(`transform: translateX(-50%)` 44초 `:387-390`, 호버에서 `animation-play-state: paused` `:389`), `dev` `pulse-ring`(`opacity`+`transform: scale(1→2.6)` 2.4초 `global.css:1158-1170`), `damon-chat-desk` `pulse`·`breathe`·`blink`·`wire-pulse`(`styles.css:892·1082·1243·3455·3520·4238`), `spec-studio` `daemon-pulse`·`boot-spin`, `confluence-studio` `spin`·`pulse`·`blink`, `ksponco` `pulse`·`spin`, `skelekit` `gd-pulse`, `confluence-export-desktop` `pulse-dot`, `damon-agent-core` ui `blink`·`caret`·`float` 등입니다. `damon-agent-core` ui `flashHi`는 `box-shadow` 키프레임이지만 1.9초 1회성(`ui.html:294-295`)이라 무한에서 빠졌고, `developjik.dev` `::view-transition-old/new(root)`의 `vt-out`·`vt-in`은 문서 전환 140/180ms 의사요소 애니메이션입니다(F06).
+
+**Tailwind `animate-*` 유틸리티 16사이트**는 `confluence-export-desktop` 한 리포에만 있습니다 — `animate-spin` 11(`App.tsx:18` 등 Loader2 아이콘), `animate-fade-in` 4, `animate-pulse-dot` 1(`ui.tsx:9`). `animate-fade-in`·`animate-pulse-dot`은 같은 리포 `ui/src/styles/global.css:131·145`가 정의하고, `animate-spin`의 `spin` 키프레임은 Tailwind 산출물이라 42정의와 분리했습니다(F04). 또 `confluence-export-desktop`에는 `prefers-reduced-motion` 블록이 없어 이 무한 `animate-spin`(Tailwind 기본 `animation: spin 1s linear infinite`)까지 reduce에서 그대로 돕니다.
+
+- [EVIDENCE] `agent-lounge/web/src/index.css:1708-1711` · `:2555-2564` · `cairn/crates/cairn-server/web/styles.css:198-199` · `:268` · `:274` · `damon-agent-core/src/ui.html:294-295` · `:480` · `:580` · `damon-agent-core/sites/assets/css/main.css:49` · `:52-56` · `:272-274` · `:387-390` · `:632` · `:783` · `:1067` · `developjik.dev/src/styles/global.css:796-811` · `:1158-1170` · `damon-chat-desk/src/styles.css:892` · `:895` · `:1082` · `:1243` · `:3455` · `:3520` · `:4238` · `confluence-export-desktop/ui/src/styles/global.css:120-147` · `confluence-studio/docs/index.html:81-105` · `confluence-studio/src/styles.css:136-137` · `:349` · `:402-404` · `ksponco-goldentime/src/index.css:385` · `:388` · `:395` · `:398` · `skelekit/apps/grave-dash/src/theme.css:151` · `:198` · `spec-studio/apps/web/src/styles.css:1509` · `:1512` · `:1538` · `:1541` · `agent-ball/src/ui/styles.css:646-648` · `:661-666` · `assignment-map/web/src/styles.css:649` · `:660`
+- [CHECK] KF 42 definitions · KF paint 4 · ANIM general shorthand 58 declarations · ANIM infinite paint 2 · ANIM unused keyframes 0 · TAILWIND animate-* 16 sites · T03 infinite paint animations 2 — `PASS`
+
+## 6. `will-change` 0 · WAAPI 0 · GPU 승격 힌트와 `backdrop-filter` 21
+
+- **`will-change`는 30개 리포 어디에도 없습니다** — 스타일시트 29장의 CSS `will-change:` 0줄, 스캔 풀 766파일의 JS `willChange` 0줄입니다. `will-change: transform`은 레이어를 미리 승격해 첫 프레임을 매끄럽게 하기도 하지만, 무한히 남겨 두면 GPU 메모리를 계속 점유하고 요소가 많아지면 오히려 역효과입니다. 이 코퍼스는 과용이 아니라 **미사용**이고, `transform`을 전이·애니메이션하는 97토큰(`transition` 36 + `opacity` 17 + `filter` 6 + 키프레임 38)이 레이어 승격을 브라우저 자동 판단에 맡깁니다. 생명주기(클래스로 켜고 끄기, `transitionend`에서 제거)를 걱정할 대상이 0개라는 뜻이라 위생상 깨끗한 상태이고, 유일하게 `will-change: transform`을 고려할 곳은 3D·무한 합성 루프(`marquee`·`aurora`·`pulse-ring`) 정도입니다.
+- **Web Animations API `.animate(`는 0** — JS로 키프레임을 직접 만드는 곳이 없고, 모든 애니메이션은 CSS transition·`@keyframes` 또는 rAF 두 갈래로만 돕니다.
+- **GPU 승격 힌트 7사이트/2리포** — `damon-agent-core` sites `aurora`의 `translate3d(0, 0, 0)`·`translate3d(-2.5%, 2%, 0)`·`translate3d(2%, -2.5%, 0)` 3줄(`main.css:53-55`), `developjik.dev` BookStage의 정지 프레임 `.stack i` `translateZ(55px)` 4줄(`BookStage.astro:78-81`)뿐입니다. `backface-visibility`는 0입니다.
+- **`backdrop-filter` 21사이트/9파일/8리포** — `developjik.dev` 헤더 `blur(10px)`(`global.css:820`, 미지원 시 `@supports not` 폴백 `:825`)과 팔레트 `blur(4px)`(`:920`), `damon-agent-core` ui 9곳(`ui.html:167·377·635·716·760·779·883·918·942`)과 sites 3곳(`main.css:120·333·348`), `cairn` `.topbar` `blur(14px)`(`styles.css:83`)·`.drawer`(`:367`), `ksponco` 헤더 `saturate(1.4) blur(8px)`(`index.css:94`), `confluence-studio` docs 헤더(`docs/index.html:35`), `ballroom`(`public/index.html:38`), `agent-lounge`(`web/src/index.css:2383`), `spec-studio`(`styles.css:1216`)입니다. `backdrop-filter`는 뒤 배경을 매 프레임 흐리게 다시 그리는 비용이 있어 스크롤 중 비싼데, `developjik.dev`·`cairn`처럼 sticky 헤더에만 쓰는 용법은 통상적입니다.
+- [EVIDENCE] `developjik.dev/src/styles/global.css:820` · `:825` · `:920` · `damon-agent-core/sites/assets/css/main.css:53-55` · `:120` · `:333` · `:348` · `developjik.dev/src/components/BookStage.astro:78-81` · `cairn/crates/cairn-server/web/styles.css:83` · `:367` · `ksponco-goldentime/src/index.css:94` · `damon-agent-core/src/ui.html:167` · `:377` · `:635` · `:716` · `:760` · `:779` · `:883` · `:918` · `:942` · `confluence-studio/docs/index.html:35` · `ballroom/public/index.html:38` · `agent-lounge/web/src/index.css:2383` · `spec-studio/apps/web/src/styles.css:1216`
+- [CHECK] WILL will-change 0 declarations · WILL GPU hints — `PASS`
+
+## 7. JS 애니메이션 — rAF 20호출과 3D 씬 둘의 정반대
+
+`requestAnimationFrame(` 호출은 스캔 풀 766파일에서 **20호출 / 12파일 / 5리포**, `cancelAnimationFrame(`은 10호출 / 8파일 / 5리포입니다(주석 속 단어 3줄 제외). 호출을 역할별로 나누면 이렇습니다.
+
+| ID | 리포 | 자리 (파일:줄) | 역할 | 정지·정리·모션 감소 | 판정 |
+| --- | --- | --- | --- | --- | --- |
+| R01 | `developjik.dev` | `BookStage.astro:241` | 3D 책 무대 루프 | `IntersectionObserver` 가시성+`visibilitychange` 둘 다 아니면 렌더 스킵(`:242`), `cancelAnimationFrame`+`abort`+`disconnect`+`dispose`(`:255-261`), reduced/모바일/WebGL 불가면 three 미로드(`:119`) | **J01** |
+| R02 | `developjik.dev` | `pages/index.astro:206`·`:208` | 메인 글 수 카운터 700ms 이징 | reduced면 즉시 최종값(`:198-201`), 폭 고정 `min-w-[3ch]`+tabular(`:191`) | **J04** |
+| R03 | `developjik.dev` | `posts/[...slug].astro:214`·`:261` | 읽기 진행 바·TOC 스파이 scroll/resize 합침 | `if (!raf) raf = requestAnimationFrame(update)` + `{ passive: true, signal }` + `astro:before-swap` AbortController | **J05**(EP 113 J04 기보고) |
+| R04 | `damon-agent-core` | `sites/assets/js/main.mjs:1248` | 3D 히어로 씬 `frame()` | `visibilitychange`에서만 `cancelAnimationFrame`(`:1300-1308`), reduced면 `motion=0`(`:1019`)이지만 루프는 계속, 오프스크린 정지 없음, `initScene()` 무조건 호출(`:1342`) | **T06 (P3)** |
+| R05 | `damon-agent-core` | `src/ui.html:1653` | 스트림 flush 합침 | rAF+100ms `setTimeout` 폴백(`:1649`), `revealAnimate()`가 `hidden`·reduced면 텍스트 애니메이션 끔(`:1656`) | **J06** |
+| R06 | `damon-agent-core` | `src/stream-reveal.js:24` | 스트리밍 텍스트 점진 공개 `StreamReveal` | 주입 가능한 clock(`frame`/`cancelFrame`), `STALL_MS` 100ms 후 잔여 텍스트 확정(`:44`) | **J07** |
+| R07 | `damon-chat-desk` | `src/lib/viewport.ts:63` | `visualViewport` rAF 합침(`--vv-height`/`--vv-top`) | `cancelAnimationFrame` 후 새 rAF(`:62`), cleanup 반환(`:69`), pinch 가드 | **J08**(EP 113 J01 기보고) |
+| R08 | `agent-lounge` | `Composer.tsx:97` | 키보드 회전·리사이즈 시 textarea 높이 재측정 | `removeEventListener`+`cancelAnimationFrame` cleanup(`:96`·`:102`) | **J08**(EP 113 J06 기보고) |
+| R09 | `skelekit` | `apps/grave-dash/src/core/loop.ts:47·71·82` · `oppboard/src/core/loop.ts` 3 · `template/src/core/loop.ts` 3 | 고정 타임스텝 게임 루프 3벌 | `pause`·`resume`·`stop`+`cancelAnimationFrame`(`:87`)은 있으나 `prefers-reduced-motion` 0회 | **D03**(EP 94 C13 기보고) |
+| R10 | `skelekit` | `apps/oppboard/src/views/board.ts:442` | 뷰 마운트 후 MutationObserver 등록 1회 지연 | 애니메이션 아님 | — |
+
+- **3D 씬 둘의 대조가 이 절의 핵심입니다(T06, P3).** `developjik.dev` BookStage는 reduced-motion·모바일(≤768px)·WebGL 불가 중 하나면 `import('three')` 전에 return해 정지 프레임만 남기고(`BookStage.astro:119`), 렌더 중에도 `IntersectionObserver`(`:227`)와 `visibilitychange`(`:237`)로 가시성·탭 활성일 때만 `renderer.render`를 부릅니다(`:242`). 페이지 전환에서는 `astro:before-swap`에서 cleanup이 `cancelAnimationFrame`+`AbortController.abort()`+`ro.disconnect()`+`renderer.dispose()`를 실행합니다(`:255-261`·`:272-276`). 반면 `damon-agent-core` sites는 `initScene()`을 부팅 때 무조건 부르고(`main.mjs:1342`), reduced-motion이어도 `motion = 0`으로 움직임 계수만 0으로 만든 채(`:1019`) 60fps `frame()`→`renderer.render`가 계속 돌고(`:1246-1298`), `document.hidden` 때의 `visibilitychange` 정지(`:1300-1309`)만 있습니다. IntersectionObserver가 없어 히어로가 화면 밖으로 스크롤된 뒤에도 렌더합니다. 같은 세션에서 이 씬을 쓴 `prefers-reduced-motion` 사용자는 움직이지 않는 3D 장면을 초당 60번 다시 그리는 셈입니다. 처방은 BookStage처럼 reduced면 `initScene()` 자체를 건너뛰고(`scene-fallback` 정지 상태), `IntersectionObserver`로 히어로 가시성과 `document.hidden`을 함께 보고 `frame()`을 멈추는 것입니다.
+- **게임 루프 3벌은 같은 파일의 복제** — `skelekit` `template`·`oppboard`·`grave-dash`의 `src/core/loop.ts`가 3벌 있고, 각각 `requestAnimationFrame(tick)` 3호출 + `cancelAnimationFrame` 1로 10호출을 만듭니다. `pause` 중에도 `requestAnimationFrame(tick)`은 계속 걸지만(`:46-48`) 본문이 즉시 return이라 비용이 작습니다. `prefers-reduced-motion` 문자열이 리포 전체 0회인 것은 EP 94 C13 기보고입니다(D03).
+- **`cancelAnimationFrame` 10호출**은 Composer 2(`:96`·`:102`), `main.mjs:1303`, `stream-reveal.js:25`, `viewport.ts` 2(`:62`·`:69`), `BookStage.astro:257`, `loop.ts` 3(`:87`)으로 모든 지속 루프가 취소 경로를 갖습니다.
+- [EVIDENCE] `developjik.dev/src/components/BookStage.astro:107` · `:119` · `:227` · `:237` · `:242` · `:255-261` · `:272-276` · `developjik.dev/src/pages/index.astro:191` · `:198-208` · `developjik.dev/src/pages/posts/[...slug].astro:214` · `:261` · `damon-agent-core/sites/assets/js/main.mjs:1019` · `:1246-1298` · `:1300-1309` · `:1342` · `damon-agent-core/src/ui.html:1643-1656` · `damon-agent-core/src/stream-reveal.js:22-28` · `:34-44` · `damon-chat-desk/src/lib/viewport.ts:62-69` · `agent-lounge/web/src/components/Composer.tsx:96-102` · `skelekit/apps/grave-dash/src/core/loop.ts:45-72` · `:85-94` · `skelekit/apps/oppboard/src/core/loop.ts:47` · `skelekit/apps/oppboard/src/views/board.ts:442`
+- [CHECK] JS rAF calls 20 · JS rAF 20 = dev 5 · T06 damon sites 3D loop · ANIM 0 WAAPI — `PASS`
+
+## 8. JS 강제 리플로우 — `void offsetWidth` 2·autosize 2·pointermove GBCR 3곳
+
+**T05 (P3) — 드래그·호버 pointermove에서 `getBoundingClientRect`를 매 이벤트 다시 읽는 3곳.** `pointermove` 리스너는 스캔 풀 전체에서 3사이트뿐이고, 셋 다 rect를 캐시하지 않습니다.
+
+| ID | 리포 | 핸들러 (파일:줄) | 매 이벤트 하는 일 | 왜 강제 리플로우인가 |
+| --- | --- | --- | --- | --- |
+| P1 | `damon-agent-core` | sites `main.mjs:1209-1214` | `pick(e)`가 rect 읽기(`:1184`) → `showTip()`이 rect 다시 읽기(`:1194`) → `innerHTML` 재작성(`:1202`)·`tip.style.left/top` 쓰기(`:1205-1206`)·`canvas.style.cursor` 쓰기(`:1211`) | 직전 이벤트의 style 쓰기가 dirty로 남아 다음 이벤트의 `getBoundingClientRect`가 스타일·레이아웃 재계산을 강제로 유발. rAF 스로틀 없음 |
+| P2 | `spec-studio` | `CanvasStage.tsx:105` `onMove` → `anchorAt`(`:86`→`:52`) | 핀 드래그 중 pointermove마다 `stageRef.current.getBoundingClientRect()` → `setDragVisual` → 핀 `style.left/top`(`:148`) | React 상태 갱신으로 style 쓰기 → 다음 pointermove에서 rect 읽기가 레이아웃 강제. rect는 드래그 시작 때 한 번 재면 충분 |
+| P3 | `cairn` | `app.js:300-309` | `svg.getBoundingClientRect()`(`:304`) → `view.panX/panY` 계산 → `apply()`가 `translate(...) scale(...)` 쓰기(`:276`) | 변환 쓰기 뒤 다음 pointermove의 rect 읽기가 리플로우 강제. 좌표 변환은 `drag` 시작 시점의 rect로 충분 |
+
+처방은 공통으로 **rect를 제스처 시작(`pointerdown`)이나 `ResizeObserver`에서 한 번 재고, pointermove에서는 마지막 좌표만 저장한 뒤 rAF 한 프레임에 적용**하는 것입니다. `developjik.dev` BookStage가 정확히 이 모양입니다 — `pointermove`에서는 `vy`·`vz`·`px`·`py`만 갱신하고(`BookStage.astro:204-214`) `rAF` 루프에서 렌더합니다.
+
+**정당 — `void offsetWidth` 2곳은 애니메이션 재시작 패턴입니다(J02·J03).** `damon-agent-core` sites `main.mjs:527`은 스킬 데모에서 이미 켜진 대상 타일에 "동기화됨" 플래시를 다시 트리거하려고 `classList.remove("lit")` → `void tr.offsetWidth` → `classList.add("lit")`를 씁니다(`:526-528`). `:749-751`은 같은 목적으로 `fresh.style.animation = "none"` → `void fresh.offsetWidth` → `fresh.style.animation = ""`을 씁니다. `offsetWidth` 읽기가 레이아웃을 한 번 강제하는 것은 의도된 비용이고, `:527`은 데모 전체가 `whenVisible`+`if (!reduced)` 안에서만 돌며(`:538`), `:750`은 클릭 시 1회입니다. 같은 파일의 등장 지연은 `transitionDelay`를 `transitionend`(`{ once: true }`)에서 지웁니다(`:396`·`:403-404`). 재시작을 반복 루프에서 하지 않는 한 정당한 패턴입니다.
+
+**관찰 — autosize write-read-write 2곳.** `damon-agent-core` ui `autogrow()`는 `input.style.height = "auto"`(쓰기) → `input.scrollHeight` 읽기(리플로우) → `style.height = min(scrollHeight, 160)px`(쓰기)를 입력 이벤트마다 합니다(`ui.html:4443-4446`). `damon-chat-desk` Composer은 같은 일을 `useEffect(..., [value])`에서 합니다(`Composer.tsx:69-74`). 한 요소·한 줄짜리로, 입력 직후 즉시 높이를 맞추려면 동기 측정이 필요해 결함으로 세지 않았습니다. 큰 목록을 함께 읽고 쓰는 핸들러는 없습니다.
+
+**`getBoundingClientRect` 13사이트/9파일/8리포** 중 나머지는 정상입니다 — `developjik.dev` 게시글 진행 바·TOC는 rAF 안에서 읽고(`[...slug].astro:208`·`:238`·`:254-255`), `assignment-map` FilterPopover은 팝오버를 열 때 한 번(`FilterPopover.jsx:17`), `damon-agent-core` sites 3D raycast는 위 P1의 두 줄 외에는 rAF 안입니다. `agent-eye`/`agentleak`/`proofshot`의 `getBoundingClientRect`·`getComputedStyle`은 CLI 캡처·추출 도구라 판정에서 뺐습니다(F05).
+
+- [EVIDENCE] `damon-agent-core/sites/assets/js/main.mjs:526-528` · `:749-751` · `:396` · `:403-404` · `:538` · `:1184` · `:1194` · `:1202` · `:1205-1206` · `:1209-1214` · `damon-agent-core/src/ui.html:4443-4446` · `damon-chat-desk/src/components/Composer.tsx:69-74` · `spec-studio/apps/web/src/components/CanvasStage.tsx:51-58` · `:82-91` · `:105-107` · `:148` · `cairn/crates/cairn-server/web/app.js:276` · `:300-309` · `developjik.dev/src/components/BookStage.astro:204-214` · `developjik.dev/src/pages/posts/[...slug].astro:208` · `:238` · `:254-255` · `assignment-map/web/src/components/FilterPopover.jsx:17`
+- [CHECK] T05 pointermove rect re-reads · JS void offsetWidth 2 · JS getBoundingClientRect 13 — `PASS`
+
+## 9. 타이머 6곳 — Transcript 250ms가 전체를 다시 그립니다
+
+`setInterval` 호출은 스캔 풀에 29개지만 대부분 폴링(세션·상태·저장·업데이트 확인)입니다. 화면을 주기적으로 다시 그리는 **틱·애니메이션 성격 6곳**만 추렸습니다.
+
+| ID | 리포 | 자리 | 주기·역할 | 해제 | 판정 |
+| --- | --- | --- | --- | --- | --- |
+| I01 | `damon-chat-desk` | `Transcript.tsx:171` | **250ms** `setNow(Date.now())` — 스트리밍 경과 시간 표시 | `hasLive`(streaming/queued 슬롯 존재)일 때만(`:167-173`), `clearInterval` 반환(`:172`) | **T07 (P3)** |
+| I02 | `ksponco-goldentime` | `Gauge.tsx:37` | 1000ms 재렌더 — 남은 자동 갱신 초 카운트다운 | `clearInterval` 반환(`:38`) | 정당 |
+| I03 | `damon-agent-core` | `ui.html:1764` | 1000ms — 작업 경과 초 `typingTime` | `setBusy(false)`에서 `clearInterval(busyTick)`(`:1760`) | 정당 |
+| I04 | `damon-agent-core` | `ui.html:3991` | 900ms — 숨은 탭 제목 점멸 | `document.hidden`일 때만 시작(`:3986`), `focus`에서 `stopFlashTitle` | 정당 |
+| I05 | `assignment-map` | `DeadlineTicker.jsx:44` | 3800ms 자동 회전(`ROTATE_MS`) | paused·1건 이하면 미가동, reduced-motion이면 `setInterval` 자체를 안 검(`:43`), `clearInterval` 반환(`:45`) | **J09** |
+| I06 | `streamscope` | `panel.ts:366` | 120ms — 녹화 프레임 재생 | Pause·끝에서 `clearInterval`(`:358`) | 정당 |
+
+**T07 (P3) — `damon-chat-desk` Transcript가 스트리밍 중 초당 4번 전체를 다시 그립니다.** `Transcript`는 `hasLive`가 참인 동안 250ms마다 `setNow(Date.now())`로 상태를 갱신합니다(`Transcript.tsx:165-173`). `hasLive`가 거짓이면 타이머를 아예 안 걸고 언마운트 시 `clearInterval`로 정리하므로 해제는 정확합니다. 문제는 `now`가 `messages.map` 안의 모든 `SlotCard`에 prop으로 내려간다는 점입니다(`:220`). `SlotCard`는 `memo`가 아닌 일반 함수 컴포넌트라(`:34`) 스트리밍 중에는 **모든 턴의 `SlotCard`가 250ms마다 다시 렌더**됩니다 — 실제로 `now`를 쓰는 것은 진행 중 슬롯의 경과 시간(`ToolViewer` `:92`, `SlotMetrics` `:135`)뿐인데도 완료된 과거 턴까지 따라 그립니다. 메시지가 수십 턴 쌓인 긴 세션에서 스트리밍할 때 초당 4회 × 전체 카드 렌더가 됩니다. 처방은 `SlotCard`를 `React.memo`로 감싸고 `now`를 진행 중 슬롯(또는 경과 시간을 표시하는 작은 자식)에만 내려주거나, `now`를 React 상태가 아니라 그 작은 컴포넌트의 로컬 타이머로 옮기는 것입니다.
+
+- [EVIDENCE] `damon-chat-desk/src/components/Transcript.tsx:34` · `:92` · `:135` · `:165-173` · `:220` · `ksponco-goldentime/src/components/Gauge.tsx:35-39` · `damon-agent-core/src/ui.html:1760-1766` · `:3986-3991` · `:3999-4000` · `assignment-map/web/src/components/DeadlineTicker.jsx:9` · `:40-46` · `streamscope/src/ui/panel.ts:357-372`
+- [CHECK] T07 Transcript 250ms · TIMER 6곳 — `PASS`
+
+## 10. prefers-reduced-motion — 블록 10/8리포, reduce에서 살아남는 무한 12사이트
+
+EP 94가 센 `@media (prefers-reduced-motion: reduce)` 블록은 이번 스냅샷에서도 **10블록 / 10파일 / 8리포**로 같습니다 — `agent-ball`(`styles.css:1077`, 0.001ms 기법) · `agent-lounge`(`web/src/index.css:2626`, 0.001ms+iteration 1) · `assignment-map`(`styles.css:23`, `*` none) · `confluence-studio` **docs만**(`docs/index.html:176`) · `damon-agent-core` sites(`main.css:1239`, 선택자 5개만) · `damon-agent-core` ui(`ui.html:1070`, `*` none) · `damon-chat-desk`(`styles.css:2862`, `*` none+scroll-behavior auto) · `developjik.dev` 2장(`global.css:1174`, `BookStage.astro:94`) · `spec-studio`(`styles.css:1113`, transition만).
+
+**블록이 있느냐가 아니라, 무한 34곳을 실제로 끄느냐로 세면 이렇습니다.**
+
+| 구분 | 리포 | 살아남는 무한 (사이트) | 비고 |
+| --- | --- | --- | --- |
+| 블록 자체가 없음 | `cairn`, `confluence-export-desktop`, `ksponco-goldentime`, `skelekit` | **6** — `cairn` `dash-flow`·`spin` 2 · `ced` `pulse-dot` 1(+Tailwind `animate-spin`) · `ksponco` `pulse`·`spin` 2 · `skelekit` `gd-pulse` 1 | EP 94-C02/C13 기보고(D01·D03). 일반 모션 선언이 있는 12리포 중 블록 없는 4리포 |
+| 블록은 있으나 빠짐 | `confluence-studio` 앱, `spec-studio`, `damon-agent-core` sites | **6** — `confluence-studio/src/styles.css` `spin`·`pulse`·`blink` 3 · `spec-studio` `daemon-pulse`·`boot-spin` 2 · `damon-agent-core` sites `.wt-stages li.active i` `pulse` 1 | 앞 둘은 EP 94 기보고(D02). **마지막 1개가 신규(T04)** |
+| 합계 | 7리포 | **12사이트** | EP 94의 “무한 37 중 12”와 같은 총수, 구성은 사이트 단위로 정밀해짐 |
+
+**T04 (P3) — `damon-agent-core` sites reduce 블록이 `.wt-stages li.active i`의 `pulse`를 빠뜨렸습니다.** 사이트 `main.css:1239-1246` 블록은 `html` scroll-behavior auto, `body::before`·`.live-dot`·`.marquee-track` animation none, `.card,.btn,.bento-card` transition none, `.reveal` 해제, `.blink`·`.dm-caret` animation none, `.marquee` mask 해제 — 이렇게 6개 규칙만 끕니다(`:1241`·`:1244`). 그런데 워크트리 데모의 활성 단계 표시는 `.wt-stages li.active i { background: var(--accent); box-shadow: 0 0 10px var(--accent); animation: pulse 1s ease-in-out infinite; }`(`:632`)로 같은 `pulse` 키프레임을 1초 주기로 무한히 씁니다. 블록에 `.wt-stages li.active i`가 없어 이 점은 reduce 설정에서도 계속 깜박입니다. 처방은 블록에 `.wt-stages li.active i { animation: none; }` 한 줄, 또는 사이트 블록도 ui.html처럼 `* { animation: none !important; }` 기법으로 통일하는 것입니다. 참고로 이 리포의 ui.html 블록은 `*` none(J10)이라 앱은 완전히 꺼지고, 사이트 마케팅 페이지에서만 이 한 곳이 남습니다. `spec-studio`는 블록에 `transition: none !important`만 있어(`styles.css:1114-1116`) `daemon-pulse`·`boot-spin`(`:1509`·`:1538`)이 그대로 돌고, `confluence-studio`는 docs 블록(`docs/index.html:176-180`)이 문서의 `export`·`blink`·`dot`은 끄지만 앱 CSS 3종(`src/styles.css:136-137`·`:349`)은 덮지 못합니다 — 둘 다 EP 94가 적은 그대로입니다(D02).
+
+**JS `matchMedia` 가드 7사이트/5파일/3리포 — EP 94 수치 정정.** `matchMedia('(prefers-reduced-motion: reduce)')`를 직접 부르는 곳은 `developjik.dev` `BookStage.astro:107`·`pages/index.astro:198`, `damon-agent-core` sites `main.mjs:377`·`:390`·`:413`·ui `ui.html:1656`, `assignment-map` `DeadlineTicker.jsx:43` 7사이트입니다. EP 94 본문은 “JS 모션: `matchMedia` 가드는 6사이트/2리포뿐”이라고 셌는데, 같은 글의 `assignment-map` 좋은 패턴 절에 “DeadlineTicker가 `prefers-reduced-motion`이면 자동 회전을 멈춘다”고 적어 둔 그 가드(`:43`)가 수치에서 빠져 있었습니다 — 실제는 **7사이트/3리포**입니다. 또 모든 가드가 페이지 로드·컴포넌트 마운트 시 `.matches`를 한 번 읽는 정적 판정이라, 세션 중 OS 설정을 바꾸면 새로고침 전까지 반영되지 않습니다(관찰). CSS 블록 쪽 반대 사례는 `developjik.dev`가 좋습니다 — reduced에서 `transform`·`animation`은 끄되 `.btn`·`.icon-btn`·`a.chip`의 `color`·`background-color`·`border-color` 전이는 남깁니다(`global.css:1195-1200`). 모션 민감 사용자에게도 누를 수 있다는 색 피드백은 유지하는 절제된 처방입니다. `scroll-behavior` smooth ↔ reduced 가드 5/7(미가드 2)은 EP 113 §7 그대로입니다.
+
+- [EVIDENCE] `agent-ball/src/ui/styles.css:1077-1084` · `agent-lounge/web/src/index.css:2626-2634` · `assignment-map/web/src/styles.css:23` · `confluence-studio/docs/index.html:176-180` · `damon-agent-core/sites/assets/css/main.css:632` · `:1239-1246` · `:1241` · `:1244` · `damon-agent-core/src/ui.html:1070-1073` · `damon-chat-desk/src/styles.css:2862-2870` · `developjik.dev/src/styles/global.css:1174-1230` · `:1195-1200` · `developjik.dev/src/components/BookStage.astro:94-98` · `spec-studio/apps/web/src/styles.css:1113-1117` · `:1509` · `:1538` · `confluence-studio/src/styles.css:136-137` · `:349` · `cairn/crates/cairn-server/web/styles.css:198-199` · `:268` · `confluence-export-desktop/ui/src/styles/global.css:146` · `ksponco-goldentime/src/index.css:385` · `:395` · `skelekit/apps/grave-dash/src/theme.css:151` · `developjik.dev/src/components/BookStage.astro:107` · `developjik.dev/src/pages/index.astro:198` · `damon-agent-core/sites/assets/js/main.mjs:377` · `:390` · `:413` · `damon-agent-core/src/ui.html:1656` · `assignment-map/web/src/components/DeadlineTicker.jsx:43`
+- [CHECK] RM 10 blocks · RM motion repos 12 · RM infinite sites in no-block repos 6 · RM missed infinite inside block repos 6 · RM JS matchMedia guards 7 · RM dev nuance · T04 damon sites reduce block — `PASS`
+
+## 11. 판정 — P1 0 · P2 0 · P3 7 · 정당 12 · 오탐 7 · 기보고 8
+
+| ID | 판정 | 대상 | 근거 · 요지 | 후속 |
+| --- | --- | --- | --- | --- |
+| T01 | **P3** | `skelekit` oppboard `app.css:136` `.filter-chip` | 30리포 유일의 `transition: all 0.1s` — 지금 바뀌는 속성은 paint 3종뿐이지만 앞으로 레이아웃 속성이 상태에 붙으면 자동으로 리플로우 전이가 됨 | `transition: color 0.1s, border-color 0.1s, background 0.1s` |
+| T02 | **P3** | `confluence-studio` `styles.css:279` · `damon-agent-core` sites `main.css:653` · `ksponco` `index.css:287`·`:81` · `developjik.dev` `global.css:840` | 레이아웃 속성 전이 5곳 — 진행 바 `width` 3(0.2·0.45·0.5s) · skip-link `top` 0.1s · 모바일 메뉴 `grid-template-rows` | 진행 바 3곳 `transform: scaleX`, skip-link `translateY`, 메뉴는 `transform` 또는 유지 |
+| T03 | **P3** | `agent-lounge` `web/src/index.css:2559` · `cairn` `styles.css:198` | 무한 페인트 애니메이션 2곳 — `<skeleton>` `background-position` 1.4s · `.spoke.trace-active` `stroke-dashoffset` 1.2s (무한 34곳 중 페인트는 이 둘뿐) | shimmer는 `transform` 띠, dash-flow는 1회 재생 또는 `opacity` 맥박 |
+| T04 | **P3** | `damon-agent-core` sites `main.css:632` vs 블록 `:1239-1246` | reduce 블록이 `.wt-stages li.active i`의 `pulse` 1s infinite를 빠뜨림 — 블록은 `.live-dot`·`.marquee-track`·`.blink`·`.dm-caret`·`body::before`만 끔 | 블록에 `.wt-stages li.active i { animation: none; }` 또는 `*` none |
+| T05 | **P3** | `damon-agent-core` sites `main.mjs:1184·1194·1209-1214` · `spec-studio` `CanvasStage.tsx:52·86·105` · `cairn` `app.js:300-309` | pointermove마다 `getBoundingClientRect` 재측정 3곳 — 직전 style 쓰기 뒤 rect 읽기가 강제 리플로우, rAF 스로틀 없음 | rect를 `pointerdown`/`ResizeObserver`에서 캐시, pointermove는 좌표만 저장 후 rAF 적용 |
+| T06 | **P3** | `damon-agent-core` sites `main.mjs:1019·1248·1300·1342` | 3D 씬이 reduced-motion에서도 `motion=0`으로 60fps `renderer.render` 지속, `IntersectionObserver` 없어 오프스크린에서도 렌더(BookStage는 reduced·모바일·WebGL 불가 시 three 미로드+IO 정지+cleanup) | reduced면 `initScene()` 건너뛰기 + IO 가시성·hidden 시 `frame()` 정지 |
+| T07 | **P3** | `damon-chat-desk` `Transcript.tsx:171`·`:220`·`:34` | 스트리밍 중 250ms `setNow` → `memo` 아닌 `SlotCard` 전부가 `now`를 받아 초당 4회 재렌더(해제는 정확) | `SlotCard` `React.memo` + `now`를 진행 중 슬롯/경과 시간 자식에만 |
+| J01 | 정당 | `developjik.dev` `BookStage.astro:107·119·227·237·242·255-261·272-276` | reduced/모바일/WebGL 불가면 three 미로드, IO 가시성+visibilitychange rAF 정지, 페이지 전환 cleanup | 그대로 |
+| J02 | 정당 | `damon-agent-core` sites `main.mjs:526-528`·`:538` | 달력 tile 플래시 재시작용 `void tr.offsetWidth` — `whenVisible`+`!reduced` 안에서만, 클릭/데모 1회성 | 그대로 |
+| J03 | 정당 | `damon-agent-core` sites `main.mjs:749-751` | `style.animation = "none"` → `void offsetWidth` → `""` 재시작 패턴, `transitionDelay`는 `transitionend` once에서 제거(`:396`·`:403-404`) | 그대로 |
+| J04 | 정당 | `developjik.dev` `index.astro:191·198-208` | 700ms rAF 카운터, reduced면 즉시 최종값, `min-w-[3ch]`+tabular-nums로 폭 시프트 0 | 그대로 |
+| J05 | 정당 | `developjik.dev` `[...slug].astro:214·261` | 게시글 진행 바·TOC scroll/resize를 rAF로 합치고 `{ passive: true, signal }`+AbortController 정리 | 그대로(EP 113 J04) |
+| J06 | 정당 | `damon-agent-core` ui `ui.html:1643-1656` | 스트림 flush를 rAF+100ms 폴백으로 합침, `revealAnimate()`가 `hidden`·reduced면 텍스트 애니메이션 끔 | 그대로 |
+| J07 | 정당 | `damon-agent-core` `stream-reveal.js:22-28·34-44` | 주입 가능한 clock(`frame`/`cancelFrame`)과 `STALL_MS` 100ms 정착 — 테스트 가능한 텍스트 점진 공개 | 그대로 |
+| J08 | 정당 | `damon-chat-desk` `viewport.ts:62-69` · `agent-lounge` `Composer.tsx:96-102` | rAF 합침+`cancelAnimationFrame`/`removeEventListener` cleanup(EP 113 J01·J06) | 그대로 |
+| J09 | 정당 | `assignment-map` `DeadlineTicker.jsx:40-46` | reduced-motion이면 자동 회전 `setInterval` 자체를 안 걸고 `clearInterval` 반환 | 그대로 |
+| J10 | 정당 | `agent-lounge` `index.css:2559-2564`·`:2626-2634` · `assignment-map` `styles.css:23` · `damon-chat-desk` `styles.css:2862-2870` · `damon-agent-core` ui `ui.html:1070-1073` | reduce 기법 — 0.001ms duration+iteration 1(agent-lounge), `* { animation:none !important }`(assignment-map·chat-desk·ui) | 그대로 |
+| J11 | 정당 | `developjik.dev` `global.css:1195-1200` | reduced 블록이 transform·animation만 끄고 색 전이는 유지(`transition-property: color, background-color, border-color`) | 그대로 |
+| J12 | 정당 | `ksponco` `Gauge.tsx:37-38` · `damon-agent-core` `ui.html:1760-1766`·`:3986-4000` · `streamscope` `panel.ts:357-372` | 틱 타이머 4곳 모두 `clearInterval` 페어·조건부 가동(flashTitle은 hidden일 때만) | 그대로 |
+| F01 | 오탐 | `agent-lounge/public/app/assets/*.css` 등 | 빌드 SPA 번들(generated)·demo·vendored 분류 제외(EP 113과 동일) | — |
+| F02 | 오탐 | `agent-eye/src/metrics/churn.ts:15` · `ballroom/src/ballroom.ts:612` | `FREEZE_CSS` 문자열·주석 속 transition/animation 단어 — 스타일시트 파서 밖 | — |
+| F03 | 오탐 | `agent-ui-guard/src/runtime.ts:353` | QA 가드 라이브러리의 `setInterval(sample, 150)`·`isVisible` 지오메트리 읽기 — 테스트 중 DOM 계측용 | — |
+| F04 | 오탐 | `confluence-export-desktop/ui/src/**/*.tsx` 16사이트 | Tailwind `animate-*` 유틸리티 — 키프레임 정의는 Tailwind 산출물이라 [KF] 42와 분리 집계 | — |
+| F05 | 오탐 | `proofshot/src/a11y.ts:83`·`capture.ts:244` · `agent-eye/src/extract.ts:225` · `agentleak/src/browser/extract.ts:92` | CLI 캡처·DOM 추출 도구의 `getBoundingClientRect`·`getComputedStyle` | — |
+| F06 | 오탐 | `developjik.dev/src/styles/global.css:796-811` | `::view-transition-old/new(root)`의 `vt-out`·`vt-in` — View Transition 의사요소 애니메이션(140/180ms) | — |
+| F07 | 오탐 | `ksponco-goldentime/src/index.css:81` (관찰) | `.skip-link` `transition: top 0.1s`는 focus 시 1회 이동 — T02 목록에 넣었으나 비용 미미 | — |
+
+**P3 묶음 1 — CSS 전이 위생(T01·T02·T03).** `transition: all` 1곳(T01)과 레이아웃 속성 전이 5곳(T02), 무한 페인트 2곳(T03)은 모두 몇 줄 수정 범위입니다. 진행 바 3곳은 이미 같은 코퍼스의 `#reading-progress`·`#scroll-progress`가 `scaleX`로 하고 있어 처방이 검증돼 있고, shimmer·dash-flow는 무한에서 빠지거나 합성 속성으로 옮기면 됩니다.
+
+**P3 묶음 2 — reduce 구멍(T04).** `damon-agent-core` sites 블록에 한 줄이 빠진 것 외의 미커버 11사이트는 EP 94가 이미 보고한 것입니다 — 이번 글은 “블록 10개가 있으니 커버된다”는 리포 단위 집계 대신 무한 사이트 34개를 하나씩 대조해 남는 12사이트/7리포를 셌습니다.
+
+**P3 묶음 3 — JS 리플로우·렌더(T05·T06·T07).** pointermove rect 재측정 3곳(T05)은 BookStage가 이미 rAF 루프로 하는 방식을 따르면 되고, damon sites 3D 씬(T06)은 BookStage의 reduced·IO 가드를 그대로 옮기면 됩니다. Transcript 250ms(T07)는 `memo` 한 줄과 `now` 범위 축소로 해결됩니다.
+
+**P1·P2가 0인 이유.** 이 횡단(애니메이션·합성·리플로우)에서 “화면이 깨지거나 조작을 막는” 결함은 찾지 못했습니다. 레이아웃 전이 5곳은 모두 짧은 1회성·폴링 갱신이고, 무한 루프 34곳 중 32곳은 `transform`·`opacity`라 합성에서 돕니다. 무한 12사이트가 reduce에서 살아남는 것은 접근성·배터리 위생 문제로 EP 94가 P2(리포 단위 미대응)로 이미 보고했고, 이 글에서 새로 찾은 `damon-agent-core` sites 1곳은 큰 워크트리 데모 카드 안의 6px 점 하나라 P3입니다. `will-change` 0·WAAPI 0·`transition: all` 1·레이아웃 루프 0은 오히려 이 코퍼스가 CSS 위생에서 성숙하다는 신호입니다.
+
+**정당 12 · 오탐 7 · 기보고 8(EP 72·94·113).** 기보고는 ① EP 94-C02 — reduce 미대응 무한(블록 없는 4리포 6사이트 + `spec-studio`·`confluence-studio` 앱 6사이트) ② EP 94-C02 — `spec-studio` transition만 끄기 ③ EP 94-C13 — `skelekit` 게임 루프 3벌+`gd-pulse`+reduce 0회 ④ EP 94 — reduce 블록 10/8리포 총량(같은 값) ⑤ EP 113-T05 — `damon-agent-core` sites `updateProgress` scroll마다 `scrollHeight` 읽기·rAF 없음(`main.mjs:370`) ⑥ EP 113-J04 — `developjik.dev` 게시글 scroll/resize rAF 합침 ⑦ EP 113-J01/J06 — `damon-chat-desk` viewport rAF·`agent-lounge` Composer rAF·cleanup ⑧ EP 72 — `developjik.dev` BaseLayout scroll-reveal IO disconnect 없음(`BaseLayout.astro:124`)입니다. 정당 12는 J01~J12, 오탐 7은 F01~F07입니다.
+
+- [EVIDENCE] `damon-agent-core/sites/assets/js/main.mjs:370` · `developjik.dev/src/pages/posts/[...slug].astro:214` · `damon-chat-desk/src/lib/viewport.ts:63` · `developjik.dev/src/layouts/BaseLayout.astro:124` · `cairn/crates/cairn-server/web/styles.css:198` · `spec-studio/apps/web/src/styles.css:1115` · `skelekit/apps/grave-dash/src/core/loop.ts:47` · `damon-agent-core/src/ui.html:1070`
+- [CHECK] 후보 7 — P1 0 · P2 0 · P3 7 · T01~T07 — `PASS`
+
+## 12. 검증 — EVIDENCE 222/222, CHECK 30/30, 결정성 4종 동일
+
+- **자기검증**: `[EVIDENCE]` **222/222 True** · `[CHECK]` **30/30 True** · keyframes 분류 42/42(합성 38·페인트 4·레이아웃 0) · 무한 사이트 분류 34/34(합성 32·페인트 2·레이아웃 0) · reduce 커버 표(무한 34 전수) · rAF 20/20 역할 분류. CHECK는 서로 다른 경로로 같은 값을 확인한 항목입니다 — HEAD 핀 30/30, 파일 2,785, 풀 766, 스타일시트 29, transition 117=101+16·속성 195=페인트130+합성59+레이아웃5+all1, `transition: all` 1·`transition-property: all` 0, 레이아웃 전이 5, 다속성 60/101, keyframes 42/14파일/12리포/31이름, paint 4 정확 집합, animation 58, 무한 34/12파일/10리포, 무한 paint 2 집합, 미사용 0·미정의 0, Tailwind 16, `will-change` 0, GPU 힌트 7/2·backdrop-filter 21/9/8, rAF 20·cancel 10·WAAPI 0, rAF 분포(dev 5·skelekit 10·stream-reveal 1), reduce 블록 10/10/8·모션 리포 12·무블록 4리포 6사이트·블록 안 누락 6사이트·잔존 12/7리포, JS 가드 7/5/3, dev reduce 절제, T01~T07 각 근거, 태그 리다이렉트 충돌 0/5.
+- **결정성**: `PYTHONHASHSEED` 0·1·42·12345로 네 번 돌린 출력이 모두 같은 sha256 **`b85c390d57922b616e2c23cae6dc320a9b4eff7ee3fb5500054520bc73c94b3b`**(240줄·28,394B)입니다. 스크립트는 **1,210줄·80,718B**, sha256 `14fcd360c98e7f7f2d11220ae7232ea8a3262fa4ff2473c72539cd18383c111c`, 내부 digest `84d8c4f44c810c72b2861c3168ef1c721ef40ad76ebec7a864ce6534da5c1c78`입니다. `PINNED` 한 곳(`developjik.dev`)을 0으로 바꾼 사본을 돌리면 `[SCOPE] pinned repos 30 | HEAD verified 29/30` · `[ERROR] HEAD 핀 불일치 1/30`과 **exit 2**로 멈춥니다. 글의 `text` 펜스에서 스크립트를 그대로 추출해 실행한 출력도 같은 sha256입니다.
+- **로컬 검증**: `biome check .` 통과 · `astro check` 0 errors · 로컬 `astro dev` 스모크 — 이 글 200, `/series/build-logs` `114 / 114`, OG `/og/css-animation-transition-compositor-reflow-cross-repo-audit.png` 1200×630, 태그 5종(`UI`·`UX`·`성능`·`웹 플랫폼`·`품질`) 200, `/posts` 200. 로컬 `astro build`는 4GB 환경 OOM 때문에 `astro dev` 스모크로 갈음했습니다(본문에 스크립트 1,210줄 포함).
+- **한계**: 이 실측은 **정적 코드 읽기**입니다 — 실제 브라우저에서 전이·애니메이션의 프레임 시간·페인트 비용을 프로파일링한 것이 아니고, 속성을 합성/페인트/레이아웃으로 분류한 것은 렌더 파이프라인 표준(transform·opacity·filter는 합성 가능, color·background·border-color·box-shadow는 페인트, width·top·grid-template-rows는 레이아웃)에 근거합니다. 최신 브라우저는 일부 색·필터 전이를 합성 경로로 옮기거나 `grid-template-rows` 전이를 최적화하므로 실제 비용은 속성 분류보다 작을 수 있습니다. T05의 “pointermove마다 강제 리플로우”는 rect 읽기와 style 쓰기의 순서에 따른 레이아웃 강제 규칙에 근거한 정적 결론이고, 기기·이벤트 빈도에 따른 체감 비용은 측정하지 않았습니다. T06·T07의 비용도 코드 구조(루프 조건·prop 전달)에서 도출한 것입니다. `will-change` 0·`transition: all` 1 같은 수치는 2027-01-02 03:15 KST 스냅샷 한정입니다.
+
+## 13. 다음에 할 일 — 애니메이션·합성 공용 규칙 일곱
+
+1. **레이아웃 속성 전이를 합성으로 바꾼다(T02)** — `confluence-studio` `.progress-fill`(`styles.css:279`), `damon-agent-core` sites `.wt-progress i`(`main.css:653`), `ksponco` `.hero-gauge-fill`(`index.css:287`)의 `width` 전이를 `transform: scaleX()`(기준점 `transform-origin: left`)로, `ksponco` `.skip-link`(`index.css:81`) `top`을 `transform: translateY()`로 바꿉니다. `developjik.dev` `.reading-progress`가 이미 쓰는 방식입니다.
+2. **`transition: all`을 속성 목록으로 바꾼다(T01)** — `skelekit/apps/oppboard/src/app.css:136` `.filter-chip`을 `transition: color 0.1s, border-color 0.1s, background 0.1s`로 좁힙니다.
+3. **무한 페인트 루프 둘을 합성·1회성으로(T03)** — `agent-lounge` `.skeleton` shimmer(`web/src/index.css:2559`)는 배경 그라데이션 `transform: translateX` 띠로, `cairn` `.spoke.trace-active` dash-flow(`styles.css:198`)는 활성 시 한 번만 흐르거나 `opacity` 맥박으로 바꿉니다.
+4. **reduce 블록의 빠진 선택자 보충(T04)** — `damon-agent-core/sites/assets/css/main.css:1239-1246`에 `.wt-stages li.active i { animation: none; }`를 추가하거나 사이트도 ui.html처럼 `* { animation: none !important; }`로 통일합니다.
+5. **pointermove의 rect 재측정을 캐시·rAF로(T05)** — `damon-agent-core` sites 3D 호버(`main.mjs:1209-1214`), `spec-studio` 핀 드래그(`CanvasStage.tsx:86`→`:52`), `cairn` 지도 팬(`app.js:300-309`)에서 rect를 `pointerdown`/`ResizeObserver` 때 한 번 재고, pointermove는 좌표만 저장해 rAF 한 프레임에 반영합니다(BookStage 패턴).
+6. **3D 씬도 reduced·오프스크린에서 멈춘다(T06)** — `damon-agent-core` sites `initScene()`(`main.mjs:1342`)을 reduced면 호출하지 않고 `scene-fallback`으로 두며, `IntersectionObserver`+`document.hidden`으로 `frame()`의 `requestAnimationFrame`을 끊습니다(BookStage `:119`·`:227`·`:242`).
+7. **스트리밍 타이머의 재렌더 범위를 줄인다(T07)** — `damon-chat-desk/src/components/Transcript.tsx:34` `SlotCard`를 `React.memo`로 감싸고 `now`(`:220`)를 진행 중 슬롯(`ToolViewer`·`SlotMetrics`)에만 전달하거나 경과 시간 표시를 작은 로컬 타이머로 분리합니다.
+
+태그는 `UI` · `UX` · `성능` · `웹 플랫폼` · `품질` 다섯입니다 — `vercel.json` 리다이렉트 187개 · `astro.config.mjs` 리다이렉트 187개(둘은 같은 187개 쌍, 태그 리다이렉트 163포함) 소스와 정확 대조해 충돌 0/5를 확인했습니다. `UI` 12편 · `UX` 10편 · `성능` 18편 · `웹 플랫폼` 21편 · `품질` 71편에 이미 쓰였고, 이 글이 각각 13·11·19·22·72편째가 됩니다.
