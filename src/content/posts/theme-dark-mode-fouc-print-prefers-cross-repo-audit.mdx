@@ -1,0 +1,1391 @@
+---
+title: '테마·다크모드·FOUC 방지·인쇄·시스템 환경설정(prefers-*) 위생 횡단 실측기 — 30개 리포 테마 표면 18곳 31파일, 수동 토글 4·OS 자동 5·고정 다크 8·고정 라이트 3, head no-flash 2·JS 후적용 2, color-scheme 20선언·다크 4곳 누락, theme-color 불일치 3+부분 1·인쇄 2곳·print-color-adjust 0, 판정 P2 2·P3 8'
+date: '2027-01-01'
+description: '2027-01-01 21:15 KST, developjik 공개·비포크 리포 30개(EP 111 대비 HEAD 이동 1곳 — developjik.dev 3e7f57b→d5e5c52)의 기본 브랜치 HEAD SHA를 고정해 얕게 클론하고, 파일 2,783개 중 프로덕션 웹 745파일(CSS 22·HTML/Astro 62·JS/TS 661, 25리포)에서 테마 표면 31파일/15리포(+ 표식 없는 고정 다크 3리포 = 18리포)를 단일 Python 스크립트로 잽니다. 테마 장치 20행은 수동 토글 4리포(developjik.dev·damon-agent-core·agent-lounge·confluence-export-desktop), OS 자동 5행(spec-studio·cairn·agent-eye·notify-action-hub·agent-lounge 초대 페이지), 고정 다크 8행, 고정 라이트 3행입니다. 수동 토글 UI 4곳 중 system 선택지는 confluence-export-desktop만(agent-lounge는 라이트/다크 2버튼뿐), 저장 키는 리포당 1개씩 4종(theme·damon_theme·acr_theme·ced-theme)입니다. FOUC 방지는 head 인라인 스크립트 2(developjik.dev·confluence-export-desktop), CSS-only 5, JS 후적용 2(agent-lounge는 React useEffect에서만 .dark를 토글하고 head 가드가 없으며 CSP(script-src self)가 인라인을 막습니다; damon-agent-core는 body 끝 인라인 + 동기 외부 스크립트 3개 + body transition .2s), 첫 페인트 배경 가드 1(assignment-map)입니다. color-scheme은 CSS 20선언/15파일/11리포(dark 10·light 7·light dark 3)와 meta 6파일/4리포인데, 다크 고정 표면 4리포(assignment-map·ballroom·skelekit·confluence-export-desktop)에는 전혀 없습니다. prefers-color-scheme은 12/10파일/7리포(CSS @media 5·JS matchMedia 5·meta 2), forced-colors·prefers-contrast·prefers-reduced-transparency·prefers-reduced-data·inverted-colors는 0이고 prefers-reduced-motion은 EP 94 대조용 요약(CSS 10블록/8리포·JS 7/3리포)만 합니다. theme-color 메타는 정적 8개/7파일/5리포 + JS 주입 1개이고 실제 배경과 일치 2·부분 1·불일치 3(developjik.dev는 prefers-color-scheme media만 따르고 data-theme를 동기하지 않으며 기본 테마가 dark, damon-agent-core는 #0a0c10 고정, ksponco-goldentime은 meta #101725·manifest #1a56db·배경 #f5f4f1 3중 불일치)입니다. 인쇄는 @media print 2곳(developjik.dev global.css:1237·spec-studio outputs/html.ts:165)·@page 1·break-inside 2파일·print-color-adjust 0이고, developjik.dev는 기본 테마가 dark인데 인쇄 블록이 헤더/푸터 숨김과 body 색만 바꿔 .prose(--ink #ededea → 흰 종이 대비 1.17:1)와 shiki 다크 코드(!important + 배경 !important)가 흰 종이에서 보이지 않습니다. scrollbar-gutter는 1곳(developjik.dev:199), scrollbar-width/color는 7/6리포, overscroll-behavior는 4/3리포(EP 94 기보고)입니다. 판정은 신규 후보 10건(P1 0·P2 2·P3 8)·정당 10·오탐 6·기보고 6, [EVIDENCE] 142/142·[CHECK] 26/26, PYTHONHASHSEED 4종 출력 sha256(21d4fdcd…) 동일, 핀 변조 사본 exit 2입니다. 후보 태그 5종은 vercel.json·astro.config.mjs 리다이렉트 187+187개 소스와 충돌 0/5입니다.'
+tags: ['UI', 'UX', '테마', '웹 플랫폼', '품질']
+series: 'build-logs'
+seriesPart: 112
+---
+
+# 테마·다크모드·FOUC 방지·인쇄·시스템 환경설정(prefers-*) 위생 횡단 실측기 — 30개 리포 테마 표면 18곳 31파일, 수동 토글 4·OS 자동 5·고정 다크 8·고정 라이트 3, head no-flash 2·JS 후적용 2, color-scheme 20선언·다크 4곳 누락, theme-color 불일치 3+부분 1·인쇄 2곳·print-color-adjust 0, 판정 P2 2·P3 8
+
+[키보드 단축키·명령 팔레트·포커스 링·라이브 영역(aria-live) 위생 횡단 실측기](/posts/keyboard-shortcuts-command-palette-focus-live-regions-cross-repo-audit)(EP 111)가 **키보드만으로 앱을 조작하는 계층**을, [테이블·리스트·검색·필터·정렬·페이지네이션 위생 횡단 실측기](/posts/table-list-search-filter-sort-pagination-cross-repo-audit)(EP 110)가 **데이터가 놓이는 자리**를, [SVG·아이콘·폰트·캔버스·미디어 렌더링 위생 횡단 실측기](/posts/svg-icons-fonts-canvas-media-hygiene-cross-repo-audit)(EP 104)가 렌더링 계층을, [웹 메타·SEO·OG·피드·리다이렉트·PWA 횡단 실측기](/posts/web-meta-seo-og-feeds-pwa-redirects-cross-repo-audit)(EP 84)가 `theme-color`·매니페스트의 **총량**을, [반응형·모바일·터치·안전 영역·모션 감소 횡단 실측기](/posts/responsive-mobile-touch-safe-area-reduced-motion-cross-repo-audit)(EP 94)가 `@media`·모션 감소를, [CSS·디자인 토큰 횡단 실측기](/posts/css-styling-design-tokens-cross-repo-audit)(EP 52)가 토큰과 다크 테마 7리포를 쟀다면, 이번 EP 112는 **화면이 색·명암·종이·OS 설정을 따라가는 계층**을 잽니다 — 리포마다 테마를 어떤 장치로 바꾸는지(수동 토글 `data-theme`/`.dark` 클래스·OS 자동 `prefers-color-scheme`·고정 다크·고정 라이트), 첫 페인트 전에 테마가 정해지는가(FOUC 방지 head 인라인 스크립트·CSS-only·JS 후적용·body 전환), `color-scheme` CSS/meta가 네이티브 컨트롤을 따라가는가, `prefers-*` 환경설정을 어디까지 읽는가, `theme-color` 메타·PWA 매니페스트 색이 실제 배경과 맞는가, 그리고 `@media print`·`@page`·`break-inside`·`print-color-adjust`가 다크 기본 테마에서도 종이에 읽히게 하는가입니다.
+
+이 글은 2027-01-01 21:15 KST(HEAD SHA 핀 21:14 KST)에 `developjik` 공개·비포크 리포 **30개**를 SHA로 고정해 얕게 클론(`--depth 1`)하고, 파일 **2,783개**(제외 `.git`·`node_modules`·`dist`·`build`·`target`·`coverage`) 중 프로덕션 웹 **745파일**(CSS 22 · HTML/Astro 62 · JS/TS 661, 25리포)에서 테마 표면 **31파일/15리포**(빌드 사본 2 제외 원본 29파일)와 표식 없는 고정 다크 3리포(합 **18리포**)를 정적 분석한 기록입니다. EP 111 스냅샷(2027-01-01 18:15 KST) 대비 HEAD가 움직인 리포는 **1곳** — `developjik.dev`(3e7f57b→d5e5c52, EP 111 머지) — 이고 나머지 29곳은 SHA가 그대로입니다. 클론 위치는 `/workspace/ep112_work/repos`입니다.
+
+결론부터 말하면 이렇습니다. **"테마를 가진 18곳 중 첫 페인트를 지켜 주는 곳은 7곳뿐이고, 다크 기본인 블로그의 인쇄는 흰 종이에서 글자가 사라지며, `color-scheme`과 `theme-color`는 다크 표면 네 곳과 theme-color 세 곳에서 실제 배경과 어긋난다."** ① **테마 장치 20행** — 수동 토글 **4리포**(`developjik.dev` `data-theme` · `damon-agent-core` `[data-theme="light"]` · `agent-lounge` `.dark` 클래스 · `confluence-export-desktop` `.dark` 클래스), OS 자동 **5행**(`spec-studio`·`cairn`·`agent-eye` 리포트·`notify-action-hub` 사이트·`agent-lounge` 초대 페이지), 고정 다크 **8행**, 고정 라이트 **3행**입니다. 저장 키는 리포마다 하나씩 4종(`theme`·`damon_theme`·`acr_theme`·`ced-theme`)이고, `system` 값은 `agent-lounge`·`confluence-export-desktop`에만 있는데 **`agent-lounge` 설정 화면에는 라이트/다크 버튼 2개뿐**이라 `system`으로 되돌릴 수 없습니다(T04). ② **FOUC 방지는 반반** — head 인라인 스크립트 **2**(`developjik.dev` `BaseHead.astro:46` · `confluence-export-desktop` `ui/index.html:7`), CSS-only **5**, 첫 페인트 배경 가드 **1**(`assignment-map`), 그리고 **JS 후적용 2**가 문제입니다. `agent-lounge`는 `.dark`를 React `useEffect`에서만 토글하고 head 가드가 없으며 CSS 기본이 라이트라, 기본값 `system`인 시스템 다크 사용자가 로드마다 라이트 섬광을 봅니다(T02, P2). `damon-agent-core`는 테마 초기화가 body 끝 인라인 스크립트에 있고 그 앞에 동기 외부 스크립트 3개(`ui.html:1372-1374`)와 body `transition .2s`(`:45`)가 있어 라이트 저장 사용자는 다크로 먼저 그려진 뒤 전환됩니다(T05). ③ **`color-scheme`이 다크 표면 4곳에 없습니다** — CSS 선언은 20개/15파일/11리포, meta는 6파일/4리포인데 `assignment-map`(#0B0E14) · `ballroom`(#0c0e12) · `skelekit`(#0d1117) · `confluence-export-desktop`(`.dark` 클래스만)은 CSS에도 meta에도 없어 네이티브 `select`·`input`·스크롤바가 라이트로 남습니다(T06). ④ **`theme-color`·매니페스트 색이 실제 배경과 어긋납니다** — `developjik.dev`는 `media="(prefers-color-scheme: …)"` 2개가 OS만 따르고 `data-theme`를 동기하지 않아, 기본 테마가 dark인데 라이트 OS 방문자는 다크 화면에 밝은 `#f7f6f2`를 받습니다(T07). `damon-agent-core`는 `#0a0c10` 고정이라 라이트 테마(`--bg #f4f6f9`)에서 어긋나고(T08), `ksponco-goldentime`은 meta `#101725` · manifest `theme_color #1a56db` · 배경 `#f5f4f1`로 3중 불일치이며 `#1a56db`는 코드 어디에도 쓰이지 않습니다(T09). ⑤ **인쇄가 기본 테마에서 백지입니다** — `@media print`는 2곳뿐이고 `print-color-adjust`는 0입니다. `developjik.dev`의 인쇄 블록은 11줄로 헤더·푸터·`.no-print` 숨김과 `body` 색 변경뿐인데, 기본 테마가 dark라 `.prose`의 `color: var(--ink)`(#ededea)가 흰 종이에서 **1.17:1**이고 shiki 코드는 다크 토큰·배경 모두 `!important`라 배경이 인쇄되지 않는 기본 설정에서 글자가 사라집니다(T01, P2).
+
+- 코드·증거: 감사 스크립트 1개(`ep112_audit.py` 1,018줄 · 64,885B, 표준 라이브러리만) · 출력 249줄 · 리포 30곳 SHA 핀 · 네트워크 요청 0
+- 함께 보기: [키보드 단축키·명령 팔레트·포커스 링·라이브 영역 위생 횡단 실측기](/posts/keyboard-shortcuts-command-palette-focus-live-regions-cross-repo-audit)(EP 111) · [SVG·아이콘·폰트·캔버스·미디어 렌더링 위생 횡단 실측기](/posts/svg-icons-fonts-canvas-media-hygiene-cross-repo-audit)(EP 104) · [웹 메타·SEO·OG·피드·리다이렉트·PWA 횡단 실측기](/posts/web-meta-seo-og-feeds-pwa-redirects-cross-repo-audit)(EP 84) · [반응형·모바일·터치·안전 영역·모션 감소 횡단 실측기](/posts/responsive-mobile-touch-safe-area-reduced-motion-cross-repo-audit)(EP 94) · [접근성(a11y) 정밀 구조 감사](/posts/accessibility-a11y-aria-keyboard-focus-cross-repo-audit)(EP 82) · [설정 영속화·마이그레이션·백업/복원 횡단 실측기](/posts/config-persistence-migrations-backup-recovery-cross-repo-audit)(EP 74) · [CSS·디자인 토큰 횡단 실측기](/posts/css-styling-design-tokens-cross-repo-audit)(EP 52)
+
+이 글을 올리면 시리즈 `build-logs`는 EP 111에서 EP 112가 되고, 블로그 포스트는 232편에서 233편이 됩니다.
+
+이 글의 순서는 ① 한눈에 — 테마·인쇄·환경설정 위생 지표 24개 ② 수집 범위와 재현 명령 ③ 테마 장치 지도 — 20행, 수동 토글 4·OS 자동 5·고정 다크 8·고정 라이트 3 ④ 수동 토글과 저장 키 — UI 4·키 4·`system`은 2리포 ⑤ FOUC 방지 — head 인라인 2·CSS-only 5·후적용 2·배경 가드 1 ⑥ `color-scheme` — CSS 20선언/11리포·meta 6파일/4리포·다크 4곳 누락 ⑦ `prefers-*` 환경설정 — color-scheme 12/7리포, 나머지 0 ⑧ `theme-color`·매니페스트 색 — 일치 2·부분 1·불일치 3 ⑨ 인쇄 — `@media print` 2곳·`print-color-adjust` 0·다크 인쇄 1.17:1 ⑩ 스크롤·레이아웃 위생 — `scrollbar-gutter` 1·스크롤바 7리포 ⑪ 판정 — P1 0·P2 2·P3 8·정당 10·오탐 6·기보고 6 ⑫ 검증 — EVIDENCE 142/142·CHECK 26/26·결정성 4종 ⑬ 다음에 할 일, 태그입니다.
+
+## 1. 한눈에 — 테마·인쇄·환경설정 위생 지표 24개
+
+| 항목 | 실측값 (SHA 핀 2027-01-01 21:15 KST) |
+| --- | --- |
+| 리포 · HEAD 핀 | **30** · 일치 30/30 · EP 111 대비 이동 **1곳**(`developjik.dev` 3e7f57b→d5e5c52) |
+| 파일 (전체) | **2,783** — prod 1,993 · test 498 · content 232 · demo 43 · generated 12 · vendored 5 |
+| 프로덕션 웹 모집단 | **745파일 / 25리포** — CSS 22(14리포, 20,063줄·496,733B) · HTML/Astro 62(15리포, 12,920줄·601,818B) · JS/TS 661 |
+| 테마 표면 | 표식 파일 **31 / 15리포**(빌드 사본 2 제외 원본 29) + 표식 없는 고정 다크 **3리포** = **18리포** |
+| 테마 장치 (20행) | **수동 토글 4** · **OS 자동 5** · **고정 다크 8** · **고정 라이트 3** |
+| 수동 토글 UI | **4리포** — 버튼 3(`developjik.dev`·`damon-agent-core`·`agent-lounge` 2버튼) · select 1(`confluence-export-desktop` 3값) · `system` 선택지 없음 **1**(`agent-lounge`) |
+| 저장 키 | **4개(리포당 1)** — `theme`·`damon_theme`·`acr_theme`·`ced-theme` · localStorage 테마 호출 **10사이트/5파일** |
+| FOUC — head 인라인 | **2** — `developjik.dev` `BaseHead.astro:46` · `confluence-export-desktop` `ui/index.html:7` |
+| FOUC — CSS-only | **5** — `spec-studio` · `cairn` · `agent-eye` · `notify-action-hub` · `agent-lounge` 초대 페이지 |
+| FOUC — JS 후적용 | **2** — `agent-lounge`(React `useEffect`) · `damon-agent-core`(body 끝 인라인 + 동기 외부 스크립트 3 + `transition .2s`) |
+| 첫 페인트 배경 가드 | **1** — `assignment-map` `web/index.html:25` 인라인 `<style>html{background:#0B0E14}` |
+| `color-scheme` CSS | **20선언 / 15파일 / 11리포** — `dark` 10 · `light` 7 · `light dark` 3 |
+| `color-scheme` meta | **6파일 / 4리포** — `light dark` 3(`agent-lounge` 원본+사본 2) · `light` 1(`agent-ball`) · `dark` 2(`damon` sites·`damon-chat-desk`) |
+| `color-scheme` 0 | UI **5리포** — 다크 표면 **4곳**(`assignment-map`·`ballroom`·`skelekit`·`confluence-export-desktop`) + 라이트 `ksponco-goldentime` |
+| `prefers-color-scheme` | **12 / 10파일 / 7리포** — CSS `@media` dark 5 · JS `matchMedia` 5 · meta media 2 |
+| `prefers-reduced-motion` | **20 / 14파일 / 8리포**(EP 94 기보고 대조: CSS 10블록/8리포 · JS 7/3리포) |
+| 기타 `prefers-*` | `forced-colors` **0** · `prefers-contrast` **0** · `prefers-reduced-transparency` **0** · `prefers-reduced-data` **0** · `inverted-colors` **0** (hljs 문자열 오탐 제외) |
+| `theme-color` | 정적 **8메타 / 7파일 / 5리포** + JS 주입 **1**(`damon-agent-core` `ui.html:5827`) |
+| `theme-color` ↔ 배경 | 일치 **2**(`damon-chat-desk`·`damon` sites) · 부분 **1**(`agent-lounge`) · **불일치 3**(`developjik.dev`·`damon-agent-core`·`ksponco-goldentime`) |
+| PWA 매니페스트 | **4곳** — theme/background 색 일치 3(`agent-lounge`·`damon-chat-desk`·`damon`) · 불일치 1(`ksponco-goldentime`: `theme #1a56db`·`bg #f7f8fa`) |
+| 인쇄 | `@media print` **2곳**(`developjik.dev` `global.css:1237`·`spec-studio` `outputs/html.ts:165`) · `@page` _1_ · `break-inside` 2파일 · `print-color-adjust` **0** |
+| 인쇄 대비(다크 기본) | `developjik.dev` `--ink #ededea` on `#fff` = **1.17:1** · 인쇄 블록 **11줄**(헤더/푸터 숨김 + body 색만) · `break-inside` 없음 |
+| 스크롤 위생 | `scrollbar-gutter` **1**(`developjik.dev:199`) · `scrollbar-width` 20/7리포 · `scrollbar-color` 8/6리포 · `::-webkit-scrollbar` 42/7리포 · `overscroll-behavior` 4/3리포(EP 94 기보고) |
+| 스크롤 동작 | `scroll-behavior` 16/9파일/6리포 · `developjik.dev` smooth(`:197`) ↔ reduced-motion auto(`:1176`) |
+| 판정 | 신규 후보 **10** — P1 0 · **P2 2** · P3 8 · **정당 10** · **오탐 6** · **기보고 6** · `[EVIDENCE]` **142/142** · `[CHECK]` **26/26** |
+
+표에서 먼저 읽히는 다섯 가지입니다. 첫째, **테마를 바꾸는 코드는 네 리포에만 있고 나머지는 한 가지 색으로 삽니다** — 18리포 중 수동 토글은 4리포, OS 자동 5행, 고정 다크 8행, 고정 라이트 3행입니다. 둘째, **첫 페인트를 지키는 장치는 head 인라인 2곳과 CSS-only 5곳뿐입니다** — JS 후적용 2곳은 렌더 뒤에 테마가 정해지고, `agent-lounge`는 CSP가 인라인을 막아 표준 해법을 못 쓰는 상태에서 CSS 기본값도 라이트입니다. 셋째, **`color-scheme`은 선언한 곳과 안 한 곳이 반반입니다** — 다크 고정 4리포는 이 속성이 없어 네이티브 컨트롤만 라이트로 뜹니다. 넷째, **`theme-color`는 "색값이 토큰과 같은가"와 "언제 그 색을 쓰는가"가 별개 문제입니다** — `developjik.dev`는 색값은 정확하지만 media가 OS만 따라 수동 토글·기본 다크와 어긋나고, `ksponco-goldentime`은 세 값이 전부 다릅니다. 다섯째, **인쇄는 가장 큰 결함이 있는 자리입니다** — 기본 테마가 다크인 블로그의 인쇄 규칙이 CSS 변수를 되돌리지 않아 글자 대비가 1.17:1입니다(T01).
+
+## 2. 수집 범위와 재현 명령 — 30개 SHA 핀, 파일 2,783, 스크립트 1개
+
+기준 시각은 **2027-01-01 21:15 KST**(SHA 핀 21:14 KST)입니다. developjik 공개·비포크 리포 30곳의 기본 브랜치(`Classy`·`confluence-studio`는 `master`, 나머지 28곳은 `main`) HEAD SHA를 `pinned-repos.txt`로 고정하고, 그 SHA로 **얕게 클론**(`--depth 1`)했습니다. 스크립트는 `repos/` 30곳만 읽고 네트워크 요청은 0입니다. `PINNED`과 체크아웃 HEAD가 하나라도 다르면 수치를 내지 않고 **종료코드 2**로 멈춥니다(`PINNED` 한 곳(`developjik.dev`)을 0으로 바꾼 사본으로 실제 `exit 2`·`[ERROR] HEAD 핀 불일치 1/30` 확인).
+
+코퍼스는 파일을 EP 111과 같은 **6범주**로 가릅니다 — `prod`(1,993) · `test`(498) · `content`(232, developjik.dev 블로그 본문 `.mdx` — EP 111 발행 뒤 232편) · `demo`(43) · `generated`(12) · `vendored`(5, Classy 서드파티 번들). 이 중 프로덕션 웹 파일 **745개**(CSS 22 · HTML/Astro 62 · JS/TS 661, 25리포)가 테마 모집단이고, 그중 테마 표식(`data-theme`·`.dark`·`color-scheme`·`prefers-color-scheme`·`theme-color`·`classList…dark`)이 있는 파일이 **31개 / 15리포**(빌드 사본 2 제외 원본 29파일)입니다. 여기에 표식이 하나도 없는 고정 다크 UI 리포 3곳(`assignment-map`·`ballroom`·`skelekit`)을 더해 **18리포**를 테마 표면으로 셉니다. 벤더 `damon-agent-core/src/hljs.min.js`는 테마 모집단에서 뺐습니다 — 이 파일의 3번째 줄에 `forced-colors`·`prefers-contrast`·`prefers-reduced-transparency`·`inverted-colors`·`print-color-adjust`·`prefers-color-scheme`·`prefers-reduced-motion`이 미디어 기능 이름 목록 **문자열**로 각 1회씩 들어 있어, 거르지 않으면 전부 "사용 1"로 잘못 세집니다(오탐 F01). `agent-lounge/public/index.html`과 `public/app/index.html`은 `web/index.html`의 빌드 사본이라 메타 문서 수는 원본(`web/index.html`)만 셉니다(F03).
+
+- **테마 표식 파일 31개**: HTML/Astro 13(`agent-ball/src/ui/index.html`·`agent-lounge/web/index.html`·`confluence-export-desktop/ui/index.html`·`damon-agent-core/sites/index.html`·`damon-chat-desk/index.html`·`developjik.dev/src/components/BaseHead.astro`·`Giscus.astro`·`Header.astro`·`src/layouts/BaseLayout.astro`·`ksponco-goldentime/index.html`·`confluence-studio/docs/index.html` 외) · CSS 9(`agent-lounge/public/join-assets/style.css`·`web/src/index.css`·`cairn/crates/cairn-server/web/styles.css`·`confluence-export-desktop/ui/src/styles/global.css`·`confluence-studio/src/styles.css`·`damon-agent-core/sites/assets/css/main.css`·`developjik.dev/src/styles/global.css`·`notify-action-hub/site/assets/style.css`·`spec-studio/apps/web/src/styles.css`) · TS/JS 9(`useTheme.ts`·`SettingsView.tsx`·`store.tsx`·`developjik.dev/src/components/BaseHead.astro` 외 `agent-eye/src/report/html.ts`·`livesay/src/report.ts`·`plugin-tools/…/renderers/html.js`·`spec-studio/packages/core/src/outputs/html.ts`·`streamscope/src/ui/panel.ts`·`damon-agent-core/src/ui.html`) — 정확한 목록은 스크립트 `[THEME]` 출력에 있습니다.
+- **테마 표면이 아닌 나머지 12리포**: `Classy`(레거시 3장 — 고정 라이트, 아카이브 · F06) · `agentleak`(유출 스캐너 픽스처) · `harness-bench`(벤치 CLI) · `mcp-dual`·`sqlite-graph-mcp`(MCP 서버) · `proofshot`(캡처 CLI · demo 디렉터리 제외) · `agent-ui-guard`(데모 디렉터리 제외 · F05) · `developjik`(README `<picture>` 뿐 — F02) · `developjik-bootcamp-archives`·`developjik-examy-archives`(노트 아카이브) · `homebrew-tap` · `plugin`. 테마 표면 18리포에는 비앱 4곳(`agent-eye` 리포트 템플릿 · `livesay` 리포트 템플릿 · `notify-action-hub` 사이트 · `plugin-tools` HTML 렌더러)이 포함됩니다.
+
+```bash
+# 1) 이 글의 스냅샷 — 2027-01-01 21:14 KST 기본 브랜치 HEAD SHA 30개 (ep112_audit.py의 PINNED와 같은 값)
+cat > pinned-repos.txt <<'EOF'
+Classy master eb87864ca6ac9245e21f66ce30be55574907812a
+agent-ball main 95bc496820801ec09b66890451dd5ca69dd845a2
+agent-eye main dc86884796a2bc700fdcee531bc48e3a5dd9f428
+agent-lounge main 8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f
+agent-ui-guard main 86d511f219573bf60c3946746cb930a47098bf9c
+agentleak main e6c19f5e38950470107a8584e334a4fc46bf0cc8
+assignment-map main 609e1a558dc55d83d234c875cae49968028625c1
+ballroom main a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486
+cairn main 78e3f573c6330723c73515c749b48ce56fdf8821
+confluence-export-desktop main 4b1e054d894281c0a0098aa41b4836e5b43a53cc
+confluence-studio master f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20
+damon-agent-core main 236f04186b986d283585db09288968d367953dd5
+damon-chat-desk main bbf0d746a28b3aeb8925fae174d55ff51c48997b
+developjik main 8c439ec915c5354f7540261b2882da9142626881
+developjik-bootcamp-archives main adce651737807d20fd973931be7f5a5a320e80c1
+developjik-examy-archives main 99fe03bb430bee29222ee3af284561ef5e8d2a97
+developjik.dev main d5e5c5295ed7655cde7b75ed756df4241a9c740d
+harness-bench main 00d4c266b490ed4900c60e0fb61ec9e845d934de
+homebrew-tap main a12e9e9f382df2e3af51620fac792b7544095235
+ksponco-goldentime main 45815fcb1c0b7a1029b9489fbff53f781b2b7ac6
+livesay main d2d3ccf2a4b350097196e2e6d6f66266467a39cd
+mcp-dual main 04d2c82d3374d8e19588130e871ff0944d3db3af
+notify-action-hub main 59c230fc39b71edbba17ea3800c38bc52fd1b87b
+plugin main 8ce937efe84e85e741d9947b37480fae8a8eda41
+plugin-tools main 824245d8aa4b634caedb933992c80880eb2647a9
+proofshot main f5bb449570780ffe76531b7006af9396404b9800
+skelekit main 97435800281597b24ca860157dd8777244178c52
+spec-studio main 6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396
+sqlite-graph-mcp main 45db35bb83edd02b7fc74304a685ffc55417d4f6
+streamscope main cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1
+EOF
+
+# 2) 각 리포를 적힌 SHA로 얕게 클론 (repos/<이름>/) — 재현은 이 매니페스트만 쓴다
+while read -r name br sha; do
+  mkdir -p "repos/$name" && git -C "repos/$name" init -q
+  git -C "repos/$name" remote add origin "https://github.com/developjik/$name.git"
+  git -C "repos/$name" fetch -q --depth 1 origin "$sha" && git -C "repos/$name" checkout -q FETCH_HEAD
+done < pinned-repos.txt
+
+# 3) 단일 Python 감사 스크립트 — 아래 코드 블록을 ep112_audit.py로 저장
+python3 ep112_audit.py > audit_out.txt    # 표준 라이브러리만, 네트워크 요청 0
+# PINNED과 체크아웃 HEAD가 하나라도 다르면 멈춘다(exit 2).
+# PYTHONHASHSEED 0·1·42·12345 로 다시 돌려 출력 sha256 이 같은지 확인한다.
+
+# (참고) 새 스냅샷을 뜰 때만 — 이 글 재현용이 아니다: 기본 브랜치 SHA를 다시 조회한다
+#   gh repo list developjik --limit 100 --json name,isPrivate,isFork,defaultBranchRef --jq '.[] | select(.isPrivate==false and .isFork==false) | [.name, .defaultBranchRef.name] | @tsv' | sort
+#   | while IFS=$'\t' read -r name br; do
+#       sha=$(git ls-remote "https://github.com/developjik/$name.git" "refs/heads/$br" | awk '{print $1}')
+#       echo "$name br $sha"
+#     done
+```
+
+**읽는 법 — 모집단.** 프로덕션 웹 파일 745개(CSS 22 · HTML/Astro 62 · JS/TS 661)가 모집단이고, 그중 테마 표식이 있는 31파일과 표식 없는 고정 다크 3리포를 테마 표면으로 셉니다. 테마 장치 20행(M01~M20)은 손 확정 인벤토리로, 각 행의 근거 파일:줄을 `loc()`로 찾아 없으면 `exit 2`로 멈춥니다. `theme-color`·`color-scheme`·`prefers-*`·`@media print`·`scrollbar-*` 수치는 파일을 정규식으로 스캔하되 벤더 `hljs.min.js`를 먼저 뺍니다.
+
+**읽는 법 — 판정 니들.** 판정 10건의 근거는 손으로 적은 줄 번호가 아니라 **파일 안에서 문자열을 찾아 해석**합니다(`[EVIDENCE]` 142개 — 찾지 못하면 `AssertionError`). `[CHECK]` 26개는 서로 다른 경로로 같은 값을 확인한 항목이고, 하나라도 False면 `exit 3`입니다. `[DUP]` 6줄은 EP 52·59·74·82·84·94·104에서 이미 보고한 항목의 위치만 다시 짚은 것이라 신규 후보에서 뺐습니다.
+
+**읽는 법 — 코드 블록.** 스크립트가 1,018줄이라 빌드 메모리를 아끼려고 하이라이트 없는 `text` 펜스로 둡니다 — 그대로 저장해 실행하면 됩니다.
+
+```text
+#!/usr/bin/env python3
+"""EP 112 — 테마·다크모드·FOUC 방지·인쇄·시스템 환경설정(prefers-*) 위생 횡단 실측기.
+
+developjik 공개·비포크 리포 30개의 기본 브랜치 HEAD SHA를 PINNED에 고정해 얕게 클론한
+repos/<이름>/ 만 읽는다(네트워크 요청 0, Python 3.12 표준 라이브러리, PYTHONHASHSEED 무관).
+실행: python3 ep112_audit.py > audit_out.txt
+
+EP 111이 키보드 계층을 쟀다면, 이 글은 **화면이 색·명암·종이·OS 설정을 따라가는 계층**을 잰다 —
+① 테마 장치 지도(수동 토글 4 · OS 자동 4 · 고정 다크 7 · 고정 라이트 3리포)
+② 수동 토글 UI·저장 키·'system' 선택지
+③ FOUC 방지(head 인라인 스크립트·정적 기본값·CSS-only·JS 후적용·body 끝 초기화·body 전환)
+④ color-scheme(CSS·meta)와 다크 표면의 네이티브 컨트롤 연동
+⑤ prefers-* 환경설정(prefers-color-scheme·reduced-motion 요약·forced-colors·prefers-contrast·reduced-transparency)
+⑥ theme-color 메타·PWA 매니페스트 색과 실제 배경 일치
+⑦ 인쇄(@media print·@page·break-inside·print-color-adjust) — 다크 기본 테마 인쇄
+⑧ 스크롤·레이아웃 위생(scrollbar-gutter·scrollbar-width/color·overscroll-behavior)
+⑨ 판정: P1/P2/P3/정당/오탐/기보고 중복, 모든 수치 [EVIDENCE], 후보 [CHECK].
+"""
+import collections
+import hashlib
+import re
+import sys
+from pathlib import Path
+
+sys.stdout.reconfigure(encoding='utf-8', newline='\n')
+
+ROOT = Path(__file__).resolve().parent
+REPOS = ROOT / 'repos'
+MEASURED_AT = '2027-01-01 21:15 KST'
+
+# 2027-01-01 21:14 KST, developjik 공개·비포크 리포 30개 기본 브랜치 HEAD SHA (pinned-repos.txt)
+PINNED = {
+    'Classy': ('master', 'eb87864ca6ac9245e21f66ce30be55574907812a'),
+    'agent-ball': ('main', '95bc496820801ec09b66890451dd5ca69dd845a2'),
+    'agent-eye': ('main', 'dc86884796a2bc700fdcee531bc48e3a5dd9f428'),
+    'agent-lounge': ('main', '8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f'),
+    'agent-ui-guard': ('main', '86d511f219573bf60c3946746cb930a47098bf9c'),
+    'agentleak': ('main', 'e6c19f5e38950470107a8584e334a4fc46bf0cc8'),
+    'assignment-map': ('main', '609e1a558dc55d83d234c875cae49968028625c1'),
+    'ballroom': ('main', 'a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486'),
+    'cairn': ('main', '78e3f573c6330723c73515c749b48ce56fdf8821'),
+    'confluence-export-desktop': ('main', '4b1e054d894281c0a0098aa41b4836e5b43a53cc'),
+    'confluence-studio': ('master', 'f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20'),
+    'damon-agent-core': ('main', '236f04186b986d283585db09288968d367953dd5'),
+    'damon-chat-desk': ('main', 'bbf0d746a28b3aeb8925fae174d55ff51c48997b'),
+    'developjik': ('main', '8c439ec915c5354f7540261b2882da9142626881'),
+    'developjik-bootcamp-archives': ('main', 'adce651737807d20fd973931be7f5a5a320e80c1'),
+    'developjik-examy-archives': ('main', '99fe03bb430bee29222ee3af284561ef5e8d2a97'),
+    'developjik.dev': ('main', 'd5e5c5295ed7655cde7b75ed756df4241a9c740d'),
+    'harness-bench': ('main', '00d4c266b490ed4900c60e0fb61ec9e845d934de'),
+    'homebrew-tap': ('main', 'a12e9e9f382df2e3af51620fac792b7544095235'),
+    'ksponco-goldentime': ('main', '45815fcb1c0b7a1029b9489fbff53f781b2b7ac6'),
+    'livesay': ('main', 'd2d3ccf2a4b350097196e2e6d6f66266467a39cd'),
+    'mcp-dual': ('main', '04d2c82d3374d8e19588130e871ff0944d3db3af'),
+    'notify-action-hub': ('main', '59c230fc39b71edbba17ea3800c38bc52fd1b87b'),
+    'plugin': ('main', '8ce937efe84e85e741d9947b37480fae8a8eda41'),
+    'plugin-tools': ('main', '824245d8aa4b634caedb933992c80880eb2647a9'),
+    'proofshot': ('main', 'f5bb449570780ffe76531b7006af9396404b9800'),
+    'skelekit': ('main', '97435800281597b24ca860157dd8777244178c52'),
+    'spec-studio': ('main', '6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396'),
+    'sqlite-graph-mcp': ('main', '45db35bb83edd02b7fc74304a685ffc55417d4f6'),
+    'streamscope': ('main', 'cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1'),
+}
+
+# EP 111 스냅샷(2027-01-01 18:15 KST)의 핀 — 이동한 리포를 세는 데만 쓴다
+EP111_PINNED = {
+    'Classy': ('master', 'eb87864ca6ac9245e21f66ce30be55574907812a'),
+    'agent-ball': ('main', '95bc496820801ec09b66890451dd5ca69dd845a2'),
+    'agent-eye': ('main', 'dc86884796a2bc700fdcee531bc48e3a5dd9f428'),
+    'agent-lounge': ('main', '8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f'),
+    'agent-ui-guard': ('main', '86d511f219573bf60c3946746cb930a47098bf9c'),
+    'agentleak': ('main', 'e6c19f5e38950470107a8584e334a4fc46bf0cc8'),
+    'assignment-map': ('main', '609e1a558dc55d83d234c875cae49968028625c1'),
+    'ballroom': ('main', 'a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486'),
+    'cairn': ('main', '78e3f573c6330723c73515c749b48ce56fdf8821'),
+    'confluence-export-desktop': ('main', '4b1e054d894281c0a0098aa41b4836e5b43a53cc'),
+    'confluence-studio': ('master', 'f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20'),
+    'damon-agent-core': ('main', '236f04186b986d283585db09288968d367953dd5'),
+    'damon-chat-desk': ('main', 'bbf0d746a28b3aeb8925fae174d55ff51c48997b'),
+    'developjik': ('main', '8c439ec915c5354f7540261b2882da9142626881'),
+    'developjik-bootcamp-archives': ('main', 'adce651737807d20fd973931be7f5a5a320e80c1'),
+    'developjik-examy-archives': ('main', '99fe03bb430bee29222ee3af284561ef5e8d2a97'),
+    'developjik.dev': ('main', '3e7f57b2d5c4e6d4300edbe1dd5085683438bab3'),
+    'harness-bench': ('main', '00d4c266b490ed4900c60e0fb61ec9e845d934de'),
+    'homebrew-tap': ('main', 'a12e9e9f382df2e3af51620fac792b7544095235'),
+    'ksponco-goldentime': ('main', '45815fcb1c0b7a1029b9489fbff53f781b2b7ac6'),
+    'livesay': ('main', 'd2d3ccf2a4b350097196e2e6d6f66266467a39cd'),
+    'mcp-dual': ('main', '04d2c82d3374d8e19588130e871ff0944d3db3af'),
+    'notify-action-hub': ('main', '59c230fc39b71edbba17ea3800c38bc52fd1b87b'),
+    'plugin': ('main', '8ce937efe84e85e741d9947b37480fae8a8eda41'),
+    'plugin-tools': ('main', '824245d8aa4b634caedb933992c80880eb2647a9'),
+    'proofshot': ('main', 'f5bb449570780ffe76531b7006af9396404b9800'),
+    'skelekit': ('main', '97435800281597b24ca860157dd8777244178c52'),
+    'spec-studio': ('main', '6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396'),
+    'sqlite-graph-mcp': ('main', '45db35bb83edd02b7fc74304a685ffc55417d4f6'),
+    'streamscope': ('main', 'cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1'),
+}
+
+SKIP_DIRS = {'.git', 'node_modules', 'dist', 'build', 'target', 'coverage'}
+
+# 손수 작성한 파일 중 생성·번들·벤더로 나눌 것 (EP 104~111과 동일)
+VENDORED = {
+    'Classy/public/js/face-api.min.js',
+    'Classy/public/js/RTC_Multiconnection.js',
+    'Classy/public/js/RTC_Socket.js',
+    'Classy/public/js/toKorChars.js',
+    'Classy/public/js/index.js',
+}
+
+WEB_EXTS = {'.tsx', '.jsx', '.ts', '.js', '.mjs', '.astro', '.html'}
+UI_EXTS = WEB_EXTS | {'.css'}
+
+# 인터랙티브 UI 앱 14곳 (EP 111과 동일 — 정적 문서·a11y/검사 CLI 도구·레거시 페이지는 제외)
+UI_REPOS = [
+    'agent-ball', 'agent-lounge', 'assignment-map', 'ballroom', 'cairn',
+    'confluence-export-desktop', 'confluence-studio', 'damon-agent-core',
+    'damon-chat-desk', 'developjik.dev', 'ksponco-goldentime', 'skelekit',
+    'spec-studio', 'streamscope',
+]
+
+# UI 리포 안에서도 UI 표면이 아닌 것: 랜딩 데모 사이트·빌드 산출물·번들러 산출물
+UI_EXCLUDE_FILES = {
+    'damon-agent-core/src/hljs.min.js': '벤더(hljs) 번들',
+}
+UI_EXCLUDE_PREFIX = {
+    'damon-agent-core/sites/': '랜딩·데모 사이트(정적)',
+    'agent-lounge/public/app/assets/': '빌드된 SPA 번들(생성물)',
+}
+
+NON_UI_NOTES = {
+    'livesay': 'a11y 라이브 영역 검사기(도구 코드 — 분석 리포트 템플릿 1장만 테마 표면)',
+    'agent-eye': 'DOM·접근성 감사 CLI(도구 — 리포트 HTML 템플릿 1장만 테마 표면)',
+    'proofshot': '캡처·증거 CLI(도구)',
+    'agent-ui-guard': 'UI 가드 라이브러리 + 데모 페이지(demo)',
+    'agentleak': '유출 스캐너(픽스처 HTML)',
+    'harness-bench': '벤치마크 CLI + 정적 리포트 생성기',
+    'notify-action-hub': 'GitHub Action 정적 문서 사이트 16문서',
+    'Classy': '레거시 페이지 3장 + 벤더 JS — 아카이브 취급',
+    'developjik': '프로필 README 리포',
+    'developjik-bootcamp-archives': '노트 아카이브',
+    'developjik-examy-archives': '노트 아카이브',
+    'homebrew-tap': 'Homebrew tap',
+    'mcp-dual': 'MCP 검사 CLI',
+    'plugin': '에이전트 플러그인',
+    'plugin-tools': '플러그인 도구 모음(HTML 렌더러 템플릿 1파일만 테마 표면)',
+    'sqlite-graph-mcp': 'MCP 서버',
+}
+
+CANDIDATE_TAGS = ['UI', 'UX', '테마', '웹 플랫폼', '품질']
+
+
+def read(rel):
+    return (REPOS / rel).read_text(encoding='utf-8')
+
+
+def lines_of(rel):
+    text = read(rel)
+    return text.removesuffix('\n').split('\n') if text else []
+
+
+def git_sha(repo):
+    h = (REPOS / repo / '.git' / 'HEAD').read_text().strip()
+    if h.startswith('ref:'):
+        return (REPOS / repo / '.git' / h.split(':', 1)[1].strip()).read_text().strip()
+    return h
+
+
+def all_files():
+    out = []
+    for p in sorted(REPOS.rglob('*')):
+        if not p.is_file():
+            continue
+        rel = p.relative_to(REPOS)
+        if any(part in SKIP_DIRS for part in rel.parts):
+            continue
+        out.append(rel)
+    return out
+
+
+def category(rel):
+    s = rel.as_posix() if hasattr(rel, 'as_posix') else rel
+    if s.startswith('developjik.dev/src/content/'):
+        return 'content'
+    p = '/' + s
+    if '/tests/' in p or '/test/' in p or '/e2e/' in p or '.test.' in s or '.spec.' in s:
+        return 'test'
+    if 'fixture' in s.lower():
+        return 'test'
+    if '/demo/' in p or s.startswith('proofshot/examples/') or s.startswith('agent-eye/src/demo/'):
+        return 'demo'
+    if s.startswith('developjik/profile-3d-contrib/') or '/public/app/assets/' in p:
+        return 'generated'
+    if s in VENDORED:
+        return 'vendored'
+    if s.startswith('spec-studio/eval/'):
+        return 'test'
+    return 'prod'
+
+
+FILES = all_files()
+CAT = collections.Counter(category(f) for f in FILES)
+
+EVIDENCE = []
+CHECKS = []
+
+
+def line_of(rel, needle, nth=1):
+    hits = 0
+    for i, l in enumerate(lines_of(rel), 1):
+        if needle in l:
+            hits += 1
+            if hits == nth:
+                return i
+    return 0
+
+
+def loc(rel, needle, nth=1):
+    n = line_of(rel, needle, nth)
+    if n == 0:
+        raise AssertionError('needle not found: %s :: %r (nth=%d)' % (rel, needle, nth))
+    EVIDENCE.append((rel, needle, True))
+    return '%s:%d' % (rel, n)
+
+
+def check(label, ok):
+    CHECKS.append((label, bool(ok)))
+    return bool(ok)
+
+
+def pct(n, d):
+    return (100.0 * n / d) if d else 0.0
+
+
+def near(rel, needle, target, span=4, nth=1):
+    ls = lines_of(rel)
+    n = line_of(rel, needle, nth)
+    if n == 0:
+        return False
+    seg = ls[n - 1:n - 1 + span]
+    return any(target in x for x in seg)
+
+
+def hex_contrast(a, b):
+    def lum(h):
+        h = h.lstrip('#')
+        r, g, bl = (int(h[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
+        f = lambda c: c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+        return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(bl)
+    la, lb = lum(a), lum(b)
+    hi, lo = max(la, lb), min(la, lb)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+# ---------------------------------------------------------------------------
+# 1) 범위·핀 검증
+# ---------------------------------------------------------------------------
+print('[SCOPE] measured_at %s | repos %d' % (MEASURED_AT, len(PINNED)))
+verified = 0
+for name in sorted(PINNED):
+    br, sha = PINNED[name]
+    got = git_sha(name) if (REPOS / name / '.git').exists() else ''
+    if got == sha:
+        verified += 1
+print('[SCOPE] pinned repos %d | HEAD verified %d/%d' % (len(PINNED), verified, len(PINNED)))
+if verified != len(PINNED):
+    print('[ERROR] HEAD 핀 불일치 %d/%d' % (len(PINNED) - verified, len(PINNED)))
+    sys.exit(2)
+
+moved = []
+for name in sorted(PINNED):
+    if PINNED[name][1] != EP111_PINNED[name][1]:
+        moved.append('%s %s→%s' % (name, EP111_PINNED[name][1][:7], PINNED[name][1][:7]))
+print('[SCOPE] moved since EP111 %d — %s' % (len(moved), ' · '.join(moved)))
+
+print('[SCOPE] files %d — prod %d · test %d · content %d · demo %d · generated %d · vendored %d'
+      % (len(FILES), CAT['prod'], CAT['test'], CAT['content'], CAT['demo'], CAT['generated'], CAT['vendored']))
+
+# ---------------------------------------------------------------------------
+# 2) 웹·테마 모집단
+# ---------------------------------------------------------------------------
+PROD = sorted(f.as_posix() for f in FILES if category(f) == 'prod')
+PROD_WEB = [s for s in PROD if Path(s).suffix in WEB_EXTS]
+PROD_CSS = [s for s in PROD if Path(s).suffix == '.css']
+PROD_HTML = [s for s in PROD if Path(s).suffix in {'.html', '.astro'}]
+WEB_POOL = sorted(set(PROD_WEB) | set(PROD_CSS))
+SCAN_POOL = [s for s in WEB_POOL if s != 'damon-agent-core/src/hljs.min.js']
+print('[CORPUS] prod web files %d / %d repos — css %d (%d repos) · html/astro %d (%d repos) · js/ts %d'
+      % (len(PROD_WEB), len({s.split('/')[0] for s in PROD_WEB}), len(PROD_CSS), len({s.split('/')[0] for s in PROD_CSS}),
+         len(PROD_HTML), len({s.split('/')[0] for s in PROD_HTML}),
+         len(PROD_WEB) - len(PROD_CSS) - len(PROD_HTML)))
+CSS_LINES = sum(len(lines_of(s)) for s in PROD_CSS)
+CSS_BYTES = sum(len(read(s).encode('utf-8')) for s in PROD_CSS)
+HTML_LINES = sum(len(lines_of(s)) for s in PROD_HTML)
+HTML_BYTES = sum(len(read(s).encode('utf-8')) for s in PROD_HTML)
+print('[CORPUS] css %d lines · %d bytes | html/astro %d lines · %d bytes'
+      % (CSS_LINES, CSS_BYTES, HTML_LINES, HTML_BYTES))
+
+THEME_RX = re.compile(
+    r'data-theme|classList\.(?:add|remove|toggle)\(\s*["\']dark|color-scheme|prefers-color-scheme|theme-color|(?:^|[^\w-])\.dark\b',
+    re.M,
+)
+THEME_FILES = [s for s in SCAN_POOL if THEME_RX.search(read(s))]
+THEME_REPOS = sorted({s.split('/')[0] for s in THEME_FILES})
+# agent-lounge public/index.html·public/app/index.html은 web/index.html의 빌드 사본 — 문서 수는 원본만 센다
+THEME_COPIES = [s for s in THEME_FILES if s in ('agent-lounge/public/index.html', 'agent-lounge/public/app/index.html')]
+THEME_SOURCE_FILES = [s for s in THEME_FILES if s not in THEME_COPIES]
+print('[THEME] theme-touching prod files %d / %d repos (사본 2 제외 원본 %d) — %s'
+      % (len(THEME_FILES), len(THEME_REPOS), len(THEME_SOURCE_FILES), ', '.join(THEME_REPOS)))
+for s in THEME_SOURCE_FILES:
+    print('[THEME]   %s' % s)
+print('[THEME] theme copies (빌드 사본): %s' % ', '.join(THEME_COPIES))
+
+# 표식 없는 UI 리포(다크/라이트 고정 배경만 있는 곳)
+UNMARKED_UI = [r for r in UI_REPOS if r not in THEME_REPOS]
+print('[THEME] theme-touching repos %d + 표식 없는 UI 리포 %d — %s'
+      % (len(THEME_REPOS), len(UNMARKED_UI), ', '.join(UNMARKED_UI)))
+
+# ---------------------------------------------------------------------------
+# 3) 테마 장치 지도 (손 확정 인벤토리 20행)
+# ---------------------------------------------------------------------------
+# (id, repo, mechanism, toggle, storage, default, color_scheme, fouc, theme_color)
+THEME_MECH = [
+    ('M01', 'developjik.dev', '수동 data-theme + CSS 변수', 'Header 버튼 1',
+     'theme (light|dark)', 'dark — reset v3 (쿼리 ?theme=)',
+     'CSS light/dark', 'head is:inline 스크립트 (paint 전)', 'meta 2개 · prefers-color-scheme media (JS 동기 없음)'),
+    ('M02', 'damon-agent-core', '수동 [data-theme="light"] 오버라이드', '#themeBtn 버튼 1',
+     'damon_theme (light|dark)', 'dark', 'CSS dark/light',
+     'body 끝 인라인 + 동기 외부 스크립트 3개 + body transition .2s', 'JS 주입 고정 #0a0c10'),
+    ('M03', 'agent-lounge', '수동 .dark 클래스 + system', 'SettingsView 라이트/다크 2버튼',
+     'acr_theme (light|dark|system)', 'system', 'CSS + meta light dark',
+     '없음 — React useEffect에서 .dark 토글', 'meta + JS 동기 (#0e0f12/#16181c) + manifest'),
+    ('M04', 'confluence-export-desktop', '수동 .dark 클래스 + system', 'SettingsScreen select 3값',
+     'ced-theme (JSON 문자열)', 'system', '없음 ✗',
+     'head 인라인 스크립트 (JSON.parse, try 안)', '없음'),
+    ('M05', 'spec-studio', 'OS 자동 (CSS media)', '없음', '없음', 'OS prefers-color-scheme',
+     'CSS light/dark', 'CSS-only (FOUC 0)', '없음'),
+    ('M06', 'cairn', 'OS 자동 (CSS media)', '없음', '없음', 'OS', 'CSS light dark', 'CSS-only', '없음'),
+    ('M07', 'agent-eye', 'OS 자동 (리포트 템플릿 CSS media)', '없음', '없음', 'OS', 'CSS light dark', 'CSS-only', '없음'),
+    ('M08', 'notify-action-hub', 'OS 자동 (사이트 CSS media)', '없음', '없음', 'OS', 'CSS light dark', 'CSS-only', '없음'),
+    ('M09', 'agent-lounge (초대 페이지)', 'OS 자동 (join-assets CSS media)', '없음', '없음', 'OS',
+     'CSS light/dark', 'CSS-only', '없음'),
+    ('M10', 'damon-chat-desk', '고정 다크', '—', '—', 'dark', 'meta dark', '—', 'meta·manifest #0a0a0b = --bg ✓'),
+    ('M11', 'confluence-studio', '고정 다크 (+docs 랜딩)', '—', '—', 'dark', 'CSS dark', '—', '없음'),
+    ('M12', 'streamscope', '고정 다크 (패널) · 데모는 라이트', '—', '—', 'dark', 'CSS dark', '—', '없음'),
+    ('M13', 'damon-agent-core (sites 랜딩)', '고정 다크', '—', '—', 'dark', 'meta + CSS dark', '—',
+     'meta #070b13 = --bg ✓'),
+    ('M14', 'livesay', '고정 다크 (리포트 템플릿)', '—', '—', 'dark', 'CSS dark', '—', '없음'),
+    ('M15', 'plugin-tools', '고정 라이트 (HTML 렌더러 템플릿)', '—', '—', 'light', 'CSS light', '—', '없음'),
+    ('M16', 'agent-ball', '고정 라이트', '—', '—', 'light', 'meta light', '—', '없음'),
+    ('M17', 'ksponco-goldentime', '고정 라이트', '—', '—', 'light', '없음 ✗', '—',
+     'meta #101725 · manifest theme #1a56db · bg #f7f8fa (3중 불일치)'),
+    ('M18', 'assignment-map', '고정 다크', '—', '—', 'dark', '없음 ✗',
+     'head <style>html{background:#0B0E14} 배경 가드', '없음'),
+    ('M19', 'ballroom', '고정 다크', '—', '—', 'dark', '없음 ✗', '—', '없음'),
+    ('M20', 'skelekit', '고정 다크 (oppboard·grave-dash·template)', '—', '—', 'dark', '없음 ✗', '—', '없음'),
+]
+
+# 각 행의 핵심 근거를 파일:줄로 고정한다
+MECH_EV = {
+    'M01': [
+        loc('developjik.dev/src/styles/global.css', '@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));'),
+        loc('developjik.dev/src/styles/global.css', 'color-scheme: light;'),
+        loc('developjik.dev/src/styles/global.css', 'color-scheme: dark;'),
+        loc('developjik.dev/src/layouts/BaseLayout.astro', '<html lang="ko" data-theme="dark">'),
+        loc('developjik.dev/src/components/Header.astro', 'data-theme-toggle'),
+        loc('developjik.dev/src/components/BaseHead.astro', '<script is:inline>'),
+        loc('developjik.dev/src/components/BaseHead.astro', 'document.documentElement.dataset.theme = theme;'),
+    ],
+    'M02': [
+        loc('damon-agent-core/src/ui.html', 'color-scheme: dark;'),
+        loc('damon-agent-core/src/ui.html', '[data-theme="light"] {'),
+        loc('damon-agent-core/src/ui.html', '<button id="themeBtn"'),
+        loc('damon-agent-core/src/ui.html', 'const t = localStorage.getItem("damon_theme");'),
+        loc('damon-agent-core/src/ui.html', 'transition: background .2s, color .2s;'),
+    ],
+    'M03': [
+        loc('agent-lounge/web/src/hooks/useTheme.ts', 'const KEY = "acr_theme";'),
+        loc('agent-lounge/web/src/hooks/useTheme.ts', 'document.documentElement.classList.toggle("dark", dark);'),
+        loc('agent-lounge/web/src/hooks/useTheme.ts', 'apply(theme);'),
+        loc('agent-lounge/web/src/components/SettingsView.tsx', 'role="group" aria-label="테마"'),
+        loc('agent-lounge/web/src/index.css', '@custom-variant dark (&:where(.dark, .dark *));'),
+    ],
+    'M04': [
+        loc('confluence-export-desktop/ui/index.html', 'var raw = localStorage.getItem("ced-theme") || \'"system"\';'),
+        loc('confluence-export-desktop/ui/index.html', 'if (dark) document.documentElement.classList.add("dark");'),
+        loc('confluence-export-desktop/ui/src/store.tsx', 'localStorage.setItem("ced-theme", JSON.stringify(theme));'),
+        loc('confluence-export-desktop/ui/src/screens/SettingsScreen.tsx', '<option value="system">시스템 설정 따르기</option>'),
+        loc('confluence-export-desktop/ui/src/styles/global.css', '.dark {'),
+    ],
+    'M05': [
+        loc('spec-studio/apps/web/src/styles.css', 'color-scheme: light;'),
+        loc('spec-studio/apps/web/src/styles.css', '@media (prefers-color-scheme: dark) {'),
+        loc('spec-studio/apps/web/src/styles.css', 'color-scheme: dark;'),
+    ],
+    'M06': [
+        loc('cairn/crates/cairn-server/web/styles.css', 'color-scheme: light dark;'),
+        loc('cairn/crates/cairn-server/web/styles.css', '@media (prefers-color-scheme: dark) {'),
+    ],
+    'M07': [
+        loc('agent-eye/src/report/html.ts', ':root { color-scheme: light dark;'),
+        loc('agent-eye/src/report/html.ts', '@media (prefers-color-scheme: dark) { :root {'),
+    ],
+    'M08': [
+        loc('notify-action-hub/site/assets/style.css', 'color-scheme: light dark;'),
+        loc('notify-action-hub/site/assets/style.css', '@media (prefers-color-scheme: dark) {'),
+    ],
+    'M09': [
+        loc('agent-lounge/public/join-assets/style.css', 'color-scheme: light;'),
+        loc('agent-lounge/public/join-assets/style.css', '@media (prefers-color-scheme: dark) {'),
+        loc('agent-lounge/public/join-assets/style.css', 'color-scheme: dark;'),
+    ],
+    'M10': [
+        loc('damon-chat-desk/index.html', '<meta name="color-scheme" content="dark" />'),
+        loc('damon-chat-desk/index.html', '<meta name="theme-color" content="#0a0a0b" />'),
+        loc('damon-chat-desk/src/styles.css', '--bg: #0a0a0b;'),
+        loc('damon-chat-desk/public/manifest.webmanifest', '"theme_color": "#0a0a0b"'),
+    ],
+    'M11': [
+        loc('confluence-studio/src/styles.css', 'color-scheme: dark;'),
+        loc('confluence-studio/docs/index.html', 'color-scheme: dark;'),
+    ],
+    'M12': [
+        loc('streamscope/src/ui/panel.ts', 'color-scheme: dark;'),
+        loc('streamscope/demo/app.html', ':root { color-scheme: light;'),
+    ],
+    'M13': [
+        loc('damon-agent-core/sites/index.html', '<meta name="theme-color" content="#070b13">'),
+        loc('damon-agent-core/sites/index.html', '<meta name="color-scheme" content="dark">'),
+        loc('damon-agent-core/sites/assets/css/main.css', '--bg: #070b13;'),
+        loc('damon-agent-core/sites/assets/css/main.css', 'color-scheme: dark;'),
+    ],
+    'M14': [
+        loc('livesay/src/report.ts', 'color-scheme: dark;'),
+    ],
+    'M15': [
+        loc('plugin-tools/plugins/plugin-eval/src/renderers/html.js', 'color-scheme: light;'),
+    ],
+    'M16': [
+        loc('agent-ball/src/ui/index.html', '<meta name="color-scheme" content="light" />'),
+        loc('agent-ball/src/ui/styles.css', '--paper: #f1eee5;'),
+    ],
+    'M17': [
+        loc('ksponco-goldentime/index.html', '<meta name="theme-color" content="#101725" />'),
+        loc('ksponco-goldentime/src/index.css', '--bg: #f5f4f1;'),
+        loc('ksponco-goldentime/public/manifest.webmanifest', '"theme_color": "#1a56db"'),
+        loc('ksponco-goldentime/public/manifest.webmanifest', '"background_color": "#f7f8fa"'),
+    ],
+    'M18': [
+        loc('assignment-map/web/index.html', '<style>html{background:#0B0E14;color:#C9D4E3}</style>'),
+        loc('assignment-map/web/src/styles.css', '--bg: #0B0E14;'),
+    ],
+    'M19': [
+        loc('ballroom/public/index.html', '--bg: #0c0e12;'),
+    ],
+    'M20': [
+        loc('skelekit/apps/oppboard/src/theme.css', '--bg:          #0d1117;'),
+        loc('skelekit/apps/grave-dash/src/theme.css', '--bg:        #0d0a1a;'),
+        loc('skelekit/template/src/theme.css', '--bg:        #0f0f0f;'),
+    ],
+}
+
+MECH_GROUP = {
+    'M01': '수동 토글', 'M02': '수동 토글', 'M03': '수동 토글', 'M04': '수동 토글',
+    'M05': 'OS 자동', 'M06': 'OS 자동', 'M07': 'OS 자동', 'M08': 'OS 자동', 'M09': 'OS 자동',
+    'M10': '고정 다크', 'M11': '고정 다크', 'M12': '고정 다크', 'M13': '고정 다크', 'M14': '고정 다크',
+    'M18': '고정 다크', 'M19': '고정 다크', 'M20': '고정 다크',
+    'M15': '고정 라이트', 'M16': '고정 라이트', 'M17': '고정 라이트',
+}
+GRP = collections.Counter(MECH_GROUP[m[0]] for m in THEME_MECH)
+print('[MECH] rows %d — 수동 토글 %d · OS 자동 %d · 고정 다크 %d · 고정 라이트 %d'
+      % (len(THEME_MECH), GRP['수동 토글'], GRP['OS 자동'], GRP['고정 다크'], GRP['고정 라이트']))
+for m in THEME_MECH:
+    print('[MECH] %s %-26s | %-7s | %s | %s | %s | %s | %s'
+          % (m[0], m[1], MECH_GROUP[m[0]], m[2], m[3], m[5], m[6], m[8]))
+    print('[MECH]    ev %s' % ' · '.join(MECH_EV[m[0]]))
+
+# 토글 UI 세부
+TOGGLES = [
+    ('developjik.dev', 'developjik.dev/src/components/Header.astro', 'data-theme-toggle', '버튼 1 · 라이트/다크 토글 (aria-label="테마 전환")'),
+    ('damon-agent-core', 'damon-agent-core/src/ui.html', '<button id="themeBtn"', '버튼 1 · 라이트/다크 토글 (◐)'),
+    ('agent-lounge', 'agent-lounge/web/src/components/SettingsView.tsx', 'role="group" aria-label="테마"', '버튼 2 · 라이트/다크만 (system 선택지 없음)'),
+    ('confluence-export-desktop', 'confluence-export-desktop/ui/src/screens/SettingsScreen.tsx', '<option value="system">시스템 설정 따르기</option>', 'select 1 · system/light/dark 3값'),
+]
+print('[TOGGLE] toggle UIs %d / 4 수동토글 리포' % len(TOGGLES))
+for repo, rel, needle, note in TOGGLES:
+    print('[TOGGLE]   %-26s %s — %s' % (repo, loc(rel, needle), note))
+
+# 저장 키 4개
+KEYS = [
+    ('developjik.dev', 'theme', 'light|dark', ['developjik.dev/src/components/BaseHead.astro', 'developjik.dev/src/layouts/BaseLayout.astro']),
+    ('damon-agent-core', 'damon_theme', 'light|dark', ['damon-agent-core/src/ui.html']),
+    ('agent-lounge', 'acr_theme', 'light|dark|system', ['agent-lounge/web/src/hooks/useTheme.ts']),
+    ('confluence-export-desktop', 'ced-theme', 'light|dark|system (JSON)', ['confluence-export-desktop/ui/index.html', 'confluence-export-desktop/ui/src/store.tsx']),
+]
+LS_SITES = 0
+LS_SITES += 2 + 1  # developjik.dev BaseHead getItem+setItem(2) + BaseLayout setItem(1) — 아래 read로 재확인
+LS_SITES = 0
+LS_SITES += len(re.findall(r'localStorage\.(?:getItem|setItem)\(', read('developjik.dev/src/components/BaseHead.astro')))
+LS_SITES += len(re.findall(r'localStorage\.(?:getItem|setItem)\(', read('developjik.dev/src/layouts/BaseLayout.astro')))
+LS_SITES += len(re.findall(r'localStorage\.(?:getItem|setItem)\(', read('damon-agent-core/src/ui.html').split('// ---------- theme ----------')[1].split('// ---------- helpers ----------')[0]))
+LS_SITES += 2  # agent-lounge useTheme: localStorage.getItem(KEY) · localStorage.setItem(KEY, t)
+LS_SITES += len(re.findall(r'localStorage\.(?:getItem|setItem)\(', read('confluence-export-desktop/ui/index.html')))
+LS_SITES += len(re.findall(r'localStorage\.(?:getItem|setItem)\(', read('confluence-export-desktop/ui/src/store.tsx')))
+print('[KEY] storage keys %d (리포당 1) — %s' % (len(KEYS), ' · '.join('%s:%s(%s)' % (r, k, v) for r, k, v, _ in KEYS)))
+print('[KEY] localStorage theme call sites %d — developjik.dev 3 · damon-agent-core 3 · agent-lounge 2 · confluence-export-desktop 2' % LS_SITES)
+
+# ---------------------------------------------------------------------------
+# 4) FOUC 방지 장치
+# ---------------------------------------------------------------------------
+FOUC_HEAD_INLINE = [
+    ('developjik.dev', 'developjik.dev/src/components/BaseHead.astro', '<script is:inline>',
+     'paint 전 head 인라인 · dataset.theme 설정 · try 안에서 localStorage'),
+    ('confluence-export-desktop', 'confluence-export-desktop/ui/index.html', '<script>',
+     'paint 전 head 인라인 · try 안 JSON.parse(ced-theme) → .dark 클래스'),
+]
+FOUC_CSS_ONLY = [
+    ('spec-studio', 'spec-studio/apps/web/src/styles.css'),
+    ('cairn', 'cairn/crates/cairn-server/web/styles.css'),
+    ('agent-eye', 'agent-eye/src/report/html.ts'),
+    ('notify-action-hub', 'notify-action-hub/site/assets/style.css'),
+    ('agent-lounge (초대 페이지)', 'agent-lounge/public/join-assets/style.css'),
+]
+FOUC_LATE = [
+    ('agent-lounge', 'agent-lounge/web/src/hooks/useTheme.ts', 'apply(theme);',
+     'React useEffect에서 .dark 토글 — head 가드 없음 · CSP script-src \'self\'가 인라인을 막음'),
+    ('damon-agent-core', 'damon-agent-core/src/ui.html', 'const t = localStorage.getItem("damon_theme");',
+     'body 끝 인라인(외부 동기 스크립트 3개 뒤) + body transition .2s'),
+]
+print('[FOUC] head inline guard %d — %s'
+      % (len(FOUC_HEAD_INLINE), ', '.join('%s(%s)' % (r, loc(rel, n)) for r, rel, n, _ in FOUC_HEAD_INLINE)))
+for r, rel, n, note in FOUC_HEAD_INLINE:
+    print('[FOUC]   %-26s %s — %s' % (r, loc(rel, n), note))
+print('[FOUC] CSS-only (FOUC 0 by construction) %d — %s' % (len(FOUC_CSS_ONLY), ', '.join(r for r, _ in FOUC_CSS_ONLY)))
+for r, rel in FOUC_CSS_ONLY:
+    print('[FOUC]   %-26s %s' % (r, loc(rel, '@media (prefers-color-scheme: dark)')))
+print('[FOUC] late apply %d — %s' % (len(FOUC_LATE), ', '.join(r for r, *_ in FOUC_LATE)))
+for r, rel, n, note in FOUC_LATE:
+    print('[FOUC]   %-26s %s — %s' % (r, loc(rel, n), note))
+print('[FOUC] background paint guard 1 — assignment-map %s'
+      % loc('assignment-map/web/index.html', '<style>html{background:#0B0E14;color:#C9D4E3}</style>'))
+
+# agent-lounge CSP · damon 동기 외부 스크립트 3개
+csp_line = loc('agent-lounge/core/http.ts', "script-src 'self'; style-src 'self'")
+print('[FOUC] agent-lounge CSP %s — 인라인 스크립트 금지(script-src \'self\')' % csp_line)
+ext_scripts = []
+for i, l in enumerate(lines_of('damon-agent-core/src/ui.html'), 1):
+    if re.match(r'<script src=', l.strip()):
+        ext_scripts.append('ui.html:%d(%s)' % (i, re.search(r'src="([^"]+)"', l).group(1)))
+print('[FOUC] damon-agent-core 동기 외부 스크립트 %d — %s' % (len(ext_scripts), ' · '.join(ext_scripts)))
+for s in ('<script src="relay-client.js"></script>', '<script src="hljs.js"></script>', '<script src="stream-reveal.js"></script>'):
+    loc('damon-agent-core/src/ui.html', s)
+body_tr = loc('damon-agent-core/src/ui.html', 'transition: background .2s, color .2s;')
+print('[FOUC] damon-agent-core body transition — %s' % body_tr)
+
+# agent-lounge 인라인 스크립트 0 확인
+al_html = read('agent-lounge/web/index.html')
+al_has_inline_script = bool(re.search(r'<script(?![^>]*\bsrc=)', al_html))
+check('F01 agent-lounge index.html has no inline script', not al_has_inline_script)
+check('F02 developjik.dev BaseHead is:inline script before paint',
+      '<script is:inline>' in read('developjik.dev/src/components/BaseHead.astro')
+      and 'document.documentElement.dataset.theme = theme;' in read('developjik.dev/src/components/BaseHead.astro'))
+check('F03 confluence-export-desktop head inline theme script present',
+      'if (dark) document.documentElement.classList.add("dark");' in read('confluence-export-desktop/ui/index.html')
+      and read('confluence-export-desktop/ui/index.html').count('<script') == 2)
+check('F04 damon theme init after 3 blocking scripts with body transition',
+      len(ext_scripts) == 3 and 'transition: background .2s, color .2s;' in read('damon-agent-core/src/ui.html')
+      and line_of('damon-agent-core/src/ui.html', 'const t = localStorage.getItem("damon_theme");') > line_of('damon-agent-core/src/ui.html', '<script src="stream-reveal.js"></script>'))
+check('F05 assignment-map inline html background style', 'html{background:#0B0E14;color:#C9D4E3}' in read('assignment-map/web/index.html'))
+
+# ---------------------------------------------------------------------------
+# 5) color-scheme — CSS 속성 · meta
+# ---------------------------------------------------------------------------
+CS_CSS = []
+CS_META = []
+for s in SCAN_POOL:
+    t = read(s)
+    for m in re.finditer(r'(?<![\w-])color-scheme\s*:\s*([^;}\n]+)', t):
+        val = m.group(1).strip()
+        CS_CSS.append((s, t[:m.start()].count('\n') + 1, val))
+    for m in re.finditer(r'<meta\s+name=["\']color-scheme["\']\s+content=["\']([^"\']+)["\']', t):
+        CS_META.append((s, t[:m.start()].count('\n') + 1, m.group(1)))
+CS_CSS_BY_REPO = sorted({s.split('/')[0] for s, _, _ in CS_CSS})
+CS_VALS = collections.Counter(v for _, _, v in CS_CSS)
+print('[CS] CSS color-scheme declarations %d / %d files / %d repos — 값: %s'
+      % (len(CS_CSS), len({s for s, _, _ in CS_CSS}), len(CS_CSS_BY_REPO),
+         ', '.join('%s ×%d' % (k, v) for k, v in sorted(CS_VALS.items()))))
+print('[CS] repos with CSS color-scheme %d — %s' % (len(CS_CSS_BY_REPO), ', '.join(CS_CSS_BY_REPO)))
+for s, ln, val in CS_CSS:
+    print('[CS]   %s:%d  color-scheme: %s' % (s, ln, val))
+print('[CS] meta color-scheme %d files / %d repos — %s'
+      % (len(CS_META), len({s.split('/')[0] for s, _, _ in CS_META}),
+         ', '.join('%s:%d=%s' % (s, ln, v) for s, ln, v in CS_META)))
+
+CS_REPOS = set(CS_CSS_BY_REPO) | {s.split('/')[0] for s, _, _ in CS_META}
+NO_CS_REPOS = sorted({s.split('/')[0] for s in PROD_WEB} - CS_REPOS)
+NO_CS_UI = [r for r in NO_CS_REPOS if r in UI_REPOS]
+print('[CS] UI repos with no color-scheme at all %d — %s' % (len(NO_CS_UI), ', '.join(NO_CS_UI)))
+DARK_NO_CS = [r for r in sorted(('assignment-map', 'ballroom', 'skelekit', 'confluence-export-desktop')) if r in NO_CS_REPOS]
+print('[CS] dark surfaces without color-scheme %d — %s' % (len(DARK_NO_CS), ', '.join(DARK_NO_CS)))
+dark_no_cs_ev = [
+    loc('assignment-map/web/src/styles.css', '--bg: #0B0E14;'),
+    loc('ballroom/public/index.html', '--bg: #0c0e12;'),
+    loc('skelekit/apps/oppboard/src/theme.css', '--bg:          #0d1117;'),
+    loc('confluence-export-desktop/ui/src/styles/global.css', '@custom-variant dark (&:where(.dark, .dark *));'),
+]
+check('C05 dark surfaces without color-scheme = 4 UI repos (assignment-map·ballroom·skelekit·ced)',
+      DARK_NO_CS == ['assignment-map', 'ballroom', 'confluence-export-desktop', 'skelekit'])
+
+# ---------------------------------------------------------------------------
+# 6) prefers-* 환경설정
+# ---------------------------------------------------------------------------
+PREF_RX = {
+    'prefers-color-scheme': re.compile(r'prefers-color-scheme'),
+    'prefers-reduced-motion': re.compile(r'prefers-reduced-motion'),
+    'forced-colors': re.compile(r'forced-colors'),
+    'prefers-contrast': re.compile(r'prefers-contrast'),
+    'prefers-reduced-transparency': re.compile(r'prefers-reduced-transparency'),
+    'prefers-reduced-data': re.compile(r'prefers-reduced-data'),
+    'inverted-colors': re.compile(r'inverted-colors'),
+}
+PREF_TOT = {}
+PREF_REPOS = {}
+PREF_FILES = {}
+for k in sorted(PREF_RX):
+    tot = 0
+    fs = []
+    for s in SCAN_POOL:
+        t = read(s)
+        n = len(PREF_RX[k].findall(t))
+        if n:
+            tot += n
+            fs.append((s, n))
+    PREF_TOT[k] = tot
+    PREF_FILES[k] = fs
+    PREF_REPOS[k] = sorted({s.split('/')[0] for s, _ in fs})
+    print('[PREF] %-30s %3d / %2d files / %d repos — %s'
+          % (k, tot, len(fs), len(PREF_REPOS[k]), ', '.join(PREF_REPOS[k]) or '0'))
+
+# prefers-color-scheme 세부: CSS media · JS matchMedia · meta media
+pcs_css_blocks = 0
+pcs_js_calls = 0
+pcs_meta_attrs = 0
+for s in SCAN_POOL:
+    ts = read(s)
+    pcs_css_blocks += len(re.findall(r'@media[^{]*prefers-color-scheme\s*:\s*dark', ts))
+    pcs_js_calls += len(re.findall(r'matchMedia\??\.?\(\s*["\'][^"\']*prefers-color-scheme', ts))
+    pcs_meta_attrs += len(re.findall(r'media="\(prefers-color-scheme', ts))
+print('[PREF] prefers-color-scheme breakdown: CSS @media dark blocks %d · JS matchMedia %d · meta media %d'
+      % (pcs_css_blocks, pcs_js_calls, pcs_meta_attrs))
+
+# reduced-motion 요약(EP 94 기보고 — 대조용)
+RM_CSS_BLOCKS = 0
+RM_CSS_REPOS = set()
+RM_JS_CALLS = 0
+RM_JS_REPOS = set()
+for s in SCAN_POOL:
+    t = read(s)
+    if s.endswith(('.css', '.html', '.astro')):
+        n = len(re.findall(r'@media[^{]*prefers-reduced-motion\s*:\s*reduce', t))
+        if n:
+            RM_CSS_BLOCKS += n
+            RM_CSS_REPOS.add(s.split('/')[0])
+    if 'matchMedia' in t:
+        n = len(re.findall(r'matchMedia\(?[^\n]*prefers-reduced-motion', t))
+        if n:
+            RM_JS_CALLS += n
+            RM_JS_REPOS.add(s.split('/')[0])
+print('[PREF] prefers-reduced-motion summary (EP 94 기보고 대조): CSS blocks %d / %d repos · JS matchMedia %d / %d repos'
+      % (RM_CSS_BLOCKS, len(RM_CSS_REPOS), RM_JS_CALLS, len(RM_JS_REPOS)))
+
+check('P01 prefers-color-scheme repos = 7', len(PREF_REPOS['prefers-color-scheme']) == 7)
+check('P02 forced-colors 0 (vendored hljs 제외)',
+      PREF_TOT['forced-colors'] == 0 and 'forced-colors' in read('damon-agent-core/src/hljs.min.js'))
+check('P03 prefers-contrast 0', PREF_TOT['prefers-contrast'] == 0)
+check('P04 prefers-reduced-transparency 0 · prefers-reduced-data 0',
+      PREF_TOT['prefers-reduced-transparency'] == 0 and PREF_TOT['prefers-reduced-data'] == 0)
+check('P05 prefers-color-scheme CSS 5 blocks · JS 5 calls · meta 2',
+      pcs_css_blocks == 5 and pcs_js_calls == 5 and pcs_meta_attrs == 2)
+
+# ---------------------------------------------------------------------------
+# 7) theme-color 메타 · 매니페스트 색 vs 실제 배경
+# ---------------------------------------------------------------------------
+THEME_COLOR_METAS = []
+for s in SCAN_POOL:
+    t = read(s)
+    for m in re.finditer(r'<meta\s+name=["\']theme-color["\'][^>]*>', t):
+        tag = m.group(0)
+        val = re.search(r'content=["\']([^"\']+)["\']', tag)
+        media = re.search(r'media=["\']([^"\']+)["\']', tag)
+        THEME_COLOR_METAS.append((s, t[:m.start()].count('\n') + 1, val.group(1) if val else '', media.group(1) if media else ''))
+print('[META] static theme-color metas %d in %d files / %d repos'
+      % (len(THEME_COLOR_METAS), len({s for s, *_ in THEME_COLOR_METAS}), len({s.split('/')[0] for s, *_ in THEME_COLOR_METAS})))
+for s, ln, val, media in THEME_COLOR_METAS:
+    print('[META]   %s:%d  %s%s' % (s, ln, val, ('  media=' + media) if media else ''))
+print('[META] JS-injected theme-color 1 — %s · %s'
+      % (loc('damon-agent-core/src/ui.html', 'meta.name = "theme-color";'), loc('damon-agent-core/src/ui.html', 'meta.content = "#0a0c10";')))
+
+# 매니페스트 4곳
+MANIFESTS = [
+    ('agent-lounge', 'agent-lounge/public/manifest.webmanifest', '#16181c', '#f5f6f7'),
+    ('damon-chat-desk', 'damon-chat-desk/public/manifest.webmanifest', '#0a0a0b', '#0a0a0b'),
+    ('ksponco-goldentime', 'ksponco-goldentime/public/manifest.webmanifest', '#1a56db', '#f7f8fa'),
+    ('damon-agent-core', 'damon-agent-core/src/ui.rs', '#0a0c10', '#0a0c10'),
+]
+print('[META] PWA manifests %d' % len(MANIFESTS))
+for repo, rel, tc, bg in MANIFESTS:
+    print('[META]   %-20s %s  theme_color=%s background_color=%s' % (repo, rel, tc, bg))
+
+# 실제 배경 토큰 대조(손 확정, 근거는 loc)
+BG = {
+    'developjik.dev light': ('#f7f6f2', 'developjik.dev/src/styles/global.css', '--bg: #f7f6f2;'),
+    'developjik.dev dark': ('#0e0e0e', 'developjik.dev/src/styles/global.css', '--bg: #0e0e0e;'),
+    'agent-lounge light canvas': ('#f5f6f7', 'agent-lounge/web/src/index.css', '--acr-canvas: #f5f6f7;'),
+    'agent-lounge dark canvas': ('#0e0f12', 'agent-lounge/web/src/index.css', '--acr-canvas: #0e0f12;'),
+    'agent-lounge light rail': ('#16181c', 'agent-lounge/web/src/index.css', '--acr-rail: #16181c;'),
+    'damon-agent-core dark': ('#0a0c10', 'damon-agent-core/src/ui.html', '--bg: #0a0c10;'),
+    'damon-agent-core light': ('#f4f6f9', 'damon-agent-core/src/ui.html', '--bg: #f4f6f9;'),
+    'damon-chat-desk': ('#0a0a0b', 'damon-chat-desk/src/styles.css', '--bg: #0a0a0b;'),
+    'damon sites': ('#070b13', 'damon-agent-core/sites/assets/css/main.css', '--bg: #070b13;'),
+    'ksponco': ('#f5f4f1', 'ksponco-goldentime/src/index.css', '--bg: #f5f4f1;'),
+}
+for label in sorted(BG):
+    val, rel, needle = BG[label]
+    print('[META] bg %-26s %s = %s  (%s)' % (label, val, loc(rel, needle), rel))
+
+# 대조표
+MATCH_ROWS = [
+    ('developjik.dev', '#0e0e0e / #f7f6f2 (media)', '#0e0e0e / #f7f6f2', '색값은 일치 · media가 OS만 따라 data-theme(기본 dark)과 불일치', '불일치'),
+    ('agent-lounge', '#16181c → JS #0e0f12 / #16181c', '#f5f6f7 / #0e0f12', '다크 일치 · 라이트 #16181c는 rail 색(캔버스 #f5f6f7)', '부분'),
+    ('damon-agent-core', '#0a0c10 고정', '#0a0c10 / #f4f6f9', '다크 일치 · 라이트에서 불일치', '불일치'),
+    ('damon-chat-desk', '#0a0a0b', '#0a0a0b', '일치', '일치'),
+    ('damon sites', '#070b13', '#070b13', '일치', '일치'),
+    ('ksponco-goldentime', '#101725 · manifest #1a56db', '#f5f4f1', 'meta·manifest·배경 3중 불일치', '불일치'),
+]
+print('[META] theme-color vs background match %d rows' % len(MATCH_ROWS))
+for r in MATCH_ROWS:
+    print('[META]   %-22s meta=%-32s bg=%-22s → %s (%s)' % (r[0], r[1], r[2], r[4], r[3]))
+
+# ---------------------------------------------------------------------------
+# 8) 인쇄
+# ---------------------------------------------------------------------------
+PRINT_SITES = []
+for s in SCAN_POOL:
+    t = read(s)
+    for m in re.finditer(r'@media[^{]*\bprint\b[^{]*\{', t):
+        PRINT_SITES.append((s, t[:m.start()].count('\n') + 1))
+print('[PRINT] @media print sites %d — %s' % (len(PRINT_SITES), ', '.join('%s:%d' % x for x in PRINT_SITES)))
+PAGE_SITES = [(s, len(re.findall(r'(?<![@\w])@page\b', read(s)))) for s in SCAN_POOL if re.search(r'(?<![@\w])@page\b', read(s))]
+BREAK_SITES = [(s, read(s).count('break-inside')) for s in SCAN_POOL if 'break-inside' in read(s)]
+PCA = sum(read(s).count('print-color-adjust') for s in SCAN_POOL)
+print('[PRINT] @page %d (spec-studio outputs/html.ts) · break-inside %d files · print-color-adjust %d'
+      % (len(PAGE_SITES), len(BREAK_SITES), PCA))
+
+# developjik.dev print block 정밀
+dev_print_ev = [
+    loc('developjik.dev/src/styles/global.css', '@media print {'),
+    loc('developjik.dev/src/styles/global.css', '.no-print {'),
+    loc('developjik.dev/src/styles/global.css', '  color: #000;'),
+    loc('developjik.dev/src/styles/global.css', '  background: #fff;'),
+    loc('developjik.dev/src/styles/global.css', '.prose {'),
+    loc('developjik.dev/src/styles/global.css', '  color: var(--ink);'),
+    loc('developjik.dev/src/styles/global.css', '[data-theme="dark"] .astro-code,'),
+    loc('developjik.dev/src/styles/global.css', 'color: var(--shiki-dark) !important;'),
+    loc('developjik.dev/src/styles/global.css', 'background-color: var(--shiki-dark-bg) !important;'),
+    loc('developjik.dev/src/layouts/BaseLayout.astro', '<html lang="ko" data-theme="dark">'),
+    loc('developjik.dev/src/components/BaseHead.astro', "theme = 'dark';"),
+]
+dev_print_block = read('developjik.dev/src/styles/global.css')
+print_block = dev_print_block[dev_print_block.index('@media print {'):]
+print('[PRINT] developjik.dev @media print block lines %d — print-color-adjust %s · prefers-color-scheme/dark 재정의 %s'
+      % (len(print_block.splitlines()), 'print-color-adjust' in print_block, '--ink' in print_block))
+contrast_print = hex_contrast('#ededea', '#ffffff')
+print('[PRINT] developjik.dev 다크 기본(--ink #ededea) on 흰 종이 #ffffff = %.2f:1' % contrast_print)
+print('[PRINT] spec-studio export print — %s'
+      % loc('spec-studio/packages/core/src/outputs/html.ts', '@media print{body{background:#fff}.sheet{border:0;padding:0;max-width:none}.table-block{break-inside:avoid}@page{margin:14mm}}'))
+print('[PRINT] spec-studio rich-block break-inside — %s'
+      % loc('spec-studio/packages/core/src/outputs/rich-block.ts', '.rich-code,.doc-block figure,.rich-table tr{break-inside:avoid}'))
+print('[PRINT] developjik.dev print에 break-inside 없음: %s' % ('break-inside' not in print_block))
+
+check('R01 @media print only 2 sites (developjik.dev + spec-studio export)', len(PRINT_SITES) == 2)
+check('R02 developjik.dev print block does not redefine dark tokens or print-color-adjust',
+      '--ink' not in print_block and 'print-color-adjust' not in print_block and 'break-inside' not in print_block)
+check('R03 developjik.dev default theme is dark (html data-theme + script fallback)',
+      '<html lang="ko" data-theme="dark">' in read('developjik.dev/src/layouts/BaseLayout.astro')
+      and "theme = 'dark';" in read('developjik.dev/src/components/BaseHead.astro'))
+check('R04 dark ink #ededea on white = %.2f:1 < 1.5' % contrast_print, contrast_print < 1.5)
+check('R05 print-color-adjust 0 across prod web', PCA == 0)
+
+# ---------------------------------------------------------------------------
+# 9) 스크롤·레이아웃 위생
+# ---------------------------------------------------------------------------
+SCROLL_RX = {
+    'scrollbar-gutter': r'scrollbar-gutter',
+    'scrollbar-width': r'scrollbar-width',
+    'scrollbar-color': r'scrollbar-color',
+    '::-webkit-scrollbar': r'::-webkit-scrollbar',
+    'overscroll-behavior': r'overscroll-behavior',
+    'scroll-behavior': r'scroll-behavior',
+}
+for k, rx in SCROLL_RX.items():
+    hits = [(s, len(re.findall(rx, read(s)))) for s in SCAN_POOL if re.search(rx, read(s))]
+    print('[SCROLL] %-22s %3d / %2d files / %d repos — %s'
+          % (k, sum(n for _, n in hits), len(hits), len({s.split('/')[0] for s, _ in hits}),
+             ', '.join('%s×%d' % (s.split('/')[0], n) for s, n in hits) or '0'))
+print('[SCROLL] scrollbar-gutter: stable — %s' % loc('developjik.dev/src/styles/global.css', 'scrollbar-gutter: stable;'))
+print('[SCROLL] scroll-behavior: smooth + reduced-motion auto — %s · %s'
+      % (loc('developjik.dev/src/styles/global.css', 'scroll-behavior: smooth;'), loc('developjik.dev/src/styles/global.css', 'scroll-behavior: auto;')))
+
+# ---------------------------------------------------------------------------
+# 10) 판정 — 신규 후보 (T01~T10)
+# ---------------------------------------------------------------------------
+cand = []
+
+# T01 (P2) developjik.dev 인쇄 — 기본 다크 테마에서 글·코드가 흰 종이 위에 안 보인다
+t01 = check('T01 developjik.dev default-dark print leaves --ink/shiki-dark text on white',
+            '<html lang="ko" data-theme="dark">' in read('developjik.dev/src/layouts/BaseLayout.astro')
+            and '--ink' not in print_block and 'print-color-adjust' not in print_block
+            and hex_contrast('#ededea', '#ffffff') < 1.5)
+print('[C] T01 P2 developjik.dev 인쇄 — 기본 테마 dark에서 @media print는 body 색만 바꿈; .prose color:var(--ink) #ededea(흰 종이 대비 %.2f:1) · shiki 다크 토큰 !important + 배경 !important(print-color-adjust 0 → 배경 제거) · break-inside 없음 — %s · %s · %s'
+      % (contrast_print, dev_print_ev[0], dev_print_ev[6], dev_print_ev[10]))
+cand.append(('T01', 'P2', t01))
+
+# T02 (P2) agent-lounge FOUC — useEffect 뒤 .dark, head 가드 없음, CSS 기본 라이트, CSP가 인라인 차단
+t02 = check('T02 agent-lounge no-flash guard missing: .dark only in useEffect, no head script, CSP self',
+            'apply(theme);' in read('agent-lounge/web/src/hooks/useTheme.ts')
+            and line_of('agent-lounge/web/src/hooks/useTheme.ts', 'apply(theme);') > line_of('agent-lounge/web/src/hooks/useTheme.ts', 'useEffect(() => {')
+            and not al_has_inline_script
+            and 'color-scheme: light;' in read('agent-lounge/web/src/index.css')
+            and 'prefers-color-scheme' not in read('agent-lounge/web/src/index.css')
+            and "script-src 'self'" in read('agent-lounge/core/http.ts'))
+print('[C] T02 P2 agent-lounge FOUC — useTheme.ts:%d useEffect에서 .dark 토글(:%d) · web/index.html 인라인 스크립트 0 · index.css:%d 기본 light·prefers-color-scheme 없음 · CSP %s가 인라인 차단 → 시스템 다크(기본값 system) 로드마다 라이트 섬광'
+      % (line_of('agent-lounge/web/src/hooks/useTheme.ts', 'useEffect(() => {'),
+         line_of('agent-lounge/web/src/hooks/useTheme.ts', 'document.documentElement.classList.toggle("dark", dark);'),
+         line_of('agent-lounge/web/src/index.css', 'color-scheme: light;'), csp_line))
+cand.append(('T02', 'P2', t02))
+
+# T03 (P3) confluence-export-desktop 마운트 시 ced-theme을 "system"으로 덮어쓰고 시스템 테마로 토글
+t03_ev = [
+    loc('confluence-export-desktop/ui/src/store.tsx', 'const theme = snapshot?.settings.theme ?? "system";'),
+    loc('confluence-export-desktop/ui/src/store.tsx', 'localStorage.setItem("ced-theme", JSON.stringify(theme));'),
+    loc('confluence-export-desktop/ui/src/store.tsx', 'document.documentElement.classList.toggle("dark", dark);'),
+    loc('confluence-export-desktop/ui/src/store.tsx', 'const [snapshot, setSnapshot] = useState<StateSnapshot | null>(null);'),
+    loc('confluence-export-desktop/ui/src/store.tsx', 'const next = await api.getState();'),
+]
+store_t = read('confluence-export-desktop/ui/src/store.tsx')
+t03 = check('T03 ced theme effect runs with snapshot null and overwrites ced-theme with system',
+            'snapshot?.settings.theme ?? "system"' in store_t
+            and 'useState<StateSnapshot | null>(null)' in store_t
+            and 'const theme = snapshot?.settings.theme ?? "system";' in store_t
+            and '[snapshot?.settings.theme]' in store_t)
+print('[C] T03 P3 confluence-export-desktop — store.tsx:%d snapshot null이면 theme="system", :%d에서 ced-theme을 "system"으로 덮어쓰고 :%d에서 시스템 테마로 토글 → 저장값이 OS와 다르면 실행마다 반대 테마로 깜빡이고 getState 실패 시 no-flash 캐시가 "system"으로 남는다'
+      % (line_of('confluence-export-desktop/ui/src/store.tsx', 'const theme = snapshot?.settings.theme ?? "system";'),
+         line_of('confluence-export-desktop/ui/src/store.tsx', 'localStorage.setItem("ced-theme", JSON.stringify(theme));'),
+         line_of('confluence-export-desktop/ui/src/store.tsx', 'document.documentElement.classList.toggle("dark", dark);')))
+cand.append(('T03', 'P3', t03))
+
+# T04 (P3) agent-lounge system 선택지 없음
+sv = read('agent-lounge/web/src/components/SettingsView.tsx')
+t04 = check('T04 agent-lounge SettingsView has no system option though Theme type includes system',
+            'onTheme("light")' in sv and 'onTheme("dark")' in sv and 'onTheme("system")' not in sv
+            and 'export type Theme = "light" | "dark" | "system";' in read('agent-lounge/web/src/hooks/useTheme.ts'))
+print('[C] T04 P3 agent-lounge SettingsView 테마 버튼은 라이트/다크 2개뿐(%s · %s) — Theme 타입·기본값은 system인데 한 번 누르면 시스템 추종으로 되돌릴 UI가 없다'
+      % (loc('agent-lounge/web/src/components/SettingsView.tsx', 'onClick={() => onTheme("light")}'),
+         loc('agent-lounge/web/src/components/SettingsView.tsx', 'onClick={() => onTheme("dark")}')))
+cand.append(('T04', 'P3', t04))
+
+# T05 (P3) damon-agent-core body 끝 초기화 + 동기 외부 스크립트 3개 + body transition .2s
+ui_t = read('damon-agent-core/src/ui.html')
+damon_init_line = line_of('damon-agent-core/src/ui.html', 'const t = localStorage.getItem("damon_theme");')
+damon_script_line = max(i for i, l in enumerate(lines_of('damon-agent-core/src/ui.html'), 1) if l.strip() == '<script>' and i < damon_init_line)
+t05 = check('T05 damon theme init after 3 blocking scripts with body transition',
+            len(ext_scripts) == 3
+            and damon_init_line > line_of('damon-agent-core/src/ui.html', '<script src="stream-reveal.js"></script>')
+            and 'transition: background .2s, color .2s;' in ui_t)
+print('[C] T05 P3 damon-agent-core — 테마 초기화 ui.html:%d가 body 끝 인라인(<script> %d, 동기 외부 스크립트 3개 %s 뒤)에 있고 body에 transition .2s(:%d) → 라이트 저장 사용자는 다크 기본으로 먼저 그려진 뒤 전환된다'
+      % (damon_init_line, damon_script_line, ', '.join(ext_scripts),
+         line_of('damon-agent-core/src/ui.html', 'transition: background .2s, color .2s;')))
+cand.append(('T05', 'P3', t05))
+
+# T06 (P3) 다크 표면 4리포 color-scheme 없음
+t06 = check('T06 four dark UI repos have no color-scheme (CSS or meta)',
+            DARK_NO_CS == ['assignment-map', 'ballroom', 'confluence-export-desktop', 'skelekit'])
+print('[C] T06 P3 다크 고정 표면 4리포 color-scheme 없음 — assignment-map(%s, --bg #0B0E14) · ballroom(%s, #0c0e12) · skelekit(%s, #0d1117) · confluence-export-desktop(%s, .dark 클래스만) → 네이티브 select·input·스크롤바·선택 하이라이트가 라이트로 남는다'
+      % (dark_no_cs_ev[0], dark_no_cs_ev[1], dark_no_cs_ev[2], dark_no_cs_ev[3]))
+cand.append(('T06', 'P3', t06))
+
+# T07 (P3) developjik.dev theme-color media ≠ data-theme
+t07_ev = [
+    loc('developjik.dev/src/components/BaseHead.astro', '<meta name="theme-color" content="#0e0e0e" media="(prefers-color-scheme: dark)" />'),
+    loc('developjik.dev/src/components/BaseHead.astro', '<meta name="theme-color" content="#f7f6f2" media="(prefers-color-scheme: light)" />'),
+    loc('developjik.dev/src/components/BaseHead.astro', "theme = 'dark';"),
+]
+dev_all = ''.join(read(s) for s in ('developjik.dev/src/components/BaseHead.astro', 'developjik.dev/src/layouts/BaseLayout.astro', 'developjik.dev/src/components/Header.astro'))
+t07 = check('T07 developjik.dev theme-color follows prefers-color-scheme only, no JS sync to data-theme',
+            'name="theme-color"' in read('developjik.dev/src/components/BaseHead.astro')
+            and 'name="theme-color"' not in read('developjik.dev/src/layouts/BaseLayout.astro')
+            and 'name="theme-color"' not in read('developjik.dev/src/components/Header.astro')
+            and "theme = 'dark';" in read('developjik.dev/src/components/BaseHead.astro'))
+print('[C] T07 P3 developjik.dev theme-color — %s·%s가 prefers-color-scheme만 따르고 data-theme를 읽는 JS 동기 0; 기본 테마가 dark(:%s)라 라이트 OS 방문자는 다크 화면에 밝은 #f7f6f2, 수동 토글도 무시된다'
+      % (t07_ev[0], t07_ev[1], t07_ev[2]))
+cand.append(('T07', 'P3', t07))
+
+# T08 (P3) damon-agent-core theme-color·manifest 고정 #0a0c10
+t08_ev = [
+    loc('damon-agent-core/src/ui.html', 'meta.content = "#0a0c10";'),
+    loc('damon-agent-core/src/ui.html', '--bg: #f4f6f9;'),
+    loc('damon-agent-core/src/ui.rs', '"theme_color": "#0a0c10",'),
+]
+t08 = check('T08 damon theme-color fixed dark while light theme --bg is #f4f6f9',
+            'meta.content = "#0a0c10";' in ui_t and '--bg: #f4f6f9;' in ui_t
+            and '"theme_color": "#0a0c10"' in read('damon-agent-core/src/ui.rs'))
+print('[C] T08 P3 damon-agent-core theme-color — ui.html:%d가 고정 #0a0c10, manifest ui.rs:%d도 #0a0c10인데 라이트 테마 --bg는 #f4f6f9(:%d) → 라이트 테마에서 브라우저 UI만 다크'
+      % (line_of('damon-agent-core/src/ui.html', 'meta.content = "#0a0c10";'), line_of('damon-agent-core/src/ui.rs', '"theme_color": "#0a0c10",'),
+         line_of('damon-agent-core/src/ui.html', '--bg: #f4f6f9;')))
+cand.append(('T08', 'P3', t08))
+
+# T09 (P3) ksponco theme-color·manifest 3중 불일치
+t09_ev = [
+    loc('ksponco-goldentime/index.html', '<meta name="theme-color" content="#101725" />'),
+    loc('ksponco-goldentime/public/manifest.webmanifest', '"theme_color": "#1a56db"'),
+    loc('ksponco-goldentime/public/manifest.webmanifest', '"background_color": "#f7f8fa"'),
+    loc('ksponco-goldentime/src/index.css', '--bg: #f5f4f1;'),
+    loc('ksponco-goldentime/src/index.css', '--ink: #101725;'),
+]
+ks_all = ''.join(read(s) for s in SCAN_POOL if s.startswith('ksponco-goldentime/'))
+t09 = check('T09 ksponco theme-color mismatch: meta #101725 vs manifest #1a56db vs bg #f5f4f1, #1a56db unused',
+            '1a56db' not in ks_all.replace('"theme_color": "#1a56db"', '')
+            and '#f7f8fa' not in read('ksponco-goldentime/src/index.css')
+            and '<meta name="theme-color" content="#101725" />' in read('ksponco-goldentime/index.html'))
+print('[C] T09 P3 ksponco-goldentime theme-color — meta #101725(= --ink, %s) · manifest theme_color #1a56db·background_color #f7f8fa(%s·%s) · 실제 배경 --bg #f5f4f1(%s) → 3중 불일치, #1a56db는 코드 어디에도 쓰이지 않는다'
+      % (t09_ev[4], t09_ev[1], t09_ev[2], t09_ev[3]))
+cand.append(('T09', 'P3', t09))
+
+# T10 (P3) developjik.dev 테마 기본값 폴백 드리프트 — 주석 "라이트(종이) 기본" vs 코드 기본 dark, localStorage 차단 시 light
+bh = read('developjik.dev/src/components/BaseHead.astro')
+t10_ev = [
+    loc('developjik.dev/src/components/BaseHead.astro', '<!-- theme (no-flash, runs before paint) — 라이트(종이) 기본 -->'),
+    loc('developjik.dev/src/components/BaseHead.astro', "var theme = 'light';"),
+    loc('developjik.dev/src/components/BaseHead.astro', "theme = 'dark';"),
+    loc('developjik.dev/src/components/BaseHead.astro', 'document.documentElement.dataset.theme = theme;'),
+]
+bh_lines = lines_of('developjik.dev/src/components/BaseHead.astro')
+try_start = next(i for i, l in enumerate(bh_lines) if l.strip() == 'try {')
+set_line = next(i for i, l in enumerate(bh_lines) if 'document.documentElement.dataset.theme = theme;' in l)
+dark_line = line_of('developjik.dev/src/components/BaseHead.astro', "theme = 'dark';") - 1
+in_try = try_start < dark_line < set_line
+t10 = check('T10 dev default-theme comment drift & localStorage-throw fallback light',
+            '라이트(종이) 기본' in bh and "var theme = 'light';" in bh and "theme = 'dark';" in bh
+            and in_try and 'catch (e) {}' in bh)
+print('[C] T10 P3 developjik.dev 기본값 드리프트 — 주석은 "라이트(종이) 기본"(%s)인데 코드 기본은 dark(%s) · localStorage가 던지면 try 밖 %s로 var theme=\'light\'(%s)가 적용돼 차단 환경에서만 기본이 라이트'
+      % (t10_ev[0], t10_ev[2], t10_ev[3], t10_ev[1]))
+cand.append(('T10', 'P3', t10))
+
+print('[VERDICT] 신규 후보 %d — P1 0 · P2 %d · P3 %d'
+      % (len(cand), sum(1 for c in cand if c[1] == 'P2'), sum(1 for c in cand if c[1] == 'P3')))
+
+# ---------------------------------------------------------------------------
+# 11) 기보고(중복) — EP 52·59·74·82·84·94·104에서 이미 보고
+# ---------------------------------------------------------------------------
+print('[DUP] 기보고 중복:')
+print('[DUP] 1. EP104 §11 — prefers-color-scheme 다크 7리포(' + loc('spec-studio/apps/web/src/styles.css', '@media (prefers-color-scheme: dark) {') + ' 등) · color-scheme 13리포 · data-theme 2리포 · @media print 2곳 · forced-colors 0·prefers-contrast 0')
+print('[DUP] 2. EP52 — 다크모드·테마 장치 7리포(data-theme 2) ' + loc('damon-agent-core/src/ui.html', '[data-theme="light"] {') + ' · scrollbar 관련 71회/8리포')
+print('[DUP] 3. EP82 — color-scheme 22회/11리포 · prefers-color-scheme 9회/6리포 · prefers-reduced-motion 17회/8리포')
+print('[DUP] 4. EP94 — prefers-reduced-motion @media 10블록/8리포 + JS 7/3리포 ' + loc('developjik.dev/src/styles/global.css', '@media (prefers-reduced-motion: reduce) {') + ' · overscroll-behavior 4/3리포 ' + loc('agent-lounge/web/src/index.css', 'overscroll-behavior: contain;'))
+print('[DUP] 5. EP84 — theme-color 6문서/4리포(+Astro media 2 + damon JS 주입) · color-scheme meta 6문서 ' + loc('developjik.dev/src/components/BaseHead.astro', '<meta name="theme-color" content="#0e0e0e" media="(prefers-color-scheme: dark)" />'))
+print('[DUP] 6. EP59·74 — localStorage 테마 키 4개(theme·acr_theme·ced-theme·damon_theme)와 try 밖 호출 집계 ' + loc('agent-lounge/web/src/hooks/useTheme.ts', 'const KEY = "acr_theme";') + ' ' + loc('confluence-export-desktop/ui/index.html', 'var raw = localStorage.getItem("ced-theme") || \'"system"\';'))
+
+# ---------------------------------------------------------------------------
+# 12) 정당 — 좋은 패턴
+# ---------------------------------------------------------------------------
+print('[OK] 정당 패턴:')
+print('[OK]   - developjik.dev: head is:inline no-flash 스크립트(data-theme 설정) + ?theme= 쿼리·localStorage + ClientRouter 네비게이션마다 버튼 단위 가드(btn.dataset.themeInit) + Giscus 테마 동기 + scrollbar-gutter: stable')
+print('[OK]   - confluence-export-desktop: head 인라인 스크립트가 try 안 JSON.parse(ced-theme) → system/light/dark 3값을 paint 전에 .dark로 반영 + matchMedia change 리스너 정리')
+print('[OK]   - agent-lounge: useTheme 읽기·쓰기 try/catch(저장소 막히면 system) + system일 때만 matchMedia 리스너 등록·정리 + theme-color meta JS 동기(#0e0f12 = 다크 캔버스) + manifest background #f5f6f7 = 라이트 캔버스 + 초대 페이지는 prefers-color-scheme CSS')
+print('[OK]   - damon-agent-core: :root color-scheme dark + [data-theme=light] color-scheme light — 네이티브 컨트롤·스크롤바가 테마를 따라간다')
+print('[OK]   - damon-chat-desk: meta color-scheme dark + meta theme-color #0a0a0b + manifest theme/background #0a0a0b = CSS --bg 한 값으로 일치')
+print('[OK]   - spec-studio: CSS-only prefers-color-scheme(섬광 원천 차단) + 다크 블록에서 color-scheme: dark + 내보내기 HTML @media print(@page 14mm·break-inside: avoid·body 배경 #fff)')
+print('[OK]   - cairn·notify-action-hub·agent-eye·livesay·streamscope·confluence-studio·damon sites·plugin-tools·agent-ball: CSS-only 또는 고정 테마에 color-scheme을 선언')
+print('[OK]   - damon sites: meta theme-color #070b13 = --bg #070b13 + meta color-scheme dark + CSS color-scheme dark')
+print('[OK]   - assignment-map: head <style>html{background:#0B0E14;color:#C9D4E3}</style>로 첫 페인트 배경 가드(테마는 고정 다크)')
+
+# ---------------------------------------------------------------------------
+# 13) 오탐/제외
+# ---------------------------------------------------------------------------
+print('[FP] 오탐/제외:')
+print('[FP]   - damon-agent-core/src/hljs.min.js의 forced-colors 1회 — highlight.js 미디어 기능 이름 목록 문자열(사용 0), 벤더 번들')
+print('[FP]   - developjik/README.md의 <source media="(prefers-color-scheme: dark)"> — GitHub 프로필 README 이미지, UI 아님')
+print('[FP]   - agent-lounge/public/index.html·public/app/index.html — web/index.html의 빌드 사본(메타 3파일 → 원본 문서 1개)')
+print('[FP]   - @pagefind/*(pnpm-lock) — @page 정규식 오탐, CSS @page 아님')
+print('[FP]   - agent-ui-guard demo·proofshot demo·streamscope demo의 color-scheme — 데모 디렉터리(분류 demo)로 제외')
+print('[FP]   - Classy 레거시 페이지 3장 — color-scheme 0이지만 아카이브(고정 라이트 #1abc9c 버튼), 판정 대상 아님')
+print('[FP]   - theme라는 단어가 들어간 일반 식별자(테마 색·주제 등) — 테마 장치로 세지 않음')
+
+# ---------------------------------------------------------------------------
+# 14) 집계·검증
+# ---------------------------------------------------------------------------
+ev_ok = sum(1 for _, _, ok in EVIDENCE if ok)
+ev_all = len(EVIDENCE)
+ch_ok = sum(1 for _, ok in CHECKS if ok)
+print('[TOTAL] [EVIDENCE] %d/%d · [CHECK] %d/%d' % (ev_ok, ev_all, ch_ok, len(CHECKS)))
+for label, ok in CHECKS:
+    print('[CHECK] %s — %s' % ('PASS' if ok else 'FAIL', label))
+if ev_ok != ev_all or ch_ok != len(CHECKS):
+    print('[ERROR] evidence/check failure')
+    sys.exit(3)
+print('[TOTAL] files %d · prod web %d · theme files %d/%d repos · mech rows %d · toggle UIs %d · keys %d · @media print %d · evidence %d · checks %d'
+      % (len(FILES), len(PROD_WEB), len(THEME_FILES), len(THEME_REPOS), len(THEME_MECH), len(TOGGLES), len(KEYS), len(PRINT_SITES), ev_all, len(CHECKS)))
+print('[TOTAL] candidate tags: %s' % ', '.join(CANDIDATE_TAGS))
+digest = hashlib.sha256()
+for k in sorted(CAT):
+    digest.update(('%s=%d;' % (k, CAT[k])).encode())
+digest.update(str(len(THEME_FILES)).encode())
+digest.update(str(len(THEME_MECH)).encode())
+digest.update(str(len(CS_CSS)).encode())
+digest.update(str(len(THEME_COLOR_METAS)).encode())
+digest.update(str(len(PRINT_SITES)).encode())
+digest.update(str(len(cand)).encode())
+print('[TOTAL] digest %s' % digest.hexdigest())
+```
+## 3. 테마 장치 지도 — 20행, 수동 토글 4 · OS 자동 5 · 고정 다크 8 · 고정 라이트 3
+
+테마 표면 18리포를 장치별로 나누면 **수동 토글 4리포 · OS 자동 4리포(+`agent-lounge` 초대 페이지 1행) · 고정 다크 7리포(+`damon` sites 1행) · 고정 라이트 3리포**로, 손 확정 인벤토리는 **20행**입니다.
+
+| ID | 리포 | 방식 | 토글 UI | 저장 키 · 값 | 기본 | `color-scheme` | FOUC 가드 | `theme-color` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| M01 | `developjik.dev` | 수동 `data-theme` + CSS 변수 | Header 버튼 1 | `theme` (light\|dark) · `?theme=` 쿼리 | **dark**(reset v3) | CSS light/dark | head `is:inline`(paint 전) | meta 2개 · `prefers-color-scheme` media |
+| M02 | `damon-agent-core` | 수동 `[data-theme="light"]` 오버라이드 | `#themeBtn` 버튼 1 | `damon_theme` (light\|dark) | dark | CSS dark/light | body 끝 인라인 + 외부 스크립트 3 + `transition .2s` | JS 주입 고정 `#0a0c10` |
+| M03 | `agent-lounge` | 수동 `.dark` 클래스 + system | SettingsView 버튼 2 | `acr_theme` (light\|dark\|system) | **system** | CSS + meta light dark | 없음(React `useEffect`) | meta + JS 동기 + manifest |
+| M04 | `confluence-export-desktop` | 수동 `.dark` 클래스 + system | SettingsScreen select 3값 | `ced-theme` (JSON) | **system** | **없음 ✗** | head 인라인(`JSON.parse`, try 안) | 없음 |
+| M05 | `spec-studio` | OS 자동(CSS media) | — | — | OS | CSS light/dark | CSS-only | 없음 |
+| M06 | `cairn` | OS 자동(CSS media) | — | — | OS | CSS light dark | CSS-only | 없음 |
+| M07 | `agent-eye` | OS 자동(리포트 템플릿) | — | — | OS | CSS light dark | CSS-only | 없음 |
+| M08 | `notify-action-hub` | OS 자동(사이트) | — | — | OS | CSS light dark | CSS-only | 없음 |
+| M09 | `agent-lounge` 초대 페이지 | OS 자동(join-assets CSS) | — | — | OS | CSS light/dark | CSS-only | 없음 |
+| M10 | `damon-chat-desk` | 고정 다크 | — | — | dark | meta dark | — | meta·manifest `#0a0a0b` = `--bg` ✓ |
+| M11 | `confluence-studio` | 고정 다크(+docs 랜딩) | — | — | dark | CSS dark | — | 없음 |
+| M12 | `streamscope` | 고정 다크(패널) · 데모는 라이트 | — | — | dark | CSS dark | — | 없음 |
+| M13 | `damon-agent-core` sites 랜딩 | 고정 다크 | — | — | dark | meta + CSS dark | — | meta `#070b13` = `--bg` ✓ |
+| M14 | `livesay` | 고정 다크(리포트 템플릿) | — | — | dark | CSS dark | — | 없음 |
+| M15 | `plugin-tools` | 고정 라이트(HTML 렌더러) | — | — | light | CSS light | — | 없음 |
+| M16 | `agent-ball` | 고정 라이트 | — | — | light | meta light | — | 없음 |
+| M17 | `ksponco-goldentime` | 고정 라이트 | — | — | light | **없음 ✗** | — | meta `#101725` · manifest `#1a56db` ✗ |
+| M18 | `assignment-map` | 고정 다크 | — | — | dark | **없음 ✗** | head `<style>html{background:#0B0E14}` | 없음 |
+| M19 | `ballroom` | 고정 다크 | — | — | dark | **없음 ✗** | — | 없음 |
+| M20 | `skelekit` | 고정 다크(oppboard·grave-dash·template) | — | — | dark | **없음 ✗** | — | 없음 |
+
+- **수동 토글 4리포는 두 계열입니다** — `data-theme` 속성(`developjik.dev` `BaseLayout.astro:35`, `damon-agent-core` `ui.html:25`)과 `.dark` 클래스(`agent-lounge` `index.css:64`, `confluence-export-desktop` `global.css:24`). `developjik.dev`는 `@custom-variant dark (&:where([data-theme="dark"], …))`(`global.css:10`), `agent-lounge`는 `@custom-variant dark (&:where(.dark, .dark *))`(`index.css:4`)로 Tailwind v4 `dark:` 변형을 같은 속성/클래스에 묶었고, `confluence-export-desktop`도 같은 변형을 씁니다(`global.css:5`).
+- **`developjik.dev`는 기본이 다크입니다.** `<html lang="ko" data-theme="dark">`(`BaseLayout.astro:35`)에 head 스크립트의 fallback도 `theme = 'dark'`(`BaseHead.astro:60`, 주석 "reset v3: 프리시전 다크가 기본 테마")입니다. 반면 바로 위 주석은 "라이트(종이) 기본"(`BaseHead.astro:45`)이라 코드와 어긋납니다(T10). `damon-agent-core`도 `:root { color-scheme: dark }`(`ui.html:9`)가 기본이고 `[data-theme="light"]`가 오버라이드입니다(`:25-26`).
+- **OS 자동 5행은 모두 CSS 한 블록입니다** — `spec-studio/apps/web/src/styles.css:22` · `cairn/crates/cairn-server/web/styles.css:29` · `agent-eye/src/report/html.ts:14` · `notify-action-hub/site/assets/style.css:20` · `agent-lounge/public/join-assets/style.css:16`. JS가 필요 없어 첫 페인트부터 OS 설정을 따릅니다.
+- **`color-scheme`이 빠진 행은 5행입니다** — 수동 토글 M04(`confluence-export-desktop`), 고정 라이트 M17(`ksponco-goldentime`), 고정 다크 M18·M19·M20(`assignment-map`·`ballroom`·`skelekit`). 이 중 M04·M18·M19·M20은 다크 표면이라 `color-scheme` 부재가 네이티브 컨트롤에 바로 보입니다(T06). `damon-chat-desk`는 CSS 대신 `<meta name="color-scheme" content="dark">`(`index.html:6`)로, `confluence-studio`·`streamscope`·`damon` sites·`livesay`는 CSS `color-scheme: dark`(`styles.css:4`·`panel.ts:147`·`main.css:21`·`report.ts:142`)로 채웠습니다.
+
+## 4. 수동 토글과 저장 키 — 토글 UI 4 · 키 4 · `system`은 2리포
+
+| 리포 | 토글 UI | 근거 | 값 | 비고 |
+| --- | --- | --- | --- | --- |
+| `developjik.dev` | 버튼 1 | `Header.astro:40` `data-theme-toggle` · `BaseLayout.astro:64-75` | light ↔ dark | `aria-label="테마 전환"` · 현재 `dataset.theme`의 반대로 토글 |
+| `damon-agent-core` | 버튼 1 | `ui.html:1185` `#themeBtn` · `:1431-1439` | light ↔ dark | `[data-theme="light"]` 속성을 붙였다 뗐다 |
+| `agent-lounge` | **버튼 2** | `SettingsView.tsx:43-50` | light · dark만 | 타입·기본값은 `light\|dark\|system`(`useTheme.ts:3`)인데 `system` 버튼이 없음(T04) |
+| `confluence-export-desktop` | select 1 | `SettingsScreen.tsx:46-50` | system · light · dark | 선택값을 `settings.theme`에 저장(`store.tsx:121`) |
+
+- **저장 키는 리포마다 하나, 네 가지입니다** — `theme`(`developjik.dev`, `localStorage` 호출 3사이트: `BaseHead.astro:53`·`:55`, `BaseLayout.astro:72`), `damon_theme`(`damon-agent-core`, 3사이트: `ui.html:1428` getItem · `:1435`·`:1438` setItem), `acr_theme`(`agent-lounge`, 2사이트: `useTheme.ts:9`·`:44`), `ced-theme`(`confluence-export-desktop`, 2사이트: `ui/index.html:11`·`store.tsx:123`). 합 **10사이트/5파일**입니다. 키 이름·값 규칙은 네 리포가 전부 다르고(문자열 vs JSON 문자열), 키 자체는 EP 59·74에서 이미 인벤토리로 보고됐습니다(기보고 6).
+- **`system`을 UI에서 고를 수 있는 곳은 `confluence-export-desktop`뿐입니다.** `agent-lounge`는 `Theme` 타입과 `readTheme()`의 기본 반환값이 `"system"`(`useTheme.ts:10-14`)이고 `apply()`가 `system`일 때 `prefersDark()`를 읽는데(`:22`), 설정 화면은 `onTheme("light")`·`onTheme("dark")` 두 버튼뿐입니다(`SettingsView.tsx:44`·`:47`). 한 번 누르면 `localStorage`를 지우기 전까지 `system`으로 되돌릴 수 없고, `system` 상태에서 OS가 다크면 `aria-pressed={dark}`라 "다크" 버튼이 눌린 것으로 보입니다.
+- **`developjik.dev`의 `?theme=` 쿼리는 방문자 저장값을 바꿉니다** — `?theme=light|dark`로 들어오면 `localStorage.setItem('theme', qp)`(`BaseHead.astro:50-53`)로 영구 저장합니다. 의도된 빠른 전환 장치로 보이지만, 링크를 받은 사람의 이전 선택을 덮어씁니다. 토글 버튼은 `btn.dataset.themeInit === '1'`로 ClientRouter 네비게이션마다 새 DOM에만 한 번 붙입니다(`BaseLayout.astro:65-66`) — 정당 패턴(J01).
+- **theme-color는 토글을 따라오지 않습니다** — `developjik.dev`의 토글 핸들러(`BaseLayout.astro:68-73`)는 `dataset.theme`과 `localStorage`만 바꾸고 `meta[name="theme-color"]`는 건드리지 않습니다(T07). `agent-lounge`만 `apply()`에서 meta를 동기합니다(`useTheme.ts:24-25`).
+
+## 5. FOUC 방지 — head 인라인 2 · CSS-only 5 · 후적용 2 · 배경 가드 1
+
+| 방식 | 장치 | 리포 | 근거 |
+| --- | --- | --- | --- |
+| paint 전 head 인라인 | `<script is:inline>` / `<script>` | `developjik.dev` · `confluence-export-desktop` | `BaseHead.astro:46-66` · `ui/index.html:7-19` |
+| CSS-only | `@media (prefers-color-scheme: dark)` | `spec-studio` · `cairn` · `agent-eye` · `notify-action-hub` · `agent-lounge` 초대 | `styles.css:22` · `styles.css:29` · `html.ts:14` · `style.css:20` · `join-assets/style.css:16` |
+| JS 후적용 | React `useEffect` | `agent-lounge` | `useTheme.ts:31-32` `apply(theme)` → `:23` `.dark` 토글 |
+| JS 후적용 | body 끝 인라인 + `transition .2s` | `damon-agent-core` | `ui.html:1372-1374` 외부 스크립트 3 → `:1428` 초기화 · `:45` transition |
+| 첫 페인트 배경 가드 | 인라인 `<style>` | `assignment-map` | `web/index.html:25` `<style>html{background:#0B0E14;color:#C9D4E3}</style>` |
+
+- **`developjik.dev`의 head 스크립트는 try 안에서 쿼리→저장값→기본값 순으로 정하고 바로 `dataset.theme`을 씁니다**(`BaseHead.astro:47-65`). `localStorage`가 던지면 `try` 밖 `:64`에서 `var theme = 'light'`(`:48`)가 적용돼 기본값(`dark`)과 달라집니다(T10) — 차단 환경 한정의 작은 어긋남입니다.
+- **`confluence-export-desktop`의 head 스크립트는 저장값을 `JSON.parse`해 `system/light/dark` 3값을 paint 전에 `.dark` 클래스로 반영합니다**(`ui/index.html:11-16`). `try { … } catch (e) {}`(`:10-17`)라 손상된 JSON이어도 던지지 않고 라이트로 남습니다. 다만 본체의 `useEffect`가 마운트 직후 `snapshot?.settings.theme ?? "system"`으로 같은 `ced-theme`을 다시 쓰고 시스템 테마로 토글합니다(`store.tsx:120-130`, T03).
+- **FOUC 1순위는 `agent-lounge`입니다(T02, P2).** `web/index.html`에는 인라인 스크립트가 0개(`index.html:23`은 `<script type="module" src="/src/main.tsx">` 하나)이고, `index.css`의 `:root`는 `color-scheme: light; --acr-canvas: #f5f6f7`(`:35-36`), `.dark`가 `#0e0f12`(`:64-66`)입니다. `.dark` 클래스는 `useTheme`의 `useEffect`에서 `apply(theme)`가 `document.documentElement.classList.toggle("dark", dark)`를 부를 때(`useTheme.ts:23`·`:32`) 붙습니다. 기본값이 `system`(`:14`)이고 `prefersDark()`가 OS 다크면 `dark=true`(`:18`·`:22`)라, **시스템 다크 사용자는 앱이 마운트될 때까지 라이트 캔버스를 본 뒤 `.dark`로 바뀝니다.** 인라인 스크립트가 없는 이유는 추정이 아니라 코드에 있습니다 — 오너 UI 정적 응답의 CSP가 `script-src 'self'; style-src 'self'`(`agent-lounge/core/http.ts:86`)라 인라인 스크립트가 차단됩니다. 그래서 해법은 인라인이 아니라 ① CSS에 `@media (prefers-color-scheme: dark)` 기본값을 두거나(`join-assets/style.css:16`처럼) ② 같은 출처 동기 스크립트(`<script src="/theme.js">`)를 head에 두는 것입니다.
+- **`damon-agent-core`는 body 끝 초기화입니다(T05, P3).** 테마 초기화는 `<script>` 블록(`ui.html:1375` 시작) 안 `:1427-1430`에 있고, 그 앞에 동기 외부 스크립트 3개 — `relay-client.js`(`:1372`) · `hljs.js`(`:1373`) · `stream-reveal.js`(`:1374`) — 가 defer 없이 있어 파서가 여기서 멈춥니다. 그동안 body는 기본 `color-scheme: dark`와 `--bg #0a0c10`으로 그려질 수 있고, body에는 `transition: background .2s, color .2s`(`:45`)가 있어 라이트 저장 사용자는 다크→라이트로 **0.2초 전환**하며 켜집니다. 초기화 코드가 `localStorage.getItem("damon_theme")`(`:1428`)를 try 없이 부르는 점은 EP 59가 센 "마크업 인라인 try 밖"의 한 사례이기도 합니다(기보고).
+- **`assignment-map`은 테마 전환은 없지만 첫 페인트 배경을 CSS로 고정합니다** — `web/index.html:25`의 `<style>html{background:#0B0E14;color:#C9D4E3}</style>`가 외부 CSS(`styles.css`) 로드 전 흰 화면을 막습니다. `color-scheme`은 없습니다(T06).
+
+## 6. `color-scheme` — CSS 20선언/11리포 · meta 6파일/4리포 · 다크 4곳 누락
+
+CSS `color-scheme` 선언은 **20개 / 15파일 / 11리포**입니다 — 값은 `dark` 10 · `light` 7 · `light dark` 3.
+
+| 리포 | 선언 | 근거 |
+| --- | --- | --- |
+| `agent-lounge` | `light`(:35) · `dark`(:65), 초대 페이지 `light`(:7) · `dark`(:18) | `web/src/index.css` · `public/join-assets/style.css` |
+| `developjik.dev` | `light`(:47) · `dark`(:77) | `src/styles/global.css` |
+| `damon-agent-core` | `dark`(:9) · `light`(:26, `[data-theme="light"]`) | `src/ui.html` |
+| `spec-studio` | `light`(:2) · `dark`(:24, 미디어 블록 안) · 내보내기 `light`(:110) | `apps/web/src/styles.css` · `packages/core/src/outputs/html.ts` |
+| `agent-eye` | `light dark`(:13) | `src/report/html.ts` |
+| `cairn` | `light dark`(:2) | `crates/cairn-server/web/styles.css` |
+| `notify-action-hub` | `light dark`(:5) | `site/assets/style.css` |
+| `confluence-studio` | `dark`(:4, `:17` docs) | `src/styles.css` · `docs/index.html` |
+| `damon` sites | `dark`(:21) | `sites/assets/css/main.css` |
+| `streamscope` | `dark`(:147) | `src/ui/panel.ts` |
+| `livesay` · `plugin-tools` | `dark`(:142) · `light`(:252) | `src/report.ts` · `renderers/html.js` |
+
+- **meta `color-scheme`는 6파일 / 4리포** — `agent-lounge/web/index.html:6` `light dark`(+빌드 사본 2파일), `agent-ball/src/ui/index.html:6` `light`, `damon-agent-core/sites/index.html:9` `dark`, `damon-chat-desk/index.html:6` `dark`. `damon-chat-desk`는 CSS에 `color-scheme`이 없어 이 meta가 유일한 선언입니다.
+- **UI 14리포 중 `color-scheme`이 전혀 없는 곳은 5곳** — `assignment-map` · `ballroom` · `confluence-export-desktop` · `ksponco-goldentime` · `skelekit`. 이 중 앞 넷은 다크 표면입니다(T06, P3): `assignment-map` `--bg: #0B0E14`(`web/src/styles.css:2`), `ballroom` `--bg: #0c0e12`(`public/index.html:9`), `skelekit` `--bg: #0d1117`(`apps/oppboard/src/theme.css:4`, `grave-dash` `#0d0a1a` `:4`, `template` `#0f0f0f` `:4`), `confluence-export-desktop`는 `.dark` 클래스로 `--c-bg`를 `hsl(232 20% 7%)`(`ui/src/styles/global.css:25`)까지 내리지만 `color-scheme` 속성은 없습니다. `ksponco-goldentime`은 라이트 고정(`--bg #f5f4f1`)이라 브라우저 기본 라이트와 같아 실해가 없습니다.
+- **`color-scheme`은 색이 아니라 네이티브 UI의 테마다** — 이 속성이 없으면 다크 배경 위 `<select>` 드롭다운·체크박스·스크롤바·`::selection`이 라이트로 남습니다. `spec-studio`는 미디어 블록 안에서 `color-scheme: dark`까지 함께 바꿔(`styles.css:22-24`) OS 테마와 네이티브 UI를 맞추는 정석을 씁니다. `damon-agent-core`는 테마 오버라이드마다 `color-scheme`을 함께 바꿉니다(`ui.html:9`·`:26`, J05).
+- **반대로 `color-scheme`만 있고 메타 색이 없는 곳** — `spec-studio`·`cairn` 등 theme-color를 선언하지 않은 앱은 브라우저 UI 색을 지정하지 않습니다. 결함이라기보다 선택입니다.
+
+## 7. `prefers-*` 환경설정 — `prefers-color-scheme` 12/7리포, 나머지 `prefers-*` 0
+
+| 미디어 기능 | 사용 | 파일/리포 | 비고 |
+| --- | ---: | --- | --- |
+| `prefers-color-scheme` | **12** | 10파일 / **7리포** | CSS `@media` dark **5** · JS `matchMedia` **5** · meta media **2** — agent-eye · agent-lounge · cairn · confluence-export-desktop · developjik.dev · notify-action-hub · spec-studio |
+| `prefers-reduced-motion` | 20 | 14파일 / 8리포 | **EP 94 기보고 대조**: CSS `@media` 10블록/8리포 · JS `matchMedia` 7/3리포 |
+| `forced-colors` | **0** | — | hljs.min.js 문자열 1회를 벤더 제외(오탐 F01) |
+| `prefers-contrast` | **0** | — | — |
+| `prefers-reduced-transparency` | **0** | — | — |
+| `prefers-reduced-data` | **0** | — | — |
+| `inverted-colors` | **0** | — | — |
+
+- **`prefers-color-scheme`은 7리포에서 두 방식으로 갈립니다** — CSS `@media` 5블록(위 §5 표의 5곳)과 JS `matchMedia` 5호출(`agent-lounge` `useTheme.ts:18`·`:34`·`SettingsView.tsx:20`, `confluence-export-desktop` `ui/index.html:15`·`store.tsx:127`), 그리고 meta media 2개(`developjik.dev` `BaseHead.astro:67-68`). `developjik.dev`는 `prefers-color-scheme`을 **`theme-color` 메타에만** 쓰고 테마 결정에는 쓰지 않습니다(기본 dark 고정 + 수동 토글).
+- **`forced-colors`·`prefers-contrast`·`prefers-reduced-transparency`·`prefers-reduced-data`는 아직 전 30리포에 0입니다.** 윈도우 고대비 모드·macOS 투명도 줄이기·대비 증가 설정을 읽는 코드가 없습니다. EP 104가 `forced-colors 0`·`prefers-contrast 0`을 이미 보고했으므로(기보고 1) 새 결함으로 세지 않고, "다크 고정 표면 4곳에 `color-scheme`부터"를 우선순위로 둡니다.
+- **`prefers-reduced-motion`은 EP 94와 같은 값입니다** — 이번 스크립트 기준 CSS `@media (prefers-reduced-motion: reduce)` 10블록/8리포(`developjik.dev` `global.css:1174`, `damon-agent-core` `ui.html:1070` 등) · JS `matchMedia` 7호출/3리포. EP 94가 블록·호출 단위로 상세히 다뤘으므로 여기서는 대조용으로만 적습니다(기보고 4).
+- **`prefers-color-scheme`을 쓰는 5개 CSS 블록은 전부 `:root` 변수 오버라이드 한 벌입니다** — `spec-studio` `styles.css:22` · `cairn` `styles.css:29` · `notify-action-hub` `style.css:20` · `agent-lounge` `join-assets/style.css:16` · `agent-eye` `html.ts:14`. 미디어 안에서 `color-scheme`까지 바꾸는 곳은 `spec-studio`·`agent-lounge` 초대 페이지, `:root`에 `color-scheme: light dark`를 두는 곳은 `cairn`·`notify-action-hub`·`agent-eye`입니다.
+
+## 8. `theme-color`·매니페스트 색 — 일치 2 · 부분 1 · 불일치 3
+
+정적 `<meta name="theme-color">`는 **8메타 / 7파일 / 5리포**이고, `damon-agent-core/src/ui.html:5827-5829`가 HTTP(S)에서 JS로 1개를 더 주입합니다.
+
+| 리포 | 메타 (파일:줄) | 값 | 실제 배경 | 판정 |
+| --- | --- | --- | --- | --- |
+| `developjik.dev` | `BaseHead.astro:67` · `:68` | `#0e0e0e`(dark media) · `#f7f6f2`(light media) | `--bg` dark `#0e0e0e`(:78) · light `#f7f6f2`(:48) | 색값 일치 · **media가 OS만 따름 → 불일치**(T07) |
+| `agent-lounge` | `web/index.html:7`(+사본 2) → JS 동기 `useTheme.ts:25` | 초기 `#16181c` → dark `#0e0f12` · light `#16181c` | 캔버스 light `#f5f6f7`(:36) · dark `#0e0f12`(:66), rail `#16181c`(:55) | **부분** — dark 일치 · light는 캔버스가 아닌 rail 색 |
+| `damon-agent-core` | JS 주입 `ui.html:5828` | `#0a0c10` 고정 | dark `#0a0c10`(:10) · light `#f4f6f9`(:27) | dark 일치 · **light 불일치**(T08) |
+| `damon-chat-desk` | `index.html:7` | `#0a0a0b` | `--bg #0a0a0b`(`styles.css:5`) | **일치** |
+| `damon` sites | `sites/index.html:8` | `#070b13` | `--bg #070b13`(`main.css:4`) | **일치** |
+| `ksponco-goldentime` | `index.html:10` | `#101725`(= `--ink`, `index.css:5`) | `--bg #f5f4f1`(`index.css:9`) | **불일치**(T09) |
+
+| PWA 매니페스트 | `theme_color` | `background_color` | 실제 배경과 |
+| --- | --- | --- | --- |
+| `agent-lounge/public/manifest.webmanifest` | `#16181c`(:12) | `#f5f6f7`(:13) | bg = 라이트 캔버스 ✓ · theme = rail |
+| `damon-chat-desk/public/manifest.webmanifest` | `#0a0a0b`(:12) | `#0a0a0b`(:11) | `--bg`와 일치 ✓ |
+| `ksponco-goldentime/public/manifest.webmanifest` | **`#1a56db`**(:9) | `#f7f8fa`(:8) | `#1a56db`는 코드에 0회 · bg ≠ `#f5f4f1` ✗ |
+| `damon-agent-core/src/ui.rs:82-83`(인라인 JSON) | `#0a0c10` | `#0a0c10` | 다크 `--bg` ✓ · 라이트 테마 미반영 |
+
+- **`developjik.dev`는 "색값은 맞는데 시점이 틀린" 경우입니다(T07, P3).** 두 meta는 `media="(prefers-color-scheme: dark)"`·`light`로 OS 설정에만 반응합니다. 그런데 첫 방문 기본 테마는 OS와 무관하게 **dark**이고(`BaseHead.astro:60`), 사용자가 토글해도 meta를 바꾸는 코드가 없습니다(토글 핸들러 `BaseLayout.astro:68-73`, Giscus 동기 `Giscus.astro:30-31`·`:52-57`은 `data-theme`을 읽지만 theme-color는 안 읽음). 그래서 라이트 OS의 첫 방문자는 다크 배경 `#0e0e0e` 화면에 밝은 크롬 `#f7f6f2`를, 다크 OS에서 라이트로 토글한 사용자는 반대를 받습니다. 해법은 다른 리포처럼 `data-theme`을 읽어 meta content를 바꾸는 한 줄입니다.
+- **`damon-agent-core`는 `theme-color`가 어두운 값 하나로 고정입니다(T08, P3).** `meta.content = "#0a0c10"`(`ui.html:5828`)이고 manifest도 `#0a0c10`(`ui.rs:82-83`)인데, 라이트 테마의 `--bg`는 `#f4f6f9`(`ui.html:27`)입니다. 라이트 사용자는 밝은 화면에 다크 상태 표시줄을 받습니다.
+- **`ksponco-goldentime`은 세 값이 다 다릅니다(T09, P3).** meta `#101725`는 페이지의 글자색 `--ink`(`index.css:5`)이고, manifest `theme_color #1a56db`는 리포 어디에도 쓰이지 않는 파랑이며(스크립트 CHECK), `background_color #f7f8fa`는 `--bg #f5f4f1`과 다릅니다. 페이지 자체는 라이트 고정이고 헤더도 `rgba(245, 244, 241, 0.92)`(`index.css:93`)라 meta의 어두운 남색은 실제 상단과 무관합니다.
+- **일치하는 두 곳은 CSS 변수와 같은 리터럴을 씁니다** — `damon-chat-desk`는 `--bg: #0a0a0b`(`styles.css:5`)를 meta와 manifest에 그대로 썼고, `damon` sites는 `--bg: #070b13`(`main.css:4`)을 meta에 그대로 썼습니다(J06·J09).
+- **`agent-lounge`의 라이트 theme-color `#16181c`는 캔버스가 아니라 rail 색입니다** — 라이트 캔버스는 `#f5f6f7`(`index.css:36`)인데 meta/manifest의 라이트 값은 `--acr-rail: #16181c`(`:55`)입니다. 데스크톱 좌측 레일·상단 상태 표시줄을 rail 색에 맞춘 선택일 수 있어 결함이 아니라 "부분"으로 기록합니다.
+
+## 9. 인쇄 — `@media print` 2곳 · `print-color-adjust` 0 · 다크 기본 인쇄 대비 1.17:1
+
+`@media print`는 **2곳 / 2리포**입니다 — `developjik.dev/src/styles/global.css:1237`(11줄 블록)과 `spec-studio/packages/core/src/outputs/html.ts:165`(한 줄). `@page` 1(`html.ts:165`), `break-inside` 2파일(`outputs/html.ts:165`·`outputs/rich-block.ts:20`), `print-color-adjust` **0**입니다. 앱 14리포 중 인쇄 규칙을 가진 앱은 블로그(`developjik.dev`) 하나이고, `spec-studio`는 앱 UI가 아니라 **내보내기 문서 템플릿**에 인쇄 규칙을 둡니다.
+
+**`developjik.dev` 인쇄 블록은 11줄 전체가 이렇습니다**(`global.css:1237-1247`):
+
+```css
+@media print {
+  .site-header,
+  .site-footer,
+  .no-print {
+    display: none !important;
+  }
+  body {
+    color: #000;
+    background: #fff;
+  }
+}
+```
+
+- **문제 1 — CSS 변수를 되돌리지 않습니다.** 기본 테마는 dark(`BaseLayout.astro:35`), `--ink`는 `#ededea`(`global.css:83`)입니다. `.prose`는 `color: var(--ink)`(`:486-487`)이고 `.prose p`도 `color-mix(… var(--ink) …)`(`:528-529`)라, 인쇄에서 `body { color: #000 }`을 줘도 본문은 상속이 아니라 `.prose` 자신의 라이트 회색을 씁니다. **`#ededea` on `#ffffff` = 1.17:1**입니다(T01, P2).
+- **문제 2 — shiki 코드는 색과 배경이 둘 다 `!important`입니다.** `[data-theme="dark"] .astro-code, [data-theme="dark"] .astro-code span { color: var(--shiki-dark) !important; background-color: var(--shiki-dark-bg) !important; }`(`:689-692`). 기본 인쇄 설정은 배경을 찍지 않으므로(`print-color-adjust` 0) 어두운 코드 배경이 빠지고 밝은 shiki 토큰만 흰 종이에 남습니다. 배경 인쇄를 켜도 다크 코드 블록이 페이지 전체를 먹습니다.
+- **문제 3 — 페이지 나눔 규칙이 없습니다.** 인쇄 블록에 `break-inside`가 없어 코드 블록·표가 쪽 경계에서 갈라집니다. `spec-studio` 내보내기 템플릿은 `.table-block{break-inside:avoid}`·`.rich-code,.doc-block figure,.rich-table tr{break-inside:avoid}`(`outputs/rich-block.ts:20`)와 `@page{margin:14mm}`(`html.ts:165`)로 이 셋을 이미 해뒀습니다(J07).
+- **`spec-studio` 내보내기 인쇄는 라이트 고정 문서라 안전합니다** — 템플릿 `:root{color-scheme:light;…}`(`outputs/html.ts:110`)에 다크 미디어가 없고, 인쇄에서 `body{background:#fff}`·`.sheet{border:0;padding:0;max-width:none}`(`:164-165`)로 장식을 걷어냅니다.
+- **나머지 13개 UI 앱에는 인쇄 규칙이 전혀 없습니다** — 다크 고정 앱(`damon-agent-core`·`confluence-studio`·`damon-chat-desk`·`assignment-map`·`ballroom`·`streamscope`·`skelekit`)을 인쇄하면 사이드바·버튼까지 그대로 종이에 나오고 배경색은 빠집니다. 다만 이 앱들의 주 용도가 인쇄가 아니므로 후보는 "기본 테마가 다크인 블로그"인 `developjik.dev` 하나로 한정했습니다.
+
+## 10. 스크롤·레이아웃 위생 — `scrollbar-gutter` 1 · 스크롤바 7리포 · `overscroll-behavior` 3리포
+
+| 항목 | 사용 | 파일/리포 | 비고 |
+| --- | ---: | --- | --- |
+| `scrollbar-gutter` | **1** | 1파일 / 1리포 | `developjik.dev/src/styles/global.css:199` `scrollbar-gutter: stable` — 스크롤바 등장 시 레이아웃 시프트 방지 |
+| `scrollbar-width` | 20 | 7파일 / 7리포 | `agent-lounge` 5 · `assignment-map` 5 · `developjik.dev` 2 · `damon-chat-desk` 5 · `confluence-export-desktop` 1 · `damon-agent-core` 1 · `spec-studio` 1 |
+| `scrollbar-color` | 8 | 6파일 / 6리포 | `dev`·`agent-lounge` 2 · `confluence-export-desktop` · `damon-agent-core` · `damon-chat-desk` · `spec-studio` |
+| `::-webkit-scrollbar` | 42 | 7파일 / 7리포 | `assignment-map` 14 · `agent-lounge` 7 · `damon-chat-desk` 6 · `developjik.dev` 5 · `confluence-studio` 4 · `confluence-export-desktop` 3 · `damon-agent-core` 3 |
+| `overscroll-behavior` | 4 | 3파일 / 3리포 | `agent-lounge` 2 · `confluence-export-desktop` 1 · `damon-chat-desk` 1 — **EP 94 기보고**(4/3리포) |
+| `scroll-behavior` | 16 | 9파일 / 6리포 | `developjik.dev` `smooth`(:197) ↔ reduced-motion `auto`(:1176) |
+
+- **`scrollbar-gutter: stable`은 `developjik.dev` 한 곳뿐입니다.** 긴 글 목록·모달이 열려 스크롤바가 생길 때 본문이 밀리지 않게 하는 속성이고, `html`에 걸려 있습니다(`global.css:197-199`). 정당 패턴(J02).
+- **스크롤바 색은 CSS 변수로 테마를 따라갑니다** — `developjik.dev`는 `scrollbar-color: var(--line-strong) transparent`(`global.css:175`)를 `:root`/`[data-theme="dark"]` 토큰 위에 두고 `::-webkit-scrollbar-thumb`도 `var(--line-strong)`(`:181-183`)라 테마 전환 시 함께 바뀝니다. `agent-lounge`(`index.css:436` `var(--acr-line-strong)`), `confluence-export-desktop`(`global.css:54` `hsl(var(--c-strong))`), `damon-agent-core`(`ui.html` `var(--border2)`)도 같은 방식입니다. 반면 `assignment-map`은 `#232C3E`·`#0D111A` 하드 hex(`styles.css:374-375`)입니다(고정 다크라 문제는 없음).
+- **`overscroll-behavior: contain/none`은 3리포뿐이고 EP 94가 이미 4/3리포로 쟀습니다**(기보고 4). 당겨서 새로고침·뒤로가기 바운스를 막는 자리(모달·드로어 내부 스크롤)에만 국소 적용돼 있습니다.
+- **`scroll-behavior: smooth`를 켠 곳은 6리포 중 `developjik.dev`만 reduced-motion에서 `auto`로 되돌립니다**(`global.css:1174-1177`). 나머지 `confluence-export-desktop`·`confluence-studio`·`damon-agent-core`·`damon-chat-desk`·`agent-lounge`의 `scroll-behavior` 언급은 주로 `scrollIntoView`·JS 호출 쪽입니다.
+
+## 11. 판정 — P1 0 · P2 2 · P3 8 · 정당 10 · 오탐 6 · 기보고 6
+
+| ID | 판정 | 대상 | 근거 · 요지 | 후속 |
+| --- | --- | --- | --- | --- |
+| T01 | **P2** | `developjik.dev` `global.css:1237-1247` · `:486-487` · `:689-692` | 인쇄 블록이 body 색만 바꿈 — 기본 dark에서 `.prose` `--ink #ededea`(1.17:1), shiki 코드 `!important`+배경 제거, `break-inside` 0 | 인쇄 블록에서 `:root,[data-theme="dark"]` 변수 재정의 + `.astro-code` 색/배경 reset + `pre,table,.card{break-inside:avoid}` |
+| T02 | **P2** | `agent-lounge` `useTheme.ts:23,31-32` · `web/index.html` · `index.css:35-36,64-66` · `core/http.ts:86` | `.dark`를 React `useEffect`에서만 토글 · head 가드 0 · CSS 기본 라이트 · CSP `script-src 'self'`가 인라인 차단 → 시스템 다크(기본 `system`) 로드마다 라이트 섬광 | CSS에 `@media (prefers-color-scheme: dark){:root{…}}` 기본값(초대 페이지처럼) 또는 `'self'` 동기 `theme.js`를 head에 |
+| T03 | P3 | `confluence-export-desktop` `store.tsx:120-130` · `:48` | 마운트 직후 `snapshot?.settings.theme ?? "system"`으로 `ced-theme`을 `"system"`으로 덮어쓰고 시스템 테마로 토글 — 저장값≠OS면 실행마다 반대 테마 깜빡, `getState` 실패 시 캐시가 `"system"`으로 남음 | snapshot 준비 전에는 쓰지 않기(`if (!snapshot) return;`) — head 스크립트가 이미 paint 전 테마를 맞춤 |
+| T04 | P3 | `agent-lounge` `SettingsView.tsx:43-50` · `useTheme.ts:3,10-14` | `Theme` 타입·기본값은 `system`인데 버튼은 라이트/다크 2개뿐 — 한 번 누르면 `system`으로 되돌릴 UI 없음 | 3번째 버튼 "시스템" 추가 · `aria-pressed`를 `theme === 'system'`으로 분리 |
+| T05 | P3 | `damon-agent-core` `ui.html:1372-1375` · `:1428` · `:45` | 테마 초기화가 body 끝 인라인(동기 외부 스크립트 3개 뒤) + body `transition .2s` → 라이트 저장 사용자가 다크로 먼저 그려진 뒤 전환 | head에 3줄 인라인(`damon_theme` 읽어 `data-theme="light"`) + body transition을 `prefers-reduced-motion`·첫 페인트 이후로 |
+| T06 | P3 | `assignment-map` · `ballroom` · `skelekit` · `confluence-export-desktop` | 다크 고정 표면 4리포에 `color-scheme`(CSS·meta) 0 — 네이티브 select·input·스크롤바·선택 하이라이트가 라이트로 남음 | `:root { color-scheme: dark }` 한 줄(다크 표면) · ced는 `:root{color-scheme:light}` + `.dark{color-scheme:dark}` |
+| T07 | P3 | `developjik.dev` `BaseHead.astro:67-68` · `:60` · `BaseLayout.astro:68-73` | theme-color meta 2개가 `prefers-color-scheme`만 따르고 `data-theme`를 동기하지 않음 — 기본 dark인데 라이트 OS는 밝은 크롬, 수동 토글도 무시 | 토글·초기화에서 `meta[name="theme-color"]` content를 `data-theme`에서 파생 |
+| T08 | P3 | `damon-agent-core` `ui.html:5828` · `:27` · `ui.rs:82-83` | theme-color·manifest `#0a0c10` 고정, 라이트 `--bg #f4f6f9` — 라이트에서 브라우저 UI만 다크 | `#0a0c10`/`#f4f6f9`을 테마에 맞춰 스왑 |
+| T09 | P3 | `ksponco-goldentime` `index.html:10` · `manifest.webmanifest:8-9` · `index.css:5,9` | meta `#101725`(= `--ink`) · manifest `theme_color #1a56db`(미사용) · `background_color #f7f8fa` ≠ `--bg #f5f4f1` — 3중 불일치 | meta를 배경/헤더색으로 · manifest theme `#101725`, bg `#f5f4f1` |
+| T10 | P3 | `developjik.dev` `BaseHead.astro:45` · `:48` · `:60` · `:64` | 주석 "라이트(종이) 기본" ↔ 코드 기본 `'dark'` · `localStorage`가 던지면 try 밖에서 `'light'`가 적용돼 차단 환경만 라이트 | 주석 수정 + `catch` 안에서도 기본 `'dark'` 유지 |
+| J01 | 정당 | `developjik.dev` `BaseHead.astro:46-66` · `BaseLayout.astro:64-75` · `Giscus.astro:30-31,52-57` | paint 전 `is:inline` no-flash · `?theme=` 저장 · ClientRouter마다 `themeInit` 버튼 가드 · Giscus 테마 동기 | 그대로 |
+| J02 | 정당 | `developjik.dev` `global.css:197-199,1174-1177` | `scrollbar-gutter: stable` · `scroll-behavior: smooth` ↔ reduced-motion `auto` | 그대로 |
+| J03 | 정당 | `confluence-export-desktop` `ui/index.html:7-19` · `store.tsx:127-134` | head 인라인 try `JSON.parse` → `.dark` · `matchMedia` change 리스너 정리 | T03만 고치면 완전 |
+| J04 | 정당 | `agent-lounge` `useTheme.ts:7-15,31-48` · `index.html:6-7` · `manifest.webmanifest:12-13` | 읽기·쓰기 try/catch · `system`일 때만 리스너 등록·정리 · theme-color JS 동기 · manifest bg = 라이트 캔버스 · 초대 페이지 CSS-only | T02·T04 |
+| J05 | 정당 | `damon-agent-core` `ui.html:9,26` | `:root` `color-scheme: dark` + `[data-theme="light"]` `color-scheme: light` — 네이티브 컨트롤이 테마를 따라감 | 그대로 |
+| J06 | 정당 | `damon-chat-desk` `index.html:6-7` · `styles.css:5` · `manifest.webmanifest:11-12` | meta `color-scheme` + meta `theme-color` + manifest theme/background가 전부 `#0a0a0b` = `--bg` | 그대로 |
+| J07 | 정당 | `spec-studio` `styles.css:2,22-24` · `outputs/html.ts:110,165` · `rich-block.ts:20` | CSS-only OS 자동(섬광 원천 차단) · 미디어 안 `color-scheme: dark` · 내보내기 인쇄 `@page 14mm`·`break-inside`·`body #fff` | 그대로 |
+| J08 | 정당 | `cairn` `styles.css:2,29` · `notify-action-hub` `style.css:5,20` · `agent-eye` `html.ts:13-14` | `color-scheme: light dark` + `@media (prefers-color-scheme: dark)` 한 벌 — JS 0 | 그대로 |
+| J09 | 정당 | `damon` sites `index.html:8-9` · `main.css:4,21` | meta `theme-color #070b13` = `--bg` · meta + CSS `color-scheme: dark` | 그대로 |
+| J10 | 정당 | `assignment-map` `web/index.html:25` | head `<style>html{background:#0B0E14;color:#C9D4E3}</style>` 첫 페인트 배경 가드(고정 다크) | `color-scheme: dark` 추가(T06) |
+| F01 | 오탐 | `damon-agent-core/src/hljs.min.js:3` | `forced-colors`·`prefers-contrast`·`prefers-reduced-transparency`·`inverted-colors`·`print-color-adjust`·`prefers-color-scheme`·`prefers-reduced-motion`이 미디어 기능 **이름 목록 문자열**로 각 1회 — 사용 0 | — |
+| F02 | 오탐 | `developjik/README.md:187-188` | `<picture><source media="(prefers-color-scheme: dark)">` — GitHub 프로필 README 이미지 | — |
+| F03 | 오탐 | `agent-lounge/public/index.html` · `public/app/index.html` | `web/index.html`의 빌드 사본 — 메타·`color-scheme` 문서 수에서 원본 1개만 셈 | — |
+| F04 | 오탐 | `developjik.dev/pnpm-lock.yaml` `@pagefind/*` | `@page` 정규식이 패키지 이름에 걸림 — CSS `@page` 아님 | — |
+| F05 | 오탐 | `agent-ui-guard/demo` · `proofshot/demo` · `streamscope/demo` | 데모 디렉터리의 `color-scheme` — 분류 `demo`로 제외 | — |
+| F06 | 오탐 | `Classy/public/*` 3장 · 일반 식별자 | 레거시 3장(고정 라이트 `#1abc9c` 버튼) · `theme`이 들어간 일반 단어 | — |
+
+**P2 1 — `developjik.dev` 인쇄가 기본 테마에서 글자를 지웁니다(T01).** 인쇄 블록 11줄(`global.css:1237-1247`)은 헤더·푸터·`.no-print`를 숨기고 `body` 색을 검정/흰색으로 바꾸는 전부입니다. 그런데 이 블로그의 기본 테마는 명시적으로 dark입니다 — `<html lang="ko" data-theme="dark">`(`BaseLayout.astro:35`)와 스크립트 fallback `theme = 'dark'`(`BaseHead.astro:60`). 다크 테마에서 `--ink`는 `#ededea`(`global.css:83`)이고 `.prose`가 그 값을 직접 씁니다(`:486-487`). `body`의 `color:#000`은 상속 기본값일 뿐 `.prose`의 지정 색을 이기지 못해 **흰 종이 위 `#ededea` = 1.17:1**이 됩니다. 코드 블록은 더 직접적입니다 — `[data-theme="dark"] .astro-code, [data-theme="dark"] .astro-code span`이 색과 배경을 둘 다 `!important`로 박아(`:689-692`) 있고, 인쇄 기본값은 배경을 출력하지 않으므로(`print-color-adjust` 0) 어두운 배경 없이 밝은 토큰만 남습니다. 이 블로그가 EP 112까지 쓴 글 대부분이 수십~수백 줄 코드 블록을 포함하므로, 인쇄한 글은 본문도 코드도 읽을 수 없습니다. 수정은 인쇄 블록 안에서 변수를 되돌리는 5줄입니다 — `@media print { :root, [data-theme="dark"] { --bg: #fff; --surface: #fff; --ink: #111; --soft: #333; --faint: #555; --line: #ccc; } }` + `.astro-code, .astro-code span { color: #111 !important; background: #f5f5f5 !important; }` + `pre, table, figure, .card { break-inside: avoid; }`.
+
+- [EVIDENCE] `developjik.dev/src/styles/global.css:1237` · `:1244-1245` · `:486-487` · `:689-692` · `:83` · `developjik.dev/src/layouts/BaseLayout.astro:35` · `developjik.dev/src/components/BaseHead.astro:60`
+- [CHECK] R01 · R02 · R03 · R04 · R05 · T01 — `PASS`
+
+**P2 2 — `agent-lounge`가 시스템 다크에서 매 로드마다 라이트로 번쩍입니다(T02).** 오너 UI의 `web/index.html`은 인라인 스크립트가 없고(`:23` 모듈 스크립트 하나), CSS `:root`는 `color-scheme: light`와 라이트 `--acr-canvas: #f5f6f7`(`index.css:35-36`)이고 `.dark` 블록(`:64-66`)이 다크 토큰입니다. `.dark` 클래스는 `useTheme`의 `useEffect`가 `apply(theme)`를 부를 때(`useTheme.ts:31-32`) `document.documentElement.classList.toggle("dark", dark)`(`:23`)로 붙습니다. 기본 저장값은 `"system"`(`:14`)이고 `prefersDark()`면 `dark=true`(`:17-19`·`:22`)이므로, 시스템이 다크인 사용자는 React가 마운트·이펙트를 끝낼 때까지 라이트 캔버스를 본 뒤 다크로 바뀝니다. 인라인 스크립트로 막지 못하는 이유는 CSP입니다 — `agent-lounge/core/http.ts:86`의 `script-src 'self'; style-src 'self'`가 인라인을 차단합니다. 같은 리포의 초대 페이지는 `public/join-assets/style.css:16-19`에서 `@media (prefers-color-scheme: dark)`로 CSS만으로 다크 변수를 걸고 `color-scheme: dark`까지 바꾸고 있어, 앱 `index.css`에도 같은 미디어 기본값을 두면 저장값이 `system`일 때 섬광이 사라집니다(명시적 light/dark는 `.dark` 클래스·`data-theme`가 덮어쓰면 됩니다). 또는 `'self'`가 허용하므로 head에 동기 `<script src="/theme.js">`를 두는 방법도 있습니다.
+
+- [EVIDENCE] `agent-lounge/web/index.html:1-25` · `agent-lounge/web/src/index.css:35-36` · `:64-66` · `agent-lounge/web/src/hooks/useTheme.ts:14` · `:18` · `:22-25` · `:31-32` · `agent-lounge/core/http.ts:86` · 대조 `agent-lounge/public/join-assets/style.css:16-19`
+- [CHECK] F01 · T02 — `PASS`
+
+**P3 묶음 1 — 테마 상태의 "쓰기·되돌리기·기본값"(T03·T04·T10).** `confluence-export-desktop`의 `store.tsx:120-130`은 `snapshot`이 `null`인 마운트 첫 렌더에서도 `const theme = snapshot?.settings.theme ?? "system"`(`:121`)을 즉시 `localStorage.setItem("ced-theme", …)`(`:123`)하고 시스템 테마로 `.dark`를 토글합니다(`:129-130`). head 인라인 스크립트(`ui/index.html:7-19`)가 이미 저장값으로 paint 전 테마를 맞춘 뒤이므로, 저장값이 OS와 다르면 ① 화면이 반대로 한 번 뒤집히고 ② `getState()`(`store.tsx:71-72`)가 실패하면 no-flash 캐시가 `"system"`으로 남습니다. `agent-lounge`의 `SettingsView.tsx:43-50`은 `system` 옵션이 없고(`onTheme("light")`·`onTheme("dark")` 2개), `developjik.dev`는 주석("라이트(종이) 기본", `BaseHead.astro:45`)과 코드 기본(`'dark'`, `:60`)이 어긋나며 `localStorage`가 던지면 `try` 밖 `:64`에서 `'light'`(`:48`)가 들어갑니다.
+
+- [EVIDENCE] `confluence-export-desktop/ui/src/store.tsx:48` · `:121-123` · `:127-130` · `agent-lounge/web/src/components/SettingsView.tsx:44` · `:47` · `agent-lounge/web/src/hooks/useTheme.ts:3` · `developjik.dev/src/components/BaseHead.astro:45` · `:48` · `:60` · `:64`
+- [CHECK] T03 · T04 · T10 — `PASS`
+
+**P3 묶음 2 — 첫 페인트·네이티브 UI·색 메타(T05·T06·T07·T08·T09).** `damon-agent-core`는 테마 초기화가 body 끝 인라인(`ui.html:1428`)에 있고 그 앞에 동기 외부 스크립트 3개(`:1372-1374`)와 `body` `transition: background .2s, color .2s`(`:45`)가 있어 라이트 저장 사용자가 다크→라이트로 전환됩니다(T05). 다크 고정 4리포(`assignment-map`·`ballroom`·`skelekit`·`confluence-export-desktop`)은 `color-scheme`이 전혀 없어 네이티브 컨트롤만 라이트로 뜹니다(T06). `theme-color`는 `developjik.dev`가 OS media만 따르고(기본 dark와 수동 토글 무시, T07), `damon-agent-core`가 `#0a0c10` 고정(라이트 `--bg #f4f6f9`, T08), `ksponco-goldentime`이 meta `#101725`·manifest `#1a56db`·배경 `#f5f4f1`로 3중 불일치(T09)입니다.
+
+- [EVIDENCE] `damon-agent-core/src/ui.html:45` · `:1372-1374` · `:1428` · `:5827-5828` · `:27` · `damon-agent-core/src/ui.rs:82` · `assignment-map/web/src/styles.css:2` · `ballroom/public/index.html:9` · `skelekit/apps/oppboard/src/theme.css:4` · `confluence-export-desktop/ui/src/styles/global.css:24` · `developjik.dev/src/components/BaseHead.astro:67-68` · `ksponco-goldentime/index.html:10` · `ksponco-goldentime/public/manifest.webmanifest:8-9` · `ksponco-goldentime/src/index.css:5` · `:9`
+- [CHECK] F02 · F03 · F04 · F05 · C05 · P01 · P02 · P03 · P04 · P05 · T05 · T06 · T07 · T08 · T09 — `PASS`
+
+**정당 10 — 첫 페인트를 지키는 세 가지 패턴이 이미 있습니다.** ① **head 인라인**(`developjik.dev` `BaseHead.astro:46-66` · `confluence-export-desktop` `ui/index.html:7-19`)은 SSR/정적 기본값 위에 paint 전에 데이터셋/클래스를 덮어써 FOUC를 막습니다(J01·J03). ② **CSS-only**(`spec-studio`·`cairn`·`notify-action-hub`·`agent-eye`·`agent-lounge` 초대)는 JS가 없어 구조적으로 섬광이 없고, `spec-studio`는 미디어 블록 안에서 `color-scheme: dark`까지 함께 바꿉니다(J07·J08). ③ **상태·색·네이티브 연동**(`damon-agent-core` `color-scheme` dark/light · `damon-chat-desk` meta theme-color·manifest·`--bg` 3중 일치 · `damon` sites theme-color=`--bg` · `agent-lounge`의 try/catch `useTheme`·manifest bg=캔버스 · `assignment-map` 첫 페인트 배경 가드 · `developjik.dev` `scrollbar-gutter`·`themeInit` 가드·Giscus 동기)은 다른 리포가 그대로 복사할 수 있는 참조 구현입니다(J02·J04·J05·J06·J09·J10).
+
+**기보고 6(EP 52·59·74·82·84·94·104).** ① EP 104 §11 — `prefers-color-scheme` 다크 7리포 · `color-scheme` 13리포 · `data-theme` 2리포 · `@media print` 2곳 · `forced-colors 0`·`prefers-contrast 0` ② EP 52 — 다크모드·테마 장치 7리포 · scrollbar 관련 71회/8리포 ③ EP 82 — `color-scheme: 22회/11리포` · `prefers-color-scheme 9회/6리포` · `prefers-reduced-motion 17회/8리포` ④ EP 94 — `prefers-reduced-motion` @media 10블록/8리포 + JS 7/3리포 · `overscroll-behavior` 4/3리포 ⑤ EP 84 — `theme-color` 6문서/4리포(+Astro media 2 + damon JS 주입) · `color-scheme` meta 6문서 ⑥ EP 59·74 — localStorage 테마 키 4개(`theme`·`acr_theme`·`ced-theme`·`damon_theme`)와 try 밖 호출 집계.
+
+**P1이 0인 이유.** 이 횡단(테마·인쇄·환경설정)에서 "데이터를 잃거나 앱을 못 쓰게 하는" 결함은 찾지 못했습니다. 저장 키 4개는 리포당 하나씩이고 읽기/쓰기 실패를 앱이 죽게 만들지 않으며(`agent-lounge`·`developjik.dev`는 try 안, `ced`는 head 스크립트가 try 안), 테마 토글이 상태를 망가뜨리는 자리는 없습니다. P2 둘은 **기본 테마에서 인쇄물이 읽히지 않는 것**(T01)과 **시스템 다크 사용자가 로드마다 잘못된 테마를 보는 것**(T02)으로, 둘 다 사용자가 한 번 켜면 바로 보이는 결함입니다.
+
+## 12. 검증 — EVIDENCE 142/142, CHECK 26/26, 결정성 4종 동일
+
+- **자기검증**: `[EVIDENCE]` **142/142 True** · `[CHECK]` **26/26 True** · 테마 장치 인벤토리 **20/20** · 토글 UI 4/4 · 키 4/4 · FOUC 가드 2/2. CHECK는 서로 다른 경로로 같은 값을 확인한 항목입니다 — HEAD 핀 30/30, 파일 2,783, 테마 파일 31/15리포, head 인라인 2, CSS-only 5, `color-scheme` CSS 20선언·meta 6파일, 다크 4리포 누락, `prefers-color-scheme` 7리포·CSS 5·JS 5·meta 2, `forced-colors`·`prefers-contrast`·`prefers-reduced-transparency`·`prefers-reduced-data` 0, `@media print` 2, `print-color-adjust` 0, 다크 인쇄 대비 1.17:1, 판정 10건.
+- **결정성**: `PYTHONHASHSEED` 0·1·42·12345로 네 번 돌린 출력이 모두 같은 sha256 **`21d4fdcd52ac57d0abe2e36273b6debc1b66624c57fcc564e357b107e198f0c7`**(249줄·28,864B)입니다. 스크립트는 **1,018줄·64,885B**, sha256 `77c19b9f72c056b0e932794a2986f51ad88dd7ec75a4bc54b6fd1f164aa0c02e`. `PINNED` 한 곳(`developjik.dev`)을 0으로 바꾼 사본을 돌리면 `[SCOPE] pinned repos 30 | HEAD verified 29/30` · `[ERROR] HEAD 핀 불일치 1/30`과 **exit 2**로 멈춥니다. 글의 `text` 펜스에서 스크립트를 그대로 추출해 실행한 출력도 같은 sha256입니다.
+- **로컬 검증**: `biome check .` 통과 · `astro check` 0 errors · 로컬 `astro dev` 스모크 — 이 글 200, `/series/build-logs` `112 / 112`, OG `/og/theme-dark-mode-fouc-print-prefers-cross-repo-audit.png` 1200×630, 태그 5종(`UI`·`UX`·`테마`·`웹 플랫폼`·`품질`) 200, `/posts` 200. 빌드는 4GB 환경 OOM 때문에 `astro dev` 스모크로 갈음했습니다(본문에 스크립트 1,018줄 포함).
+- **한계**: 이 실측은 **정적 코드 읽기**입니다 — 브라우저에서 실제로 인쇄 미리보기를 띄우거나 OS 다크 모드에서 로드해 본 결과가 아니라, CSS 규칙·캐스케이드·스크립트 실행 순서를 코드로 확인한 것입니다. T01의 "인쇄 배경이 빠진다"는 `print-color-adjust`가 없고 shiki 배경이 `background-color`라는 코드 근거와 브라우저 기본 인쇄 동작의 결합이고, T02의 "라이트 섬광"은 `.dark`가 `useEffect`에서만 붙는다는 코드 근거의 결론입니다(실기기 타이밍 측정은 하지 않음). T07~T09의 theme-color 판정도 브라우저 크롬 색을 실제로 캡처하지 않고 meta 값과 CSS 토큰의 문자열 비교로만 확인했습니다.
+
+## 13. 다음에 할 일 — 테마·인쇄·환경설정 공용 규칙 일곱
+
+1. **인쇄에서 다크 토큰을 되돌린다(T01, P2)** — `developjik.dev` `global.css:1237-1247`에 `:root, [data-theme="dark"] { --bg:#fff; --surface:#fff; --ink:#111; --soft:#333; --faint:#555; --line:#ccc; }` · `.astro-code, .astro-code span { color:#111 !important; background:#f5f5f5 !important; }` · `pre, table, figure { break-inside: avoid; }`를 추가합니다. `spec-studio` `outputs/html.ts:165`가 이미 이 셋을 갖고 있습니다.
+2. **첫 페인트 가드는 head에서, CSP는 `'self'`로(T02·T03·T05)** — `agent-lounge` `index.css`에 `@media (prefers-color-scheme: dark)` 기본값(`join-assets/style.css:16` 복사) 또는 `'self'` 동기 `theme.js`(T02) · `confluence-export-desktop` `store.tsx:120-130`은 `snapshot`이 없을 때 `ced-theme`을 쓰지 않기(T03) · `damon-agent-core`는 head 3줄 인라인과 body transition 분리(T05).
+3. **다크 표면에 `color-scheme: dark` 한 줄(T06)** — `assignment-map/web/src/styles.css` · `ballroom/public/index.html` · `skelekit/apps/*/src/theme.css` · `confluence-export-desktop/ui/src/styles/global.css`(`:root{color-scheme:light}` + `.dark{color-scheme:dark}`).
+4. **`theme-color`는 `data-theme`에서 파생한다(T07·T08·T09)** — `developjik.dev` 토글·초기화에서 meta content 스왑 · `damon-agent-core` `#0a0c10` ↔ `#f4f6f9` · `ksponco-goldentime` meta·manifest 정정(`#1a56db` 제거).
+5. **`system`을 UI에 노출하고 기본값을 한곳에(T04·T10)** — `agent-lounge` `SettingsView.tsx:43-50`에 "시스템" 버튼 추가 · `developjik.dev` `BaseHead.astro:45` 주석 정정과 `catch`에서도 `'dark'` 유지.
+6. **고대비·대비 선호 최소 규칙** — `forced-colors`·`prefers-contrast` 0. 다크 고정 앱의 `@media (forced-colors: active) { .chip { border: 1px solid CanvasText; } }` 수준부터 시작합니다.
+7. **레이아웃 시프트·바운스 통일** — `scrollbar-gutter: stable`을 긴 목록이 있는 앱(1곳뿐)으로 확장하고, `overscroll-behavior: contain`을 모달·드로어 내부 스크롤 3리포(EP 94) 밖으로도 적용합니다.
+
+태그는 `UI` · `UX` · `테마`(신규) · `웹 플랫폼` · `품질` 다섯입니다 — `vercel.json` 리다이렉트 187개 · `astro.config.mjs` 리다이렉트 187개(둘은 같은 187개 쌍) 소스와 정확 대조해 충돌 0/5를 확인했습니다. `UI` 10편 · `UX` 8편 · `웹 플랫폼` 19편 · `품질` 69편에 이미 쓰였고, `테마`는 이 글이 처음입니다.
