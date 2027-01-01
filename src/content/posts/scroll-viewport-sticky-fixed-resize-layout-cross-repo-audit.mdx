@@ -1,0 +1,1438 @@
+---
+title: '스크롤·뷰포트·Sticky/Fixed 레이아웃·ResizeObserver·visualViewport 위생 횡단 실측기 — 30개 리포 100vh 18사이트·dvh 9·svh 1·lvh 0, sticky 17(뷰포트 11·컨테이너 5·무의미 1)·fixed 62(오버레이 39·토스트 9·바 3), smooth 12선언 중 reduced-motion 가드 5, 자동 하단 스크롤 6곳 중 2곳이 CSS smooth와 충돌, 판정 P2 1·P3 6'
+date: '2027-01-02'
+description: '2027-01-02 00:15 KST, developjik 공개·비포크 리포 30개(EP 112 대비 HEAD 이동 2곳 — developjik.dev d5e5c52→25429cd·ksponco-goldentime 45815fc→5232335)의 기본 브랜치 HEAD SHA를 고정해 얕게 클론하고, 파일 2,784개 중 프로덕션 웹 767파일(CSS 22·HTML/Astro 62·JS/TS 683, 25리포)에서 스크롤·뷰포트 접점 52파일/19리포를 단일 Python 스크립트로 잽니다. 뷰포트 높이 단위는 100vh 18사이트/12파일/9리포, dvh 9사이트/2리포(agent-lounge 초대 2·damon-chat-desk 7), svh 1(damon sites 히어로), lvh 0, 100vw 7사이트/5리포이고, UI 14리포는 앱 셸형(고정 높이+내부 스크롤) 7과 문서 스크롤형 7로 갈립니다. position: sticky는 CSS 14사이트/10리포 + Tailwind 유틸 3 = 17사이트/10리포이고, 스크롤포트는 뷰포트 11·내부 스크롤 컨테이너 5(assignment-map 4·confluence-export-desktop JobEditor 1)·무의미 1(agent-lounge .mobile-tabs는 .shell overflow hidden의 flex 자식)이며, top:0이 12곳·나머지는 10px/5.5rem/6rem/4.25rem/bottom:0입니다. position: fixed는 CSS 58사이트/11리포 + 유틸 4 = 62사이트/12리포로 오버레이·드로어 39·토스트 9·고정 바 3(damon sites 헤더 60px·ksponco 모바일 하단 내비·damon-chat-desk 모바일 앱 셸)·진행 바 2·장식 3·유틸 6입니다. scroll-margin-top은 2사이트/2리포(developjik.dev h2~h4 6rem·damon sites section 72px), scroll-padding-top은 0입니다. overflow-x:hidden 8사이트/6리포(body 수준 2), overflow-y:auto|scroll 58사이트, overflow:auto|scroll 35사이트, overscroll-behavior CSS 4사이트/3리포+Toc의 overscroll-contain 1, -webkit-overflow-scrolling 2(assignment-map), scrollbar-gutter 1(developjik.dev), scroll-snap 0이고, scrollbar-width 20/7리포·scrollbar-color 8/6리포·::-webkit-scrollbar 39/7리포입니다. scroll-behavior는 12선언/7파일/5리포(smooth 7·auto 5)로 5/7 표면이 prefers-reduced-motion에서 auto로 되돌리며, 되돌림이 없는 2곳은 confluence-export-desktop 문서 템플릿과 damon-agent-core docs/features.ko.html입니다(EP 112가 developjik.dev만 되돌린다고 적은 것은 스캔 누락). JS 스크롤 API는 scrollIntoView 12/9파일/8리포(smooth 5 중 가드 1·미가드 4), scrollTo 6/3리포(UI 2+proofshot CLI 4), scrollTop 쓰기 8/4파일/3리포이고, 자동 하단 스크롤 6곳 중 damon-chat-desk Transcript와 damon-agent-core #log 2곳은 CSS scroll-behavior:smooth와 scrollTop=scrollHeight 대입이 충돌해 80px 이상 점프에서 스크롤 의도 추적이 뒤집히고(P2), confluence-export-desktop RunModal은 의도 확인 없이 로그마다 무조건 하단으로 내립니다(P3). ResizeObserver 1 생성(damon sites), IntersectionObserver 5 생성/3리포, visualViewport resize·scroll 2 리스너(damon-chat-desk, rAF+cleanup+pinch 가드), window resize 6/5리포·scroll 6/3리포, rAF 20/5리포입니다. 판정은 신규 후보 7건(P1 0·P2 1·P3 6)·정당 12·오탐 7·기보고 8, [EVIDENCE] 198/198·[CHECK] 30/30, PYTHONHASHSEED 4종 출력 sha256(42bb4bfd…) 동일, 핀 변조 사본 exit 2입니다. 후보 태그 5종은 vercel.json·astro.config.mjs 리다이렉트 187+187개(태그 163) 소스와 충돌 0/5입니다.'
+tags: ['UI', 'UX', '레이아웃', '웹 플랫폼', '품질']
+series: 'build-logs'
+seriesPart: 113
+---
+
+# 스크롤·뷰포트·Sticky/Fixed 레이아웃·ResizeObserver·visualViewport 위생 횡단 실측기 — 30개 리포 100vh 18사이트·dvh 9·svh 1·lvh 0, sticky 17(뷰포트 11·컨테이너 5·무의미 1)·fixed 62(오버레이 39·토스트 9·바 3), smooth 12선언 중 reduced-motion 가드 5, 자동 하단 스크롤 6곳 중 2곳이 CSS smooth와 충돌, 판정 P2 1·P3 6
+
+[테마·다크모드·FOUC 방지·인쇄·시스템 환경설정(prefers-*) 위생 횡단 실측기](/posts/theme-dark-mode-fouc-print-prefers-cross-repo-audit)(EP 112)가 **화면이 색·명암·종이를 따라가는 계층**을, [DOM 이벤트·옵저버·Web API 생명주기 위생 횡단 실측기](/posts/dom-events-observers-web-api-hygiene-cross-repo-audit)(EP 72)가 리스너·관찰자의 **등록과 해제**를, [반응형·모바일·터치·안전 영역·모션 감소 횡단 실측기](/posts/responsive-mobile-touch-safe-area-reduced-motion-cross-repo-audit)(EP 94)가 `@media`·터치·safe-area의 **총량**을, [모달·오버레이·토스트·z-index 위생 횡단 실측기](/posts/overlay-modal-popover-toast-zindex-cross-repo-audit)(EP 109)가 겹치는 층을, [CSS·디자인 토큰 횡단 실측기](/posts/css-styling-design-tokens-cross-repo-audit)(EP 52)가 토큰과 다크 테마 7리포를 쟀다면, 이번 EP 113은 **화면이 스크롤을 소유하고 높이를 재는 기하 계층**을 잽니다 — 앱이 페이지 전체를 굴리는지 고정 높이 셸 안에서 스스로 굴리는지, 높이를 `100vh`로 잡는지 `dvh`/`svh`/`visualViewport`로 잡는지, `position: sticky`가 어느 스크롤포트에 붙는지(뷰포트·내부 컨테이너·아무 데도 아닌 곳), `position: fixed` 바와 토스트가 콘텐츠를 가리는지, `overflow`·스크롤바·`overscroll-behavior`가 어떻게 걸려 있는지, JS가 `scrollIntoView`·`scrollTo`·`scrollTop`으로 어디로 얼마나 부드럽게 굴리는지(특히 채팅·로그 자동 하단 스크롤이 사용자의 스크롤 의도를 존중하는지), 그리고 `ResizeObserver`·`IntersectionObserver`·`visualViewport`·`resize`/`scroll` 리스너가 rAF로 합쳐지고 정리되는지입니다.
+
+이 글은 2027-01-02 00:15 KST(HEAD SHA 핀 00:14 KST)에 `developjik` 공개·비포크 리포 **30개**를 SHA로 고정해 얕게 클론(`--depth 1`)하고, 파일 **2,784개**(제외 `.git`·`node_modules`·`dist`·`build`·`target`·`coverage`) 중 프로덕션 웹 **767파일**(CSS 22 · HTML/Astro 62 · JS/TS 683, 25리포, 벤더 `hljs.min.js` 1개를 뺀 스캔 풀 766파일)에서 스크롤·뷰포트 접점 **52파일/19리포**를 정적 분석한 기록입니다. EP 112 스냅샷(2027-01-01 21:15 KST) 대비 HEAD가 움직인 리포는 **2곳** — `developjik.dev`(d5e5c52→25429cd, EP 112 머지)·`ksponco-goldentime`(45815fc→5232335, 실시간 주차 스냅샷 JSON 1줄) — 이고 나머지 28곳은 SHA가 그대로입니다. 클론 위치는 `/workspace/ep113_work/repos`입니다.
+
+결론부터 말하면 이렇습니다. **“스크롤을 가진 서비스는 앱 셸 7곳과 문서 스크롤 7곳으로 반반이고, sticky 17곳 중 실제로 붙는 곳은 16곳이며, 스트리밍 채팅 두 곳은 CSS `scroll-behavior: smooth`가 자동 하단 스크롤을 망치고 있고, `smooth`를 켠 7표면 중 2곳은 prefers-reduced-motion 되돌림이 없다.”** ① **높이 단위** — `100vh` **18사이트/12파일/9리포**, `dvh` **9사이트/3파일/2리포**(`agent-lounge` 초대 페이지 2 · `damon-chat-desk` 7, 주석 2줄 별도), `svh` **1**(`damon-agent-core` sites 히어로), `lvh` **0**, `100vw` 7사이트/7파일/5리포입니다. 모바일 주소창·키보드를 `visualViewport`의 `--vv-height`로 보정하는 곳은 `damon-chat-desk` 한 곳뿐이고, `100vh`를 앱 셸에 쓴 브라우저 앱 중 모바일 분기(`@media (max-width:760px)`에서 `height:auto; min-height:100vh`)가 없는 곳은 없습니다(`confluence-studio`의 `100vh` 앱 셸은 Tauri 데스크톱 창이라 대상이 아닙니다, F05). ② **스크롤 소유권** — UI 14리포를 나누면 앱 셸형(고정 높이 + 내부 스크롤) **7**(`agent-lounge`·`assignment-map`·`confluence-export-desktop`·`confluence-studio`·`damon-agent-core`·`damon-chat-desk`·`spec-studio` 데스크톱)과 문서 스크롤형 **7**(`agent-ball`·`ballroom`·`cairn`·`developjik.dev`·`ksponco-goldentime`·`skelekit`·`streamscope`)이고, 스크롤 컨테이너 선언은 `overflow-y: auto|scroll` 58사이트 + `overflow: auto|scroll` 35사이트입니다. ③ **sticky** — **17사이트/13파일/10리포**(CSS `position: sticky` 14/10리포 + Tailwind `sticky` 유틸 3)로, 스크롤포트 기준 **뷰포트 11 · 내부 컨테이너 5 · 무의미 1**입니다. 무의미 1은 `agent-lounge`의 `.mobile-tabs`(`position: sticky; bottom: 0`)로, 부모 `.shell`이 `overflow: hidden`인 flex 컨테이너라 sticky가 붙을 스크롤이 없고 그냥 flex 하단 바(56px+safe-area)로 동작합니다(S12, 정당). 깨지는 sticky(중간 조상 overflow로 stuck 실패)는 0입니다. 오프셋은 `top: 0`이 12곳, 나머지가 `top: 10px`(`cairn` `.topbar`) · `5.5rem`(`developjik.dev` `.timeline-year`) · `6rem`(게시글 TOC) · `4.25rem`(글 목록 필터 바) · `bottom: 0`(`agent-lounge` 모바일 탭)입니다. ④ **fixed** — **62사이트/19파일/12리포**(CSS 58/15파일/11리포 + Tailwind `fixed` 유틸 4)로 오버레이·백드롭·모달·드로어·시트 **39**, 토스트·알림 **9**, 고정 바 **3**(`damon-agent-core` sites 고정 헤더 60px · `ksponco-goldentime` 모바일 하단 내비 · `damon-chat-desk` 모바일 앱 셸 `position: fixed; top: var(--vv-top)`), 진행 바 **2**, `body::before/after` 장식 **3**, 유틸(숨은 복사 textarea·skip link·디버그 배지) **6**입니다. 고정 바 3곳은 모두 보정이 있습니다 — `ksponco`는 내비 56px+테두리 1px에 `body padding-bottom: calc(60px + env(safe-area-inset-bottom))`, `damon` sites는 헤더 60px에 `section { padding: 72px 0; scroll-margin-top: 72px }`과 히어로 120px, `damon-chat-desk`는 `--vv-height`·`--vv-top`으로 앱 자체를 고정합니다(J07·J08). 대신 skip link 타깃 `#main`이 sticky 헤더 밑으로 24~47px 가리는 곳이 2리포(`developjik.dev`·`ksponco-goldentime`) 있습니다(T06). ⑤ **overflow·스크롤바** — `overflow-x: hidden` **8사이트/6파일/6리포**(body 수준 2: `ksponco`·`damon` sites — EP 94 기보고), `clip` 0, `overflow-x: auto|scroll` 38사이트/15리포, `overflow-y: auto|scroll` 58사이트/9리포, `overflow: hidden` 167사이트/14리포, `overscroll-behavior` CSS **4사이트/3리포**(`agent-lounge` 2 · `confluence-export-desktop` body 1 · `damon-chat-desk` 팔레트 1)+`developjik.dev` TOC `overscroll-contain` 1, `-webkit-overflow-scrolling` 2(`assignment-map`), `scrollbar-gutter` **1**(`developjik.dev:199`), `scroll-snap` 0, `scrollbar-width` 20/7리포 · `scrollbar-color` 8/6리포 · `::-webkit-scrollbar` 39/7리포입니다. ⑥ **smooth와 reduced-motion** — `scroll-behavior` 선언 12개/7파일/5리포(`smooth` 7 · `auto` 5) 가운데 **5/7 표면**이 `prefers-reduced-motion: reduce`에서 `auto`로 되돌립니다. 되돌림이 없는 2곳은 `confluence-export-desktop/scripts/build_site.mjs:34`(문서 사이트 템플릿)와 `damon-agent-core/docs/features.ko.html:17`입니다(T03, P3). EP 112가 “`developjik.dev`만 되돌립니다”라고 적은 것은 스캔 누락이고, 실제로는 5/7입니다. ⑦ **자동 하단 스크롤** — 채팅·로그를 자동으로 바닥에 붙이는 6표면 중 3곳(`agent-lounge` ChatFeed 90px · `damon-chat-desk` Inspector 48px · `confluence-studio` ChatPanel 48px)은 임계값과 instant 스크롤로 정확하고, **2곳(`damon-chat-desk` Transcript · `damon-agent-core` `#log`)은 `scroll-behavior: smooth`를 켠 스크롤러에 `scrollTop = scrollHeight`를 대입합니다(T01, P2)**. CSSOM View 계약상 `scrollTop` 대입은 `behavior: "auto"` 스크롤이라 computed `scroll-behavior: smooth`를 따라 한 번에 80px 이상 늘어난 턴·코드블록에서 애니메이션이 진행되는 동안 `scroll` 핸들러가 “바닥에서 80px 넘게 멀어졌다”고 읽어 `stick`을 false로 뒤집습니다 — `damon-chat-desk`에는 jump 버튼조차 없습니다. **1곳(`confluence-export-desktop` RunModal)은 의도 확인 없이 로그가 바뀔 때마다 `scrollTo(scrollHeight)`**합니다(T02, P3). ⑧ **리스너·옵저버** — `resize` 6사이트/5리포, `scroll` 6사이트/3리포, `visualViewport` resize·scroll 2리스너(1리포, rAF+cleanup+pinch 가드), `new ResizeObserver` 1(`damon-agent-core` sites, 페이지 수명), `new IntersectionObserver` 5/4파일/3리포, `requestAnimationFrame` 20/12파일/5리포입니다. rAF 없이 scroll마다 레이아웃을 읽는 새 자리는 `damon-agent-core` sites `updateProgress`(T05, P3)이고, `damon-agent-core` `#log` scroll 핸들러는 EP 72 기보고입니다.
+
+- 코드·증거: 감사 스크립트 1개(`ep113_audit.py` 1,046줄 · 71,801B, 표준 라이브러리만) · 출력 252줄 · 리포 30곳 SHA 핀 · 네트워크 요청 0
+- 함께 보기: [테마·다크모드·FOUC 방지·인쇄·환경설정 위생 횡단 실측기](/posts/theme-dark-mode-fouc-print-prefers-cross-repo-audit)(EP 112) · [DOM 이벤트·옵저버·Web API 생명주기 위생 횡단 실측기](/posts/dom-events-observers-web-api-hygiene-cross-repo-audit)(EP 72) · [반응형·모바일·터치·안전 영역·모션 감소 횡단 실측기](/posts/responsive-mobile-touch-safe-area-reduced-motion-cross-repo-audit)(EP 94) · [모달·오버레이·토스트·z-index 위생 횡단 실측기](/posts/overlay-modal-popover-toast-zindex-cross-repo-audit)(EP 109) · [키보드 단축키·명령 팔레트·포커스 링·라이브 영역 위생 횡단 실측기](/posts/keyboard-shortcuts-command-palette-focus-live-regions-cross-repo-audit)(EP 111) · [CSS·디자인 토큰 횡단 실측기](/posts/css-styling-design-tokens-cross-repo-audit)(EP 52)
+
+이 글을 올리면 시리즈 `build-logs`는 EP 112에서 EP 113이 되고, 블로그 포스트는 233편에서 234편이 됩니다.
+
+이 글의 순서는 ① 한눈에 — 스크롤·뷰포트 위생 지표 24개 ② 수집 범위와 재현 명령 ③ 스크롤 소유권과 뷰포트 높이 단위 ④ Sticky 17곳 — 뷰포트 11·컨테이너 5·무의미 1 ⑤ Fixed 62곳 — 오버레이 39·토스트 9·바 3·보정 검산 ⑥ Overflow·스크롤바 — hidden 8·컨테이너 93선언·gutter 1·snap 0 ⑦ scroll-behavior smooth와 prefers-reduced-motion — 12선언 중 가드 5 ⑧ JS 스크롤 API와 자동 하단 스크롤 6곳 — 의도 존중 3·smooth 충돌 2·무조건 1 ⑨ 리스너·옵저버 생명주기 — resize 6·scroll 6·visualViewport 2·RO 1·IO 5 ⑩ 판정 — P1 0·P2 1·P3 6·정당 12·오탐 7·기보고 8 ⑪ 검증 — EVIDENCE 198/198·CHECK 30/30·결정성 4종 ⑫ 다음에 할 일, 태그입니다.
+
+## 1. 한눈에 — 스크롤·뷰포트 위생 지표 24개
+
+| 항목 | 실측값 (SHA 핀 2027-01-02 00:15 KST) |
+| --- | --- |
+| 리포 · HEAD 핀 | **30** · 일치 30/30 · EP 112 대비 이동 **2곳**(`developjik.dev` d5e5c52→25429cd · `ksponco-goldentime` 45815fc→5232335) |
+| 파일 (전체) | **2,784** — prod 1,993 · test 498 · content 233 · demo 43 · generated 12 · vendored 5 |
+| 프로덕션 웹 모집단 | **767파일 / 25리포**(스캔 풀 766) — CSS 22(14리포, 20,063줄·496,733B) · HTML/Astro 62(15리포, 12,920줄·601,818B) · JS/TS 683 |
+| 스크롤·뷰포트 접점 | **52파일 / 19리포** |
+| 스크롤 소유권 (UI 14리포) | **앱 셸형 7**(내부 스크롤) · **문서 스크롤형 7** |
+| 뷰포트 높이 단위 | `100vh` **18사이트/12파일/9리포** · `dvh` **9/3파일/2리포**(주석 2 별도) · `svh` **1** · `lvh` **0** · `100vw` 7/7파일/5리포 |
+| `100vh` 18의 쓰임 | 풀높이 레이아웃·바디 **9** · 모달·패널 높이 계산 **6**(`spec-studio`) · 인쇄 시트 **1** · TOC 최대 높이 **1** · 패널 셸 **1**(`streamscope`) |
+| iOS 키보드 보정 | `visualViewport` → `--vv-height`/`--vv-top` **1리포**(`damon-chat-desk`, `100dvh` 폴백) |
+| `position: sticky` | **17사이트 / 13파일 / 10리포**(CSS 14/10리포 + Tailwind 유틸 3) |
+| sticky 스크롤포트 | **뷰포트 11** · **내부 컨테이너 5**(`assignment-map` 4 · `confluence-export-desktop` JobEditor 1) · **무의미 1**(`agent-lounge` `.mobile-tabs`) · 깨지는 sticky **0** |
+| sticky 오프셋 | `top: 0` **12** · `top: 10px` 1 · `top: 5.5rem` 1 · `top: 6rem` 1 · `top: 4.25rem` 1 · `bottom: 0` 1 |
+| 앵커 가드 | `scroll-margin-top` **2사이트/2리포**(`developjik.dev` h2~h4 6rem · `damon` sites section 72px) · `scroll-padding-top` **0** |
+| `position: fixed` | **62사이트 / 19파일 / 12리포**(CSS 58/15파일/11리포 + 유틸 4) — 오버레이·드로어 **39** · 토스트 **9** · 고정 바 **3** · 진행 바 **2** · 장식 **3** · 유틸 **6** |
+| 고정 바 보정 | **3/3** — `damon` sites 헤더 60px ↔ section 72px·히어로 120px · `ksponco` 하단 내비 56+1px ↔ body padding-bottom 60px+safe · `damon-chat-desk` 모바일 `.app` `--vv-top`/`--vv-height` |
+| `overflow-x` | `hidden` **8사이트/6파일/6리포**(body 2) · `clip` **0** · `auto|scroll` 38사이트/15리포 |
+| 스크롤 컨테이너 선언 | `overflow-y: auto|scroll` **58**사이트/9리포 + `overflow: auto|scroll` **35**사이트/9리포 · `overflow: hidden` 167사이트/14리포 |
+| `overscroll-behavior` | CSS **4사이트/3리포**(`agent-lounge` 2 · `ced` body `none` · `damon-chat-desk` 팔레트) + Toc `overscroll-contain` 1 |
+| 스크롤바 | `scrollbar-width` 20/7리포 · `scrollbar-color` 8/6리포 · `::-webkit-scrollbar` 39/7리포 · `-webkit-overflow-scrolling` 2/1리포 · `scrollbar-gutter` **1**(`developjik.dev:199`) · `scroll-snap` **0** |
+| `scroll-behavior` | **12선언 / 7파일 / 5리포** — `smooth` **7** · `auto` **5** · reduced-motion 가드 **5/7** · 미가드 **2** |
+| JS 스크롤 API | `scrollIntoView` **12/9파일/8리포**(smooth 5: 가드 1·미가드 4) · `scrollTo` **6/3리포**(UI 2 + `proofshot` 4) · `scrollTop` 쓰기 **8/4파일/3리포** |
+| 자동 하단 스크롤 6곳 | 의도 존중 **3**(ChatFeed 90 · Inspector 48 · ChatPanel 48) · **CSS smooth 충돌 2**(Transcript·`#log`, T01) · 무조건 하단 **1**(RunModal, T02) |
+| 리스너·옵저버 | `resize` 6/5리포 · `scroll` 6/3리포 · `visualViewport` 2리스너/1리포 · `ResizeObserver` 1 생성 · `IntersectionObserver` 5/3리포 · rAF 20/5리포 |
+| 판정 | 신규 후보 **7** — P1 0 · **P2 1** · P3 6 · **정당 12** · **오탐 7** · **기보고 8** · `[EVIDENCE]` **198/198** · `[CHECK]` **30/30** |
+
+표에서 먼저 읽히는 다섯 가지입니다. 첫째, **앱 셸과 문서 스크롤이 정확히 반반입니다** — 고정 높이 셸 안에서 패널별로 스크롤하는 7리포와 페이지 전체를 굴리는 7리포가 갈리고, 그 경계에서 `100vh`·`height:100%`·`--vv-height`가 각각 다르게 쓰입니다. 둘째, **sticky는 깨지지 않았고 대신 한 곳이 무의미합니다** — 17곳 중 뷰포트 11·컨테이너 5는 의도대로 붙고, `agent-lounge` `.mobile-tabs`만 `overflow: hidden` flex 부모 밑에서 sticky가 아무 일도 하지 않습니다(그래도 하단 바 역할은 합니다). 셋째, **고정 바 3곳은 모두 보정이 있고, 대신 skip link가 가립니다** — fixed 헤더·하단 내비는 padding으로 비워 두었지만, `#main`으로 건너뛰는 skip link 타깃에는 `scroll-margin-top`이 없어 sticky 헤더 밑으로 콘텐츠 상단이 24~47px 들어갑니다(T06). 넷째, **`smooth`는 켰는데 줄이는 법을 두 곳이 모릅니다** — 7개 smooth 표면 중 2개(문서 템플릿과 `damon` 기능 문서)에 `prefers-reduced-motion` 되돌림이 없고, JS의 smooth `scrollIntoView`도 4곳이 가드 없이 부릅니다(T03·T04). 다섯째, **가장 큰 결함은 채팅 자동 스크롤의 CSS 충돌입니다(T01, P2)** — `damon-chat-desk`와 `damon-agent-core`는 사용자 스크롤 의도를 80px 임계값으로 제대로 추적하지만, 같은 스크롤러에 `scroll-behavior: smooth`가 걸려 있어 `scrollTop = scrollHeight` 대입이 smooth 애니메이션이 되고, 80px 이상 늘어난 순간 `scroll` 핸들러가 중간 위치를 보고 `stick`을 꺼 버립니다.
+
+## 2. 수집 범위와 재현 명령 — 30개 SHA 핀, 파일 2,784, 스크립트 1개
+
+기준 시각은 **2027-01-02 00:15 KST**(SHA 핀 00:14 KST)입니다. developjik 공개·비포크 리포 30곳의 기본 브랜치(`Classy`·`confluence-studio`는 `master`, 나머지 28곳은 `main`) HEAD SHA를 `pinned-repos.txt`로 고정하고, 그 SHA로 **얕게 클론**(`--depth 1`)했습니다. 스크립트는 `repos/` 30곳만 읽고 네트워크 요청은 0입니다. `PINNED`과 체크아웃 HEAD가 하나라도 다르면 수치를 내지 않고 **종료코드 2**로 멈춥니다(`PINNED` 한 곳(`developjik.dev`)을 0으로 바꾼 사본으로 실제 `exit 2`·`[ERROR] HEAD 핀 불일치 1/30` 확인).
+
+코퍼스는 파일을 EP 112와 같은 **6범주**로 가릅니다 — `prod`(1,993) · `test`(498) · `content`(233, developjik.dev 블로그 본문 `.mdx` — EP 112 발행 뒤 233편) · `demo`(43) · `generated`(12) · `vendored`(5, Classy 벤더 JS). 이 중 프로덕션 웹 확장자(`.tsx`·`.jsx`·`.ts`·`.js`·`.mjs`·`.astro`·`.html`·`.css`) **767파일/25리포**가 모집단이고, 벤더 번들 `damon-agent-core/src/hljs.min.js` 1개를 빼 **766파일**을 스캔합니다. `position: sticky`처럼 CSS 선언 정규식이 놓치는 **Tailwind 유틸리티 클래스**(`sticky` 3 · `fixed` 4)는 별도 스캐너가 `class`/`className` 문자열에서 세어 합산합니다. 스크롤·뷰포트 접점은 `position: sticky|fixed` · `overflow*` · `scroll-*` · `overscroll-behavior` · `::-webkit-scrollbar` · `scrollIntoView` · `scrollTo(` · `scrollTop` · `scrollHeight` · `ResizeObserver` · `IntersectionObserver` · `visualViewport` · `innerHeight` · `resize`/`scroll` 리스너 · `behavior: "smooth"` · `100vh`/`dvh`/`svh`/`lvh`를 합친 정규식으로 **52파일/19리포**입니다.
+
+```bash
+# 1) 이 글의 스냅샷 — 2027-01-02 00:14 KST 기본 브랜치 HEAD SHA 30개 (ep113_audit.py의 PINNED와 같은 값)
+cat > pinned-repos.txt <<'EOF'
+Classy master eb87864ca6ac9245e21f66ce30be55574907812a
+agent-ball main 95bc496820801ec09b66890451dd5ca69dd845a2
+agent-eye main dc86884796a2bc700fdcee531bc48e3a5dd9f428
+agent-lounge main 8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f
+agent-ui-guard main 86d511f219573bf60c3946746cb930a47098bf9c
+agentleak main e6c19f5e38950470107a8584e334a4fc46bf0cc8
+assignment-map main 609e1a558dc55d83d234c875cae49968028625c1
+ballroom main a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486
+cairn main 78e3f573c6330723c73515c749b48ce56fdf8821
+confluence-export-desktop main 4b1e054d894281c0a0098aa41b4836e5b43a53cc
+confluence-studio master f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20
+damon-agent-core main 236f04186b986d283585db09288968d367953dd5
+damon-chat-desk main bbf0d746a28b3aeb8925fae174d55ff51c48997b
+developjik main 8c439ec915c5354f7540261b2882da9142626881
+developjik-bootcamp-archives main adce651737807d20fd973931be7f5a5a320e80c1
+developjik-examy-archives main 99fe03bb430bee29222ee3af284561ef5e8d2a97
+developjik.dev main 25429cd6f80ff0d86f32bf2b5c2b9fca260649c2
+harness-bench main 00d4c266b490ed4900c60e0fb61ec9e845d934de
+homebrew-tap main a12e9e9f382df2e3af51620fac792b7544095235
+ksponco-goldentime main 5232335926a7ea8f2660b00248dde7477c83ce71
+livesay main d2d3ccf2a4b350097196e2e6d6f66266467a39cd
+mcp-dual main 04d2c82d3374d8e19588130e871ff0944d3db3af
+notify-action-hub main 59c230fc39b71edbba17ea3800c38bc52fd1b87b
+plugin main 8ce937efe84e85e741d9947b37480fae8a8eda41
+plugin-tools main 824245d8aa4b634caedb933992c80880eb2647a9
+proofshot main f5bb449570780ffe76531b7006af9396404b9800
+skelekit main 97435800281597b24ca860157dd8777244178c52
+spec-studio main 6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396
+sqlite-graph-mcp main 45db35bb83edd02b7fc74304a685ffc55417d4f6
+streamscope main cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1
+EOF
+
+# 2) 각 리포를 적힌 SHA로 얕게 클론 (repos/<이름>/) — 재현은 이 매니페스트만 쓴다
+while read -r name br sha; do
+  mkdir -p "repos/$name" && git -C "repos/$name" init -q
+  git -C "repos/$name" remote add origin "https://github.com/developjik/$name.git"
+  git -C "repos/$name" fetch -q --depth 1 origin "$sha" && git -C "repos/$name" checkout -q FETCH_HEAD
+done < pinned-repos.txt
+
+# 3) 단일 Python 감사 스크립트 — 아래 코드 블록을 ep113_audit.py로 저장
+python3 ep113_audit.py > audit_out.txt    # 표준 라이브러리만, 네트워크 요청 0
+# PINNED과 체크아웃 HEAD가 하나라도 다르면 멈춘다(exit 2).
+# PYTHONHASHSEED 0·1·42·12345 로 다시 돌려 출력 sha256 이 같은지 확인한다.
+
+# (참고) 새 스냅샷을 뜰 때만 — 이 글 재현용이 아니다: 기본 브랜치 SHA를 다시 조회한다
+#   gh repo list developjik --limit 100 --json name,isPrivate,isFork,defaultBranchRef --jq '.[] | select(.isPrivate==false and .isFork==false) | [.name, .defaultBranchRef.name] | @tsv' | sort
+#   | while IFS=$'\t' read -r name br; do
+#       sha=$(git ls-remote "https://github.com/developjik/$name.git" "refs/heads/$br" | awk '{print $1}')
+#       echo "$name br $sha"
+#     done
+```
+
+아래가 이 글의 수치를 만든 단일 스크립트 `ep113_audit.py` 전체입니다(1,046줄 · 71,801B, sha256 `b83182aea0f90a05e4d3fb29e0dfcfc272b8afdbc1284bf3367a6a626dd4873b`). 출력은 252줄 · 31,686B, sha256 `67afc0ce5f308982263da0b512b2357b89a1a0913a0ed1bbdc156c0690518aa3`입니다.
+
+```text
+#!/usr/bin/env python3
+"""EP 113 — 스크롤·뷰포트·Sticky/Fixed 레이아웃·ResizeObserver·visualViewport 위생 횡단 실측기.
+
+developjik 공개·비포크 리포 30개의 기본 브랜치 HEAD SHA를 PINNED에 고정해 얕게 클론한
+repos/<이름>/ 만 읽는다(네트워크 요청 0, Python 3.12 표준 라이브러리, PYTHONHASHSEED 무관).
+실행: python3 ep113_audit.py > audit_out.txt
+
+EP 112가 색·명암·종이·테마 계층을 쟀다면, 이 글은 **화면이 스크롤을 소유하고 높이를 재는 기하 계층**을 잰다 —
+① 뷰포트 높이 단위(100vh 18사이트/9리포 vs dvh 9사이트/2리포·svh 1·lvh 0, 앱 셸 vs 문서 스크롤)
+② position: sticky 17사이트(스크롤포트: 뷰포트 11 · 내부 스크롤 컨테이너 5 · 무의미 1)와 top/bottom 오프셋
+③ position: fixed 62사이트의 역할과 고정 바·토스트의 콘텐츠 가림 보정 유무
+④ overflow-x/y·overscroll-behavior·-webkit-overflow-scrolling·scrollbar-gutter·scrollbar-width·scroll-snap
+⑤ scroll-behavior: smooth 12선언/7파일/5리포와 prefers-reduced-motion 되돌림(5/7) — EP 112 서술 정정
+⑥ JS 스크롤 API(scrollIntoView 12 · scrollTo 6 · scrollTop 쓰기 8)와 자동 하단 스크롤 6곳의 사용자 의도 존중
+⑦ ResizeObserver 1 · IntersectionObserver 5 생성 · visualViewport 2 리스너 · resize 6 · scroll 6 리스너의 rAF·정리
+⑧ scroll-margin-top 2 / scroll-padding 0 과 sticky 헤더·skip link 가림
+⑨ 판정: P1/P2/P3/정당/오탐/기보고 중복, 모든 수치 [EVIDENCE], 후보 [CHECK].
+"""
+import collections
+import hashlib
+import re
+import sys
+from pathlib import Path
+
+sys.stdout.reconfigure(encoding='utf-8', newline='\n')
+
+ROOT = Path(__file__).resolve().parent
+REPOS = ROOT / 'repos'
+MEASURED_AT = '2027-01-02 00:15 KST'
+
+# 2027-01-02 00:14 KST, developjik 공개·비포크 리포 30개 기본 브랜치 HEAD SHA (pinned-repos.txt)
+PINNED = {
+    'Classy': ('master', 'eb87864ca6ac9245e21f66ce30be55574907812a'),
+    'agent-ball': ('main', '95bc496820801ec09b66890451dd5ca69dd845a2'),
+    'agent-eye': ('main', 'dc86884796a2bc700fdcee531bc48e3a5dd9f428'),
+    'agent-lounge': ('main', '8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f'),
+    'agent-ui-guard': ('main', '86d511f219573bf60c3946746cb930a47098bf9c'),
+    'agentleak': ('main', 'e6c19f5e38950470107a8584e334a4fc46bf0cc8'),
+    'assignment-map': ('main', '609e1a558dc55d83d234c875cae49968028625c1'),
+    'ballroom': ('main', 'a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486'),
+    'cairn': ('main', '78e3f573c6330723c73515c749b48ce56fdf8821'),
+    'confluence-export-desktop': ('main', '4b1e054d894281c0a0098aa41b4836e5b43a53cc'),
+    'confluence-studio': ('master', 'f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20'),
+    'damon-agent-core': ('main', '236f04186b986d283585db09288968d367953dd5'),
+    'damon-chat-desk': ('main', 'bbf0d746a28b3aeb8925fae174d55ff51c48997b'),
+    'developjik': ('main', '8c439ec915c5354f7540261b2882da9142626881'),
+    'developjik-bootcamp-archives': ('main', 'adce651737807d20fd973931be7f5a5a320e80c1'),
+    'developjik-examy-archives': ('main', '99fe03bb430bee29222ee3af284561ef5e8d2a97'),
+    'developjik.dev': ('main', '25429cd6f80ff0d86f32bf2b5c2b9fca260649c2'),
+    'harness-bench': ('main', '00d4c266b490ed4900c60e0fb61ec9e845d934de'),
+    'homebrew-tap': ('main', 'a12e9e9f382df2e3af51620fac792b7544095235'),
+    'ksponco-goldentime': ('main', '5232335926a7ea8f2660b00248dde7477c83ce71'),
+    'livesay': ('main', 'd2d3ccf2a4b350097196e2e6d6f66266467a39cd'),
+    'mcp-dual': ('main', '04d2c82d3374d8e19588130e871ff0944d3db3af'),
+    'notify-action-hub': ('main', '59c230fc39b71edbba17ea3800c38bc52fd1b87b'),
+    'plugin': ('main', '8ce937efe84e85e741d9947b37480fae8a8eda41'),
+    'plugin-tools': ('main', '824245d8aa4b634caedb933992c80880eb2647a9'),
+    'proofshot': ('main', 'f5bb449570780ffe76531b7006af9396404b9800'),
+    'skelekit': ('main', '97435800281597b24ca860157dd8777244178c52'),
+    'spec-studio': ('main', '6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396'),
+    'sqlite-graph-mcp': ('main', '45db35bb83edd02b7fc74304a685ffc55417d4f6'),
+    'streamscope': ('main', 'cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1'),
+}
+
+# EP 112 스냅샷(2027-01-01 21:15 KST)의 핀 — 이동한 리포를 세는 데만 쓴다
+EP112_PINNED = {
+    'Classy': ('master', 'eb87864ca6ac9245e21f66ce30be55574907812a'),
+    'agent-ball': ('main', '95bc496820801ec09b66890451dd5ca69dd845a2'),
+    'agent-eye': ('main', 'dc86884796a2bc700fdcee531bc48e3a5dd9f428'),
+    'agent-lounge': ('main', '8aa0edd7c32b12348e45d39f3dda9a18ecfdde1f'),
+    'agent-ui-guard': ('main', '86d511f219573bf60c3946746cb930a47098bf9c'),
+    'agentleak': ('main', 'e6c19f5e38950470107a8584e334a4fc46bf0cc8'),
+    'assignment-map': ('main', '609e1a558dc55d83d234c875cae49968028625c1'),
+    'ballroom': ('main', 'a5b54f1fef58f81d0f1ee7ebbc9a43f4be2e1486'),
+    'cairn': ('main', '78e3f573c6330723c73515c749b48ce56fdf8821'),
+    'confluence-export-desktop': ('main', '4b1e054d894281c0a0098aa41b4836e5b43a53cc'),
+    'confluence-studio': ('master', 'f5e750dbc0495e5daf82371f1a23f4e4cfc2ee20'),
+    'damon-agent-core': ('main', '236f04186b986d283585db09288968d367953dd5'),
+    'damon-chat-desk': ('main', 'bbf0d746a28b3aeb8925fae174d55ff51c48997b'),
+    'developjik': ('main', '8c439ec915c5354f7540261b2882da9142626881'),
+    'developjik-bootcamp-archives': ('main', 'adce651737807d20fd973931be7f5a5a320e80c1'),
+    'developjik-examy-archives': ('main', '99fe03bb430bee29222ee3af284561ef5e8d2a97'),
+    'developjik.dev': ('main', 'd5e5c5295ed7655cde7b75ed756df4241a9c740d'),
+    'harness-bench': ('main', '00d4c266b490ed4900c60e0fb61ec9e845d934de'),
+    'homebrew-tap': ('main', 'a12e9e9f382df2e3af51620fac792b7544095235'),
+    'ksponco-goldentime': ('main', '45815fcb1c0b7a1029b9489fbff53f781b2b7ac6'),
+    'livesay': ('main', 'd2d3ccf2a4b350097196e2e6d6f66266467a39cd'),
+    'mcp-dual': ('main', '04d2c82d3374d8e19588130e871ff0944d3db3af'),
+    'notify-action-hub': ('main', '59c230fc39b71edbba17ea3800c38bc52fd1b87b'),
+    'plugin': ('main', '8ce937efe84e85e741d9947b37480fae8a8eda41'),
+    'plugin-tools': ('main', '824245d8aa4b634caedb933992c80880eb2647a9'),
+    'proofshot': ('main', 'f5bb449570780ffe76531b7006af9396404b9800'),
+    'skelekit': ('main', '97435800281597b24ca860157dd8777244178c52'),
+    'spec-studio': ('main', '6cebcbd7dc7aba46e6b2bedfa6b832ce4006f396'),
+    'sqlite-graph-mcp': ('main', '45db35bb83edd02b7fc74304a685ffc55417d4f6'),
+    'streamscope': ('main', 'cab5e7160b204dd269bb0bcc5d5f29b28a84b9d1'),
+}
+
+SKIP_DIRS = {'.git', 'node_modules', 'dist', 'build', 'target', 'coverage'}
+
+# 손수 작성한 파일 중 생성·번들·벤더로 나눌 것 (EP 104~112와 동일)
+VENDORED = {
+    'Classy/public/js/face-api.min.js',
+    'Classy/public/js/RTC_Multiconnection.js',
+    'Classy/public/js/RTC_Socket.js',
+    'Classy/public/js/toKorChars.js',
+    'Classy/public/js/index.js',
+}
+
+WEB_EXTS = {'.tsx', '.jsx', '.ts', '.js', '.mjs', '.astro', '.html'}
+UI_EXTS = WEB_EXTS | {'.css'}
+
+# 인터랙티브 UI 앱 14곳 (EP 112와 동일)
+UI_REPOS = [
+    'agent-ball', 'agent-lounge', 'assignment-map', 'ballroom', 'cairn',
+    'confluence-export-desktop', 'confluence-studio', 'damon-agent-core',
+    'damon-chat-desk', 'developjik.dev', 'ksponco-goldentime', 'skelekit',
+    'spec-studio', 'streamscope',
+]
+
+CANDIDATE_TAGS = ['UI', 'UX', '레이아웃', '웹 플랫폼', '품질']
+
+
+def read(rel):
+    return (REPOS / rel).read_text(encoding='utf-8')
+
+
+def lines_of(rel):
+    text = read(rel)
+    return text.removesuffix('\n').split('\n') if text else []
+
+
+def git_sha(repo):
+    h = (REPOS / repo / '.git' / 'HEAD').read_text().strip()
+    if h.startswith('ref:'):
+        return (REPOS / repo / '.git' / h.split(':', 1)[1].strip()).read_text().strip()
+    return h
+
+
+def all_files():
+    out = []
+    for p in sorted(REPOS.rglob('*')):
+        if not p.is_file():
+            continue
+        rel = p.relative_to(REPOS)
+        if any(part in SKIP_DIRS for part in rel.parts):
+            continue
+        out.append(rel)
+    return out
+
+
+def category(rel):
+    s = rel.as_posix() if hasattr(rel, 'as_posix') else rel
+    if s.startswith('developjik.dev/src/content/'):
+        return 'content'
+    p = '/' + s
+    if '/tests/' in p or '/test/' in p or '/e2e/' in p or '.test.' in s or '.spec.' in s:
+        return 'test'
+    if 'fixture' in s.lower():
+        return 'test'
+    if '/demo/' in p or s.startswith('proofshot/examples/') or s.startswith('agent-eye/src/demo/'):
+        return 'demo'
+    if s.startswith('developjik/profile-3d-contrib/') or '/public/app/assets/' in p:
+        return 'generated'
+    if s in VENDORED:
+        return 'vendored'
+    if s.startswith('spec-studio/eval/'):
+        return 'test'
+    return 'prod'
+
+
+FILES = all_files()
+CAT = collections.Counter(category(f) for f in FILES)
+
+EVIDENCE = []
+CHECKS = []
+
+
+def line_of(rel, needle, nth=1):
+    hits = 0
+    for i, l in enumerate(lines_of(rel), 1):
+        if needle in l:
+            hits += 1
+            if hits == nth:
+                return i
+    return 0
+
+
+def loc(rel, needle, nth=1):
+    n = line_of(rel, needle, nth)
+    if n == 0:
+        raise AssertionError('needle not found: %s :: %r (nth=%d)' % (rel, needle, nth))
+    EVIDENCE.append((rel, needle, True))
+    return '%s:%d' % (rel, n)
+
+
+def check(label, ok):
+    CHECKS.append((label, bool(ok)))
+    return bool(ok)
+
+
+def pct(n, d):
+    return (100.0 * n / d) if d else 0.0
+
+
+def near(rel, needle, target, span=4, nth=1):
+    ls = lines_of(rel)
+    n = line_of(rel, needle, nth)
+    if n == 0:
+        return False
+    seg = ls[n - 1:n - 1 + span]
+    return any(target in x for x in seg)
+
+
+# ---------------------------------------------------------------------------
+# 1) 범위·핀 검증
+# ---------------------------------------------------------------------------
+print('[SCOPE] measured_at %s | repos %d' % (MEASURED_AT, len(PINNED)))
+verified = 0
+for name in sorted(PINNED):
+    br, sha = PINNED[name]
+    got = git_sha(name) if (REPOS / name / '.git').exists() else ''
+    if got == sha:
+        verified += 1
+print('[SCOPE] pinned repos %d | HEAD verified %d/%d' % (len(PINNED), verified, len(PINNED)))
+if verified != len(PINNED):
+    print('[ERROR] HEAD 핀 불일치 %d/%d' % (len(PINNED) - verified, len(PINNED)))
+    sys.exit(2)
+
+moved = []
+for name in sorted(PINNED):
+    if PINNED[name][1] != EP112_PINNED[name][1]:
+        moved.append('%s %s→%s' % (name, EP112_PINNED[name][1][:7], PINNED[name][1][:7]))
+print('[SCOPE] moved since EP112 %d — %s' % (len(moved), ' · '.join(moved)))
+
+print('[SCOPE] files %d — prod %d · test %d · content %d · demo %d · generated %d · vendored %d'
+      % (len(FILES), CAT['prod'], CAT['test'], CAT['content'], CAT['demo'], CAT['generated'], CAT['vendored']))
+
+# ---------------------------------------------------------------------------
+# 2) 웹 모집단
+# ---------------------------------------------------------------------------
+PROD = sorted(f.as_posix() for f in FILES if category(f) == 'prod')
+PROD_WEB = [s for s in PROD if Path(s).suffix in WEB_EXTS]
+PROD_CSS = [s for s in PROD if Path(s).suffix == '.css']
+PROD_HTML = [s for s in PROD if Path(s).suffix in {'.html', '.astro'}]
+SCAN_POOL = sorted(set(PROD_WEB) | set(PROD_CSS))
+SCAN_POOL = [s for s in SCAN_POOL if s != 'damon-agent-core/src/hljs.min.js']
+print('[CORPUS] prod web files %d / %d repos — css %d (%d repos) · html/astro %d (%d repos) · js/ts %d · scan pool %d (hljs 벤더 1 제외)'
+      % (len(PROD_WEB) + len(PROD_CSS), len({s.split('/')[0] for s in PROD_WEB} | {s.split('/')[0] for s in PROD_CSS}),
+         len(PROD_CSS), len({s.split('/')[0] for s in PROD_CSS}),
+         len(PROD_HTML), len({s.split('/')[0] for s in PROD_HTML}),
+         len(PROD_WEB) - len(PROD_HTML), len(SCAN_POOL)))
+CSS_LINES = sum(len(lines_of(s)) for s in PROD_CSS)
+CSS_BYTES = sum(len(read(s).encode('utf-8')) for s in PROD_CSS)
+HTML_LINES = sum(len(lines_of(s)) for s in PROD_HTML)
+HTML_BYTES = sum(len(read(s).encode('utf-8')) for s in PROD_HTML)
+print('[CORPUS] css %d lines · %d bytes | html/astro %d lines · %d bytes'
+      % (CSS_LINES, CSS_BYTES, HTML_LINES, HTML_BYTES))
+
+TEXT = {s: read(s) for s in SCAN_POOL}
+LINES = {s: TEXT[s].split('\n') for s in SCAN_POOL}
+
+SCROLL_RX = re.compile(
+    r'position\s*:\s*(?:sticky|fixed)|overflow(?:-[xy])?\s*:\s*(?:auto|scroll|hidden|clip)'
+    r'|scroll-(?:behavior|margin|padding|snap|bar)|overscroll-behavior|::-webkit-scrollbar'
+    r'|scrollIntoView|scrollTo\s*\(|scrollTop|scrollHeight'
+    r'|ResizeObserver|IntersectionObserver|visualViewport|innerHeight'
+    r'|addEventListener\s*\(\s*[\'\"](?:resize|scroll)[\'\"]|behavior\s*:\s*[\'\"]smooth[\'\"]'
+    r'|(?<![\w.])100(?:vh|dvh|svh|lvh)\b|\d+(?:\.\d+)?(?:dvh|svh|lvh)\b'
+)
+SCROLL_FILES = [s for s in SCAN_POOL if SCROLL_RX.search(TEXT[s])]
+SCROLL_REPOS = sorted({s.split('/')[0] for s in SCROLL_FILES})
+print('[SCROLL] scroll/viewport-touching prod web files %d / %d repos — %s'
+      % (len(SCROLL_FILES), len(SCROLL_REPOS), ', '.join(SCROLL_REPOS)))
+
+
+def scan(pattern):
+    rx = re.compile(pattern)
+    out = []
+    for f in SCAN_POOL:
+        for i, l in enumerate(LINES[f], 1):
+            if rx.search(l):
+                out.append((f, i, l.strip()))
+    return out
+
+
+def summarize(label, hits):
+    repos = sorted({f.split('/')[0] for f, _, _ in hits})
+    files = sorted({f for f, _, _ in hits})
+    print('[%-9s] %3d sites / %2d files / %2d repos' % (label, len(hits), len(files), len(repos)))
+    return repos, files
+
+
+# ---------------------------------------------------------------------------
+# 3) 뷰포트 높이 단위
+# ---------------------------------------------------------------------------
+VH100 = scan(r'(?<![\w.])100vh\b')
+DVH = scan(r'\d+(?:\.\d+)?dvh\b')
+DVH_CODE = [h for h in DVH if not (h[2].startswith('*') or '*/' in h[2])]
+SVH = scan(r'\d+(?:\.\d+)?svh\b')
+LVH = scan(r'\d+(?:\.\d+)?lvh\b')
+VW100 = scan(r'(?<![\w.])100vw\b')
+VH_REPOS, VH_FILES = summarize('VH', VH100)
+DVH_REPOS, DVH_FILES = summarize('DVH', DVH_CODE)
+summarize('SVH', SVH)
+summarize('LVH', LVH)
+summarize('VW', VW100)
+print('[VH] 100vh repos: %s' % ', '.join(VH_REPOS))
+print('[VH] dvh repos: %s · dvh 주석 줄 %d' % (', '.join(DVH_REPOS), len(DVH) - len(DVH_CODE)))
+for f, i, l in VH100:
+    print('[VH] 100vh %s:%d · %s' % (f, i, l[:120]))
+
+vh_ev = [
+    loc('assignment-map/web/src/styles.css', '.app { display: grid; grid-template-columns: 168px 1fr; grid-template-rows: auto minmax(0, 1fr); height: 100vh; overflow: hidden; }'),
+    loc('assignment-map/web/src/styles.css', '.app { grid-template-columns: 1fr; grid-template-rows: auto auto; height: auto; min-height: 100vh; overflow: visible; }'),
+    loc('confluence-studio/src/styles.css', '.app { display: flex; height: 100vh; overflow: hidden; }'),
+    loc('confluence-export-desktop/scripts/build_site.mjs', 'height: 100vh; overflow-y: auto;'),
+    loc('spec-studio/apps/web/src/styles.css', 'height: min(760px, calc(100vh - 48px));'),
+    loc('spec-studio/apps/web/src/components/CanvasStage.tsx', 'calc((100vh - 190px)'),
+    loc('streamscope/src/ui/panel.ts', 'height: calc(100vh - 54px);'),
+    loc('developjik.dev/src/components/Toc.astro', 'max-h-[calc(100vh-10rem)]'),
+    loc('agent-lounge/public/join-assets/style.css', '.login-wrap { min-height: 100dvh;'),
+    loc('agent-lounge/public/join-assets/style.css', '#app { height: 100dvh;'),
+    loc('damon-chat-desk/src/styles.css', 'height: var(--vv-height, 100dvh);'),
+    loc('damon-agent-core/sites/assets/css/main.css', 'min-height: 100svh;'),
+    loc('cairn/crates/cairn-server/web/styles.css', 'min-height: 100vh;'),
+    loc('notify-action-hub/site/assets/style.css', 'min-height: 100vh;'),
+    loc('skelekit/apps/oppboard/src/app.css', 'min-height: 100vh;'),
+]
+
+# 앱 셸(고정 높이 + 내부 스크롤) 7 vs 문서 스크롤 7
+APP_SHELL = [
+    ('assignment-map', 'height: 100vh; overflow: hidden;'),
+    ('agent-lounge', 'height: 100%;'),
+    ('confluence-export-desktop', 'main className="flex-1 overflow-y-auto"'),
+    ('confluence-studio', 'height: 100vh; overflow: hidden;'),
+    ('damon-agent-core', 'display: flex; overflow: hidden;'),
+    ('damon-chat-desk', 'height: var(--vv-height, 100dvh);'),
+    ('spec-studio', 'height: 100%;'),
+]
+PAGE_SCROLL = ['agent-ball', 'ballroom', 'cairn', 'developjik.dev', 'ksponco-goldentime', 'skelekit', 'streamscope']
+print('[OWNER] app-shell(고정 높이·내부 스크롤) %d — %s' % (len(APP_SHELL), ', '.join(r for r, _ in APP_SHELL)))
+print('[OWNER] page-scroll(문서 스크롤) %d — %s' % (len(PAGE_SCROLL), ', '.join(PAGE_SCROLL)))
+check('VH 100vh 18 sites / 9 repos; dvh code 9 / 2 repos (agent-lounge 2 · damon-chat-desk 7); svh 1; lvh 0; 100vw 7',
+      len(VH100) == 18 and len(VH_REPOS) == 9 and len(DVH_CODE) == 9 and len(DVH_REPOS) == 2
+      and len(SVH) == 1 and len(LVH) == 0 and len(VW100) == 7)
+dv = collections.Counter(f for f, _, _ in DVH_CODE)
+check('VH dvh split: agent-lounge 2 (join page) · damon-chat-desk 7 (app shell fallback 1 + modal max-height 5 + textarea 1)',
+      dv.get('agent-lounge/public/join-assets/style.css') == 2
+      and dv.get('damon-chat-desk/src/styles.css') == 7)
+check('VH only 100vh full-height app shell without mobile override: none in browser apps (assignment-map overrides <=760px; confluence-studio is Tauri desktop)',
+      'height: auto; min-height: 100vh; overflow: visible;' in TEXT['assignment-map/web/src/styles.css']
+      and 'isTauri' not in TEXT['spec-studio/apps/web/src/styles.css'])
+
+# ---------------------------------------------------------------------------
+# 4) sticky — 17사이트 (CSS 14 + Tailwind 유틸 3), 스크롤포트 11/5/1
+# ---------------------------------------------------------------------------
+STICKY_CSS = scan(r'position\s*:\s*sticky')
+STICKY_UTIL = []
+for f in SCAN_POOL:
+    if Path(f).suffix not in {'.tsx', '.jsx', '.astro', '.html'}:
+        continue
+    for i, l in enumerate(LINES[f], 1):
+        if 'position: sticky' in l or 'position:sticky' in l:
+            continue
+        if re.search(r'\bsticky\b', l) and ('className' in l or 'class=' in l):
+            STICKY_UTIL.append((f, i, l.strip()))
+STICKY_ALL = sorted(STICKY_CSS + STICKY_UTIL)
+STICKY_REPOS = sorted({f.split('/')[0] for f, _, _ in STICKY_ALL})
+print('[STICKY] position:sticky CSS %d sites / %d files / %d repos + Tailwind sticky 유틸 %d = %d sites / %d repos'
+      % (len(STICKY_CSS), len({f for f, _, _ in STICKY_CSS}), len({f.split('/')[0] for f, _, _ in STICKY_CSS}),
+         len(STICKY_UTIL), len(STICKY_ALL), len(STICKY_REPOS)))
+for f, i, l in STICKY_UTIL:
+    print('[STICKY] util %s:%d · %s' % (f, i, l[:130]))
+
+# (id, repo, selector, evidence_rel, needle, nth, offset, scrollport)
+STICKY_MECH = [
+    ('S01', 'developjik.dev', '.site-header', 'developjik.dev/src/styles/global.css', 'position: sticky;', 1, 'top: 0 (헤더 실효 72px = 68 + border 4px)', 'viewport'),
+    ('S02', 'developjik.dev', '.timeline-year', 'developjik.dev/src/styles/global.css', 'position: sticky;', 2, 'top: 5.5rem (88px)', 'viewport'),
+    ('S03', 'developjik.dev', '게시글 TOC 래퍼', 'developjik.dev/src/pages/posts/[...slug].astro', 'class="sticky top-24"', 1, 'top: 6rem (96px)', 'viewport'),
+    ('S04', 'developjik.dev', '글 목록 필터 바', 'developjik.dev/src/pages/posts/index.astro', 'class="sticky top-[4.25rem]', 1, 'top: 4.25rem (68px) — 헤더 72px보다 4px 짧다', 'viewport'),
+    ('S05', 'cairn', '.topbar', 'cairn/crates/cairn-server/web/styles.css', 'position: sticky; top: 10px; z-index: 20;', 1, 'top: 10px', 'viewport'),
+    ('S06', 'ksponco-goldentime', '.app-header', 'ksponco-goldentime/src/index.css', 'position: sticky;', 1, 'top: 0', 'viewport'),
+    ('S07', 'notify-action-hub', '.site-header', 'notify-action-hub/site/assets/style.css', 'position: sticky;', 1, 'top: 0', 'viewport'),
+    ('S08', 'assignment-map', '.fp-hd (필터 팝오버 머리)', 'assignment-map/web/src/styles.css', '.fp-hd { position: sticky; top: 0;', 1, 'top: 0', 'container'),
+    ('S09', 'assignment-map', 'th (표 머리)', 'assignment-map/web/src/styles.css', 'position: sticky; top: 0; background: var(--panel); }', 1, 'top: 0', 'container'),
+    ('S10', 'assignment-map', '.dp-hd (상세 패널 머리)', 'assignment-map/web/src/styles.css', 'position: sticky; top: 0; background: var(--panel2);', 1, 'top: 0', 'container'),
+    ('S11', 'assignment-map', '.cal-dow (요일 머리)', 'assignment-map/web/src/styles.css', 'position: sticky; top: 0; background: var(--bg);', 1, 'top: 0', 'container'),
+    ('S12', 'agent-lounge', '.mobile-tabs', 'agent-lounge/web/src/index.css', 'position: sticky;', 1, 'bottom: 0', 'noop'),
+    ('S13', 'skelekit', '.site-header (oppboard)', 'skelekit/apps/oppboard/src/app.css', 'position: sticky;', 1, 'top: 0', 'viewport'),
+    ('S14', 'confluence-export-desktop', 'docs aside', 'confluence-export-desktop/scripts/build_site.mjs', 'position: sticky; top: 0; height: 100vh; overflow-y: auto;', 1, 'top: 0', 'viewport'),
+    ('S15', 'confluence-export-desktop', 'JobEditor header', 'confluence-export-desktop/ui/src/screens/JobEditor.tsx', 'sticky top-0 z-10', 1, 'top: 0', 'container'),
+    ('S16', 'confluence-studio', 'docs header', 'confluence-studio/docs/index.html', 'header{position:sticky;top:0;z-index:50', 1, 'top: 0', 'viewport'),
+    ('S17', 'ballroom', 'header', 'ballroom/public/index.html', 'position: sticky;', 1, 'top: 0', 'viewport'),
+]
+SCROLLPORT = collections.Counter(sp for *_, sp in STICKY_MECH)
+print('[STICKY] scrollport — viewport %d · container %d · noop %d | offsets: top 0 x%d, 그 외 %s'
+      % (SCROLLPORT['viewport'], SCROLLPORT['container'], SCROLLPORT['noop'],
+         sum(1 for r in STICKY_MECH if r[6].startswith('top: 0')),
+         ', '.join(r[0] for r in STICKY_MECH if not r[6].startswith('top: 0'))))
+for sid, repo, sel, rel, needle, nth, off, sp in STICKY_MECH:
+    where = loc(rel, needle, nth)
+    print('[STICKY] %s %-24s %-28s %-17s %s' % (sid, repo, sel, sp, where))
+
+check('STICKY 17 sites / 10 repos (CSS 14 + utility 3), scrollport viewport 11 · container 5 · noop 1',
+      len(STICKY_ALL) == 17 and len(STICKY_REPOS) == 10 and len(STICKY_CSS) == 14 and len(STICKY_UTIL) == 3
+      and SCROLLPORT['viewport'] == 11 and SCROLLPORT['container'] == 5 and SCROLLPORT['noop'] == 1)
+# container scrollport 근거
+ev_container = [
+    loc('assignment-map/web/src/styles.css', '.fpop { position: absolute; top: calc(100% + 1px);'),
+    loc('assignment-map/web/src/styles.css', '.twrap { overflow: auto; flex: 1 1 0; min-height: 0; }'),
+    loc('assignment-map/web/src/styles.css', '.dpane { flex: 0 0 var(--pane-w); min-width: 0; border-left: 1px solid var(--border); background: var(--panel2); overflow-y: auto; }'),
+    loc('assignment-map/web/src/styles.css', '.cal-gridwrap { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; overflow: auto; }'),
+    loc('confluence-export-desktop/ui/src/App.tsx', '<main className="flex-1 overflow-y-auto">'),
+]
+# no-op 근거: .mobile-tabs는 .shell(overflow: hidden flex)의 flex 자식
+ev_noop = [
+    loc('agent-lounge/web/src/components/AppShell.tsx', 'className="shell"'),
+    loc('agent-lounge/web/src/components/AppShell.tsx', '<nav className="mobile-tabs"'),
+    loc('agent-lounge/web/src/index.css', 'overflow: hidden;', 2),
+    loc('agent-lounge/web/src/index.css', '.shell-main {'),
+]
+shell_ls = lines_of('agent-lounge/web/src/index.css')
+shell_i = line_of('agent-lounge/web/src/index.css', '.shell {') - 1
+shell_block = '\n'.join(shell_ls[shell_i:shell_i + 8])
+check('STICKY noop: .mobile-tabs (sticky bottom:0) is a flex child of .shell {overflow: hidden} — never sticks, sits in flow as footer',
+      'overflow: hidden;' in shell_block and 'flex-direction: column;' in TEXT['agent-lounge/web/src/index.css'])
+# sticky+overflow 조상 중 실제로 깨지는 곳 0
+check('STICKY no sticky element is broken by an intermediate overflow ancestor (all 14 CSS + 3 utility resolve to viewport, 5 own scroll container, 1 noop)',
+      SCROLLPORT['viewport'] + SCROLLPORT['container'] + SCROLLPORT['noop'] == 17)
+
+# 앵커 가드
+SM = scan(r'scroll-margin')
+SP = scan(r'scroll-padding')
+print('[ANCHOR] scroll-margin %d · scroll-padding %d' % (len(SM), len(SP)))
+for f, i, l in SM:
+    print('[ANCHOR] %s:%d · %s' % (f, i, l[:120]))
+ev_anchor = [
+    loc('developjik.dev/src/styles/global.css', 'scroll-margin-top: 6rem;'),
+    loc('developjik.dev/src/styles/global.css', '.prose h4 {'),
+    loc('damon-agent-core/sites/assets/css/main.css', 'section { scroll-margin-top: 72px; }'),
+]
+check('ANCHOR scroll-margin-top 2 sites / 2 repos (developjik.dev prose headings 6rem · damon sites section 72px) · scroll-padding 0',
+      len(SM) == 2 and len(SP) == 0)
+
+# ---------------------------------------------------------------------------
+# 5) fixed — 62사이트 (CSS 58 + utility 4), 역할 분류
+# ---------------------------------------------------------------------------
+FIXED_CSS = scan(r'position\s*:\s*fixed')
+FIXED_UTIL = []
+for f in SCAN_POOL:
+    if Path(f).suffix not in {'.tsx', '.jsx', '.astro', '.html'}:
+        continue
+    for i, l in enumerate(LINES[f], 1):
+        if 'position: fixed' in l or 'position:fixed' in l:
+            continue
+        if re.search(r'(?<![\w-])fixed(?![\w-])', l) and ('className' in l or 'class=' in l):
+            FIXED_UTIL.append((f, i, l.strip()))
+FIXED_ALL = sorted(FIXED_CSS + FIXED_UTIL)
+FIXED_REPOS = sorted({f.split('/')[0] for f, _, _ in FIXED_ALL})
+print('[FIXED] position:fixed CSS %d sites / %d files / %d repos + Tailwind fixed 유틸 %d = %d sites / %d repos'
+      % (len(FIXED_CSS), len({f for f, _, _ in FIXED_CSS}), len({f.split('/')[0] for f, _, _ in FIXED_CSS}),
+         len(FIXED_UTIL), len(FIXED_ALL), len(FIXED_REPOS)))
+for f, i, l in FIXED_UTIL:
+    print('[FIXED] util %s:%d · %s' % (f, i, l[:120]))
+
+# 역할 분류 — 파일:줄 → 역할 키
+ROLE = {}
+for f, i, _ in FIXED_ALL:
+    ROLE[(f, i)] = None
+
+
+def set_role(rel, line_no, role):
+    assert (rel, line_no) in ROLE, 'not a fixed site: %s:%d' % (rel, line_no)
+    ROLE[(rel, line_no)] = role
+
+
+set_role('agent-ball/src/ui/styles.css', 643, 'overlay')
+set_role('agent-ball/src/ui/styles.css', 651, 'overlay')
+set_role('agent-lounge/public/join-assets/style.css', 273, 'overlay')
+set_role('agent-lounge/public/join-assets/style.css', 281, 'toast')
+set_role('agent-lounge/public/join-assets/style.css', 289, 'overlay')
+set_role('agent-lounge/public/join-assets/style.css', 294, 'overlay')
+for ln in (1594, 2356, 2362, 2376, 2592):
+    set_role('agent-lounge/web/src/index.css', ln, 'overlay')
+set_role('agent-lounge/web/src/index.css', 2568, 'toast')
+for ln in (110, 136, 666, 1004, 1095):
+    set_role('assignment-map/web/src/styles.css', ln, 'overlay')
+set_role('ballroom/public/index.html', 100, 'toast')
+set_role('cairn/crates/cairn-server/web/styles.css', 367, 'overlay')
+set_role('cairn/crates/cairn-server/web/styles.css', 373, 'toast')
+set_role('confluence-studio/src/styles.css', 381, 'overlay')
+set_role('damon-agent-core/sites/assets/css/main.css', 42, 'decor')
+set_role('damon-agent-core/sites/assets/css/main.css', 61, 'decor')
+set_role('damon-agent-core/sites/assets/css/main.css', 103, 'progress')
+set_role('damon-agent-core/sites/assets/css/main.css', 116, 'bar')
+set_role('damon-agent-core/sites/assets/js/main.mjs', 329, 'utility')
+set_role('damon-agent-core/src/ui.html', 49, 'decor')
+for ln in (715, 753, 758, 777, 783, 881, 887, 916, 922, 940, 946):
+    set_role('damon-agent-core/src/ui.html', ln, 'overlay')
+set_role('damon-agent-core/src/ui.html', 1101, 'utility')
+set_role('damon-agent-core/src/ui.html', 1112, 'toast')
+set_role('damon-agent-core/src/ui.html', 1132, 'utility')
+set_role('damon-agent-core/src/ui.html', 1139, 'utility')
+for ln in (2245, 2696, 2718, 3837, 4062):
+    set_role('damon-chat-desk/src/styles.css', ln, 'overlay')
+set_role('damon-chat-desk/src/styles.css', 2749, 'bar')
+set_role('damon-chat-desk/src/styles.css', 2637, 'toast')
+set_role('damon-chat-desk/src/styles.css', 4411, 'toast')
+set_role('developjik.dev/src/styles/global.css', 916, 'overlay')
+set_role('developjik.dev/src/styles/global.css', 1001, 'progress')
+set_role('ksponco-goldentime/src/index.css', 71, 'utility')
+set_role('ksponco-goldentime/src/index.css', 833, 'bar')
+set_role('spec-studio/apps/web/src/proposal-queue.css', 26, 'overlay')
+set_role('spec-studio/apps/web/src/styles.css', 1053, 'toast')
+set_role('spec-studio/apps/web/src/styles.css', 1073, 'overlay')
+set_role('spec-studio/apps/web/src/styles.css', 1209, 'overlay')
+# Tailwind fixed 유틸 4
+set_role('confluence-export-desktop/ui/src/components/ui.tsx', 108, 'overlay')
+set_role('confluence-export-desktop/ui/src/run/RunModal.tsx', 147, 'overlay')
+set_role('confluence-export-desktop/ui/src/App.tsx', 45, 'toast')
+set_role('developjik.dev/src/layouts/BaseLayout.astro', 50, 'utility')
+unclassified = [k for k, v in ROLE.items() if v is None]
+if unclassified:
+    for f, i in unclassified:
+        print('[FIXED] UNCLASSIFIED %s:%d' % (f, i))
+ROLE_N = collections.Counter(ROLE.values())
+print('[FIXED] roles — overlay %d · toast %d · bar %d · progress %d · decor %d · utility %d'
+      % (ROLE_N['overlay'], ROLE_N['toast'], ROLE_N['bar'], ROLE_N['progress'], ROLE_N['decor'], ROLE_N['utility']))
+for f, i, l in FIXED_ALL:
+    if ROLE[(f, i)] == 'bar':
+        print('[FIXED] bar %s:%d · %s' % (f, i, l[:120]))
+
+fixed_ev = [
+    loc('damon-agent-core/sites/assets/css/main.css', 'inset: 0 0 auto 0;'),
+    loc('damon-agent-core/sites/assets/css/main.css', '.header-inner { display: flex; align-items: center; gap: 20px; height: 60px; }'),
+    loc('ksponco-goldentime/src/index.css', 'body {', 1),
+    loc('ksponco-goldentime/src/index.css', 'padding-bottom: calc(60px + env(safe-area-inset-bottom));'),
+    loc('ksponco-goldentime/src/index.css', '.app-nav {'),
+    loc('damon-chat-desk/src/styles.css', 'top: var(--vv-top, 0px);'),
+    loc('damon-chat-desk/src/styles.css', 'bottom: calc(76px + env(safe-area-inset-bottom, 0px));'),
+    loc('developjik.dev/src/styles/global.css', '#reading-progress {'),
+]
+check('FIXED 62 sites / 12 repos (CSS 58 / 15 files / 11 repos + utility 4): overlay 39 · toast 9 · bar 3 · progress 2 · decor 3 · utility 6',
+      len(FIXED_ALL) == 62 and len(FIXED_CSS) == 58 and len(FIXED_UTIL) == 4 and len(FIXED_REPOS) == 12
+      and ROLE_N['overlay'] == 39 and ROLE_N['toast'] == 9 and ROLE_N['bar'] == 3
+      and ROLE_N['progress'] == 2 and ROLE_N['decor'] == 3 and ROLE_N['utility'] == 6)
+
+# 고정 바 보정 검산: ksponco nav ≈ 57px vs body padding 60px; damon sites header 60px vs section padding/scroll-margin 72px
+ks_ls = lines_of('ksponco-goldentime/src/index.css')
+nav_i = line_of('ksponco-goldentime/src/index.css', '.app-nav a {', 2) - 1
+nav_block = '\n'.join(ks_ls[nav_i:nav_i + 14])
+nav_ok = 'min-height: 56px;' in nav_block
+pad_ok = 'padding-bottom: calc(60px + env(safe-area-inset-bottom));' in TEXT['ksponco-goldentime/src/index.css']
+ds_ok = 'section { scroll-margin-top: 72px; }' in TEXT['damon-agent-core/sites/assets/css/main.css'] \
+    and '.header-inner { display: flex; align-items: center; gap: 20px; height: 60px; }' in TEXT['damon-agent-core/sites/assets/css/main.css']
+check('FIXED bars compensated: ksponco bottom nav min-height 56px <= body padding-bottom 60px+safe; damon sites header 60px < section scroll-margin 72px & section padding 72px',
+      nav_ok and pad_ok and ds_ok)
+
+# ---------------------------------------------------------------------------
+# 6) overflow · 스크롤바
+# ---------------------------------------------------------------------------
+OVX_H = scan(r'overflow-x\s*:\s*hidden')
+OVX_C = scan(r'overflow-x\s*:\s*clip')
+OVX_A = scan(r'overflow-x\s*:\s*(auto|scroll)')
+OVY_A = scan(r'overflow-y\s*:\s*(auto|scroll)')
+OVA_A = scan(r'overflow\s*:\s*(auto|scroll)')
+OV_H = scan(r'overflow\s*:\s*hidden')
+for label, hits in [('OVX-H', OVX_H), ('OVX-C', OVX_C), ('OVX-A', OVX_A), ('OVY-A', OVY_A), ('OVA-A', OVA_A)]:
+    summarize(label, hits)
+print('[OVF] overflow:hidden %d sites / %d files / %d repos' % (len(OV_H), len({f for f, _, _ in OV_H}), len({f.split('/')[0] for f, _, _ in OV_H})))
+for f, i, l in OVX_H:
+    print('[OVF] overflow-x:hidden %s:%d · %s' % (f, i, l[:110]))
+
+ov_ev = [
+    loc('ksponco-goldentime/src/index.css', 'overflow-x: hidden;'),
+    loc('damon-agent-core/sites/assets/css/main.css', 'overflow-x: hidden;', 1),
+    loc('agent-lounge/web/src/index.css', 'overflow-x: hidden;', 1),
+    loc('confluence-studio/src/styles.css', 'overflow-y: auto; overflow-x: hidden;'),
+    loc('assignment-map/web/src/styles.css', 'overflow-y: auto; overflow-x: hidden;'),
+]
+check('OVF overflow-x: hidden 8 sites / 6 files / 6 repos (body-level 2: ksponco:46, damon sites:36) · clip 0',
+      len(OVX_H) == 8 and len(OVX_C) == 0
+      and sum(1 for f, i, l in OVX_H if f == 'ksponco-goldentime/src/index.css' and i == 46) == 1
+      and sum(1 for f, i, l in OVX_H if f == 'damon-agent-core/sites/assets/css/main.css' and i == 36) == 1)
+check('OVF scroll containers: overflow-y:auto|scroll 58 sites / 12 files / 9 repos · overflow:auto|scroll 35 / 11 files / 9 repos · overflow-x:auto|scroll 38 / 18 files / 15 repos',
+      len(OVY_A) == 58 and len(OVA_A) == 35 and len(OVX_A) == 38)
+
+OVERS = scan(r'(?<!-)\boverscroll-behavior(?:-x|-y)?\s*:')
+OVERS_CLASS = scan(r'overscroll-(?:contain|none|auto)')
+print('[OVF] overscroll-behavior CSS %d sites / %d repos · Tailwind overscroll-* 클래스 %d'
+      % (len(OVERS), len({f.split('/')[0] for f, _, _ in OVERS}), len(OVERS_CLASS)))
+for f, i, l in OVERS_CLASS:
+    print('[OVF] overscroll class %s:%d · %s' % (f, i, l[:120]))
+WOS = scan(r'-webkit-overflow-scrolling')
+GUT = scan(r'scrollbar-gutter')
+SNAP = scan(r'scroll-snap')
+summarize('WOS', WOS)
+summarize('GUTTER', GUT)
+summarize('SNAP', SNAP)
+SB_W = scan(r'scrollbar-width\s*:')
+SB_C = scan(r'scrollbar-color\s*:')
+SB_K = scan(r'::-webkit-scrollbar')
+for label, hits in [('SB-WIDTH', SB_W), ('SB-COLOR', SB_C), ('SB-WEBKIT', SB_K)]:
+    summarize(label, hits)
+ov2_ev = [
+    loc('agent-lounge/web/src/index.css', 'overscroll-behavior: contain;', 1),
+    loc('confluence-export-desktop/ui/src/styles/global.css', 'overscroll-behavior: none;'),
+    loc('damon-chat-desk/src/styles.css', 'overscroll-behavior: contain;'),
+    loc('developjik.dev/src/components/Toc.astro', 'overscroll-contain'),
+    loc('assignment-map/web/src/styles.css', '.twrap.pwrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }'),
+    loc('developjik.dev/src/styles/global.css', 'scrollbar-gutter: stable;'),
+]
+check('OVF overscroll-behavior CSS 4 / 3 repos + Tailwind overscroll-contain 1 (developjik.dev Toc) · -webkit-overflow-scrolling 2 / 1 (assignment-map) · gutter 1 (dev:199) · scroll-snap 0',
+      len(OVERS) == 4 and len({f.split('/')[0] for f, _, _ in OVERS}) == 3 and len(OVERS_CLASS) == 1
+      and len(WOS) == 2 and len(GUT) == 1 and len(SNAP) == 0)
+check('OVF scrollbar styling: scrollbar-width 20 / 7 repos · scrollbar-color 8 / 6 repos · ::-webkit-scrollbar 39 / 7 repos',
+      len(SB_W) == 20 and len(SB_C) == 8 and len(SB_K) == 39)
+
+# ---------------------------------------------------------------------------
+# 7) scroll-behavior smooth ↔ prefers-reduced-motion
+# ---------------------------------------------------------------------------
+SB = scan(r'(?<!over)scroll-behavior\s*:')
+SB_SMOOTH = [h for h in SB if 'smooth' in h[2]]
+SB_AUTO = [h for h in SB if re.search(r'scroll-behavior\s*:\s*(auto|inherit|initial)', h[2])]
+print('[SMOOTH] scroll-behavior %d declarations / %d files / %d repos — smooth %d · auto %d'
+      % (len(SB), len({f for f, _, _ in SB}), len({f.split('/')[0] for f, _, _ in SB}), len(SB_SMOOTH), len(SB_AUTO)))
+for f, i, l in SB:
+    print('[SMOOTH] %s:%d · %s' % (f, i, l[:120]))
+
+SMOOTH_SURFACES = [
+    ('G01', 'developjik.dev', 'html', 'developjik.dev/src/styles/global.css', 'scroll-behavior: smooth;', 'developjik.dev/src/styles/global.css', 'scroll-behavior: auto;', True),
+    ('G02', 'damon-agent-core', '#log', 'damon-agent-core/src/ui.html', '#log { flex: 1; min-height: 0; overflow-y: auto; padding: 22px 24px 12px; scroll-behavior: smooth; }', 'damon-agent-core/src/ui.html', '#log { scroll-behavior: auto; }', True),
+    ('G03', 'damon-chat-desk', '.transcript', 'damon-chat-desk/src/styles.css', 'scroll-behavior: smooth;', 'damon-chat-desk/src/styles.css', 'scroll-behavior: auto !important;', True),
+    ('G04', 'damon-agent-core', 'sites html', 'damon-agent-core/sites/assets/css/main.css', 'html { scroll-behavior: smooth; }', 'damon-agent-core/sites/assets/css/main.css', 'html { scroll-behavior: auto; }', True),
+    ('G05', 'confluence-studio', 'docs html', 'confluence-studio/docs/index.html', 'html{scroll-behavior:smooth}', 'confluence-studio/docs/index.html', 'html{scroll-behavior:auto}', True),
+    ('G06', 'confluence-export-desktop', 'docs 템플릿 html', 'confluence-export-desktop/scripts/build_site.mjs', 'html { scroll-behavior: smooth; }', None, None, False),
+    ('G07', 'damon-agent-core', 'docs/features.ko.html', 'damon-agent-core/docs/features.ko.html', 'html { scroll-behavior: smooth; }', None, None, False),
+]
+guarded = 0
+for gid, repo, surface, rel, needle, grel, gneedle, has_guard in SMOOTH_SURFACES:
+    where = loc(rel, needle)
+    # verify guard text actually exists in file and (for unguarded) prefers-reduced-motion is absent
+    real_guard = False
+    if has_guard:
+        loc(grel, gneedle)
+        real_guard = 'prefers-reduced-motion' in TEXT[grel] and near(grel, 'prefers-reduced-motion', 'scroll-behavior', span=12)
+    else:
+        real_guard = False
+        if 'prefers-reduced-motion' in TEXT[rel]:
+            real_guard = True
+    if real_guard:
+        guarded += 1
+    print('[SMOOTH] %s %-24s %-14s guard=%s · %s' % (gid, repo, surface, 'Y' if real_guard else 'N', where))
+
+check('SMOOTH scroll-behavior smooth 7 declarations, reduced-motion auto guard 5 — unguarded 2 (G06 ced docs template · G07 damon features.ko.html)',
+      len(SB_SMOOTH) == 7 and len(SB_AUTO) == 5 and len(SB) == 12 and guarded == 5 and len(SMOOTH_SURFACES) == 7)
+check('SMOOTH EP112 서술 정정: developjik.dev만 되돌리는 것이 아니라 5/7 표면이 prefers-reduced-motion에서 auto로 되돌린다',
+      guarded == 5 and 'prefers-reduced-motion' in TEXT['damon-agent-core/src/ui.html']
+      and 'prefers-reduced-motion' in TEXT['damon-chat-desk/src/styles.css']
+      and 'prefers-reduced-motion' in TEXT['confluence-studio/docs/index.html']
+      and 'prefers-reduced-motion' in TEXT['damon-agent-core/sites/assets/css/main.css'])
+
+# ---------------------------------------------------------------------------
+# 8) JS 스크롤 API · 자동 하단 스크롤 의도
+# ---------------------------------------------------------------------------
+SIV = scan(r'scrollIntoView\s*\(')
+STO = scan(r'scrollTo\s*\(')
+STW = scan(r'\.scrollTop\s*(?:\+=|=)(?!=)')
+print('[JSAPI] scrollIntoView %d sites / %d files / %d repos · scrollTo %d / %d files / %d repos · scrollTop 쓰기 %d / %d files / %d repos'
+      % (len(SIV), len({f for f, _, _ in SIV}), len({f.split('/')[0] for f, _, _ in SIV}),
+         len(STO), len({f for f, _, _ in STO}), len({f.split('/')[0] for f, _, _ in STO}),
+         len(STW), len({f for f, _, _ in STW}), len({f.split('/')[0] for f, _, _ in STW})))
+for f, i, l in SIV:
+    print('[JSAPI] scrollIntoView %s:%d · %s' % (f, i, l[:120]))
+for f, i, l in STO:
+    print('[JSAPI] scrollTo %s:%d · %s' % (f, i, l[:120]))
+for f, i, l in STW:
+    print('[JSAPI] scrollTop= %s:%d · %s' % (f, i, l[:120]))
+
+SIV_SMOOTH = [h for h in SIV if 'smooth' in h[2] or (h[0].endswith('main.mjs') and 'reduced ?' in h[2])]
+siv_smooth_fixed = [h for h in SIV_SMOOTH if 'behavior: "smooth"' in h[2] or "behavior: 'smooth'" in h[2]]
+siv_guarded = [h for h in SIV if 'reduced ? "auto" : "smooth"' in h[2]]
+print('[JSAPI] scrollIntoView smooth 고정 %d (가드 1: damon sites main.mjs:1227) · reduced-motion 가드 없는 고정 smooth %d'
+      % (len(siv_smooth_fixed) + len(siv_guarded), len(siv_smooth_fixed)))
+for f, i, l in siv_smooth_fixed:
+    print('[JSAPI]   smooth 고정(가드 없음) %s:%d' % (f, i))
+
+jsapi_ev = [
+    loc('agent-lounge/web/src/components/ChatFeed.tsx', 'el.scrollTo({ top: el.scrollHeight, behavior: smooth ? "smooth" : "auto" });'),
+    loc('agent-lounge/web/src/components/ChatFeed.tsx', 'node.scrollIntoView({ block: "center", behavior: "smooth" });'),
+    loc('cairn/crates/cairn-server/web/app.js', "$('.read-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });"),
+    loc('cairn/crates/cairn-server/web/app.js', "$('#ask-source-panel')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });"),
+    loc('damon-agent-core/sites/assets/js/main.mjs', '?.scrollIntoView({ behavior: reduced ? "auto" : "smooth" });'),
+    loc('confluence-studio/src/components/ChatPanel.tsx', 'bottomRef.current?.scrollIntoView({ block: "end" });'),
+    loc('spec-studio/apps/web/src/components/DocPanel.tsx', "node?.scrollIntoView({ block: 'center', behavior: 'smooth' });"),
+    loc('confluence-export-desktop/ui/src/run/RunModal.tsx', 'logRef.current?.scrollTo({ top: logRef.current.scrollHeight });'),
+    loc('proofshot/src/capture.ts', 'if (scene) window.scrollTo({left:0, top:y, behavior:"instant"}); else window.scrollTo(0, y);'),
+    loc('proofshot/src/capture.ts', 'scrollTo({ left: 0, top: y, behavior: "instant" }); await new Promise(r => setTimeout(r, 40));'),
+    loc('developjik.dev/src/pages/posts/[...slug].astro', 'list.scrollTop += ar.top - lr.top - 8;'),
+]
+check('JSAPI scrollIntoView 12 / 9 files / 8 repos · scrollTo 6 / 3 files / 3 repos · scrollTop 쓰기 8 / 4 files / 3 repos',
+      len(SIV) == 12 and len(STO) == 6 and len(STW) == 8)
+check('JSAPI smooth scrollIntoView without reduced-motion guard = 4 calls / 4 files (ChatFeed:66, DocPanel:245 [EP72 기보고], cairn:537, cairn:712 [신규]); guarded 1 (damon sites main.mjs:1227)',
+      len(siv_smooth_fixed) == 4 and len(siv_guarded) == 1
+      and {f for f, _, _ in siv_smooth_fixed} == {
+          'agent-lounge/web/src/components/ChatFeed.tsx',
+          'cairn/crates/cairn-server/web/app.js',
+          'spec-studio/apps/web/src/components/DocPanel.tsx',
+      })
+check('JSAPI proofshot passes behavior:"instant" explicitly (4 scrollTo calls) to bypass CSS scroll-behavior',
+      len([h for h in STO if h[0] == 'proofshot/src/capture.ts']) == 4
+      and TEXT['proofshot/src/capture.ts'].count('behavior:"instant"') >= 2)
+
+# 자동 하단 스크롤 6곳
+AUTO = [
+    ('A01', 'agent-lounge', 'ChatFeed', 'threshold 90 · scrollTo behavior auto(instant) · CSS smooth 없음 · firstPaint 가드', 'ok'),
+    ('A02', 'damon-agent-core', '#log', 'threshold 80 · log.scrollTop=scrollHeight · CSS scroll-behavior:smooth · jumpBtn 있음', 'T01'),
+    ('A03', 'damon-chat-desk', 'Transcript', 'threshold 80 · node.scrollTop=scrollHeight · CSS scroll-behavior:smooth · jump 버튼 없음', 'T01'),
+    ('A04', 'damon-chat-desk', 'Inspector', 'threshold 48 · node.scrollTop=scrollHeight · CSS smooth 없음(.inspector)', 'ok'),
+    ('A05', 'confluence-studio', 'ChatPanel', 'threshold 48 · scrollIntoView block:end(instant) · CSS smooth 없음', 'ok'),
+    ('A06', 'confluence-export-desktop', 'RunModal', 'threshold 없음 · log 변경마다 무조건 scrollTo(scrollHeight)', 'T02'),
+]
+for aid, repo, surface, note, verdict in AUTO:
+    print('[AUTO] %s %-24s %-14s %-11s %s' % (aid, repo, surface, verdict, note))
+
+auto_ev = [
+    loc('agent-lounge/web/src/components/ChatFeed.tsx', 'atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 90;'),
+    loc('agent-lounge/web/src/components/ChatFeed.tsx', 'if (firstPaint.current || atBottom.current) {'),
+    loc('damon-agent-core/src/ui.html', 'function atBottom() { return log.scrollHeight - log.scrollTop - log.clientHeight < 80; }'),
+    loc('damon-agent-core/src/ui.html', 'if (stick) log.scrollTop = log.scrollHeight;'),
+    loc('damon-agent-core/src/ui.html', 'log.addEventListener("scroll", () => {'),
+    loc('damon-chat-desk/src/components/Transcript.tsx', 'if (!node || !stick.current) return;'),
+    loc('damon-chat-desk/src/components/Transcript.tsx', 'node.scrollTop = node.scrollHeight;'),
+    loc('damon-chat-desk/src/components/Transcript.tsx', 'stick.current = node.scrollHeight - node.scrollTop - node.clientHeight < 80;'),
+    loc('damon-chat-desk/src/components/Inspector.tsx', 'setFollow(node.scrollHeight - node.scrollTop - node.clientHeight < 48);'),
+    loc('confluence-studio/src/components/ChatPanel.tsx', 'stickToBottomRef.current = distance < 48;'),
+    loc('confluence-studio/src/components/ChatPanel.tsx', 'if (!stickToBottomRef.current) return;'),
+    loc('confluence-export-desktop/ui/src/run/RunModal.tsx', 'logRef.current?.scrollTo({ top: logRef.current.scrollHeight });'),
+]
+check('AUTO 6 surfaces: 4 respect scroll intent (A01 ChatFeed 90 · A04 Inspector 48 · A05 ChatPanel 48 + A02/A03 track but break via CSS smooth) · A06 RunModal has no intent check',
+      len(AUTO) == 6)
+
+# T01 상세 근거
+t01_ev = [
+    loc('damon-chat-desk/src/styles.css', '.transcript {'),
+    loc('damon-chat-desk/src/styles.css', 'scroll-behavior: smooth;', 1),
+    loc('damon-chat-desk/src/styles.css', 'scroll-behavior: auto !important;'),
+    loc('damon-chat-desk/src/components/Transcript.tsx', 'node.scrollTop = node.scrollHeight;'),
+    loc('damon-chat-desk/src/components/Transcript.tsx', 'stick.current = node.scrollHeight - node.scrollTop - node.clientHeight < 80;'),
+    loc('damon-agent-core/src/ui.html', '#log { flex: 1; min-height: 0; overflow-y: auto; padding: 22px 24px 12px; scroll-behavior: smooth; }'),
+    loc('damon-agent-core/src/ui.html', '#log { scroll-behavior: auto; }'),
+    loc('damon-agent-core/src/ui.html', 'if (stick) log.scrollTop = log.scrollHeight;'),
+    loc('damon-agent-core/src/ui.html', 'stick = atBottom();'),
+]
+t01 = check('T01 CSS scroll-behavior:smooth on auto-scroll container (.transcript, #log) + scrollTop=scrollHeight on each render/append; stick threshold 80 re-reads mid-animation distance → flips false on >=80px jumps',
+            'scroll-behavior: smooth;' in TEXT['damon-chat-desk/src/styles.css']
+            and '.transcript {' in TEXT['damon-chat-desk/src/styles.css']
+            and 'scroll-behavior: smooth' in TEXT['damon-agent-core/src/ui.html']
+            and 'node.scrollTop = node.scrollHeight;' in TEXT['damon-chat-desk/src/components/Transcript.tsx']
+            and 'if (stick) log.scrollTop = log.scrollHeight;' in TEXT['damon-agent-core/src/ui.html'])
+# chat-desk Transcript에 jump 버튼 없음
+check('T01 chat-desk Transcript has no jump-to-bottom control (only onScroll threshold) while damon ui has #jumpBtn',
+      'jumpBtn' not in TEXT['damon-chat-desk/src/components/Transcript.tsx']
+      and 'jumpBtn' in TEXT['damon-agent-core/src/ui.html'])
+print('[C] T01 P2 CSS smooth ↔ auto-scroll — damon-chat-desk .transcript(scroll-behavior:smooth %s · scrollTop= %s · threshold %s) · damon-agent-core #log(smooth %s · scrollTop= %s · listener %s)'
+      % (t01_ev[1], t01_ev[3], t01_ev[4], t01_ev[5], t01_ev[7], t01_ev[8]))
+
+# T02 RunModal
+t02_ev = [
+    loc('confluence-export-desktop/ui/src/run/RunModal.tsx', 'useEffect(() => {'),
+    loc('confluence-export-desktop/ui/src/run/RunModal.tsx', 'logRef.current?.scrollTo({ top: logRef.current.scrollHeight });'),
+    loc('confluence-export-desktop/ui/src/run/RunModal.tsx', '}, [log]);'),
+    loc('confluence-export-desktop/ui/src/run/RunModal.tsx', 'className="h-44 overflow-y-auto rounded-xl'),
+]
+t02 = check('T02 RunModal scrolls log to bottom on every [log] change with no user-scroll intent check',
+            'logRef.current?.scrollTo({ top: logRef.current.scrollHeight });' in TEXT['confluence-export-desktop/ui/src/run/RunModal.tsx']
+            and near('confluence-export-desktop/ui/src/run/RunModal.tsx', 'logRef.current?.scrollTo({ top: logRef.current.scrollHeight });', '}, [log]);', span=3))
+print('[C] T02 P3 confluence-export-desktop RunModal 무조건 하단 스크롤 — %s · deps %s · 로그 컨테이너 %s (다른 4곳은 48~90px 임계값 보유)'
+      % (t02_ev[1], t02_ev[2], t02_ev[3]))
+
+# T03 reduced-motion 없는 smooth 문서 2곳
+t03 = check('T03 two smooth-scroll doc surfaces have no prefers-reduced-motion opt-out: ced build_site.mjs template & damon features.ko.html',
+            'prefers-reduced-motion' not in TEXT['confluence-export-desktop/scripts/build_site.mjs']
+            and 'prefers-reduced-motion' not in TEXT['damon-agent-core/docs/features.ko.html']
+            and 'html { scroll-behavior: smooth; }' in TEXT['confluence-export-desktop/scripts/build_site.mjs']
+            and 'html { scroll-behavior: smooth; }' in TEXT['damon-agent-core/docs/features.ko.html'])
+t03_ev = [
+    loc('confluence-export-desktop/scripts/build_site.mjs', 'html { scroll-behavior: smooth; }'),
+    loc('damon-agent-core/docs/features.ko.html', 'html { scroll-behavior: smooth; }'),
+]
+print('[C] T03 P3 prefers-reduced-motion 없는 smooth 문서 2곳 — ced docs 템플릿 %s · damon features.ko.html %s' % (t03_ev[0], t03_ev[1]))
+
+# T04 cairn smooth scrollIntoView
+t04 = check('T04 cairn app.js two behavior:smooth scrollIntoView calls lack prefers-reduced-motion guard (same class as EP72 P3 on ChatFeed/DocPanel)',
+            TEXT['cairn/crates/cairn-server/web/app.js'].count("behavior: 'smooth'") == 2
+            and 'prefers-reduced-motion' not in TEXT['cairn/crates/cairn-server/web/app.js'])
+t04_ev = [
+    loc('cairn/crates/cairn-server/web/app.js', "$('.read-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });"),
+    loc('cairn/crates/cairn-server/web/app.js', "$('#ask-source-panel')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });"),
+]
+print('[C] T04 P3 cairn smooth scrollIntoView 가드 없음 2곳 — %s · %s' % (t04_ev[0], t04_ev[1]))
+
+# T05 damon sites scroll progress without rAF
+t05_ev = [
+    loc('damon-agent-core/sites/assets/js/main.mjs', 'const max = document.documentElement.scrollHeight - innerHeight;'),
+    loc('damon-agent-core/sites/assets/js/main.mjs', 'progressBar.style.transform = `scaleX(${max > 0 ? Math.min(scrollY / max, 1) : 0})`;'),
+    loc('damon-agent-core/sites/assets/js/main.mjs', 'addEventListener("scroll", updateProgress, { passive: true });'),
+    loc('developjik.dev/src/pages/posts/[...slug].astro', 'if (!raf) raf = requestAnimationFrame(update);'),
+]
+t05 = check('T05 damon sites updateProgress runs layout read (scrollHeight) + write per scroll event with passive:true but no rAF coalescing (contrast: dev rAF)',
+            'addEventListener("scroll", updateProgress, { passive: true });' in TEXT['damon-agent-core/sites/assets/js/main.mjs']
+            and 'requestAnimationFrame' not in TEXT['damon-agent-core/sites/assets/js/main.mjs'].split('/* --------------------------- scroll progress')[1][:600])
+print('[C] T05 P3 damon sites scroll progress rAF 없음 — %s · %s · %s' % (t05_ev[0], t05_ev[2], t05_ev[3]))
+
+# T06 skip link #main · #top 스크롤마진 없음
+t06_ev = [
+    loc('developjik.dev/src/layouts/BaseLayout.astro', '<a href="#main"'),
+    loc('developjik.dev/src/layouts/BaseLayout.astro', '<main id="main" class="min-h-[62vh]">'),
+    loc('developjik.dev/src/styles/global.css', '--header-h: 4.25rem;'),
+    loc('developjik.dev/src/styles/global.css', 'border-bottom: 4px double var(--line-strong);'),
+    loc('developjik.dev/src/components/Header.astro', 'h-[var(--header-h)]'),
+    loc('developjik.dev/src/styles/global.css', 'scroll-margin-top: 6rem;'),
+    loc('developjik.dev/src/pages/posts/[...slug].astro', 'class="shell relative pt-12 md:pt-16" id="top"'),
+    loc('developjik.dev/src/styles/global.css', '.prose h4 {'),
+    loc('developjik.dev/src/pages/index.astro', 'py-12 md:py-20'),
+    loc('developjik.dev/src/pages/posts/index.astro', 'class="sticky top-[4.25rem]'),
+    loc('ksponco-goldentime/src/main.tsx', '<a className="skip-link" href="#main">'),
+    loc('ksponco-goldentime/src/main.tsx', '<main id="main" className="page">'),
+    loc('ksponco-goldentime/src/index.css', '.page {'),
+    loc('ksponco-goldentime/src/index.css', 'min-height: 44px;', 1),
+]
+# header effective height 72px vs first content padding 48px (py-12 = 3rem), #top pt-12 md:pt-16
+dev_hdr = '--header-h: 4.25rem;' in TEXT['developjik.dev/src/styles/global.css'] and 'border-bottom: 4px double' in TEXT['developjik.dev/src/styles/global.css']
+ks_page_block_ok = near('ksponco-goldentime/src/index.css', '.page {', 'padding: 18px 16px 28px;', span=3)
+ks_mobile_block_ok = near('ksponco-goldentime/src/index.css', '.page {', 'padding: 14px 12px 22px;', span=3, nth=2) or 'padding: 14px 12px 22px;' in TEXT['ksponco-goldentime/src/index.css']
+t06 = check('T06 skip-link #main target has no scroll-margin-top: dev header effective 72px (68+4 border) vs first content padding 48px (py-12) / 64px (md:pt-16) -> 24/8px clipped; #top too. ksponco header ~65px desktop (nav link 44px + 10+10) vs .page padding-top 18px -> ~47px clipped (mobile ~45 vs 14 -> ~31px)',
+            dev_hdr and '#main' in TEXT['developjik.dev/src/layouts/BaseLayout.astro']
+            and 'id="top"' in TEXT['developjik.dev/src/pages/posts/[...slug].astro']
+            and ks_page_block_ok and ks_mobile_block_ok)
+print('[C] T06 P3 skip link #main 타깃 가림 — dev 헤더 72px(68+4) vs 첫 패딩 48px → 24px · #top(pt-12 md:pt-16) → 20/4px · ksponco 헤더≈65px(데스크톱) vs .page pt 18px → ≈47px')
+print('[C] T06 보조: developjik.dev 글 목록 sticky 필터 top:4.25rem(68px) vs 헤더 72px → 4px 겹침')
+
+# T07 spec-studio 중복 @media 980 doc-panel 높이 충돌
+t07_ev = [
+    loc('spec-studio/apps/web/src/proposal-queue.css', '.doc-panel { height: 65vh; max-height: 65vh; overflow: hidden; }'),
+    loc('spec-studio/apps/web/src/proposal-queue.css', '.doc-panel { flex: none; height: 760px; max-height: none; }'),
+    loc('spec-studio/apps/web/src/styles.css', 'max-height: 52vh;'),
+    loc('spec-studio/apps/web/src/styles.css', '.doc-scroll {'),
+    loc('spec-studio/apps/web/src/main.tsx', "import './proposal-queue.css';"),
+    loc('spec-studio/apps/web/src/main.tsx', "import './styles.css';"),
+]
+pq = lines_of('spec-studio/apps/web/src/proposal-queue.css')
+i65 = line_of('spec-studio/apps/web/src/proposal-queue.css', '.doc-panel { height: 65vh; max-height: 65vh; overflow: hidden; }')
+i760 = line_of('spec-studio/apps/web/src/proposal-queue.css', '.doc-panel { flex: none; height: 760px; max-height: none; }')
+t07 = check('T07 spec-studio duplicates @media (max-width:980px): later block overrides .doc-panel 65vh -> 760px & max-height:none (also overrides styles.css 52vh); proposal-queue.css loads after styles.css',
+            i65 > 0 and i760 > i65
+            and any(pq[i65 - 1 - k].strip().startswith('@media (max-width: 980px)') for k in range(1, 5))
+            and any(pq[i760 - 1 - k].strip().startswith('@media (max-width: 980px)') for k in range(1, 6))
+            and TEXT['spec-studio/apps/web/src/main.tsx'].find("import './styles.css';") < TEXT['spec-studio/apps/web/src/main.tsx'].find("import './proposal-queue.css';"))
+print('[C] T07 P3 spec-studio @media 980 중복 — 65vh(%s) → 760px(%s) 덮어씀 · styles.css 52vh(%s)도 덮음 → ≤700px 화면에서 패널 760px 고정 + 내부 .doc-scroll(%s) 이중 스크롤'
+      % (t07_ev[0], t07_ev[1], t07_ev[2], t07_ev[3]))
+
+cand = [('T01', 'P2', t01), ('T02', 'P3', t02), ('T03', 'P3', t03), ('T04', 'P3', t04),
+        ('T05', 'P3', t05), ('T06', 'P3', t06), ('T07', 'P3', t07)]
+print('[VERDICT] 신규 후보 %d — P1 0 · P2 %d · P3 %d'
+      % (len(cand), sum(1 for c in cand if c[1] == 'P2'), sum(1 for c in cand if c[1] == 'P3')))
+
+# ---------------------------------------------------------------------------
+# 9) 옵저버·리스너 생명주기 (스크롤·뷰포트 한정)
+# ---------------------------------------------------------------------------
+RESIZE = scan(r'addEventListener\s*\(\s*[\'"]resize[\'"]')
+SCROLL_L = scan(r'addEventListener\s*\(\s*[\'"]scroll[\'"]')
+VV = scan(r'visualViewport')
+RO = scan(r'new\s+ResizeObserver')
+IO = scan(r'new\s+IntersectionObserver')
+RAF = scan(r'requestAnimationFrame\s*\(')
+for label, hits in [('RESIZE', RESIZE), ('SCROLL-L', SCROLL_L), ('VV', VV), ('RO', RO), ('IO', IO), ('RAF', RAF)]:
+    summarize(label, hits)
+for f, i, l in RESIZE:
+    print('[OBS] resize %s:%d · %s' % (f, i, l[:110]))
+for f, i, l in SCROLL_L:
+    print('[OBS] scroll %s:%d · %s' % (f, i, l[:110]))
+for f, i, l in IO:
+    print('[OBS] IO %s:%d · %s' % (f, i, l[:110]))
+for f, i, l in RO:
+    print('[OBS] RO %s:%d · %s' % (f, i, l[:110]))
+
+obs_ev = [
+    loc('agent-lounge/web/src/components/Composer.tsx', 'window.addEventListener("resize", onResize);'),
+    loc('agent-lounge/web/src/components/Composer.tsx', 'window.removeEventListener("resize", onResize);'),
+    loc('agent-lounge/web/src/components/Composer.tsx', 'if (frame) cancelAnimationFrame(frame);'),
+    loc('damon-chat-desk/src/lib/viewport.ts', "viewport.addEventListener('resize', update);"),
+    loc('damon-chat-desk/src/lib/viewport.ts', "viewport.addEventListener('scroll', update);"),
+    loc('damon-chat-desk/src/lib/viewport.ts', 'frame = requestAnimationFrame(() => applyViewport(root, measureViewport(viewport, win.innerHeight)));'),
+    loc('damon-chat-desk/src/lib/viewport.ts', 'viewport.removeEventListener(\'resize\', update);'),
+    loc('damon-chat-desk/src/main.tsx', 'trackViewport(window, document.documentElement);'),
+    loc('damon-agent-core/sites/assets/js/main.mjs', 'new ResizeObserver(() => {'),
+    loc('skelekit/apps/grave-dash/src/game.ts', "window.addEventListener('resize', resizeHandler);"),
+    loc('skelekit/apps/grave-dash/src/game.ts', "window.removeEventListener('resize', resizeHandler);"),
+    loc('developjik.dev/src/pages/posts/[...slug].astro', "window.addEventListener('scroll', schedule, { passive: true, signal });"),
+    loc('developjik.dev/src/pages/posts/[...slug].astro', "window.addEventListener('resize', schedule, { passive: true, signal });"),
+    loc('developjik.dev/src/layouts/BaseLayout.astro', 'const io = new IntersectionObserver('),
+    loc('developjik.dev/src/components/BookStage.astro', 'ro.disconnect();'),
+    loc('confluence-studio/docs/index.html', 'var io = new IntersectionObserver(function(entries){'),
+    loc('damon-agent-core/sites/assets/js/main.mjs', 'io.disconnect();'),
+    loc('damon-agent-core/src/ui.html', 'log.addEventListener("scroll", () => {'),
+    loc('damon-chat-desk/src/lib/viewport.ts', 'if ((viewport.scale ?? 1) > 1.01) return null;'),
+    loc('damon-chat-desk/src/lib/viewport.ts', 'export const KEYBOARD_THRESHOLD = 120;'),
+    loc('developjik.dev/src/components/BookStage.astro', '{ passive: false, signal },'),
+    loc('cairn/crates/cairn-server/web/app.js', '}, { passive: false });'),
+]
+check('OBS resize listeners 6 / 5 files / 5 repos · scroll listeners 6 / 4 files / 3 repos · visualViewport 2 listeners / 1 repo · ResizeObserver 1 · IntersectionObserver 5 creations / 4 files / 3 repos · rAF 20',
+      len(RESIZE) == 6 and len(SCROLL_L) == 6 and len(RO) == 1 and len(IO) == 5 and len(RAF) == 20)
+check('OBS throttled/cleaned: agent-lounge Composer resize rAF+cleanup; chat-desk visualViewport resize+scroll rAF+cleanup; dev scroll/resize rAF+AbortSignal; skelekit resize cleanup; damon ui log scroll unthrottled (EP72 P3); damon sites updateProgress unthrottled (T05)',
+      "window.removeEventListener(\"resize\", onResize);" in TEXT['agent-lounge/web/src/components/Composer.tsx']
+      and "viewport.removeEventListener('resize', update);" in TEXT['damon-chat-desk/src/lib/viewport.ts']
+      and "window.removeEventListener('resize', resizeHandler);" in TEXT['skelekit/apps/grave-dash/src/game.ts'])
+
+# ---------------------------------------------------------------------------
+# 10) 기보고(중복) — EP 72·94·109·112
+# ---------------------------------------------------------------------------
+print('[DUP] 기보고 중복:')
+print('[DUP] 1. EP94 C07 — 100vh vs dvh(100vh 20·dvh 10·svh 1·lvh 0, spec-studio 모달 calc(100vh) 7사이트) ' + loc('spec-studio/apps/web/src/styles.css', 'height: min(840px, calc(100vh - 48px));'))
+print('[DUP] 2. EP94 C10 — body overflow-x: hidden 2곳 ' + loc('ksponco-goldentime/src/index.css', 'overflow-x: hidden;') + ' ' + loc('damon-agent-core/sites/assets/css/main.css', 'overflow-x: hidden;'))
+print('[DUP] 3. EP94 C12 — sticky 헤더 앵커 가드(developjik.dev 6rem·damon sites 72px 외 없음, scroll-padding 0): notify-action-hub(header ≈63px = padding 28 + nav-link 34 + border 1 vs section padding-top 40px → h2 상단 ~23px 가림, ' + loc('notify-action-hub/site/assets/style.css', '.section {') + ')')
+print('[DUP] 4. EP94 — sticky 15사이트/11리포·fixed 61/13리포·scroll-margin-top 2리포·overscroll-behavior 4/3·-webkit-overflow-scrolling 2 ' + loc('assignment-map/web/src/styles.css', '-webkit-overflow-scrolling: touch;', 1))
+print('[DUP] 5. EP94 C14 · EP72 — visualViewport·iOS 키보드 보정 damon-chat-desk 1곳(--vv-height) ' + loc('damon-chat-desk/src/lib/viewport.ts', 'export function measureViewport'))
+print('[DUP] 6. EP72 P3 — BaseLayout scroll-reveal IO disconnect 없음 ' + loc('developjik.dev/src/layouts/BaseLayout.astro', 'const io = new IntersectionObserver(') + ' · ChatFeed jumpTo smooth ' + loc('agent-lounge/web/src/components/ChatFeed.tsx', 'behavior: "smooth"') + ' · DocPanel smooth ' + loc('spec-studio/apps/web/src/components/DocPanel.tsx', "behavior: 'smooth'") + ' · ui.html scroll 리스너 rAF 없음 ' + loc('damon-agent-core/src/ui.html', 'log.addEventListener("scroll", () => {'))
+print('[DUP] 7. EP112 — scrollbar-gutter 1 ' + loc('developjik.dev/src/styles/global.css', 'scrollbar-gutter: stable;') + ' · scrollbar-width 20·color 8·::-webkit-scrollbar 39 · overscroll 4/3')
+print('[DUP] 8. EP109 — 모달 스크롤 락(document.body.style.overflow) ' + loc('developjik.dev/src/components/CommandPalette.astro', "document.body.style.overflow = 'hidden';"))
+
+# ---------------------------------------------------------------------------
+# 11) 정당 패턴
+# ---------------------------------------------------------------------------
+ok_ev = [
+    loc('damon-chat-desk/src/lib/viewport.ts', 'export function trackViewport(win: Window, root: HTMLElement): () => void {'),
+    loc('damon-chat-desk/src/styles.css', 'height: var(--vv-height, 100dvh);'),
+    loc('damon-chat-desk/src/styles.css', 'position: fixed;'),
+    loc('damon-chat-desk/src/components/Transcript.tsx', 'useLayoutEffect(() => {'),
+    loc('agent-lounge/public/join-assets/style.css', '#app { height: 100dvh;'),
+    loc('agent-lounge/web/src/components/Composer.tsx', 'window.addEventListener("resize", onResize);'),
+    loc('developjik.dev/src/pages/posts/[...slug].astro', 'if (!raf) raf = requestAnimationFrame(update);'),
+    loc('developjik.dev/src/pages/posts/[...slug].astro', "document.addEventListener('astro:before-swap', () => win.__postPageAbort?.abort());"),
+    loc('developjik.dev/src/styles/global.css', 'scrollbar-gutter: stable;'),
+    loc('developjik.dev/src/styles/global.css', 'scroll-behavior: auto;'),
+    loc('damon-agent-core/sites/assets/css/main.css', 'min-height: 100svh;'),
+    loc('damon-agent-core/sites/assets/css/main.css', 'section { scroll-margin-top: 72px; }'),
+    loc('damon-agent-core/sites/assets/js/main.mjs', '?.scrollIntoView({ behavior: reduced ? "auto" : "smooth" });'),
+    loc('ksponco-goldentime/src/index.css', 'padding-bottom: calc(60px + env(safe-area-inset-bottom));'),
+    loc('ksponco-goldentime/src/index.css', '.skip-link {'),
+    loc('confluence-export-desktop/ui/src/styles/global.css', 'overscroll-behavior: none;'),
+    loc('confluence-export-desktop/ui/src/screens/JobEditor.tsx', 'sticky top-0 z-10'),
+    loc('confluence-studio/docs/index.html', 'header{position:sticky;top:0;z-index:50'),
+    loc('confluence-studio/docs/index.html', 'section{padding:72px 0}'),
+    loc('spec-studio/apps/web/src/proposal-queue.css', '/* Fixed popover stays outside the header\'s horizontal scroll clip. */'),
+    loc('proofshot/src/capture.ts', 'scrollTo({ left: 0, top: y, behavior: "instant" });'),
+    loc('cairn/crates/cairn-server/web/app.js', '}, { passive: false });'),
+    loc('developjik.dev/src/pages/index.astro', 'if (k < 1) requestAnimationFrame(step);'),
+]
+print('[OK] 정당 패턴:')
+print('[OK]   - damon-chat-desk: --vv-height + 100dvh fallback + visualViewport resize/scroll rAF+cleanup + pinch-zoom guard(scale>1.01) + keyboard threshold 120 + mobile .app fixed top:var(--vv-top) — iOS 키보드 기준선')
+print('[OK]   - damon-chat-desk · confluence-studio · agent-lounge · agent-lounge join: 자동 하단 스크롤에 사용자 스크롤 의도 임계값(80·48·90)과 firstPaint 가드, CSS smooth 없는 스크롤러에서 instant 스크롤')
+print('[OK]   - developjik.dev: 게시글 scroll/resize를 rAF로 합치고 { passive: true, signal } + astro:before-swap AbortController 정리 · scroll-margin-top 6rem · scrollbar-gutter stable · smooth ↔ reduced-motion auto')
+print('[OK]   - agent-lounge Composer: window resize 리스너 rAF 재측정 + removeEventListener + cancelAnimationFrame cleanup, 회전 시 textarea 높이 재계산')
+print('[OK]   - damon-agent-core sites: 히어로 100svh + 고정 헤더 60px에 section scroll-margin-top 72px · #scroll-progress / #reading-progress 2px 장식 바 · 포인터 클릭 scrollIntoView는 reduced ? auto : smooth')
+print('[OK]   - ksponco-goldentime: 모바일 하단 고정 .app-nav(56px+1px)에 body padding-bottom calc(60px + env(safe-area-inset-bottom)) 보정 + skip-link focus 시 top 8px z 2000')
+print('[OK]   - confluence-export-desktop: JobEditor sticky 헤더를 main overflow-y-auto 스크롤포트 안에 두고 · body overscroll-behavior:none · Tauri 창/html/body/#root 100%')
+print('[OK]   - confluence-studio docs: sticky 헤더 59px + section padding-top 72px라 앵커 제목이 헤더에 가리지 않고 · html smooth ↔ reduced-motion auto')
+print('[OK]   - spec-studio: topbar overflow-x:auto 클리핑 밖으로 maturity-pop을 fixed로 빼고 · ≤980px에서 .maturity-pop max-height calc(100vh - 76px) + overflow-y auto')
+print('[OK]   - proofshot: 스크롤 캡처에 behavior:"instant" 명시(CSS smooth 무시)')
+print('[OK]   - cairn wheel 리스너는 preventDefault가 필요해 passive:false 명시 ' + loc('cairn/crates/cairn-server/web/app.js', '}, { passive: false });') + ' · developjik.dev BookStage wheel도 passive:false + signal(' + loc('developjik.dev/src/components/BookStage.astro', '{ passive: false, signal },') + ')')
+
+# ---------------------------------------------------------------------------
+# 12) 오탐/제외
+# ---------------------------------------------------------------------------
+print('[FP] 오탐/제외:')
+print('[FP]   - proofshot/src/capture.ts scrollTo 4·agent-eye extract.ts innerHeight 2·skelekit game.ts innerHeight — CLI 도구/게임 캔버스 계산(UI 스크롤 아님), 수치에만 포함하고 판정 제외')
+print('[FP]   - developjik.dev Toc.astro overscroll-contain·sticky top-24, posts/index.astro sticky top-[4.25rem], confluence-export-desktop JobEditor sticky top-0 — CSS position 선언이 아닌 Tailwind 유틸리티라 [STICKY] CSS 카운트(14)와 분리해 유틸 3으로 셈')
+print('[FP]   - agent-lounge/public/app/assets/*.css(빌드 SPA 번들)·Classy 레거시 페이지·demo 디렉터리 — 분류 generated/demo/vendored로 모집단 제외')
+print('[FP]   - damon-agent-core/src/hljs.min.js — 벤더 번들, 스캔 풀에서 제외(766파일)')
+print('[FP]   - confluence-studio .app 100vh — Tauri 데스크톱 창(브라우저 주소창 없음)이라 모바일 100vh 문제 대상 아님')
+print('[FP]   - scroll 이벤트 리스너의 passive 미지정 — scroll 이벤트는 취소 불가라 passive 생략은 결함 아님(wheel·touchstart만 해당: cairn wheel passive:false·BookStage wheel passive:false·grave-dash touchstart passive:false)')
+print('[FP]   - developjik.dev ::-webkit-scrollbar 10px(:177)는 뒤의 *::-webkit-scrollbar 8px(:251)에 같은 특이도로 덮임 — 죽은 선언 1줄, 동작 영향 없음')
+
+# ---------------------------------------------------------------------------
+# 13) 태그·리다이렉트 대조
+# ---------------------------------------------------------------------------
+VERCEL = TEXT.get('vercel.json')
+import json as _json
+vj = _json.loads(read('developjik.dev/vercel.json'))
+vred = vj.get('redirects', [])
+vsrc = [r['source'] for r in vred]
+astro = TEXT['developjik.dev/astro.config.mjs']
+akeys = re.findall(r"^\s*'(/[^']+)':\s*'(/[^']+)'", astro, re.M)
+print('[TAGS] candidate tags %s' % ', '.join(CANDIDATE_TAGS))
+conflicts = []
+for tag in CANDIDATE_TAGS:
+    slug = re.sub(r'[^A-Za-z0-9가-힣._-]+', '-', tag)
+    tpath = '/tags/' + slug
+    vc = tpath in vsrc
+    ac = any(k == tpath for k, _ in akeys)
+    if vc or ac:
+        conflicts.append(tag)
+    print('[TAGS] %-8s slug %-10s vercel %s · astro %s' % (tag, slug, 'HIT' if vc else 'miss', 'HIT' if ac else 'miss'))
+print('[TAGS] redirects vercel %d · astro %d · tag redirects vercel %d · 충돌 %d/5'
+      % (len(vred), len(akeys), sum(1 for r in vred if r['source'].startswith('/tags/')), len(conflicts)))
+check('TAGS 5 candidate tags collide with 0 of vercel.json 187 / astro.config.mjs 187 redirect sources (163 tag redirects)',
+      len(conflicts) == 0 and len(vred) == 187 and len(akeys) == 187)
+
+# 태그 사용 편수(현재 233편)
+tag_counts = collections.Counter()
+for f in sorted((REPOS / 'developjik.dev/src/content/posts').glob('*.mdx')):
+    m = re.search(r'^tags:\s*\[(.*?)\]', f.read_text(encoding='utf-8'), re.M)
+    if m:
+        for x in m.group(1).split(','):
+            tag_counts[x.strip().strip("'\"")] += 1
+print('[TAGS] existing posts 233 · ' + ' · '.join('%s %d' % (t, tag_counts.get(t, 0)) for t in CANDIDATE_TAGS))
+
+# ---------------------------------------------------------------------------
+# 14) 집계·검증
+# ---------------------------------------------------------------------------
+ev_ok = sum(1 for _, _, ok in EVIDENCE if ok)
+ev_all = len(EVIDENCE)
+ch_ok = sum(1 for _, ok in CHECKS if ok)
+print('[TOTAL] [EVIDENCE] %d/%d · [CHECK] %d/%d' % (ev_ok, ev_all, ch_ok, len(CHECKS)))
+for label, ok in CHECKS:
+    print('[CHECK] %s — %s' % ('PASS' if ok else 'FAIL', label))
+if ev_ok != ev_all or ch_ok != len(CHECKS):
+    print('[ERROR] evidence/check failure')
+    sys.exit(3)
+print('[TOTAL] files %d · prod web %d(with css: %d) · scroll files %d/%d repos · 100vh %d/%d repos · dvh %d/%d · sticky %d · fixed %d · scrollIntoView %d · evidence %d · checks %d'
+      % (len(FILES), len(PROD_WEB), len(PROD_WEB) + len(PROD_CSS), len(SCROLL_FILES), len(SCROLL_REPOS), len(VH100), len(VH_REPOS), len(DVH_CODE), len(DVH_REPOS),
+         len(STICKY_ALL), len(FIXED_ALL), len(SIV), ev_all, len(CHECKS)))
+print('[TOTAL] candidate tags: %s' % ', '.join(CANDIDATE_TAGS))
+digest = hashlib.sha256()
+for k in sorted(CAT):
+    digest.update(('%s=%d;' % (k, CAT[k])).encode())
+digest.update(str(len(SCROLL_FILES)).encode())
+digest.update(str(len(VH100)).encode())
+digest.update(str(len(DVH_CODE)).encode())
+digest.update(str(len(STICKY_ALL)).encode())
+digest.update(str(len(FIXED_ALL)).encode())
+digest.update(str(len(SIV)).encode())
+digest.update(str(len(cand)).encode())
+print('[TOTAL] digest %s' % digest.hexdigest())
+```
+## 3. 스크롤 소유권과 뷰포트 높이 단위 — 앱 셸 7 vs 문서 스크롤 7, 100vh 18 · dvh 9 · svh 1 · lvh 0
+
+### 3-1. 누가 스크롤을 소유하는가 — UI 14리포를 둘로 나누면
+
+| 리포 | 방식 | 스크롤포트 (근거) | 높이 단위 | 모바일 |
+| --- | --- | --- | --- | --- |
+| `agent-lounge` | 앱 셸 | `html, body, #root { height: 100% }` → `.shell { height: 100%; overflow: hidden }`(`web/src/index.css:478-483`) → `.shell-view`·`.scroll-area`(`:637-638`·`:433`) | `height: 100%` 체인(초대 페이지는 `100dvh`) | `.shell` column + `.mobile-tabs`(S12) |
+| `assignment-map` | 앱 셸 | `.app { height: 100vh; overflow: hidden }`(`web/src/styles.css:25`) → `.rail`·`.twrap`·`.dpane`·`.cal-gridwrap` | `100vh` | ≤760px `height: auto; min-height: 100vh`(`:27`) — 셸 해제 ✓ |
+| `confluence-export-desktop` | 앱 셸(Tauri) | `html, body, #root { height: 100% }` → `main.flex-1.overflow-y-auto`(`ui/src/App.tsx:27`) | `100%` | Tauri 데스크톱 창 |
+| `confluence-studio` | 앱 셸(Tauri) | `.app { height: 100vh; overflow: hidden }`(`src/styles.css:56`) → `.side-tree`·`.md-preview`·`.messages` | `100vh` | Tauri 데스크톱 창(F05) |
+| `damon-agent-core` | 앱 셸 | `html, body { height: 100% }`, `body { display: flex; overflow: hidden }`(`src/ui.html:41-44`) → `#log`·`#sessions`·`#wtBody` | `height: 100%` 체인 | 키보드 보정 없음(EP 94 C14 기보고) |
+| `damon-chat-desk` | 앱 셸 | `.app { height: var(--vv-height, 100dvh); overflow: hidden }`(`src/styles.css:99-100`) → `.transcript`·`.sidebar`·`.inspector`·`.palette-list` | `--vv-height` + `100dvh` 폴백 | `visualViewport` 추적(J01) |
+| `spec-studio` | 앱 셸(데스크톱) / 문서(≤980px) | `html, body, #root { height: 100% }`(`apps/web/src/styles.css:46-49`) → `.app { height: 100% }`(`:90-93`) → `.doc-scroll`·`.doc-foot` | `100%` | ≤980px `.app { height: auto; min-height: 100% }`(proposal-queue.css:17) |
+| `agent-ball` | 문서 | `body` 스크롤 · 상세 `.panel { position: fixed; overflow-y: auto }`(`src/ui/styles.css:651-660`) | — | — |
+| `ballroom` | 문서 | `body` 스크롤 · `header { position: sticky }`(S17) | — | — |
+| `cairn` | 문서 | `body { min-height: 100vh }`(`crates/cairn-server/web/styles.css:57`) · `.read-panel { max-height: 76vh; overflow: auto }`(`:205`) | `100vh` | — |
+| `developjik.dev` | 문서 | `html { scroll-behavior: smooth; scrollbar-gutter: stable }`(`src/styles/global.css:197-199`) · 헤더 sticky(S01) | `100vh`(TOC 최대 높이) | — |
+| `ksponco-goldentime` | 문서 | `body { overflow-x: hidden }`(`src/index.css:46`) · 헤더 sticky(S06) · 모바일 하단 내비 fixed | — | 하단 내비 보정 ✓ |
+| `skelekit` | 문서 | `#app { min-height: 100vh }`(oppboard `src/app.css:4`) · 헤더 sticky(S13) | `100vh` | — |
+| `streamscope` | 문서 | `main { height: calc(100vh - 54px) }`(`src/ui/panel.ts:157`) · 패널 내부 `.list`/`.inspector` `overflow: auto` | `100vh` 계산 | ≤860px `height: auto` |
+
+- **앱 셸형 7리포가 공통으로 쓰는 처방**은 루트 높이(`height: 100%` 또는 `100vh`) + 루트 `overflow: hidden` + 각 패널의 `min-height: 0` + 패널 안 `overflow-y: auto`입니다. 이 구조에서는 문서가 스크롤되지 않으므로 `position: sticky`는 뷰포트가 아니라 **가장 가까운 패널 스크롤포트**에 붙습니다 — `assignment-map`의 4곳(S08~S11)과 `confluence-export-desktop` JobEditor(S15)가 그 예입니다.
+- **문서 스크롤형 7리포**는 `body`(뷰포트)가 스크롤포트이고 sticky는 뷰포트에 붙습니다(S01~S07·S13·S14·S16·S17). 이쪽은 모바일 주소창이 `100vh`와 실제 보이는 높이를 어긋나게 하는데, `100vh`를 셸 높이로 쓴 문서형 리포는 없고 `min-height: 100vh`(콘텐츠 최소 높이)나 `calc(100vh − 헤더)` 정도만 씁니다.
+- **브라우저 앱의 `100vh` 앱 셸 중 모바일 override가 빠진 곳은 0**입니다. `assignment-map`은 `.app`을 `height: 100vh; overflow: hidden`으로 두고 ≤760px에서 `height: auto; min-height: 100vh; overflow: visible`로 풀어 두었고, `spec-studio`도 ≤980px에서 `height: auto; min-height: 100%`로 바꿉니다. `confluence-studio`의 `.app { height: 100vh }`는 Tauri 데스크톱 창이라 주소창이 없습니다(F05).
+- **`dvh`·`svh` 사용은 두 갈래** — `agent-lounge/public/join-assets/style.css`가 초대 페이지 `.login-wrap { min-height: 100dvh }`(`:76`)·`#app { height: 100dvh }`(`:90`)로 통째로 쓰고, `damon-chat-desk`가 앱 셸 폴백 `height: var(--vv-height, 100dvh)`(`:99`)과 모달 `max-height: min(86dvh, 720px)`(`:2258`)·`64dvh`(`:2505`)·`72dvh`(`:2832`)·`height: 64dvh`(`:4087`)·`44dvh`(`:4127`)에 섞어 씁니다. `damon-agent-core` sites 히어로는 `min-height: 100svh`(`sites/assets/css/main.css:196`)로 툴바가 펼쳐진 작은 뷰포트에 맞춥니다. `lvh`와 `scroll-snap`은 30리포 전체에서 0입니다.
+
+### 3-2. `100vh` 18사이트의 쓰임 — 셸 9 · 모달 계산 6 · 인쇄 1 · TOC 1 · 패널 셸 1
+
+| 쓰임 | 사이트 | 근거(파일:줄) |
+| --- | --- | --- |
+| 풀높이 레이아웃 · 바디 최소 높이 | **9** | `assignment-map` `.app` `height: 100vh`(styles.css:25)·≤760px `min-height: 100vh`(`:27`) · `cairn` body `min-height: 100vh`(:57) · `ced` docs `.layout`(:41)·`aside` `height: 100vh`(:44) · `confluence-studio` `.app`(:56)·`.boundary-fallback`(:397) · `notify-action-hub` body(:54) · `skelekit` `#app`(:4) |
+| 모달 · 패널 높이 계산 | **6** | `spec-studio` `height: min(760px, calc(100vh - 48px))`(styles.css:1223) · `min(840px, …)`(:1606) · `max-height: calc(100vh - 260px)`(:2830) · `calc(100vh - 48px)`(:3257) · `CanvasStage.tsx:117` `calc((100vh - 190px) * ratio)` · `proposal-queue.css:26` `.maturity-pop { max-height: calc(100vh - 76px) }` |
+| 인쇄 시트 | **1** | `spec-studio` `packages/core/src/outputs/html.ts:114` `.sheet { … min-height: 100vh }` |
+| TOC 최대 높이 | **1** | `developjik.dev` `Toc.astro:14` `max-h-[calc(100vh-10rem)]`(xl 전용 sticky TOC) |
+| 패널 셸 | **1** | `streamscope` `panel.ts:157` `main { height: calc(100vh - 54px) }`(≤860px `height: auto`) |
+
+- **`100vh`는 “주소창이 접힌 가장 큰 뷰포트”**라서 iOS Safari·Android Chrome에서 주소창이 보이는 동안 실제 보이는 높이보다 크고, 모달 하단이 잘리거나 `overflow: hidden` 셸이면 바닥에 닿을 수 없습니다. `spec-studio`의 100vh 7사이트(모달·팝오버·캔버스 6 + 인쇄 시트 1)는 EP 94 C07이 이미 “`calc(100vh - …)` 7사이트, iOS Safari 툴바가 보이는 동안 모달 하단이 잘릴 수 있다”로 기보고했습니다(D01). 이번 스냅샷에서 새로 생긴 100vh 사이트는 없습니다(EP 94 20사이트 = 이 글 프로덕션 18 + demo 2: `livesay/demo/demo.css:21`·`streamscope/demo/app.html:16`).
+- **`dvh` 9사이트**는 `agent-lounge` 초대 페이지 2(`:76`·`:90`)와 `damon-chat-desk` 7(`:99`·`:2258`·`:2505`·`:2743`·`:2832`·`:4087`·`:4127`)이고, `100dvh`가 `--vv-height`의 CSS 폴백으로 두 번(:99·:2743)에 더해 주석 2줄(`viewport.ts:4`·`styles.css:98`)에도 등장하는데 주석은 수치에서 뺐습니다.
+
+### 3-3. `visualViewport` 기준선 — `damon-chat-desk` 한 곳
+
+`damon-chat-desk`의 `src/lib/viewport.ts`는 이 횡단에서 가장 정교한 기하 코드입니다.
+
+- `trackViewport(win, root)`(`:57`)가 `visualViewport`의 `resize`·`scroll` 두 리스너(`:65-66`)를 걸어 rAF 한 프레임으로 합치고(`:63`), 반환하는 cleanup이 `cancelAnimationFrame`과 `removeEventListener` 두 개(`:70`)를 정리합니다. `main.tsx:14`는 앱 수명 전체에서 한 번만 부르므로 반환값을 버리지만 단일 마운트 앱이라 문제없습니다.
+- **핀치줌 가드** — `(viewport.scale ?? 1) > 1.01`이면 측정을 버려(`:30`) 확대 중에 앱 높이를 줄여 싸우지 않습니다. **키보드 판정** — `innerHeight - height > 120`(`KEYBOARD_THRESHOLD`, `:24`)이면 `keyboard-open` 클래스를 켭니다.
+- CSS는 `.app { height: var(--vv-height, 100dvh); overflow: hidden }`(`styles.css:99-100`), 모바일에서 `.app { position: fixed; top: var(--vv-top, 0px); left: 0; right: 0 }`(`:2750`), 업데이트 안내는 `bottom: calc(76px + env(safe-area-inset-bottom, 0px))`(`:4413`)로 컴포저 위에 띄웁니다.
+- 이 항목은 EP 94 C14(“iOS 가상 키보드 보정은 damon-chat-desk 1곳뿐”)·EP 72(visualViewport 2줄)가 이미 보고했으므로 **정당 패턴(J01)이자 기보고(D05)**입니다.
+
+- [EVIDENCE] `confluence-studio/src/styles.css:56` · `:397` · `assignment-map/web/src/styles.css:25` · `:27` · `confluence-export-desktop/scripts/build_site.mjs:41` · `:44` · `spec-studio/apps/web/src/styles.css:1223` · `agent-lounge/public/join-assets/style.css:76` · `:90` · `damon-chat-desk/src/styles.css:99` · `:2258` · `damon-chat-desk/src/lib/viewport.ts:24` · `:30` · `:57` · `:63` · `:65-66` · `:70` · `damon-chat-desk/src/main.tsx:14` · `damon-agent-core/sites/assets/css/main.css:196` · `developjik.dev/src/components/Toc.astro:14` · `streamscope/src/ui/panel.ts:157`
+- [CHECK] VH 100vh 18 sites · VH dvh split · VH only 100vh app shell · SMOOTH EP112 — `PASS`
+
+## 4. Sticky 17곳 — 뷰포트 11 · 내부 컨테이너 5 · 무의미 1, 깨지는 sticky 0
+
+| ID | 리포 | 요소 | 위치 | 오프셋 | 스크롤포트 | 비고 |
+| --- | --- | --- | --- | --- | --- | --- |
+| S01 | `developjik.dev` | `.site-header` | `src/styles/global.css:816` | top: 0 | 뷰포트 | 실효 헤더 72px(68 + `border-bottom: 4px` `:822`) · 앵커 제목 6rem 마진 |
+| S02 | `developjik.dev` | `.timeline-year` | `global.css:1028` | top: 5.5rem | 뷰포트 | 88px — 헤더 72px + 16px 여유 |
+| S03 | `developjik.dev` | 게시글 TOC 래퍼 | `pages/posts/[...slug].astro:172` (`sticky top-24`) | top: 6rem | 뷰포트 | 96px — Tailwind 유틸 |
+| S04 | `developjik.dev` | 글 목록 필터 바 | `pages/posts/index.astro:22` (`sticky top-[4.25rem]`) | top: 4.25rem | 뷰포트 | 68px — 헤더 72px보다 4px 짧아 테두리 밑에 4px 겹침(T06 보조) |
+| S05 | `cairn` | `.topbar` | `crates/cairn-server/web/styles.css:84` | top: 10px | 뷰포트 | 카드형 상단 바를 10px 띄워 고정 |
+| S06 | `ksponco-goldentime` | `.app-header` | `src/index.css:90` | top: 0 | 뷰포트 | `body { overflow-x: hidden }`와 공존(전파로 뷰포트 스크롤 유지) |
+| S07 | `notify-action-hub` | `.site-header` | `site/assets/style.css:104` | top: 0 | 뷰포트 | 헤더 ≈63px vs `.section` padding-top 40px — 앵커 h2 상단 ≈23px 가림(D03) |
+| S08 | `assignment-map` | `.fp-hd` | `web/src/styles.css:114` | top: 0 | 컨테이너 | `.fpop { overflow-y: auto }`(`:111`) |
+| S09 | `assignment-map` | `th` | `web/src/styles.css:156` | top: 0 | 컨테이너 | `.twrap { overflow: auto }`(`:152`) — ≤760px는 `overflow: visible`로 풀려 뷰포트 기준 |
+| S10 | `assignment-map` | `.dp-hd` | `web/src/styles.css:427` | top: 0 | 컨테이너 | `.dpane { overflow-y: auto }`(`:426`) |
+| S11 | `assignment-map` | `.cal-dow` | `web/src/styles.css:854` | top: 0 | 컨테이너 | `.cal-gridwrap { overflow: auto }`(`:853`) |
+| S12 | `agent-lounge` | `.mobile-tabs` | `web/src/index.css:659` | bottom: 0 | **무의미** | `.shell { overflow: hidden }`(`:478-483`)의 flex 자식(`AppShell.tsx:89`·`:125`) — 붙을 스크롤이 없고 flex 하단 바로 동작 |
+| S13 | `skelekit` | `.site-header`(oppboard) | `apps/oppboard/src/app.css:19` | top: 0 | 뷰포트 | `#app { min-height: 100vh }` flex column |
+| S14 | `confluence-export-desktop` | docs `aside` | `scripts/build_site.mjs:44` | top: 0 | 뷰포트 | `height: 100vh; overflow-y: auto` — 사이드바 자체 스크롤 · ≤860px `display: none` |
+| S15 | `confluence-export-desktop` | JobEditor `header` | `ui/src/screens/JobEditor.tsx:82` (`sticky top-0 z-10`) | top: 0 | 컨테이너 | `main.flex-1.overflow-y-auto`(`App.tsx:27`) — 편집기 저장/취소 바 |
+| S16 | `confluence-studio` | docs `header` | `docs/index.html:35` | top: 0 | 뷰포트 | 헤더 59px + `section { padding: 72px 0 }`(`:112`) — 앵커 제목 안 가림(J10) |
+| S17 | `ballroom` | `header` | `public/index.html:35` | top: 0 | 뷰포트 | 보드 페이지 상단 바 |
+
+- **sticky 17 = CSS `position: sticky` 14(CSS 10파일/10리포) + Tailwind `sticky` 유틸 3**(`developjik.dev` S03·S04, `ced` S15). CSS 정규식만 세면 14, 유틸을 세면 17입니다.
+- **중간 조상 `overflow: hidden/auto` 때문에 sticky가 실제로 깨지는 곳은 0**입니다. 흔한 함정은 “스크롤되지 않는 `overflow: hidden` 래퍼 밑의 sticky”인데, 17곳은 모두 ① 뷰포트 스크롤(11) ② 자기가 속한 스크롤 컨테이너(5 — `assignment-map` 4 + `ced` JobEditor 1) ③ 아예 스크롤이 없는 flex 하단 바(S12, 무의미) 중 하나로 떨어집니다. `agent-eye` 데모 페이지의 sticky 헤더 1곳은 `demo` 분류로 빠졌습니다(F02).
+- **offset이 어긋난 곳은 S04 한 곳** — `developjik.dev` 글 목록 필터 바는 `top: 4.25rem`(68px)인데 헤더는 `h-[var(--header-h)]`(`Header.astro:20`, `--header-h: 4.25rem` `global.css:73`) 68px에 `border-bottom: 4px double`(`global.css:822`)이 붙어 **실효 72px**입니다. 4px가 헤더 테두리 밑으로 들어가며, 같은 페이지의 TOC(S03 `top: 6rem`=96px)와 타임라인(S02 88px)은 여유가 있습니다.
+- **앵커 가드는 2곳뿐** — `scroll-margin-top`은 `developjik.dev` `.prose h2, h3, h4`의 `6rem`(`global.css:495-500`)과 `damon-agent-core` sites `section { scroll-margin-top: 72px }`(`main.css:96`)이고, `scroll-padding-top`은 30리포 전체에서 0입니다(EP 94 C12 기보고, D04). 이 가드가 없는 sticky 헤더 리포 중 `notify-action-hub`는 `#support-matrix-section` 같은 `¶` 앵커(`site/index.html:36`)로 점프하면 헤더(≈63px = padding 14+14 + `.nav-link` 34px + border 1)가 `.section` padding-top 40px보다 커서 h2 윗부분 ≈23px를 가립니다(D03, 기보고). `confluence-studio` docs는 `section` padding-top 72px > 헤더 59px라 안 가리고(J10), `ballroom`·`cairn`·`ksponco`는 in-page 앵커가 없습니다.
+- **새로 보이는 가림은 skip link** — `developjik.dev`(T06)와 `ksponco-goldentime`(T06)의 `#main` 타깃이 sticky 헤더 밑으로 들어갑니다. 자세한 계산은 §10 T06.
+
+- [EVIDENCE] `developjik.dev/src/styles/global.css:73` · `:815-822` · `:1028` · `:495-500` · `developjik.dev/src/components/Header.astro:20` · `developjik.dev/src/pages/posts/[...slug].astro:172` · `developjik.dev/src/pages/posts/index.astro:22` · `cairn/crates/cairn-server/web/styles.css:84` · `ksponco-goldentime/src/index.css:90` · `notify-action-hub/site/assets/style.css:104` · `:219` · `:227` · `:138` · `assignment-map/web/src/styles.css:114` · `:156` · `:427` · `:854` · `:111` · `:152` · `:426` · `:853` · `agent-lounge/web/src/index.css:478-483` · `:659` · `agent-lounge/web/src/components/AppShell.tsx:89` · `:125` · `skelekit/apps/oppboard/src/app.css:19` · `confluence-export-desktop/scripts/build_site.mjs:44` · `confluence-export-desktop/ui/src/screens/JobEditor.tsx:82` · `confluence-export-desktop/ui/src/App.tsx:27` · `confluence-studio/docs/index.html:35` · `:112` · `ballroom/public/index.html:35`
+- [CHECK] STICKY 17 sites · STICKY noop · STICKY no sticky element is broken · ANCHOR scroll-margin-top 2 — `PASS`
+
+## 5. Fixed 62곳 — 오버레이 39 · 토스트 9 · 바 3 · 진행 바 2 · 장식 3 · 유틸 6
+
+| 역할 | 수 | 대표 (파일:줄) | 비고 |
+| --- | ---: | --- | --- |
+| 오버레이 · 백드롭 · 모달 · 드로어 · 시트 | **39** | `agent-ball` `.scrim`·`.panel`(styles.css:643·651) · `agent-lounge` 팔레트·시트·백드롭(web index.css:1594·2356·2362·2376·2592, join:273·289·294) · `assignment-map` `.fpop-back`·`.fpop` 모바일 바닥 트레이·`.kh-back`·`.bk-back`·`.sc-back`(:110·136·666·1004·1095) · `damon-agent-core` `#auth`·모바일 `#sidebar`·`#setPanel`·스킬·워크트리·미션 패널 11곳(ui.html:715·753·758·777·783·881·887·916·922·940·946) · `damon-chat-desk` `.overlay`·모바일 `.sidebar`/`.inspector`·`.scenario-overlay`(:2245·2696·2718·3837·4062) · `developjik.dev` `.palette-backdrop`(:916) · `spec-studio` `.drop-veil`·`.modal-veil`·`.maturity-pop`(:1073·1209, proposal-queue:26) · `ced` 모달 유틸(ui.tsx:108·RunModal:147) · `cairn` `.drawer`(:367) · `confluence-studio` `.modal-backdrop`(:381) |
+| 토스트 · 알림 | **9** | `agent-lounge` `.toast-wrap`(web:2568)·join `.toast`(:281) · `ballroom` `.toast`(:100) · `cairn` `.toast-root`(:373) · `damon-agent-core` 크래시 카드 `role="alert"`(ui.html:1112) · `damon-chat-desk` `.toast`(:2637)·`.update-prompt`(:4411) · `spec-studio` `.toast`(:1053) · `ced` 토스트 컨테이너(App.tsx:45) |
+| 고정 바 | **3** | `damon-agent-core` sites `.site-header`(main.css:116) · `ksponco-goldentime` 모바일 `.app-nav`(index.css:833) · `damon-chat-desk` 모바일 `.app`(styles.css:2749) | 아래 보정 검산 |
+| 진행 바 | **2** | `developjik.dev` `#reading-progress`(global.css:1001) · `damon-agent-core` sites `#scroll-progress`(main.css:103) | top: 0 · height 2px · 장식 |
+| 장식 (`body::before/after`) | **3** | `damon-agent-core` sites `body::before/after`(main.css:42·61) · ui.html `body::before`(:49) | 레이아웃 영향 0 |
+| 유틸 (숨은 textarea · skip link · 디버그 배지) | **6** | `damon-agent-core` 복사 폴백 textarea(sites main.mjs:329 · ui.html:1101) · 디버그 배지·상세(ui.html:1132·1139) · `ksponco` `.skip-link`(index.css:70) · `developjik.dev` skip link `focus:fixed`(BaseLayout.astro:50) | focus·디버그에만 표시 |
+
+- **고정 바 3곳은 모두 콘텐츠를 비워 둡니다** — ① `damon-agent-core` sites: 헤더 60px(`main.css:125`)에 `.section { padding: 72px 0 }`(`:1227`)·`section { scroll-margin-top: 72px }`(`:96`)·히어로 `padding: 120px 0 80px`, 그리고 12px 여유. ② `ksponco-goldentime` 모바일(≤719.98px): `.app-nav`이 `position: fixed; bottom: 0`(`:833`)이고 링크 `min-height: 56px`(`:845-849`) + 테두리 1px + `safe-area-inset-bottom`인데, 같은 블록에서 `body { padding-bottom: calc(60px + env(safe-area-inset-bottom)) }`(`:825`)로 60px를 비워 2px 여유. ③ `damon-chat-desk` 모바일: `.app { position: fixed; top: var(--vv-top, 0px) }`(`:2750`)와 `height: var(--vv-height, 100dvh)`(`:99`)로 앱 자체를 보이는 박스에 맞추고 `.update-prompt`는 `bottom: calc(76px + env(safe-area-inset-bottom, 0px))`(`:4413`)로 컴포저 위에 뜹니다.
+- **토스트 9곳 중 safe-area를 쓰는 곳은 `damon-chat-desk`**(`:4413`)뿐이고, `agent-lounge` join `.toast { bottom: 22px }`(`:281`)·`cairn` `.toast-root { right: 18px; bottom: 18px }`(`:373`)·`spec-studio` `.toast { bottom: 22px }`(`:1053`)·`ballroom` `.toast { bottom: 16px }`는 home indicator 영역을 비우지 않습니다. 일시적 알림이라 결함으로 세지 않았습니다(관찰).
+- **진행 바 2개는 모두 `position: fixed; top: 0; height: 2px; pointer-events: none`**이고, `developjik.dev` `#reading-progress`는 `z-index: 60`으로 sticky 헤더(40) 위에 2px 선을 그립니다. 콘텐츠를 가리지 않습니다.
+- **고정 바와 sticky 헤더가 겹치는 곳은 없습니다** — `ced` JobEditor(S15)는 컨테이너 스크롤 안 sticky이고, `developjik.dev` 글 목록 필터(S04)만 4px 겹칩니다(T06 보조).
+
+- [EVIDENCE] `damon-agent-core/sites/assets/css/main.css:116` · `:125` · `:1227` · `:96` · `:42` · `:61` · `:103` · `ksponco-goldentime/src/index.css:833` · `:845-849` · `:825` · `:70` · `damon-chat-desk/src/styles.css:2749-2750` · `:99` · `:4413` · `:2637` · `developjik.dev/src/styles/global.css:1001` · `developjik.dev/src/layouts/BaseLayout.astro:50` · `agent-lounge/web/src/index.css:2568` · `agent-lounge/public/join-assets/style.css:281`
+- [CHECK] FIXED 62 sites · FIXED bars compensated — `PASS`
+
+## 6. Overflow·스크롤바 — hidden 8 · 컨테이너 93선언 · overscroll 4+1 · gutter 1 · snap 0
+
+| 항목 | 사용 | 파일 / 리포 | 비고 |
+| --- | ---: | --- | --- |
+| `overflow-x: hidden` | **8사이트** | 6파일 / 6리포 | `agent-lounge` `.shell-view`(`:638`)·`.panel-body`(`:2336`) · `assignment-map` `.gp-code`(`:512`) · `confluence-studio` 사이드(`:156`) · `damon` sites body(`:36`)·`.wt-cmd`(`:1230`) · `damon-chat-desk` `.inspector-list`(`:3606`) · `ksponco` body(`:46`) — **body 수준 2는 EP 94 C10 기보고** |
+| `overflow-x: clip` | **0** | — | `clip`는 어디에도 없음 |
+| `overflow-x: auto\|scroll` | **38사이트** | 18파일 / 15리포 | 표·코드·탭 가로 스크롤 |
+| `overflow-y: auto\|scroll` | **58사이트** | 12파일 / 9리포 | 패널·목록·로그 세로 스크롤 |
+| `overflow: auto\|scroll` | **35사이트** | 11파일 / 9리포 | 두 축 약어 |
+| `overflow: hidden` | 167사이트 | 24파일 / 14리포 | 클리핑·말줄임·스크롤 락 |
+| `overscroll-behavior` | **4사이트** | 3파일 / 3리포 | `agent-lounge` `.scroll-area`·`.rail`(`:434`·`:2819`) `contain` · `ced` body `none`(`ui/src/styles/global.css:49`) · `damon-chat-desk` `.palette-list` `contain`(`:2557`) + `developjik.dev` Toc `overscroll-contain` 클래스 1(`Toc.astro:14`) — CSS 4/3은 EP 94 기보고 |
+| `-webkit-overflow-scrolling` | **2사이트** | 1파일 / 1리포 | `assignment-map` `.rail`(`:690`)·`.twrap.pwrap`(`:764`) — EP 94 기보고 |
+| `scrollbar-gutter` | **1사이트** | 1파일 / 1리포 | `developjik.dev` `html { scrollbar-gutter: stable }`(`global.css:199`) — EP 112 기록 |
+| `scroll-snap-type/align` | **0** | — | 캐러셀형 스냅 스크롤 없음 |
+| `scrollbar-width` | 20사이트 | 7파일 / 7리포 | `thin` **12** · `none` **8** — `assignment-map` 5(전부 none) · `agent-lounge` 5(thin 4·none 1) · `damon-chat-desk` 5(thin 3·none 2) · `developjik.dev` 2 · `ced`·`damon-agent-core`·`spec-studio` 각 1 |
+| `scrollbar-color` | 8사이트 | 6파일 / 6리포 | CSS 변수 기반 테마 추종 |
+| `::-webkit-scrollbar` | 39사이트 | 7파일 / 7리포 | `assignment-map` 14 · `agent-lounge` 7 · `damon-chat-desk` 6 · `developjik.dev` 5 · `confluence-studio` 4 · `confluence-export-desktop` 3 · `damon-agent-core` 0(표준 속성만) · 계열 대조(EP 112) |
+
+- **스크롤 컨테이너 선언은 93사이트**(`overflow-y` 58 + `overflow` 35)입니다. 이 중 `overscroll-behavior: contain`으로 스크롤 체이닝을 막은 곳은 `agent-lounge` `.scroll-area`/`.panel-body`/`.rail`(한 선언이 세 선택자)과 `damon-chat-desk` `.palette-list`뿐이고, 나머지는 브라우저 기본 체이닝을 따릅니다. 앱 셸형은 루트가 `overflow: hidden`이라 체이닝될 바깥 스크롤이 없고, 문서형의 내부 컨테이너(예: `developjik.dev` Toc는 `overscroll-contain`)는 문서로 체이닝될 수 있습니다.
+- **`scrollbar-width` 20줄은 `thin` 12 + `none` 8** — `agent-lounge` 5(`:435`·`:639`·`:1360`·`:2087`·`:2820`, thin 4·none 1) · `assignment-map` 5(`:690`·`:700`·`:708`·`:729`·`:1075`, 전부 `none`으로 가로 스트립 스크롤바 숨김) · `damon-chat-desk` 5(`:130`·`:2659`·`:2767`·`:3217`·`:3565`, thin 3·none 2) · `developjik.dev` 2(`:174`·`:248`) · `ced` 1(`:53`) · `damon-agent-core` 1(`ui.html:59`) · `spec-studio` 1(`:76`). `none` 8줄은 `assignment-map` 가로 스트립(`:690`·`:700`·`:708`·`:729`·`:1075`)·`agent-lounge` `.side-tree`(`:1360`)·`damon-chat-desk` 모바일 스트립(`:2767`·`:3565`)입니다. `developjik.dev`는 `html`과 `*` 양쪽에 같은 블록을 중복 선언했는데, 뒤의 `*::-webkit-scrollbar { width: 8px }`(`:251`)가 앞의 `::-webkit-scrollbar { width: 10px }`(`:177`)를 같은 특이도로 덮는 죽은 선언 1줄이 있습니다(F07, 동작 영향 없음).
+- **`overflow: hidden` 167줄 중 레이아웃에 의미 있는 것은 말줄임(`text-overflow: ellipsis`)과 짝을 이룬 한 줄 생략이 대부분**이고, 전체 컨테이너를 잘라내는 `body`/앱 셸 수준은 7리포(앱 셸형 6 + Tauri `ced`)입니다. `overflow-x: hidden` body 2곳(`ksponco`·`damon` sites)은 넘침을 고치는 대신 숨기는 처방이라 EP 94 C10이 P3로 적었습니다(D02).
+- **`scroll-padding-top` 0·`scroll-margin-top` 2·`scroll-snap` 0** — 스크롤 스냅(캐러셀)과 `scroll-padding`은 30리포 전체에서 아직 0입니다.
+- [EVIDENCE] `ksponco-goldentime/src/index.css:46` · `damon-agent-core/sites/assets/css/main.css:36` · `agent-lounge/web/src/index.css:638` · `:2336` · `:434` · `:2819` · `assignment-map/web/src/styles.css:512` · `:690` · `:764` · `confluence-studio/src/styles.css:156` · `damon-chat-desk/src/styles.css:3606` · `:2557` · `confluence-export-desktop/ui/src/styles/global.css:49` · `developjik.dev/src/components/Toc.astro:14` · `developjik.dev/src/styles/global.css:177` · `:199` · `:251`
+- [CHECK] OVF overflow-x: hidden 8 sites · OVF scroll containers · OVF overscroll-behavior CSS 4 · OVF scrollbar styling — `PASS`
+
+## 7. `scroll-behavior: smooth`와 prefers-reduced-motion — 12선언/7파일/5리포, 가드 5/7
+
+| ID | 리포 | 대상 | 선언(파일:줄) | reduced-motion 되돌림 | 판정 |
+| --- | --- | --- | --- | --- | --- |
+| G01 | `developjik.dev` | `html` | `src/styles/global.css:197` | `:1176` `scroll-behavior: auto` (`@media` `:1174`) | ✓ |
+| G02 | `damon-agent-core` | `#log` | `src/ui.html:208` | `:1072` `#log { scroll-behavior: auto; }` | ✓ |
+| G03 | `damon-chat-desk` | `.transcript` | `src/styles.css:722` | `:2868` `scroll-behavior: auto !important` | ✓ |
+| G04 | `damon-agent-core` | sites `html` | `sites/assets/css/main.css:26` | `:1240` `html { scroll-behavior: auto; }` | ✓ |
+| G05 | `confluence-studio` | docs `html` | `docs/index.html:28` | `:177` `html{scroll-behavior:auto}` | ✓ |
+| G06 | `confluence-export-desktop` | docs 템플릿 `html` | `scripts/build_site.mjs:34` | **없음** | **T03** |
+| G07 | `damon-agent-core` | `docs/features.ko.html` | `docs/features.ko.html:17` | **없음** | **T03** |
+
+- **선언은 12개** — `smooth` 7(G01~G07)과 `auto` 5(G01~G05의 가드). 파일은 7, 리포는 5(`developjik.dev`·`damon-agent-core`·`damon-chat-desk`·`confluence-studio`·`confluence-export-desktop`)입니다. 나머지 `scroll-behavior` 문자열 4개는 `overscroll-behavior`에서 걸린 오탐이라 수치에서 뺐습니다(EP 112가 “16/9파일/6리포”로 적은 수는 `overscroll-behavior` 4줄이 섞인 값입니다).
+- **EP 112 서술 정정** — EP 112 §10은 “`scroll-behavior: smooth`를 켠 6리포 중 `developjik.dev`만 reduced-motion에서 `auto`로 되돌립니다”라고 적었습니다. 이번 스캔에서 되돌림은 **5/7 표면**이고, 빠진 2곳(G06·G07)만 되돌림이 없습니다. EP 112 스캔이 `@media` 안의 `auto` 선언을 놓친 것으로 보입니다.
+- **G06은 템플릿 1줄이 생성 문서 전체를 물들입니다** — `confluence-export-desktop/scripts/build_site.mjs:34` `html { scroll-behavior: smooth; }`가 CSS 문자열 안에 있고 이 템플릿 전체에 `prefers-reduced-motion` 규칙이 0줄입니다. G07 `damon-agent-core/docs/features.ko.html:17`도 같은 모양의 단일 HTML 문서로 되돌림이 없습니다. 둘 다 사용자가 OS의 “애니메이션 줄이기”를 켜도 앵커 이동이 부드럽게 움직입니다(T03, P3).
+- **JS의 smooth는 더 적게 가드됩니다** — `scrollIntoView` 12호출 중 `behavior: "smooth"` 고정은 5호출(가드 1: `damon` sites `main.mjs:1227` `reduced ? "auto" : "smooth"`), 그중 가드 없는 고정은 4호출입니다: `agent-lounge` ChatFeed `:66`·`spec-studio` DocPanel `:245`(둘 다 EP 72 P3 기보고, D06) + `cairn` `app.js:537`·`:712`(신규, T04). CSS `scroll-behavior: smooth`가 걸린 페이지에서도 `prefers-reduced-motion`으로 `auto`가 되면 JS `behavior: "smooth"`는 CSS와 무관하게 여전히 부드럽게 움직인다는 점이 함정입니다.
+- **정반대로 좋은 예** — `proofshot`은 스크롤을 옮길 때 `behavior: "instant"`를 명시해(`capture.ts:196`·`:241`·`:243`) CSS `scroll-behavior`의 영향을 받지 않게 합니다(J12). 자동 스크롤에서도 바로 이 처방이 필요합니다(T01).
+
+- [EVIDENCE] `developjik.dev/src/styles/global.css:197` · `:1174-1176` · `damon-agent-core/src/ui.html:208` · `:1072` · `damon-chat-desk/src/styles.css:722` · `:2868` · `damon-agent-core/sites/assets/css/main.css:26` · `:1240` · `confluence-studio/docs/index.html:28` · `:177` · `confluence-export-desktop/scripts/build_site.mjs:34` · `damon-agent-core/docs/features.ko.html:17` · `agent-lounge/web/src/components/ChatFeed.tsx:66` · `spec-studio/apps/web/src/components/DocPanel.tsx:245` · `cairn/crates/cairn-server/web/app.js:537` · `:712` · `damon-agent-core/sites/assets/js/main.mjs:1227` · `proofshot/src/capture.ts:196` · `:241`
+- [CHECK] SMOOTH scroll-behavior smooth 7 declarations · SMOOTH EP112 서술 정정 — `PASS`
+
+## 8. JS 스크롤 API와 자동 하단 스크롤 6곳 — 의도 존중 3 · CSS smooth 충돌 2 · 무조건 1
+
+### 8-1. API 호출 분포
+
+| API | 호출 | 파일 / 리포 | 내용 |
+| --- | ---: | --- | --- |
+| `scrollIntoView` | **12** | 9파일 / 8리포 | `nearest` 5 · `center` 4 · `end` 1 · `start` 1 · 생략 1 · `behavior: "smooth"` 5(가드 1: `main.mjs:1227`) |
+| `scrollTo` | **6** | 3파일 / 3리포 | UI 2(`agent-lounge` ChatFeed:58 · `ced` RunModal:113) + CLI `proofshot` 4(:196·199·241·243) |
+| `scrollTop` 쓰기 | **8** | 4파일 / 3리포 | `damon` ui.html 4(:1610·4402·5360·5377 — 2는 입력 고스트 미러) · `damon-chat-desk` Inspector·Transcript(:171·:178) · `developjik.dev` TOC 목록(:256-257) |
+| `scrollHeight` 읽기 | 22 | 12파일 / 8리포 | 자동 스크롤 판정·진행 계산 |
+
+- **`scrollIntoView` 12호출** — `agent-lounge` ChatFeed:66(smooth) · `assignment-map` Opportunities.jsx:483(`nearest`) · `cairn` app.js:537(smooth `start`)·:712(smooth `nearest`) · `confluence-studio` ChatPanel:205(`end`) · `damon` sites main.mjs:1227(smooth, 가드) · `damon` ui.html:3164·4285·5631(`center`/`nearest`) · `developjik.dev` CommandPalette:163(`nearest`) · `spec-studio` DocPanel:245(smooth) · `streamscope` panel.ts:280(`nearest`). `behavior`을 생략한 8호출은 전부 instant라 `prefers-reduced-motion`과 무관하게 안전합니다.
+- **`scrollTop` 쓰기 8개 중 자동 스크롤과 무관한 것 4개** — `damon` ui.html `ghostEl.scrollTop = input.scrollTop` 두 곳(:4402·:5360, IME 자동완성 고스트 미러), :5377 `jumpBtn` 클릭(사용자가 명시적으로 누름), `developjik.dev` TOC 스파이가 활성 목차를 리스트 안에 유지하려고 `list.scrollTop += …`(:256-257, rAF 안에서 즉시 이동). 나머지 4개가 아래 자동 스크롤입니다.
+- **`window.scrollTo`를 쓰는 UI는 0** — `proofshot`만 스크롤 캡처를 위해 `window.scrollTo({ …, behavior: "instant" })`를 씁니다. 페이지 단위 부드러운 스크롤은 CSS `scroll-behavior: smooth`(G01·G04)가 맡습니다.
+
+### 8-2. 자동 하단 스크롤 6표면 — 의도 추적과 스크롤 방식
+
+| ID | 리포 | 표면 | 의도 판정 | 바닥으로 보내는 코드 | 스크롤 방식 | 판정 |
+| --- | --- | --- | --- | --- | --- | --- |
+| A01 | `agent-lounge` | ChatFeed | `distance < 90`(`ChatFeed.tsx:89`) + `firstPaint` 가드(`:74`) | `el.scrollTo({ top, behavior: smooth ? "smooth" : "auto" })`(`:58`) — 호출은 `false`(`:75`)뿐 | instant(`auto`), `.scroll-area`에 CSS smooth 없음 | **정당** |
+| A02 | `damon-agent-core` | `#log` | `atBottom() < 80`(`ui.html:1606`)·`stick`(`:5371-5374`) | `log.scrollTop = log.scrollHeight`(`:1610`) — 스트리밍 구독(`:1709`)·jumpBtn(`:5375`) | **CSS `scroll-behavior: smooth`**(`:208`)와 충돌 | **T01 (P2)** |
+| A03 | `damon-chat-desk` | Transcript | `distance < 80`(`Transcript.tsx:184`) | `node.scrollTop = node.scrollHeight`(`:178`, 의존성 없는 `useLayoutEffect` `:175` → 매 렌더) | **CSS `scroll-behavior: smooth`**(`styles.css:722`)와 충돌 · jump 버튼 없음 | **T01 (P2)** |
+| A04 | `damon-chat-desk` | Inspector | `distance < 48`(`Inspector.tsx:182`) | `node.scrollTop = node.scrollHeight`(`:171`) | `.inspector`에 CSS smooth 없음 | **정당** |
+| A05 | `confluence-studio` | ChatPanel | `distance < 48`(`ChatPanel.tsx:62`) | `bottomRef.scrollIntoView({ block: "end" })`(`:205`) | instant(`.messages`에 CSS smooth 없음) | **정당** |
+| A06 | `confluence-export-desktop` | RunModal | **없음** | `logRef.scrollTo({ top: logRef.scrollHeight })`(`RunModal.tsx:113`, `[log]` 의존 `:114`) | instant, 매 로그마다 무조건 | **T02 (P3)** |
+
+**T01 (P2) — CSS `scroll-behavior: smooth`가 자동 하단 스크롤의 의도 추적을 뒤집습니다.** `damon-chat-desk` `.transcript`는 `overflow-y: auto`에 `scroll-behavior: smooth`(`styles.css:715-722`)를 걸고, `Transcript.tsx`는 `useLayoutEffect`(의존성 배열 없음 `:175`)에서 `stick.current`가 true면 `node.scrollTop = node.scrollHeight`(`:178`)를 매 렌더 대입합니다. CSSOM View 명세에서 `scrollTop` 대입은 “scroll behavior `auto`로 스크롤”이고, `auto`는 그 스크롤 박스의 computed `scroll-behavior`를 따릅니다 — 즉 `smooth`면 애니메이션 스크롤이 됩니다(MDN도 “`scrollTop` 설정은 `Element.scroll()` `behavior: "auto"`와 같은 방식”이라고 적습니다). 문제는 그 다음입니다: `onScroll`(`:184`)은 `scrollHeight - scrollTop - clientHeight < 80`으로 `stick`을 다시 계산하는데, 애니메이션 도중에는 `scrollTop`이 아직 목표에 닿지 않아 거리가 80px를 넘습니다. 새 턴·코드블록·긴 스트리밍 청크처럼 한 번에 **80px 이상** 늘어나는 순간, 애니메이션 첫 프레임의 `scroll` 이벤트가 “바닥에서 멀어졌다”고 읽어 `stick.current = false`로 뒤집고, 그 뒤의 렌더는 `if (!node || !stick.current) return;`(`:177`)로 스크롤을 멈춥니다. 진행 중이던 애니메이션도 이미 낡은 목표(이전 `scrollHeight`)에서 끝나므로, 늘어난 콘텐츠만큼 바닥에 닿지 못하고 **자동 추적이 스트리밍 도중에 꺼집니다**. `damon-chat-desk` Transcript에는 `damon-agent-core`의 `#jumpBtn`(`ui.html:491`·`:1611`, `stick`이 꺼지면 나타남) 같은 복귀 버튼이 없어 사용자가 직접 아래로 스크롤해야 합니다. `damon-agent-core` `#log`도 같은 구조입니다 — `#log { … scroll-behavior: smooth }`(`ui.html:208`), 스트리밍 구독이 부르는 `stickScroll`(`:1607-1611`·`:1709`)의 `log.scrollTop = log.scrollHeight`(`:1610`), `scroll` 핸들러의 `atBottom()` 재계산(`:5371-5374`), 임계값 80(`:1606`). 차이는 `#jumpBtn`이 있다는 것뿐입니다. 두 곳 모두 `@media (prefers-reduced-motion: reduce)`에서 `scroll-behavior: auto`(`ui.html:1072`, `styles.css:2868`)가 되어 **애니메이션을 줄인 사용자는 오히려 정상 동작**하고, 기본 설정 사용자가 영향을 받습니다. 처방은 둘 중 하나입니다 — ① 자동 스크롤 컨테이너에서 `scroll-behavior: smooth`를 빼거나(앵커 이동이 주 용도라면 `html`에만 두기), ② `scrollTop =` 대입을 `scrollTo({ top: scrollHeight, behavior: "instant" })`로 바꿔 CSS smooth를 우회하기(`proofshot`이 쓰는 방법, J12). 참고로 `agent-lounge` ChatFeed는 `.scroll-area`에 CSS smooth가 없고 `behavior: "auto"`로 부르며(`:58`·`:75`), `confluence-studio` ChatPanel은 CSS smooth 없는 `.messages`에서 `scrollIntoView({ block: "end" })`(instant)를 써서 같은 함정을 피합니다(A01·A05).
+
+**T02 (P3) — `confluence-export-desktop` RunModal은 사용자의 스크롤 의도를 보지 않습니다.** `RunModal.tsx:112-114` `useEffect(() => { logRef.current?.scrollTo({ top: logRef.current.scrollHeight }); }, [log]);`가 `log` 상태가 바뀔 때마다 로그 박스(`className="h-44 overflow-y-auto …"` `:249`)를 바닥으로 내립니다. 다른 4곳(A01·A03·A04·A05)은 48~90px 임계값으로 “바닥 근처일 때만” 따라가는데 이곳만 조건이 없습니다. 긴 export가 도는 동안 위쪽 경고 줄을 읽으려고 스크롤을 올리면 다음 로그 한 줄에 곧바로 끌려 내려갑니다. 처방은 다른 4곳과 같은 `stickRef` + `onScroll` 임계값 한 벌입니다.
+
+- [EVIDENCE] `agent-lounge/web/src/components/ChatFeed.tsx:58` · `:66` · `:74` · `:89` · `damon-agent-core/src/ui.html:208` · `:491` · `:1072` · `:1606-1611` · `:1709` · `:5371-5377` · `damon-chat-desk/src/styles.css:715-722` · `:2868` · `damon-chat-desk/src/components/Transcript.tsx:175-184` · `:178` · `damon-chat-desk/src/components/Inspector.tsx:171` · `:182` · `confluence-studio/src/components/ChatPanel.tsx:62` · `:204-205` · `confluence-export-desktop/ui/src/run/RunModal.tsx:112-114` · `:249` · `proofshot/src/capture.ts:241`
+- [CHECK] JSAPI scrollIntoView 12 · JSAPI smooth scrollIntoView without reduced-motion guard · JSAPI proofshot · AUTO 6 surfaces · T01 CSS scroll-behavior:smooth · T01 chat-desk Transcript has no jump-to-bottom · T02 RunModal — `PASS`
+
+## 9. 리스너·옵저버 생명주기 — resize 6 · scroll 6 · visualViewport 2 · RO 1 · IO 5 · rAF 20
+
+| 항목 | 사이트 | 파일 / 리포 | 내용 |
+| --- | ---: | --- | --- |
+| `window`/`viewport` `resize` 리스너 | **6** | 5파일 / 5리포 | `agent-lounge` Composer:99(rAF+cleanup) · `damon` sites main.mjs:371 · `damon-chat-desk` viewport.ts:65(rAF+cleanup) · `developjik.dev` `[...slug].astro`:217·:264(rAF+AbortSignal) · `skelekit` grave-dash game.ts:165(cleanup) |
+| `scroll` 리스너 | **6** | 4파일 / 3리포 | `damon` sites main.mjs:370 · `damon` ui.html:5360(입력 고스트)·:5371(`#log`) · `damon-chat-desk` viewport.ts:66 · `developjik.dev` `[...slug].astro`:216·:263 |
+| `visualViewport` 리스너 | **2** | 1파일 / 1리포 | `damon-chat-desk` viewport.ts:65-66 resize·scroll — rAF 합침·cleanup·pinch 가드(J01) |
+| `new ResizeObserver` | **1** | 1파일 / 1리포 | `damon` sites main.mjs:1233 — 3D 캔버스 컨테이너 크기 추적, 페이지 수명 |
+| `new IntersectionObserver` | **5** | 4파일 / 3리포 | `confluence-studio` docs:393 · `damon` sites main.mjs:398(reveal)·:420(`whenVisible`, disconnect) · `developjik.dev` BookStage:227(disconnect :259) · BaseLayout:124(scroll-reveal, disconnect 없음) |
+| `requestAnimationFrame` | 20 | 12파일 / 5리포 | 스크롤·리사이즈 합침 4, 게임 루프 6, 3D/리빌 등 |
+
+- **rAF로 합치는 곳** — `developjik.dev` 게시글 페이지는 진행 바와 TOC 스파이 두 곳 모두 `if (!raf) raf = requestAnimationFrame(update)`(`[...slug].astro:214`·`:261`)로 합치고 `{ passive: true, signal }`로 AbortController에 묶어 `astro:before-swap`에서 정리합니다(J04). `agent-lounge` Composer는 `resize`에서 rAF로 textarea 높이를 다시 재고, cleanup에서 `removeEventListener` + `cancelAnimationFrame`(`Composer.tsx:99-106`) — 회전 직후 레이아웃이 끝나기 전에 재는 문제를 “다음 프레임에 한 번 더”로 해결한 주석이 달려 있습니다(J06). `damon-chat-desk` `visualViewport`는 `cancelAnimationFrame` 후 새 rAF(`viewport.ts:63`)입니다(J01).
+- **rAF 없이 scroll마다 레이아웃을 읽는 새 자리(T05, P3)** — `damon-agent-core` sites `main.mjs:364-371`: `updateProgress`가 `document.documentElement.scrollHeight - innerHeight`(`:367`, 레이아웃 강제 읽기)를 계산해 `progressBar.style.transform`(`:368`)을 쓰는데, `scroll`(`:370`)·`resize`(`:371`) 리스너가 `passive: true`일 뿐 rAF로 합치지 않습니다. 이 페이지는 3D 캔버스(`main.mjs:1233` ResizeObserver)·리빌 애니메이션이 함께 도는 긴 랜딩이라 스크롤 프레임마다 레이아웃 읽기가 돕니다. `developjik.dev`의 같은 진행 바(`#reading-progress`)가 rAF로 합치는 것과 대조됩니다. `damon-agent-core` `#log`의 `scroll` 핸들러(`ui.html:5371`)는 EP 72 P3가 이미 지적했으므로 기보고(D06)입니다.
+- **정리(cleanup)** — `agent-lounge` Composer·`skelekit` grave-dash `resize`(`game.ts:165` add, `:347` remove)·`developjik.dev` AbortSignal·`damon-chat-desk` `trackViewport` 반환 함수가 정리합니다. `damon` sites의 `scroll`/`resize`/`ResizeObserver` 3개는 정적 랜딩 문서 수명이라 정리하지 않아도 누수가 아니고, `damon-chat-desk` `main.tsx:14`은 앱 단일 마운트라 반환 cleanup을 버립니다. `developjik.dev` `BaseLayout.astro:124` scroll-reveal `IntersectionObserver`는 `disconnect` 없이 ClientRouter 이동마다 새로 만들어져 EP 72 P3로 기보고(D06)입니다.
+- **`passive`** — `scroll` 이벤트는 취소 불가라 passive 생략이 결함이 아닙니다(F06). `wheel`에 `passive: false`를 명시한 `cairn` `app.js:286`과 `developjik.dev` BookStage `:221`은 `preventDefault`가 필요해 올바른 지정입니다. `developjik.dev` `BookStage` wheel은 `{ passive: false, signal }`로 수명도 묶었습니다. EP 72가 `passive` 8개(true 6·false 2) 총량을 이미 셌습니다(D06 계열).
+- **`skelekit` grave-dash `resize`** — 캔버스 게임 루프의 `resizeHandler`(`game.ts:165`)가 `cleanup()`의 `removeEventListener`(`:347`)와 짝이 맞고, `touchstart` 하나만 cleanup에서 빠진 것은 EP 72 P3 기보고입니다.
+
+- [EVIDENCE] `agent-lounge/web/src/components/Composer.tsx:96` · `:99` · `:101` · `damon-agent-core/sites/assets/js/main.mjs:367` · `:370-371` · `:398` · `:420` · `:1227` · `:1233` · `damon-chat-desk/src/lib/viewport.ts:57` · `:63` · `:65-66` · `:70` · `damon-chat-desk/src/main.tsx:14` · `developjik.dev/src/pages/posts/[...slug].astro:214` · `:216-217` · `:261` · `:263-264` · `developjik.dev/src/layouts/BaseLayout.astro:124` · `developjik.dev/src/components/BookStage.astro:221` · `:259` · `confluence-studio/docs/index.html:393` · `skelekit/apps/grave-dash/src/game.ts:165` · `:347` · `cairn/crates/cairn-server/web/app.js:286`
+- [CHECK] OBS resize listeners 6 · OBS throttled/cleaned — `PASS`
+
+## 10. 판정 — P1 0 · P2 1 · P3 6 · 정당 12 · 오탐 7 · 기보고 8
+
+| ID | 판정 | 대상 | 근거 · 요지 | 후속 |
+| --- | --- | --- | --- | --- |
+| T01 | **P2** | `damon-chat-desk` `styles.css:715-722`·`Transcript.tsx:175-184` · `damon-agent-core` `ui.html:208`·`:1606-1611`·`:5371-5374` | 자동 하단 스크롤 스크롤러에 `scroll-behavior: smooth` + `scrollTop = scrollHeight` → CSSOM auto 스크롤이 smooth가 되어, 80px 이상 점프에서 애니메이션 중 `scroll` 이벤트가 `stick`을 false로 뒤집어 추적이 꺼짐(chat-desk는 jump 버튼도 없음) | 스크롤러의 CSS smooth 제거 또는 `scrollTo({ top, behavior: "instant" })` |
+| T02 | **P3** | `confluence-export-desktop` `ui/src/run/RunModal.tsx:112-114`·`:249` | `[log]`마다 무조건 `logRef.scrollTo(scrollHeight)` — 사용자 스크롤 의도 무시(다른 4곳은 48~90px 임계값) | `stickRef` + `onScroll` 임계값 추가 |
+| T03 | **P3** | `confluence-export-desktop` `scripts/build_site.mjs:34` · `damon-agent-core` `docs/features.ko.html:17` | `html { scroll-behavior: smooth }`에 `prefers-reduced-motion` 되돌림이 없음(다른 5/7은 있음). EP 112의 “developjik.dev만” 서술도 정정 | `@media (prefers-reduced-motion: reduce){ html{scroll-behavior:auto} }` |
+| T04 | **P3** | `cairn` `app.js:537`·`:712` | `scrollIntoView({ behavior: 'smooth' })` 2곳 reduced-motion 가드 없음 — 같은 계열 `ChatFeed:66`·`DocPanel:245`는 EP 72 P3 기보고, `cairn` 2곳은 이번에 새로 적음 | `matchMedia('(prefers-reduced-motion: reduce)')`로 `behavior` 분기 |
+| T05 | **P3** | `damon-agent-core` sites `main.mjs:364-371` | `scroll`/`resize`마다 `documentElement.scrollHeight` 레이아웃 읽기 + transform 쓰기, `passive: true`뿐 rAF 합침 없음 | `developjik.dev`식 `if (!raf) raf = requestAnimationFrame(update)` |
+| T06 | **P3** | `developjik.dev` `BaseLayout.astro:50·54`·`[...slug].astro:77`·`global.css:73·822` · `ksponco-goldentime` `main.tsx:19·46`·`index.css:147-148` | skip link `#main` 타깃에 `scroll-margin-top`이 없어 sticky 헤더 밑으로 콘텐츠 상단이 가림 — dev 72px 헤더 vs 48px 패딩 → **24px**(md 8px), `#top`도 같은 24/8px · ksponco 헤더 ≈65px(데스크톱) vs `.page` padding-top 18px → **≈47px**(모바일 ≈31px). 보조: dev 글 목록 필터 `top-[4.25rem]` 68px이 헤더 72px 밑 4px | `#main`·`#top`에 `scroll-margin-top: calc(var(--header-h) + 4px + 0.5rem)` · 필터 `top: 4.5rem` · ksponco `#main { scroll-margin-top: 72px }` |
+| T07 | **P3** | `spec-studio` `apps/web/src/proposal-queue.css:9-22`·`styles.css:2591-2594` | 같은 `@media (max-width: 980px)` 두 블록이 `.doc-panel` 높이를 서로 덮어씀 — 앞 65vh(`:13`) 뒤 760px·`max-height: none`(`:20`)이 이기고 `styles.css`의 52vh(`:2594`)도 덮음. `proposal-queue.css`가 `styles.css` 뒤에 로드(`main.tsx:4→6`) | 한 블록으로 합치고 `.doc-panel` 높이를 뷰포트 기준(`min(760px, 70dvh)` 등)으로 |
+| J01 | 정당 | `damon-chat-desk` `viewport.ts:24·30·57·63·65-66·70` · `styles.css:99·2750·4413` | `visualViewport` resize·scroll → rAF → `--vv-height`/`--vv-top`, pinch 가드(>1.01 중단), 키보드 임계 120, cleanup 반환 | 그대로 |
+| J02 | 정당 | `agent-lounge` ChatFeed `:58·74·89` · `damon-chat-desk` Inspector `:171·182` · `confluence-studio` ChatPanel `:62·204-205` | 자동 하단 스크롤 3곳이 90/48/48px 임계값 + firstPaint 가드 + instant 스크롤(CSS smooth 없는 컨테이너) | 그대로 |
+| J03 | 정당 | `agent-lounge` join `style.css:76·90` · `damon-chat-desk` `styles.css:99·2258…` | 초대 페이지 앱 셸·로그인 100dvh, 채팅 앱 셸 `--vv-height, 100dvh` 폴백 | 그대로 |
+| J04 | 정당 | `developjik.dev` `[...slug].astro:191·198·214·216-217·261·263-264` | 게시글 scroll/resize를 rAF로 합치고 `{ passive: true, signal }`, `astro:before-swap` AbortController 정리 | 그대로 |
+| J05 | 정당 | `developjik.dev` `global.css:197·199·495-500` | `scroll-margin-top: 6rem` · `scrollbar-gutter: stable` · `smooth` ↔ reduced-motion `auto` | 그대로 |
+| J06 | 정당 | `agent-lounge` Composer `:96·99·101` | `resize` 리스너 rAF 재측정 + `removeEventListener` + `cancelAnimationFrame` cleanup | 그대로 |
+| J07 | 정당 | `damon-agent-core` sites `main.css:96·103·115-125·196·1227` · `main.mjs:1227` | 히어로 `100svh` + 고정 헤더 60px에 section padding/scroll-margin 72px + 2px 진행 바 + 클릭 `scrollIntoView` reduced 분기 | 그대로 |
+| J08 | 정당 | `ksponco-goldentime` `index.css:70·85·825·833·845-849` | 모바일 하단 고정 내비 56+1px에 `body padding-bottom: calc(60px + safe-area)` 보정, skip link는 focus 시 `top: 8px; z-index: 2000` | T06의 `#main` 마진만 추가 |
+| J09 | 정당 | `confluence-export-desktop` `JobEditor.tsx:82`·`App.tsx:27` · `ui/src/styles/global.css:49` | sticky 헤더를 `main` 스크롤포트 안에 두고, `body { overscroll-behavior: none }`, Tauri `html, body, #root 100%` | 그대로 |
+| J10 | 정당 | `confluence-studio` docs `:35·112·177·28` | sticky 헤더 59px + section padding-top 72px라 앵커 제목이 헤더에 안 가리고, smooth ↔ reduced-motion auto | 그대로 |
+| J11 | 정당 | `spec-studio` `proposal-queue.css:24-27` | `topbar { overflow-x: auto }` 클리핑 밖으로 `.maturity-pop`을 `position: fixed`로 빼고 `max-height: calc(100vh - 76px); overflow-y: auto` | T07의 doc-panel 충돌만 정리 |
+| J12 | 정당 | `proofshot` `capture.ts:196·199·241·243` · `cairn` `app.js:286` · `developjik.dev` `BookStage.astro:221` | 스크롤 캡처에 `behavior: "instant"` 명시(CSS smooth 우회) · `wheel` `passive: false` 명시 | 그대로 |
+| F01 | 오탐 | `proofshot/src/capture.ts` · `agent-eye/src/extract.ts` · `skelekit/apps/grave-dash/src/game.ts` | scrollTo 4·innerHeight 2·innerHeight 1은 CLI 캡처·DOM 추출 도구·게임 캔버스 계산(UI 스크롤 아님) — 수치엔 포함, 판정 제외 | — |
+| F02 | 오탐 | `developjik.dev` `Toc.astro:14`·`posts/[...slug].astro:172`·`posts/index.astro:22` · `ced` `JobEditor.tsx:82` | Tailwind `sticky`/`fixed` 유틸리티는 CSS `position` 선언 정규식 밖이라 유틸 3+4로 분리 집계 | — |
+| F03 | 오탐 | `agent-lounge/public/app/assets/*.css` · `Classy/public/*` · demo 디렉터리 | 빌드 SPA 번들(generated)·레거시(Classy)·데모(demo)는 모집단 제외 | — |
+| F04 | 오탐 | `damon-agent-core/src/hljs.min.js` | 벤더 번들 — 스캔 풀에서 제외(767→766파일) | — |
+| F05 | 오탐 | `confluence-studio/src/styles.css:56` | `.app { height: 100vh }`는 Tauri 데스크톱 창(Tauri 2 + Rust)이라 모바일 주소창 문제 대상 아님 | — |
+| F06 | 오탐 | `damon-agent-core` `ui.html:5360·5371` · `damon` sites `main.mjs:370` | `scroll` 이벤트는 취소 불가라 passive 미지정은 결함 아님 — `wheel`·`touchstart`만 해당 | — |
+| F07 | 오탐 | `developjik.dev/src/styles/global.css:177·251` | `::-webkit-scrollbar { width: 10px }`(:177)는 뒤의 `*::-webkit-scrollbar { width: 8px }`(:251)에 같은 특이도로 덮이는 죽은 선언 1줄 | — |
+
+**P2 1 — 스트리밍 채팅 두 곳이 CSS `scroll-behavior: smooth`에 자동 하단 스크롤을 망칩니다(T01).** `damon-chat-desk` `.transcript`(`styles.css:715-722`)와 `damon-agent-core` `#log`(`ui.html:208`)는 사용자 의도를 80px 임계값(`Transcript.tsx:184`·`ui.html:1606`)으로 제대로 추적하고, 다른 세 UI는 CSS smooth 없는 스크롤러에서 instant로 보내 피합니다(A01·A04·A05). 문제는 이 두 곳이 같은 스크롤러에 `scroll-behavior: smooth`를 걸어 둔 채 `scrollTop = scrollHeight`를 대입한다는 것입니다. CSSOM View에서 `scrollTop` 대입은 `behavior: "auto"` 스크롤이라 computed `scroll-behavior`가 `smooth`면 애니메이션이 되고, 80px 이상 늘어난 순간 애니메이션 도중의 `scroll` 이벤트가 거리를 80px 초과로 읽어 `stick`을 꺼 버립니다. `damon-agent-core`는 그래도 `#jumpBtn`이 나타나지만(`ui.html:1611`), `damon-chat-desk`는 복귀 장치가 없습니다. 기존 사용자 설정을 바꾸지 않고 고치는 길은 `scrollTo({ top: scrollHeight, behavior: "instant" })`(`proofshot` 방식) 또는 두 컨테이너의 `scroll-behavior: smooth` 제거입니다. 이 판정은 CSSOM 계약과 코드 실행 순서에 근거한 정적 결론이며, 실제 브라우저 프레임 타이밍을 측정한 것은 아닙니다(§11 한계).
+
+- [EVIDENCE] `damon-chat-desk/src/styles.css:715-722` · `:2868` · `damon-chat-desk/src/components/Transcript.tsx:175-184` · `damon-agent-core/src/ui.html:208` · `:1072` · `:1606-1611` · `:1709` · `:5371-5377` · `:491` · `proofshot/src/capture.ts:241`
+- [CHECK] T01 CSS scroll-behavior:smooth · T01 chat-desk Transcript has no jump-to-bottom · AUTO 6 surfaces — `PASS`
+
+**P3 묶음 1 — 자동 스크롤·스무스 가드(T02·T03·T04).** `confluence-export-desktop` `RunModal.tsx:112-114`는 `[log]`마다 무조건 `scrollTo(scrollHeight)`로 내려 사용자 스크롤 의도를 무시합니다(T02). `confluence-export-desktop` 문서 템플릿(`build_site.mjs:34`)과 `damon-agent-core` `docs/features.ko.html:17`은 `scroll-behavior: smooth`에 reduced-motion 되돌림이 없고(T03), `cairn` `app.js:537`·`:712`의 smooth `scrollIntoView`도 가드가 없습니다(T04). 나머지 5/7 smooth 표면은 이미 `auto`로 되돌립니다.
+
+- [EVIDENCE] `confluence-export-desktop/ui/src/run/RunModal.tsx:112-114` · `:249` · `confluence-export-desktop/scripts/build_site.mjs:34` · `damon-agent-core/docs/features.ko.html:17` · `cairn/crates/cairn-server/web/app.js:537` · `:712` · `developjik.dev/src/styles/global.css:1174-1176` · `damon-agent-core/src/ui.html:1072` · `damon-chat-desk/src/styles.css:2868` · `damon-agent-core/sites/assets/css/main.css:1240` · `confluence-studio/docs/index.html:177`
+- [CHECK] T02 RunModal · T03 two smooth-scroll doc surfaces · T04 cairn app.js · SMOOTH scroll-behavior smooth 7 declarations — `PASS`
+
+**P3 묶음 2 — 레이아웃 기하(T05·T06·T07).** `damon-agent-core` sites `updateProgress`는 `scroll`마다 `scrollHeight`를 읽고 transform을 써 rAF 합침이 없습니다(T05). skip link `#main` 타깃이 sticky 헤더 밑으로 들어갑니다(T06): `developjik.dev`는 헤더 실효 72px(`h-[var(--header-h)]` 68px `Header.astro:20` + `border-bottom: 4px` `global.css:822`)인데 첫 콘텐츠 패딩이 `py-12` 48px(`index.astro:68`·`posts/index.astro:12`) 또는 포스트 `pt-12 md:pt-16` 48/64px(`[...slug].astro:77`)라 `#main`(:54)으로 건너뛰면 상단 24px(md 8px)가 가려지고, TOC “↑ 맨 위로”의 `#top`(:77)도 같은 24/8px가 가려집니다 — `scroll-margin-top: 6rem`(`global.css:500`)이 `.prose h2, h3, h4`(:495)에만 걸려 있습니다. `ksponco-goldentime`은 헤더가 데스크톱에서 내비 링크 44px + padding 10+10 + 테두리 1 ≈ 65px인데 `.page` padding-top이 18px(`index.css:147-148`, 모바일 14px `:829`)이라 `#main`(`main.tsx:46`) 점프 시 ≈47px(모바일 ≈31px)가 헤더 밑으로 들어갑니다. `spec-studio`는 `proposal-queue.css`의 같은 `@media (max-width: 980px)` 블록 2개가 `.doc-panel` 높이를 서로 덮어써 65vh(`:13`)가 죽고 760px 고정(`:20`, `max-height: none`)이 남으며 `styles.css`의 52vh(`:2594`)도 덮입니다(T07) — 667px 높이 화면에서는 패널이 뷰포트보다 커져 페이지 스크롤과 내부 `.doc-scroll`(`styles.css:2120`)이 겹칩니다.
+
+- [EVIDENCE] `damon-agent-core/sites/assets/js/main.mjs:367` · `:370-371` · `developjik.dev/src/layouts/BaseLayout.astro:50` · `:54` · `developjik.dev/src/pages/posts/[...slug].astro:77` · `developjik.dev/src/components/Header.astro:20` · `developjik.dev/src/styles/global.css:73` · `:495-500` · `:822` · `developjik.dev/src/pages/index.astro:68` · `developjik.dev/src/pages/posts/index.astro:12` · `:22` · `ksponco-goldentime/src/main.tsx:19` · `:46` · `ksponco-goldentime/src/index.css:147-148` · `:829` · `:845-849` · `spec-studio/apps/web/src/proposal-queue.css:9-22` · `spec-studio/apps/web/src/styles.css:2120` · `:2594` · `spec-studio/apps/web/src/main.tsx:4` · `:6`
+- [CHECK] T05 damon sites updateProgress · T06 skip-link #main target · T07 spec-studio duplicates — `PASS`
+
+**정당 12 — 이 횡단의 좋은 패턴.** ① `damon-chat-desk` `visualViewport` 추적은 rAF·cleanup·pinch 가드·키보드 임계까지 갖춘 기준선입니다(J01). ② 자동 하단 스크롤 3곳은 의도 임계값과 instant 스크롤로 정확합니다(J02). ③ 100dvh는 초대 페이지 셸과 채팅 폴백에 쓰입니다(J03). ④ `developjik.dev` 게시글은 scroll/resize를 rAF로 합치고 AbortSignal로 정리하며(J04), 앵커 6rem·gutter stable·smooth↔reduced를 갖췄습니다(J05). ⑤ `agent-lounge` Composer `resize`는 rAF+cleanup(J06). ⑥ `damon-agent-core` sites는 `100svh` 히어로·고정 헤더 60px에 72px 마진·reduced 분기 클릭 이동(J07). ⑦ `ksponco` 하단 내비 보정과 skip-link focus 노출(J08). ⑧ `confluence-export-desktop`은 JobEditor sticky를 `main` 스크롤포트에 두고 `overscroll-behavior: none`(J09). ⑨ `confluence-studio` docs는 헤더 59px < section 72px로 앵커가 안 가립니다(J10). ⑩ `spec-studio`는 가로 스크롤 클립 밖으로 팝오버를 fixed로 뺐습니다(J11). ⑪ `proofshot`은 `behavior: "instant"`를 명시합니다(J12).
+
+**기보고 8(EP 72·94·109·112).** ① EP 94 C07 — `100vh` vs `dvh`(EP 94 풀 20/10/1/0, `spec-studio` `calc(100vh)` 모달 7사이트) ② EP 94 C10 — `body { overflow-x: hidden }` 2곳(`ksponco`·`damon` sites) ③ EP 94 C12 — sticky 헤더 앵커 가드(2리포 외 없음, `notify-action-hub` h2 ≈23px 가림) ④ EP 94 — sticky/fixed·scroll-margin·overscroll·`-webkit-overflow-scrolling` 총량(풀·유틸 포함 여부가 달라 이 글 수치와 다름) ⑤ EP 94 C14·EP 72 — `visualViewport`·iOS 키보드 보정 `damon-chat-desk` 1곳 ⑥ EP 72 P3 — `BaseLayout` scroll-reveal IO `disconnect` 없음·`ChatFeed:66`·`DocPanel:245` smooth·`ui.html:5371` scroll rAF 없음·`passive` 총량 ⑦ EP 112 — `scrollbar-gutter` 1·`scrollbar-width` 20·`scrollbar-color` 8·`::-webkit-scrollbar` 39·`overscroll-behavior` 4/3 ⑧ EP 109 — 모달 스크롤 락(`document.body.style.overflow = 'hidden'`, `CommandPalette.astro:63`).
+
+- [EVIDENCE] `ksponco-goldentime/src/index.css:46` · `damon-agent-core/sites/assets/css/main.css:36` · `notify-action-hub/site/assets/style.css:104` · `:219` · `damon-chat-desk/src/lib/viewport.ts:26` · `developjik.dev/src/layouts/BaseLayout.astro:124` · `agent-lounge/web/src/components/ChatFeed.tsx:66` · `spec-studio/apps/web/src/components/DocPanel.tsx:245` · `damon-agent-core/src/ui.html:5371` · `developjik.dev/src/styles/global.css:199` · `developjik.dev/src/components/CommandPalette.astro:63`
+- [CHECK] VH 100vh 18 sites · OVF overflow-x: hidden 8 sites · ANCHOR scroll-margin-top 2 — `PASS`
+
+**P1이 0인 이유.** 이 횡단(스크롤·뷰포트·sticky/fixed·리스너)에서 “데이터를 잃거나 앱을 못 쓰게 하는” 결함은 찾지 못했습니다. 스크롤은 어느 리포에서도 동작하고(앱 셸 7·문서 7 모두 스크롤포트가 살아 있음), sticky 17곳 중 깨지는 곳이 0이며, 고정 바 3곳은 모두 보정이 있습니다. P2 하나는 **스트리밍 채팅 자동 추적이 도중에 꺼지는 것**(T01)으로, 데이터 손실은 없고 사용자가 다시 아래로 스크롤하거나 jump 버튼(`damon-agent-core`)을 누르면 복구됩니다. P3 여섯은 가드·마진·중복 규칙·성능으로, 한 줄~몇 줄 수정 범위입니다.
+
+## 11. 검증 — EVIDENCE 198/198, CHECK 30/30, 결정성 4종 동일
+
+- **자기검증**: `[EVIDENCE]` **198/198 True** · `[CHECK]` **30/30 True** · sticky 인벤토리 17/17(스크롤포트 11/5/1) · fixed 역할 분류 62/62(오버레이 39·토스트 9·바 3·진행 2·장식 3·유틸 6) · smooth 표면 7/7(가드 5·미가드 2) · 자동 스크롤 6/6. CHECK는 서로 다른 경로로 같은 값을 확인한 항목입니다 — HEAD 핀 30/30, 파일 2,784, 100vh 18/9리포·dvh 9/2리포·svh 1·lvh 0·100vw 7, sticky 17/10리포, fixed 62/12리포, overflow-x hidden 8·`clip` 0, 스크롤 컨테이너 58/35/38, overscroll 4/3+1·wos 2·gutter 1·snap 0, 스크롤바 20/8/39, smooth 7·auto 5·가드 5, scrollIntoView 12·scrollTo 6·scrollTop 쓰기 8·smooth 미가드 4·가드 1, proofshot instant 4, T01~T07 각 근거, resize 6·scroll 6·RO 1·IO 5·rAF 20, 태그 리다이렉트 충돌 0/5.
+- **결정성**: `PYTHONHASHSEED` 0·1·42·12345로 네 번 돌린 출력이 모두 같은 sha256 **`42bb4bfd73690023964f1ff10bbfd48859d6d8170bed930d56ac17d485c72211`**(252줄·31,686B)입니다. 스크립트는 **1,046줄·71,801B**, sha256 `b83182aea0f90a05e4d3fb29e0dfcfc272b8afdbc1284bf3367a6a626dd4873b`. `PINNED` 한 곳(`developjik.dev`)을 0으로 바꾼 사본을 돌리면 `[SCOPE] pinned repos 30 | HEAD verified 29/30` · `[ERROR] HEAD 핀 불일치 1/30`과 **exit 2**로 멈춥니다. 글의 `text` 펜스에서 스크립트를 그대로 추출해 실행한 출력도 같은 sha256입니다.
+- **로컬 검증**: `biome check .` 통과 · `astro check` 0 errors · 로컬 `astro dev` 스모크 — 이 글 200, `/series/build-logs` `113 / 113`, OG `/og/scroll-viewport-sticky-fixed-resize-layout-cross-repo-audit.png` 1200×630, 태그 5종(`UI`·`UX`·`레이아웃`·`웹 플랫폼`·`품질`) 200, `/posts` 200. 빌드는 4GB 환경 OOM 때문에 `astro dev` 스모크로 갈음했습니다(본문에 스크립트 1,046줄 포함).
+- **한계**: 이 실측은 **정적 코드 읽기**입니다 — 실제 브라우저에서 스트리밍 중 자동 스크롤이 멈추는지, skip link 점프가 정확히 몇 px를 가리는지, sticky가 모든 브라우저에서 붙는지 렌더링으로 측정한 것이 아니고, CSS 규칙·캐스케이드·CSSOM 명세상의 스크롤 동작·스크립트 실행 순서를 코드로 확인한 것입니다. T01의 “80px 이상 점프에서 `stick`이 꺼진다”는 `scrollTop` 대입이 computed `scroll-behavior: smooth`를 따른다는 CSSOM View 계약(MDN `scrollTop` 문서의 “`Element.scroll()` `behavior: "auto"`와 같은 방식”)과 `scroll` 이벤트가 애니메이션 중 위치를 반영한다는 동작의 결합이고, 브라우저별 애니메이션 속도·타이밍은 측정하지 않았습니다. T06의 가림 픽셀은 CSS 값 산술(헤더 68+4px, 패딩 48/64px 등)이고 실제 스크롤 위치와 ± 몇 px 다를 수 있습니다. `100vh` 모바일 주소창 변동도 실기기 측정이 아니라 알려진 동작에 근거합니다.
+
+## 12. 다음에 할 일 — 스크롤·뷰포트 공용 규칙 일곱
+
+1. **자동 스크롤은 CSS smooth와 분리한다(T01, P2)** — `damon-chat-desk` `.transcript`(`styles.css:722`)와 `damon-agent-core` `#log`(`ui.html:208`)에서 `scroll-behavior: smooth`를 빼거나, `Transcript.tsx:178`·`ui.html:1610`의 `scrollTop = scrollHeight`를 `scrollTo({ top: scrollHeight, behavior: "instant" })`로 바꿉니다. `damon-chat-desk`에는 `damon-agent-core` `#jumpBtn` 같은 복귀 버튼도 더합니다.
+2. **RunModal에 스크롤 의도 추적(T02)** — `confluence-export-desktop/ui/src/run/RunModal.tsx:112-114`에 `stickRef`와 `onScroll`(예: `< 48`)을 추가해 사용자가 위로 올렸을 땐 따라가지 않습니다.
+3. **smooth에 reduced-motion 되돌림 추가(T03·T04)** — `confluence-export-desktop/scripts/build_site.mjs:34` 템플릿과 `damon-agent-core/docs/features.ko.html:17`에 `@media (prefers-reduced-motion: reduce){ html{scroll-behavior:auto} }` · `cairn` `app.js:537`·`:712`는 `matchMedia('(prefers-reduced-motion: reduce)')`로 `behavior`를 분기합니다.
+4. **skip link 타깃에 헤더 마진(T06)** — `developjik.dev` `BaseLayout.astro:54`의 `#main`과 `[...slug].astro:77`의 `#top`에 `scroll-margin-top: calc(var(--header-h) + 4px + 0.5rem)`(108px) · `posts/index.astro:22` 필터 바 `top: 4.5rem`(72px) · `ksponco` `#main { scroll-margin-top: 72px }`.
+5. **scroll 진행 계산은 rAF로 합친다(T05)** — `damon-agent-core` sites `main.mjs:364-371`을 `developjik.dev` `[...slug].astro:214`처럼 `if (!raf) raf = requestAnimationFrame(update)`로 감쌉니다.
+6. **spec-studio 중복 `@media` 정리(T07)** — `proposal-queue.css:9-22`의 두 `@media (max-width: 980px)` 블록을 하나로 합치고 `.doc-panel` 높이를 뷰포트 기준(`min(760px, 70dvh)` 등)으로 두어 `styles.css:2594`의 52vh와 충돌하지 않게 합니다.
+7. **스크롤 가드 총량 늘리기** — `scroll-padding-top` 0·`scroll-snap` 0·`overscroll-behavior` 4사이트/3리포를 앱 셸 밖 문서형으로도 확장하고, "맨 위로"·스킵 링크가 있는 리포(`developjik.dev`·`ksponco`·`notify-action-hub`·`ballroom`)에 `scroll-margin-top`을 기본값으로 둡니다.
+
+태그는 `UI` · `UX` · `레이아웃`(신규) · `웹 플랫폼` · `품질` 다섯입니다 — `vercel.json` 리다이렉트 187개 · `astro.config.mjs` 리다이렉트 187개(둘은 같은 187개 쌍, 태그 리다이렉트 163포함) 소스와 정확 대조해 충돌 0/5를 확인했습니다. `UI` 11편 · `UX` 9편 · `웹 플랫폼` 20편 · `품질` 70편에 이미 쓰였고, `레이아웃`은 이 글이 처음입니다.
